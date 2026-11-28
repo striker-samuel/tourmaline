@@ -152,6 +152,9 @@ float DdgiVisibility(float2 moments, float distance) {
 // Incremental tracing: each frame only the scrolled-in probes + a rotating
 // 1/N subset of carried probes are re-traced; the blend copies the rest.
 static const uint DDGI_TRACE_SUBSET = 4;
+// Multi-bounce feedback damping: scale the E_indirect read so the one-frame
+// stale feedback loop stays below unity gain on bright (albedo ~1) surfaces.
+static const float DDGI_INDIRECT_DAMP = 0.5f;
 
 // Toroidal carry decision: probe at grid coord `coord` lived at `coord +
 // delta` in the previous grid. Returns true (and the previous-frame linear

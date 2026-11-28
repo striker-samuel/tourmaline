@@ -82,7 +82,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                     sp.oldIrr, sp.oldDistance,
                     float3(sp.oldOriginX, sp.oldOriginY, sp.oldOriginZ), sp.spacing,
                     uint3(sp.dimX, sp.dimY, sp.dimZ), hit.hitPoint, hit.normal);
-                result.radiance += diffuse * (eIndirect / DDGI_PI);
+                result.radiance += diffuse * (eIndirect / DDGI_PI) * DDGI_INDIRECT_DAMP;
                 float3 sunDir = frame.env.sunDirection.xyz;
                 float sunLength2 = dot(sunDir, sunDir);
                 if (sunLength2 > 1e-8f && frame.env.sunColor.w > 0.0f) {

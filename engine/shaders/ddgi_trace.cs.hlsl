@@ -114,7 +114,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                                                 uint3(sp.dimX, sp.dimY, sp.dimZ),
                                                 hitPoint, normal);
             }
-            result.radiance += diffuse * (eIndirect / DDGI_PI);
+            // Damp the multi-bounce feedback: with a one-frame-stale read and
+            // the 4-frame incremental re-trace cycle, an undamped feedback gain
+            // ~1 on bright surfaces oscillates frame-to-frame (dim/bright).
+            result.radiance += diffuse * (eIndirect / DDGI_PI) * DDGI_INDIRECT_DAMP;
 
             float3 sunDir = frame.env.sunDirection.xyz;
             const float sunLen2 = dot(sunDir, sunDir);
