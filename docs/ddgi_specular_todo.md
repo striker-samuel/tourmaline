@@ -16,36 +16,33 @@ Status: rough-specular fallback shipped (proxy); several follow-ups tracked belo
 
 ## Open / concerning
 
-### 0. Frame-to-frame flicker in the bar interior (current, unresolved)
+### 0. Frame-to-frame flicker in the bar interior (RESOLVED)
 
-After porting the multi-bounce model to the hardware-RT tracer (emissive +
-E_indirect feedback + shadow-tested direct sun, replacing the constant-sky
-one-bounce term), the bistro bar interior reads correctly dark but **flickers
-frame-to-frame** (a dim/bright oscillation), and only the sun is a light source.
+Root cause was the **camera-following scroll carry**, not the multi-bounce or
+sun sampling. `scrollPrev` was only assigned on reset/spacing-change, so the
+carry delta (`scroll - scrollPrev`) was the CUMULATIVE scroll since reset, not
+the per-frame single-cell shift. `DdgiProbeCarried(coord, delta)` therefore
+mapped carried probes to `coord + N` instead of `coord + 1`, reading the wrong
+history and misclassifying a growing share of the grid as scrolled-in the
+longer the camera moved (pop-in at hysteresis 0). Freezing the cascade
+(delta 0) eliminated it immediately, which isolated it to the scroll.
 
-Attempts so far, none of which removed it:
+Fixed in `c2bf3c4c`: update `scrollPrev` to the previous frame's scroll every
+frame, so the carry shifts by exactly one cell.
 
-- **E_indirect feedback damped 0.5x** (`DDGI_INDIRECT_DAMP`, then a live knob):
-  no change.
-- **Hysteresis** (0.95, exposed as a live knob): "does nothing" per the report —
-  the flicker is not the temporal blend.
-- **Sun-shadow self-intersection** fixed (fixed 0.05 m bias + `RAY_FLAG_NONE` →
-  spacing-scaled bias + `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`): still
-  flickers.
-- **Auto cascade spacing fit** ruled out for the bistro: far depth ~78 m clamps
-  the coarse spacing to its 6 m cap, so `spacingChanged` is never true and the
-  coarse cascade never resets on that account.
+Also fixed along the way (independent correctness bugs found during review):
 
-Live diagnostic knobs (env `TOURMALINE_DDGI_{INDIRECT,SUN,TRACE_ALL,HYSTERESIS}`
-+ GI-panel controls) exist to isolate it. Next bisection targets, not yet tried:
+- **World-space hit normals**: the triangle edges were crossed in OBJECT space
+  while ray/sun directions are WORLD space. Transform the edges by
+  `CommittedObjectToWorld3x4()` before crossing.
+- **traceAll did nothing**: it only gated the trace; the blend still discarded
+  freshly-traced probes via `!DdgiProbeTraced`. Added `traceAll` to the blend
+  push and its copy-history gate.
+- **Sun-shadow self-intersection**: fixed 0.05 m bias + `RAY_FLAG_NONE` →
+  spacing-scaled bias + `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`.
 
-- **Probe relocation** — the per-frame TLAS relocation writes `offset` every
-  frame and `DdgiSameOrigin` compares it bit-exact; a non-deterministic offset
-  defeats the incremental carry and re-traces everything.
-- **Camera-following scroll** — freeze the grid (stop the per-frame origin
-  snap) to separate scroll from the field update.
-- **SDSM far-depth feed** — the coarse-spacing auto-fit reads the shadow SDSM
-  99% percentile; confirm it is not oscillating at its readback cadence.
+Live diagnostic knobs remain (`TOURMALINE_DDGI_{INDIRECT,SUN,TRACE_ALL,
+HYSTERESIS,RELOCATE,FREEZE}` + GI-panel controls) for future work.
 
 ### 1. Rough-specular proxy, not a cone trace
 `E(R)/pi` is a *diffuse-field* proxy. It ignores the DDGI distance moments, so
