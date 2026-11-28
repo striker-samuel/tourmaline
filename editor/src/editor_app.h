@@ -81,6 +81,7 @@
 // ABI-checked shared structs (offsets asserted against common.hlsli).
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/WorldRenderer.h>
+#include <Engine/WorldPartition/SceneChangeJournal.h>
 
 #include <tiny_gltf.h>
 
@@ -943,6 +944,12 @@ class EditorApp : public tour::App {
     // transform edits use the node's bounding sphere (+ move buffer), global/
     // material/light edits fall back to invalidate-all.
     void InvalidateBakeForEdit(const EditCmd& c);
+    // Append an ordered scene change to the shared journal (the editor is the
+    // session owner; providers hold independent cursors). Maps a command verb
+    // to a SceneChangeKind and, for transforms, emits old/new world bounds.
+    void RecordSceneChange(const EditCmd& c);
+    // Global environment (sun/sky) edits: an unbounded change, no source id.
+    void RecordEnvironmentChange();
     // Collapse the history to the current state: for every collapsible
     // command class (per-node transform/rename/flag/material edits,
     // per-material attr edits, per-light attr edits) keeps ONLY the last
@@ -2906,10 +2913,14 @@ class EditorApp : public tour::App {
     // AutosaveTour's coarse invalidate-all skips this edit — the direct
     // AutosaveTour sites (env/brush/overrides) still fall back to coarse.
     bool m_ddgiBakeEditHandled = false;
-    bool m_showExitPrompt = false; // Esc after unsaved scene changes
-    bool m_discardOnExit = false;  // bypass automatic shutdown save on Discard
-    std::string m_lastWindowTitle; // change-detected SDL title cache
-    void UpdateWindowTitle();      // "Tourmaline Editor — <scene> [*]"
+    // Shared scene-change journal (scene_multirepresentation RFC phase 2): the
+    // editor owns it; producers append, providers read at their own cursor.
+    engine::worldpartition::SceneChangeJournal m_sceneChanges{1024};
+    uint64_t m_sceneChangeRevision = 0; // global monotonic sourceRevision seed
+    bool m_showExitPrompt = false;      // Esc after unsaved scene changes
+    bool m_discardOnExit = false;       // bypass automatic shutdown save on Discard
+    std::string m_lastWindowTitle;      // change-detected SDL title cache
+    void UpdateWindowTitle();           // "Tourmaline Editor — <scene> [*]"
     // True while the focused ImGui window sits inside the Placement Graph
     // window hierarchy (drawn last frame): ModalDelete defers to the
     // graph's own Del handler (node/wire removal) instead of the world

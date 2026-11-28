@@ -415,6 +415,11 @@ void EditorApp::DrawEnvPanel() {
     ImGui::Text("Sun (environment)");
     ImGui::PushID("environment_sun");
     EditorEnv& e = CurrentEnv();
+    // Snapshot the GI-relevant environment fields so ONE settled edit emits
+    // ONE scene change (not one per slider tick).
+    const float envAz = e.sunAzimuth, envEl = e.sunElevation;
+    const float envSunI = e.sunIntensity, envSkyI = e.skyIntensity;
+    const glm::vec3 envSunC = e.sunColor, envSkyC = e.skyColor;
     attr::Slider(
         "Sun azimuth", &e.sunAzimuth, 0.0f, 360.0f, "%.0f", "The sun's compass direction (deg)");
     attr::Slider("Sun elevation",
@@ -462,6 +467,9 @@ void EditorApp::DrawEnvPanel() {
                  4.0f,
                  "%.2f",
                  "The viewport brightness multiplier (folds in as EV at the seed)");
+    if (envAz != e.sunAzimuth || envEl != e.sunElevation || envSunI != e.sunIntensity ||
+        envSkyI != e.skyIntensity || envSunC != e.sunColor || envSkyC != e.skyColor)
+        RecordEnvironmentChange();
     // Fog quality selects the active renderer tier; every tier's settings
     // remain visible and editable even when fog is Off or another tier is active.
     {

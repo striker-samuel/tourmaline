@@ -3779,6 +3779,7 @@ void EditorApp::Do(EditCmd c) {
         --m_historyCursor;
     }
     InvalidateBakeForEdit(c);
+    RecordSceneChange(c);
     AutosaveTour();
 }
 
@@ -3804,6 +3805,7 @@ void EditorApp::PushDone(EditCmd c) {
         --m_historyCursor;
     }
     InvalidateBakeForEdit(c);
+    RecordSceneChange(c);
     AutosaveTour();
 }
 
@@ -3814,6 +3816,7 @@ bool EditorApp::Undo() {
     ExecCmd(m_history[m_historyCursor], false);
     ReassertWideOverrides(m_history[m_historyCursor].node);
     InvalidateBakeForEdit(m_history[m_historyCursor]);
+    RecordSceneChange(m_history[m_historyCursor]);
     AutosaveTour();
     return true;
 }
@@ -3837,6 +3840,7 @@ bool EditorApp::Redo() {
         NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::IgnoreSdfBake);
     ++m_historyCursor;
     InvalidateBakeForEdit(c);
+    RecordSceneChange(c);
     AutosaveTour();
     return true;
 }
@@ -5225,6 +5229,103 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
     const float high[3] = {ctr.x + r, ctr.y + r, ctr.z + r};
     m_wysiwyg->InvalidateBakeRegion(low, high);
     m_ddgiBakeEditHandled = true;
+}
+
+// Append an ordered scene change to the shared journal. Maps a command verb
+// to a SceneChangeKind and, for transforms, emits move-aware old/new world
+// bounds. Verbs that do not affect any representation (rename, flags,
+// visibility, physics/audio/trigger attrs) are skipped.
+void EditorApp::RecordSceneChange(const EditCmd& c) {
+    using namespace engine::worldpartition;
+    SceneChange change;
+    change.source.world = 1; // the editor's single live world
+    change.source.kind = SceneSourceKind::Instance;
+    change.source.id = c.node;
+    change.sourceRevision = ++m_sceneChangeRevision;
+
+    switch (c.verb) {
+    case EditVerb::Translate:
+    case EditVerb::Rotate:
+    case EditVerb::Scale:
+        change.kind = SceneChangeKind::Transform;
+        break;
+    case EditVerb::AssignMaterial:
+    case EditVerb::SetMatAttr:
+        change.kind = SceneChangeKind::Material;
+        break;
+    case EditVerb::CreateLight:
+    case EditVerb::SetLightAttr:
+        change.kind = SceneChangeKind::Light;
+        break;
+    case EditVerb::CreateTerrain:
+    case EditVerb::TerrainPaint:
+        change.kind = SceneChangeKind::Geometry;
+        break;
+    case EditVerb::Delete:
+        change.kind = SceneChangeKind::Removed;
+        break;
+    case EditVerb::CreateTransform:
+    case EditVerb::CreateCamera:
+    case EditVerb::CreateAudioSource:
+    case EditVerb::CreateAudioRoom:
+        change.kind = SceneChangeKind::Created;
+        break;
+    case EditVerb::CreateGiVolume:
+    case EditVerb::SetGiVolumeAttr:
+    case EditVerb::AttachGiVolume:
+    case EditVerb::RemoveGiVolumeVerb:
+    case EditVerb::CreateCubemap:
+    case EditVerb::SetCubemapAttr:
+        change.kind = SceneChangeKind::RepresentationDefinition;
+        break;
+    default:
+        return; // not a scene change
+    }
+
+    if (change.kind == SceneChangeKind::Transform && m_world &&
+        c.node < m_world->m_hierarchy.globalTransform.size()) {
+        const smvk::StaticMesh* mesh = nullptr;
+        for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+            if (row.node == c.node) {
+                mesh = m_world->GetMesh(row.mesh);
+                break;
+            }
+        }
+        if (mesh) {
+            glm::vec3 ctr;
+            float rad = 0.0f;
+            smvk::MeshBoundsToWorld(m_world->m_hierarchy.globalTransform[c.node],
+                                    mesh->geometry.aabbMin,
+                                    mesh->geometry.aabbMax,
+                                    ctr,
+                                    rad);
+            change.newBounds = SceneChangeBounds{{ctr.x - rad, ctr.y - rad, ctr.z - rad},
+                                                 {ctr.x + rad, ctr.y + rad, ctr.z + rad}};
+            // Old world matrix = parent world * beforeMat (local), so a move
+            // invalidates both its origin and destination.
+            const int parent = m_world->m_hierarchy.hierarchy[c.node].parent;
+            const glm::mat4 oldWorld =
+                parent >= 0 ? m_world->m_hierarchy.globalTransform[parent] * c.beforeMat
+                            : c.beforeMat;
+            smvk::MeshBoundsToWorld(
+                oldWorld, mesh->geometry.aabbMin, mesh->geometry.aabbMax, ctr, rad);
+            change.oldBounds = SceneChangeBounds{{ctr.x - rad, ctr.y - rad, ctr.z - rad},
+                                                 {ctr.x + rad, ctr.y + rad, ctr.z + rad}};
+        }
+    }
+    m_sceneChanges.Append(change);
+}
+
+void EditorApp::RecordEnvironmentChange() {
+    using namespace engine::worldpartition;
+    SceneChange change;
+    change.kind = SceneChangeKind::Environment;
+    change.source.world = 1;
+    change.source.kind = SceneSourceKind::World; // global, not a single instance
+    change.source.id = 1;                        // stable synthetic environment source
+    change.sourceRevision = ++m_sceneChangeRevision;
+    // No bounds: unbounded/global reach.
+    m_sceneChanges.Append(change);
 }
 
 bool EditorApp::AutosaveTour() {
