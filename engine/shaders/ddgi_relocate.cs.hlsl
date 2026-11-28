@@ -13,7 +13,7 @@ struct DdgiRelocatePush {
     float originX, originY, originZ, spacing;
     uint dimX, dimY, dimZ, probes;
     float maxDistance;
-    uint pad;
+    uint relocate; // 0 = disabled: publish zero offsets
 };
 GPU_PUSH(DdgiRelocatePush, sp);
 
@@ -22,6 +22,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint probe = tid.x;
     if (probe >= sp.probes)
         return;
+    if (sp.relocate == 0u) {
+        // Disabled (diagnostic): keep every probe at its grid position.
+        sp.relocation.Get().values[probe] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
     const uint3 dims = uint3(sp.dimX, sp.dimY, sp.dimZ);
     const float3 origin = float3(sp.originX, sp.originY, sp.originZ);
     const float3 worldPos = origin + float3(DdgiGridCoord(probe, dims)) * sp.spacing;

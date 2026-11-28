@@ -5193,6 +5193,8 @@ void WorldRenderer::RebuildDdgiVolumes() {
     //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
     //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
     //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
+    //   TOURMALINE_DDGI_RELOCATE   0 = disable the probe relocation pass
+    //   TOURMALINE_DDGI_FREEZE     1 = freeze the camera-following grid
     static const bool s_ddgiKnobsInit = [this] {
         const char* e;
         if ((e = std::getenv("TOURMALINE_DDGI_INDIRECT")))
@@ -5203,6 +5205,10 @@ void WorldRenderer::RebuildDdgiVolumes() {
             m_ddgiTraceAll = (std::strcmp(e, "1") == 0);
         if ((e = std::getenv("TOURMALINE_DDGI_HYSTERESIS")))
             m_ddgiHysteresis = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_RELOCATE")))
+            m_ddgiRelocate = (std::strcmp(e, "0") != 0);
+        if ((e = std::getenv("TOURMALINE_DDGI_FREEZE")))
+            m_ddgiFreeze = (std::strcmp(e, "1") == 0);
         return true;
     }();
 
@@ -5222,6 +5228,7 @@ void WorldRenderer::RebuildDdgiVolumes() {
         grid.indirectScale = m_ddgiIndirectScale;
         grid.sunScale = m_ddgiSunScale;
         grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
+        grid.relocate = m_ddgiRelocate ? 1u : 0u;
 
         smvk::ddgi::Volume vol{};
         if (!vol.Create(*m_context, *m_rendergraph, grid, size_t(128u) << 20, ddgiBackend)) {
@@ -5324,6 +5331,15 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
     const float spacings[smvk::ddgi::kDdgiCascadeCount] = {m_ddgiFineSpacing, m_ddgiCoarseSpacing};
     for (uint32_t c = 0; c < m_ddgiVolumes.size(); ++c) {
         smvk::ddgi::Volume& vol = m_ddgiVolumes[c];
+        if (m_ddgiFreeze) {
+            // Frozen diagnostic: no scroll, no spacing change, no carry — the
+            // grid stays at its last camera-snapped origin. Force delta 0 so
+            // the blend/trace carry logic is a no-op.
+            vol.scrollPrev[0] = vol.scroll[0];
+            vol.scrollPrev[1] = vol.scroll[1];
+            vol.scrollPrev[2] = vol.scroll[2];
+            continue;
+        }
         const float spacing = spacings[c];
         const bool spacingChanged = (spacing != vol.grid.spacing);
         if (spacingChanged)
@@ -19788,6 +19804,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             vol.grid.sunScale = m_ddgiSunScale;
             vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
             vol.grid.hysteresis = m_ddgiHysteresis;
+            vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
             // Relocation + trace are TLAS-based (no SDF): the StaticSdf backend
             // stays reachable via the TraceBackend enum but is not the DDGI
             // path here, so no SDF input is passed.

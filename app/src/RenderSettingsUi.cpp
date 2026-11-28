@@ -299,6 +299,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::SliderFloat("DDGI hysteresis", &m_ddgiHysteresis, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip("Temporal blend (lower = faster response).");
+                        ImGui::Checkbox("DDGI relocate", &m_ddgiRelocate);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Run the TLAS probe relocation pass (off = probes "
+                                              "stay at grid positions).");
+                        ImGui::Checkbox("DDGI freeze cascade", &m_ddgiFreeze);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Freeze the camera-following grid (diagnostic).");
                         if (!m_ddgiVolumes.empty()) {
                             uint64_t total = 0;
                             for (const auto& vol : m_ddgiVolumes)

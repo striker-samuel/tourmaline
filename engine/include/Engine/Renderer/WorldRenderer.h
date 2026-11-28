@@ -5109,6 +5109,8 @@ class WorldRenderer : public IRenderer {
     float m_ddgiSunScale = 1.0f;
     bool m_ddgiTraceAll = false;
     float m_ddgiHysteresis = 0.95f;
+    bool m_ddgiRelocate = true; // run the TLAS probe relocation pass
+    bool m_ddgiFreeze = false;  // freeze the camera-following grid (diagnostic)
     // DDGI irradiance flat view is now a ViewMode (DdgiIrradiance), selected
     // from the Debug-view dropdown; no standalone checkbox member.
     uint32_t m_ddgiWriteSlot = 0;
