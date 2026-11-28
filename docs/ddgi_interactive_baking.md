@@ -19,27 +19,36 @@ Suggested initial editor tuning (not benchmark results): 8x8x8 probes per page,
 GPU timestamps, with pause during camera interaction if over budget. Use the
 same lattice spacing and shared border coordinates for neighboring pages.
 
-## Remaining integration (required before calling this interactive baking)
-- Connect editor transform, geometry, material, and light changes to dirty
-  bounds (union old and new bounds, expanded by transport influence).
-  Global sun/sky or unknown influence invalidates all resident pages.
-- Own a bounded work pool, record at most the chosen iteration budget per
-  frame, and complete jobs only after GPU fences. Retain old published
-  lighting during rebake, reject obsolete revisions, and blend publication.
-- Publish only completed page snapshots; never sample a writable history
-  slot. Include overlap/border continuity and cross-page bounce propagation.
-- Use the existing asynchronous buffer-download API for cache persistence,
-  not a blocking per-frame readback. Store versioned world-space irradiance,
-  validity, offsets and distance moments, with scene/environment hashes.
-- Integrate a page table and baked payload reader in the renderer; load it
-  on non-RT devices without creating ray-query shaders. Current runtime
-  fallback reads existing baked GI assets, not this new DDGI page format.
-- Add editor start/pause/resume, budget and dirty-page counters, explicit
-  save/cook integration and GPU verification. Keep existing CPU GiBaker
-  until the GPU bake covers its material/light/asset contracts.
-- Measure editor frame time and bake convergence, and compare static baked
-  output on RT and non-RT hardware.
+## Integration (shipped)
+- **Editor dirty bounds** — `EditorApp::AutosaveTour` (the universal scene-changed
+  signal every `Do`/`PushDone`/`Undo`/`Redo` funnels through) invalidates the bake.
+  Coarse (all registered pages) for now; the per-node old+new world-AABB expansion
+  via `bake_inputs.h` is the follow-up.
+- **Work pool + fence completion** — one fixed-grid iteration per frame into a
+  single reusable working `Volume`; a converged page downloads its history
+  through `SubmitAsyncDownloadDataFromBuffers` (which submits behind the graphics
+  timeline point), so completion is fence-gated.
+- **Immutable publication** — `PublishBakedPage` uploads a converged page into
+  fresh, never-rewritten buffers and swaps it into the baked-page descriptor list,
+  replacing any same-key page. The dynamic ping-pong history is never sampled.
+- **Persistence + non-RT loading** — `ddgi_bake_page.h` (versioned world-space
+  page payload + `BakePageHash64` scene/env digests); the bake driver writes
+  `<x>_<y>_<z>.ddgipage` blobs + `ddgimanifest`; `LoadBakedDdgiPages` loads them
+  as immutable buffers and `DdgiSampleBakedPages` samples them on non-RT devices
+  (`bakedEnabled` fallback in `default_lit_body.hlsli`).
+- **Page table + reader** — the baked pages are a second `DdgiVolumeDesc[]`
+  published through `DdgiParams.bakedPages/bakedPageCount/bakedEnabled`.
+- **Editor UI** — GI panel: enable toggle, "Register scene pages" (scene AABB →
+  page keys), idle/baking progress. `SetBakeOutputDir` selects the persistence
+  target (empty = in-memory only).
 
-The adapter is a foundation, not a complete editor service or a new cooked
+## Remaining / follow-up (not required for the foundation to run)
+- Per-node dirty-AABB expansion (transport influence) instead of invalidate-all.
+- Overlap/border continuity and cross-page bounce propagation between pages.
+- Budget + dirty-page counters in the editor UI; explicit cook/save flow that
+  folds the bake output dir into `gi/<scene>.ddgimanifest`.
+- GPU verification test and editor frame-time / bake-convergence measurement.
+
+The adapter remains a foundation, not a complete editor service or a new cooked
 asset format. The current DDGI transport uses compact material approximations.
 Do not claim CPU bake parity or a performance improvement without measurements.
