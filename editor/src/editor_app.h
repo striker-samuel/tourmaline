@@ -939,6 +939,10 @@ class EditorApp : public tour::App {
     void PushDone(EditCmd c);
     bool Undo();
     bool Redo();
+    // Invalidate the interactive DDGI bake for a command's dirty world region:
+    // transform edits use the node's bounding sphere (+ move buffer), global/
+    // material/light edits fall back to invalidate-all.
+    void InvalidateBakeForEdit(const EditCmd& c);
     // Collapse the history to the current state: for every collapsible
     // command class (per-node transform/rename/flag/material edits,
     // per-material attr edits, per-light attr edits) keeps ONLY the last
@@ -2898,6 +2902,10 @@ class EditorApp : public tour::App {
     // (AutosaveTour fires exactly on those paths), cleared by explicit
     // saves, clean loads and scene close.
     bool m_tourDirty = false;
+    // Set by InvalidateBakeForEdit (the Do/PushDone/Undo/Redo precise path) so
+    // AutosaveTour's coarse invalidate-all skips this edit — the direct
+    // AutosaveTour sites (env/brush/overrides) still fall back to coarse.
+    bool m_ddgiBakeEditHandled = false;
     bool m_showExitPrompt = false; // Esc after unsaved scene changes
     bool m_discardOnExit = false;  // bypass automatic shutdown save on Discard
     std::string m_lastWindowTitle; // change-detected SDL title cache

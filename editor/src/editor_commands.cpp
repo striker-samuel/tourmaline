@@ -3778,6 +3778,7 @@ void EditorApp::Do(EditCmd c) {
         m_history.erase(m_history.begin());
         --m_historyCursor;
     }
+    InvalidateBakeForEdit(c);
     AutosaveTour();
 }
 
@@ -3802,6 +3803,7 @@ void EditorApp::PushDone(EditCmd c) {
         m_history.erase(m_history.begin());
         --m_historyCursor;
     }
+    InvalidateBakeForEdit(c);
     AutosaveTour();
 }
 
@@ -3811,6 +3813,7 @@ bool EditorApp::Undo() {
     --m_historyCursor;
     ExecCmd(m_history[m_historyCursor], false);
     ReassertWideOverrides(m_history[m_historyCursor].node);
+    InvalidateBakeForEdit(m_history[m_historyCursor]);
     AutosaveTour();
     return true;
 }
@@ -3833,6 +3836,7 @@ bool EditorApp::Redo() {
     else if (c.verb == EditVerb::SetIgnoreSdfBake)
         NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::IgnoreSdfBake);
     ++m_historyCursor;
+    InvalidateBakeForEdit(c);
     AutosaveTour();
     return true;
 }
@@ -5179,7 +5183,53 @@ std::string EditorApp::AutosavePath() const {
     return (dir / (stem + ".tour")).generic_string();
 }
 
+// Invalidate the interactive DDGI bake for a command's dirty world region.
+// Transform edits use the node's world bounding sphere (+ a move buffer);
+// material/light/geometry/global edits fall back to invalidate-all (correct,
+// coarse). Sets m_ddgiBakeEditHandled so AutosaveTour's coarse fallback skips
+// this edit (direct AutosaveTour sites still use the coarse path).
+void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
+    if (!m_wysiwyg || !m_world) {
+        m_ddgiBakeEditHandled = false;
+        return;
+    }
+    if (c.verb != EditVerb::Translate && c.verb != EditVerb::Rotate && c.verb != EditVerb::Scale) {
+        m_wysiwyg->InvalidateBakeAll();
+        m_ddgiBakeEditHandled = true;
+        return;
+    }
+    const smvk::StaticMesh* mesh = nullptr;
+    for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+        if (row.node == c.node) {
+            mesh = m_world->GetMesh(row.mesh);
+            break;
+        }
+    }
+    if (!mesh || c.node >= m_world->m_hierarchy.globalTransform.size()) {
+        m_wysiwyg->InvalidateBakeAll();
+        m_ddgiBakeEditHandled = true;
+        return;
+    }
+    glm::vec3 ctr;
+    float rad = 0.0f;
+    smvk::MeshBoundsToWorld(m_world->m_hierarchy.globalTransform[c.node],
+                            mesh->geometry.aabbMin,
+                            mesh->geometry.aabbMax,
+                            ctr,
+                            rad);
+    // New position + a one-diameter move buffer + transport influence. The
+    // exact old world AABB (parent-relative beforeMat -> world) is a follow-up;
+    // large drags beyond ~3 radii are covered conservatively by the buffer.
+    const float r = rad * 3.0f + 2.0f;
+    const float low[3] = {ctr.x - r, ctr.y - r, ctr.z - r};
+    const float high[3] = {ctr.x + r, ctr.y + r, ctr.z + r};
+    m_wysiwyg->InvalidateBakeRegion(low, high);
+    m_ddgiBakeEditHandled = true;
+}
+
 bool EditorApp::AutosaveTour() {
+    const bool bakeHandled = m_ddgiBakeEditHandled;
+    m_ddgiBakeEditHandled = false;
     const std::string path = AutosavePath();
     if (path.empty())
         return false;
@@ -5187,10 +5237,11 @@ bool EditorApp::AutosaveTour() {
     // AutosaveTour call site mutates tour state): mark dirty for the
     // window-title star. Explicit saves clear it (SaveTourTo below).
     m_tourDirty = true;
-    // Any scene mutation invalidates the interactive DDGI bake (coarse:
-    // every registered page rebakes; the per-node dirty-AABB expansion is a
-    // follow-up). No-op when baking is off or no pages are registered.
-    if (m_wysiwyg)
+    // Direct AutosaveTour sites (env/brush/overrides) fall back to coarse
+    // invalidate-all; the Do/PushDone/Undo/Redo paths already did precise
+    // invalidation via InvalidateBakeForEdit (which set the handled flag).
+    // No-op when baking is off or no pages are registered.
+    if (!bakeHandled && m_wysiwyg)
         m_wysiwyg->InvalidateBakeAll();
     // Same doc as a real save, but the target stays untouched.
     // The APPDATA autosave slot is external by design (allowExternal).
