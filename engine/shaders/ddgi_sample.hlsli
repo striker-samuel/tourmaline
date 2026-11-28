@@ -240,3 +240,76 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
     }
     return r;
 }
+
+// Per-cascade contribution for the color-coded cascade debug view: the fine
+// and coarse DYNAMIC volumes plus the immutable BAKED far field, each with its
+// blend weight. The weights match the lit path exactly (fine->coarse cross-fade
+// by camera distance, coarse->baked by DdgiOuterWeight); they sum to 1 wherever
+// any cascade covers the point.
+struct DdgiCascadeDebug {
+    float3 fine;
+    float fineW;
+    float3 coarse;
+    float coarseW;
+    float3 baked;
+    float bakedW;
+};
+
+DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 worldPos,
+                                    float3 geomN, float3 N)
+{
+    DdgiCascadeDebug d = (DdgiCascadeDebug)0;
+    if (params.enabled == 0u || params.volumeCount == 0u)
+        return d;
+
+    const float outerW = DdgiOuterWeight(params, cameraPos, worldPos);
+
+    // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
+    const DdgiVolumeDesc dFine = params.volumes.Get().values[0];
+    const float3 halfExtent = max(
+        0.5f * (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing, 1e-4f);
+    const float3 center = float3(dFine.originX, dFine.originY, dFine.originZ) + halfExtent;
+    const float3 edge = abs(worldPos - center) / halfExtent;
+    const float dist = max(length(worldPos - cameraPos) / halfExtent.x,
+                           max(edge.x, max(edge.y, edge.z)));
+    const float fadeStart = min(saturate(params.crossFade), 0.999f);
+    const float fadeEnd = saturate(fadeStart + 0.4f);
+    const float t = smoothstep(fadeStart, fadeEnd, dist);
+
+    DdgiSampleResult fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+    DdgiSampleResult coarse;
+    coarse.irradiance = float3(0.0, 0.0, 0.0);
+    coarse.valid = 0.0;
+    if (params.volumeCount >= 2u)
+    {
+        const DdgiVolumeDesc dCoarse = params.volumes.Get().values[1];
+        const float3 vmin = float3(dCoarse.originX, dCoarse.originY, dCoarse.originZ);
+        const float3 vmax =
+            vmin + (float3(dCoarse.dimX, dCoarse.dimY, dCoarse.dimZ) - 1.0f) * dCoarse.spacing;
+        if (all(worldPos >= vmin) && all(worldPos <= vmax))
+            coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
+    }
+    DdgiSampleResult baked = DdgiSampleBakedPages(params, worldPos, geomN, N);
+
+    d.fine = fine.irradiance;
+    d.coarse = coarse.irradiance;
+    d.baked = baked.irradiance;
+    d.fineW = (1.0f - t) * outerW * fine.valid;
+    d.coarseW = t * outerW * coarse.valid;
+    d.bakedW = (1.0f - outerW) * baked.valid;
+    return d;
+}
+
+// Color-coded cascade visualization: fine = green, coarse = blue, baked = red.
+// A blend edge mixes the two adjacent colors by their weights; a pixel no
+// cascade covers reads magenta.
+float3 DdgiCascadeDebugColor(DdgiCascadeDebug d)
+{
+    const float3 fineC = float3(0.1f, 0.9f, 0.1f);
+    const float3 coarseC = float3(0.2f, 0.4f, 1.0f);
+    const float3 bakedC = float3(1.0f, 0.3f, 0.2f);
+    const float wSum = d.fineW + d.coarseW + d.bakedW;
+    if (wSum <= 1e-5f)
+        return float3(0.8f, 0.0f, 0.8f); // magenta: no cascade covers
+    return (d.fineW * fineC + d.coarseW * coarseC + d.bakedW * bakedC) / wSum;
+}

@@ -1782,6 +1782,18 @@ float envVis = 1.0f;
             }
             return OUT;
         }
+        if (ddgiParams.debug == 2u)
+        {
+            OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            // Color-coded cascade coverage: fine = green, coarse = blue,
+            // baked = red; the fine->coarse and coarse->baked blend edges mix
+            // the adjacent colors by their weights.
+            const DdgiCascadeDebug cascades =
+                DdgiSampleCascades(ddgiParams, frame.cameraPos, IN.worldPos, geomN, N);
+            OUT.outColor = float4(SanitizeHdr(DdgiCascadeDebugColor(cascades) * 1000.0f), 1.0f);
+            return OUT;
+        }
         if (!isBlendMat)
         {
             // Far cascade: the baked pages (when present) are the base the

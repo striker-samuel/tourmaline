@@ -1055,6 +1055,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::ClippingShadows,
                         ViewMode::ClippingHighlights,
                         ViewMode::DdgiIrradiance,
+                        ViewMode::DdgiCascades,
                         ViewMode::ScreenSpaceProbesIrradiance,
                         ViewMode::ScreenSpaceProbesProbes,
                     };
@@ -2332,6 +2333,12 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "the sampled probe irradiance E (HDR, no albedo);";
             lines[1] = "MAGENTA = outside every volume / no valid probe.";
             lines[2] = "Needs the DDGI GI source active (GI source = DDGI).";
+            break;
+        case ViewMode::DdgiCascades:
+            title = "DDGI cascade coverage";
+            lines[0] = "GREEN = fine cascade, BLUE = coarse cascade,";
+            lines[1] = "RED = baked far cascade; the blend edges mix the";
+            lines[2] = "adjacent colors. MAGENTA = no cascade covers.";
             break;
         default:
             return; // Lit with no overlays - nothing to hint

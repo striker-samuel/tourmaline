@@ -577,6 +577,10 @@ enum class ViewMode : int {
     // DdgiParams::debug flag set (default_lit_body's DDGI debug branch);
     // needs the DDGI GI source active, else it falls back to plain Lit.
     DdgiIrradiance = 33,
+    // Color-coded DDGI cascade coverage (combo/env only): fine = green,
+    // coarse = blue, baked = red; the cross-fade blend edges mix the adjacent
+    // colors. Needs the DDGI GI source active.
+    DdgiCascades = 34,
     // Screen-adaptive screen-space probes irradiance (combo/env only): the raw screen-space probes
     // surface-cache irradiance E at each lit pixel (HDR, no albedo) —
     // rendered through the LIT path with the SsProbes debug flag set. Needs the
@@ -2106,8 +2110,12 @@ class WorldRenderer : public IRenderer {
     void CycleGiDebugView() {
         switch (m_ambientMode) {
         case AmbientMode::Ddgi:
-            m_debugView = (m_debugView == ViewMode::DdgiIrradiance) ? ViewMode::Lit
-                                                                    : ViewMode::DdgiIrradiance;
+            if (m_debugView == ViewMode::DdgiIrradiance)
+                m_debugView = ViewMode::DdgiCascades;
+            else if (m_debugView == ViewMode::DdgiCascades)
+                m_debugView = ViewMode::Lit;
+            else
+                m_debugView = ViewMode::DdgiIrradiance;
             m_giDebug = 0;
             break;
         case AmbientMode::SsProbes:

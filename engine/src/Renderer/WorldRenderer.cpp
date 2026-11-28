@@ -4543,8 +4543,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             PublishBakedPage(
                 m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
             WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
-            if (m_ddgiBakeVolume.ready)
-                m_ddgiBakeVolume.Destroy(*m_rendergraph);
+            // Keep the working volume: the next page reuses its shaders/buffers.
         }
         return;
     }
@@ -4571,29 +4570,31 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
     if (!job)
         return;
 
-    // (Re)create the working volume when it is not ready or its page changed
-    // (a mid-bake invalidation can hand a different page key).
-    const bool needCreate = !m_ddgiBakeVolume.ready || m_ddgiBakeKey.x != job->key.x ||
-                            m_ddgiBakeKey.y != job->key.y || m_ddgiBakeKey.z != job->key.z;
-    if (needCreate) {
-        if (m_ddgiBakeVolume.ready)
-            m_ddgiBakeVolume.Destroy(*m_rendergraph);
-        const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
-        smvk::ddgi::Grid grid{};
-        grid.origin[0] = job->key.x * pageSize;
-        grid.origin[1] = job->key.y * pageSize;
-        grid.origin[2] = job->key.z * pageSize;
-        grid.spacing = m_ddgiBakeSpacing;
-        grid.dims[0] = m_ddgiBakeDims[0];
-        grid.dims[1] = m_ddgiBakeDims[1];
-        grid.dims[2] = m_ddgiBakeDims[2];
-        grid.rays = m_ddgiBakeRays;
-        grid.maxDistance = m_ddgiBakeMaxDistance;
-        grid.hysteresis = 0.95f;
-        grid.indirectScale = m_ddgiIndirectScale;
-        grid.sunScale = m_ddgiSunScale;
-        grid.traceAll = 1;
-        grid.relocate = 1;
+    // Build the fixed grid for this page (origin differs per page; the rest
+    // is the shared bake config).
+    const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+    smvk::ddgi::Grid grid{};
+    grid.origin[0] = job->key.x * pageSize;
+    grid.origin[1] = job->key.y * pageSize;
+    grid.origin[2] = job->key.z * pageSize;
+    grid.spacing = m_ddgiBakeSpacing;
+    grid.dims[0] = m_ddgiBakeDims[0];
+    grid.dims[1] = m_ddgiBakeDims[1];
+    grid.dims[2] = m_ddgiBakeDims[2];
+    grid.rays = m_ddgiBakeRays;
+    grid.maxDistance = m_ddgiBakeMaxDistance;
+    grid.hysteresis = 0.95f;
+    grid.indirectScale = m_ddgiIndirectScale;
+    grid.sunScale = m_ddgiSunScale;
+    grid.traceAll = 1;
+    grid.relocate = 1;
+
+    // Reuse ONE working volume across pages: the shader modules, pipelines and
+    // buffers persist; only the origin changes and the history is re-zeroed.
+    // The first page creates it; a page change resets it in place (this avoids
+    // re-loading the DDGI SPIR-V + re-allocating buffers per page, which was
+    // the dominant bake CPU cost).
+    if (!m_ddgiBakeVolume.ready) {
         if (!m_ddgiBakeVolume.Create(*m_context,
                                      *m_rendergraph,
                                      grid,
@@ -4603,8 +4604,11 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             m_ddgiBakeQueue.Complete(*job, false);
             return;
         }
-        m_ddgiBakeKey = job->key;
+    } else if (m_ddgiBakeKey.x != job->key.x || m_ddgiBakeKey.y != job->key.y ||
+               m_ddgiBakeKey.z != job->key.z) {
+        m_ddgiBakeVolume.ResetFor(grid, *m_context);
     }
+    m_ddgiBakeKey = job->key;
     m_ddgiBakeRevision = job->revision;
     smvk::ddgi::AddBakePageIteration(m_ddgiBakeVolume,
                                      *m_rendergraph,
@@ -6649,7 +6653,9 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         ddgiParams.slot = m_ddgiWriteSlot;
         ddgiParams.strength = m_ddgiStrength;
         ddgiParams.enabled = 1u;
-        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance) ? 1u : 0u;
+        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance) ? 1u
+                           : (m_debugView == ViewMode::DdgiCascades) ? 2u
+                                                                     : 0u;
         ddgiParams.crossFade = m_ddgiCrossFade;
     }
     // Baked pages publish whenever they are loaded: on non-RT devices they are
@@ -16213,6 +16219,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         !ShaderLodActive() && !m_wireframe &&
         (m_debugView == ViewMode::Lit || m_debugView == ViewMode::Meshlets ||
          m_debugView == ViewMode::Lods || m_debugView == ViewMode::DdgiIrradiance ||
+         m_debugView == ViewMode::DdgiCascades ||
          m_debugView == ViewMode::ScreenSpaceProbesIrradiance ||
          m_debugView == ViewMode::ScreenSpaceProbesProbes ||
          m_debugView == ViewMode::MotionVectors || DebugFsForView(m_debugView).has_value() ||

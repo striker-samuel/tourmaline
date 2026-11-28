@@ -143,6 +143,30 @@ struct Volume {
         sizes = {};
     }
 
+    // Reuse this volume's shaders + buffers for a new fixed grid (the page
+    // bake reuses ONE working volume across pages instead of re-creating the
+    // shader modules/pipelines/buffers per page). The grid shape must match
+    // what Create allocated (same dims/rays/spacing -> same buffer sizes);
+    // only the origin changes. Zeroes the history so the new page's first
+    // iteration reads an empty E_indirect field, not the previous page's.
+    void ResetFor(const Grid& desc, ResourceManager& ctx) {
+        if (!ready)
+            return;
+        grid = desc;
+        auto zero = [&](const Buffer& b, size_t bytes) {
+            const std::vector<uint8_t> zeros(bytes, 0);
+            ctx.UploadDataToBuffer(b.storage,
+                                   zeros.data(),
+                                   zeros.size(),
+                                   PipelineStageBit_Compute,
+                                   AccessFlags::ShaderRead);
+        };
+        zero(history[0].irradiance, sizes.irradiance);
+        zero(history[0].distance, sizes.distance);
+        zero(history[1].irradiance, sizes.irradiance);
+        zero(history[1].distance, sizes.distance);
+    }
+
     template <class Push> struct Frame {
         ShaderProgram* program = nullptr;
         Push push{};
