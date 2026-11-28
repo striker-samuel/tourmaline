@@ -5352,13 +5352,21 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
 
         // First frame / spacing change: no toroidal carry (delta 0), and a
         // spacing change must also reset the history (old probes are at
-        // different world positions).
+        // different world positions). On a normal frame, scrollPrev must be
+        // the PREVIOUS frame's scroll so delta = scroll - scrollPrev is the
+        // per-frame (single-cell) shift the carry maps through — not the
+        // cumulative scroll since the last reset, which would mis-map carried
+        // probes to coord + N and wrongly re-trace most of the grid.
         if (m_ddgiReset || spacingChanged) {
             vol.scrollPrev[0] = sx;
             vol.scrollPrev[1] = sy;
             vol.scrollPrev[2] = sz;
             if (spacingChanged)
                 vol.resetPending = true;
+        } else {
+            vol.scrollPrev[0] = vol.scroll[0];
+            vol.scrollPrev[1] = vol.scroll[1];
+            vol.scrollPrev[2] = vol.scroll[2];
         }
         vol.scroll[0] = sx;
         vol.scroll[1] = sy;
