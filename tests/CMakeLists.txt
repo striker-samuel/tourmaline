@@ -1795,3 +1795,15 @@ add_executable(StaticRenderGraphCompilerTests test_static_rendergraph_compiler.c
 target_include_directories(StaticRenderGraphCompilerTests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../engine/include)
 target_compile_features(StaticRenderGraphCompilerTests PRIVATE cxx_std_17)
 add_test(NAME static_rendergraph_compiler_tests COMMAND StaticRenderGraphCompilerTests)
+
+# Interactive DDGI baking: renderer-independent dirty-page scheduling queue
+# (BakePageQueue) smoke test. Header-only, no GPU/device required — proves
+# register/acquire/complete, revision invalidation, and the focus-distance
+# iteration ordering contract that the editor bake service drives.
+add_executable(DdgiBakePagesTests ddgi_bake_pages_smoke.cpp)
+target_include_directories(DdgiBakePagesTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/include)
+target_compile_features(DdgiBakePagesTests PRIVATE cxx_std_20)
+set_target_properties(DdgiBakePagesTests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME ddgi_bake_pages_tests COMMAND DdgiBakePagesTests)
