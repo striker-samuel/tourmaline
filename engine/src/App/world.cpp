@@ -935,6 +935,25 @@ std::span<const uint8_t> World::ReadBakeBytes(const std::string& vfsPath) const 
     return {};
 }
 
+bool World::InjectBakePayload(const std::string& vfsPath, std::vector<uint8_t> bytes) {
+    // Mirror ReadBakeBytes precedence: the runtime dynamic cluster carries
+    // injections; fall back to the first registered page when there is no
+    // dynamic page yet (the editor's pre-Initialize carrier).
+    WorldPage* carrier = nullptr;
+    for (const auto& c : pages) {
+        if (c && c->isDynamic) {
+            carrier = c.get();
+            break;
+        }
+    }
+    if (!carrier && !pages.empty())
+        carrier = pages.front().get();
+    if (!carrier)
+        return false;
+    carrier->AddBakePayload(vfsPath, std::move(bytes));
+    return true;
+}
+
 void World::UnloadCluster(WorldPage& cluster) {
     if (worldSceneInstances.Count() != 0)
         throw std::logic_error("cannot unload WorldPage during direct World instance lifetime");

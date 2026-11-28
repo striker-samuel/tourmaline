@@ -4486,17 +4486,32 @@ void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
               << ") rev " << hdr.revision << "\n";
 }
 
-// Persist a published page to the editor's bake output dir (no-op when unset).
-// Writes one <x>_<y>_<z>.ddgipage blob (PackBakePage) and rewrites the
-// ddgimanifest from the full baked-page set. The cooker folds these into
-// gi/<scene>.ddgimanifest so the non-RT reader loads them next session.
+// Persist a published page into the runtime dynamic cluster (so the reader
+// reloads it via ReadBakeBytes) and, when the editor set a bake output dir,
+// also to disk for the cook fold. VFS convention: gi/<scene>.<x>_<y>_<z>.ddgipage
+// per page + gi/<scene>.ddgimanifest listing them.
 void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
                                    const uint8_t* irr,
                                    const uint8_t* dist) {
-    if (m_ddgiBakeOutputDir.empty())
-        return;
     std::vector<uint8_t> blob;
     if (!smvk::ddgi::PackBakePage(hdr, irr, dist, nullptr, blob))
+        return;
+    const std::string pageVfs = "gi/" + m_sceneId + "." + std::to_string(hdr.keyX) + "_" +
+                                std::to_string(hdr.keyY) + "_" + std::to_string(hdr.keyZ) +
+                                ".ddgipage";
+    const std::string manifestVfs = "gi/" + m_sceneId + ".ddgimanifest";
+    if (m_world) {
+        m_world->InjectBakePayload(pageVfs, blob);
+        std::string manifest;
+        for (const auto& p : m_ddgiBakedPages) {
+            manifest += "gi/" + m_sceneId + "." + std::to_string(p.header.keyX) + "_" +
+                        std::to_string(p.header.keyY) + "_" + std::to_string(p.header.keyZ) +
+                        ".ddgipage\n";
+        }
+        m_world->InjectBakePayload(manifestVfs,
+                                   std::vector<uint8_t>(manifest.begin(), manifest.end()));
+    }
+    if (m_ddgiBakeOutputDir.empty())
         return;
     namespace fs = std::filesystem;
     std::error_code ec;

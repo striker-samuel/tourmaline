@@ -1278,6 +1278,10 @@ struct World {
     // override cooked pak payloads — then pak pages in registration
     // order. Empty span = nothing carries it.
     [[nodiscard]] std::span<const uint8_t> ReadBakeBytes(const std::string& vfsPath) const;
+    // Inject a bake payload into the runtime dynamic cluster (the editor
+    // quick-bake channel ReadBakeBytes reads FIRST). Replaces any same-path
+    // payload. Returns false when no dynamic/registered page can carry it.
+    bool InjectBakePayload(const std::string& vfsPath, std::vector<uint8_t> bytes);
     // ---- Env zones (see ZoneAtPosition in Engine/Scene/scene.h) --------
     // The zone covering a world-space point / a node's world ORIGIN:
     // priority descending, then innermost (smallest bounded volume),
