@@ -5213,6 +5213,20 @@ class WorldRenderer : public IRenderer {
     bool BakeBusy() const {
         return m_ddgiBakePendingDownload || m_ddgiBakeDownloadTicket != 0;
     }
+    void SetBakeIterations(uint32_t iterations) {
+        m_ddgiBakeIterations = iterations > 0 ? iterations : 1u;
+    }
+    uint32_t BakeIterations() const {
+        return m_ddgiBakeIterations;
+    }
+    uint32_t BakePageCount() const {
+        return m_ddgiBakeQueue.Size();
+    }
+    // Pages still needing bake iterations (the budget/threshold is the
+    // current m_ddgiBakeIterations).
+    uint32_t BakePendingCount() const {
+        return m_ddgiBakeQueue.DirtyCount(m_ddgiBakeIterations);
+    }
     // Host dir the editor sets for persisting baked pages (empty = in-memory
     // only, nothing written). Pages land as <dir>/<x>_<y>_<z>.ddgipage plus a
     // <dir>/ddgimanifest the cooker folds into gi/<scene>.ddgimanifest.

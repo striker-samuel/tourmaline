@@ -728,8 +728,17 @@ void EditorApp::DrawCookPanel() {
                 }
             }
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled(m_wysiwyg->BakeBusy() ? "baking..." : "idle");
+        int bakeIters = int(m_wysiwyg->BakeIterations());
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::SliderInt("Iterations", &bakeIters, 1, 64)) {
+            m_wysiwyg->SetBakeIterations(uint32_t(bakeIters));
+        }
+        const uint32_t total = m_wysiwyg->BakePageCount();
+        const uint32_t pending = m_wysiwyg->BakePendingCount();
+        ImGui::TextDisabled("%u page(s), %u remaining%s",
+                            total,
+                            pending,
+                            m_wysiwyg->BakeBusy() ? " (baking...)" : "");
     }
 
     ImGui::Separator();

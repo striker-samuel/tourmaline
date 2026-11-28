@@ -23,7 +23,7 @@ struct BakePageKey {
 };
 
 class BakePageQueue {
-public:
+  public:
     struct Job {
         BakePageKey key;
         uint64_t revision;
@@ -32,17 +32,36 @@ public:
 
     // Register only resident/author-selected pages. An unbounded world
     // edit cannot implicitly allocate an unbounded number of pages.
-    void Register(BakePageKey key) { pages_.try_emplace(key); }
-    void Clear() { pages_.clear(); }
+    void Register(BakePageKey key) {
+        pages_.try_emplace(key);
+    }
+    void Clear() {
+        pages_.clear();
+    }
+
+    // Total registered pages.
+    uint32_t Size() const {
+        return static_cast<uint32_t>(pages_.size());
+    }
+    // Pages still needing bake iterations (completed < iterations). The
+    // convergence threshold is the caller's Acquire budget, so it is passed in.
+    uint32_t DirtyCount(uint32_t iterations) const {
+        uint32_t n = 0;
+        for (const auto& [key, page] : pages_)
+            if (page.completed < iterations)
+                ++n;
+        return n;
+    }
 
     // Invalidate both old and new edit bounds at the call site. Expand
     // by the configured transport influence distance; use InvalidateAll
     // for sky/sun changes or when a conservative local bound is unknown.
     void InvalidateRegion(const std::array<float, 3>& low,
                           const std::array<float, 3>& high,
-                          float pageSize, float influence) {
-        if (!std::isfinite(pageSize) || pageSize <= 0.0f ||
-            !std::isfinite(influence) || influence < 0.0f) {
+                          float pageSize,
+                          float influence) {
+        if (!std::isfinite(pageSize) || pageSize <= 0.0f || !std::isfinite(influence) ||
+            influence < 0.0f) {
             InvalidateAll();
             return;
         }
@@ -58,7 +77,7 @@ public:
                 const double start = double(c[a]) * pageSize;
                 const double end = start + pageSize;
                 intersects = intersects && end >= double(low[a]) - influence &&
-                    start <= double(high[a]) + influence;
+                             start <= double(high[a]) + influence;
             }
             if (intersects)
                 Dirty(page);
@@ -118,7 +137,7 @@ public:
         return true;
     }
 
-private:
+  private:
     struct Page {
         uint64_t revision = 1, flightRevision = 0;
         uint32_t completed = 0;
