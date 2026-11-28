@@ -1045,6 +1045,13 @@ set_target_properties(WorldChannelsTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_channels_tests COMMAND WorldChannelsTests)
 
+# Shared representation metadata and multi-reader scene change contracts.
+add_executable(SceneRepresentationTests test_scene_representation.cpp)
+target_link_libraries(SceneRepresentationTests PRIVATE engine)
+set_target_properties(SceneRepresentationTests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME scene_representation_tests COMMAND SceneRepresentationTests)
+
 # The cooked-brick asset form (milestone 4): BC4 codec error bounds, the
 # .wfb builder/reader roundtrip, sqrt-density fidelity vs a dense
 # reference, and the CookedBrickSource through the paging system.

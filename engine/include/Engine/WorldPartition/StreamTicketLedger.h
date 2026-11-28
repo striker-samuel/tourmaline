@@ -85,6 +85,12 @@ public:
         }
     }
 
+    // Cancel one logical resource without scanning unrelated pending work.
+    void Cancel(const Key& key) {
+        pending_.erase(key);
+        retryAfter_.erase(key);
+    }
+
     void Clear() {
         pending_.clear();
         retryAfter_.clear();
