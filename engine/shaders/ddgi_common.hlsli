@@ -27,6 +27,7 @@ struct RayMaterial {
     float4 pbr;            // x = metallic, y = roughness
     uint firstIndex;       // absolute index-buffer offset (hit-normal fetch)
     uint baseVertex;       // absolute vertex offset (hit-normal fetch)
+    uint2 pad;             // explicit tail pad -> fixed 48-byte stride
 };
 struct RayMaterialBuffer { RayMaterial items[1]; };
 // Shared static vertex positions (R32G32B32, 12 bytes/vertex) and indices
