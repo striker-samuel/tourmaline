@@ -1018,7 +1018,8 @@ int EditorApp::CreatedAudioRoomIndex(uint32_t worldNode) const {
         const EditCmd& h = m_history[i];
         if (h.verb != EditVerb::CreateAudioRoom)
             continue;
-        if (!m_world || tour::transformhierarchy::FindAudioRoom(m_world->m_hierarchy, h.node) == nullptr)
+        if (!m_world ||
+            tour::transformhierarchy::FindAudioRoom(m_world->m_hierarchy, h.node) == nullptr)
             continue; // deleted (tombstoned): not in the file's ref space
         if (!CreateCmdEmitsInTour(*this, h))
             continue; // emission dropped (parent unresolvable)
@@ -1277,9 +1278,10 @@ void EditorApp::DraftCreateTerrain(const TerrainDraft& d) {
     c.node = UINT32_MAX; // assigned at forward execution
     c.node2 = (d.tilesX & 0xFFFFu) | ((d.tilesZ & 0xFFFFu) << 16);
     // Parent rides beforeParent (node2 is the tile split now).
-    c.beforeParent = (m_selected != UINT32_MAX && m_selected < m_world->m_hierarchy.hierarchy.size())
-                         ? m_selected
-                         : DefaultCreateParent();
+    c.beforeParent =
+        (m_selected != UINT32_MAX && m_selected < m_world->m_hierarchy.hierarchy.size())
+            ? m_selected
+            : DefaultCreateParent();
     c.afterText = d.name;
     c.afterVec = d.origin;
     c.vec4 = glm::vec4(d.size, float(d.res), d.height, d.freq);
@@ -1297,8 +1299,9 @@ void EditorApp::DraftCreateLight(bool spot) {
     c.verb = EditVerb::CreateLight;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueLightName(spot);
     c.afterVec = ActiveCam().target;
     c.lightType = spot ? 2u : 1u;
@@ -1321,8 +1324,9 @@ void EditorApp::DraftCreateCamera() {
     c.verb = EditVerb::CreateCamera;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueCameraName();
     // Spawn at the active camera target, aimed back at the active camera
     // eye (so the first look-through frames what you were seeing).
@@ -1355,8 +1359,9 @@ void EditorApp::DraftCreateAudioSource() {
     c.verb = EditVerb::CreateAudioSource;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueAudioSourceName();
     // Spawn at the active camera target (what you're looking at — the
     // emitter is a world-placement authoring act). The payload plants
@@ -1424,8 +1429,9 @@ void EditorApp::DraftCreateSpatialVolume() {
     c.verb = EditVerb::CreateTransform;
     c.node = UINT32_MAX;
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = name;
     c.afterVec = ActiveCam().target;
     c.svec = glm::vec3(8.0f, 4.0f, 8.0f);
@@ -1480,8 +1486,9 @@ void EditorApp::DraftCreateLocator() {
     c.verb = EditVerb::CreateTransform;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueLocatorName();
     // Spawn at the active camera target (what you're looking at — the
     // most likely intent for a spawn point / trigger / patrol marker).
@@ -1833,8 +1840,9 @@ void EditorApp::DraftCreateAudioRoom() {
     c.verb = EditVerb::CreateAudioRoom;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueAudioRoomName();
     c.afterVec = ActiveCam().target;
     c.svec = glm::vec3(8.0f, 4.0f, 8.0f); // 8x4x8 m authoring box
@@ -1928,8 +1936,9 @@ void EditorApp::DraftCreateGiVolume() {
     c.verb = EditVerb::CreateGiVolume;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueGiVolumeName();
     c.afterVec = ActiveCam().target;
     c.svec = glm::vec3(8.0f); // 8 m authoring box
@@ -2293,8 +2302,9 @@ void EditorApp::DraftCreateCubemap() {
     c.verb = EditVerb::CreateCubemap;
     c.node = UINT32_MAX; // assigned at forward execution
     const uint32_t sel = m_selected;
-    c.node2 =
-        (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size()) ? sel : DefaultCreateParent();
+    c.node2 = (sel != UINT32_MAX && sel < m_world->m_hierarchy.hierarchy.size())
+                  ? sel
+                  : DefaultCreateParent();
     c.afterText = UniqueCubemapName();
     // Use active cam target as default position; user can override via gizmo
     c.afterVec = ActiveCam().target;
@@ -2738,7 +2748,8 @@ void EditorApp::DuplicateSelection() {
     std::vector<uint32_t> created; // new ids, in target order
     int skippedMesh = 0, skippedTerrain = 0, skippedRef = 0;
     for (uint32_t t : targets) {
-        if (t == UINT32_MAX || t >= m_world->m_hierarchy.hierarchy.size() || m_deletedNodes.contains(t))
+        if (t == UINT32_MAX || t >= m_world->m_hierarchy.hierarchy.size() ||
+            m_deletedNodes.contains(t))
             continue;
         if (IsRefPlaceholder(t)) {
             // The placeholder IS the reference binding anchor —
@@ -5176,6 +5187,11 @@ bool EditorApp::AutosaveTour() {
     // AutosaveTour call site mutates tour state): mark dirty for the
     // window-title star. Explicit saves clear it (SaveTourTo below).
     m_tourDirty = true;
+    // Any scene mutation invalidates the interactive DDGI bake (coarse:
+    // every registered page rebakes; the per-node dirty-AABB expansion is a
+    // follow-up). No-op when baking is off or no pages are registered.
+    if (m_wysiwyg)
+        m_wysiwyg->InvalidateBakeAll();
     // Same doc as a real save, but the target stays untouched.
     // The APPDATA autosave slot is external by design (allowExternal).
     return SaveTourTo(path, false, true);
@@ -5719,7 +5735,8 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
                     return true;
                 }
         }
-        if (!tc.name.empty() && smvk::tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
+        if (!tc.name.empty() &&
+            smvk::tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
             return true;
         return resolveRef(tc.node, worldNode);
     };
@@ -5801,16 +5818,16 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
             return false;
         out.verb = EditVerb::SetNoLightmap;
         out.afterFlag = tc.flag;
-        out.beforeFlag =
-            node < app.m_world->m_hierarchy.noLightmap.size() && app.m_world->m_hierarchy.noLightmap[node] != 0;
+        out.beforeFlag = node < app.m_world->m_hierarchy.noLightmap.size() &&
+                         app.m_world->m_hierarchy.noLightmap[node] != 0;
         return true;
     case smvk::tour::Verb::SetLightmap:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetLightmap;
         out.afterFlag = tc.flag;
-        out.beforeFlag =
-            node < app.m_world->m_hierarchy.lightmap.size() && app.m_world->m_hierarchy.lightmap[node] != 0;
+        out.beforeFlag = node < app.m_world->m_hierarchy.lightmap.size() &&
+                         app.m_world->m_hierarchy.lightmap[node] != 0;
         return true;
     case smvk::tour::Verb::SetDitherCloseup:
         if (!needNode())
@@ -5839,16 +5856,16 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
             return false;
         out.verb = EditVerb::SetVisibility;
         out.afterFlag = tc.flag;
-        out.beforeFlag =
-            node < app.m_world->m_hierarchy.hidden.size() && app.m_world->m_hierarchy.hidden[node] != 0;
+        out.beforeFlag = node < app.m_world->m_hierarchy.hidden.size() &&
+                         app.m_world->m_hierarchy.hidden[node] != 0;
         return true;
     case smvk::tour::Verb::SetStatic:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetStatic;
         out.afterFlag = tc.flag;
-        out.beforeFlag =
-            node < app.m_world->m_hierarchy.staticRoot.size() && app.m_world->m_hierarchy.staticRoot[node] != 0;
+        out.beforeFlag = node < app.m_world->m_hierarchy.staticRoot.size() &&
+                         app.m_world->m_hierarchy.staticRoot[node] != 0;
         return true;
     case smvk::tour::Verb::Parent: {
         if (!needNode())
@@ -5998,7 +6015,8 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         const uint32_t w = app.PageToWorld(tc.node);
         const uint32_t wid =
             (w != UINT32_MAX && w < app.m_world->m_hierarchy.hierarchy.size()) ? w : UINT32_MAX;
-        if (!smvk::tour::ResolveDeleteTarget(app.m_world->m_hierarchy, tc.uuid, tc.name, wid, target))
+        if (!smvk::tour::ResolveDeleteTarget(
+                app.m_world->m_hierarchy, tc.uuid, tc.name, wid, target))
             return false;
         out.verb = EditVerb::Delete;
         out.node = target;

@@ -4380,6 +4380,24 @@ void WorldRenderer::InvalidateBakeAll() {
     m_ddgiBakeQueue.InvalidateAll();
 }
 
+void WorldRenderer::SetupBakePages(const float low[3], const float high[3]) {
+    const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+    if (pageSize <= 0.0f)
+        return;
+    const int32_t x0 = int32_t(std::floor(low[0] / pageSize));
+    const int32_t y0 = int32_t(std::floor(low[1] / pageSize));
+    const int32_t z0 = int32_t(std::floor(low[2] / pageSize));
+    const int32_t x1 = int32_t(std::floor(high[0] / pageSize));
+    const int32_t y1 = int32_t(std::floor(high[1] / pageSize));
+    const int32_t z1 = int32_t(std::floor(high[2] / pageSize));
+    for (int32_t z = z0; z <= z1; ++z)
+        for (int32_t y = y0; y <= y1; ++y)
+            for (int32_t x = x0; x <= x1; ++x)
+                m_ddgiBakeQueue.Register(smvk::ddgi::BakePageKey{x, y, z});
+    // Fresh registrations start dirty (revision 1, completed 0), so the
+    // driver picks them up immediately once baking is enabled.
+}
+
 // Publish a converged page as an IMMUTABLE snapshot: upload its downloaded
 // history into fresh, never-rewritten buffers and (re)build the baked-page
 // descriptor list. Replaces an existing page with the same key in place.

@@ -707,6 +707,32 @@ void EditorApp::DrawCookPanel() {
                           "rebinds itself on completion. Cooks stay GI-free.");
 
     ImGui::Separator();
+    ImGui::Text("DDGI page bake (interactive, GPU)");
+    bool ddgiBake = m_wysiwyg ? m_wysiwyg->BakeEnabled() : false;
+    if (ImGui::Checkbox("Bake pages", &ddgiBake)) {
+        if (m_wysiwyg)
+            m_wysiwyg->SetBakeEnabled(ddgiBake);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Bake DDGI probe pages on the GPU (needs ray queries),\n"
+                          "published as immutable baked fields loadable on non-RT\n"
+                          "devices. Any scene edit invalidates the bake.");
+    if (m_wysiwyg && m_wysiwyg->BakeEnabled()) {
+        if (ImGui::Button("Register scene pages")) {
+            if (m_world) {
+                const auto b = m_world->ComputeSceneBounds();
+                if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
+                    const float low[3] = {b.mn.x, b.mn.y, b.mn.z};
+                    const float high[3] = {b.mx.x, b.mx.y, b.mx.z};
+                    m_wysiwyg->SetupBakePages(low, high);
+                }
+            }
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled(m_wysiwyg->BakeBusy() ? "baking..." : "idle");
+    }
+
+    ImGui::Separator();
     ImGui::Text("Octree precook (in-process overlay, no baker run)");
     size_t dirtyTiles = 0;
     for (const OctreeTile& t : m_octreeTiles)

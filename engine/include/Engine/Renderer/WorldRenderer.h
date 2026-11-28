@@ -5192,13 +5192,33 @@ class WorldRenderer : public IRenderer {
     std::vector<uint8_t> m_ddgiBakeDownloadIrr;
     std::vector<uint8_t> m_ddgiBakeDownloadDist;
 
+    // Editor-facing bake API (public): page registration + invalidation +
+    // enable/progress, called from the editor's edit hooks and GI panel.
+  public:
+    void RegisterBakePage(int32_t x, int32_t y, int32_t z);
+    void InvalidateBakeRegion(const float low[3], const float high[3]);
+    void InvalidateBakeAll();
+    // Register every page key overlapping [low, high] (world space). The
+    // editor passes a bounded region (the scene AABB or a selected box); the
+    // queue never auto-allocates an unbounded world.
+    void SetupBakePages(const float low[3], const float high[3]);
+    void SetBakeEnabled(bool enabled) {
+        m_ddgiBakeEnabled = enabled;
+    }
+    bool BakeEnabled() const {
+        return m_ddgiBakeEnabled;
+    }
+    // Coarse progress proxy for the UI: 1 while a page download is pending or
+    // in flight, 0 otherwise (the queue keeps no public pending count).
+    bool BakeBusy() const {
+        return m_ddgiBakePendingDownload || m_ddgiBakeDownloadTicket != 0;
+    }
+
+  private:
     void UpdateDdgiBake(uint64_t frameUniformsAddress,
                         uint64_t rayMaterials,
                         uint64_t positions,
                         uint64_t indices);
-    void RegisterBakePage(int32_t x, int32_t y, int32_t z);
-    void InvalidateBakeRegion(const float low[3], const float high[3]);
-    void InvalidateBakeAll();
     void PublishBakedPage(smvk::ddgi::BakePageKey key,
                           const smvk::ddgi::BakePageHeader& hdr,
                           const uint8_t* irr,
