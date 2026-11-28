@@ -1807,3 +1807,13 @@ target_compile_features(DdgiBakePagesTests PRIVATE cxx_std_20)
 set_target_properties(DdgiBakePagesTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME ddgi_bake_pages_tests COMMAND DdgiBakePagesTests)
+
+# DDGI baked-page payload (ddgi_bake_page.h): immutable world-space page
+# serialization round-trip + validation. Header-only, no GPU/device.
+add_executable(DdgiBakePageTests ddgi_bake_page_tests.cpp)
+target_include_directories(DdgiBakePageTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/include)
+target_compile_features(DdgiBakePageTests PRIVATE cxx_std_20)
+set_target_properties(DdgiBakePageTests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME ddgi_bake_page_tests COMMAND DdgiBakePageTests)
