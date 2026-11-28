@@ -63,19 +63,27 @@ static_assert(sizeof(VolumeDesc) == 64 && offsetof(VolumeDesc, dims) == 48);
 // FrameUniforms::ddgiParams.Get(). Kept OUT of the monolithic FrameUniforms
 // (a 6-field growth there would recompile every shader and bloat the
 // per-flight uniform buffer; the single BDA fits the struct's tail pad).
-// Mirrored in ddgi_common.hlsli as DdgiParams (32 bytes).
+// Mirrored in ddgi_common.hlsli as DdgiParams (48 bytes).
 struct alignas(16) DdgiParams {
     uint64_t volumes = 0;     // 0  VolumeDesc[] BDA (0 = off)
-    uint32_t volumeCount = 0; // 8  live volumes
+    uint32_t volumeCount = 0; // 8  live dynamic volumes
     uint32_t slot = 0;        // 12 published history slot (0/1)
     float strength = 0.0f;    // 16 blend strength (0..1)
-    uint32_t enabled = 0;     // 20 1 = sample + blend
+    uint32_t enabled = 0;     // 20 1 = sample + blend (dynamic)
     uint32_t debug = 0;       // 24 1 = flat irradiance view
     // 28 fine->coarse cross-fade start, as a fraction of the fine cascade's
     // reach (the fade ends at crossFade + 0.4). Mirrored in ddgi_common.hlsli.
     float crossFade = 0.45f;
+    // Baked DDGI pages (ddgi_bake_page.h): immutable, fixed world-space
+    // VolumeDesc[] — both history slots point at the same never-written
+    // buffer, so slot 0 is always the published snapshot. Sampled on non-RT
+    // devices (bakedEnabled=1 when the dynamic field can't run) and as the
+    // far-field base. 0 = none loaded.
+    uint64_t bakedPages = 0;     // 32 baked VolumeDesc[] BDA
+    uint32_t bakedPageCount = 0; // 40 loaded baked pages
+    uint32_t bakedEnabled = 0;   // 44 1 = sample baked pages (non-RT fallback)
 };
-static_assert(sizeof(DdgiParams) == 32);
+static_assert(sizeof(DdgiParams) == 48);
 
 struct Grid {
     float origin[3] = {};

@@ -3104,6 +3104,10 @@ bool WorldRenderer::onAttach() {
     // the atlas textures for the per-pixel lightmap branch. Missing
     // file is the normal state (not baked / not opted in) - non-fatal.
     LoadGiLightmaps();
+    // Baked DDGI pages (interactive GPU bake output): immutable, fixed
+    // world-space probe fields that carry DDGI-mode diffuse on non-RT
+    // devices. Missing manifest is the normal state (no bake yet).
+    LoadBakedDdgiPages();
     // Single-source isolation modes degrade when their source did not
     // load (All/SkyIbl need nothing): keeps them from being silently
     // empty - the UI/env selector keeps working after.
@@ -4218,6 +4222,150 @@ void WorldRenderer::LoadGiRegularVolumes() {
 }
 
 // ---------------------------------------------------------------------------
+// Baked DDGI pages (ddgi_bake_page.h): the immutable, fixed world-space probe
+// fields the interactive GPU bake persists. Loaded from the bake-payload
+// channel (gi/<scene>.ddgimanifest, one page-blob vfs path per row). Each page
+// uploads its irradiance + distance-moment sections into never-written storage
+// buffers; the VolumeDesc for it points BOTH history slots at the same buffer
+// so slot 0 is always the published snapshot. These carry DDGI-mode diffuse on
+// non-RT devices (the dynamic field needs ray queries) and are the far base.
+// Missing manifest = "no bake yet" - non-fatal.
+// ---------------------------------------------------------------------------
+void WorldRenderer::LoadBakedDdgiPages() {
+    m_ddgiBakedPagesLoaded = false;
+    m_ddgiBakedPages.clear();
+    m_ddgiBakedPageDescs.clear();
+    m_ddgiBakedPageDescBuf = {};
+    m_ddgiBakedPageDescBda = 0;
+
+    const std::string manifestPath = std::string("gi/") + m_sceneId + ".ddgimanifest";
+    const std::span<const uint8_t> manifestBytes = ReadBakeBytes(manifestPath);
+    if (manifestBytes.empty()) {
+        std::cerr << "[DDGI] no baked-page manifest '" << manifestPath
+                  << "' (interactive GPU page bake) - dynamic/RT only\n";
+        return;
+    }
+    std::vector<std::string> lines;
+    {
+        std::string cur;
+        for (char c : manifestBytes) {
+            if (c == '\n' || c == '\r') {
+                const std::string path = smvk::bake::SplitManifestRow(cur);
+                if (!path.empty())
+                    lines.push_back(path);
+                cur.clear();
+            } else {
+                cur.push_back(c);
+            }
+        }
+        const std::string path = smvk::bake::SplitManifestRow(cur);
+        if (!path.empty())
+            lines.push_back(path);
+    }
+
+    constexpr smvk::PipelineStage kStages = smvk::PipelineStage(smvk::PipelineStageBit_Fragment);
+    for (const std::string& line : lines) {
+        if (m_ddgiBakedPages.size() >= smvk::ddgi::kDdgiMaxVolumes) {
+            std::cerr << "[DDGI] baked-page manifest lists more than "
+                      << smvk::ddgi::kDdgiMaxVolumes << " pages - extra entries ignored\n";
+            break;
+        }
+        const std::span<const uint8_t> blob = ReadBakeBytes(line);
+        if (blob.empty()) {
+            std::cerr << "[DDGI] missing baked page '" << line << "' - skipped\n";
+            continue;
+        }
+        smvk::ddgi::BakePageHeader hdr;
+        const uint8_t* irr = nullptr;
+        const uint8_t* dist = nullptr;
+        const uint8_t* off = nullptr;
+        if (!smvk::ddgi::UnpackBakePage(blob.data(), blob.size(), hdr, irr, dist, off)) {
+            std::cerr << "[DDGI] baked page '" << line << "' rejected (bad header)\n";
+            continue;
+        }
+        // The three section sizes must match the fixed probe layouts exactly;
+        // otherwise the lit shader would sample past the uploaded buffer.
+        const uint64_t expectIrr =
+            uint64_t(hdr.probeCount) * smvk::ddgi::kIrrStride * sizeof(smvk::ddgi::Irradiance);
+        const uint64_t expectDist = uint64_t(hdr.probeCount) * smvk::ddgi::kDistanceBins *
+                                    sizeof(smvk::ddgi::DistanceMoments);
+        const uint64_t expectOff = uint64_t(hdr.probeCount) * 4u * sizeof(float);
+        if (hdr.irradianceBytes != expectIrr || hdr.distanceBytes != expectDist ||
+            hdr.offsetBytes != expectOff) {
+            std::cerr << "[DDGI] baked page '" << line << "' section sizes mismatch - skipped\n";
+            continue;
+        }
+
+        BakedDdgiPage page;
+        page.header = hdr;
+        page.irradiance = m_context->CreateBuffer(static_cast<size_t>(hdr.irradianceBytes),
+                                                  smvk::BufferType_Storage,
+                                                  "ddgi baked page irr");
+        if (page.irradiance.empty())
+            continue;
+        m_context->UploadDataToBuffer(page.irradiance,
+                                      irr,
+                                      static_cast<size_t>(hdr.irradianceBytes),
+                                      kStages,
+                                      smvk::AccessFlags::ShaderRead);
+        page.irradianceAddress = m_context->GetBufferDeviceAddress(page.irradiance);
+        if (!page.irradianceAddress)
+            continue;
+
+        page.distance = m_context->CreateBuffer(static_cast<size_t>(hdr.distanceBytes),
+                                                smvk::BufferType_Storage,
+                                                "ddgi baked page dist");
+        if (page.distance.empty())
+            continue;
+        m_context->UploadDataToBuffer(page.distance,
+                                      dist,
+                                      static_cast<size_t>(hdr.distanceBytes),
+                                      kStages,
+                                      smvk::AccessFlags::ShaderRead);
+        page.distanceAddress = m_context->GetBufferDeviceAddress(page.distance);
+        if (!page.distanceAddress)
+            continue;
+
+        // Both history slots -> the same immutable buffer: slot 0 is always the
+        // published snapshot; the dynamic ping-pong never touches these pages.
+        smvk::ddgi::VolumeDesc desc{};
+        desc.irradiance[0] = desc.irradiance[1] = page.irradianceAddress;
+        desc.distance[0] = desc.distance[1] = page.distanceAddress;
+        desc.origin[0] = hdr.origin[0];
+        desc.origin[1] = hdr.origin[1];
+        desc.origin[2] = hdr.origin[2];
+        desc.spacing = hdr.spacing;
+        desc.dims[0] = hdr.dims[0];
+        desc.dims[1] = hdr.dims[1];
+        desc.dims[2] = hdr.dims[2];
+
+        m_ddgiBakedPages.push_back(std::move(page));
+        m_ddgiBakedPageDescs.push_back(desc);
+    }
+
+    if (m_ddgiBakedPages.empty()) {
+        std::cerr << "[DDGI] no baked pages loaded\n";
+        return;
+    }
+    m_ddgiBakedPageDescBuf =
+        m_context->CreateBuffer(m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
+                                smvk::BufferType_Storage,
+                                "ddgi baked page descs");
+    if (m_ddgiBakedPageDescBuf.empty())
+        return;
+    m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
+                                  m_ddgiBakedPageDescs.data(),
+                                  m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
+                                  kStages,
+                                  smvk::AccessFlags::ShaderRead);
+    m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf);
+
+    m_ddgiBakedPagesLoaded = true;
+    std::cerr << "[DDGI] loaded " << m_ddgiBakedPages.size() << " baked page(s) from '"
+              << manifestPath << "'\n";
+}
+
+// ---------------------------------------------------------------------------
 // GI volumes (Engine/GI/cubemap_volume.h; GiBaker --gi-volume-spec).
 // The volume list comes from the scene's HARD per-volume bindings (the
 // tour giAsset givolume records — FULL vfs paths, up to SG_GI_VOLUME_MAX
@@ -5142,11 +5290,17 @@ void WorldRenderer::DegradeAmbientForMissingSources() {
                      "direct-only everywhere (bake the scene or switch modes)\n";
     } else if (m_ambientMode == AmbientMode::Ddgi &&
                !(m_context && m_context->SupportsRayQueries())) {
-        // DDGI needs hardware ray queries; a non-supporting device
-        // degrades to the analytic sky IBL rather than rendering black.
-        m_ambientMode = AmbientMode::SkyIbl;
-        std::cerr << "[Scene] DDGI needs ray queries - ambient degraded to "
-                  << AmbientModeName(m_ambientMode) << "\n";
+        // DDGI needs hardware ray queries for the DYNAMIC field; a
+        // non-supporting device falls back to the immutable baked pages
+        // (the non-RT DDGI-mode owner) when present, else the sky IBL.
+        if (m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled) {
+            std::cerr << "[Scene] no ray queries - DDGI uses baked pages "
+                         "(non-RT fallback)\n";
+        } else {
+            m_ambientMode = AmbientMode::SkyIbl;
+            std::cerr << "[Scene] DDGI needs ray queries - ambient degraded to "
+                      << AmbientModeName(m_ambientMode) << "\n";
+        }
     }
 }
 
@@ -6232,6 +6386,16 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         ddgiParams.enabled = 1u;
         ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance) ? 1u : 0u;
         ddgiParams.crossFade = m_ddgiCrossFade;
+    }
+    // Baked pages publish on non-RT devices too (the DDGI-mode fallback): the
+    // dynamic field never runs there (enabled==0), so bakedEnabled drives the
+    // immutable page sample. On RT the dynamic field owns the diffuse; baked
+    // pages stay loaded but are not sampled yet (far-field base is follow-up).
+    if (m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled) {
+        ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
+        ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPageDescs.size());
+        ddgiParams.strength = m_ddgiStrength;
+        ddgiParams.bakedEnabled = DdgiActive() ? 0u : 1u;
     }
     m_context->UploadDataToBuffer(m_resources.ddgiParams,
                                   &ddgiParams,

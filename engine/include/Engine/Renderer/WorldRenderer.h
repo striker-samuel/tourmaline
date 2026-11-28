@@ -117,6 +117,7 @@
 #include <Engine/Rendergraph/FrameContext.h>
 #include <Engine/Rendergraph/contact_shadow.h>
 #include <Engine/Rendergraph/ddgi.h>
+#include <Engine/Rendergraph/ddgi_bake_page.h>
 #include <Engine/Rendergraph/godrays.h>
 
 namespace tour::placement {
@@ -5142,6 +5143,26 @@ class WorldRenderer : public IRenderer {
     uint64_t m_ddgiProbeBda[smvk::ddgi::kDdgiCascadeCount] = {0, 0};
     uint32_t m_ddgiProbeCount[smvk::ddgi::kDdgiCascadeCount] = {0, 0};
     bool m_ddgiProbesDirty = true;
+    // ---- Baked DDGI pages (ddgi_bake_page.h): immutable, fixed world-space
+    // probe fields GPU-baked by the interactive bake and persisted to disk.
+    // Loaded from gi/<scene>.ddgimanifest (the same bake-payload channel as
+    // the regular grids); both VolumeDesc history slots point at the same
+    // never-written buffer. They carry DDGI-mode diffuse on non-RT devices
+    // (the dynamic field needs ray queries) and are the far-field base. ----
+    struct BakedDdgiPage {
+        smvk::ddgi::BakePageHeader header;
+        smvk::Holder<smvk::BufferHandle> irradiance; // immutable storage (never rewritten)
+        smvk::Holder<smvk::BufferHandle> distance;   // immutable storage
+        uint64_t irradianceAddress = 0;
+        uint64_t distanceAddress = 0;
+    };
+    std::vector<BakedDdgiPage> m_ddgiBakedPages;
+    smvk::Holder<smvk::BufferHandle> m_ddgiBakedPageDescBuf;
+    std::vector<smvk::ddgi::VolumeDesc> m_ddgiBakedPageDescs;
+    uint64_t m_ddgiBakedPageDescBda = 0;
+    bool m_ddgiBakedPagesLoaded = false;
+    bool m_ddgiBakedPagesEnabled = true; // UI toggle
+    void LoadBakedDdgiPages();
     // ---- Screen-adaptive screen-space probes (#410) runtime state. The irradiance field
     // is a ping-ponged tile-grid history: the trace+blend pass reads
     // history[writeSlot ^ 1] and EMA-blends a rotating tile subset into

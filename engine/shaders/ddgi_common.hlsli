@@ -56,7 +56,7 @@ struct DdgiVolumeDesc {
 };
 struct DdgiVolumeDescBuffer { DdgiVolumeDesc values[1]; };
 // The lit shader's DDGI sampling params (mirror of smvk::ddgi::DdgiParams,
-// 32 bytes) — reached through FrameUniforms::ddgiParams.Get().
+// 48 bytes) — reached through FrameUniforms::ddgiParams.Get().
 struct DdgiParams {
     GPU_PTR_READ(DdgiVolumeDescBuffer) volumes;
     uint volumeCount;
@@ -65,6 +65,11 @@ struct DdgiParams {
     uint enabled;
     uint debug;
     float crossFade;
+    // Baked DDGI pages (immutable, fixed world-space VolumeDesc[]; both
+    // history slots point at the same never-written buffer -> slot 0).
+    GPU_PTR_READ(DdgiVolumeDescBuffer) bakedPages;
+    uint bakedPageCount;
+    uint bakedEnabled;
 };
 
 

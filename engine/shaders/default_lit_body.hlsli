@@ -1813,6 +1813,19 @@ float envVis = 1.0f;
         // Zero dynamic ownership leaves the baked/sky ambient untouched.
 
     }
+    else if (ddgiParams.bakedEnabled != 0u)
+    {
+        // Non-RT DDGI fallback: no hardware ray queries, so the dynamic field
+        // never ran (enabled==0). Sample the IMMUTABLE baked-page field as the
+        // diffuse owner instead — the same one-owner, strength-weighted blend.
+        const DdgiSampleResult page =
+            DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
+        if (!isBlendMat && page.valid > 0.0f)
+        {
+            const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
+            ambient = lerp(ambient, pageAmbient, saturate(ddgiParams.strength));
+        }
+    }
 
     // ---------------------------------------------------------------
     // Screen-adaptive screen-space probes (#410): the lit body samples the tile-grid

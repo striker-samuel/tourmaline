@@ -210,3 +210,33 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
         return coarse;
     return r;
 }
+
+// Sample the IMMUTABLE baked-page field (non-RT DDGI fallback / far-field
+// base). A baked page is a fixed world-space VolumeDesc whose two history
+// slots both point at the same never-written buffer, so slot 0 is always the
+// published snapshot. The first page containing worldPos wins (pages are
+// disjoint world cells).
+DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
+                                      float3 geomN, float3 N)
+{
+    DdgiSampleResult r;
+    r.irradiance = float3(0.0, 0.0, 0.0);
+    r.valid = 0.0;
+    if (params.bakedEnabled == 0u || params.bakedPageCount == 0u)
+        return r;
+    const uint count = min(params.bakedPageCount, 128u);
+    [loop]
+    for (uint v = 0; v < count; ++v)
+    {
+        const DdgiVolumeDesc d = params.bakedPages.Get().values[v];
+        const float3 vmin = float3(d.originX, d.originY, d.originZ);
+        const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
+        if (all(worldPos >= vmin) && all(worldPos <= vmax))
+        {
+            DdgiSampleResult s = DdgiSampleVolume(d, 0u, worldPos, geomN, N);
+            if (s.valid > 0.0f)
+                return s;
+        }
+    }
+    return r;
+}
