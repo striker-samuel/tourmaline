@@ -43,11 +43,21 @@ same lattice spacing and shared border coordinates for neighboring pages.
   target (empty = in-memory only).
 
 ## Remaining / follow-up (not required for the foundation to run)
-- Per-node dirty-AABB expansion (transport influence) instead of invalidate-all.
-- Overlap/border continuity and cross-page bounce propagation between pages.
-- Budget + dirty-page counters in the editor UI; explicit cook/save flow that
-  folds the bake output dir into `gi/<scene>.ddgimanifest`.
-- GPU verification test and editor frame-time / bake-convergence measurement.
+- Cross-page border/bounce continuity: adjacent pages share the border probe
+  plane, but each page's border probes are traced independently (E_indirect +
+  relocation differ), so the seam needs either a shared-lattice redesign or
+  cross-page blending — deferred (research).
+- Cook fold into the pak: the bake driver writes `.ddgipage` blobs + a manifest
+  to the bake output dir and injects them into the runtime dynamic cluster; the
+  full PAK embedding (so pages survive a restart) still needs the cook pipeline
+  to stage `gi/<scene>.ddgimanifest` + the page blobs.
+- GPU verification test (bake -> async download -> publish on a real device)
+  and editor frame-time / bake-convergence measurement.
+
+Shipped since the foundation: per-node dirty-AABB expansion for transform
+edits (material/light/global fall back to invalidate-all), budget + dirty-page
+counters in the editor UI, and page injection into the world's dynamic cluster
+on publish.
 
 The adapter remains a foundation, not a complete editor service or a new cooked
 asset format. The current DDGI transport uses compact material approximations.
