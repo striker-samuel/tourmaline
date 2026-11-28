@@ -5213,6 +5213,12 @@ class WorldRenderer : public IRenderer {
     bool BakeBusy() const {
         return m_ddgiBakePendingDownload || m_ddgiBakeDownloadTicket != 0;
     }
+    // Host dir the editor sets for persisting baked pages (empty = in-memory
+    // only, nothing written). Pages land as <dir>/<x>_<y>_<z>.ddgipage plus a
+    // <dir>/ddgimanifest the cooker folds into gi/<scene>.ddgimanifest.
+    void SetBakeOutputDir(const std::string& dir) {
+        m_ddgiBakeOutputDir = dir;
+    }
 
   private:
     void UpdateDdgiBake(uint64_t frameUniformsAddress,
@@ -5223,6 +5229,10 @@ class WorldRenderer : public IRenderer {
                           const smvk::ddgi::BakePageHeader& hdr,
                           const uint8_t* irr,
                           const uint8_t* dist);
+    void WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
+                        const uint8_t* irr,
+                        const uint8_t* dist);
+    std::string m_ddgiBakeOutputDir;
     // ---- Screen-adaptive screen-space probes (#410) runtime state. The irradiance field
     // is a ping-ponged tile-grid history: the trace+blend pass reads
     // history[writeSlot ^ 1] and EMA-blends a rotating tile subset into

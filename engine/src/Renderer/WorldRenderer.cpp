@@ -4290,9 +4290,11 @@ void WorldRenderer::LoadBakedDdgiPages() {
             uint64_t(hdr.probeCount) * smvk::ddgi::kIrrStride * sizeof(smvk::ddgi::Irradiance);
         const uint64_t expectDist = uint64_t(hdr.probeCount) * smvk::ddgi::kDistanceBins *
                                     sizeof(smvk::ddgi::DistanceMoments);
+        // Relocation offsets are optional (0 = not persisted; sampling reads
+        // the offset embedded in the irradiance stride).
         const uint64_t expectOff = uint64_t(hdr.probeCount) * 4u * sizeof(float);
         if (hdr.irradianceBytes != expectIrr || hdr.distanceBytes != expectDist ||
-            hdr.offsetBytes != expectOff) {
+            (hdr.offsetBytes != 0 && hdr.offsetBytes != expectOff)) {
             std::cerr << "[DDGI] baked page '" << line << "' section sizes mismatch - skipped\n";
             continue;
         }
@@ -4484,6 +4486,37 @@ void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
               << ") rev " << hdr.revision << "\n";
 }
 
+// Persist a published page to the editor's bake output dir (no-op when unset).
+// Writes one <x>_<y>_<z>.ddgipage blob (PackBakePage) and rewrites the
+// ddgimanifest from the full baked-page set. The cooker folds these into
+// gi/<scene>.ddgimanifest so the non-RT reader loads them next session.
+void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
+                                   const uint8_t* irr,
+                                   const uint8_t* dist) {
+    if (m_ddgiBakeOutputDir.empty())
+        return;
+    std::vector<uint8_t> blob;
+    if (!smvk::ddgi::PackBakePage(hdr, irr, dist, nullptr, blob))
+        return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(fs::path(m_ddgiBakeOutputDir), ec);
+    const std::string name = std::to_string(hdr.keyX) + "_" + std::to_string(hdr.keyY) + "_" +
+                             std::to_string(hdr.keyZ) + ".ddgipage";
+    const fs::path out = fs::path(m_ddgiBakeOutputDir) / name;
+    std::ofstream f(out, std::ios::binary);
+    if (f)
+        f.write(reinterpret_cast<const char*>(blob.data()),
+                static_cast<std::streamsize>(blob.size()));
+    // Rewrite the manifest (deduped by key) so a later cook/reload sees every
+    // published page, not an append-only log.
+    std::ofstream mf(fs::path(m_ddgiBakeOutputDir) / "ddgimanifest", std::ios::trunc);
+    if (mf) {
+        for (const auto& p : m_ddgiBakedPages)
+            mf << p.header.keyX << "_" << p.header.keyY << "_" << p.header.keyZ << ".ddgipage\n";
+    }
+}
+
 // Per-frame bake driver: one fixed-grid iteration per frame into the working
 // volume, converged pages downloaded through the async buffer-download API and
 // published as immutable snapshots. The frame boundary is the completion fence
@@ -4523,9 +4556,10 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             hdr.revision = m_ddgiBakeRevision;
             hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
             hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
-            hdr.offsetBytes = uint64_t(hdr.probeCount) * 4u * sizeof(float);
+            hdr.offsetBytes = 0; // relocation offsets are bake-internal; not persisted
             PublishBakedPage(
                 m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+            WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
             if (m_ddgiBakeVolume.ready)
                 m_ddgiBakeVolume.Destroy(*m_rendergraph);
         }
