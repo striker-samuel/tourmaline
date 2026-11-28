@@ -22,6 +22,10 @@ struct DdgiSdfTracePush {
     uint pad;
     GPU_PTR_READ(GpuPositions) positions; // unused (SDF carries geometry)
     GPU_PTR_READ(GpuIndices) indices;     // unused
+    float indirectScale; // E_indirect feedback scale (0 = off)
+    float sunScale;      // direct-sun scale (0 = off)
+    uint traceAll;       // 1 = re-trace every probe each frame
+    uint pad1;
     GPU_PTR_READ(StaticSdfSceneHeader) scene;
 };
 GPU_PUSH(DdgiSdfTracePush, sp);
@@ -43,7 +47,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
     // Incremental tracing (see ddgi_trace.cs.hlsl): carried probes trace only
     // on their rotating-subset turn; the blend copies the rest.
-    if (sp.reset == 0u) {
+    if (sp.reset == 0u && sp.traceAll == 0u) {
         uint oldProbe;
         const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
                                             int3(sp.deltaX, sp.deltaY, sp.deltaZ), dims, oldProbe);
@@ -82,10 +86,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                     sp.oldIrr, sp.oldDistance,
                     float3(sp.oldOriginX, sp.oldOriginY, sp.oldOriginZ), sp.spacing,
                     uint3(sp.dimX, sp.dimY, sp.dimZ), hit.hitPoint, hit.normal);
-                result.radiance += diffuse * (eIndirect / DDGI_PI) * DDGI_INDIRECT_DAMP;
+                result.radiance += diffuse * (eIndirect / DDGI_PI) * sp.indirectScale;
                 float3 sunDir = frame.env.sunDirection.xyz;
                 float sunLength2 = dot(sunDir, sunDir);
-                if (sunLength2 > 1e-8f && frame.env.sunColor.w > 0.0f) {
+                if (sp.sunScale > 0.0f && sunLength2 > 1e-8f && frame.env.sunColor.w > 0.0f) {
                     sunDir *= rsqrt(sunLength2);
                     float ndl = saturate(dot(hit.normal, sunDir));
                     if (ndl > 0.0f) {
@@ -98,7 +102,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                             result.flags = 3;
                         } else if (!shadow.valid) {
                             result.radiance += diffuse * frame.env.sunColor.rgb *
-                                (frame.env.sunColor.w * ndl / DDGI_PI);
+                                (frame.env.sunColor.w * ndl / DDGI_PI) * sp.sunScale;
                         }
                     }
                 }

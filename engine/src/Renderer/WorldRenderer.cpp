@@ -5187,6 +5187,28 @@ void WorldRenderer::RebuildDdgiVolumes() {
         {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, 60.0f},
     };
 
+    // DDGI quality/control knobs (read once; env-only until a UI lands):
+    //   TOURMALINE_DDGI_INDIRECT   E_indirect feedback scale (0..1, default 0.5)
+    //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
+    //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
+    //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
+    static const float s_ddgiIndirect = [] {
+        const char* e = std::getenv("TOURMALINE_DDGI_INDIRECT");
+        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 0.5f;
+    }();
+    static const float s_ddgiSun = [] {
+        const char* e = std::getenv("TOURMALINE_DDGI_SUN");
+        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 1.0f;
+    }();
+    static const uint32_t s_ddgiTraceAll = [] {
+        const char* e = std::getenv("TOURMALINE_DDGI_TRACE_ALL");
+        return (e && std::strcmp(e, "1") == 0) ? 1u : 0u;
+    }();
+    static const float s_ddgiHysteresis = [] {
+        const char* e = std::getenv("TOURMALINE_DDGI_HYSTERESIS");
+        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 0.95f;
+    }();
+
     for (uint32_t c = 0; c < smvk::ddgi::kDdgiCascadeCount; ++c) {
         smvk::ddgi::Grid grid{};
         // Origin is camera-snapped by UpdateDdgiCascades on the first frame.
@@ -5199,7 +5221,10 @@ void WorldRenderer::RebuildDdgiVolumes() {
         grid.dims[2] = cascades[c].dims[2];
         grid.rays = 128u;
         grid.maxDistance = cascades[c].maxDistance;
-        grid.hysteresis = 0.95f;
+        grid.hysteresis = s_ddgiHysteresis;
+        grid.indirectScale = s_ddgiIndirect;
+        grid.sunScale = s_ddgiSun;
+        grid.traceAll = s_ddgiTraceAll;
 
         smvk::ddgi::Volume vol{};
         if (!vol.Create(*m_context, *m_rendergraph, grid, size_t(128u) << 20, ddgiBackend)) {

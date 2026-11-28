@@ -270,7 +270,11 @@ struct Volume {
                                  uint32_t(reset),
                                  0u,
                                  positions,
-                                 indices};
+                                 indices,
+                                 grid.indirectScale,
+                                 grid.sunScale,
+                                 grid.traceAll,
+                                 0u};
             if (backend == TraceBackend::StaticSdf) {
                 BufferSyncRequest req{};
                 req.barrierMasks.accessMask = AccessFlags::ShaderRead;

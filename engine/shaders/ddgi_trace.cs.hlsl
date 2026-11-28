@@ -25,6 +25,10 @@ struct DdgiTracePush {
     uint pad;
     GPU_PTR_READ(GpuPositions) positions; // static vertex positions (hit normal)
     GPU_PTR_READ(GpuIndices) indices;     // static triangle indices (hit normal)
+    float indirectScale; // E_indirect feedback scale (0 = off)
+    float sunScale;      // direct-sun scale (0 = off)
+    uint traceAll;       // 1 = re-trace every probe each frame (no 1/4 subset)
+    uint pad1;
 };
 GPU_PUSH(DdgiTracePush, sp);
 
@@ -41,7 +45,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // probes and the reset frame trace everything. Skipped probes leave the
     // scratch stale — the blend copies the carried history instead.
     const float3 offset = sp.relocation.Get().values[probe].xyz;
-    if (sp.reset == 0u) {
+    if (sp.reset == 0u && sp.traceAll == 0u) {
         uint oldProbe;
         const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
                                             int3(sp.deltaX, sp.deltaY, sp.deltaZ), dims, oldProbe);
@@ -117,11 +121,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             // Damp the multi-bounce feedback: with a one-frame-stale read and
             // the 4-frame incremental re-trace cycle, an undamped feedback gain
             // ~1 on bright surfaces oscillates frame-to-frame (dim/bright).
-            result.radiance += diffuse * (eIndirect / DDGI_PI) * DDGI_INDIRECT_DAMP;
+            result.radiance += diffuse * (eIndirect / DDGI_PI) * sp.indirectScale;
 
             float3 sunDir = frame.env.sunDirection.xyz;
             const float sunLen2 = dot(sunDir, sunDir);
-            if (sunLen2 > 1e-8f && frame.env.sunColor.w > 0.0f) {
+            if (sp.sunScale > 0.0f && sunLen2 > 1e-8f && frame.env.sunColor.w > 0.0f) {
                 sunDir *= rsqrt(sunLen2);
                 const float ndl = saturate(dot(normal, sunDir));
                 if (ndl > 0.0f) {
@@ -137,7 +141,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                         (sunQ.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
                     if (!occluded)
                         result.radiance += diffuse * frame.env.sunColor.rgb *
-                            (frame.env.sunColor.w * ndl / DDGI_PI);
+                            (frame.env.sunColor.w * ndl / DDGI_PI) * sp.sunScale;
                 }
             }
         }

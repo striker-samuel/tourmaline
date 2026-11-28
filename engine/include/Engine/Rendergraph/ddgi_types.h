@@ -84,6 +84,12 @@ struct Grid {
     uint32_t rays = 128;
     float maxDistance = 20.0f;
     float hysteresis = 0.95f;
+    // Quality/control knobs (TOURMALINE_DDGI_*): E_indirect feedback scale,
+    // direct-sun scale, and trace-all (1 = re-trace every probe each frame,
+    // disabling the rotating 1/4 subset).
+    float indirectScale = 0.5f;
+    float sunScale = 1.0f;
+    uint32_t traceAll = 0;
 };
 
 struct alignas(16) RaySample {
@@ -166,6 +172,11 @@ struct TracePush {
     // RT hit-normal fetch (the same buffers the BLAS references). Unused by
     // the SDF backend (zero there).
     uint64_t positions = 0, indices = 0;
+    // Tuning knobs: E_indirect feedback scale, direct-sun scale, trace-all.
+    float indirectScale = 0.5f;
+    float sunScale = 1.0f;
+    uint32_t traceAll = 0;
+    uint32_t pad1 = 0;
 };
 // Fixed choice per volume/dispatch, not a per-ray switch.
 enum class TraceBackend : uint8_t { HardwareRT, StaticSdf };
@@ -174,8 +185,8 @@ struct SdfTracePush {
     TracePush trace{};
     uint64_t sceneAddress = 0;
 };
-static_assert(sizeof(TracePush) == 136 && offsetof(TracePush, oldOriginX) == 88);
-static_assert(sizeof(SdfTracePush) == 144 && offsetof(SdfTracePush, sceneAddress) == 136);
+static_assert(sizeof(TracePush) == 152 && offsetof(TracePush, oldOriginX) == 88);
+static_assert(sizeof(SdfTracePush) == 160 && offsetof(SdfTracePush, sceneAddress) == 152);
 
 struct BlendPush {
     uint64_t scratch = 0, oldIrr = 0, oldDistance = 0, newIrr = 0, newDistance = 0;
@@ -200,7 +211,7 @@ struct RelocatePush {
     uint32_t pad = 0;
 };
 static_assert(sizeof(RelocatePush) == 48 && offsetof(RelocatePush, maxDistance) == 40);
-static_assert(sizeof(TracePush) == 136 && offsetof(TracePush, maxDistance) == 48);
+static_assert(sizeof(TracePush) == 152 && offsetof(TracePush, maxDistance) == 48);
 static_assert(sizeof(BlendPush) == 96 && offsetof(BlendPush, deltaX) == 60 &&
               offsetof(BlendPush, relocation) == 88);
 
