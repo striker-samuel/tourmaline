@@ -47,6 +47,18 @@ class DdgiContractTests(unittest.TestCase):
             source = (SHADERS / name).read_text(encoding="utf-8")
             self.assertIn("DdgiSameOrigin(", source, name)
 
+    def test_baked_far_cascade_contract(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertIn("float DdgiOuterWeight(", sample)
+        self.assertIn("1.0f - smoothstep(", sample)
+        self.assertIn("ambient = lerp(ambient, ddgiAmbient, dynamicWeight)", lit)
+        self.assertIn("if (!isBlendMat && dynamicWeight > 0.0f)", lit)
+
+    def test_full_trace_blends_all_probes(self):
+        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("sameOrigin && sp.traceAll == 0u", blend)
+
     def test_reset_and_scroll_contract(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
         self.assertNotIn("seedDist", blend)

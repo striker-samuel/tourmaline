@@ -4518,19 +4518,21 @@ class WorldRenderer : public IRenderer {
     // isolation: the sky flag also gates the GI-volume composite's sky
     // base in the lit shader).
     bool IblWanted() const {
-        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl;
+        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
+               m_ambientMode == AmbientMode::Ddgi;
     }
+    // The last DDGI cascade is the resident, world-space baked field.
+    // Keep it available even when ray queries or the dynamic volume fail.
     bool ProbesWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
-               m_ambientMode == AmbientMode::Probes;
+               m_ambientMode == AmbientMode::Probes || m_ambientMode == AmbientMode::Ddgi;
     }
     bool LmWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
                m_ambientMode == AmbientMode::Lightmaps;
     }
     bool RegWanted() const {
-        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
-               m_ambientMode == AmbientMode::Probes;
+        return ProbesWanted();
     }
     // GiActive() — the legacy .sggi octree gate — is DELETED with the
     // loader (stage 3 of the octree retirement): frame.giEnabled is
@@ -5093,8 +5095,8 @@ class WorldRenderer : public IRenderer {
     bool m_rayTracedSunShadowsEnabled = false;
     bool m_opacityMicromapsEnabled = true;
     // ---- DDGI runtime state (the mode switch + update bookkeeping).
-    // DDGI is selected through AmbientMode::Ddgi (the GI source is a
-    // single, mutually-exclusive choice: baked / DDGI / sky IBL / off).
+    // DDGI is selected through AmbientMode::Ddgi. Dynamic probes replace
+    // the resident baked far field where valid, never add to it.
     // m_ddgiWriteSlot ping-pongs the history buffers, m_ddgiUpdateIndex
     // rotates the ray set, m_ddgiReset clears history on the first frame
     // and after a world/grid change. The GPU VolumeDesc list (the lit
