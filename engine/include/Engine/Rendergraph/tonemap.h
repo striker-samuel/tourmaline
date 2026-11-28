@@ -120,7 +120,10 @@ struct TonemapDesc {
     bool displayTestPattern = false;
     const char* name = "Tonemap";
     // Screen-space optical ghosts/halo from the bloom bright pass. Zero disables.
-    float lensFlareIntensity = 0.15f;
+    // Disabled by default (0.0): the texture-driven ghosts/halo produced
+    // negative-artifact speckles in the composite; re-enable after the tint
+    // math is fixed.
+    float lensFlareIntensity = 0.0f;
 };
 
 // Default SPVs (fullscreen-triangle VS + tonemap PS).
