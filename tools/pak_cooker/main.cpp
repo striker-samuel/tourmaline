@@ -91,7 +91,6 @@
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/navmesh.h> // ParseAudioGraphText (the --content audiograph gate)
 #include <Engine/Asset/pak.h>
-#include <Engine/Asset/sdf.h> // the --content SDF validation gate
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/spriteset.h>
 #include <Engine/Asset/state_machine.h>
@@ -2426,10 +2425,11 @@ int Run(const PakArgs& c) {
         smvk::WorldPage& c = *sc;
         if (c.m_hierarchy.hierarchy.empty())
             continue;
-        const bool hasAuthoredMarks = c.m_hierarchy.staticRoot.size() == c.m_hierarchy.hierarchy.size() &&
-                                      std::any_of(c.m_hierarchy.staticRoot.begin(),
-                                                  c.m_hierarchy.staticRoot.end(),
-                                                  [](uint8_t v) { return v != 0; });
+        const bool hasAuthoredMarks =
+            c.m_hierarchy.staticRoot.size() == c.m_hierarchy.hierarchy.size() &&
+            std::any_of(c.m_hierarchy.staticRoot.begin(),
+                        c.m_hierarchy.staticRoot.end(),
+                        [](uint8_t v) { return v != 0; });
         if (hasAuthoredMarks)
             continue; // authored: preserve verbatim
         if (c.hasSkeleton || !c.m_hierarchy.animClipRefs.empty())
@@ -3128,23 +3128,6 @@ int Run(const PakArgs& c) {
         std::string ext = vfsPath.substr(vfsPath.rfind('.'));
         for (char& ch : ext)
             ch = char(std::tolower(static_cast<unsigned char>(ch)));
-        if (ext == ".sdf") {
-            // A first-class binary SDF blob, not an image texture.
-            // Validate before publishing; runtime reads verbatim by VFS path.
-            ::tour::asset::SdfAsset sdf;
-            std::string reason;
-            if (!::tour::asset::ParseSdfAsset(bytes->data(), bytes->size(), sdf, reason)) {
-                tool::err() << "Content-set SDF invalid: " << reason << " (" << vfsPath << ")"
-                            << std::endl;
-                return 1;
-            }
-            if (!writer.AddBlob(::tour::asset::PakAssetKind::Sdf, vfsPath, std::move(*bytes))) {
-                tool::err() << "Content-set SDF AddBlob failed: " << vfsPath << std::endl;
-                return 1;
-            }
-            tool::out() << "Embedded content-set SDF " << vfsPath << "\n";
-            continue;
-        }
         if (ext == ".wav") {
             // A SOUND asset: raw .wav bytes as a Sound-kind blob (the
             // second VFS-addressable kind - PakBackend serves it by

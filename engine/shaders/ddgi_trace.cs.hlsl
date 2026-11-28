@@ -113,8 +113,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             if (dot(normal, direction) > 0.0f)
                 normal = -normal; // face the air side (toward the ray origin)
 
-            // Hit lighting matches the SDF tracer (ddgi_trace_sdf.cs.hlsl):
-            // emissive + multi-bounce E_indirect feedback + shadow-tested
+            // Hit lighting: emissive + multi-bounce E_indirect feedback +
+            // shadow-tested
             // direct sun. No constant sky term — interior surfaces stay dark
             // because the previous frame's field there is dark.
             result.radiance = baseColor * emissive;

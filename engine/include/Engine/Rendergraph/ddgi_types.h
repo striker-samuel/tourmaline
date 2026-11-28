@@ -187,15 +187,11 @@ struct TracePush {
     uint32_t traceAll = 0;
     uint32_t pad1 = 0;
 };
-// Fixed choice per volume/dispatch, not a per-ray switch.
-enum class TraceBackend : uint8_t { HardwareRT, StaticSdf };
+// Fixed choice per volume/dispatch, not a per-ray switch. Hardware RT is the
+// only backend (the SDF octree tracer was removed).
+enum class TraceBackend : uint8_t { HardwareRT };
 
-struct SdfTracePush {
-    TracePush trace{};
-    uint64_t sceneAddress = 0;
-};
 static_assert(sizeof(TracePush) == 152 && offsetof(TracePush, oldOriginX) == 88);
-static_assert(sizeof(SdfTracePush) == 160 && offsetof(SdfTracePush, sceneAddress) == 152);
 
 struct BlendPush {
     uint64_t scratch = 0, oldIrr = 0, oldDistance = 0, newIrr = 0, newDistance = 0;

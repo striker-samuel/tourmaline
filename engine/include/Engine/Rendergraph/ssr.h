@@ -116,8 +116,8 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -177,10 +177,6 @@ struct SsrDesc {
     // tone map. Wasteful by design (a second full-res RGBA16F target +
     // write), debug-only. The Ensure recreates the chain on flips of
     // this flag (the target exists only while on).
-    // Optional STATIC SDF geometry fallback when screen-space rays miss.
-    // Both BDAs must be nonzero and count > 0; default OFF, byte-for-byte
-    // legacy SSR otherwise. The SDF uploader owns the frozen buffers.
-    uint64_t staticSdfSceneAddr = 0; // BDA of 32-byte static-scene header
     bool debugContrib = false;
     const char* name = "ssr";
     const char* viewName = "ssrView";
@@ -250,11 +246,8 @@ struct SsrIntersectPush {
     // tinted-Fresnel source. UINT32_MAX = the flat-F0 fallback (the
     // layer absent / the G-buffer leg off) — today's behavior.
     uint32_t gbuffer2TextureIndex = UINT32_MAX;
-    uint32_t staticSdfEnabled = 0;   // 0 = no SDF scene pointer
-    uint64_t staticSdfSceneAddr = 0; // offset 120, 8-aligned, push totals 128 B
 };
-static_assert(sizeof(SsrIntersectPush) == 128);
-static_assert(offsetof(SsrIntersectPush, staticSdfSceneAddr) == 120);
+static_assert(sizeof(SsrIntersectPush) == 120);
 
 // Must match ssr_copy.frag.hlsl SsrCopyPush (24 bytes) — the
 // radiance-buffer -> raw blit.
@@ -625,11 +618,11 @@ struct ScreenSpaceReflections {
     ShaderProgram separableBlurProgram{}; // H+V twin (one program, axis via push)
     ShaderProgram temporalProgram{};
     ShaderProgram composeProgram{};
-    ShaderProgram composeDbgProgram{};   // optional (missing .dbg.spv -> empty)
-    ShaderProgram classifyProgram{};     // compute, 8x8 groups
-    ShaderProgram indirectProgram{};     // compute, 1x1x1
-    ShaderProgram intersectProgram{};    // compute, indirect 8x8 groups
-    ShaderProgram copyProgram{};         // fullscreen FS (tonemap VS + the copy PS)
+    ShaderProgram composeDbgProgram{}; // optional (missing .dbg.spv -> empty)
+    ShaderProgram classifyProgram{};   // compute, 8x8 groups
+    ShaderProgram indirectProgram{};   // compute, 1x1x1
+    ShaderProgram intersectProgram{};  // compute, indirect 8x8 groups
+    ShaderProgram copyProgram{};       // fullscreen FS (tonemap VS + the copy PS)
 
     struct SeparableBlurFrame {
         ShaderProgram* program = nullptr;
@@ -638,8 +631,7 @@ struct ScreenSpaceReflections {
     static void RecordSeparableBlur(CommandBuffer& cmd,
                                     const FrameContext& fc,
                                     const PassData& pd) {
-        const SeparableBlurFrame& f =
-            fc.rg->FrameData().Get<SeparableBlurFrame>(pd.frameSlot);
+        const SeparableBlurFrame& f = fc.rg->FrameData().Get<SeparableBlurFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
                                ::tour::vertex_layouts::Empty,
                                DepthSettings::Disabled(),
@@ -700,8 +692,7 @@ struct ScreenSpaceReflections {
     }
     // Fullscreen-triangle render passes (copy / temporal / depth-history /
     // compose): identical body, only the push payload type differs.
-    template <typename Push>
-    struct RenderFrame {
+    template <typename Push> struct RenderFrame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -1512,8 +1503,7 @@ struct ScreenSpaceReflections {
                     recvRead.barrierMasks.stageMask = PipelineStageBit_Fragment;
                     pass.AddBufferHint(receiverDataLogical, recvRead);
                 }
-                SeparableBlurFrame& frame =
-                    rg.PassFrameData<SeparableBlurFrame>(pass);
+                SeparableBlurFrame& frame = rg.PassFrameData<SeparableBlurFrame>(pass);
                 frame.program = const_cast<ShaderProgram*>(&separableBlurProgram);
                 frame.push = push;
                 pass.SetRecordFn(&RecordSeparableBlur);
@@ -1733,8 +1723,6 @@ struct ScreenSpaceReflections {
             push.rayCounterAddr = rayCounterAddr;
             push.radianceAddr = radianceAddr;
             push.ssrHzbAddr = hzbOn ? hzbAddr : 0;
-            push.staticSdfEnabled = overrideDesc.staticSdfSceneAddr != 0 ? 1u : 0u;
-            push.staticSdfSceneAddr = overrideDesc.staticSdfSceneAddr;
             push.hdrTextureIndex = hdrBindlessIndex;
             push.depthTextureIndex = depthBindlessIndex;
             push.samplerIndex = linearSamplerIndex;
@@ -1898,8 +1886,8 @@ struct ScreenSpaceReflections {
             }
             RenderFrame<SsrComposePush>& frame =
                 rg.PassFrameData<RenderFrame<SsrComposePush>>(pass);
-            frame.program = const_cast<ShaderProgram*>(
-                contribDbgOn ? &composeDbgProgram : &composeProgram);
+            frame.program =
+                const_cast<ShaderProgram*>(contribDbgOn ? &composeDbgProgram : &composeProgram);
             frame.push = push;
             pass.SetRecordFn(&RecordRender<SsrComposePush>);
         }
@@ -2085,8 +2073,6 @@ struct ScreenSpaceReflections {
             push.rayCounterAddr = rayCounterAddr;
             push.radianceAddr = radianceAddr;
             push.ssrHzbAddr = hzbOn ? hzbAddr : 0;
-            push.staticSdfEnabled = overrideDesc.staticSdfSceneAddr != 0 ? 1u : 0u;
-            push.staticSdfSceneAddr = overrideDesc.staticSdfSceneAddr;
             push.hdrTextureIndex = hdrBindlessIndex;
             push.depthTextureIndex = depthBindlessIndex;
             push.samplerIndex = linearSamplerIndex;
@@ -2298,8 +2284,8 @@ struct ScreenSpaceReflections {
             }
             RenderFrame<SsrComposePush>& frame =
                 rg.PassFrameData<RenderFrame<SsrComposePush>>(pass);
-            frame.program = const_cast<ShaderProgram*>(
-                contribDbgOn ? &composeDbgProgram : &composeProgram);
+            frame.program =
+                const_cast<ShaderProgram*>(contribDbgOn ? &composeDbgProgram : &composeProgram);
             frame.push = push;
             pass.SetRecordFn(&RecordRender<SsrComposePush>);
         }

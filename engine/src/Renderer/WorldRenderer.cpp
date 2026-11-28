@@ -845,8 +845,8 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
 // ---- Screen-adaptive screen-space probes (#410) pass plumbing (mirrors ddgi.h) ----
 namespace {
 struct SsProbesPush {
-    uint64_t frameUniforms = 0, sceneAddress = 0; // SDF backend scene
-    uint64_t rayMaterials = 0;                    // RT backend material buffer
+    uint64_t frameUniforms = 0;
+    uint64_t rayMaterials = 0; // RT backend material buffer
     uint32_t depthTextureIndex = 0;
     uint32_t prevImageIndex = 0;    // history[writeSlot ^ 1] (sampled read)
     uint32_t outImageIndex = 0;     // history[writeSlot] (storage write)
@@ -1267,8 +1267,6 @@ bool WorldRenderer::onAttach() {
             m_debugView = ViewMode::ClippingShadows;
         else if (dv == "clipbright" || dv == "clippinghighlights" || dv == "highlightclip")
             m_debugView = ViewMode::ClippingHighlights;
-        else if (dv == "sdf" || dv == "sdfscene" || dv == "sdf_scene")
-            m_debugView = ViewMode::SdfScene;
         // DDGI irradiance debug view (the sampled probe irradiance with the
         // volumetric/distance visualization; the DdgiActive pin must be on,
         // TOURMALINE_DDGI=1, or the view silently shows Lit).
@@ -1493,18 +1491,6 @@ bool WorldRenderer::onAttach() {
     if (const char* ssrBlurEnv = std::getenv("TOURMALINE_SSR_BLUR")) {
         m_ssrBlurMode = std::atoi(ssrBlurEnv) != 0 ? 1 : 0;
     }
-    // Static SDF reflections: CPU-baked sidecars, GPU volume upload,
-    // and a STATIC-ONLY compute fallback for failed screen-space rays.
-    // Opt-in until SDF resolution/performance are validated on GPU.
-    if (const char* sdfEnv = std::getenv("TOURMALINE_SDF_REFLECTIONS"))
-        m_staticSdfReflectionsEnabled = std::atoi(sdfEnv) != 0;
-    // SdfScene debug-view headless pins (the ImGui controls, for capture
-    // sweeps without UI): trace distance (world units) + color mode.
-    if (const char* sdfTraceEnv = std::getenv("TOURMALINE_SDF_MAX_TRACE"))
-        m_sdfDebugMaxTrace = glm::clamp(float(std::atof(sdfTraceEnv)), 1.0f, 1000.0f);
-    if (const char* sdfColorEnv = std::getenv("TOURMALINE_SDF_COLOR_MODE"))
-        m_sdfDebugColorMode = static_cast<uint32_t>(std::atoi(sdfColorEnv));
-
     if (const char* iblEnv = std::getenv("TOURMALINE_IBL")) {
         // Mute the analytic sky ambient (any ambient mode -> off;
         // All carries sky + baked, so muting kills all ambient).
@@ -1581,14 +1567,6 @@ bool WorldRenderer::onAttach() {
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << a
                       << " (all|baked|lightmaps|probes|skyibl|off)\n";
         std::cerr << "[WorldRenderer] ambient source: " << AmbientModeName(m_ambientMode) << "\n";
-    }
-    // Screen-space probes trace backend: SDF octree (default) or hardware
-    // TLAS/BLAS ray query (needs ray queries + the shared RT world).
-    if (const char* be = std::getenv("TOURMALINE_SSPROBES_BACKEND")) {
-        const std::string_view b = trimEnv(be);
-        m_ssProbesRtBackend = (b == "rt" || b == "hardware" || b == "tlas");
-        std::cerr << "[WorldRenderer] screen-space probes backend: "
-                  << (m_ssProbesRtBackend ? "hardware RT (TLAS/BLAS)" : "SDF octree") << "\n";
     }
     // Screen-space probes quality: power-of-two tile size, via a named preset
     // (ultra/high/medium/low/vlow) or a direct pixel size (TOURMALINE_SSPROBES_TILE).
@@ -2346,13 +2324,6 @@ bool WorldRenderer::onAttach() {
         std::cerr << "[WorldRenderer] default_water_debug unavailable - Water preview falls back "
                      "to Lit\n";
     }
-    try {
-        auto sdfCode = smvk::shaders::Read("content/shaders/default_sdf_debug.frag.hlsl.spv");
-        m_resources.fragSdfDebugShader = m_context->CreateShaderModule(sdfCode, "fragSdfDebug");
-    } catch (...) {
-        std::cerr
-            << "[WorldRenderer] default_sdf_debug unavailable - SDF scene view falls back to Lit\n";
-    }
     // Shading debug-view program pairs: ONE pairing rule for every
     // flat FS — the direct twin (default.vert + FS) rides the direct
     // fallback leg, the filtered twin (gfxfiltered.vert + FS, via
@@ -2397,7 +2368,6 @@ bool WorldRenderer::onAttach() {
             {DebugFs::Sss, m_resources.fragSssDebugShader},
             {DebugFs::Hair, m_resources.fragHairDebugShader},
             {DebugFs::Water, m_resources.fragWaterDebugShader},
-            {DebugFs::Sdf, m_resources.fragSdfDebugShader},
         };
         for (const auto& [slot, frag] : slots) {
             auto& pair = m_resources.debugPrograms[size_t(slot)];
@@ -3484,8 +3454,6 @@ void WorldRenderer::onDetach() {
     m_viewportResources.motionBlur.Destroy(*m_rendergraph);
     m_viewportResources.dof.Destroy(*m_rendergraph);
     m_viewportResources.ssr.Destroy(*m_rendergraph);
-    m_staticSdfGpu.Clear();
-    m_ddgiSdfGpu.Clear();
     m_viewportResources.planarReflections.Destroy(*m_rendergraph);
     for (const auto& imported : m_planarCaptureImports)
         m_rendergraph->FreeImageView(imported.second);
@@ -4644,8 +4612,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                      frameUniformsAddress,
                                      rayMaterials,
                                      positions,
-                                     indices,
-                                     nullptr);
+                                     indices);
     m_ddgiBakeQueue.Complete(*job, true);
     if (job->iteration + 1 >= m_ddgiBakeIterations) {
         m_ddgiBakeDownloadSlot = job->iteration & 1u;
@@ -6696,13 +6663,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
                                   currentFrame * sizeof(smvk::ddgi::DdgiParams));
     data.ddgiParams = m_context->GetBufferDeviceAddress(m_resources.ddgiParams) +
                       currentFrame * sizeof(smvk::ddgi::DdgiParams);
-    // Static-SDF reflection scene: the SdfScene debug view reads this header
-    // BDA (0 while the frozen-topology SDF residency isn't published yet).
-    const uint64_t staticSdfAddr = m_staticSdfGpu.SceneAddress(*m_context);
-    data.staticSdfScene = staticSdfAddr;
-    data.staticSdfEnabled = staticSdfAddr != 0u ? 1u : 0u;
-    data.staticSdfMaxTrace = m_sdfDebugMaxTrace;
-    data.staticSdfColorMode = m_sdfDebugColorMode;
     data.ssProbesEnabled = (m_ambientMode == AmbientMode::SsProbes && m_ssProbesReady) ? 1u : 0u;
     data.ssProbesImageIndex = m_ssProbesBlurIndex; // Main samples the smoothed copy
     data.ssProbesTileGrid = m_ssProbesTileCountX | (m_ssProbesTileCountY << 16);
@@ -14693,12 +14653,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_ssrLastBlurMode = m_ssrBlurMode;
         smvk::SsrTaaInvalidateHistory(m_ssrTaa);
     }
-    // A mode flip changes the reflection source even if the camera and
-    // blur filter did not: discard incompatible old SSR history.
-    if (m_staticSdfLastEnabled != m_staticSdfReflectionsEnabled) {
-        m_staticSdfLastEnabled = m_staticSdfReflectionsEnabled;
-        smvk::SsrTaaInvalidateHistory(m_ssrTaa);
-    }
     // Detect cuts at render cadence, before the temporal snapshots and
     // the frame uniforms read previous-view state. External camera drives
     // and explicit NotifyCameraCut() calls share this reset path.
@@ -14956,7 +14910,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
     if ((m_rayTracedSunShadowsEnabled || m_ambientMode == AmbientMode::Ddgi ||
-         (m_ambientMode == AmbientMode::SsProbes && m_ssProbesRtBackend)) &&
+         m_ambientMode == AmbientMode::SsProbes) &&
         m_context->SupportsRayQueries() && m_world) {
         // Impostor RT-proxy swap (experimental, opt-in): TOURMALINE_IMPOSTOR=1
         // swaps distant shadow casters onto their six-view depth proxy BLAS
@@ -20201,35 +20155,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
 
     // ---------------------------------------------------------------------
-    // Static-SDF scene residency. TWO residencies, both updated BEFORE the
-    // passes schedule:
-    //   - m_staticSdfGpu (camera-centric) feeds SSR + the SdfScene debug view.
-    //   - m_ddgiSdfGpu (whole-scene, sibling) feeds the SCREEN-SPACE PROBES
-    //     trace (probes far from the camera trace the real scene). DDGI is
-    //     fully TLAS-based (relocation + trace), so it no longer needs it.
-    // The SSR block below reuses `sdfReady` and only adds its own gating.
-    // ---------------------------------------------------------------------
-    const glm::vec3 sdfEye = glm::vec3(m_cameraPositioner.cameraPosition_);
-    const bool sdfResidencyWanted =
-        m_staticSdfReflectionsEnabled || m_debugView == ViewMode::SdfScene;
-    bool sdfReady = false;
-    if (sdfResidencyWanted && m_world) {
-        sdfReady = m_staticSdfGpu.Update(*m_context, *m_world, sdfEye);
-        // Camera-cell republishing changes the set of reflected objects;
-        // old SSSR temporal history is not compatible with a different
-        // instance list.
-        if (m_staticSdfGpu.Generation() != m_staticSdfSeenGeneration) {
-            m_staticSdfSeenGeneration = m_staticSdfGpu.Generation();
-            smvk::SsrTaaInvalidateHistory(m_ssrTaa);
-        }
-    }
-    bool ddgiSdfReady = false;
-    if (m_ambientMode == AmbientMode::SsProbes && m_world) {
-        m_ddgiSdfGpu.SetWholeScene(true);
-        ddgiSdfReady = m_ddgiSdfGpu.Update(*m_context, *m_world, sdfEye);
-    }
-
-    // ---------------------------------------------------------------------
     // DDGI (dynamic diffuse GI, Rendergraph/ddgi.h): two camera-following
     // cascade volumes (fine + coarse). The trace + blend passes are emitted
     // BEFORE Main so the lit body samples the freshly-written
@@ -20267,9 +20192,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
             vol.grid.hysteresis = m_ddgiHysteresis;
             vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
-            // Relocation + trace are TLAS-based (no SDF): the StaticSdf backend
-            // stays reachable via the TraceBackend enum but is not the DDGI
-            // path here, so no SDF input is passed.
+            // Relocation + trace are TLAS-based.
             vol.AddPasses(*m_rendergraph,
                           frameUniformsAddress,
                           m_ddgiWriteSlot,
@@ -20277,8 +20200,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                           volReset,
                           rayMaterials,
                           positions,
-                          indices,
-                          nullptr);
+                          indices);
             vol.resetPending = false;
         }
         if (!m_ddgiVolumes.empty()) {
@@ -20301,7 +20223,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // owner. Amortizing the trace over 4 frames keeps the per-frame ray
     // budget near the #410 spec's ~4k rays while the EMA converges the field.
     // ---------------------------------------------------------------------
-    const bool ssProbesWants = m_ambientMode == AmbientMode::SsProbes && m_world && ddgiSdfReady;
+    const bool ssProbesWants = m_ambientMode == AmbientMode::SsProbes && m_world;
     if (ssProbesWants) {
         const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
         const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
@@ -20425,22 +20347,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_ssProbesTileCountY = tileGridY;
             m_ssProbesUpdateIndex = 0;
         }
-        if (m_ssProbesModule.empty() || m_ssProbesModuleBackendRt != m_ssProbesRtBackend) {
-            // (Re)load the trace module when the backend changes (the SDF and
-            // RT variants are separate compiled pipelines).
+        if (m_ssProbesModule.empty()) {
             m_ssProbesModule = {};
             m_ssProbesProgram = smvk::ShaderProgram();
             m_ssProbesModule = m_context->CreateShaderModule(
-                smvk::shaders::Read(m_ssProbesRtBackend ? "content/shaders/ssprobes_rt.cs.hlsl.spv"
-                                                        : "content/shaders/ssprobes.cs.hlsl.spv"),
-                "ssProbes");
+                smvk::shaders::Read("content/shaders/ssprobes_rt.cs.hlsl.spv"), "ssProbes");
             if (!m_ssProbesModule.empty()) {
                 smvk::Shader s{.module = m_ssProbesModule,
                                .entryPoint = "mainCS",
                                .stage = smvk::ShaderStage::Compute};
                 m_ssProbesProgram = {.shaders = {s}, .shaderCount = 1};
             }
-            m_ssProbesModuleBackendRt = m_ssProbesRtBackend;
         }
         if (m_ssProbesBlurModule.empty()) {
             m_ssProbesBlurModule = m_context->CreateShaderModule(
@@ -20466,7 +20383,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const uint32_t cur = m_ssProbesWriteSlot;
             const uint32_t prev = cur ^ 1u;
             auto& pass = m_rendergraph->AddComputePass("SsProbesTrace");
-            const uint64_t sdfSceneAddr = m_ddgiSdfGpu.SceneAddress(*m_context);
             const uint32_t depthIndex = m_viewportResources.renderDepth.bindlessIndex;
             {
                 // The opaque depth, read as a sampled texture from compute
@@ -20515,8 +20431,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             SsProbesPush push{};
             push.frameUniforms = frameUniformsAddress;
-            push.sceneAddress = m_ssProbesRtBackend ? 0 : sdfSceneAddr;
-            push.rayMaterials = m_ssProbesRtBackend ? m_context->RayTracingMaterialAddress() : 0;
+            push.rayMaterials = m_context->RayTracingMaterialAddress();
             push.depthTextureIndex = depthIndex;
             push.prevImageIndex = m_ssProbesImageIndex[prev];
             push.outImageIndex = m_ssProbesImageIndex[cur];
@@ -21757,16 +21672,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                            !m_viewportResources.renderDepth.logicalView.empty() &&
                            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
                            m_ssrIntensity > 0.0f && !DebugVisualizationActive();
-        // Static-SDF scene residency is shared by the SSSR trace AND the
-        // SdfScene debug view (and now the DDGI SDF backend). It was already
-        // updated BEFORE the DDGI block above; here we only publish the SSR
-        // half: the per-ray octree FALLBACK is gated on
-        // m_staticSdfReflectionsEnabled so F1 Lit doesn't pay the SDF cost
-        // just because the residency exists for a debug view.
-        if (sdfReady && m_staticSdfReflectionsEnabled) {
-            // One scene-header BDA, keeping SSR at 128 B.
-            ssrDesc.staticSdfSceneAddr = m_staticSdfGpu.SceneAddress(*m_context);
-        }
         if (ssrOn) {
             // The frozen volume set is rebuilt on world topology changes.
             // Inactive/no-bake scenes keep both addresses zero: the shader

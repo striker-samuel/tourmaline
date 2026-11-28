@@ -55,7 +55,7 @@ authoritative object graph. No per-object virtual calls in draw/trace hot loops.
 | Registry | [WorldChannels.h](../engine/include/Engine/WorldPartition/WorldChannels.h) | Per-world logical channel registry with typed lookup; channel attachment/lifetime and request keys still need production integration |
 | Sparse field | [WorldFields](../engine/include/Engine/WorldFields), [world partition](world_partition.md) | Native bricks, page tables and coarser fallback; GPU-generated update mode reserved |
 | Source ownership | [Map streaming integrator](map_streaming_integrator.md), [epochs](world_tile_streaming_epochs.md) | Direct instance adapter and leases exist; full production resource resolver/async cutover remains open |
-| Derived geometry | StaticSdfGpuScene, ray-tracing RHI, [HLOD](gpu_scene_hlod.md) | Existing RT/SDF paths; HLOD reference selector not complete GPU/asset pipeline |
+| Derived geometry | ray-tracing RHI, [HLOD](gpu_scene_hlod.md) | Existing RT paths; HLOD reference selector not complete GPU/asset pipeline |
 | Persistence | [WorldSerialization contract](gi_assets_tiled_world_contract.md), SMP8 | Indexed per-kind payloads; shared service still a proposal per TODO.md |
 | Invalidation | [bake_inputs.h](../engine/include/Engine/GI/bake_inputs.h), GPUScene transform journal | Existing spatial hashes and incremental change tracking; not yet a shared multi-consumer event stream |
 

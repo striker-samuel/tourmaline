@@ -405,12 +405,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     }
                     ImGui::Checkbox("Screen-space reflections (SSR)", &m_ssrEnabled);
                     if (m_ssrEnabled) {
-                        ImGui::Checkbox("Static SDF off-screen reflections (experimental)",
-                                        &m_staticSdfReflectionsEnabled);
-                        if (m_staticSdfReflectionsEnabled)
-                            ImGui::TextDisabled(
-                                "GPU SDF: %u static opaque instances (baked sidecars only)",
-                                m_staticSdfGpu.InstanceCount());
                         ImGui::SliderInt("Ray steps", &m_ssrSteps, 1, 128);
                         ImGui::SliderInt("Refine steps", &m_ssrRefineSteps, 0, 8);
                         ImGui::SliderFloat("Max distance (m)", &m_ssrMaxDistance, 1.0f, 200.0f);
@@ -1061,7 +1055,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::ClippingShadows,
                         ViewMode::ClippingHighlights,
                         ViewMode::DdgiIrradiance,
-                        ViewMode::SdfScene,
                         ViewMode::ScreenSpaceProbesIrradiance,
                         ViewMode::ScreenSpaceProbesProbes,
                     };
@@ -1099,22 +1092,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (IsSsgiHdrDebugView(m_debugView)) {
                         ImGui::SliderFloat(
                             "SSGI debug exposure (+EV)", &m_ssgiDebugEv, 0.0f, 12.0f, "%.1f");
-                    }
-                    // SDF scene view controls (trace distance + color mode).
-                    if (m_debugView == ViewMode::SdfScene) {
-                        ImGui::SliderFloat(
-                            "SDF trace distance", &m_sdfDebugMaxTrace, 5.0f, 300.0f, "%.0f m");
-                        const char* sdfColorModes[] = {"Base color",
-                                                       "Material id",
-                                                       "Mesh id",
-                                                       "Normal",
-                                                       "Distance",
-                                                       "Roughness",
-                                                       "Metallic",
-                                                       "Emissive"};
-                        int sdfMode = static_cast<int>(m_sdfDebugColorMode);
-                        if (ImGui::Combo("SDF color mode", &sdfMode, sdfColorModes, 8))
-                            m_sdfDebugColorMode = static_cast<uint32_t>(sdfMode);
                     }
                     // Motion vectors (V): the tonemap's debug view —
                     // direction -> hue, magnitude -> intensity, jitter
@@ -1199,8 +1176,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (!autoReach)
                         ImGui::SliderFloat(
                             "Coarse reach (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
-                    ImGui::SliderFloat(
-                        "Cascade cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
+                    ImGui::SliderFloat("Cascade cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
                     if (m_regLoaded || m_giVolumesLoaded) {
                         // All R / F8 stops (including off).
                         // Select Lit so the debug shader is visible.
@@ -2356,12 +2332,6 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "the sampled probe irradiance E (HDR, no albedo);";
             lines[1] = "MAGENTA = outside every volume / no valid probe.";
             lines[2] = "Needs the DDGI GI source active (GI source = DDGI).";
-            break;
-        case ViewMode::SdfScene:
-            title = "Static SDF scene (sphere trace)";
-            lines[0] = "the uploaded static-SDF volume sphere-traced from";
-            lines[1] = "the camera, shaded by base color + a sun term.";
-            lines[2] = "MAGENTA = no SDF residency (no .tsdf sidecars).";
             break;
         default:
             return; // Lit with no overlays - nothing to hint

@@ -11,7 +11,6 @@
 // The C++ side bridges the same file via Engine/Core/Limits.h.
 #include "engine_limits.hlsli"
 #include "ddgi_common.hlsli"
-#include "static_sdf_trace.hlsli"
 
 // Specialization constant IDs (driver will constant-fold these)
 // Must match CPU-side pipeline creation (App::CreatePipelines)
@@ -1059,15 +1058,11 @@ uint decalCount;                                         // 776 0 = decals off
     float4x4 relativeViewProj;   // 3424
     float4 cameraOriginHigh;     // 3488 (double origin .high)
     float4 cameraOriginLow;      // 3504 (double origin .low)
-    GPU_PTR_READ(StaticSdfSceneHeader) staticSdfScene; // 3520 StaticSdfSceneHeader BDA (0 = off)
-    uint staticSdfEnabled;                              // 3528 1 = the BDA above is valid
-    float staticSdfMaxTrace;                            // 3532 SdfScene debug max trace (world)
-    uint staticSdfColorMode;                            // 3536 SdfScene debug color mode
-    uint ssProbesEnabled;                                  // 3540 1 = sample the screen-space probes irradiance
-    uint ssProbesImageIndex;                               // 3544 bindless sampled-image index
-    uint ssProbesTileGrid;                                 // 3548 x | (y << 16) tile grid
-    uint ssProbesDebug;                                    // 3552 1 = raw irradiance, 2 = probe lattice + age
-    uint ssProbesWorldPosIndex;                            // 3556 current-slot world-position image
+    uint ssProbesEnabled;                                   // 3520 1 = sample the screen-space probes irradiance
+    uint ssProbesImageIndex;                                // 3524 bindless sampled-image index
+    uint ssProbesTileGrid;                                  // 3528 x | (y << 16) tile grid
+    uint ssProbesDebug;                                     // 3532 1 = raw irradiance, 2 = probe lattice + age
+    uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
 };
 
 // Deferred-shadow push constants + shared helpers (needs FrameUniforms

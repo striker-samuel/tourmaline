@@ -64,8 +64,6 @@ class DdgiContractTests(unittest.TestCase):
         self.assertNotIn("seedDist", blend)
         self.assertNotIn("seedIrr", blend)
         self.assertIn("if (carry && sp.reset == 0u)", blend)
-        sdf = (SHADERS / "ddgi_trace_sdf.cs.hlsl").read_text(encoding="utf-8")
-        self.assertIn("if (sp.reset == 0u)\n                    eIndirect", sdf)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "ddgi_trace_shared.hlsli"
-#include "static_sdf_trace.hlsli"
 #include "dof.hlsli"
 #include "ssprobes_trace.hlsli"
 
@@ -16,8 +15,7 @@ RWTexture2D<float4> ssProbesStorage[];
 
 struct SsProbesPush {
     GPU_PTR_READ(FrameUniforms) frameUniforms;
-    GPU_PTR_READ(StaticSdfSceneHeader) scene;     // SDF backend scene (0 for RT)
-    GPU_PTR_READ(RayMaterialBuffer) rayMaterials; // RT backend material buffer (0 for SDF)
+    GPU_PTR_READ(RayMaterialBuffer) rayMaterials; // RT backend material buffer
     uint depthTextureIndex;
     uint prevImageIndex;     // history[writeSlot ^ 1] (sampled read)
     uint outImageIndex;      // history[writeSlot] (storage write)
@@ -63,9 +61,6 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
 
     const FrameUniforms frame = sp.frameUniforms.Get();
-#ifndef SSPROBES_RT
-    const StaticSdfSceneHeader scene = sp.scene.Get();
-#endif
     SamplerState smp = samplers[NonUniformResourceIndex(sp.samplerIndex)];
     const float2 uv = (float2(tid.xy) + 0.5f) /
                       float2(float(sp.outWidth), float(sp.outHeight));
@@ -190,11 +185,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         const float3 worldDir = tangent * localDir.x + bitangent * localDir.y +
                                 normal * localDir.z;
 
-#ifdef SSPROBES_RT
         const SsProbeHit hit = SsProbeTrace(sp.rayMaterials, worldPos + normal * bias, worldDir, 3.0f);
-#else
-        const SsProbeHit hit = SsProbeTrace(scene, worldPos + normal * bias, worldDir, 3.0f);
-#endif
 
         float3 L;
         if (!hit.valid) {

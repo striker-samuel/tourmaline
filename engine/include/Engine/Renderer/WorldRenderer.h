@@ -63,7 +63,6 @@
 #include <Engine/Renderer/gpu_visibility_runtime.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
 #include <Engine/Renderer/renderview.h>
-#include <Engine/Renderer/static_sdf_gpu.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Rendergraph/bloom.h>
 #include <Engine/Rendergraph/cascadedshadowmap.h>
@@ -578,12 +577,6 @@ enum class ViewMode : int {
     // DdgiParams::debug flag set (default_lit_body's DDGI debug branch);
     // needs the DDGI GI source active, else it falls back to plain Lit.
     DdgiIrradiance = 33,
-    // Static-SDF reflection scene (combo/env only): a fullscreen sphere-trace
-    // of the uploaded static SDF scene (static_sdf_trace.hlsli) from the
-    // camera, shaded with the SDF instance's base color + a simple sun term.
-    // Renders through the lit path with the SDF debug FS swap; needs the
-    // static SDF residency published (frame.staticSdfScene), else MAGENTA.
-    SdfScene = 34,
     // Screen-adaptive screen-space probes irradiance (combo/env only): the raw screen-space probes
     // surface-cache irradiance E at each lit pixel (HDR, no albedo) —
     // rendered through the LIT path with the SsProbes debug flag set. Needs the
@@ -701,7 +694,6 @@ enum class DebugFs : int {
     Sss,   // default_sss_debug
     Hair,  // default_hair_debug
     Water, // default_water_debug
-    Sdf,   // default_sdf_debug (fullscreen static-SDF sphere trace)
     Count
 };
 
@@ -747,8 +739,6 @@ enum class DebugFs : int {
         return DebugFs::Hair;
     case ViewMode::WaterPreview:
         return DebugFs::Water;
-    case ViewMode::SdfScene:
-        return DebugFs::Sdf;
     default:
         return std::nullopt;
     }
@@ -1256,25 +1246,14 @@ struct FrameUniforms {
     glm::mat4 relativeViewProj{}; // 3424
     glm::vec4 cameraOriginHigh{}; // 3488
     glm::vec4 cameraOriginLow{};  // 3504
-    // Static-SDF reflection scene (Engine/Renderer/static_sdf_gpu.h): a BDA
-    // to the 32-byte StaticSdfSceneHeader (instances + samples + count +
-    // trace params). The SdfScene debug view ray-marches it; the SSR trace
-    // keeps its own push copy (this is the lit-FS-readable twin). 0 = off.
-    uint64_t staticSdfScene = 0;   // 3520 StaticSdfSceneHeader BDA
-    uint32_t staticSdfEnabled = 0; // 3528 1 = the BDA above is valid
-    // SdfScene debug-view controls (see ViewMode::SdfScene / RenderSettingsUi):
-    float staticSdfMaxTrace = 50.0f; // 3532 max sphere-trace distance (world units)
-    uint32_t staticSdfColorMode = 0; // 3536 0=baseColor,1=materialId,2=meshId,
-                                     //      3=normal,4=distance,5=roughness,6=metallic,7=emissive
     // Screen-adaptive screen-space probes (#410): a screen-space diffuse irradiance image
-    // the lit body samples when AmbientMode::SsProbes is active. The 12-byte
-    // pre-DDGI tail pad absorbs these three words (sizeof stays 3552).
-    uint32_t ssProbesEnabled = 0;    // 3540 1 = sample the screen-space probes irradiance
-    uint32_t ssProbesImageIndex = 0; // 3544 bindless sampled-image index
-    uint32_t ssProbesTileGrid = 0;   // 3548 x | (y << 16) tile grid (pixels = grid * 16)
-    uint32_t ssProbesDebug = 0; // 3552 1 = raw irradiance, 2 = probe lattice + age (debug view)
+    // the lit body samples when AmbientMode::SsProbes is active.
+    uint32_t ssProbesEnabled = 0;    // 3520 1 = sample the screen-space probes irradiance
+    uint32_t ssProbesImageIndex = 0; // 3524 bindless sampled-image index
+    uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid (pixels = grid * 16)
+    uint32_t ssProbesDebug = 0; // 3532 1 = raw irradiance, 2 = probe lattice + age (debug view)
     uint32_t ssProbesWorldPosIndex =
-        0; // 3556 current-slot world-position image (probe age + sky detection)
+        0; // 3536 current-slot world-position image (probe age + sky detection)
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
@@ -1397,31 +1376,20 @@ static_assert(offsetof(FrameUniforms, fogShadowEnabled) == 2148,
               "fogShadowEnabled offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, contactShadowIndex) == 2152,
               "contactShadowIndex offset: HLSL mirror (the old tail pad's first word)");
-static_assert(offsetof(FrameUniforms, staticSdfScene) == 3520,
-              "staticSdfScene offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, staticSdfEnabled) == 3528,
-              "staticSdfEnabled offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, staticSdfMaxTrace) == 3532,
-              "staticSdfMaxTrace offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, staticSdfColorMode) == 3536,
-              "staticSdfColorMode offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, ssProbesEnabled) == 3540,
+static_assert(offsetof(FrameUniforms, ssProbesEnabled) == 3520,
               "ssProbesEnabled offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, ssProbesImageIndex) == 3544,
+static_assert(offsetof(FrameUniforms, ssProbesImageIndex) == 3524,
               "ssProbesImageIndex offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, ssProbesTileGrid) == 3548,
+static_assert(offsetof(FrameUniforms, ssProbesTileGrid) == 3528,
               "ssProbesTileGrid offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3552, "ssProbesDebug offset: HLSL mirror");
-static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3556,
+static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
-static_assert(sizeof(FrameUniforms) == 3568,
+static_assert(sizeof(FrameUniforms) == 3552,
               "FrameUniforms size: HLSL mirror (the motion tail appended "
-              "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520, then the "
-              "staticSdfScene BDA 8-aligns to 3520 -> 3528 and the 16-byte "
-              "struct pad rounds it to 3536; the SdfScene debug controls "
-              "append 3536 -> 3540 and the 16-byte pad rounds it to 3552; the "
-              "screen-space probes tail appends 3540 -> 3552 and ssProbesDebug 3552 -> 3556, "
-              "16-byte pad rounds it to 3568); "
+              "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520; the "
+              "screen-space probes tail appends 3520 -> 3540 and the 16-byte pad "
+              "rounds it to 3552); "
               "the GI-blend tail grew the struct 2160 -> 2500; "
               "the §1.1 layer tables append 2500 -> 3140, the 64-bit telemetry BDA 8-aligns to "
               "3144 -> 3152, the octahedral atlas tail appends 3156 -> 3220, the compact "
@@ -1632,7 +1600,6 @@ struct AppResources {
     smvk::Holder<smvk::ShaderModuleHandle> fragSssDebugShader;   // default_sss_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragHairDebugShader;  // default_hair_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragWaterDebugShader; // default_water_debug
-    smvk::Holder<smvk::ShaderModuleHandle> fragSdfDebugShader;   // default_sdf_debug
     // Shader-LOD farthest-level program (see World::UseVertexLitShaderAt):
     // its own VS computes the lighting per vertex (see
     // default_vertexlit.vert.hlsl) and the FS is a fog pass-through.
@@ -4955,21 +4922,6 @@ class WorldRenderer : public IRenderer {
     std::vector<std::pair<smvk::ImageViewHandle, smvk::LogicalImageViewHandle>>
         m_planarCaptureImports;
     bool m_ssrEnabled = true;
-    // Static-only TSDF off-screen fallback (opt-in, disabled by default).
-    // Uploads baked sidecars for frozen opaque instances and runs the
-    // existing SSR classify/intersect/blur/temporal/composite chain.
-    bool m_staticSdfReflectionsEnabled = false;
-    bool m_staticSdfLastEnabled = false;
-    uint64_t m_staticSdfSeenGeneration = 0;
-    smvk::StaticSdfGpuScene m_staticSdfGpu;
-    // Whole-scene SDF residency for the DDGI probe trace (sibling to the
-    // camera-centric m_staticSdfGpu): every static opaque instance, so
-    // probes far from the camera trace the real scene.
-    smvk::StaticSdfGpuScene m_ddgiSdfGpu;
-    // SdfScene debug-view controls (published to FrameUniforms; edited by
-    // RenderSettingsUi when the SdfScene view is active).
-    float m_sdfDebugMaxTrace = 50.0f;
-    uint32_t m_sdfDebugColorMode = 0;
     int m_ssrSteps = 32;              // raymarch steps 1..128 (half-res trace)
     int m_ssrRefineSteps = 4;         // binary refine iterations 0..8
     float m_ssrMaxDistance = 50.0f;   // ray length (m)
@@ -5277,8 +5229,7 @@ class WorldRenderer : public IRenderer {
     uint32_t m_ssProbesTileCountX = 0, m_ssProbesTileCountY = 0;
     uint32_t m_ssProbesUpdateIndex = 0;
     bool m_ssProbesReady = false;
-    bool m_ssProbesRtBackend = false;       // trace backend: SDF octree (false) vs TLAS/BLAS (true)
-    bool m_ssProbesModuleBackendRt = false; // which backend the loaded module is compiled for
+    bool m_ssProbesRtBackend = true; // trace backend: TLAS/BLAS inline ray query (SDF removed)
     // Quality knobs: power-of-two tile size (8/16/32/64/128) and the amortized
     // per-frame update divisor (1 = full every frame, 4 = a quarter per frame).
     uint32_t m_ssProbesTilePx = 32;

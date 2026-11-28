@@ -61,21 +61,13 @@ struct Volume {
     // world positions). Cleared after AddPasses consumes it.
     bool resetPending = false;
 
-    // Header, instances, nodes, children, leaves, materials. The caller
-    // guarantees coverage of primary and shadow rays and stable GPU lifetime.
-    struct SdfTraceInput {
-        uint64_t sceneAddress = 0;
-        LogicalBufferHandle reads[6]{};
-    };
-
     bool Create(ResourceManager& ctx,
                 RenderGraph& rg,
                 const Grid& desc,
                 size_t byteBudget,
                 TraceBackend selected = TraceBackend::HardwareRT) {
         // Reconfiguration requires the owner to retire previous GPU uses.
-        if (ready ||
-            (selected != TraceBackend::HardwareRT && selected != TraceBackend::StaticSdf) ||
+        if (ready || selected != TraceBackend::HardwareRT ||
             (selected == TraceBackend::HardwareRT && !ctx.SupportsRayQueries()) ||
             !CalculateSizes(desc, byteBudget, sizes))
             return false;
@@ -83,18 +75,12 @@ struct Volume {
         backend = selected;
         try {
             traceModule = ctx.CreateShaderModule(
-                smvk::shaders::Read(backend == TraceBackend::StaticSdf
-                                        ? "content/shaders/ddgi_trace_sdf.cs.hlsl.spv"
-                                        : "content/shaders/ddgi_trace.cs.hlsl.spv"),
-                "ddgiTrace");
+                smvk::shaders::Read("content/shaders/ddgi_trace.cs.hlsl.spv"), "ddgiTrace");
             blendModule = ctx.CreateShaderModule(
                 smvk::shaders::Read("content/shaders/ddgi_blend.cs.hlsl.spv"), "ddgiBlend");
-            if (backend == TraceBackend::HardwareRT)
-                relocateModule = ctx.CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/ddgi_relocate.cs.hlsl.spv"),
-                    "ddgiRelocate");
-            if (!traceModule.empty() && !blendModule.empty() &&
-                (backend != TraceBackend::HardwareRT || !relocateModule.empty()) &&
+            relocateModule = ctx.CreateShaderModule(
+                smvk::shaders::Read("content/shaders/ddgi_relocate.cs.hlsl.spv"), "ddgiRelocate");
+            if (!traceModule.empty() && !blendModule.empty() && !relocateModule.empty() &&
                 scratch.Create(ctx, rg, sizes.scratch, "ddgi ray scratch") &&
                 relocation.Create(ctx, rg, sizes.probes * sizeof(float) * 4, "ddgi relocation") &&
                 history[0].irradiance.Create(ctx, rg, sizes.irradiance, "ddgi irradiance A") &&
@@ -120,8 +106,6 @@ struct Volume {
                 zero(history[0].distance, sizes.distance);
                 zero(history[1].irradiance, sizes.irradiance);
                 zero(history[1].distance, sizes.distance);
-                if (backend == TraceBackend::StaticSdf)
-                    zero(relocation, sizes.probes * sizeof(float) * 4);
                 Shader trace{
                     .module = traceModule, .entryPoint = "mainCS", .stage = ShaderStage::Compute};
                 Shader blend{
@@ -131,8 +115,7 @@ struct Volume {
                                 .stage = ShaderStage::Compute};
                 traceProgram = {.shaders = {trace}, .shaderCount = 1};
                 blendProgram = {.shaders = {blend}, .shaderCount = 1};
-                if (backend == TraceBackend::HardwareRT)
-                    relocateProgram = {.shaders = {relocate}, .shaderCount = 1};
+                relocateProgram = {.shaders = {relocate}, .shaderCount = 1};
                 ready = true;
                 return true;
             }
@@ -190,18 +173,9 @@ struct Volume {
                    bool reset,
                    uint64_t rayMaterials = 0,
                    uint64_t positions = 0,
-                   uint64_t indices = 0,
-                   const SdfTraceInput* sdf = nullptr) const {
+                   uint64_t indices = 0) const {
         if (!ready || !frameAddress || writeSlot > 1)
             return false;
-        if (backend == TraceBackend::StaticSdf) {
-            // The caller guarantees a resident, covered scene via sceneAddress.
-            // reads[] is OPTIONAL (the StaticSdfGpuScene residency follows the
-            // stable-upload model like SSR — no per-frame hints), so only
-            // non-empty handles are hinted below.
-            if (!sdf || !sdf->sceneAddress)
-                return false;
-        }
         const History& old = history[writeSlot ^ 1];
         const History& next = history[writeSlot];
         const int32_t delta[3] = {
@@ -209,29 +183,27 @@ struct Volume {
             scroll[1] - scrollPrev[1],
             scroll[2] - scrollPrev[2],
         };
-        if (backend == TraceBackend::HardwareRT) {
-            // TLAS probe relocation: push buried probes into free space so
-            // the surfaces they serve stop reading black. Runs once per
-            // volume, before the trace (no SDF dependency — six axis rays).
-            auto& pass = rg.AddComputePass("DDGIRelocate");
-            Hint(pass, relocation, true);
-            auto& f = rg.PassFrameData<Frame<RelocatePush>>(pass);
-            f.program = const_cast<ShaderProgram*>(&relocateProgram);
-            f.push = {relocation.address,
-                      grid.origin[0],
-                      grid.origin[1],
-                      grid.origin[2],
-                      grid.spacing,
-                      grid.dims[0],
-                      grid.dims[1],
-                      grid.dims[2],
-                      sizes.probes,
-                      grid.maxDistance,
-                      grid.relocate};
-            f.groupsX = (sizes.probes + 63) / 64;
-            f.groupsY = 1;
-            pass.SetRecordFn(&Record<RelocatePush>);
-        }
+        // TLAS probe relocation: push buried probes into free space so
+        // the surfaces they serve stop reading black. Runs once per
+        // volume, before the trace (six axis rays).
+        auto& pass = rg.AddComputePass("DDGIRelocate");
+        Hint(pass, relocation, true);
+        auto& f = rg.PassFrameData<Frame<RelocatePush>>(pass);
+        f.program = const_cast<ShaderProgram*>(&relocateProgram);
+        f.push = {relocation.address,
+                  grid.origin[0],
+                  grid.origin[1],
+                  grid.origin[2],
+                  grid.spacing,
+                  grid.dims[0],
+                  grid.dims[1],
+                  grid.dims[2],
+                  sizes.probes,
+                  grid.maxDistance,
+                  grid.relocate};
+        f.groupsX = (sizes.probes + 63) / 64;
+        f.groupsY = 1;
+        pass.SetRecordFn(&Record<RelocatePush>);
         {
             auto& pass = rg.AddComputePass("DDGITrace");
             Hint(pass, scratch, true);
@@ -275,27 +247,12 @@ struct Volume {
                                  grid.sunScale,
                                  grid.traceAll,
                                  0u};
-            if (backend == TraceBackend::StaticSdf) {
-                BufferSyncRequest req{};
-                req.barrierMasks.accessMask = AccessFlags::ShaderRead;
-                req.barrierMasks.stageMask = PipelineStageBit_Compute;
-                for (auto h : sdf->reads)
-                    if (!h.empty())
-                        pass.AddBufferHint(h, req);
-                auto& f = rg.PassFrameData<Frame<SdfTracePush>>(pass);
-                f.program = const_cast<ShaderProgram*>(&traceProgram);
-                f.push = {push, sdf->sceneAddress};
-                f.groupsX = (grid.rays + 63) / 64;
-                f.groupsY = sizes.probes;
-                pass.SetRecordFn(&Record<SdfTracePush>);
-            } else {
-                auto& f = rg.PassFrameData<Frame<TracePush>>(pass);
-                f.program = const_cast<ShaderProgram*>(&traceProgram);
-                f.push = push;
-                f.groupsX = (grid.rays + 63) / 64;
-                f.groupsY = sizes.probes;
-                pass.SetRecordFn(&Record<TracePush>);
-            }
+            auto& f = rg.PassFrameData<Frame<TracePush>>(pass);
+            f.program = const_cast<ShaderProgram*>(&traceProgram);
+            f.push = push;
+            f.groupsX = (grid.rays + 63) / 64;
+            f.groupsY = sizes.probes;
+            pass.SetRecordFn(&Record<TracePush>);
         }
         {
             auto& pass = rg.AddComputePass("DDGIBlend");
