@@ -16,6 +16,37 @@ Status: rough-specular fallback shipped (proxy); several follow-ups tracked belo
 
 ## Open / concerning
 
+### 0. Frame-to-frame flicker in the bar interior (current, unresolved)
+
+After porting the multi-bounce model to the hardware-RT tracer (emissive +
+E_indirect feedback + shadow-tested direct sun, replacing the constant-sky
+one-bounce term), the bistro bar interior reads correctly dark but **flickers
+frame-to-frame** (a dim/bright oscillation), and only the sun is a light source.
+
+Attempts so far, none of which removed it:
+
+- **E_indirect feedback damped 0.5x** (`DDGI_INDIRECT_DAMP`, then a live knob):
+  no change.
+- **Hysteresis** (0.95, exposed as a live knob): "does nothing" per the report —
+  the flicker is not the temporal blend.
+- **Sun-shadow self-intersection** fixed (fixed 0.05 m bias + `RAY_FLAG_NONE` →
+  spacing-scaled bias + `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH`): still
+  flickers.
+- **Auto cascade spacing fit** ruled out for the bistro: far depth ~78 m clamps
+  the coarse spacing to its 6 m cap, so `spacingChanged` is never true and the
+  coarse cascade never resets on that account.
+
+Live diagnostic knobs (env `TOURMALINE_DDGI_{INDIRECT,SUN,TRACE_ALL,HYSTERESIS}`
++ GI-panel controls) exist to isolate it. Next bisection targets, not yet tried:
+
+- **Probe relocation** — the per-frame TLAS relocation writes `offset` every
+  frame and `DdgiSameOrigin` compares it bit-exact; a non-deterministic offset
+  defeats the incremental carry and re-traces everything.
+- **Camera-following scroll** — freeze the grid (stop the per-frame origin
+  snap) to separate scroll from the field update.
+- **SDSM far-depth feed** — the coarse-spacing auto-fit reads the shadow SDSM
+  99% percentile; confirm it is not oscillating at its readback cadence.
+
 ### 1. Rough-specular proxy, not a cone trace
 `E(R)/pi` is a *diffuse-field* proxy. It ignores the DDGI distance moments, so
 rough metals reflect a blurred mean, not the geometry they actually see (no
