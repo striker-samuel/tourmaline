@@ -5199,6 +5199,10 @@ class WorldRenderer : public IRenderer {
                         const uint8_t* irr,
                         const uint8_t* dist);
     std::string m_ddgiBakeOutputDir;
+    // Auto-bake (TOURMALINE_DDGI_BAKE=<dir>): register pages over the scene
+    // bounds + enable the bake on the first frame, persisting to <dir>.
+    bool m_ddgiBakeAuto = false;
+    bool m_ddgiBakeAutoStarted = false;
     // ---- Screen-adaptive screen-space probes (#410) runtime state. The irradiance field
     // is a ping-ponged tile-grid history: the trace+blend pass reads
     // history[writeSlot ^ 1] and EMA-blends a rotating tile subset into

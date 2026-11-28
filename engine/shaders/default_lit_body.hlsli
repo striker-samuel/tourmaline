@@ -1782,35 +1782,51 @@ float envVis = 1.0f;
             }
             return OUT;
         }
-        if (!isBlendMat && dynamicWeight > 0.0f)
+        if (!isBlendMat)
         {
-            const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
-            ambient = lerp(ambient, ddgiAmbient, dynamicWeight);
-
-            // DDGI rough-specular fallback: an uncovered pixel (no cubemap
-            // probe) would mirror the UNOCCLUDED analytic sky — far too bright
-            // inside. Use the OCCLUDED DDGI field toward R as the rough-spec
-            // environment instead. Sharp lobes keep the sky/SSR (E(R)/pi is a
-            // rough proxy only), so the fallback ramps in with roughness.
-            if (!envCovered && litSpecular != 0u)
+            // Far cascade: the baked pages (when present) are the base the
+            // dynamic field fades into at the coarse cascade's outer faces.
+            // Near the camera dynamicWeight -> 1 and the dynamic field wins;
+            // beyond the coarse cascade the baked-page field is the owner.
+            if (ddgiParams.bakedEnabled != 0u)
             {
-                const float gloss = 1.0f - clamp(shadingRoughness, 0.0f, 1.0f);
-                const float roughW = saturate((shadingRoughness - 0.2f) / 0.5f);
-                if (roughW > 0.0f)
+                const DdgiSampleResult page =
+                    DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
+                if (page.valid > 0.0f)
                 {
-                    const DdgiSampleResult ddgiSpec =
-                        DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, R);
-                    if (ddgiSpec.valid > 0.0f)
+                    const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
+                    ambient = pageAmbient;
+                }
+            }
+            if (dynamicWeight > 0.0f)
+            {
+                const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
+                ambient = lerp(ambient, ddgiAmbient, dynamicWeight);
+
+                // DDGI rough-specular fallback: an uncovered pixel (no cubemap
+                // probe) would mirror the UNOCCLUDED analytic sky — far too bright
+                // inside. Use the OCCLUDED DDGI field toward R as the rough-spec
+                // environment instead. Sharp lobes keep the sky/SSR (E(R)/pi is a
+                // rough proxy only), so the fallback ramps in with roughness.
+                if (!envCovered && litSpecular != 0u)
+                {
+                    const float gloss = 1.0f - clamp(shadingRoughness, 0.0f, 1.0f);
+                    const float roughW = saturate((shadingRoughness - 0.2f) / 0.5f);
+                    if (roughW > 0.0f)
                     {
-                        const float3 ddgiSpecCol = ddgiSpec.irradiance / PI
-                            * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
-                        ambientSpec = lerp(ambientSpec, ddgiSpecCol,
-                            dynamicWeight * roughW);
+                        const DdgiSampleResult ddgiSpec =
+                            DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, R);
+                        if (ddgiSpec.valid > 0.0f)
+                        {
+                            const float3 ddgiSpecCol = ddgiSpec.irradiance / PI
+                                * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
+                            ambientSpec = lerp(ambientSpec, ddgiSpecCol,
+                                dynamicWeight * roughW);
+                        }
                     }
                 }
             }
         }
-        // Zero dynamic ownership leaves the baked/sky ambient untouched.
 
     }
     else if (ddgiParams.bakedEnabled != 0u)

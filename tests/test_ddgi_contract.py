@@ -53,7 +53,9 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("float DdgiOuterWeight(", sample)
         self.assertIn("1.0f - smoothstep(", sample)
         self.assertIn("ambient = lerp(ambient, ddgiAmbient, dynamicWeight)", lit)
-        self.assertIn("if (!isBlendMat && dynamicWeight > 0.0f)", lit)
+        # The baked pages are the far-cascade base the dynamic field fades into.
+        self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
+        self.assertIn("ddgiParams.bakedEnabled != 0u", lit)
 
     def test_full_trace_blends_all_probes(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

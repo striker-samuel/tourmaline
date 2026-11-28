@@ -5620,6 +5620,14 @@ void WorldRenderer::RebuildDdgiVolumes() {
             m_ddgiRelocate = (std::strcmp(e, "0") != 0);
         if ((e = std::getenv("TOURMALINE_DDGI_FREEZE")))
             m_ddgiFreeze = (std::strcmp(e, "1") == 0);
+        //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
+        //                                 register pages over the scene bounds,
+        //                                 enable the bake, and persist converged
+        //                                 pages to <dir> (".ddgipage" + manifest).
+        if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
+            m_ddgiBakeOutputDir = e;
+            m_ddgiBakeAuto = true;
+        }
         return true;
     }();
 
@@ -6644,15 +6652,15 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance) ? 1u : 0u;
         ddgiParams.crossFade = m_ddgiCrossFade;
     }
-    // Baked pages publish on non-RT devices too (the DDGI-mode fallback): the
-    // dynamic field never runs there (enabled==0), so bakedEnabled drives the
-    // immutable page sample. On RT the dynamic field owns the diffuse; baked
-    // pages stay loaded but are not sampled yet (far-field base is follow-up).
+    // Baked pages publish whenever they are loaded: on non-RT devices they are
+    // the DDGI-mode fallback (enabled==0), and on RT devices they are the FAR
+    // CASCADE base the dynamic field fades into at the coarse cascade's outer
+    // faces (the lit body lerps baked-page -> dynamic by DdgiOuterWeight).
     if (m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled) {
         ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
         ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPageDescs.size());
         ddgiParams.strength = m_ddgiStrength;
-        ddgiParams.bakedEnabled = DdgiActive() ? 0u : 1u;
+        ddgiParams.bakedEnabled = 1u;
     }
     m_context->UploadDataToBuffer(m_resources.ddgiParams,
                                   &ddgiParams,
@@ -20207,6 +20215,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_ddgiWriteSlot ^= 1u;
             ++m_ddgiUpdateIndex;
             m_ddgiReset = false;
+        }
+        // Auto-bake (TOURMALINE_DDGI_BAKE=<dir>): on the first frame, register
+        // pages over the whole scene and start the bake; converged pages then
+        // serve as the far cascade and persist to the output dir.
+        if (m_ddgiBakeAuto && !m_ddgiBakeAutoStarted) {
+            m_ddgiBakeAutoStarted = true;
+            if (m_world) {
+                const auto b = m_world->ComputeSceneBounds();
+                if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
+                    const float low[3] = {b.mn.x, b.mn.y, b.mn.z};
+                    const float high[3] = {b.mx.x, b.mx.y, b.mx.z};
+                    SetupBakePages(low, high);
+                    SetBakeEnabled(true);
+                    std::cerr << "[DDGI] auto-bake: registered pages over the scene, baking "
+                              << BakePageCount() << " page(s)\n";
+                }
+            }
         }
         // Interactive page bake (ddgi_bake_service.h): record one fixed-grid
         // iteration into the frame's rendergraph, then complete/download/
