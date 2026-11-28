@@ -227,7 +227,7 @@ struct Volume {
                       grid.dims[2],
                       sizes.probes,
                       grid.maxDistance,
-                      0u};
+                      grid.relocate};
             f.groupsX = (sizes.probes + 63) / 64;
             f.groupsY = 1;
             pass.SetRecordFn(&Record<RelocatePush>);
@@ -324,7 +324,9 @@ struct Volume {
                       grid.dims[1],
                       grid.dims[2],
                       updateIndex,
-                      relocation.address};
+                      relocation.address,
+                      grid.traceAll,
+                      0u};
             f.groupsX = (kDistanceBins + 63) / 64;
             f.groupsY = sizes.probes;
             pass.SetRecordFn(&Record<BlendPush>);

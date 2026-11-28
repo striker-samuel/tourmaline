@@ -22,6 +22,8 @@ struct DdgiBlendPush {
     uint dimZ;
     uint updateIndex;
     GPU_PTR_READ(DdgiRelocationBuffer) relocation;
+    uint traceAll; // 1 = re-trace every probe (skip the copy-history path)
+    uint pad;
 };
 GPU_PUSH(DdgiBlendPush, sp);
 
@@ -51,7 +53,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         sp.newIrr.Get().values[probe * DDGI_IRR_STRIDE + DDGI_IRR_BINS] = float4(offset, 0.0f);
 
     // Keep the trace and blend skip conditions identical.
-    if (sameOrigin && !DdgiProbeTraced(probe, sp.updateIndex)) {
+    if (sameOrigin && sp.traceAll == 0u && !DdgiProbeTraced(probe, sp.updateIndex)) {
         if (writeIrr)
             sp.newIrr.Get().values[index] = sp.oldIrr.Get().values[oldIndex];
         sp.newDistance.Get().values[distIndex] = sp.oldDistance.Get().values[oldDistIndex];

@@ -95,10 +95,19 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             const uint i0 = sp.indices.Get().values[mat.firstIndex + primIndex * 3u + 0u];
             const uint i1 = sp.indices.Get().values[mat.firstIndex + primIndex * 3u + 1u];
             const uint i2 = sp.indices.Get().values[mat.firstIndex + primIndex * 3u + 2u];
-            const float3 p0 = DdgiPosition(sp.positions, mat.baseVertex + i0);
-            const float3 p1 = DdgiPosition(sp.positions, mat.baseVertex + i1);
-            const float3 p2 = DdgiPosition(sp.positions, mat.baseVertex + i2);
-            float3 normal = cross(p1 - p0, p2 - p0);
+            // The fetched vertices are in OBJECT space; the ray + sun directions
+            // are WORLD space. Transform the edges by the committed instance's
+            // object-to-world before crossing, so the normal (and the NdotL,
+            // shadow bias and E_indirect direction derived from it) are world
+            // space. (float3x3 drops the translation — edges are directions.)
+            const float3x4 objectToWorld = q.CommittedObjectToWorld3x4();
+            const float3 e1 = mul((float3x3)objectToWorld,
+                                  DdgiPosition(sp.positions, mat.baseVertex + i1) -
+                                      DdgiPosition(sp.positions, mat.baseVertex + i0));
+            const float3 e2 = mul((float3x3)objectToWorld,
+                                  DdgiPosition(sp.positions, mat.baseVertex + i2) -
+                                      DdgiPosition(sp.positions, mat.baseVertex + i0));
+            float3 normal = cross(e1, e2);
             const float normalLen2 = dot(normal, normal);
             normal = normalLen2 > 1e-8f ? normal * rsqrt(normalLen2) : -direction;
             if (dot(normal, direction) > 0.0f)
