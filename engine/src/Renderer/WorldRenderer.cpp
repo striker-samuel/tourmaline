@@ -5187,26 +5187,23 @@ void WorldRenderer::RebuildDdgiVolumes() {
         {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, 60.0f},
     };
 
-    // DDGI quality/control knobs (read once; env-only until a UI lands):
+    // DDGI quality/control knobs (live-tunable from the UI; env overrides the
+    // defaults once at startup):
     //   TOURMALINE_DDGI_INDIRECT   E_indirect feedback scale (0..1, default 0.5)
     //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
     //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
     //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
-    static const float s_ddgiIndirect = [] {
-        const char* e = std::getenv("TOURMALINE_DDGI_INDIRECT");
-        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 0.5f;
-    }();
-    static const float s_ddgiSun = [] {
-        const char* e = std::getenv("TOURMALINE_DDGI_SUN");
-        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 1.0f;
-    }();
-    static const uint32_t s_ddgiTraceAll = [] {
-        const char* e = std::getenv("TOURMALINE_DDGI_TRACE_ALL");
-        return (e && std::strcmp(e, "1") == 0) ? 1u : 0u;
-    }();
-    static const float s_ddgiHysteresis = [] {
-        const char* e = std::getenv("TOURMALINE_DDGI_HYSTERESIS");
-        return e ? std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f) : 0.95f;
+    static const bool s_ddgiKnobsInit = [this] {
+        const char* e;
+        if ((e = std::getenv("TOURMALINE_DDGI_INDIRECT")))
+            m_ddgiIndirectScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_SUN")))
+            m_ddgiSunScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_TRACE_ALL")))
+            m_ddgiTraceAll = (std::strcmp(e, "1") == 0);
+        if ((e = std::getenv("TOURMALINE_DDGI_HYSTERESIS")))
+            m_ddgiHysteresis = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        return true;
     }();
 
     for (uint32_t c = 0; c < smvk::ddgi::kDdgiCascadeCount; ++c) {
@@ -5221,10 +5218,10 @@ void WorldRenderer::RebuildDdgiVolumes() {
         grid.dims[2] = cascades[c].dims[2];
         grid.rays = 128u;
         grid.maxDistance = cascades[c].maxDistance;
-        grid.hysteresis = s_ddgiHysteresis;
-        grid.indirectScale = s_ddgiIndirect;
-        grid.sunScale = s_ddgiSun;
-        grid.traceAll = s_ddgiTraceAll;
+        grid.hysteresis = m_ddgiHysteresis;
+        grid.indirectScale = m_ddgiIndirectScale;
+        grid.sunScale = m_ddgiSunScale;
+        grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
 
         smvk::ddgi::Volume vol{};
         if (!vol.Create(*m_context, *m_rendergraph, grid, size_t(128u) << 20, ddgiBackend)) {
@@ -19785,6 +19782,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
         for (auto& vol : m_ddgiVolumes) {
             const bool volReset = m_ddgiReset || vol.resetPending;
+            // Apply the live quality knobs (UI/env) before the passes read
+            // the grid, so sliders take effect without a rebuild.
+            vol.grid.indirectScale = m_ddgiIndirectScale;
+            vol.grid.sunScale = m_ddgiSunScale;
+            vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
+            vol.grid.hysteresis = m_ddgiHysteresis;
             // Relocation + trace are TLAS-based (no SDF): the StaticSdf backend
             // stays reachable via the TraceBackend enum but is not the DDGI
             // path here, so no SDF input is passed.

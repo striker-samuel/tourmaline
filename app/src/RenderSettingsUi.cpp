@@ -285,6 +285,20 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip(
                                 "Blend toward the DDGI diffuse ambient (0 = sky fallback, "
                                 "1 = full DDGI).");
+                        ImGui::SliderFloat("DDGI indirect", &m_ddgiIndirectScale, 0.0f, 1.0f);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "E_indirect multi-bounce feedback (0 = off, single-bounce).");
+                        ImGui::SliderFloat("DDGI sun", &m_ddgiSunScale, 0.0f, 1.0f);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Direct-sun contribution (0 = off).");
+                        ImGui::Checkbox("DDGI trace all", &m_ddgiTraceAll);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "Re-trace every probe each frame (off = rotating 1/4 subset).");
+                        ImGui::SliderFloat("DDGI hysteresis", &m_ddgiHysteresis, 0.0f, 1.0f);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Temporal blend (lower = faster response).");
                         if (!m_ddgiVolumes.empty()) {
                             uint64_t total = 0;
                             for (const auto& vol : m_ddgiVolumes)

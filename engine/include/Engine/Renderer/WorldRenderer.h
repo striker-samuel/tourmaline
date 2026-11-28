@@ -5103,6 +5103,12 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::ddgi::VolumeDesc> m_ddgiVolumeDescs;
     uint64_t m_ddgiVolumeDescBda = 0;
     float m_ddgiStrength = 1.0f; // blend strength (0 = baked/sky, 1 = full DDGI)
+    // Live-tunable quality/control knobs (UI sliders/checkboxes, env-seeded):
+    // E_indirect feedback scale, direct-sun scale, trace-all, temporal blend.
+    float m_ddgiIndirectScale = 0.5f;
+    float m_ddgiSunScale = 1.0f;
+    bool m_ddgiTraceAll = false;
+    float m_ddgiHysteresis = 0.95f;
     // DDGI irradiance flat view is now a ViewMode (DdgiIrradiance), selected
     // from the Debug-view dropdown; no standalone checkbox member.
     uint32_t m_ddgiWriteSlot = 0;
