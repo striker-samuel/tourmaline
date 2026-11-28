@@ -43,6 +43,7 @@
 #include <Engine/Renderer/spirv_reflection.h>  // PackPushPrevModel (prevModel blob)
 #include <Engine/Rendergraph/bloom.h>
 #include <Engine/Rendergraph/cascadedshadowmap.h>
+#include <Engine/Rendergraph/ddgi_bake_service.h>
 #include <Engine/Rendergraph/depth.h>
 #include <Engine/Rendergraph/environment.h>
 #include <Engine/Rendergraph/evsm.h>
@@ -4363,6 +4364,228 @@ void WorldRenderer::LoadBakedDdgiPages() {
     m_ddgiBakedPagesLoaded = true;
     std::cerr << "[DDGI] loaded " << m_ddgiBakedPages.size() << " baked page(s) from '"
               << manifestPath << "'\n";
+}
+
+void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z) {
+    m_ddgiBakeQueue.Register(smvk::ddgi::BakePageKey{x, y, z});
+}
+
+void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]) {
+    const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+    m_ddgiBakeQueue.InvalidateRegion(
+        {low[0], low[1], low[2]}, {high[0], high[1], high[2]}, pageSize, 0.0f);
+}
+
+void WorldRenderer::InvalidateBakeAll() {
+    m_ddgiBakeQueue.InvalidateAll();
+}
+
+// Publish a converged page as an IMMUTABLE snapshot: upload its downloaded
+// history into fresh, never-rewritten buffers and (re)build the baked-page
+// descriptor list. Replaces an existing page with the same key in place.
+void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
+                                     const smvk::ddgi::BakePageHeader& hdr,
+                                     const uint8_t* irr,
+                                     const uint8_t* dist) {
+    constexpr smvk::PipelineStage kStages = smvk::PipelineStage(smvk::PipelineStageBit_Fragment);
+    auto irrBuf = m_context->CreateBuffer(
+        static_cast<size_t>(hdr.irradianceBytes), smvk::BufferType_Storage, "ddgi baked page irr");
+    if (irrBuf.empty())
+        return;
+    m_context->UploadDataToBuffer(irrBuf,
+                                  irr,
+                                  static_cast<size_t>(hdr.irradianceBytes),
+                                  kStages,
+                                  smvk::AccessFlags::ShaderRead);
+    const uint64_t irrBda = m_context->GetBufferDeviceAddress(irrBuf);
+    if (!irrBda)
+        return;
+    auto distBuf = m_context->CreateBuffer(
+        static_cast<size_t>(hdr.distanceBytes), smvk::BufferType_Storage, "ddgi baked page dist");
+    if (distBuf.empty())
+        return;
+    m_context->UploadDataToBuffer(distBuf,
+                                  dist,
+                                  static_cast<size_t>(hdr.distanceBytes),
+                                  kStages,
+                                  smvk::AccessFlags::ShaderRead);
+    const uint64_t distBda = m_context->GetBufferDeviceAddress(distBuf);
+    if (!distBda)
+        return;
+
+    smvk::ddgi::VolumeDesc desc{};
+    desc.irradiance[0] = desc.irradiance[1] = irrBda;
+    desc.distance[0] = desc.distance[1] = distBda;
+    desc.origin[0] = hdr.origin[0];
+    desc.origin[1] = hdr.origin[1];
+    desc.origin[2] = hdr.origin[2];
+    desc.spacing = hdr.spacing;
+    desc.dims[0] = hdr.dims[0];
+    desc.dims[1] = hdr.dims[1];
+    desc.dims[2] = hdr.dims[2];
+
+    bool replaced = false;
+    for (size_t i = 0; i < m_ddgiBakedPages.size(); ++i) {
+        const auto& ph = m_ddgiBakedPages[i].header;
+        if (ph.keyX == key.x && ph.keyY == key.y && ph.keyZ == key.z) {
+            m_ddgiBakedPages[i].header = hdr;
+            m_ddgiBakedPages[i].irradiance = std::move(irrBuf);
+            m_ddgiBakedPages[i].distance = std::move(distBuf);
+            m_ddgiBakedPages[i].irradianceAddress = irrBda;
+            m_ddgiBakedPages[i].distanceAddress = distBda;
+            m_ddgiBakedPageDescs[i] = desc;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        BakedDdgiPage page;
+        page.header = hdr;
+        page.irradiance = std::move(irrBuf);
+        page.distance = std::move(distBuf);
+        page.irradianceAddress = irrBda;
+        page.distanceAddress = distBda;
+        m_ddgiBakedPages.push_back(std::move(page));
+        m_ddgiBakedPageDescs.push_back(desc);
+    }
+
+    m_ddgiBakedPageDescBuf =
+        m_context->CreateBuffer(m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
+                                smvk::BufferType_Storage,
+                                "ddgi baked page descs");
+    if (m_ddgiBakedPageDescBuf.empty())
+        return;
+    m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
+                                  m_ddgiBakedPageDescs.data(),
+                                  m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
+                                  kStages,
+                                  smvk::AccessFlags::ShaderRead);
+    m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf);
+    m_ddgiBakedPagesLoaded = true;
+    std::cerr << "[DDGI] published baked page (" << key.x << "," << key.y << "," << key.z
+              << ") rev " << hdr.revision << "\n";
+}
+
+// Per-frame bake driver: one fixed-grid iteration per frame into the working
+// volume, converged pages downloaded through the async buffer-download API and
+// published as immutable snapshots. The frame boundary is the completion fence
+// (the rendergraph orders the cross-frame history reads; the async download
+// submits on the transfer queue behind the graphics timeline point).
+void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
+                                   uint64_t rayMaterials,
+                                   uint64_t positions,
+                                   uint64_t indices) {
+    // 1. Poll the in-flight download; publish + free the working volume when done.
+    if (m_ddgiBakeDownloadTicket != 0) {
+        smvk::BufferDownload dls[2];
+        dls[0] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].irradiance.storage,
+                  m_ddgiBakeDownloadIrr.data(),
+                  m_ddgiBakeDownloadIrr.size(),
+                  0};
+        dls[1] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].distance.storage,
+                  m_ddgiBakeDownloadDist.data(),
+                  m_ddgiBakeDownloadDist.size(),
+                  0};
+        if (m_context->PollAsyncDownloadDataFromBuffers(
+                m_ddgiBakeDownloadTicket, std::span<const smvk::BufferDownload>(dls, 2))) {
+            m_ddgiBakeDownloadTicket = 0;
+            const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+            smvk::ddgi::BakePageHeader hdr{};
+            hdr.keyX = m_ddgiBakeKey.x;
+            hdr.keyY = m_ddgiBakeKey.y;
+            hdr.keyZ = m_ddgiBakeKey.z;
+            hdr.origin[0] = m_ddgiBakeKey.x * pageSize;
+            hdr.origin[1] = m_ddgiBakeKey.y * pageSize;
+            hdr.origin[2] = m_ddgiBakeKey.z * pageSize;
+            hdr.spacing = m_ddgiBakeSpacing;
+            hdr.dims[0] = m_ddgiBakeDims[0];
+            hdr.dims[1] = m_ddgiBakeDims[1];
+            hdr.dims[2] = m_ddgiBakeDims[2];
+            hdr.probeCount = m_ddgiBakeDims[0] * m_ddgiBakeDims[1] * m_ddgiBakeDims[2];
+            hdr.revision = m_ddgiBakeRevision;
+            hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
+            hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
+            hdr.offsetBytes = uint64_t(hdr.probeCount) * 4u * sizeof(float);
+            PublishBakedPage(
+                m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+            if (m_ddgiBakeVolume.ready)
+                m_ddgiBakeVolume.Destroy(*m_rendergraph);
+        }
+        return;
+    }
+    // 2. Submit a pending download (the previous frame's passes are done now).
+    if (m_ddgiBakePendingDownload) {
+        m_ddgiBakePendingDownload = false;
+        smvk::BufferDownload dls[2];
+        dls[0] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].irradiance.storage,
+                  m_ddgiBakeDownloadIrr.data(),
+                  m_ddgiBakeDownloadIrr.size(),
+                  0};
+        dls[1] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].distance.storage,
+                  m_ddgiBakeDownloadDist.data(),
+                  m_ddgiBakeDownloadDist.size(),
+                  0};
+        m_ddgiBakeDownloadTicket = m_context->SubmitAsyncDownloadDataFromBuffers(
+            std::span<const smvk::BufferDownload>(dls, 2));
+        return;
+    }
+    // 3. Record one iteration (serialized, one page at a time).
+    if (!m_ddgiBakeEnabled)
+        return;
+    auto job = m_ddgiBakeQueue.Acquire(smvk::ddgi::BakePageKey{0, 0, 0}, m_ddgiBakeIterations);
+    if (!job)
+        return;
+
+    // (Re)create the working volume when it is not ready or its page changed
+    // (a mid-bake invalidation can hand a different page key).
+    const bool needCreate = !m_ddgiBakeVolume.ready || m_ddgiBakeKey.x != job->key.x ||
+                            m_ddgiBakeKey.y != job->key.y || m_ddgiBakeKey.z != job->key.z;
+    if (needCreate) {
+        if (m_ddgiBakeVolume.ready)
+            m_ddgiBakeVolume.Destroy(*m_rendergraph);
+        const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+        smvk::ddgi::Grid grid{};
+        grid.origin[0] = job->key.x * pageSize;
+        grid.origin[1] = job->key.y * pageSize;
+        grid.origin[2] = job->key.z * pageSize;
+        grid.spacing = m_ddgiBakeSpacing;
+        grid.dims[0] = m_ddgiBakeDims[0];
+        grid.dims[1] = m_ddgiBakeDims[1];
+        grid.dims[2] = m_ddgiBakeDims[2];
+        grid.rays = m_ddgiBakeRays;
+        grid.maxDistance = m_ddgiBakeMaxDistance;
+        grid.hysteresis = 0.95f;
+        grid.indirectScale = m_ddgiIndirectScale;
+        grid.sunScale = m_ddgiSunScale;
+        grid.traceAll = 1;
+        grid.relocate = 1;
+        if (!m_ddgiBakeVolume.Create(*m_context,
+                                     *m_rendergraph,
+                                     grid,
+                                     64u << 20,
+                                     smvk::ddgi::TraceBackend::HardwareRT)) {
+            std::cerr << "[DDGI] bake volume create failed\n";
+            m_ddgiBakeQueue.Complete(*job, false);
+            return;
+        }
+        m_ddgiBakeKey = job->key;
+    }
+    m_ddgiBakeRevision = job->revision;
+    smvk::ddgi::AddBakePageIteration(m_ddgiBakeVolume,
+                                     *m_rendergraph,
+                                     *job,
+                                     frameUniformsAddress,
+                                     rayMaterials,
+                                     positions,
+                                     indices,
+                                     nullptr);
+    m_ddgiBakeQueue.Complete(*job, true);
+    if (job->iteration + 1 >= m_ddgiBakeIterations) {
+        m_ddgiBakeDownloadSlot = job->iteration & 1u;
+        m_ddgiBakeDownloadIrr.resize(m_ddgiBakeVolume.sizes.irradiance);
+        m_ddgiBakeDownloadDist.resize(m_ddgiBakeVolume.sizes.distance);
+        m_ddgiBakePendingDownload = true;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -19996,6 +20219,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             ++m_ddgiUpdateIndex;
             m_ddgiReset = false;
         }
+        // Interactive page bake (ddgi_bake_service.h): record one fixed-grid
+        // iteration into the frame's rendergraph, then complete/download/
+        // publish converged pages. Runs after the dynamic passes so the bake's
+        // own trace/blend slots are independent of the camera-following field.
+        UpdateDdgiBake(frameUniformsAddress, rayMaterials, positions, indices);
     }
 
     // ---------------------------------------------------------------------

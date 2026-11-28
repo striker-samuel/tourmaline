@@ -118,6 +118,7 @@
 #include <Engine/Rendergraph/contact_shadow.h>
 #include <Engine/Rendergraph/ddgi.h>
 #include <Engine/Rendergraph/ddgi_bake_page.h>
+#include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/godrays.h>
 
 namespace tour::placement {
@@ -5163,6 +5164,45 @@ class WorldRenderer : public IRenderer {
     bool m_ddgiBakedPagesLoaded = false;
     bool m_ddgiBakedPagesEnabled = true; // UI toggle
     void LoadBakedDdgiPages();
+    // ---- Interactive DDGI page baking (ddgi_bake_pages.h +
+    // ddgi_bake_service.h). The renderer owns the GPU side: a bounded pool of
+    // working Volumes, a per-frame iteration budget, and the async-download +
+    // immutable-publish pipeline. The editor owns the CPU side (page
+    // registration + dirty invalidation via RegisterBakePage /
+    // InvalidateBakeRegion / InvalidateBakeAll). One page iteration records a
+    // full fixed-grid trace/blend into the frame's rendergraph; a converged
+    // page downloads its history through the async buffer-download API and is
+    // published as an immutable snapshot (never sampled mid-write). ----
+    smvk::ddgi::BakePageQueue m_ddgiBakeQueue;
+    bool m_ddgiBakeEnabled = false;
+    uint32_t m_ddgiBakeIterations = 8;      // iterations until a page converges
+    float m_ddgiBakeSpacing = 2.0f;         // probe spacing (m) per page
+    uint32_t m_ddgiBakeDims[3] = {8, 8, 8}; // probes per page
+    uint32_t m_ddgiBakeRays = 64;           // rays per probe iteration
+    float m_ddgiBakeMaxDistance = 8.0f;     // probe trace max distance (m)
+    // Single reusable working volume (the bounded pool; bake is serialized,
+    // one page's download pipeline at a time).
+    smvk::ddgi::Volume m_ddgiBakeVolume;
+    smvk::ddgi::BakePageKey m_ddgiBakeKey{}; // page currently being baked
+    uint64_t m_ddgiBakeRevision = 1;         // revision of the in-flight page
+    // Download pipeline (single in-flight slot).
+    bool m_ddgiBakePendingDownload = false;
+    uint64_t m_ddgiBakeDownloadTicket = 0;
+    uint32_t m_ddgiBakeDownloadSlot = 0; // history slot to download
+    std::vector<uint8_t> m_ddgiBakeDownloadIrr;
+    std::vector<uint8_t> m_ddgiBakeDownloadDist;
+
+    void UpdateDdgiBake(uint64_t frameUniformsAddress,
+                        uint64_t rayMaterials,
+                        uint64_t positions,
+                        uint64_t indices);
+    void RegisterBakePage(int32_t x, int32_t y, int32_t z);
+    void InvalidateBakeRegion(const float low[3], const float high[3]);
+    void InvalidateBakeAll();
+    void PublishBakedPage(smvk::ddgi::BakePageKey key,
+                          const smvk::ddgi::BakePageHeader& hdr,
+                          const uint8_t* irr,
+                          const uint8_t* dist);
     // ---- Screen-adaptive screen-space probes (#410) runtime state. The irradiance field
     // is a ping-ponged tile-grid history: the trace+blend pass reads
     // history[writeSlot ^ 1] and EMA-blends a rotating tile subset into
