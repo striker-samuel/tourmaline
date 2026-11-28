@@ -130,12 +130,13 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                 const float ndl = saturate(dot(normal, sunDir));
                 if (ndl > 0.0f) {
                     RayDesc sunRay;
-                    sunRay.Origin = hitPoint + normal * 0.05f;
+                    sunRay.Origin = hitPoint + normal * max(0.05f, sp.spacing * 0.1f);
                     sunRay.Direction = sunDir;
                     sunRay.TMin = 0.0f;
                     sunRay.TMax = sp.maxDistance;
-                    RayQuery<RAY_FLAG_NONE> sunQ;
-                    sunQ.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xff, sunRay);
+                    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sunQ;
+                    sunQ.TraceRayInline(rayScene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                                        0xff, sunRay);
                     while (sunQ.Proceed()) {}
                     const bool occluded =
                         (sunQ.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
