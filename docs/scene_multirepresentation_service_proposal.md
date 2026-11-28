@@ -1,8 +1,10 @@
 # RFC: Scene multi-representation lifecycle and streaming service
 
-**Status: PROPOSAL / review and verification required.** Documentation only.
-No new runtime service, ABI, shader, migration, build result, or performance
-claim is introduced by this PR. Base reviewed: 95a55e72ed15edb510b038cca570ec14ec51f485.
+**Status: PROPOSAL + CPU foundation / review and verification required.**
+Phase 1 logical keys/work ledger and the bounded multi-reader journal primitive
+are implemented as opt-in headers with a registered CPU test. No live renderer
+or provider is migrated; no runtime behavior, shader ABI, GPU result, or
+performance claim is introduced. Base reviewed: 95a55e72ed15edb510b038cca570ec14ec51f485.
 Related: #375 (WorldSerialization), #417 (DDGI baked pages), #418
 (experimental shallow HLOD SVOGI), GPUScene visibility and Map streaming
 roadmaps. None of those branches is a dependency of this proposal.
@@ -346,7 +348,7 @@ are not proof of GPU synchronization or production performance.
 
 ## 12. Explicit non-goals and merge criteria
 
-No runtime changes in this RFC, no forced conversion of all scene data to
+No live runtime changes in this initial slice, no forced conversion of all scene data to
 GPUScene, no common physical brick size, no generalized per-ray dispatcher,
 no replacement of WorldPartition, no simultaneous retirement of Cluster,
 no assertion of infinite physical residency and no automatic enablement of
@@ -358,3 +360,29 @@ Merge the documentation only after the owner reviews the decisions and
 calibrates performance gates. Implementation PRs must independently report
 what was built, tested, skipped and GPU-verified. A design approval does
 not imply production readiness.
+
+## 13. Initial implementation slice
+
+- `RepresentationWorkLedger.h`: typed representation-qualified object, 2D
+  and 3D addresses; compatibility with WorldChannels descriptors; revision,
+  ticket and epoch checks using the existing StreamTicketLedger; previous
+  publication metadata retained until an accepted replacement.
+- `SceneChangeJournal.h`: fixed-capacity ordered multi-reader ring, bounded
+  reads, independent cursors, explicit resnapshot status and old/new bounds.
+  The owner must treat Append failure as a reconciliation requirement.
+- `SceneRepresentationTests`: CTest target covering key separation, stale
+  results, cooldown, cancellation, reset, journal wrap and independent readers.
+
+These are metadata primitives, not a new scheduler. WorldPartition will own
+the work ledger when a provider migrates; the world/session owner will own the
+journal. Provider dependency validation, native payload publication, physical
+reservation and retirement remain external. No live scene producer, consumer,
+dependency graph or global dispatch is wired in this slice. Build and run:
+
+```sh
+cmake --build out/build/tests --target SceneRepresentationTests
+ctest --test-dir out/build/tests --output-on-failure -R '^scene_representation_tests$'
+```
+
+Full engine/CTest and GPU verification are pending. No tests were executed by
+the author in this session.
