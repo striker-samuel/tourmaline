@@ -241,9 +241,9 @@ struct Volume {
             Hint(pass, old.irradiance, false);
             Hint(pass, old.distance, false);
             const float oldOrigin[3] = {
-                float(scrollPrev[0]) * grid.spacing,
-                float(scrollPrev[1]) * grid.spacing,
-                float(scrollPrev[2]) * grid.spacing,
+                grid.origin[0] - float(delta[0]) * grid.spacing,
+                grid.origin[1] - float(delta[1]) * grid.spacing,
+                grid.origin[2] - float(delta[2]) * grid.spacing,
             };
             const TracePush push{frameAddress,
                                  scratch.address,

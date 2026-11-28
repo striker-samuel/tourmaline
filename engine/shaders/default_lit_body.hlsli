@@ -1749,6 +1749,8 @@ float envVis = 1.0f;
     {
         const DdgiSampleResult ddgi =
             DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, N);
+        const float dynamicWeight = saturate(ddgiParams.strength) *
+            DdgiOuterWeight(ddgiParams, frame.cameraPos, IN.worldPos) * ddgi.valid;
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1767,15 +1769,23 @@ float envVis = 1.0f;
             // its inverse so the normalized field survives the tonemap (the
             // flat debug shaders get the same 1/exposure gain from the C++
             // side; the lit-path DDGI branch hardcodes it).
-            OUT.outColor = ddgi.valid > 0.0f
-                               ? float4(SanitizeHdr(ddgi.irradiance / PI / ddgiNorm * 1000.0f), 1.0f)
-                               : float4(0.8f, 0.0f, 0.8f, 1.0f);
+            if (giSource != 0u)
+            {
+                const float3 E = lerp(bakedE, ddgi.irradiance, dynamicWeight);
+                OUT.outColor = float4(SanitizeHdr(E / PI / ddgiNorm * 1000.0f), 1.0f);
+            }
+            else
+            {
+                OUT.outColor = ddgi.valid > 0.0f
+                                   ? float4(SanitizeHdr(ddgi.irradiance / PI / ddgiNorm * 1000.0f), 1.0f)
+                                   : float4(0.8f, 0.0f, 0.8f, 1.0f);
+            }
             return OUT;
         }
-        if (!isBlendMat && ddgi.valid > 0.0f)
+        if (!isBlendMat && dynamicWeight > 0.0f)
         {
             const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
-            ambient = lerp(ambient, ddgiAmbient, saturate(ddgiParams.strength));
+            ambient = lerp(ambient, ddgiAmbient, dynamicWeight);
 
             // DDGI rough-specular fallback: an uncovered pixel (no cubemap
             // probe) would mirror the UNOCCLUDED analytic sky — far too bright
@@ -1795,31 +1805,13 @@ float envVis = 1.0f;
                         const float3 ddgiSpecCol = ddgiSpec.irradiance / PI
                             * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
                         ambientSpec = lerp(ambientSpec, ddgiSpecCol,
-                            saturate(ddgiParams.strength) * roughW);
+                            dynamicWeight * roughW);
                     }
                 }
             }
         }
-        else if (!isBlendMat)
-        {
-            // Uncovered by the DDGI field (the cascades don't reach here, or
-            // every neighboring probe is invalid). DDGI is the exclusive
-            // diffuse owner and the diffuse-IBL isolation flag is off, so
-            // `ambient` would otherwise stay at the near-black legacy term —
-            // pure black blobs. Fall back to the UNGATED sky diffuse (the
-            // field's own sky, DdgiSkyIrradiance) instead.
-            const float skyIbl = max(frame.env.ground.w, 0.0f);
-            const float skyExp = max(frame.env.skyHorizon.w, 0.01f);
-            const float upW = saturate(geomN.y);
-            const float dnW = saturate(-geomN.y);
-            const float3 skyPart =
-                lerp(frame.env.skyHorizon.rgb, frame.env.skyZenith.rgb, pow(upW, skyExp));
-            const float3 gndPart =
-                lerp(frame.env.skyHorizon.rgb, frame.env.ground.rgb, saturate(dnW * 1.5f));
-            const float3 hemi = lerp(gndPart, skyPart, saturate(geomN.y * 0.5f + 0.5f));
-            const float3 skyDiffuse = kD * baseColor * (hemi * skyIbl) * occlusion;
-            ambient = lerp(ambient, skyDiffuse, saturate(ddgiParams.strength));
-        }
+        // Zero dynamic ownership leaves the baked/sky ambient untouched.
+
     }
 
     // ---------------------------------------------------------------

@@ -117,6 +117,22 @@ DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPo
     return r;
 }
 
+// Fade the dynamic field into the world-space baked/sky base at the
+// outermost dynamic cascade's faces and radial reach. Never read a missing
+// descriptor, and keep the weight zero outside the grid.
+float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
+{
+    if (params.enabled == 0u || params.volumeCount == 0u)
+        return 0.0f;
+    const DdgiVolumeDesc d = params.volumes.Get().values[min(params.volumeCount, 128u) - 1u];
+    const float3 halfExtent = max(0.5f * (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing, 1e-4f);
+    const float3 center = float3(d.originX, d.originY, d.originZ) + halfExtent;
+    const float3 edge = abs(worldPos - center) / halfExtent;
+    const float reach = max(length(worldPos - cameraPos) / halfExtent.x,
+                            max(edge.x, max(edge.y, edge.z)));
+    return 1.0f - smoothstep(min(saturate(params.crossFade), 0.8f), 1.0f, reach);
+}
+
 // Sample the DDGI probe field at worldPos with geometric normal geomN and
 // shading normal N. Cascades are listed fine-first (both follow the camera;
 // the fine volume is a subset of the coarse). Both are sampled and blended by

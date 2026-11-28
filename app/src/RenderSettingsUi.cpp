@@ -273,17 +273,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, 8))
                         m_ambientMode = kGiSourceModes[giSrc];
                     if (m_ambientMode == AmbientMode::Ddgi) {
-                        // DDGI owns the diffuse ambient (baked + sky diffuse
-                        // are off). Needs ray queries; otherwise the mode
-                        // degrades to the analytic sky IBL at the emission
-                        // site.
+                        // Dynamic near/coarse, resident baked probes at distance.
                         if (!(m_context && m_context->SupportsRayQueries()))
-                            ImGui::TextDisabled(
-                                "DDGI needs a ray-query GPU - falling back to sky IBL");
+                            ImGui::TextDisabled("No ray queries: baked probes / sky fallback");
+                        else
+                            ImGui::TextDisabled("Far cascade: baked probes / sky fallback");
+                        if (m_giVolumesLoaded)
+                            ImGui::Checkbox("Baked far volumes", &m_giVolumesEnabled);
+                        if (m_regLoaded)
+                            ImGui::Checkbox("Baked far regular grids", &m_regEnabled);
                         ImGui::SliderFloat("DDGI strength", &m_ddgiStrength, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "Blend toward the DDGI diffuse ambient (0 = sky fallback, "
+                                "Blend toward the DDGI diffuse ambient (0 = baked/sky fallback, "
                                 "1 = full DDGI).");
                         ImGui::SliderFloat("DDGI indirect", &m_ddgiIndirectScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
@@ -1198,7 +1200,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::SliderFloat(
                             "Coarse reach (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
                     ImGui::SliderFloat(
-                        "Fine->coarse cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
+                        "Cascade cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
                     if (m_regLoaded || m_giVolumesLoaded) {
                         // All R / F8 stops (including off).
                         // Select Lit so the debug shader is visible.
