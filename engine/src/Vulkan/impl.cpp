@@ -40,9 +40,8 @@
 #endif
 #endif
 
-#define VOLK_IMPLEMENTATION
-
 #include "volk.h"
+#include "detail/loader_enumeration.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
@@ -99,6 +98,21 @@ bool enableValidationLayers = true;
 #endif
 #endif
 //
+// Startup and teardown are host-thread operations. Reject overlapping owners.
+static std::atomic<tour::App*> g_platformOwner{nullptr};
+static std::atomic_bool g_coreActive{false};
+
+static bool ValidateGlobalDispatch() {
+    return vkGetInstanceProcAddr && vkCreateInstance &&
+           vkEnumerateInstanceExtensionProperties && vkEnumerateInstanceLayerProperties;
+}
+
+static void ReleaseAppLoader() {
+    smvk::DlssShutdown();
+    volkFinalize(); // invalidate dispatch before unmapping the custom provider
+    smvk::DlssRelease();
+}
+
 static VkInstance instance_ = VK_NULL_HANDLE;
 static VkDevice device_ = VK_NULL_HANDLE;
 static VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
@@ -464,11 +478,8 @@ debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
     return VK_FALSE;
 }
 bool checkValidationLayerSupport(const std::vector<const char*> validationLayers) {
-    uint32_t layerCount;
-    vkEnumerateInstanceLayerProperties(&layerCount, nullptr);
-
-    std::vector<VkLayerProperties> availableLayers(layerCount);
-    vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data());
+    const auto availableLayers = smvk::detail::EnumerateVulkan<VkLayerProperties>(
+        vkEnumerateInstanceLayerProperties, "vkEnumerateInstanceLayerProperties");
 
     for (const char* layerName : validationLayers) {
         bool layerFound = false;
@@ -559,12 +570,10 @@ SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device, VkSurface
 }
 bool checkDeviceExtensionSupport(VkPhysicalDevice device,
                                  const std::vector<const char*> deviceExtensions) {
-    uint32_t extensionCount;
-    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
-
-    std::vector<VkExtensionProperties> availableExtensions(extensionCount);
-    vkEnumerateDeviceExtensionProperties(
-        device, nullptr, &extensionCount, availableExtensions.data());
+    const auto availableExtensions = smvk::detail::EnumerateVulkan<VkExtensionProperties>(
+        [device](uint32_t* count, VkExtensionProperties* data) {
+            return vkEnumerateDeviceExtensionProperties(device, nullptr, count, data);
+        }, "vkEnumerateDeviceExtensionProperties");
 
     std::set<std::string> requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
     for (const auto& extension : availableExtensions) {
@@ -576,6 +585,10 @@ bool checkDeviceExtensionSupport(VkPhysicalDevice device,
 bool isDeviceSuitable(VkPhysicalDevice device,
                       VkSurfaceKHR surface,
                       const std::vector<const char*> deviceExtensions) {
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    if (properties.apiVersion < VK_API_VERSION_1_3)
+        return false;
     smvk::QueueFamilyIndices indices = findQueueFamilies(device, surface);
     bool extensionsSupported = checkDeviceExtensionSupport(device, deviceExtensions);
 
@@ -634,10 +647,9 @@ std::vector<const char*> getRequiredExtensionsForSDL(bool enableValidationLayers
     uint32_t sdlExtensionCount = 0;
     char const* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&sdlExtensionCount);
 
-    std::vector<const char*> extensions;
-    if (sdlExtensions && sdlExtensionCount > 0) {
-        extensions.assign(sdlExtensions, sdlExtensions + sdlExtensionCount);
-    }
+    if (!sdlExtensions || sdlExtensionCount == 0)
+        throw std::runtime_error(std::string("SDL Vulkan instance extensions: ") + SDL_GetError());
+    std::vector<const char*> extensions(sdlExtensions, sdlExtensions + sdlExtensionCount);
 
     if (enableValidationLayers)
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -2490,6 +2502,11 @@ void static CreateSampler(const smvk::SamplerCreateInfo& samplerCreateInfo, VkSa
 }
 
 int smvk::VulkanCore::CreateInstance() {
+    if (ownsDispatch_ || g_coreActive.exchange(true))
+        throw std::runtime_error("Tourmaline supports only one active Vulkan core");
+    ownsDispatch_ = true;
+    if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3)
+        throw std::runtime_error("Tourmaline requires an initialized Vulkan 1.3 loader");
     // SDK owns crash dump callbacks; enabled only in private diagnostic builds.
     tour::aftermath::Initialize();
 
@@ -2571,13 +2588,25 @@ int smvk::VulkanCore::CreateInstance() {
         createInfo.pNext = nullptr;
     }
 
-    if (vkCreateInstance(&createInfo, nullptr, &instance_) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create instance!");
+    const VkResult instanceResult = vkCreateInstance(&createInfo, nullptr, &instance_);
+    if (instanceResult != VK_SUCCESS) {
+        instance_ = VK_NULL_HANDLE;
+        throw std::runtime_error("vkCreateInstance failed: " +
+                                 std::to_string(static_cast<int>(instanceResult)));
     }
 
     volkLoadInstance(instance_);
+    if (!vkDestroyInstance || !vkEnumeratePhysicalDevices || !vkGetPhysicalDeviceProperties ||
+        !vkGetPhysicalDeviceFeatures2 || !vkGetPhysicalDeviceProperties2 ||
+        !vkGetDeviceProcAddr || !vkCreateDevice || !vkEnumerateDeviceExtensionProperties ||
+        !vkDestroySurfaceKHR || !vkGetPhysicalDeviceSurfaceSupportKHR ||
+        !vkGetPhysicalDeviceSurfaceCapabilitiesKHR || !vkGetPhysicalDeviceSurfaceFormatsKHR ||
+        !vkGetPhysicalDeviceSurfacePresentModesKHR || !vkGetPhysicalDeviceQueueFamilyProperties)
+        throw std::runtime_error("Vulkan instance dispatch is missing required entry points");
 
     if (enableValidationLayers) {
+        if (!vkCreateDebugUtilsMessengerEXT || !vkDestroyDebugUtilsMessengerEXT)
+            throw std::runtime_error("Vulkan debug utils dispatch is incomplete");
         if (vkCreateDebugUtilsMessengerEXT(
                 instance_, &debugCreateInfo, nullptr, &debugMessenger_) != VK_SUCCESS) {
             throw std::runtime_error("failed to set up debug messenger!");
@@ -2588,15 +2617,12 @@ int smvk::VulkanCore::CreateInstance() {
 };
 bool smvk::VulkanCore::Init() {
     {
-        uint32_t deviceCount = 0;
-        vkEnumeratePhysicalDevices(instance_, &deviceCount, nullptr);
-
-        if (deviceCount == 0) {
+        const auto devices = smvk::detail::EnumerateVulkan<VkPhysicalDevice>(
+            [](uint32_t* count, VkPhysicalDevice* data) {
+                return vkEnumeratePhysicalDevices(instance_, count, data);
+            }, "vkEnumeratePhysicalDevices");
+        if (devices.empty())
             throw std::runtime_error("failed to find GPUs with Vulkan support!");
-        }
-
-        std::vector<VkPhysicalDevice> devices(deviceCount);
-        vkEnumeratePhysicalDevices(instance_, &deviceCount, devices.data());
 
         // Prefer DISCRETE GPUs over integrated ones (hybrid laptops put
         // the desktop on the iGPU, and enumeration order often lists it
@@ -3223,9 +3249,19 @@ bool smvk::VulkanCore::Init() {
                 createInfo.pNext = &diagnosticsConfigInfo;
             }
 
-            if (vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_) != VK_SUCCESS) {
-                throw std::runtime_error("failed to create logical device!");
+            const VkResult deviceResult =
+                vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+            if (deviceResult != VK_SUCCESS) {
+                device_ = VK_NULL_HANDLE;
+                throw std::runtime_error("vkCreateDevice failed: " +
+                                         std::to_string(static_cast<int>(deviceResult)));
             }
+            // Load immediately: later capability checks can throw.
+            volkLoadDevice(device_);
+            if (!vkDestroyDevice || !vkDeviceWaitIdle || !vkGetDeviceQueue ||
+                !vkQueueSubmit2 || !vkCmdPipelineBarrier2 || !vkCmdBeginRendering ||
+                !vkCmdEndRendering)
+                throw std::runtime_error("Vulkan 1.3 device dispatch is incomplete");
             g_meshShaderSupported = enableMeshShader;
             g_rayQueriesSupported = enableRayQueries;
             g_opacityMicromapsSupported = enableOpacityMicromaps;
@@ -3289,7 +3325,6 @@ bool smvk::VulkanCore::Init() {
                         "[Vulkan Warning] fillModeNonSolid not supported by this device; "
                         "wireframe (PolygonMode::Line) pipelines clamp to Fill\n");
             }
-            volkLoadDevice(device_);
             // Diagnostic-checkpoint entry points (the extension is enabled
             // above when present; the fn pointers gate the emission + the
             // death-dump query — see RgEmitPassCheckpoint / DumpDeviceFaultInfo).
@@ -3297,14 +3332,14 @@ bool smvk::VulkanCore::Init() {
                 vkGetDeviceProcAddr(device_, "vkCmdSetCheckpointNV"));
             g_fnVkGetQueueCheckpointDataNV = reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(
                 vkGetDeviceProcAddr(device_, "vkGetQueueCheckpointDataNV"));
-            if (enableDiagCheckpoints &&
-                (!g_fnVkCmdSetCheckpointNV || !g_fnVkGetQueueCheckpointDataNV)) {
+            if (!enableDiagCheckpoints || !g_fnVkCmdSetCheckpointNV || !g_fnVkGetQueueCheckpointDataNV) {
                 // Present-but-not-loadable: treat as absent (emission skips).
                 g_fnVkCmdSetCheckpointNV = nullptr;
                 g_fnVkGetQueueCheckpointDataNV = nullptr;
-                std::fprintf(stderr,
-                             "[Vulkan] VK_NV_device_diagnostic_checkpoints present but entry "
-                             "points missing - pinpoint disabled\n");
+                if (enableDiagCheckpoints)
+                    std::fprintf(stderr,
+                                 "[Vulkan] VK_NV_device_diagnostic_checkpoints present but entry "
+                                 "points missing - pinpoint disabled\n");
             }
             // Disk pipeline cache (see the CreateDiskPipelineCache block):
             // created right after the device so every pipeline below compiles
@@ -3334,7 +3369,9 @@ bool smvk::VulkanCore::Init() {
     return true;
 }
 inline smvk::VulkanCore::~VulkanCore() {
-    if (device_ != VK_NULL_HANDLE) {
+    if (!ownsDispatch_)
+        return; // a rejected second core must never destroy the live core
+    if (device_ != VK_NULL_HANDLE && vkDeviceWaitIdle) {
         VkResult r = vkDeviceWaitIdle(device_);
         if (r == VK_ERROR_DEVICE_LOST) {
             fprintf(stderr,
@@ -3342,6 +3379,9 @@ inline smvk::VulkanCore::~VulkanCore() {
                     "~VulkanCore, proceeding with teardown\n");
         }
     }
+    // Cover failures before normal App::Shutdown as well.
+    if (g_platformOwner.load())
+        DlssShutdown();
     tour::aftermath::Shutdown();
     smvk::profiler::Shutdown();
     if (device_ != VK_NULL_HANDLE) {
@@ -3369,22 +3409,34 @@ inline smvk::VulkanCore::~VulkanCore() {
         // Disk pipeline cache: final forced save before the device dies
         // (the blob is only complete now; also destroys the cache object).
         DestroyDiskPipelineCache();
-        vkDestroyDevice(device_, nullptr);
+        if (vkDestroyDevice)
+            vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
     }
     if (instance_ != VK_NULL_HANDLE) {
-        vkDestroyInstance(instance_, nullptr);
+        if (vkDestroyInstance)
+            vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE;
     }
     physicalDevice_ = VK_NULL_HANDLE;
     graphicsQueue_ = VK_NULL_HANDLE;
     presentQueue_ = VK_NULL_HANDLE;
     transferQueue_ = VK_NULL_HANDLE;
-    // vkDestroyInstance above was the final Vulkan call of the process:
-    // volk's tables and VMA's imported functions still point into the
-    // Streamline interposer (DlssShutdown only ran slShutdown), so only
-    // now is it safe to unmap it. No-op when Streamline is absent.
-    DlssRelease();
+    computeQueue_ = VK_NULL_HANDLE;
+    g_fnVkCmdSetCheckpointNV = nullptr;
+    g_fnVkGetQueueCheckpointDataNV = nullptr;
+    g_deviceFaultSupported = false;
+    g_meshShaderSupported = false;
+    g_meshShaderLimits = {};
+    g_rayQueriesSupported = false;
+    g_opacityMicromapsSupported = false;
+    g_multiDrawIndirect = false;
+    g_multiDrawIndirectFirstInstance = false;
+    g_shaderDemoteToHelperInvocation = false;
+    g_fillModeNonSolid = false;
+    std::strcpy(g_activeDeviceName, "unknown");
+    // App owns loader finalization. Direct RHI callers own their own Volk.
+    g_coreActive.store(false);
 }
 smvk::mem::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
     smvk::VulkanCore::CoreConfiguration config,
@@ -3413,7 +3465,8 @@ smvk::mem::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
         VkWin32SurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
         surfaceInfo.hinstance = hinstance;
         surfaceInfo.hwnd = hwnd;
-        if (vkCreateWin32SurfaceKHR(instance_, &surfaceInfo, nullptr, &surface_) != VK_SUCCESS) {
+        if (!vkCreateWin32SurfaceKHR ||
+            vkCreateWin32SurfaceKHR(instance_, &surfaceInfo, nullptr, &surface_) != VK_SUCCESS) {
             throw std::runtime_error("failed to create window surface");
         }
     }
@@ -12903,81 +12956,117 @@ bool tour::App::Initialize() {
 }
 
 bool tour::App::InitializePlatform() {
-    // Loader implicit overlays load regardless of VkInstanceCreateInfo layer counts.
-    // Filter crash-prone hooks before DLSS/Volk makes any Vulkan loader call.
-    smvk::vulkan_layers::DisableKnownBadLayers();
-
-    // NVIDIA Streamline (DLSS) — regular (non-manual) integration: slInit
-    // runs before any Vulkan call and volk is pointed at the interposer's
-    // vkGetInstanceProcAddr, so instance/device/swapchain/acquire/present
-    // resolve to SL proxies (native passthrough for everything else). When
-    // sl.interposer.dll is absent (or non-NVIDIA systems) the plain
-    // vulkan-1.dll path is used unchanged.
-    const void* slGpa = nullptr;
-    if (DlssStartup())
-        slGpa = DlssVulkanGetInstanceProcAddr();
-    if (slGpa) {
-        // This vendored volk's volkInitializeCustom returns void: probe a
-        // global-level entry point afterwards to detect a dead SL loader.
-        volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(const_cast<void*>(slGpa)));
-        if (vkCreateInstance == nullptr) {
-            std::cerr << "Streamline loader failed to bootstrap - "
-                         "falling back to vulkan-1.dll\n";
-            DlssShutdown();
-            // No Vulkan objects exist yet, so unloading is safe here;
-            // volkInitialize() below re-points the (possibly interposer-
-            // resolved) global functions at the native loader.
-            DlssRelease();
-            slGpa = nullptr;
-        }
-    }
-    if (!slGpa && volkInitialize() != VK_SUCCESS) {
-        std::cerr << "Failed to initialize Volk\n";
+    tour::App* expected = nullptr;
+    if (g_coreActive.load() || !g_platformOwner.compare_exchange_strong(expected, this)) {
+        std::cerr << "Tourmaline already has an active Vulkan platform or core\n";
         return false;
     }
+    // Roll back on false or exception, even before VulkanCore exists.
+    try {
+        const bool initialized = [&]() -> bool {
+            // Loader implicit overlays load regardless of VkInstanceCreateInfo layer counts.
+            // Filter crash-prone hooks before DLSS/Volk makes any Vulkan loader call.
+            smvk::vulkan_layers::DisableKnownBadLayers();
 
-    // SDL3: video + gamepad subsystems. Joystick events are needed for
-    // SDL_EVENT_GAMEPAD_* hotplug. Audio stays out of this fatal init: a
-    // machine with no audio device must still run; AudioEngine inits
-    // SDL_INIT_AUDIO itself, lazily, if the app enables sound.
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        std::cerr << "Failed to initialize SDL3: " << SDL_GetError() << "\n";
-        return false;
+            // NVIDIA Streamline (DLSS) — regular (non-manual) integration: slInit
+            // runs before any Vulkan call and volk is pointed at the interposer's
+            // vkGetInstanceProcAddr, so instance/device/swapchain/acquire/present
+            // resolve to SL proxies (native passthrough for everything else). When
+            // sl.interposer.dll is absent (or non-NVIDIA systems) the plain
+            // vulkan-1.dll path is used unchanged.
+            const void* slGpa = nullptr;
+            if (DlssStartup())
+                slGpa = DlssVulkanGetInstanceProcAddr();
+            if (slGpa) {
+                // This vendored volk's volkInitializeCustom returns void: probe a
+                // global-level entry point afterwards to detect a dead SL loader.
+                volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(const_cast<void*>(slGpa)));
+                if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3) {
+                    std::cerr << "Streamline loader failed to bootstrap - "
+                                 "falling back to vulkan-1.dll\n";
+                    // No Vulkan objects exist yet. Invalidate dispatch before unloading.
+                    ReleaseAppLoader();
+                    slGpa = nullptr;
+                }
+            }
+            if (!slGpa && volkInitialize() != VK_SUCCESS) {
+                std::cerr << "Failed to initialize Volk\n";
+                return false;
+            }
+            if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3) {
+                std::cerr << "Tourmaline requires a complete Vulkan 1.3 loader\n";
+                return false;
+            }
+
+            // SDL3: video + gamepad subsystems. Joystick events are needed for
+            // SDL_EVENT_GAMEPAD_* hotplug. Audio stays out of this fatal init: a
+            // machine with no audio device must still run; AudioEngine inits
+            // SDL_INIT_AUDIO itself, lazily, if the app enables sound.
+            m_sdlInitAttempted = true;
+            if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+                std::cerr << "Failed to initialize SDL3: " << SDL_GetError() << "\n";
+                return false;
+            }
+
+            // Input bridge: converts SDL events to engine events and owns the
+            // opened gamepad handles (destroyed before SDL_Quit).
+            m_sdlInput = std::make_unique<smvk::SdlInputBackend>();
+
+            int width_ = smvk::limits::WindowDefaultWidth;
+            int height_ = smvk::limits::WindowDefaultHeight;
+            // --fullscreen: exclusive fullscreen on the primary display (the passed
+            // size is ignored; SDL sizes the window to the display's current mode).
+            // Otherwise the default resizable window.
+            SDL_WindowFlags windowFlags = fullscreenRequested_ ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
+                                                               : (SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+            window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
+
+            if (!window) {
+                std::cerr << "Failed to create SDL3 window: " << SDL_GetError() << "\n";
+                return false;
+            }
+            SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
+            // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes
+            // that need a cursor (image viewers, editors) call SetRelativeMouseMode(false).
+            SetRelativeMouseMode(true);
+
+            // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
+            audio::Config audioCfg;
+            if (!m_audio.Init(audioCfg)) {
+                std::cerr << "[Audio] disabled: " << m_audio.LastError() << "\n";
+            }
+
+            return true;
+        }();
+        if (!initialized)
+            ReleasePlatform();
+        return initialized;
+    } catch (...) {
+        ReleasePlatform();
+        throw;
     }
+}
 
-    // Input bridge: converts SDL events to engine events and owns the
-    // opened gamepad handles (destroyed before SDL_Quit).
-    m_sdlInput = std::make_unique<smvk::SdlInputBackend>();
-
-    int width_ = smvk::limits::WindowDefaultWidth;
-    int height_ = smvk::limits::WindowDefaultHeight;
-    // --fullscreen: exclusive fullscreen on the primary display (the passed
-    // size is ignored; SDL sizes the window to the display's current mode).
-    // Otherwise the default resizable window.
-    SDL_WindowFlags windowFlags = fullscreenRequested_ ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
-                                                       : (SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-    window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
-
-    if (!window) {
-        std::cerr << "Failed to create SDL3 window: " << SDL_GetError() << "\n";
+void tour::App::ReleasePlatform() {
+    if (g_platformOwner.load() != this)
+        return;
+    m_audio.Shutdown();
+    m_sdlInput.reset();
+    if (window) {
+        SDL_DestroyWindow(window);
+        window = nullptr;
+    }
+    if (m_sdlInitAttempted) {
         SDL_Quit();
-        return false;
+        m_sdlInitAttempted = false;
     }
-    SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
-    // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes
-    // that need a cursor (image viewers, editors) call SetRelativeMouseMode(false).
-    SetRelativeMouseMode(true);
-
-    // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
-    audio::Config audioCfg;
-    if (!m_audio.Init(audioCfg)) {
-        std::cerr << "[Audio] disabled: " << m_audio.LastError() << "\n";
-    }
-
-    return true;
+    ReleaseAppLoader();
+    g_platformOwner.store(nullptr);
 }
 
 bool tour::App::InitializeGraphicsCore() {
+    if (g_platformOwner.load() != this || !window || m_context)
+        return false;
     m_context = smvk::mem::MakeProcess<ResourceManager>(window);
     m_swapchain = smvk::mem::MakeProcess<Swapchain>(*m_context, window);
 
@@ -13047,6 +13136,8 @@ void tour::App::OnFramebufferResized(int width, int height) {
 }
 
 void tour::App::Shutdown() {
+    if (g_platformOwner.load() != this)
+        return;
     // Called from IApp::Run while object is still fully constructed.
     // This ensures derived TestApp Holders (e.g. ShadowMap, Buffers) are
     // still alive and can be destroyed *after* the wait, before the
@@ -13072,7 +13163,7 @@ void tour::App::Shutdown() {
     m_sdlInput.reset();
     // Streamline teardown: slShutdown must run before the VkInstance /
     // VkDevice are destroyed (~App tears down m_context). The interposer
-    // DLL itself stays mapped until ~VulkanCore unloads it (DlssRelease)
+    // DLL itself stays mapped until ReleasePlatform, after ~VulkanCore,
     // because volk/VMA still call through its proxies during teardown.
     DlssShutdown();
 }
@@ -13082,6 +13173,8 @@ void tour::App::Shutdown() {
 tour::App::App() = default;
 
 tour::App::~App() {
+    if (g_platformOwner.load() != this)
+        return; // failed/rejected startup must not tear down another App
     // The pasted-pattern contract: Shutdown detached + destroyed the
     // element stack while the graphics members were alive. Anything
     // left here missed Shutdown (its Holders would release against a
@@ -13091,6 +13184,7 @@ tour::App::~App() {
         s_activeApp = nullptr;
     WaitForDeviceIdle();
     m_audio.Shutdown();
+    DlssShutdown();
     // Member destructors run AFTER this destructor body. Explicitly tear
     // down the graphics owners while the SDL window (and its X11/Wayland
     // connection) is still alive: swapchain destruction uses the surface.
@@ -13099,14 +13193,7 @@ tour::App::~App() {
     m_rendergraph.reset();
     m_swapchain.reset();
     m_context.reset();
-    // The input bridge owns SDL gamepad handles and must close them
-    // before SDL_Quit.
-    m_sdlInput.reset();
-    if (window) {
-        SDL_DestroyWindow(window);
-        window = nullptr;
-    }
-    SDL_Quit();
+    ReleasePlatform();
 }
 
 struct smvk::RenderGraph::PipelineCacheOpaque {

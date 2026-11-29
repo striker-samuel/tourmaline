@@ -4,6 +4,13 @@
 
 project(AssetTests)
 
+# GPU-free count/data enumeration regressions.
+add_executable(VulkanLoaderEnumerationTests test_vulkan_loader_enumeration.cpp)
+target_include_directories(VulkanLoaderEnumerationTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/src/Vulkan/detail)
+target_link_libraries(VulkanLoaderEnumerationTests PRIVATE volk)
+add_test(NAME vulkan_loader_enumeration_tests COMMAND VulkanLoaderEnumerationTests)
+
 # Engine-only Catmull-Rom spline asset and runtime sampler.
 add_executable(SplineTests test_spline.cpp)
 target_include_directories(SplineTests PRIVATE

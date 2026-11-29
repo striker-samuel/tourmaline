@@ -14,6 +14,7 @@
 #include <Engine/Rendergraph/dlss.h>
 #include <Engine/Rendergraph/renderer.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -149,25 +150,35 @@ bool DlssStartup() {
     }
 
     // Load from the executable directory (CMake stages the DLLs there).
-    char exePath[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-    char* lastSlash = std::strrchr(exePath, '\\');
-    if (!lastSlash) {
-        std::fprintf(stderr, "[DLSS] cannot locate the executable directory\n");
-        return false;
+    std::wstring exePath(260, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, exePath.data(),
+                                               static_cast<DWORD>(exePath.size()));
+        if (length == 0 || (length >= exePath.size() && exePath.size() >= 32768)) {
+            std::fprintf(stderr, "[DLSS] cannot locate the executable directory\n");
+            return false;
+        }
+        if (length < exePath.size()) {
+            exePath.resize(length);
+            break;
+        }
+        exePath.resize(std::min<size_t>(exePath.size() * 2, 32768));
     }
-    *lastSlash = '\0';
-    std::string dllPath = std::string(exePath) + "\\sl.interposer.dll";
+    const auto lastSlash = exePath.find_last_of(L"\\/");
+    if (lastSlash == std::wstring::npos)
+        return false;
+    const std::wstring dllPath = exePath.substr(0, lastSlash + 1) + L"sl.interposer.dll";
 
     // Silent when the DLL is simply not installed (e.g. git checkout
     // without the vendored binaries): DLSS just stays unavailable.
-    if (GetFileAttributesA(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+    if (GetFileAttributesW(dllPath.c_str()) == INVALID_FILE_ATTRIBUTES)
         return false;
 
-    g_module = LoadLibraryA(dllPath.c_str());
+    g_module = LoadLibraryExW(dllPath.c_str(), nullptr,
+                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (!g_module) {
         std::fprintf(stderr,
-                     "[DLSS] LoadLibrary('%s') failed (GetLastError=%lu)\n",
+                     "[DLSS] LoadLibraryExW('%ls') failed (GetLastError=%lu)\n",
                      dllPath.c_str(),
                      GetLastError());
         return false;
@@ -183,9 +194,7 @@ bool DlssStartup() {
         !ResolveProc("slFreeResources", g_slFreeResources) ||
         !ResolveProc("slGetFeatureFunction", g_slGetFeatureFunction) ||
         !ResolveProc("vkGetInstanceProcAddr", g_vkGetInstanceProcAddr)) {
-        FreeLibrary(g_module);
-        g_module = nullptr;
-        g_vkGetInstanceProcAddr = nullptr;
+        DlssRelease();
         return false;
     }
 
@@ -218,9 +227,7 @@ bool DlssStartup() {
                      "[DLSS] slInit failed (result=%u) - DLSS unavailable, "
                      "falling back to the native path\n",
                      static_cast<uint32_t>(res));
-        FreeLibrary(g_module);
-        g_module = nullptr;
-        g_vkGetInstanceProcAddr = nullptr;
+        DlssRelease();
         return false;
     }
     std::fprintf(stderr, "[DLSS] Streamline initialized (DLSS+PCL features requested)\n");
@@ -266,9 +273,20 @@ void DlssShutdown() {
 void DlssRelease() {
     if (!g_module)
         return;
-    // Only safe after the final Vulkan call of the process (end of
-    // ~VulkanCore): see the note in DlssShutdown. No-op when Streamline
-    // never loaded or was already released.
+    // The loader owner must invalidate Volk before releasing the module.
+    // Clear every export, including partially resolved startup failures.
+    g_slInit = nullptr;
+    g_slShutdown = nullptr;
+    g_slIsFeatureSupported = nullptr;
+    g_slIsFeatureLoaded = nullptr;
+    g_slEvaluateFeature = nullptr;
+    g_slGetNewFrameToken = nullptr;
+    g_slSetConstants = nullptr;
+    g_slAllocateResources = nullptr;
+    g_slFreeResources = nullptr;
+    g_slGetFeatureFunction = nullptr;
+    g_vkGetInstanceProcAddr = nullptr;
+    g_slPCLSetMarker = nullptr;
     FreeLibrary(g_module);
     g_module = nullptr;
 }
