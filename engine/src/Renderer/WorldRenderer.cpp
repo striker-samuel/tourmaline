@@ -1272,6 +1272,12 @@ bool WorldRenderer::onAttach() {
         // TOURMALINE_DDGI=1, or the view silently shows Lit).
         else if (dv == "ddgi" || dv == "ddgi_irradiance" || dv == "ddgiirradiance")
             m_debugView = ViewMode::DdgiIrradiance;
+        else if (dv == "ddgi_cascades" || dv == "ddgicascades")
+            m_debugView = ViewMode::DdgiCascades;
+        else if (dv == "ddgi_baked" || dv == "ddgibaked" || dv == "ddgi_baked_irradiance")
+            m_debugView = ViewMode::DdgiBakedIrradiance;
+        else if (dv == "ddgi_baked_only" || dv == "ddgibakedonly")
+            m_debugView = ViewMode::DdgiBakedOnly;
         // screen-space probes irradiance debug view (the raw screen-adaptive surface-cache
         // irradiance; the SsProbes ambient source must be active, else Lit).
         else if (dv == "ssprobes" || dv == "ssprobes_irradiance")
@@ -6683,9 +6689,11 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         ddgiParams.slot = m_ddgiWriteSlot;
         ddgiParams.strength = m_ddgiStrength;
         ddgiParams.enabled = 1u;
-        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance) ? 1u
-                           : (m_debugView == ViewMode::DdgiCascades) ? 2u
-                                                                     : 0u;
+        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
+                           : (m_debugView == ViewMode::DdgiCascades)        ? 2u
+                           : (m_debugView == ViewMode::DdgiBakedIrradiance) ? 3u
+                           : (m_debugView == ViewMode::DdgiBakedOnly)       ? 4u
+                                                                            : 0u;
         ddgiParams.crossFade = m_ddgiCrossFade;
     }
     // Baked pages publish whenever they are loaded: on non-RT devices they are
@@ -16249,7 +16257,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         !ShaderLodActive() && !m_wireframe &&
         (m_debugView == ViewMode::Lit || m_debugView == ViewMode::Meshlets ||
          m_debugView == ViewMode::Lods || m_debugView == ViewMode::DdgiIrradiance ||
-         m_debugView == ViewMode::DdgiCascades ||
+         m_debugView == ViewMode::DdgiCascades || m_debugView == ViewMode::DdgiBakedIrradiance ||
+         m_debugView == ViewMode::DdgiBakedOnly ||
          m_debugView == ViewMode::ScreenSpaceProbesIrradiance ||
          m_debugView == ViewMode::ScreenSpaceProbesProbes ||
          m_debugView == ViewMode::MotionVectors || DebugFsForView(m_debugView).has_value() ||

@@ -130,7 +130,11 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     const float3 edge = abs(worldPos - center) / halfExtent;
     const float reach = max(length(worldPos - cameraPos) / halfExtent.x,
                             max(edge.x, max(edge.y, edge.z)));
-    return 1.0f - smoothstep(min(saturate(params.crossFade), 0.8f), 1.0f, reach);
+    // Keep the baked->dynamic handoff WIDE: the live field lags the camera
+    // (EMA re-convergence on scroll) while the baked pages are a frozen
+    // snapshot, so the two differ at the seam. A tight fade turns that
+    // mismatch into a moving brightness pop; a wide one spreads it out.
+    return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
 }
 
 // Sample the DDGI probe field at worldPos with geometric normal geomN and
@@ -158,7 +162,9 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
     const float dist = max(length(worldPos - cameraPos) / halfExtent.x,
                            max(edge.x, max(edge.y, edge.z)));
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
-    const float fadeEnd = saturate(fadeStart + 0.4f);
+    // Wide cross-fade band: the fine->coarse resolution step (1.5 m -> 6 m)
+    // is the most visible cascade seam, so spread it over a larger distance.
+    const float fadeEnd = saturate(fadeStart + 0.6f);
 
     // Near the camera the fine cascade alone wins — skip the coarse sample
     // entirely (most pixels, so the smooth blend stays cheap).
@@ -273,7 +279,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     const float dist = max(length(worldPos - cameraPos) / halfExtent.x,
                            max(edge.x, max(edge.y, edge.z)));
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
-    const float fadeEnd = saturate(fadeStart + 0.4f);
+    const float fadeEnd = saturate(fadeStart + 0.6f);
     const float t = smoothstep(fadeStart, fadeEnd, dist);
 
     DdgiSampleResult fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);

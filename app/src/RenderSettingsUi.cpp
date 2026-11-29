@@ -1056,6 +1056,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::ClippingHighlights,
                         ViewMode::DdgiIrradiance,
                         ViewMode::DdgiCascades,
+                        ViewMode::DdgiBakedIrradiance,
+                        ViewMode::DdgiBakedOnly,
                         ViewMode::ScreenSpaceProbesIrradiance,
                         ViewMode::ScreenSpaceProbesProbes,
                     };
@@ -2339,6 +2341,18 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "GREEN = fine cascade, BLUE = coarse cascade,";
             lines[1] = "RED = baked far cascade; the blend edges mix the";
             lines[2] = "adjacent colors. MAGENTA = no cascade covers.";
+            break;
+        case ViewMode::DdgiBakedIrradiance:
+            title = "DDGI baked-page field (raw)";
+            lines[0] = "the baked-page irradiance E alone (HDR, no albedo);";
+            lines[1] = "A/B against the live field to check the far cascade";
+            lines[2] = "carries the same sun + indirect energy.";
+            break;
+        case ViewMode::DdgiBakedOnly:
+            title = "DDGI baked-only (lit)";
+            lines[0] = "normal lit shading, but the dynamic DDGI field is";
+            lines[1] = "suppressed - only the baked pages own the ambient,";
+            lines[2] = "so the image shows exactly what the bake adds.";
             break;
         default:
             return; // Lit with no overlays - nothing to hint

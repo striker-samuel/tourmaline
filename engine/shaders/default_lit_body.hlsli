@@ -1755,16 +1755,15 @@ float envVis = 1.0f;
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
             OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            // The field is ambient-only (no sun in the trace). Normalize it
-            // by the sky scale it was computed at — E/pi is the diffuse
-            // radiance, ≈ iblIntensity (ground.w) for a uniform sky — so the
-            // debug view reads sky-lit ≈ 1.0 and occluded ≈ 0 regardless of
-            // the scene's sky intensity. Until §4 (sun bounce at hit points)
-            // makes the field lux-scale like the baked-GI view, this is what
-            // makes the ambient-occlusion field readable.
-            const float ddgiNorm = max(frame.env.ground.w, 1e-4f);
-            // E/pi is the diffuse radiance; dividing by the sky scale
-            // normalizes sky-lit to ~1.0 and occluded to ~0. The debug-view
+            // The field now carries the shadow-tested SUN (§4 landed), so its
+            // energy scale is the sun's (sunColor.w, lux) — NOT the analytic
+            // sky (ground.w) this view used to normalize against. Normalize by
+            // the LARGER of the two so sun-lit reads ≈ 1 and shadowed ≈ 0;
+            // dividing by the sky scale alone blew the sun-lit field up to ~1e3
+            // and clipped it to white.
+            const float ddgiNorm = max(max(frame.env.ground.w, frame.env.sunColor.w / PI), 1e-4f);
+            // E/pi is the diffuse radiance; dividing by the source scale
+            // normalizes sun/sky-lit to ~1.0 and occluded to ~0. The debug-view
             // exposure is a FIXED 0.001 (kDebugViewExposure), so pre-scale by
             // its inverse so the normalized field survives the tonemap (the
             // flat debug shaders get the same 1/exposure gain from the C++
@@ -1815,6 +1814,21 @@ float envVis = 1.0f;
             OUT.outColor = float4(SanitizeHdr(DdgiCascadeDebugColor(cascades) * 1000.0f), 1.0f);
             return OUT;
         }
+        if (ddgiParams.debug == 3u)
+        {
+            OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            // Baked-page field ONLY (raw irradiance, same normalization as the
+            // debug==1 view) — an A/B for whether the frozen far field carries
+            // the same energy (sun + indirect) as the live field.
+            const float ddgiNorm = max(max(frame.env.ground.w, frame.env.sunColor.w / PI), 1e-4f);
+            const DdgiSampleResult page =
+                DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
+            OUT.outColor = page.valid > 0.0f
+                               ? float4(SanitizeHdr(page.irradiance / PI / ddgiNorm * 1000.0f), 1.0f)
+                               : float4(800.0f, 0.0f, 800.0f, 1.0f);
+            return OUT;
+        }
         if (!isBlendMat)
         {
             // Far cascade: the baked pages (when present) are the base the
@@ -1831,7 +1845,10 @@ float envVis = 1.0f;
                     ambient = pageAmbient;
                 }
             }
-            if (dynamicWeight > 0.0f)
+            // debug==4 (DdgiBakedOnly): force the baked field to be the SOLE
+            // owner — skip the dynamic blend entirely so the lit image shows
+            // exactly what the baked pages contribute, no dynamic field mixed in.
+            if (dynamicWeight > 0.0f && ddgiParams.debug != 4u)
             {
                 const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
                 ambient = lerp(ambient, ddgiAmbient, dynamicWeight);

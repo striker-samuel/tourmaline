@@ -591,6 +591,15 @@ enum class ViewMode : int {
     // trace) — the probe locations and their affected-tile footprint, with
     // sky/background tiles left dark. Needs the SsProbes ambient source.
     ScreenSpaceProbesProbes = 36,
+    // Baked-page DDGI field only (combo/env only): the raw immutable far-cascade
+    // irradiance E at each lit pixel (HDR, no albedo), same normalization as
+    // DdgiIrradiance. A/B against the live field to see whether the baked pages
+    // carry the same energy (sun + indirect) as the dynamic cascades.
+    DdgiBakedIrradiance = 37,
+    // "Baked only" LIT view (combo/env only): the normal lit shading, but the
+    // dynamic DDGI field is suppressed so only the baked pages own the ambient.
+    // A/B against full DDGI to judge exactly what the frozen far field adds.
+    DdgiBakedOnly = 38,
 };
 
 // The diffuse SSGI debug views (see the ViewMode block): rendered by
@@ -2113,6 +2122,10 @@ class WorldRenderer : public IRenderer {
             if (m_debugView == ViewMode::DdgiIrradiance)
                 m_debugView = ViewMode::DdgiCascades;
             else if (m_debugView == ViewMode::DdgiCascades)
+                m_debugView = ViewMode::DdgiBakedIrradiance;
+            else if (m_debugView == ViewMode::DdgiBakedIrradiance)
+                m_debugView = ViewMode::DdgiBakedOnly;
+            else if (m_debugView == ViewMode::DdgiBakedOnly)
                 m_debugView = ViewMode::Lit;
             else
                 m_debugView = ViewMode::DdgiIrradiance;
@@ -5072,7 +5085,8 @@ class WorldRenderer : public IRenderer {
     float m_ddgiIndirectScale = 0.5f;
     float m_ddgiSunScale = 1.0f;
     bool m_ddgiTraceAll = false;
-    float m_ddgiHysteresis = 0.95f;
+    float m_ddgiHysteresis =
+        0.88f;                  // EMA history weight (lower = faster camera tracking, less swim)
     bool m_ddgiRelocate = true; // run the TLAS probe relocation pass
     bool m_ddgiFreeze = false;  // freeze the camera-following grid (diagnostic)
     // DDGI irradiance flat view is now a ViewMode (DdgiIrradiance), selected
@@ -5149,11 +5163,13 @@ class WorldRenderer : public IRenderer {
     // published as an immutable snapshot (never sampled mid-write). ----
     smvk::ddgi::BakePageQueue m_ddgiBakeQueue;
     bool m_ddgiBakeEnabled = false;
-    uint32_t m_ddgiBakeIterations = 8;      // iterations until a page converges
+    uint32_t m_ddgiBakeIterations = 16;     // iterations until a page converges
     float m_ddgiBakeSpacing = 2.0f;         // probe spacing (m) per page
     uint32_t m_ddgiBakeDims[3] = {8, 8, 8}; // probes per page
     uint32_t m_ddgiBakeRays = 64;           // rays per probe iteration
-    float m_ddgiBakeMaxDistance = 8.0f;     // probe trace max distance (m)
+    float m_ddgiBakeMaxDistance =
+        60.0f; // probe trace max distance (m) — must match the coarse cascade (60 m) or the bake's
+               // short rays miss the geometry and read sky-blue vs the live field's sun/warm
     // Single reusable working volume (the bounded pool; bake is serialized,
     // one page's download pipeline at a time).
     smvk::ddgi::Volume m_ddgiBakeVolume;
