@@ -103,25 +103,20 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
 #endif
 
 #if defined(GPU_SCENE_MASKED_DEPTH) || defined(GPU_SCENE_SHADOW_MASKED)
-    MaterialValues mat = pc.bMats.Get().mats[IN.meshMaterial];
+    const uint materialId = IN.meshMaterial;
 #else
-    MaterialValues mat = pc.bMats.Get().mats[pc.materialId];
+    const uint materialId = pc.materialId;
 #endif
+    MaterialValues mat = pc.bMats.Get().mats[materialId];
 
     const float alphaCutoff = mat.params.x;
-    // COLOR_0.a (vertex-color alpha) is part of coverage on BOTH legs: the
-    // direct vertex shader emits COLOR0 and the lit Main pass consumes it,
-    // so the legacy depth/shadow silhouette must too — the old 1.0 fallback
-    // made masked holes disagree with the lit image (wrong silhouettes).
-    const float colorAlpha = IN.color.a;
-    float texelAlpha = 1.0f;
-    const int baseColorIdx = mat.tex.x;
-    if (baseColorIdx >= 0)
-    {
-        const uint slot = (uint)baseColorIdx;
-        texelAlpha = textures[NonUniformResourceIndex(slot)].Sample(samplers[0], IN.uv).a;
-    }
-    const float baseAlpha = TM_CoverageAlpha(mat.diffuse.a, texelAlpha, colorAlpha);
+    // Layered materials blend up to 4 layers' alpha (vertex-color RGBA are
+    // the weights); the lit path runs that blend, so the depth/shadow
+    // silhouette must too. The old layer-0-only alpha (and the dropped
+    // vertex-color-alpha before it) made masked layered materials punch holes
+    // in depth that the lit image does not — "behind objects show through in
+    // the shape of a texture".
+    const float baseAlpha = TM_LayeredCoverageAlpha(materialId, IN.color, IN.uv);
 
     // Masked (shadingModel == 2) materials: alpha-cutoff test. Gated on the
     // SHADING MODEL, not "alphaMode != Blend" — an Opaque material

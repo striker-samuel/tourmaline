@@ -28,6 +28,65 @@ float TM_CoverageAlpha(float factorAlpha, float texelAlpha, float colorAlpha) {
     return factorAlpha * texelAlpha * colorAlpha;
 }
 
+// Layered-material coverage alpha (the lit body's convention verbatim): the
+// vertex-color RGBA are LAYER WEIGHTS, layer 0 is the draw's own material and
+// layers 1..3 come from layerMaterials.xyz. Per-layer diffuse.a (the factor)
+// and baseColor-texture .a (the cutout shape) blend by weight, and the vertex
+// color is consumed as WEIGHTS so its alpha does NOT multiply (colorAlpha 1.0).
+// The depth prepass + G-buffer must run the SAME blend or masked layered
+// materials punch holes in depth/G-buffer that the lit image does not — the
+// "behind objects show through in the shape of a texture" corruption.
+float TM_LayeredCoverageAlpha(uint materialId, float4 color, float2 uv) {
+    MaterialValues mat = pc.bMats.Get().mats[materialId];
+    const int layerMode = mat.layerMaterials.w;
+    const bool layered = (layerMode > 1);
+    const float4 layerW = layered
+        ? color / max(color.x + color.y + color.z + color.w, 1e-6f)
+        : float4(1.0f, 0.0f, 0.0f, 0.0f);
+    MaterialValues ml0 = mat, ml1 = mat, ml2 = mat, ml3 = mat;
+    if (layered) {
+        const int id1 = mat.layerMaterials.x;
+        const int id2 = mat.layerMaterials.y;
+        const int id3 = mat.layerMaterials.z;
+        if (layerMode > 1 && id1 >= 0 && id1 < MAX_MATERIALS)
+            ml1 = pc.bMats.Get().mats[id1];
+        if (layerMode > 2 && id2 >= 0 && id2 < MAX_MATERIALS)
+            ml2 = pc.bMats.Get().mats[id2];
+        if (layerMode > 3 && id3 >= 0 && id3 < MAX_MATERIALS)
+            ml3 = pc.bMats.Get().mats[id3];
+    }
+    const float factorAlpha = layered
+        ? ml0.diffuse.a * layerW.x + ml1.diffuse.a * layerW.y
+        + ml2.diffuse.a * layerW.z + ml3.diffuse.a * layerW.w
+        : ml0.diffuse.a;
+    float texelAlpha = 1.0f;
+    if (!layered) {
+        if (ml0.tex.x >= 0)
+            texelAlpha = textures[NonUniformResourceIndex((uint)ml0.tex.x)]
+                             .Sample(samplers[0], uv)
+                             .a;
+    } else {
+        texelAlpha = 0.0f;
+        const int4 bcIdx = int4(ml0.tex.x, ml1.tex.x, ml2.tex.x, ml3.tex.x);
+        [unroll]
+        for (int li = 0; li < 4; ++li) {
+            const float w = (li == 0) ? layerW.x : (li == 1) ? layerW.y
+                : (li == 2) ? layerW.z : layerW.w;
+            const int idx = (li == 0) ? bcIdx.x : (li == 1) ? bcIdx.y
+                : (li == 2) ? bcIdx.z : bcIdx.w;
+            if (w < 0.004f)
+                continue;
+            float a = 1.0f;
+            if (idx >= 0)
+                a = textures[NonUniformResourceIndex((uint)idx)]
+                        .Sample(samplers[0], uv)
+                        .a;
+            texelAlpha += a * w;
+        }
+    }
+    return TM_CoverageAlpha(factorAlpha, texelAlpha, layered ? 1.0f : color.a);
+}
+
 // MASK cutout (shadingModel == 2) + dithered-BLEND screen-door (alphaMode ==
 // 2). Returns false when the fragment must be discarded; the caller emits
 // `discard`. clipPos is SV_Position.xy (the dither's screen coordinate).

@@ -92,19 +92,11 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // MASK cutout under the textured cutoff, dithered Blend under the
     // screen-door keep test — holes write neither depth nor G-buffer.
     const float alphaCutoff = mat.params.x;
-    // COLOR_0.a (vertex-color alpha) is part of coverage on BOTH legs: the
-    // direct vertex shader emits COLOR0 and the lit Main pass consumes it,
-    // so the legacy G-buffer silhouette must too — the old 1.0 fallback
-    // made masked holes disagree with the lit image (wrong silhouettes).
-    const float colorAlpha = IN.color.a;
-    float texelAlpha = 1.0f;
-    const int baseColorIdx = mat.tex.x;
-    if (baseColorIdx >= 0)
-    {
-        const uint slot = (uint)baseColorIdx;
-        texelAlpha = textures[NonUniformResourceIndex(slot)].Sample(samplers[0], IN.uv).a;
-    }
-    const float baseAlpha = TM_CoverageAlpha(mat.diffuse.a, texelAlpha, colorAlpha);
+    // Layered materials blend up to 4 layers' alpha (vertex-color RGBA are
+    // the weights); the lit path runs that blend, so the G-buffer silhouette
+    // must too — otherwise masked layered materials punch G-buffer holes the
+    // lit image does not.
+    const float baseAlpha = TM_LayeredCoverageAlpha(materialId, IN.color, IN.uv);
 
     const float shadingModelF = mat.params.w;
     const float alphaModeF = mat.params2.w;
