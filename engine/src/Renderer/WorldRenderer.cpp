@@ -4509,45 +4509,13 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                    uint64_t rayMaterials,
                                    uint64_t positions,
                                    uint64_t indices) {
-    // 1. Poll the in-flight download; publish + free the working volume when done.
-    if (m_ddgiBakeDownloadTicket != 0) {
-        smvk::BufferDownload dls[2];
-        dls[0] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].irradiance.storage,
-                  m_ddgiBakeDownloadIrr.data(),
-                  m_ddgiBakeDownloadIrr.size(),
-                  0};
-        dls[1] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].distance.storage,
-                  m_ddgiBakeDownloadDist.data(),
-                  m_ddgiBakeDownloadDist.size(),
-                  0};
-        if (m_context->PollAsyncDownloadDataFromBuffers(
-                m_ddgiBakeDownloadTicket, std::span<const smvk::BufferDownload>(dls, 2))) {
-            m_ddgiBakeDownloadTicket = 0;
-            const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
-            smvk::ddgi::BakePageHeader hdr{};
-            hdr.keyX = m_ddgiBakeKey.x;
-            hdr.keyY = m_ddgiBakeKey.y;
-            hdr.keyZ = m_ddgiBakeKey.z;
-            hdr.origin[0] = m_ddgiBakeKey.x * pageSize;
-            hdr.origin[1] = m_ddgiBakeKey.y * pageSize;
-            hdr.origin[2] = m_ddgiBakeKey.z * pageSize;
-            hdr.spacing = m_ddgiBakeSpacing;
-            hdr.dims[0] = m_ddgiBakeDims[0];
-            hdr.dims[1] = m_ddgiBakeDims[1];
-            hdr.dims[2] = m_ddgiBakeDims[2];
-            hdr.probeCount = m_ddgiBakeDims[0] * m_ddgiBakeDims[1] * m_ddgiBakeDims[2];
-            hdr.revision = m_ddgiBakeRevision;
-            hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
-            hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
-            hdr.offsetBytes = 0; // relocation offsets are bake-internal; not persisted
-            PublishBakedPage(
-                m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
-            WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
-            // Keep the working volume: the next page reuses its shaders/buffers.
-        }
-        return;
-    }
-    // 2. Submit a pending download (the previous frame's passes are done now).
+    // 1. Download + publish a converged page. The previous frame's passes (which
+    //    wrote the final history slot) retired by the time we get here next frame;
+    //    the synchronous copy orders after them on the graphics-queue FIFO and
+    //    blocks — fine for a background bake, and it sidesteps the SINGLE async
+    //    readback slot (contended every frame by the exposure histogram + SDSM
+    //    stats, which starved an async submit here: UpdateDdgiBake runs during
+    //    graph-building, before the end-of-frame poll frees that slot).
     if (m_ddgiBakePendingDownload) {
         m_ddgiBakePendingDownload = false;
         smvk::BufferDownload dls[2];
@@ -4559,8 +4527,31 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                   m_ddgiBakeDownloadDist.data(),
                   m_ddgiBakeDownloadDist.size(),
                   0};
-        m_ddgiBakeDownloadTicket = m_context->SubmitAsyncDownloadDataFromBuffers(
-            std::span<const smvk::BufferDownload>(dls, 2));
+        if (!m_context->DownloadDataFromBuffers(std::span<const smvk::BufferDownload>(dls, 2))) {
+            std::cerr << "[DDGI] bake page download failed\n";
+            return;
+        }
+        const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+        smvk::ddgi::BakePageHeader hdr{};
+        hdr.keyX = m_ddgiBakeKey.x;
+        hdr.keyY = m_ddgiBakeKey.y;
+        hdr.keyZ = m_ddgiBakeKey.z;
+        hdr.origin[0] = m_ddgiBakeKey.x * pageSize;
+        hdr.origin[1] = m_ddgiBakeKey.y * pageSize;
+        hdr.origin[2] = m_ddgiBakeKey.z * pageSize;
+        hdr.spacing = m_ddgiBakeSpacing;
+        hdr.dims[0] = m_ddgiBakeDims[0];
+        hdr.dims[1] = m_ddgiBakeDims[1];
+        hdr.dims[2] = m_ddgiBakeDims[2];
+        hdr.probeCount = m_ddgiBakeDims[0] * m_ddgiBakeDims[1] * m_ddgiBakeDims[2];
+        hdr.revision = m_ddgiBakeRevision;
+        hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
+        hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
+        hdr.offsetBytes = 0; // relocation offsets are bake-internal; not persisted
+        PublishBakedPage(
+            m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+        WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+        // Keep the working volume: the next page reuses its shaders/buffers.
         return;
     }
     // 3. Record one iteration (serialized, one page at a time).

@@ -1769,17 +1769,38 @@ float envVis = 1.0f;
             // its inverse so the normalized field survives the tonemap (the
             // flat debug shaders get the same 1/exposure gain from the C++
             // side; the lit-path DDGI branch hardcodes it).
-            if (giSource != 0u)
+            //
+            // Far-cascade base: mirror the lit path so this view shows the SAME
+            // E the shader shades with — the baked pages (when present) are the
+            // field the dynamic cascade fades into; near the camera the dynamic
+            // field wins, beyond the coarse cascade the baked field is the owner.
+            float3 E = float3(0.0f, 0.0f, 0.0f);
+            float valid = 0.0f;
+            if (ddgiParams.bakedEnabled != 0u)
             {
-                const float3 E = lerp(bakedE, ddgi.irradiance, dynamicWeight);
-                OUT.outColor = float4(SanitizeHdr(E / PI / ddgiNorm * 1000.0f), 1.0f);
+                const DdgiSampleResult page =
+                    DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
+                if (page.valid > 0.0f)
+                {
+                    E = page.irradiance;
+                    valid = 1.0f;
+                }
             }
-            else
+            else if (giSource != 0u)
             {
-                OUT.outColor = ddgi.valid > 0.0f
-                                   ? float4(SanitizeHdr(ddgi.irradiance / PI / ddgiNorm * 1000.0f), 1.0f)
-                                   : float4(0.8f, 0.0f, 0.8f, 1.0f);
+                // No baked pages: keep the old regular baked-GI base so the
+                // far region still reads (matches the previous behaviour).
+                E = bakedE;
+                valid = 1.0f;
             }
+            if (dynamicWeight > 0.0f)
+            {
+                E = valid > 0.0f ? lerp(E, ddgi.irradiance, dynamicWeight) : ddgi.irradiance;
+                valid = 1.0f;
+            }
+            OUT.outColor = valid > 0.0f
+                               ? float4(SanitizeHdr(E / PI / ddgiNorm * 1000.0f), 1.0f)
+                               : float4(0.8f, 0.0f, 0.8f, 1.0f);
             return OUT;
         }
         if (ddgiParams.debug == 2u)
