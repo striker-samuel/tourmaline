@@ -43,6 +43,8 @@
 #include <shared_mutex>
 #include <span>
 #include <string_view>
+#include <array>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -1187,6 +1189,13 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
         VmaAllocation allocation = VK_NULL_HANDLE;
     };
     std::vector<RtAcceleration> rtBlas_;
+    // Cache only opaque BLAS referenced by the last successful TLAS. The
+    // key includes allocation identities and buffer addresses, not transforms.
+    using RtBlasCacheKey = std::array<uint64_t, 12>;
+    std::map<RtBlasCacheKey, size_t> rtBlasCache_;
+    void ReleaseRtAcceleration(RtAcceleration& as);
+    void ClearRayTracingTlas();
+    void ClearRtOpacityMicromaps();
     // Micromaps must remain alive through the BLAS' lifetime.
     struct RtOpacityMicromap {
         VkMicromapEXT handle = VK_NULL_HANDLE;

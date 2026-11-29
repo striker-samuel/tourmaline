@@ -41,7 +41,7 @@ class StaticHeapArena {
         // the arena keeps claiming exhaustion against the OLD top — the
         // free list was cleared, so top_ was the only live state left.
         top_ = 0;
-        nextId_ = 1;
+        // Allocation identities must not repeat after an arena reset.
         free_.clear();
         live_.clear();
     }
@@ -128,6 +128,39 @@ class StaticHeapArena {
             live_.erase(live_.begin() + static_cast<std::ptrdiff_t>(i));
             return;
         }
+    }
+
+    // Snapshot once per RT rebuild, rather than scanning every live allocation
+    // for each surface. The arena's existing retirement discipline keeps
+    // referenced static geometry alive through GPU work. Missing or spanning
+    // ranges cannot establish a cache identity.
+    struct AllocationRange {
+        uint64_t offset;
+        uint64_t size;
+        AllocId id;
+    };
+    std::vector<AllocationRange> SnapshotAllocations() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<AllocationRange> result;
+        result.reserve(live_.size());
+        for (const auto& range : live_)
+            result.push_back({range.offset, range.size, range.id});
+        std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+            return a.offset < b.offset;
+        });
+        return result;
+    }
+    static AllocId FindAllocation(const std::vector<AllocationRange>& snapshot,
+                                  uint64_t offset, uint64_t size) {
+        if (!size) return 0;
+        auto it = std::upper_bound(snapshot.begin(), snapshot.end(), offset,
+            [](uint64_t value, const AllocationRange& range) {
+                return value < range.offset;
+            });
+        if (it == snapshot.begin()) return 0;
+        --it;
+        const uint64_t delta = offset - it->offset;
+        return delta <= it->size && size <= it->size - delta ? it->id : 0;
     }
 
   private:
