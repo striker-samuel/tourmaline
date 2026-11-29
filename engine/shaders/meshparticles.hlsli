@@ -41,7 +41,21 @@ struct MeshParticleGpu
     float4 angVelGrav;  // 48  xyz angular velocity (axis * rad/s), w gravityScale
     float4 colorEmit;   // 64  rgb tint, w emissive intensity
     float4 params;      // 80  x invLifeMax, y meshId, z sizeStart, w sizeEnd
+    float4 previousPosLife;
+    float4 previousRot;
+    float4 previousVelSize;
 };
+
+// Identical pose evaluation for culling and drawing.
+void MeshParticleInterpolate(inout MeshParticleGpu p, float alpha)
+{
+    alpha = saturate(alpha);
+    p.posLife = lerp(p.previousPosLife, p.posLife, alpha);
+    p.velSize.w = lerp(p.previousVelSize.w, p.velSize.w, alpha);
+    float4 prev = p.previousRot;
+    if (dot(prev, p.rot) < 0.0f) prev = -prev;
+    p.rot = normalize(lerp(prev, p.rot, alpha));
+}
 
 struct MeshParticleBuffer { MeshParticleGpu p[MESHPARTICLE_MAX]; };
 
@@ -124,7 +138,7 @@ struct MeshParticlesCullPush
     uint cullFlags;       // 36 (the PLACEMENT_CULL_* bits)
     uint binCount;        // 40 <= MESHPARTICLE_MAX_BINS
     uint maxParticles;    // 44 the pool bound (the dispatch width)
-    uint pad0;            // 48
+    float interpolationAlpha; // 48
     uint pad1;            // 52
     uint pad2;            // 56
     uint pad3;            // 60

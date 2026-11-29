@@ -15961,6 +15961,24 @@ void smvk::CommandBuffer::DrawIndexedIndirectCount(BufferHandle buffer,
                                   maxCount,
                                   stride);
 }
+void smvk::RenderGraph::SubmitComputeBlocking(
+    const std::function<void(CommandBuffer&)>& record) {
+    auto& ctx = *static_cast<VulkanResourceManager*>(ctx_.GetVulkanOpaque());
+    ctx_.WaitForUploadsLocal();
+    VK_CHECK(vkDeviceWaitIdle(smvk::GetVkDevice()));
+    auto* submitter = ctx.GetGraphicsSubmitter();
+    assert(submitter);
+    const auto handle = submitter->acquire();
+    auto native = submitter->GetCommandBuffer(handle);
+    RenderPass pass("IndependentCompute");
+    CommandBuffer cmd(reinterpret_cast<void*>(native), *this, pass);
+    cmd.EmitGlobalMemoryBarrier();
+    record(cmd);
+    cmd.EmitGlobalMemoryBarrier();
+    submitter->submit(handle);
+    submitter->wait(handle);
+}
+
 void smvk::CommandBuffer::BindComputePipeline(ShaderProgram& shaderProgram) {
     assert(graph_ != nullptr);
     assert(renderPass_ != nullptr);

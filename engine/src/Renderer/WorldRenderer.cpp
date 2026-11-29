@@ -9655,7 +9655,7 @@ void WorldRenderer::SpawnParticleBurst(const glm::vec3& pos,
     m_particleBursts.push_back(std::move(burst));
 }
 
-uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame) {
+uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam) {
     smvk::Particles& ps = m_viewportResources.particles;
     if (!ParticlesActive())
         return 0;
@@ -9681,9 +9681,7 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame) {
     // anchor, no respawn lag when flying: the sim wraps the live
     // particles toroidally, the emitter keeps the volume stocked
     // wherever the camera is).
-    const glm::vec3& cam = m_cameraPositioner.cameraPosition_;
-    tour::mem::FrameVector<smvk::ParticleEmitterGpu> rows{
-        tour::mem::LinearAllocatorSTL<smvk::ParticleEmitterGpu>{&tour::mem::FrameAllocator()}};
+    std::vector<smvk::ParticleEmitterGpu> rows;
     bool ambient = false;
     for (const auto& e : m_particleDemo.emitters)
         ambient = ambient || e.fade.w > 0.0f;
@@ -9709,7 +9707,7 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame) {
     // are the nearest-spent) so demo sliders never lose their rows.
     if (!m_particleBursts.empty()) {
         for (auto it = m_particleBursts.begin(); it != m_particleBursts.end();) {
-            it->ttl -= m_renderTiming.particleStepSeconds;
+            it->ttl -= dt;
             if (it->ttl <= 0.0f)
                 it = m_particleBursts.erase(it);
             else
@@ -9728,6 +9726,108 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame) {
         }
     }
     return ps.UpdateEmitters(*m_context, currentFrame, rows.data(), (uint32_t)rows.size());
+}
+
+bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera) {
+    if (!std::isfinite(dt) || dt < 0.0f)
+        return false;
+    if (dt == 0.0f || !m_passes.particles || !m_particlesEnabled)
+        return true;
+    if (!m_context || !m_rendergraph || !m_swapchain)
+        return false;
+    const bool spriteRequested = m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
+        !m_externalParticleEmitters.empty() || !m_particleBursts.empty();
+    const bool meshRequested = !m_externalMeshParticleEmitters.empty() ||
+        m_meshParticleTailSeconds > 0.0f;
+    if (!spriteRequested && !meshRequested)
+        return true;
+
+    // Slot zero is the independent simulation's emitter snapshot. The
+    // blocking submit retires previous readers before reusing it.
+    auto& ps = m_viewportResources.particles;
+    auto& mp = m_viewportResources.meshParticles;
+    const uint32_t flights = m_swapchain->framesInFlight();
+    if (spriteRequested && !ps.Ensure(*m_context, *m_rendergraph, flights, MakeParticlesDesc()))
+        return false;
+    if (meshRequested && !mp.Ensure(*m_context, *m_rendergraph, flights))
+        return false;
+
+    const uint32_t spriteCount = spriteRequested ? UpdateParticles(0, dt, camera) : 0;
+    std::vector<smvk::MeshParticleEmitterGpu> meshRows;
+    if (meshRequested) {
+        for (const auto& row : m_externalMeshParticleEmitters) {
+            if (!std::isfinite(row.life.w) || row.life.w < 0.0f ||
+                row.life.w >= float(smvk::kMeshParticlesMaxBins))
+                continue;
+            meshRows.push_back(row);
+            if (meshRows.size() == mp.desc.maxEmitters)
+                break;
+        }
+        if (!meshRows.empty())
+            mp.UpdateEmitters(*m_context, 0, meshRows.data(), uint32_t(meshRows.size()));
+    }
+
+    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+        if (spriteRequested) {
+            smvk::ParticlesEmitPush emit{};
+            emit.emitters = ps.EmittersAddress(*m_context, 0);
+            emit.emitterState = ps.EmitterStateAddress(*m_context);
+            emit.particles = ps.ParticlesAddress(*m_context);
+            emit.freeList = ps.FreeListAddress(*m_context);
+            emit.emitterCount = spriteCount;
+            emit.maxParticles = ps.desc.maxParticles;
+            emit.dt = dt;
+            emit.frameSeed = 1664525u * tick + 1013904223u;
+            if (spriteCount > 0) {
+                cmd.BindComputePipeline(ps.emitProgram);
+                cmd.PushConstants(0, sizeof(emit), &emit, smvk::ShaderStage::All);
+                cmd.Dispatch(spriteCount, 1, 1);
+                cmd.EmitGlobalMemoryBarrier();
+            }
+            smvk::ParticlesSimPush sim{};
+            sim.particles = emit.particles;
+            sim.freeList = emit.freeList;
+            sim.emitters = emit.emitters;
+            sim.gravityY = m_particleDemo.gravityY;
+            sim.dt = dt;
+            sim.maxParticles = ps.desc.maxParticles;
+            sim.cameraX = camera.x;
+            sim.cameraY = camera.y;
+            sim.cameraZ = camera.z;
+            cmd.BindComputePipeline(ps.simProgram);
+            cmd.PushConstants(0, sizeof(sim), &sim, smvk::ShaderStage::All);
+            cmd.Dispatch(smvk::Particles::SimGroupsFor(ps.desc.maxParticles, ps.desc.simThreads), 1, 1);
+            cmd.EmitGlobalMemoryBarrier();
+        }
+        if (meshRequested) {
+            smvk::MeshParticlesEmitPush emit{};
+            emit.emitters = mp.EmittersSliceAddress(*m_context, 0);
+            emit.emitterState = mp.EmitterStateAddress(*m_context);
+            emit.particles = mp.ParticlesAddress(*m_context);
+            emit.freeList = mp.FreeListAddress(*m_context);
+            emit.emitterCount = uint32_t(meshRows.size());
+            emit.maxParticles = mp.desc.maxParticles;
+            emit.dt = dt;
+            emit.frameSeed = tick;
+            if (!meshRows.empty()) {
+                smvk::MeshParticles::PushAndDispatchEmit(cmd, mp.emitProgram, emit);
+                cmd.EmitGlobalMemoryBarrier();
+            }
+            smvk::MeshParticlesSimPush sim{};
+            sim.particles = emit.particles;
+            sim.freeList = emit.freeList;
+            sim.gravityY = m_particleDemo.gravityY;
+            sim.dt = dt;
+            sim.maxParticles = mp.desc.maxParticles;
+            smvk::MeshParticles::PushAndDispatchSim(cmd, mp.simProgram, sim,
+                mp.SimGroupsFor(sim.maxParticles));
+        }
+    });
+    m_spriteParticlesSubmitted |= spriteCount > 0;
+    m_meshParticleTailSeconds = std::max(0.0f, m_meshParticleTailSeconds - dt);
+    for (const auto& row : meshRows)
+        m_meshParticleTailSeconds = std::max(m_meshParticleTailSeconds, std::max(row.life.x, row.life.y));
+    return true;
 }
 
 bool WorldRenderer::EnsurePickScene() {
@@ -11152,7 +11252,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                              mp.ParticlesAddress(*self->m_context),
                                              f.renderViewsAddress,
                                              f.mainRenderView,
-                                             0u};
+                                             self->m_renderTiming.particleInterpolationAlpha};
         cmd.PushConstants(
             smvk::kMeshParticlesVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
         for (uint32_t bin = 0; bin < mp.protoTableCount; ++bin)
@@ -15980,59 +16080,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const auto rfT1 = bench_clk::now();
 
     // ------------------------------------------------------------------
-    // GPU particles (see smvk::Particles + particles.h): extent-
-    // independent builder Ensure (pool/free-list/emitter ring + the
-    // three programs) + the per-frame emitter parameter upload. The
-    // GPU owns spawn scheduling (fractional carry) and simulation -
-    // the CPU never touches particle state.
-    // ------------------------------------------------------------------
-    m_viewportResources.particles.Ensure(
-        *m_context, *m_rendergraph, FrameFlights(fb), MakeParticlesDesc());
-    const bool particlesOn = ParticlesActive();
-    const uint32_t particleEmitterCount = particlesOn ? UpdateParticles(fb.frameIndex) : 0u;
-
-    // Mesh particles share the placement prototype geometry table,
-    // but have their own persistent GPU pool and cull/indirect chain.
-    // Do not run without valid prototype draws (zero-index commands
-    // are not a substitute for registered geometry).
+    // GPU simulation was submitted by the host before this frame. Only
+    // visibility and draw work belongs to this graph.
+    const bool particlesRun = ParticlesActive() && m_spriteParticlesSubmitted;
     auto& meshPs = m_viewportResources.meshParticles;
     m_meshParticlesReady = false;
-    const float meshDt = m_renderTiming.particleStepSeconds;
-    m_meshParticleTailSeconds = std::max(0.0f, m_meshParticleTailSeconds - meshDt);
-    uint32_t meshEmitterCount = 0;
-    bool meshSimulationRun = false;
+    bool meshSimulationRun = false; // legacy name: visibility/draw only
     if (m_particlesEnabled && m_passes.particles &&
-        (!m_externalMeshParticleEmitters.empty() || m_meshParticleTailSeconds > 0.0f) &&
-        m_gpuPlacementSeedCount > 0 &&
-        meshPs.Ensure(*m_context, *m_rendergraph, FrameFlights(fb)) &&
+        m_meshParticleTailSeconds > 0.0f && m_gpuPlacementSeedCount > 0 &&
+        meshPs.Valid() &&
         m_meshParticleDraw.Ensure(*m_context,
                                   "content/shaders/meshparticles_draw.vert.hlsl.spv",
                                   tour::placement::kPlacementUnlitPsPath)) {
-        tour::mem::FrameVector<smvk::MeshParticleEmitterGpu> rows{
-            tour::mem::LinearAllocatorSTL<smvk::MeshParticleEmitterGpu>{
-                &tour::mem::FrameAllocator()}};
-        rows.reserve(
-            std::min<size_t>(m_externalMeshParticleEmitters.size(), meshPs.desc.maxEmitters));
-        for (const auto& emitter : m_externalMeshParticleEmitters) {
-            const uint32_t bin = uint32_t(std::max(0.0f, emitter.life.w));
-            if (bin >= m_gpuPlacementSeedCount || m_gpuPlacementSeeds[bin].indexCount == 0)
-                continue;
-            rows.push_back(emitter);
-            if (rows.size() == meshPs.desc.maxEmitters)
-                break;
-        }
-        if (meshPs.SeedIndirect(
-                *m_context, *m_rendergraph, m_gpuPlacementSeeds, m_gpuPlacementSeedCount)) {
-            meshSimulationRun = !rows.empty() || m_meshParticleTailSeconds > 0.0f;
-            if (!rows.empty()) {
-                meshEmitterCount = uint32_t(rows.size());
-                meshPs.UpdateEmitters(*m_context, fb.frameIndex, rows.data(), meshEmitterCount);
-                if (meshDt > 0.0f)
-                    for (const auto& row : rows)
-                        m_meshParticleTailSeconds =
-                            std::max(m_meshParticleTailSeconds, std::max(row.life.x, row.life.y));
-            }
-        }
+        meshSimulationRun = meshPs.SeedIndirect(
+            *m_context, *m_rendergraph, m_gpuPlacementSeeds, m_gpuPlacementSeedCount);
     }
 
     // ---------------------------------------------------------------------
@@ -18126,6 +18187,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             cull.binCount = m_gpuPlacementSeedCount;
             cull.maxParticles = meshPs.desc.maxParticles;
             cull.camPos = m_cameraPositioner.cameraPosition_;
+            cull.interpolationAlpha = m_renderTiming.particleInterpolationAlpha;
             // Prefer the prototype's authored/cooked bounds, including
             // off-origin sphere centres (quaternion-rotated by the CS).
             // The fallback is for hosts that supply seed commands directly.
@@ -19927,87 +19989,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                    fc.depthView,
                                    fc.fpLights);
 
-    // ---- GPU particles: emit + simulate (compute). Runs after the light
-    // cull spot (independent of it - the draw pass below consumes the tile
-    // lists; emit -> sim ordering matters and comes from the pass hints:
-    // emit pops free slots the PREVIOUS frame's sim recycled, so a slot
-    // can never be handed out twice within a frame).
-    const bool particlesRun = particlesOn && particleEmitterCount > 0;
-    if (particlesRun && m_renderTiming.particleStepSeconds > 0.0f) {
-        smvk::Particles& ps = m_viewportResources.particles;
-        // Explicit host-requested step; rendering alone never advances it.
-        const float particleDt = m_renderTiming.particleStepSeconds;
-
-        smvk::ParticlesEmitPush emitPush{};
-        emitPush.emitters = ps.EmittersAddress(*m_context, fb.frameIndex);
-        emitPush.emitterState = ps.EmitterStateAddress(*m_context);
-        emitPush.particles = ps.ParticlesAddress(*m_context);
-        emitPush.freeList = ps.FreeListAddress(*m_context);
-        emitPush.emitterCount = particleEmitterCount;
-        emitPush.maxParticles = PARTICLE_MAX;
-        emitPush.dt = particleDt;
-        emitPush.frameSeed = 1664525u * m_renderTiming.particleTick + 1013904223u;
-        auto& emitPass = ps.AddEmitPass(*m_rendergraph);
-        ParticlesEmitFrame& emitFrame = m_rendergraph->PassFrameData<ParticlesEmitFrame>(emitPass);
-        emitFrame.push = emitPush;
-        emitPass.SetRecordFn(&WorldRenderer::RecordParticlesEmit, this);
-
-        smvk::ParticlesSimPush simPush{};
-        simPush.particles = ps.ParticlesAddress(*m_context);
-        simPush.freeList = ps.FreeListAddress(*m_context);
-        simPush.emitters = ps.EmittersAddress(*m_context, fb.frameIndex);
-        simPush.gravityX = 0.0f;
-        simPush.gravityY = m_particleDemo.gravityY;
-        simPush.gravityZ = 0.0f;
-        simPush.dt = particleDt;
-        simPush.maxParticles = PARTICLE_MAX;
-        // Ambient wrap center (harmless when no camera-box emitters
-        // are live; the sim gates on fade.w per particle).
-        {
-            const glm::vec3& cam = m_cameraPositioner.cameraPosition_;
-            simPush.cameraX = cam.x;
-            simPush.cameraY = cam.y;
-            simPush.cameraZ = cam.z;
-        }
-        auto& simPass = ps.AddSimPass(*m_rendergraph);
-        ParticlesSimFrame& simFrame = m_rendergraph->PassFrameData<ParticlesSimFrame>(simPass);
-        simFrame.push = simPush;
-        simPass.SetRecordFn(&WorldRenderer::RecordParticlesSim, this);
-    }
-
-    // Emit and simulate live mesh instances before the view-specific
-    // visibility chain. Particle transforms never round-trip via CPU.
-    if (meshSimulationRun && meshDt > 0.0f) {
-        const float dt = meshDt;
-        smvk::MeshParticlesEmitPush emit{};
-        emit.emitters = meshPs.EmittersSliceAddress(*m_context, fb.frameIndex);
-        emit.emitterState = meshPs.EmitterStateAddress(*m_context);
-        emit.particles = meshPs.ParticlesAddress(*m_context);
-        emit.freeList = meshPs.FreeListAddress(*m_context);
-        emit.emitterCount = meshEmitterCount;
-        emit.maxParticles = meshPs.desc.maxParticles;
-        emit.dt = dt;
-        emit.frameSeed = m_renderTiming.particleTick;
-        if (meshEmitterCount > 0) {
-            auto& emitPass = meshPs.AddEmitPass(*m_rendergraph);
-            MeshParticlesEmitFrame& emitFrame =
-                m_rendergraph->PassFrameData<MeshParticlesEmitFrame>(emitPass);
-            emitFrame.push = emit;
-            emitPass.SetRecordFn(&WorldRenderer::RecordMeshParticlesEmit, this);
-        }
-        smvk::MeshParticlesSimPush sim{};
-        sim.particles = emit.particles;
-        sim.freeList = emit.freeList;
-        sim.gravityY = m_particleDemo.gravityY;
-        sim.dt = dt;
-        sim.maxParticles = meshPs.desc.maxParticles;
-        auto& simPass = meshPs.AddSimPass(*m_rendergraph);
-        MeshParticlesSimFrame& simFrame =
-            m_rendergraph->PassFrameData<MeshParticlesSimFrame>(simPass);
-        simFrame.push = sim;
-        simPass.SetRecordFn(&WorldRenderer::RecordMeshParticlesSim, this);
-    }
-
     // Transparent frustum-cull views (snapshots: recording lambdas run
     // at Execute, after this function may have returned for the next
     // frame's NewFrame). Main follows the culling-freeze override so
@@ -21183,7 +21164,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::ParticlesDrawPush drawPush{};
         drawPush.frameUniforms = frameUniformsAddress;
         drawPush.particles = ps.ParticlesAddress(*m_context);
-        drawPush.emitters = ps.EmittersAddress(*m_context, fb.frameIndex);
+        drawPush.emitters = ps.EmittersAddress(*m_context, 0);
+        drawPush.interpolationAlpha = m_renderTiming.particleInterpolationAlpha;
         drawPush.fpLights = fpLightsAddress;
         drawPush.fpTileCounts = fpTileCountsAddress;
         drawPush.fpTileIndices = fpTileIndicesAddress;

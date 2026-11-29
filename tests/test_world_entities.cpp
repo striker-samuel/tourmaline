@@ -26,6 +26,7 @@
 #include <Engine/App/animator.h>
 #include <Engine/App/cluster.h>
 #include <Engine/App/world.h>
+#include <Engine/App/RenderPoseSnapshot.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
@@ -329,17 +330,16 @@ void TestMeshEntitiesAndAnimators() {
     frame.shaderTimeSeconds = 3.0;
     frame.shaderDeltaSeconds = 0.01f;
     frame.presentationDeltaSeconds = 0.02f;
-    frame.particleStepSeconds = 0.03f;
-    frame.particleTick = 17;
+    frame.particleInterpolationAlpha = 0.3f;
     timing.Set(frame);
     const auto first = timing.Consume();
     const auto second = timing.Consume();
-    Check(first.particleStepSeconds == 0.03f && first.particleTick == 17 &&
+    Check(first.particleInterpolationAlpha == 0.3f &&
               first.shaderDeltaSeconds == 0.01f && first.presentationDeltaSeconds == 0.02f,
           "timing.explicit-independent-inputs");
-    Check(second.shaderTimeSeconds == 3.0 && second.particleStepSeconds == 0.0f &&
+    Check(second.shaderTimeSeconds == 3.0 && second.particleInterpolationAlpha == 0.3f &&
               second.shaderDeltaSeconds == 0.0f && second.presentationDeltaSeconds == 0.0f,
-          "timing.repeat-render-does-not-replay-step");
+          "timing.repeat-render-retains-interpolation");
     Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 1.0f) < 1e-4f,
           "anim.render-timing-does-not-advance-pose");
     // Pause freezes; resume continues.
@@ -1646,7 +1646,40 @@ void TestIncrementalMergeUnmerge() {
           "incr.remerge-entry-intact");
 }
 
+static void TestRenderPoseSnapshot() {
+    smvk::World source;
+    smvk::World target;
+    const NodeHandle src = source.AddNode();
+    const NodeHandle dst = target.AddNode();
+    const NodeHandle srcNodes[] = {src};
+    const NodeHandle dstNodes[] = {dst};
+    auto previous = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 10);
+    Check(source.SetNodePosition(src, glm::vec3(8, 0, 0)), "snapshot.source-move");
+    auto current = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 11);
+    Check(previous.has_value() && current.has_value(), "snapshot.capture");
+    if (!previous || !current)
+        return;
+    Check(previous->Tick() == 10 && current->Tick() == 11, "snapshot.explicit-ticks");
+    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.25),
+          "snapshot.publish");
+    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x - 2.0f) < 1e-5f,
+          "snapshot.interpolated-target");
+    Check(std::abs(source.m_hierarchy.localTransform[NodeHandleSlot(src)][3].x - 8.0f) < 1e-5f,
+          "snapshot.simulation-unchanged");
+    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.0),
+          "snapshot.repeated-publication");
+    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x) < 1e-5f,
+          "snapshot.previous-endpoint");
+    Check(target.RemoveNode(dst), "snapshot.retire-target");
+    Check(!engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.5),
+          "snapshot.stale-target-rejected");
+}
+
 int main() {
+    TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();
     TestUnloadAndDynamicCluster();

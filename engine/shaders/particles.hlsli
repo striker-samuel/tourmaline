@@ -27,6 +27,8 @@ struct ParticleGpu
     float4 velSize;   // 16 xyz velocity (m/s), w unused
     float4 colorRot;  // 32 rgb spawn tint, w rotation (rad)
     float4 params;    // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
+    float4 previousPosLife;
+    float4 previousColorRot;
 };
 
 // GPU emitter (128 bytes). See the C++ header for the field-by-field doc;
@@ -125,7 +127,7 @@ struct ParticlesDrawPush
     uint fpMaxPerTile;  // 60
     uint maxParticles;  // 64 VS instance guard
     uint renderMode;    // 68 0 = additive, 1 = ground dust
-    uint pad1;          // 72
+    float interpolationAlpha; // 72
     uint pad2;          // 76
 };
 #endif // PARTICLES_DRAW_TYPES

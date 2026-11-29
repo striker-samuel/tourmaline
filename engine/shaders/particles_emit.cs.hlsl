@@ -156,6 +156,8 @@ void mainCS(uint3 groupId : SV_GroupID)
         p.params = float4(1.0 / life, (float)e,
             em.size.z * (ParticleRand01(rng) < 0.5 ? -1.0 : 1.0),
             float(rng));
+        p.previousPosLife = p.posLife;
+        p.previousColorRot = p.colorRot;
         pcEmit.particles.Get().particles[slot] = p;
     }
 }

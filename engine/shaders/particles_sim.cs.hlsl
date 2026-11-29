@@ -30,6 +30,8 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
     if (p.posLife.w <= 0.0f)
         return; // already dead (never spawned or recycled earlier)
 
+    p.previousPosLife = p.posLife;
+    p.previousColorRot = p.colorRot;
     p.posLife.w -= pcSim.dt;
     if (p.posLife.w <= 0.0f)
     {
@@ -76,7 +78,11 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
         const float span = 2.0 * h;
         float3 d = p.posLife.xyz - float3(pcSim.cameraX, pcSim.cameraY, pcSim.cameraZ);
         d = frac((d + h) / span) * span - h;
-        p.posLife.xyz = float3(pcSim.cameraX, pcSim.cameraY, pcSim.cameraZ) + d;
+        float3 wrapped = float3(pcSim.cameraX, pcSim.cameraY, pcSim.cameraZ) + d;
+        // Never interpolate a toroidal teleport across the volume.
+        if (any(abs(wrapped - p.posLife.xyz) > h))
+            p.previousPosLife.xyz = wrapped;
+        p.posLife.xyz = wrapped;
     }
     p.velSize.xyz = vel;
     p.colorRot.w += p.params.z * pcSim.dt;

@@ -2971,8 +2971,10 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     timing.shaderTimeSeconds = m_wysiwygShaderTime;
     timing.shaderDeltaSeconds = dt;
     timing.presentationDeltaSeconds = dt;
-    timing.particleStepSeconds = std::clamp(dt, 0.0f, 1.0f / 30.0f);
-    timing.particleTick = ++m_wysiwygParticleTick;
+    if (!m_wysiwyg->SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
+                                        ++m_wysiwygParticleTick,
+                                        m_wysiwyg->CameraPositioner().cameraPosition_))
+        std::fprintf(stderr, "[Particles] preview simulation submission failed\n");
     m_wysiwyg->SetNextRenderTiming(timing);
     // The render extent: the Live tab's content rect (captured by
     // DrawLiveViewTab, one frame of lag) through the protective

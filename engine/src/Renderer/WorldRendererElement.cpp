@@ -168,8 +168,10 @@ void WorldRendererElement::onPostUpdate(float dt) {
     timing.shaderTimeSeconds = m_defaultShaderTime;
     timing.shaderDeltaSeconds = dt;
     timing.presentationDeltaSeconds = dt;
-    timing.particleStepSeconds = std::clamp(dt, 0.0f, 1.0f / 30.0f);
-    timing.particleTick = ++m_defaultParticleTick;
+    if (!m_renderer.SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
+                                       ++m_defaultParticleTick,
+                                       m_renderer.CameraPositioner().cameraPosition_))
+        std::fprintf(stderr, "[Particles] simulation submission failed\n");
     m_renderer.SetNextRenderTiming(timing);
 }
 

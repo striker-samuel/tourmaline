@@ -80,6 +80,10 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
     float4 colorRot =
         pcDraw.particles.Get().particles[instance].colorRot;
 
+    const float alpha = saturate(pcDraw.interpolationAlpha);
+    posLife = lerp(pcDraw.particles.Get().particles[instance].previousPosLife, posLife, alpha);
+    colorRot = lerp(pcDraw.particles.Get().particles[instance].previousColorRot, colorRot, alpha);
+
     uint e = (uint) (pParams.y + 0.5f);
     if (e >= (uint) MAX_PARTICLE_EMITTERS)
         e = 0;

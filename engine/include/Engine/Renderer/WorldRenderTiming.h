@@ -7,14 +7,13 @@ namespace engine {
 
 // All inputs come from the application. No fixed/variable-step policy here.
 // The shader clock can pause or seek independently of exposure/presentation.
-// A positive particle step explicitly opts into one GPU emit/sim dispatch
-// during this render; it is NOT a queue or a general simulation scheduler.
+// Particle interpolation is independent of shader/presentation time.
+// Simulation is submitted separately, never by a render.
 struct WorldRenderTiming {
     double shaderTimeSeconds = 0.0;
     float shaderDeltaSeconds = 0.0f;
     float presentationDeltaSeconds = 0.0f;
-    float particleStepSeconds = 0.0f;
-    uint32_t particleTick = 0;
+    float particleInterpolationAlpha = 1.0f; // previous tick -> current tick
 };
 
 // Render-thread only. Last publication wins; a render consumes the deltas
@@ -29,7 +28,6 @@ class WorldRenderTimingMailbox {
         const WorldRenderTiming result = m_next;
         m_next.shaderDeltaSeconds = 0.0f;
         m_next.presentationDeltaSeconds = 0.0f;
-        m_next.particleStepSeconds = 0.0f;
         return result;
     }
 
