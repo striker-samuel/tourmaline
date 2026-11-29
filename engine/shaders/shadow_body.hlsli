@@ -109,14 +109,11 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
 #endif
 
     const float alphaCutoff = mat.params.x;
-    // COLOR_0.a is the vertex-color alpha on the GPU-scene leg; the direct
-    // leg has no such varying, so it contributes 1.0 there (its lit twin
-    // also omits it).
-#if defined(GPU_SCENE_MASKED_DEPTH) || defined(GPU_SCENE_SHADOW_MASKED)
+    // COLOR_0.a (vertex-color alpha) is part of coverage on BOTH legs: the
+    // direct vertex shader emits COLOR0 and the lit Main pass consumes it,
+    // so the legacy depth/shadow silhouette must too — the old 1.0 fallback
+    // made masked holes disagree with the lit image (wrong silhouettes).
     const float colorAlpha = IN.color.a;
-#else
-    const float colorAlpha = 1.0f;
-#endif
     float texelAlpha = 1.0f;
     const int baseColorIdx = mat.tex.x;
     if (baseColorIdx >= 0)

@@ -15,6 +15,7 @@
 
 struct PSIn
 {
+    [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
     [[vk::location(3)]] float3 normal : TEXCOORD2;
     // Dither-on-closeup inputs (TransformHierarchy::ditherCloseup): pairs with
@@ -35,7 +36,6 @@ struct PSIn
     // reflections off inverted normals.
     bool isFrontFace : SV_IsFrontFace;
 #ifdef GPU_SCENE_GBUFFER
-    [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(7)]] nointerpolation uint meshMaterial : TEXCOORD5;
 #endif
 };
@@ -92,13 +92,11 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // MASK cutout under the textured cutoff, dithered Blend under the
     // screen-door keep test — holes write neither depth nor G-buffer.
     const float alphaCutoff = mat.params.x;
-    // COLOR_0.a is the vertex-color alpha on the GPU-scene leg; the direct
-    // leg contributes 1.0 (its lit twin also omits it).
-#ifdef GPU_SCENE_GBUFFER
+    // COLOR_0.a (vertex-color alpha) is part of coverage on BOTH legs: the
+    // direct vertex shader emits COLOR0 and the lit Main pass consumes it,
+    // so the legacy G-buffer silhouette must too — the old 1.0 fallback
+    // made masked holes disagree with the lit image (wrong silhouettes).
     const float colorAlpha = IN.color.a;
-#else
-    const float colorAlpha = 1.0f;
-#endif
     float texelAlpha = 1.0f;
     const int baseColorIdx = mat.tex.x;
     if (baseColorIdx >= 0)
