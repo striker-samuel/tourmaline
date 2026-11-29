@@ -35,6 +35,7 @@
 #include <Engine/Renderer/WorldRenderer.h> // FrameUniforms + the §1.1 layer-table pack contract
 #include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/static_vertex_heap.h>
+#include <Engine/Renderer/ray_tracing_tlas_policy.h>
 #include <Engine/Rendergraph/rendergraph.h>
 
 namespace {
@@ -534,6 +535,73 @@ int main() {
         const auto reset = arena.Allocate(32, 1, recycledOffset);
         Check(reset != 0 && reset != recycled && reset != first,
               "contract.rt-alloc-reset-identity");
+    }
+
+    // TLAS maintenance uses observed transforms, not authored mobility.
+    {
+        using Reason = smvk::TlasMaintenanceReason;
+        smvk::TlasMaintenanceState state;
+        smvk::TlasLayout before;
+        smvk::TlasGeometryIdentity key{};
+        key[8] = 1;
+        key[9] = 2;
+        before.geometry = {key};
+        before.blasForInstance = {0, 0};
+        before.transforms.resize(2);
+        auto after = before;
+        after.transforms[0][3] = 10.0f;
+        Check(state.Plan(before, after, false, true).reason == Reason::Initial,
+              "contract.tlas-initial-build");
+        auto plan = state.Plan(before, after, true, true);
+        Check(plan.Refit() && plan.moved == 1, "contract.tlas-observed-move");
+        Check(state.Plan(before, after, true, false).reason == Reason::Invalidated,
+              "contract.tlas-explicit-invalidation");
+        state.Commit(plan);
+        Check(state.motionRefits == 1 && state.movedSinceBuild == 1,
+              "contract.tlas-commit-refit");
+        auto materialOnly = state.Plan(after, after, true, true);
+        state.Commit(materialOnly);
+        Check(materialOnly.Refit() && materialOnly.moved == 0 && state.motionRefits == 1,
+              "contract.tlas-material-only-no-motion-debt");
+        auto added = after;
+        added.transforms.push_back({});
+        added.blasForInstance.push_back(0);
+        Check(state.Plan(after, added, true, true).reason == Reason::LayoutChanged,
+              "contract.tlas-add-instance-rebuild");
+        auto recycled = after;
+        recycled.geometry[0][8] = 3;
+        Check(state.Plan(after, recycled, true, true).reason == Reason::LayoutChanged,
+              "contract.tlas-recycled-allocation-rebuild");
+        auto unknown = after;
+        unknown.geometry[0][8] = 0;
+        Check(state.Plan(unknown, unknown, true, true).reason == Reason::LayoutChanged,
+              "contract.tlas-unknown-allocation-rebuild");
+        auto reordered = after;
+        reordered.geometry.push_back(recycled.geometry[0]);
+        reordered.blasForInstance[1] = 1;
+        auto swapped = reordered;
+        swapped.blasForInstance = {1, 0};
+        Check(state.Plan(reordered, swapped, true, true).reason == Reason::LayoutChanged,
+              "contract.tlas-instance-reference-order");
+        auto masked = after;
+        masked.hasMasked = true;
+        auto maskedMove = masked;
+        maskedMove.transforms[1][0] = 2.0f;
+        Check(state.Plan(masked, maskedMove, true, true).Refit(),
+              "contract.tlas-masked-stable-revision");
+        ++maskedMove.textureRevision;
+        Check(state.Plan(masked, maskedMove, true, true).reason == Reason::TextureChanged,
+              "contract.tlas-masked-texture-invalidation");
+        state.motionRefits = smvk::TlasMaintenanceState::kMaxMotionRefits;
+        Check(state.Plan(before, after, true, true).reason == Reason::Rebalance,
+              "contract.tlas-periodic-rebalance");
+        state.motionRefits = 0;
+        state.movedSinceBuild = 2 * smvk::TlasMaintenanceState::kMaxPopulationSweeps;
+        plan = state.Plan(before, after, true, true);
+        Check(plan.reason == Reason::Rebalance, "contract.tlas-motion-budget-rebalance");
+        state.Commit(plan);
+        Check(state.motionRefits == 0 && state.movedSinceBuild == 0,
+              "contract.tlas-rebalance-reset");
     }
 
     // 9. MRT blend-state contract: the material's color blend applies to the

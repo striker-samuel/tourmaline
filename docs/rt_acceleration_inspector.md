@@ -18,7 +18,7 @@ The engine computes the CPU inspection snapshot only when the renderer's ray-tra
 
 BLAS grouping uses the same mesh offsets, vertex count and opacity-material key as the Vulkan builder. Counts represent *input candidates*, not verified resident GPU allocations; the builder additionally rejects invalid buffer ranges. The readiness indicator is authoritative for GPU TLAS availability. BLAS memory usage, internal BVH node counts, compaction, update/refit times and per-ray costs are **not** exposed or estimated.
 
-The ray-query path still rebuilds the TLAS synchronously when the world or caster transforms change. Opaque BLAS with matching live allocation identities are reused across successive TLAS builds; masked BLAS are rebuilt. The `[RayShadows]` log reports built/reused counts. This inspector does not make builds asynchronous or eliminate the device-idle stall. On unsupported devices, ray shadows stay on the raster fallback.
+The ray-query path maintains the TLAS synchronously. Compatible transform changes refit in place; incompatible layout/texture changes and bounded motion budgets trigger a full TLAS rebuild. Opaque BLAS with matching live allocation identities are reused across full builds; masked BLAS/micromaps are retained only across compatible refits. The `[RayShadows]` log reports built/reused counts, TLAS mode/reason, moved instances and motion refits. The inspector does not eliminate the device-idle stall. On unsupported devices, ray shadows stay on the raster fallback.
 
 ## Validation
 
@@ -28,7 +28,7 @@ After building on a ray-query-capable GPU:
 1. Enable hardware sun shadows; expand the inspector and confirm the GPU TLAS reports **ready**.
 2. Duplicate a mesh with a different transform; TLAS instances should increase while unique BLAS count should stay constant.
 3. Replace one mesh or change its opacity mode; confirm BLAS grouping changes.
-4. Move an opaque caster; confirm the log reports zero new opaque BLAS builds (masked BLAS may still build). Add one unique opaque surface; confirm only that BLAS is built and the other opaque BLAS are reused. Unload and reload different geometry into recycled offsets; confirm a cache miss for the recycled allocation.
+4. Move an opaque caster (including an unmarked/non-static node); confirm `mode=update reason=refit` and zero BLAS builds for a compatible layout. Keep moving it until `mode=build reason=rebalance`; confirm opaque BLAS reuse. Move many instances to exhaust the population budget earlier. Add/remove a caster, switch its proxy/LOD, or recycle a streamed allocation; confirm full build. In a mixed masked scene, check that transform-only changes refit but a texture residency change rebuilds. Compare shadow and GI results with a fresh build using Vulkan validation.
 5. Remove the casters; confirm no stale GPU TLAS is reported as ready.
 6. With the panel closed, compare frame time to baseline; the debug snapshot should only refresh when caster inputs change.
 

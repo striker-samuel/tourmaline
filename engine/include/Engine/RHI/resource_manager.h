@@ -344,7 +344,10 @@ class ResourceManager {
     bool SupportsRayQueries() const;
     // VK_EXT_opacity_micromap is optional even on KHR ray-query GPUs.
     bool SupportsOpacityMicromaps() const;
-    bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances);
+    // Opt in only when the caller's world/invalidation state is unchanged.
+    // The backend independently validates the live BLAS layout.
+    bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
+                              bool allowTlasRefit = false);
     bool RayTracingWorldReady() const;
     // Per-TLAS-instance compact material (albedo/emissive/metallic) BDA,
     // indexed by the TLAS instance custom index. 0 when not built.

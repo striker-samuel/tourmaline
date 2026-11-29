@@ -35,6 +35,7 @@
 // replacing the VmaVirtualBlocks — the whole load stack now compiles
 // against both backends).
 #include <Engine/Renderer/static_vertex_heap.h>
+#include <Engine/Renderer/ray_tracing_tlas_policy.h>
 
 #include <atomic>
 #include <chrono>
@@ -948,7 +949,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     [[nodiscard]] bool SupportsRayQueries() const;
     [[nodiscard]] bool SupportsOpacityMicromaps() const;
     [[nodiscard]] bool BuildOpacityMicromaps(std::span<const RayTracingInstance> uniqueGeometry);
-    [[nodiscard]] bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances);
+    [[nodiscard]] bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
+                                            bool allowTlasRefit, uint64_t textureRevision);
     [[nodiscard]] bool RayTracingWorldReady() const {
         return rtWorldReady_;
     }
@@ -1191,7 +1193,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     std::vector<RtAcceleration> rtBlas_;
     // Cache only opaque BLAS referenced by the last successful TLAS. The
     // key includes allocation identities and buffer addresses, not transforms.
-    using RtBlasCacheKey = std::array<uint64_t, 12>;
+    using RtBlasCacheKey = TlasGeometryIdentity;
     std::map<RtBlasCacheKey, size_t> rtBlasCache_;
     void ReleaseRtAcceleration(RtAcceleration& as);
     void ClearRayTracingTlas();
@@ -1204,6 +1206,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     };
     std::vector<RtOpacityMicromap> rtOpacityMicromaps_;
     RtAcceleration rtTlas_{};
+    TlasLayout rtTlasLayout_;
+    TlasMaintenanceState rtTlasMaintenance_;
     // Per-TLAS-instance compact material for hit lighting (DDGI/SDF GI).
     // Indexed by the TLAS instance custom index (0..instanceCount-1).
     struct RtMaterialBuffer {

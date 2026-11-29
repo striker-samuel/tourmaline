@@ -550,12 +550,13 @@ bool ResourceManager::SupportsRayQueries() const {
 bool ResourceManager::SupportsOpacityMicromaps() const {
     return impl_->vulkan.SupportsOpacityMicromaps();
 }
-bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> instances) {
+bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
+                                           bool allowTlasRefit) {
     if (!SupportsRayQueries())
         return false;
     // The build reads the static monoblocks, which may still be uploading.
     impl_->vulkan.WaitForUploads();
-    return impl_->vulkan.BuildRayTracingWorld(instances);
+    return impl_->vulkan.BuildRayTracingWorld(instances, allowTlasRefit, TextureBindingRevision());
 }
 uint64_t ResourceManager::RayTracingMaterialAddress() const {
     return impl_->vulkan.RayTracingMaterialAddress();
