@@ -2836,6 +2836,8 @@ void EditorApp::StopWysiwyg() {
     m_wysiwygValid = false;
     m_wysiwygWorld = nullptr;
     m_wysiwygSceneId.clear();
+    m_wysiwygShaderTime = 0.0f;
+    m_wysiwygParticleTick = 0;
 }
 
 // ---- The synchronized-tick halves (WorldLayer's phases — see
@@ -2961,7 +2963,17 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // spheres instead of foreground vector circles in the Lit viewport.
     // Keep them editor-only and gated by the probe overlay control.
     m_wysiwyg->SetCubemapProbePreview(m_mode == EditorMode::Lighting && m_showProbeOverlay);
-    m_wysiwyg->Tick(dt);
+    // Editor preview policy (independent of the renderer): advance once
+    // at the live-view boundary, then publish explicit frame timing.
+    m_world->AdvanceAnimations(dt);
+    m_wysiwygShaderTime += dt;
+    engine::WorldRenderTiming timing{};
+    timing.shaderTimeSeconds = m_wysiwygShaderTime;
+    timing.shaderDeltaSeconds = dt;
+    timing.presentationDeltaSeconds = dt;
+    timing.particleStepSeconds = std::clamp(dt, 0.0f, 1.0f / 30.0f);
+    timing.particleTick = ++m_wysiwygParticleTick;
+    m_wysiwyg->SetNextRenderTiming(timing);
     // The render extent: the Live tab's content rect (captured by
     // DrawLiveViewTab, one frame of lag) through the protective
     // gates: a HOLD while a mouse button is down (the dock splitter

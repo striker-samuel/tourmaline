@@ -26,6 +26,7 @@
 #include <Engine/App/animator.h>
 #include <Engine/App/cluster.h>
 #include <Engine/App/world.h>
+#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
 #include <Engine/Scene/scene.h>
@@ -311,7 +312,8 @@ void TestMeshEntitiesAndAnimators() {
 
     // The playback engine: Update advances + flushes the pose into the
     // TARGET cluster's scene (the first animator claims it).
-    w.Update(0.5f);
+    w.AdvanceAnimations(0.25f);
+    w.AdvanceAnimations(0.25f); // two simulation ticks, no render
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.flush-sample");
@@ -320,6 +322,26 @@ void TestMeshEntitiesAndAnimators() {
         const glm::vec3 t0(ap->m_hierarchy.localTransform[0][3]);
         Check(std::abs(t0.y) < 1e-5f, "anim.rest-untracked");
     }
+    // Multiple render timing consumes cannot advance a world or replay a
+    // particle step. Shader time remains stable without a new publication.
+    engine::WorldRenderTimingMailbox timing;
+    engine::WorldRenderTiming frame{};
+    frame.shaderTimeSeconds = 3.0;
+    frame.shaderDeltaSeconds = 0.01f;
+    frame.presentationDeltaSeconds = 0.02f;
+    frame.particleStepSeconds = 0.03f;
+    frame.particleTick = 17;
+    timing.Set(frame);
+    const auto first = timing.Consume();
+    const auto second = timing.Consume();
+    Check(first.particleStepSeconds == 0.03f && first.particleTick == 17 &&
+              first.shaderDeltaSeconds == 0.01f && first.presentationDeltaSeconds == 0.02f,
+          "timing.explicit-independent-inputs");
+    Check(second.shaderTimeSeconds == 3.0 && second.particleStepSeconds == 0.0f &&
+              second.shaderDeltaSeconds == 0.0f && second.presentationDeltaSeconds == 0.0f,
+          "timing.repeat-render-does-not-replay-step");
+    Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 1.0f) < 1e-4f,
+          "anim.render-timing-does-not-advance-pose");
     // Pause freezes; resume continues.
     anim.Pause();
     w.Update(0.25f);

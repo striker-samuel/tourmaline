@@ -36,6 +36,7 @@
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
 #include <Engine/App/world.h>
+#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Camera/camera.h>
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
@@ -1813,14 +1814,19 @@ class WorldRenderer : public IRenderer {
     // The host recreated its swapchain (the only sync-legal place):
     // rebuild the swap views + invalidate temporal histories.
     void OnSwapchainRecreated();
-    // Frame clock advance (the element's onUpdate calls this BEFORE the
-    // render): camera-time integration + the headless decal autosplat
-    // trigger key on it.
-    void Tick(float dt);
+    // Optional, one-shot presentation/effect inputs for the next render.
+    // No simulation clock is owned or advanced by WorldRenderer.
+    void SetNextRenderTiming(const WorldRenderTiming& timing) {
+        m_timingMailbox.Set(timing);
+    }
     // One frame: layer adopt (the host's per-frame rect; see
     // ClampedLayer) + stats + RenderFrame. The element's onRender calls
     // this with the host's ElementFrame.
     void RenderLayerInto(const ElementFrame& frame);
+    void RenderLayerInto(const ElementFrame& frame, const WorldRenderTiming& timing) {
+        SetNextRenderTiming(timing);
+        RenderLayerInto(frame);
+    }
 
     // ------------------------------------------------------------------
     // LAYER (nvpro-style element): the renderer draws into a sub-rect of
@@ -2544,10 +2550,8 @@ class WorldRenderer : public IRenderer {
     // polls it (the gamepad widgets below read m_inputUi, a UI-config
     // back-pointer the element installs).
     smvk::App& m_host;
-    // Element clock (Tick latches the element's dt): camera
-    // integration + exposure adaptation key on it.
-    float m_deltaTime = 0.0f;
-    float m_timeSinceStart = 0.0f;
+    WorldRenderTimingMailbox m_timingMailbox;
+    WorldRenderTiming m_renderTiming{};
     // Borrowed graphics members (onAttach resolves them off the host —
     // they exist by then). The rendergraph + world below are the
     // ELEMENT's own (its passes record into its own graph; the world

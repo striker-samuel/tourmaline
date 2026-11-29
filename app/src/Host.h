@@ -180,6 +180,9 @@ struct PakAppConfig {
     // True when an extension element owns the camera (RunPakApp then
     // parks the renderer element's FPS camera drive for the whole run).
     bool extraOwnsCamera = false;
+    // Opt out of the viewer's automatic animation/effect timing when the
+    // application publishes its own simulation and presentation state.
+    bool manualWorldTiming = false;
     // ---- THE COMPILED-CATALOG GATE (fatal bootstrap validation) ----
     // A game host installs this to prove ITSELF against the deployed
     // content BEFORE any graphics work: RunPakApp builds the session,

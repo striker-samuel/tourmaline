@@ -53,6 +53,7 @@ class WorldRendererElement : public IAppElement {
     void onDetach() override;
     void onResize(smvk::Extent2D swapExtent) override;
     void onUpdate(float dt) override;
+    void onPostUpdate(float dt) override;
     void onRender(ElementFrame& frame) override;
 
     // The wrapped renderer: hosts drive its public API directly (SetSceneId,
@@ -61,6 +62,12 @@ class WorldRendererElement : public IAppElement {
     // SetBenchMoveSpeed below).
     WorldRenderer& Renderer() {
         return m_renderer;
+    }
+
+    // Convenience viewer scheduling only. Manual applications advance the
+    // world and provide renderer timing themselves; camera control is separate.
+    void SetAutomaticWorldTiming(bool enabled) {
+        m_automaticWorldTiming = enabled;
     }
 
     // ---- Control surface (moved from WorldRenderer) ------------------
@@ -110,6 +117,9 @@ class WorldRendererElement : public IAppElement {
     smvk::App& m_host;
     Input& m_input;
     WorldRenderer m_renderer;
+    bool m_automaticWorldTiming = true;
+    float m_defaultShaderTime = 0.0f;
+    uint32_t m_defaultParticleTick = 0;
     // Lifetime owner of the optional ImGui context.
     smvk::mem::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
     // Control state (moved from the renderer):
