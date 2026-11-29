@@ -5112,17 +5112,31 @@ class WorldRenderer : public IRenderer {
     // (the dynamic field needs ray queries) and are the far-field base. ----
     struct BakedDdgiPage {
         smvk::ddgi::BakePageHeader header;
-        smvk::Holder<smvk::BufferHandle> irradiance; // immutable storage (never rewritten)
-        smvk::Holder<smvk::BufferHandle> distance;   // immutable storage
-        uint64_t irradianceAddress = 0;
-        uint64_t distanceAddress = 0;
+        uint64_t irradianceAddress = 0; // BDA into the shared immutable pool
+        uint64_t distanceAddress = 0;   // BDA into the shared immutable pool
     };
     std::vector<BakedDdgiPage> m_ddgiBakedPages;
+    // Shared immutable pools: ONE irradiance buffer + ONE distance buffer, with
+    // each page appended at index*stride. The page byte stride is scene-fixed
+    // (dims/spacing are constant), so the whole set is 2 buffers instead of 2
+    // per page — the per-page scheme exhausted the buffer-handle pool ~110 pages
+    // into the 270-page bistro bake, silently dropping the far pages.
+    smvk::Holder<smvk::BufferHandle> m_ddgiBakedIrrPool;
+    smvk::Holder<smvk::BufferHandle> m_ddgiBakedDistPool;
+    uint64_t m_ddgiBakedIrrPoolBda = 0;
+    uint64_t m_ddgiBakedDistPoolBda = 0;
+    size_t m_ddgiBakedIrrStride = 0;    // bytes per page (fixed)
+    size_t m_ddgiBakedDistStride = 0;   // bytes per page (fixed)
+    size_t m_ddgiBakedPoolCapacity = 0; // pages the pools currently hold
     smvk::Holder<smvk::BufferHandle> m_ddgiBakedPageDescBuf;
+    size_t m_ddgiBakedPageDescBufBytes = 0;
     std::vector<smvk::ddgi::VolumeDesc> m_ddgiBakedPageDescs;
     uint64_t m_ddgiBakedPageDescBda = 0;
     bool m_ddgiBakedPagesLoaded = false;
     bool m_ddgiBakedPagesEnabled = true; // UI toggle
+    // Grow the shared pools to hold `capacity` pages (monotonic; re-allocs the
+    // buffers, so call BEFORE pages are appended/referenced).
+    bool EnsureBakedPagePools(size_t irrStride, size_t distStride, size_t capacity);
     void LoadBakedDdgiPages();
     // ---- Interactive DDGI page baking (ddgi_bake_pages.h +
     // ddgi_bake_service.h). The renderer owns the GPU side: a bounded pool of

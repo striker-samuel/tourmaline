@@ -4267,41 +4267,42 @@ void WorldRenderer::LoadBakedDdgiPages() {
             continue;
         }
 
-        BakedDdgiPage page;
-        page.header = hdr;
-        page.irradiance = m_context->CreateBuffer(static_cast<size_t>(hdr.irradianceBytes),
-                                                  smvk::BufferType_Storage,
-                                                  "ddgi baked page irr");
-        if (page.irradiance.empty())
-            continue;
-        m_context->UploadDataToBuffer(page.irradiance,
+        // Fixed stride (all pages share the bake's dims/spacing), so the whole
+        // set lives in ONE irradiance + ONE distance pool buffer.
+        const size_t pageIndex = m_ddgiBakedPages.size();
+        if (!EnsureBakedPagePools(hdr.irradianceBytes, hdr.distanceBytes, lines.size())) {
+            std::cerr << "[DDGI] baked page pool alloc failed\n";
+            break;
+        }
+        const size_t irrOffset = pageIndex * hdr.irradianceBytes;
+        const size_t distOffset = pageIndex * hdr.distanceBytes;
+        const uint64_t irrBda = m_ddgiBakedIrrPoolBda + irrOffset;
+        const uint64_t distBda = m_ddgiBakedDistPoolBda + distOffset;
+        m_context->UploadDataToBuffer(m_ddgiBakedIrrPool,
                                       irr,
                                       static_cast<size_t>(hdr.irradianceBytes),
                                       kStages,
-                                      smvk::AccessFlags::ShaderRead);
-        page.irradianceAddress = m_context->GetBufferDeviceAddress(page.irradiance);
-        if (!page.irradianceAddress)
-            continue;
-
-        page.distance = m_context->CreateBuffer(static_cast<size_t>(hdr.distanceBytes),
-                                                smvk::BufferType_Storage,
-                                                "ddgi baked page dist");
-        if (page.distance.empty())
-            continue;
-        m_context->UploadDataToBuffer(page.distance,
+                                      smvk::AccessFlags::ShaderRead,
+                                      0,
+                                      irrOffset);
+        m_context->UploadDataToBuffer(m_ddgiBakedDistPool,
                                       dist,
                                       static_cast<size_t>(hdr.distanceBytes),
                                       kStages,
-                                      smvk::AccessFlags::ShaderRead);
-        page.distanceAddress = m_context->GetBufferDeviceAddress(page.distance);
-        if (!page.distanceAddress)
-            continue;
+                                      smvk::AccessFlags::ShaderRead,
+                                      0,
+                                      distOffset);
 
-        // Both history slots -> the same immutable buffer: slot 0 is always the
+        BakedDdgiPage page;
+        page.header = hdr;
+        page.irradianceAddress = irrBda;
+        page.distanceAddress = distBda;
+
+        // Both history slots -> the same immutable region: slot 0 is always the
         // published snapshot; the dynamic ping-pong never touches these pages.
         smvk::ddgi::VolumeDesc desc{};
-        desc.irradiance[0] = desc.irradiance[1] = page.irradianceAddress;
-        desc.distance[0] = desc.distance[1] = page.distanceAddress;
+        desc.irradiance[0] = desc.irradiance[1] = irrBda;
+        desc.distance[0] = desc.distance[1] = distBda;
         desc.origin[0] = hdr.origin[0];
         desc.origin[1] = hdr.origin[1];
         desc.origin[2] = hdr.origin[2];
@@ -4324,6 +4325,7 @@ void WorldRenderer::LoadBakedDdgiPages() {
                                 "ddgi baked page descs");
     if (m_ddgiBakedPageDescBuf.empty())
         return;
+    m_ddgiBakedPageDescBufBytes = m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc);
     m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
                                   m_ddgiBakedPageDescs.data(),
                                   m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
@@ -4371,35 +4373,74 @@ void WorldRenderer::SetupBakePages(const float low[3], const float high[3]) {
 // Publish a converged page as an IMMUTABLE snapshot: upload its downloaded
 // history into fresh, never-rewritten buffers and (re)build the baked-page
 // descriptor list. Replaces an existing page with the same key in place.
+// Grow the shared baked-page pools to hold `capacity` pages (monotonic). The
+// page byte stride is scene-fixed (dims/spacing are constant), so one
+// irradiance buffer + one distance buffer hold the WHOLE set — 2 buffers
+// instead of 2 per page. The per-page scheme exhausted the buffer-handle pool
+// ~110 pages into the 270-page bistro bake, silently dropping the far pages.
+bool WorldRenderer::EnsureBakedPagePools(size_t irrStride, size_t distStride, size_t capacity) {
+    if (!m_ddgiBakedIrrPool.empty() && m_ddgiBakedPoolCapacity >= capacity &&
+        m_ddgiBakedIrrStride == irrStride && m_ddgiBakedDistStride == distStride &&
+        m_ddgiBakedIrrPoolBda != 0 && m_ddgiBakedDistPoolBda != 0)
+        return true;
+    auto irrPool = m_context->CreateBuffer(
+        irrStride * capacity, smvk::BufferType_Storage, "ddgi baked irr pool");
+    auto distPool = m_context->CreateBuffer(
+        distStride * capacity, smvk::BufferType_Storage, "ddgi baked dist pool");
+    if (irrPool.empty() || distPool.empty())
+        return false;
+    const uint64_t irrBda = m_context->GetBufferDeviceAddress(irrPool);
+    const uint64_t distBda = m_context->GetBufferDeviceAddress(distPool);
+    if (!irrBda || !distBda)
+        return false;
+    m_ddgiBakedIrrPool = std::move(irrPool);
+    m_ddgiBakedDistPool = std::move(distPool);
+    m_ddgiBakedIrrPoolBda = irrBda;
+    m_ddgiBakedDistPoolBda = distBda;
+    m_ddgiBakedIrrStride = irrStride;
+    m_ddgiBakedDistStride = distStride;
+    m_ddgiBakedPoolCapacity = capacity;
+    return true;
+}
+
 void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
                                      const smvk::ddgi::BakePageHeader& hdr,
                                      const uint8_t* irr,
                                      const uint8_t* dist) {
     constexpr smvk::PipelineStage kStages = smvk::PipelineStage(smvk::PipelineStageBit_Fragment);
-    auto irrBuf = m_context->CreateBuffer(
-        static_cast<size_t>(hdr.irradianceBytes), smvk::BufferType_Storage, "ddgi baked page irr");
-    if (irrBuf.empty())
+    // Reuse an existing page with the same key, else append.
+    size_t pageIndex = m_ddgiBakedPages.size();
+    for (size_t i = 0; i < m_ddgiBakedPages.size(); ++i) {
+        const auto& ph = m_ddgiBakedPages[i].header;
+        if (ph.keyX == key.x && ph.keyY == key.y && ph.keyZ == key.z) {
+            pageIndex = i;
+            break;
+        }
+    }
+    // Size the shared pools for the full set upfront (monotonic growth).
+    const size_t capacity = std::max<size_t>(BakePageCount(), pageIndex + 1);
+    if (!EnsureBakedPagePools(hdr.irradianceBytes, hdr.distanceBytes, capacity)) {
+        std::cerr << "[DDGI] publish fail: baked page pool alloc\n";
         return;
-    m_context->UploadDataToBuffer(irrBuf,
+    }
+    const size_t irrOffset = pageIndex * hdr.irradianceBytes;
+    const size_t distOffset = pageIndex * hdr.distanceBytes;
+    const uint64_t irrBda = m_ddgiBakedIrrPoolBda + irrOffset;
+    const uint64_t distBda = m_ddgiBakedDistPoolBda + distOffset;
+    m_context->UploadDataToBuffer(m_ddgiBakedIrrPool,
                                   irr,
                                   static_cast<size_t>(hdr.irradianceBytes),
                                   kStages,
-                                  smvk::AccessFlags::ShaderRead);
-    const uint64_t irrBda = m_context->GetBufferDeviceAddress(irrBuf);
-    if (!irrBda)
-        return;
-    auto distBuf = m_context->CreateBuffer(
-        static_cast<size_t>(hdr.distanceBytes), smvk::BufferType_Storage, "ddgi baked page dist");
-    if (distBuf.empty())
-        return;
-    m_context->UploadDataToBuffer(distBuf,
+                                  smvk::AccessFlags::ShaderRead,
+                                  0,
+                                  irrOffset);
+    m_context->UploadDataToBuffer(m_ddgiBakedDistPool,
                                   dist,
                                   static_cast<size_t>(hdr.distanceBytes),
                                   kStages,
-                                  smvk::AccessFlags::ShaderRead);
-    const uint64_t distBda = m_context->GetBufferDeviceAddress(distBuf);
-    if (!distBda)
-        return;
+                                  smvk::AccessFlags::ShaderRead,
+                                  0,
+                                  distOffset);
 
     smvk::ddgi::VolumeDesc desc{};
     desc.irradiance[0] = desc.irradiance[1] = irrBda;
@@ -4412,40 +4453,38 @@ void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
     desc.dims[1] = hdr.dims[1];
     desc.dims[2] = hdr.dims[2];
 
-    bool replaced = false;
-    for (size_t i = 0; i < m_ddgiBakedPages.size(); ++i) {
-        const auto& ph = m_ddgiBakedPages[i].header;
-        if (ph.keyX == key.x && ph.keyY == key.y && ph.keyZ == key.z) {
-            m_ddgiBakedPages[i].header = hdr;
-            m_ddgiBakedPages[i].irradiance = std::move(irrBuf);
-            m_ddgiBakedPages[i].distance = std::move(distBuf);
-            m_ddgiBakedPages[i].irradianceAddress = irrBda;
-            m_ddgiBakedPages[i].distanceAddress = distBda;
-            m_ddgiBakedPageDescs[i] = desc;
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced) {
+    if (pageIndex < m_ddgiBakedPages.size()) {
+        m_ddgiBakedPages[pageIndex].header = hdr;
+        m_ddgiBakedPages[pageIndex].irradianceAddress = irrBda;
+        m_ddgiBakedPages[pageIndex].distanceAddress = distBda;
+        m_ddgiBakedPageDescs[pageIndex] = desc;
+    } else {
         BakedDdgiPage page;
         page.header = hdr;
-        page.irradiance = std::move(irrBuf);
-        page.distance = std::move(distBuf);
         page.irradianceAddress = irrBda;
         page.distanceAddress = distBda;
         m_ddgiBakedPages.push_back(std::move(page));
         m_ddgiBakedPageDescs.push_back(desc);
     }
 
-    m_ddgiBakedPageDescBuf =
-        m_context->CreateBuffer(m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                smvk::BufferType_Storage,
-                                "ddgi baked page descs");
-    if (m_ddgiBakedPageDescBuf.empty())
-        return;
+    // One desc buffer reused across publishes; grow in place when the list
+    // outgrows it (the full-set size is the bake page count).
+    const size_t descNeed = m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc);
+    if (m_ddgiBakedPageDescBuf.empty() || m_ddgiBakedPageDescBufBytes < descNeed) {
+        const size_t descBytes = std::max<size_t>(BakePageCount(), m_ddgiBakedPageDescs.size()) *
+                                 sizeof(smvk::ddgi::VolumeDesc);
+        auto descBuf =
+            m_context->CreateBuffer(descBytes, smvk::BufferType_Storage, "ddgi baked page descs");
+        if (descBuf.empty()) {
+            std::cerr << "[DDGI] publish fail: page desc buffer alloc\n";
+            return;
+        }
+        m_ddgiBakedPageDescBuf = std::move(descBuf);
+        m_ddgiBakedPageDescBufBytes = descBytes;
+    }
     m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
                                   m_ddgiBakedPageDescs.data(),
-                                  m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
+                                  descNeed,
                                   kStages,
                                   smvk::AccessFlags::ShaderRead);
     m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf);

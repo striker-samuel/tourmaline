@@ -1800,7 +1800,7 @@ float envVis = 1.0f;
             }
             OUT.outColor = valid > 0.0f
                                ? float4(SanitizeHdr(E / PI / ddgiNorm * 1000.0f), 1.0f)
-                               : float4(0.8f, 0.0f, 0.8f, 1.0f);
+                               : float4(800.0f, 0.0f, 800.0f, 1.0f); // magenta, pre-scaled like E
             return OUT;
         }
         if (ddgiParams.debug == 2u)
