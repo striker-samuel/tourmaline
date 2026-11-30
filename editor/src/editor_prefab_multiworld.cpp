@@ -181,7 +181,9 @@ void EditorApp::ProcessFullPrefabNavigation() {
         m_tourDirty = previousDirty;
         m_editorCams = previousCameras;
         const auto restored = editor::world_session::RestoreSelection(
-            previousSelected, previousSelection, m_world ? m_world->m_hierarchy.hierarchy.size() : 0);
+            previousSelected,
+            previousSelection,
+            m_world ? m_world->m_hierarchy.hierarchy.size() : 0);
         m_selected = restored.primary;
         m_selection = restored.nodes;
         fs::remove(tmp, ec);
@@ -685,10 +687,19 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
             cluster.SampleAnimation(m_prefabAnimationTime, palette);
         }
         // The renderer performs skinning with the already evaluated pose.
-        // Zero dt keeps its own clip cursor from advancing a second time.
-        m_prefabRenderer->Tick(0.0f);
+        // Zero dt keeps the shader clock from advancing a second time (the
+        // clip is sampled manually above; world timing is application-owned
+        // since the #423 refactor).
+        engine::WorldRenderTiming timing{};
+        timing.shaderTimeSeconds = m_prefabShaderTime;
+        m_prefabRenderer->SetNextRenderTiming(timing);
     } else {
-        m_prefabRenderer->Tick(dt);
+        m_prefabShaderTime += dt;
+        engine::WorldRenderTiming timing{};
+        timing.shaderTimeSeconds = m_prefabShaderTime;
+        timing.shaderDeltaSeconds = dt;
+        timing.presentationDeltaSeconds = dt;
+        m_prefabRenderer->SetNextRenderTiming(timing);
     }
     const float width = m_prefabRectMax.x - m_prefabRectMin.x;
     const float height = m_prefabRectMax.y - m_prefabRectMin.y;

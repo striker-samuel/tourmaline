@@ -2410,6 +2410,10 @@ class EditorApp : public tour::App {
     bool m_prefabAnimationLoop = true;
     float m_prefabAnimationSpeed = 1.0f;
     float m_prefabAnimationTime = 0.0f;
+    // Accumulated shader clock for the prefab preview (the #423 refactor
+    // moved world timing out of WorldRenderer::Tick; the preview now owns
+    // its clock and publishes it via SetNextRenderTiming).
+    float m_prefabShaderTime = 0.0f;
     tour::asset::Clip m_prefabAnimationClip;
     std::string m_prefabAnimationSource;
     size_t m_prefabAnimationClusterIndex = 0;
