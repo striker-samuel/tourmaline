@@ -14163,7 +14163,10 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
                      "content/shaders/gpu_scene_transparent_scan.cs.hlsl.spv") ||
         !loadCompute(m_gpuTransparentScatterProgram,
                      m_gpuTransparentScatterModule,
-                     "content/shaders/gpu_scene_transparent_scatter.cs.hlsl.spv"))
+                     "content/shaders/gpu_scene_transparent_scatter.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentSelectProgram,
+                     m_gpuTransparentSelectModule,
+                     "content/shaders/gpu_scene_transparent_select.cs.hlsl.spv"))
         return;
 
     const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
@@ -14230,8 +14233,26 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     auto& ordered = m_gpuTransparentOrderedBuffers[frameIndex];
     if (!ensure(ordered, m_gpuTransparentOrderedBytes, orderedBytes, "gpu transparent ordered"))
         return;
+    auto& work = m_gpuTransparentWorkBuffers[frameIndex];
+    const size_t workBytes = size_t(sourceCount) * sizeof(tour::gpu_scene::TransparentWorkRow);
+    if (!ensure(work, m_gpuTransparentWorkBytes, workBytes, "gpu transparent work"))
+        return;
 
     // Push ABIs.
+    const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex);
+    tour::gpu_scene::TransparentSelectPush selectPush{};
+    selectPush.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
+    selectPush.instances = sceneAddrs.instances;
+    selectPush.meshes = sceneAddrs.meshes;
+    selectPush.lods = sceneAddrs.lods;
+    selectPush.submeshes = sceneAddrs.submeshes;
+    selectPush.work = m_context->GetBufferDeviceAddress(work);
+    selectPush.sourceCount = sourceCount;
+    selectPush.instanceSlots = m_gpuSceneDatabase.instances.Size();
+    selectPush.meshSlots = m_gpuSceneDatabase.meshes.Size();
+    selectPush.lodSlots = m_gpuSceneDatabase.lods.Size();
+    selectPush.submeshSlots = m_gpuSceneDatabase.submeshes.Size();
+
     tour::gpu_scene::TransparentBinPush binPush{};
     binPush.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
     binPush.instances = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex).instances;
@@ -14278,6 +14299,11 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     scatterPush.blockCount = blockCount;
 
     m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+        cmd.BindComputePipeline(m_gpuTransparentSelectProgram);
+        cmd.PushConstants(0, sizeof(selectPush), &selectPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+
         cmd.BindComputePipeline(m_gpuTransparentBinProgram);
         cmd.PushConstants(0, sizeof(binPush), &binPush, smvk::ShaderStage::Compute);
         cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
@@ -14302,12 +14328,15 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     std::vector<uint32_t> gpuBuckets(sourceCount);
     std::vector<uint32_t> gpuOrdered(sourceCount, tour::gpu_scene::TransparentBucketInvalid);
     std::vector<uint32_t> gpuTotals(tour::gpu_scene::MaxTransparentBuckets, 0u);
+    std::vector<tour::gpu_scene::TransparentWorkRow> gpuWork(sourceCount);
     if (!m_context->DownloadDataFromBuffer(
             buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)) ||
         !m_context->DownloadDataFromBuffer(
             ordered, gpuOrdered.data(), gpuOrdered.size() * sizeof(uint32_t)) ||
         !m_context->DownloadDataFromBuffer(
-            bucketTotals, gpuTotals.data(), gpuTotals.size() * sizeof(uint32_t)))
+            bucketTotals, gpuTotals.data(), gpuTotals.size() * sizeof(uint32_t)) ||
+        !m_context->DownloadDataFromBuffer(
+            work, gpuWork.data(), gpuWork.size() * sizeof(tour::gpu_scene::TransparentWorkRow)))
         return;
 
     // CPU oracle: per-source depth bucket, then a far-to-near stable ordering.
@@ -14341,16 +14370,73 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
         totalMismatch += (gpuTotals[b] != cpuCount) ? 1u : 0u;
     }
 
+    // CPU oracle: geometry resolution per source (mirrors the select shader).
+    const auto& instRows = m_gpuSceneDatabase.instances.Rows();
+    const auto& meshRows = m_gpuSceneDatabase.meshes.Rows();
+    const auto& lodRows = m_gpuSceneDatabase.lods.Rows();
+    const auto& subRows = m_gpuSceneDatabase.submeshes.Rows();
+    uint64_t selectMismatch = 0;
+    uint64_t selectResolved = 0;
+    uint64_t selectLegacy = 0; // multi-surface / unresolved -> legacy path
+    for (uint32_t s = 0; s < sourceCount; ++s) {
+        const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
+        tour::gpu_scene::TransparentWorkRow expected{};
+        const uint32_t slot = src.instanceSlot;
+        if (slot < instRows.size() && instRows[slot].identity.y == 1u &&
+            instRows[slot].identity.x == src.instanceGeneration) {
+            const auto& inst = instRows[slot].value;
+            const uint32_t meshSlot = inst.refs.x;
+            const uint32_t meshGen = inst.refs.y;
+            if (meshSlot < meshRows.size() && meshRows[meshSlot].identity.y == 1u &&
+                meshRows[meshSlot].identity.x == meshGen) {
+                const auto& mesh = meshRows[meshSlot].value;
+                if (mesh.lodCount > 0 && mesh.firstLod < lodRows.size() &&
+                    mesh.lodCount <= lodRows.size() - mesh.firstLod) {
+                    for (uint32_t l = 0; l < mesh.lodCount; ++l) {
+                        if ((mesh.residentMask & (1u << l)) == 0u)
+                            continue;
+                        const auto& lod = lodRows[mesh.firstLod + l];
+                        if (lod.identity.y != 1u)
+                            continue;
+                        if (lod.value.submeshCount != 1u ||
+                            lod.value.firstSubmesh >= subRows.size()) {
+                            ++selectLegacy;
+                            break;
+                        }
+                        const auto& sub = subRows[lod.value.firstSubmesh];
+                        if (sub.identity.y == 1u &&
+                            sub.value.geometryId != tour::gpu_scene::TransparentInvalid) {
+                            expected.identity = glm::uvec4(slot,
+                                                           src.instanceGeneration,
+                                                           sub.value.geometryId,
+                                                           sub.value.materialId);
+                            expected.detail =
+                                glm::uvec4(l, lod.value.firstSubmesh, 0u, sub.value.passMask);
+                            ++selectResolved;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if (gpuWork[s].identity != expected.identity || gpuWork[s].detail != expected.detail)
+            ++selectMismatch;
+    }
+
     std::fprintf(stderr,
                  "[Transparency] order validate: sources=%u buckets=%u valid=%u invalid=%llu "
-                 "binMismatch=%llu orderMismatch=%llu totalMismatch=%llu\n",
+                 "binMismatch=%llu orderMismatch=%llu totalMismatch=%llu "
+                 "selectResolved=%llu selectLegacy=%llu selectMismatch=%llu\n",
                  sourceCount,
                  bucketCount,
                  uint32_t(cpuOrder.size()),
                  (unsigned long long)invalid,
                  (unsigned long long)binMismatch,
                  (unsigned long long)orderMismatch,
-                 (unsigned long long)totalMismatch);
+                 (unsigned long long)totalMismatch,
+                 (unsigned long long)selectResolved,
+                 (unsigned long long)selectLegacy,
+                 (unsigned long long)selectMismatch);
 }
 
 void WorldRenderer::PollCaptureReadback() {

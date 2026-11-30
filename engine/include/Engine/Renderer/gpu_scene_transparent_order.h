@@ -12,11 +12,53 @@
 #include <cstdint>
 #include <vector>
 
+#include <glm/glm.hpp>
+
 namespace tour::gpu_scene {
 
 inline constexpr uint32_t TransparentGroupSize = 256;
 inline constexpr uint32_t TransparentMaxBlocks = 16384; // MaxRowSlots / GroupSize
 inline constexpr uint32_t TransparentMaxWaves = 8;      // GroupSize / 32
+inline constexpr uint32_t TransparentInvalid = 0xFFFFFFFFu;
+
+// HLSL WorkRow (gpu_scene_transparent_select): identity = instance slot,
+// generation, registered geometry, material; detail = LOD, submesh slot,
+// raster class (0), pass mask. Mirrors the opaque gpu_scene_work_scatter row.
+struct alignas(16) TransparentWorkRow {
+    glm::uvec4 identity{TransparentInvalid, 0u, TransparentInvalid, TransparentInvalid};
+    glm::uvec4 detail{0u, 0u, 0u, 0u};
+};
+static_assert(sizeof(TransparentWorkRow) == 32);
+
+// HLSL GpuSceneTransparentSelectPush (scalar-packed). The trailing `reserved`
+// pads the 6-BDA aggregate to its 8-byte alignment.
+struct TransparentSelectPush {
+    uint64_t sources = 0;
+    uint64_t instances = 0;
+    uint64_t meshes = 0;
+    uint64_t lods = 0;
+    uint64_t submeshes = 0;
+    uint64_t work = 0;
+    uint32_t sourceCount = 0;
+    uint32_t instanceSlots = 0;
+    uint32_t meshSlots = 0;
+    uint32_t lodSlots = 0;
+    uint32_t submeshSlots = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(TransparentSelectPush) == 72);
+static_assert(offsetof(TransparentSelectPush, sources) == 0);
+static_assert(offsetof(TransparentSelectPush, instances) == 8);
+static_assert(offsetof(TransparentSelectPush, meshes) == 16);
+static_assert(offsetof(TransparentSelectPush, lods) == 24);
+static_assert(offsetof(TransparentSelectPush, submeshes) == 32);
+static_assert(offsetof(TransparentSelectPush, work) == 40);
+static_assert(offsetof(TransparentSelectPush, sourceCount) == 48);
+static_assert(offsetof(TransparentSelectPush, instanceSlots) == 52);
+static_assert(offsetof(TransparentSelectPush, meshSlots) == 56);
+static_assert(offsetof(TransparentSelectPush, lodSlots) == 60);
+static_assert(offsetof(TransparentSelectPush, submeshSlots) == 64);
+static_assert(offsetof(TransparentSelectPush, reserved) == 68);
 
 // HLSL GpuSceneTransparentCountPush (scalar-packed).
 struct TransparentCountPush {

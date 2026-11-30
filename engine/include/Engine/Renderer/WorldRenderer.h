@@ -2824,6 +2824,8 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentScanModule{};
     smvk::ShaderProgram m_gpuTransparentScatterProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentScatterModule{};
+    smvk::ShaderProgram m_gpuTransparentSelectProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentSelectModule{};
     smvk::Holder<smvk::BufferHandle> m_gpuTransparentSourceBuffer{};
     size_t m_gpuTransparentSourceBufferBytes = 0;
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
@@ -2841,6 +2843,9 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentOrderedBuffers{};
     size_t m_gpuTransparentOrderedBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentWorkBuffers{};
+    size_t m_gpuTransparentWorkBytes = 0;
     // Stage B validation: upload the source stream, run the depth-bin + stable
     // count/scan/scatter chain and read back its buckets + ordered indices to
     // compare against the CPU oracles.
