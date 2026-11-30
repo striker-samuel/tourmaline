@@ -1036,6 +1036,7 @@ int RunPakApp(PakAppConfig cfg) {
                              }());
         if (extraOn && cfg.extraOwnsCamera)
             element->SetDisableControl(true); // an extension owns the camera
+        element->SetAutomaticWorldTiming(!(extraOn && cfg.manualWorldTiming));
         // Attach the element to the host's stack and DROP the host-side
         // reference: the App owns the element now (Shutdown's detach pass
         // destroys it INSIDE the shutdown window, Holders releasing while

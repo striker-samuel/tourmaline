@@ -36,6 +36,7 @@
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
 #include <Engine/App/world.h>
+#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Camera/camera.h>
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
@@ -1813,14 +1814,19 @@ class WorldRenderer : public IRenderer {
     // The host recreated its swapchain (the only sync-legal place):
     // rebuild the swap views + invalidate temporal histories.
     void OnSwapchainRecreated();
-    // Frame clock advance (the element's onUpdate calls this BEFORE the
-    // render): camera-time integration + the headless decal autosplat
-    // trigger key on it.
-    void Tick(float dt);
+    // Optional, one-shot presentation/effect inputs for the next render.
+    // No simulation clock is owned or advanced by WorldRenderer.
+    void SetNextRenderTiming(const WorldRenderTiming& timing) {
+        m_timingMailbox.Set(timing);
+    }
     // One frame: layer adopt (the host's per-frame rect; see
     // ClampedLayer) + stats + RenderFrame. The element's onRender calls
     // this with the host's ElementFrame.
     void RenderLayerInto(const ElementFrame& frame);
+    void RenderLayerInto(const ElementFrame& frame, const WorldRenderTiming& timing) {
+        SetNextRenderTiming(timing);
+        RenderLayerInto(frame);
+    }
 
     // ------------------------------------------------------------------
     // LAYER (nvpro-style element): the renderer draws into a sub-rect of
@@ -2544,10 +2550,8 @@ class WorldRenderer : public IRenderer {
     // polls it (the gamepad widgets below read m_inputUi, a UI-config
     // back-pointer the element installs).
     smvk::App& m_host;
-    // Element clock (Tick latches the element's dt): camera
-    // integration + exposure adaptation key on it.
-    float m_deltaTime = 0.0f;
-    float m_timeSinceStart = 0.0f;
+    WorldRenderTimingMailbox m_timingMailbox;
+    WorldRenderTiming m_renderTiming{};
     // Borrowed graphics members (onAttach resolves them off the host —
     // they exist by then). The rendergraph + world below are the
     // ELEMENT's own (its passes record into its own graph; the world
@@ -3215,6 +3219,9 @@ class WorldRenderer : public IRenderer {
     void SetExternalMeshParticleEmitters(std::vector<smvk::MeshParticleEmitterGpu> rows) {
         m_externalMeshParticleEmitters = std::move(rows);
     }
+    // Explicit GPU simulation tick, independent of rendering. Between
+    // frames on the graphics owner thread; dt is not clamped.
+    [[nodiscard]] bool SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera);
     void SpawnParticleBurst(const glm::vec3& pos,
                             const glm::vec3& color,
                             float speed,
@@ -3532,6 +3539,7 @@ class WorldRenderer : public IRenderer {
     tour::placement::PlacementDrawPrograms m_meshParticleDraw;
     bool m_meshParticlesReady = false;
     float m_meshParticleTailSeconds = 0.0f; // simulate until last emitted particle expires
+    bool m_spriteParticlesSubmitted = false;
     // Transient one-shot burst emitters (SpawnParticleBurst): full rows
     // with a TTL. UpdateParticles appends them after the demo rows,
     // ages the TTL (drops expired) and trims overflow (oldest first) so
@@ -3548,7 +3556,7 @@ class WorldRenderer : public IRenderer {
     }
     // Re-uploads the emitter parameter ring slice (every frame; carry lives
     // GPU-side) and returns the live emitter count.
-    uint32_t UpdateParticles(uint32_t currentFrame);
+    uint32_t UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam);
     // Demo default emitters (embers + drifting motes at the scene origin).
     void SeedParticleEmitters();
 

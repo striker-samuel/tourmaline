@@ -38,7 +38,7 @@ struct MeshParticlesVsPush
     GPU_PTR_READ(MeshParticleBuffer) particles;       // 200
     GPU_PTR_READ(RenderViewBuffer) renderViews;       // 208
     uint renderViewIndex; // 216
-    uint flags;           // 220 (reserved; 0)
+    float interpolationAlpha; // 220
 };
 
 GPU_PUSH(MeshParticlesVsPush, pcMP);
@@ -77,7 +77,8 @@ VSOut mainVS(VSIn IN)
     // idx is the position inside the GLOBAL visible list.
     const uint idx = IN.instanceID;
     const uint source = pcMP.visible.Get().v[idx];
-    const MeshParticleGpu p = pcMP.particles.Get().p[source];
+    MeshParticleGpu p = pcMP.particles.Get().p[source];
+    MeshParticleInterpolate(p, pcMP.interpolationAlpha);
 
     // Compose T * R(quat) * S (uniform scale from the size envelope).
     const float s = p.velSize.w;

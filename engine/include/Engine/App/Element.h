@@ -83,6 +83,8 @@ class IAppElement {
     virtual void onDetach() {}
     virtual void onResize(smvk::Extent2D /*swapExtent*/) {}
     virtual void onUpdate(float /*dt*/) {}
+    // After all elements have updated, before any rendering. Optional.
+    virtual void onPostUpdate(float /*dt*/) {}
     virtual void onUIMenu() {}
     virtual void onUIRender() {}
     virtual void onPreRender(ElementFrame& /*frame*/) {}

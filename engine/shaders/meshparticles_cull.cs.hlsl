@@ -22,9 +22,10 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     const uint slot = groupId.x * 64 + threadId.x;
     if (slot >= pc.maxParticles)
         return;
-    const MeshParticleGpu p = pc.particles.Get().p[slot];
+    MeshParticleGpu p = pc.particles.Get().p[slot];
     if (p.posLife.w <= 0.0f)
         return; // dead: no mask bit, no bin count
+    MeshParticleInterpolate(p, pc.interpolationAlpha);
 
     const uint bin = min((uint)(p.params.y + 0.5),
         (uint)MESHPARTICLE_MAX_BINS - 1u);

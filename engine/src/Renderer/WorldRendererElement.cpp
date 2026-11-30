@@ -8,6 +8,7 @@
 #include <Engine/ImGui/crystal_fusion_style.h>
 #include <Engine/Renderer/WorldRendererElement.h>
 
+#include <algorithm>
 #include <cstdio>
 
 // The bench-turn yaw composes a world-space rotation quat directly.
@@ -102,9 +103,6 @@ void WorldRendererElement::onUpdate(float dt) {
     // stall is free; the export lands one frame after the capture
     // frame.
     m_renderer.PollCaptureReadback();
-    // Renderer clock latch (shader time + camera integration), then
-    // the control pass (the old App::MainLoop Update slot).
-    m_renderer.Tick(dt);
     // Poll VMA-budget warnings at ~1 Hz using wall time, not simulation dt.
     // This is advisory telemetry only: no eviction or quality changes.
     if (m_renderer.m_context) {
@@ -156,6 +154,25 @@ void WorldRendererElement::onUpdate(float dt) {
     Update(dt);
     // Status push for the renderer's panel footer (display only).
     m_renderer.SetUiModeHint(m_uiMode);
+}
+
+void WorldRendererElement::onPostUpdate(float dt) {
+    if (!m_automaticWorldTiming)
+        return;
+    // The default viewer chooses one simulation step per pump. This runs
+    // after game elements, including when the subsequent draw is skipped.
+    if (m_renderer.m_world)
+        m_renderer.m_world->AdvanceAnimations(dt);
+    m_defaultShaderTime += dt;
+    WorldRenderTiming timing{};
+    timing.shaderTimeSeconds = m_defaultShaderTime;
+    timing.shaderDeltaSeconds = dt;
+    timing.presentationDeltaSeconds = dt;
+    if (!m_renderer.SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
+                                       ++m_defaultParticleTick,
+                                       m_renderer.CameraPositioner().cameraPosition_))
+        std::fprintf(stderr, "[Particles] simulation submission failed\n");
+    m_renderer.SetNextRenderTiming(timing);
 }
 
 void WorldRendererElement::onRender(ElementFrame& frame) {

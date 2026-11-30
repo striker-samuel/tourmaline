@@ -38,6 +38,9 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
     if (p.posLife.w <= 0.0f)
         return; // already dead (never spawned or recycled earlier)
 
+    p.previousPosLife = p.posLife;
+    p.previousRot = p.rot;
+    p.previousVelSize = p.velSize;
     p.posLife.w -= pcSim.dt;
     if (p.posLife.w <= 0.0f)
     {

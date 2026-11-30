@@ -145,6 +145,9 @@ void mainCS(uint3 groupId : SV_GroupID)
         p.angVelGrav = float4(spinAxis * angVel, em.velocity.w);
         p.colorEmit = float4(tint, em.size.w);
         p.params = float4(1.0 / life, (float)meshId, sizeStart, em.size.y);
+        p.previousPosLife = p.posLife;
+        p.previousRot = p.rot;
+        p.previousVelSize = p.velSize;
         pcEmit.particles.Get().p[slot] = p;
     }
 }

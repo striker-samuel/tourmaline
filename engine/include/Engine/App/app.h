@@ -98,7 +98,9 @@ class App {
     virtual bool InitializeGraphicsCore();
     virtual void Shutdown();
     virtual bool Run();
-    void MainLoop();
+    // Override to own polling, simulation scheduling and draw cadence.
+    // Custom pumps are responsible for the frame/element lifecycle contract.
+    virtual void MainLoop();
     void UpdateDeltaTime();
 
     // Opt-in platform-neutral input tape. Called before Run().

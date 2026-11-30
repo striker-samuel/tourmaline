@@ -1766,6 +1766,8 @@ class EditorApp : public tour::App {
     // on scene swap and bake completion (its GI/cubemap loaders run at
     // attach).
     tour::mem::LinearPtr<engine::WorldRenderer> m_wysiwyg;
+    float m_wysiwygShaderTime = 0.0f;
+    uint32_t m_wysiwygParticleTick = 0;
     // The full WorldRenderer is required for baked-GI inspection: the
     // editor-only F8 shader was built for the retired 2D atlas and now
     // produces black. Normal Lit still lives in viewport 0; an F8/Baked

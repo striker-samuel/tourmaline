@@ -86,8 +86,10 @@ struct alignas(16) ParticleGpu {
     glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w unused
     glm::vec4 colorRot = glm::vec4(0.0f); // 32 rgb spawn tint, w rotation (rad)
     glm::vec4 params = glm::vec4(0.0f);   // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
+    glm::vec4 previousPosLife = glm::vec4(0.0f); // 64
+    glm::vec4 previousColorRot = glm::vec4(0.0f); // 80
 };
-static_assert(sizeof(ParticleGpu) == 64);
+static_assert(sizeof(ParticleGpu) == 96);
 static_assert(sizeof(ParticleGpu) % 16 == 0);
 
 // Spawn-volume shapes (ParticleEmitterGpu::life.w).
@@ -202,7 +204,7 @@ struct ParticlesDrawPush {
     uint32_t fpMaxPerTile = 0;  // 60
     uint32_t maxParticles = 0;  // 64 instance cap for the VS guard
     uint32_t renderMode = 0;    // 68 0 additive particles, 1 alpha ground dust
-    uint32_t pad1 = 0;          // 72
+    float interpolationAlpha = 1.0f; // 72
     uint32_t pad2 = 0;          // 76
 };
 static_assert(sizeof(ParticlesDrawPush) == 80);

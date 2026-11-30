@@ -59,8 +59,11 @@ struct alignas(16) MeshParticleGpu {
     glm::vec4 angVelGrav = glm::vec4(0.0f); // 48 xyz angular velocity (axis*rad/s), w gravityScale
     glm::vec4 colorEmit = glm::vec4(1.0f);  // 64 rgb tint, w emissive intensity
     glm::vec4 params = glm::vec4(0.0f);     // 80 x invLifeMax, y meshId, z sizeStart, w sizeEnd
+    glm::vec4 previousPosLife = glm::vec4(0.0f); // 96
+    glm::vec4 previousRot = glm::vec4(0, 0, 0, 1); // 112
+    glm::vec4 previousVelSize = glm::vec4(0.0f); // 128
 };
-static_assert(sizeof(MeshParticleGpu) == 96);
+static_assert(sizeof(MeshParticleGpu) == 144);
 static_assert(sizeof(MeshParticleGpu) % 16 == 0);
 
 // Must match HLSL MeshParticleEmitterGpu (128 bytes, 16-aligned).
@@ -126,7 +129,7 @@ struct MeshParticlesCullPush {
     uint32_t cullFlags = 0;       // 36 the placement CULL_* bits
     uint32_t binCount = 1;        // 40 <= MESHPARTICLE_MAX_BINS
     uint32_t maxParticles = 0;    // 44 the pool bound (the dispatch width)
-    uint32_t pad0 = 0;            // 48
+    float interpolationAlpha = 1.0f; // 48
     uint32_t pad1 = 0;            // 52
     uint32_t pad2 = 0;            // 56
     uint32_t pad3 = 0;            // 60
@@ -169,7 +172,7 @@ struct MeshParticlesVsPush {
     uint64_t particles = 0;       // 200 the pool BDA
     uint64_t renderViews = 0;     // 208 the RenderView slab BDA
     uint32_t renderViewIndex = 0; // 216
-    uint32_t flags = 0;           // 220 (reserved)
+    float interpolationAlpha = 1.0f; // 220
 };
 static_assert(sizeof(MeshParticlesVsPush) == 32);
 inline constexpr uint32_t kMeshParticlesVsPushOffset = 192;

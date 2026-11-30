@@ -914,6 +914,14 @@ void World::Update(float dt) {
     }
 }
 
+void World::AdvanceAnimations(float dt) {
+    Update(dt);
+    for (const auto& page : pages) {
+        if (page && page->hasSkeleton && !page->poseExternallyDriven)
+            page->SampleAnimationPose(dt);
+    }
+}
+
 std::span<const uint8_t> World::ReadBakeBytes(const std::string& vfsPath) const {
     // Dynamic cluster FIRST: runtime injections (the editor's
     // quick-bake) override cooked pak payloads, mirroring the loose-

@@ -191,6 +191,7 @@ struct GameLaunchOptions {
     // True when a service element owns the camera (the renderer's FPS
     // drive parks for the whole run).
     bool extraOwnsCamera = false;
+    bool manualWorldTiming = false; // game owns animation and renderer timing
 };
 
 // ---- THE PACKAGED DEFAULT ENTRY --------------------------------------------
@@ -244,6 +245,7 @@ int RunGame(GameBehaviour* game,
     // stacked state).
     cfg.extraElements.assign(options.services.begin(), options.services.end());
     cfg.extraOwnsCamera = options.extraOwnsCamera;
+    cfg.manualWorldTiming = options.manualWorldTiming;
     cfg.extraElements.push_back([game](tour::App& host,
                                        engine::WorldRenderer& renderer,
                                        std::shared_ptr<tour::World*> worldHandle,

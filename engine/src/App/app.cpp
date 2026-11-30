@@ -397,6 +397,9 @@ void tour::App::MainLoop() {
         for (const auto& element : m_elements)
             if (element)
                 element->onUpdate(delta_time_s);
+        for (const auto& element : m_elements)
+            if (element)
+                element->onPostUpdate(delta_time_s);
         auto t2 = std::chrono::steady_clock::now();
         {
             SMVK_PROFILE_CATEGORY("DrawFrame", Optick::Category::Rendering);

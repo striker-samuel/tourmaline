@@ -906,14 +906,12 @@ struct World {
     [[nodiscard]] AnimatorState* AnimatorStateOf(smvk::AnimatorHandle handle);
     [[nodiscard]] const AnimatorState* AnimatorStateOf(smvk::AnimatorHandle handle) const;
 
-    // Advances every live animator + flushes the FIRST-ALIVE
-    // animator's evaluated pose into its target cluster's scene
-    // (WorldPage::poseExternallyDriven — the existing skinning path
-    // consumes the pose; the renderer's own clip advance skips
-    // driven pages). PUBLIC because the renderer's frame build
-    // drives it with the frame's dt (bench-deterministic); custom
-    // hosts that drive it themselves own the call instead.
+    // Advances the animator components and publishes the first live
+    // animator's pose per page. The caller owns the timestep.
     void Update(float dt);
+    // Also advances legacy page clips not claimed by an animator.
+    // Call once per application-selected simulation step (never from render).
+    void AdvanceAnimations(float dt);
 
     // Erases the cluster and REBUILDS the world: after the erase the
     // merged scene + every location table still point into the

@@ -26,6 +26,8 @@
 #include <Engine/App/animator.h>
 #include <Engine/App/cluster.h>
 #include <Engine/App/world.h>
+#include <Engine/App/RenderPoseSnapshot.h>
+#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/touranim.h>
 #include <Engine/Scene/scene.h>
@@ -311,7 +313,8 @@ void TestMeshEntitiesAndAnimators() {
 
     // The playback engine: Update advances + flushes the pose into the
     // TARGET cluster's scene (the first animator claims it).
-    w.Update(0.5f);
+    w.AdvanceAnimations(0.25f);
+    w.AdvanceAnimations(0.25f); // two simulation ticks, no render
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.flush-sample");
@@ -320,6 +323,25 @@ void TestMeshEntitiesAndAnimators() {
         const glm::vec3 t0(ap->m_hierarchy.localTransform[0][3]);
         Check(std::abs(t0.y) < 1e-5f, "anim.rest-untracked");
     }
+    // Multiple render timing consumes cannot advance a world or replay a
+    // particle step. Shader time remains stable without a new publication.
+    engine::WorldRenderTimingMailbox timing;
+    engine::WorldRenderTiming frame{};
+    frame.shaderTimeSeconds = 3.0;
+    frame.shaderDeltaSeconds = 0.01f;
+    frame.presentationDeltaSeconds = 0.02f;
+    frame.particleInterpolationAlpha = 0.3f;
+    timing.Set(frame);
+    const auto first = timing.Consume();
+    const auto second = timing.Consume();
+    Check(first.particleInterpolationAlpha == 0.3f &&
+              first.shaderDeltaSeconds == 0.01f && first.presentationDeltaSeconds == 0.02f,
+          "timing.explicit-independent-inputs");
+    Check(second.shaderTimeSeconds == 3.0 && second.particleInterpolationAlpha == 0.3f &&
+              second.shaderDeltaSeconds == 0.0f && second.presentationDeltaSeconds == 0.0f,
+          "timing.repeat-render-retains-interpolation");
+    Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 1.0f) < 1e-4f,
+          "anim.render-timing-does-not-advance-pose");
     // Pause freezes; resume continues.
     anim.Pause();
     w.Update(0.25f);
@@ -1624,7 +1646,40 @@ void TestIncrementalMergeUnmerge() {
           "incr.remerge-entry-intact");
 }
 
+static void TestRenderPoseSnapshot() {
+    smvk::World source;
+    smvk::World target;
+    const NodeHandle src = source.AddNode();
+    const NodeHandle dst = target.AddNode();
+    const NodeHandle srcNodes[] = {src};
+    const NodeHandle dstNodes[] = {dst};
+    auto previous = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 10);
+    Check(source.SetNodePosition(src, glm::vec3(8, 0, 0)), "snapshot.source-move");
+    auto current = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 11);
+    Check(previous.has_value() && current.has_value(), "snapshot.capture");
+    if (!previous || !current)
+        return;
+    Check(previous->Tick() == 10 && current->Tick() == 11, "snapshot.explicit-ticks");
+    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.25),
+          "snapshot.publish");
+    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x - 2.0f) < 1e-5f,
+          "snapshot.interpolated-target");
+    Check(std::abs(source.m_hierarchy.localTransform[NodeHandleSlot(src)][3].x - 8.0f) < 1e-5f,
+          "snapshot.simulation-unchanged");
+    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.0),
+          "snapshot.repeated-publication");
+    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x) < 1e-5f,
+          "snapshot.previous-endpoint");
+    Check(target.RemoveNode(dst), "snapshot.retire-target");
+    Check(!engine::RenderPoseSnapshot::PublishInterpolated(
+              target.m_hierarchy, dstNodes, *previous, *current, 0.5),
+          "snapshot.stale-target-rejected");
+}
+
 int main() {
+    TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();
     TestUnloadAndDynamicCluster();

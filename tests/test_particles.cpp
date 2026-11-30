@@ -39,13 +39,13 @@ void Check(bool cond, const char* name) {
 // sizes/offsets are the contract.
 // ---------------------------------------------------------------------------
 void TestStructAbi() {
-    Check(sizeof(smvk::MeshParticleGpu) == 96, "pt.mesh.abi-particle");
+    Check(sizeof(smvk::MeshParticleGpu) == 144, "pt.mesh.abi-particle");
     Check(sizeof(smvk::MeshParticleEmitterGpu) == 128, "pt.mesh.abi-emitter");
     Check(sizeof(smvk::MeshParticlesEmitPush) == 48, "pt.mesh.abi-emit-push");
     Check(sizeof(smvk::MeshParticlesSimPush) == 48, "pt.mesh.abi-sim-push");
     Check(sizeof(smvk::MeshParticlesCullPush) == 208, "pt.mesh.abi-cull-push");
     Check(sizeof(smvk::MeshParticlesVsPush) == 32, "pt.mesh.abi-vs-push");
-    Check(sizeof(smvk::ParticleGpu) == 64, "pt.abi.particle-size");
+    Check(sizeof(smvk::ParticleGpu) == 96, "pt.abi.particle-size");
     Check(sizeof(smvk::ParticleGpu) % 16 == 0, "pt.abi.particle-align");
     Check(sizeof(smvk::ParticleEmitterGpu) == 128, "pt.abi.emitter-size");
     Check(sizeof(smvk::ParticleEmitterGpu) % 16 == 0, "pt.abi.emitter-align");
