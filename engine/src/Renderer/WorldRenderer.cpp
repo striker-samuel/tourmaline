@@ -65,6 +65,7 @@
 
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/gpu_scene_admission.h> // GpuSceneAdmissionFailure histogram (Epoch 0)
+#include <Engine/Renderer/gpu_scene_transparent_bin.h> // stage B depth-bin push ABI + oracle
 #include <Engine/Renderer/static_impostor_gpu.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Rendergraph/ForwardPlusRenderer.h>
@@ -12006,6 +12007,32 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
 
     {
+        // TOURMALINE_TRANSPARENCY=direct|gpu_sorted|gpu_bucket|gpu_tiled selects how
+        // blended transparent geometry is ordered/submitted. The GPU modes are
+        // staged in docs/gpu_scene_transparent_tile_depth_binning.md and not yet
+        // implemented — request one and we log + fall back to direct.
+        static const smvk::TransparentSubmitMode s_requestedSubmitMode = []() {
+            const char* e = std::getenv("TOURMALINE_TRANSPARENCY");
+            if (e && std::strcmp(e, "gpu_sorted") == 0)
+                return smvk::TransparentSubmitMode::GpuSorted;
+            if (e && std::strcmp(e, "gpu_bucket") == 0)
+                return smvk::TransparentSubmitMode::GpuBucket;
+            if (e && std::strcmp(e, "gpu_tiled") == 0)
+                return smvk::TransparentSubmitMode::GpuTiled;
+            return smvk::TransparentSubmitMode::Direct;
+        }();
+        if (s_requestedSubmitMode != smvk::TransparentSubmitMode::Direct) {
+            static bool s_notified = false;
+            if (!s_notified) {
+                s_notified = true;
+                std::fprintf(stderr,
+                             "[Transparency] TOURMALINE_TRANSPARENCY requests a GPU mode; "
+                             "not implemented yet, using direct\n");
+            }
+        }
+        self->m_transparentSubmitMode = smvk::TransparentSubmitMode::Direct;
+    }
+    {
         const bool ditheredTransp = (self->m_transparentMode == smvk::TransparentMode::Dithered);
         auto draws = self->CollectGpuSceneTransparentDraws(
             f.transparentCullView, !ditheredTransp, self->m_cameraPositioner.cameraPosition_);
@@ -14097,6 +14124,114 @@ tour::mem::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::
                          });
     }
     return draws;
+}
+
+void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
+                                                const glm::vec3& camPos,
+                                                const glm::vec3& camFwd,
+                                                float nearPlane,
+                                                float farPlane) {
+    if (m_hideTransparent || m_gpuSceneTransparentSourceCount == 0)
+        return;
+    // Lazy-load the depth-bin shader.
+    if (m_gpuTransparentBinProgram.shaderCount != 1) {
+        const std::vector<char> code =
+            smvk::shaders::Read("content/shaders/gpu_scene_transparent_bin.cs.hlsl.spv");
+        if (code.empty())
+            return;
+        // Own the module for the program's lifetime (the local would destroy
+        // it on return, leaving the program holding a dangling handle).
+        m_gpuTransparentBinModule = m_context->CreateShaderModule(code, "gpuTransparentBinCS");
+        if (m_gpuTransparentBinModule.empty())
+            return;
+        smvk::Shader cs{.module = m_gpuTransparentBinModule,
+                        .entryPoint = "mainCS",
+                        .stage = smvk::ShaderStage::Compute};
+        m_gpuTransparentBinProgram = {.shaders = {cs}, .shaderCount = 1};
+    }
+    // Upload the resolved source stream (re-uploaded each frame for now; the
+    // persistent publication + change tracking is the follow-up).
+    const size_t bytes =
+        size_t(m_gpuSceneTransparentSourceCount) * sizeof(GpuSceneTransparentSource);
+    if (m_gpuTransparentSourceBuffer.empty() || m_gpuTransparentSourceBufferBytes < bytes) {
+        m_gpuTransparentSourceBuffer =
+            m_context->CreateBuffer(bytes, smvk::BufferType_Storage, "gpu transparent sources");
+        if (m_gpuTransparentSourceBuffer.empty())
+            return;
+        m_gpuTransparentSourceBufferBytes = bytes;
+    }
+    m_context->UploadDataToBuffer(m_gpuTransparentSourceBuffer,
+                                  m_gpuSceneTransparentSources,
+                                  bytes,
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+    auto& buckets = m_gpuTransparentBucketBuffers[frameIndex];
+    const size_t bucketBytes = size_t(m_gpuSceneTransparentSourceCount) * sizeof(uint32_t);
+    if (buckets.empty() || m_gpuTransparentBucketBufferBytes < bucketBytes) {
+        buckets = m_context->CreateBuffer(
+            bucketBytes, smvk::BufferType_Storage, "gpu transparent buckets");
+        if (buckets.empty())
+            return;
+        m_gpuTransparentBucketBufferBytes = bucketBytes;
+    }
+    const uint32_t bucketCount = 64u;
+    tour::gpu_scene::TransparentBinPush push{};
+    push.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
+    push.instances = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex).instances;
+    push.buckets = m_context->GetBufferDeviceAddress(buckets);
+    const tour::math::DoubleFloat3 origin = tour::math::SplitDoubleFloat(glm::dvec3(camPos));
+    push.originHigh[0] = origin.high.x;
+    push.originHigh[1] = origin.high.y;
+    push.originHigh[2] = origin.high.z;
+    push.originHigh[3] = origin.high.w;
+    push.originLow[0] = origin.low.x;
+    push.originLow[1] = origin.low.y;
+    push.originLow[2] = origin.low.z;
+    push.originLow[3] = origin.low.w;
+    push.camFwdNear[0] = camFwd.x;
+    push.camFwdNear[1] = camFwd.y;
+    push.camFwdNear[2] = camFwd.z;
+    push.camFwdNear[3] = nearPlane;
+    push.farInvRange[0] = farPlane;
+    push.farInvRange[1] = 1.0f / (farPlane - nearPlane);
+    push.farInvRange[2] = 0.0f;
+    push.farInvRange[3] = 0.0f;
+    push.counts[0] = m_gpuSceneTransparentSourceCount;
+    push.counts[1] = bucketCount;
+    push.counts[2] = 0u;
+    push.counts[3] = 0u;
+
+    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+        cmd.BindComputePipeline(m_gpuTransparentBinProgram);
+        cmd.PushConstants(0, sizeof(push), &push, smvk::ShaderStage::Compute);
+        cmd.Dispatch((m_gpuSceneTransparentSourceCount + 63u) / 64u, 1u, 1u);
+    });
+
+    // Validation readback vs the CPU oracle (one-shot debug path).
+    std::vector<uint32_t> gpuBuckets(m_gpuSceneTransparentSourceCount);
+    if (!m_context->DownloadDataFromBuffer(
+            buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)))
+        return;
+    uint64_t mismatch = 0;
+    uint64_t invalid = 0;
+    for (uint32_t s = 0; s < m_gpuSceneTransparentSourceCount; ++s) {
+        const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
+        const glm::mat4& model = m_world->m_hierarchy.globalTransform[src.node];
+        const glm::vec3 center{model[3][0], model[3][1], model[3][2]};
+        const double depth = double(glm::dot(center - camPos, camFwd));
+        const uint32_t expected =
+            tour::gpu_scene::TransparentDepthBucket(depth, nearPlane, farPlane, bucketCount);
+        if (expected == tour::gpu_scene::TransparentBucketInvalid)
+            ++invalid;
+        if (gpuBuckets[s] != expected)
+            ++mismatch;
+    }
+    std::fprintf(stderr,
+                 "[Transparency] bin validate: sources=%u buckets=%u invalid=%llu mismatch=%llu\n",
+                 m_gpuSceneTransparentSourceCount,
+                 bucketCount,
+                 (unsigned long long)invalid,
+                 (unsigned long long)mismatch);
 }
 
 void WorldRenderer::PollCaptureReadback() {
@@ -16198,7 +16333,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (transparentCompatible &&
                     m_gpuSceneTransparentSourceCount < m_gpuSceneTransparentSourceCapacity) {
                     m_gpuSceneTransparentSources[m_gpuSceneTransparentSourceCount++] = {
-                        item.node, item.mesh, item.material};
+                        item.node, item.mesh, item.material, instance.slot, instance.generation};
                 }
                 // GPU work carries this per-instance flag, and the
                 // indirect builder emits the work in exactly one fixed PSO
@@ -16283,6 +16418,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_gpuSceneTransparentCompatibleCount = snapshotValid ? transparentCompatibleCount : 0u;
             if (!snapshotValid)
                 m_gpuSceneTransparentSourceCount = 0;
+            // Stage B validation harness (opt-in, one-shot): run the GPU
+            // depth-bin shader against the just-published source stream and
+            // compare its buckets to the CPU oracle.
+            if (std::getenv("TOURMALINE_TRANSPARENCY_VALIDATE")) {
+                static bool s_binValidated = false;
+                if (!s_binValidated) {
+                    s_binValidated = true;
+                    RunTransparentBinValidation(fb.frameIndex,
+                                                m_cameraPositioner.cameraPosition_,
+                                                m_cameraPositioner.getForward(),
+                                                m_sceneNearClip,
+                                                m_sceneFarClip);
+                }
+            }
             m_gpuSceneRasterDoubleSidedCount = snapshotValid ? doubleSidedCount : 0u;
             m_gpuSceneRasterMaskedBackCount = snapshotValid ? maskedBackCount : 0u;
             m_gpuSceneRasterMaskedDoubleSidedCount = snapshotValid ? maskedDoubleSidedCount : 0u;

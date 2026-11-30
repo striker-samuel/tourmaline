@@ -135,6 +135,16 @@ enum class TransparentMode : uint8_t {
     Blended,
 };
 
+// How blended transparent geometry is ordered and submitted. `Direct` is the
+// existing CPU walk + stable sort; the GPU modes move cull/order/draw
+// publication off the CPU (docs/gpu_scene_transparent_tile_depth_binning.md).
+enum class TransparentSubmitMode : uint8_t {
+    Direct = 0, // CPU collector + stable sort + per-item draws (default)
+    GpuSorted,  // A: GPU global exact sort of the squared-distance key
+    GpuBucket,  // B: GPU global depth buckets (count/prefix/scatter)
+    GpuTiled,   // C: coarse tiled depth buckets
+};
+
 struct MaterialPipelineState {
     smvk::RasterSettings raster{};
     smvk::DepthSettings depth{};
@@ -621,6 +631,7 @@ using ::tour::TerrainFarVertex;
 using ::tour::TerrainVertex;
 using ::tour::TerrainVertexSrc;
 using ::tour::TransparentMode;
+using ::tour::TransparentSubmitMode;
 using ::tour::UnpackMeshVertex;
 } // namespace smvk
 

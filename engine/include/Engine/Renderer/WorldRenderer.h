@@ -2804,10 +2804,31 @@ class WorldRenderer : public IRenderer {
         NodeId node;
         uint32_t meshId;
         uint32_t materialId;
+        // Resolved GPU-scene instance identity (for the GPU cull/depth path):
+        // the world node -> instance slot/generation, looked up at admission so
+        // the GPU shader reads the instance table directly instead of a node map.
+        uint32_t instanceSlot = 0;
+        uint32_t instanceGeneration = 0;
     };
     GpuSceneTransparentSource* m_gpuSceneTransparentSources = nullptr;
     uint32_t m_gpuSceneTransparentSourceCount = 0;
     size_t m_gpuSceneTransparentSourceCapacity = 0;
+    // Stage B (gpu_scene_transparent_bin): the uploaded source stream + per-flight
+    // bucket output. Validation-only for now; the indirect build + draw land next.
+    smvk::ShaderProgram m_gpuTransparentBinProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentBinModule{};
+    smvk::Holder<smvk::BufferHandle> m_gpuTransparentSourceBuffer{};
+    size_t m_gpuTransparentSourceBufferBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBucketBuffers{};
+    size_t m_gpuTransparentBucketBufferBytes = 0;
+    // Stage B validation: upload the source stream, dispatch the depth-bin shader
+    // and read back its buckets to compare against the CPU oracle.
+    void RunTransparentBinValidation(uint32_t frameIndex,
+                                     const glm::vec3& camPos,
+                                     const glm::vec3& camFwd,
+                                     float nearPlane,
+                                     float farPlane);
     // One immutable generation mask per acquired flight. A zero entry is
     // legacy-owned; other entries are admitted instance generations. Its
     // BDA is an extra compute input, never a second draw source.
@@ -4350,6 +4371,10 @@ class WorldRenderer : public IRenderer {
     // lines keep hidden-line removal against the prepass depth.
     bool m_wireframe = false;
     smvk::TransparentMode m_transparentMode = smvk::TransparentMode::Blended;
+    // How blended transparent geometry is ordered/submitted (TOURMALINE_TRANSPARENCY).
+    // Direct = the existing CPU walk; the GPU modes are staged in
+    // docs/gpu_scene_transparent_tile_depth_binning.md and not yet implemented.
+    smvk::TransparentSubmitMode m_transparentSubmitMode = smvk::TransparentSubmitMode::Direct;
     bool m_dumpIndirectAudit = false; // one-shot: dump GPU indirect cmds (stderr)
     // Opt-in EVSM atlas debug dump (TOURMALINE_EVSM_DUMP=<frame>): one-shot
     // after Execute — per-stage stats (moments/temp/blurred) + a log-encoded
