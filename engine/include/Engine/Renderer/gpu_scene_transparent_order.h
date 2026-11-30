@@ -60,6 +60,33 @@ static_assert(offsetof(TransparentSelectPush, lodSlots) == 60);
 static_assert(offsetof(TransparentSelectPush, submeshSlots) == 64);
 static_assert(offsetof(TransparentSelectPush, reserved) == 68);
 
+// HLSL GpuSceneTransparentDrawBuildPush (scalar-packed).
+struct TransparentDrawBuildPush {
+    uint64_t ordered = 0;
+    uint64_t work = 0;
+    uint64_t workOrdered = 0;
+    uint64_t aliases = 0;
+    uint64_t indexedGeometry = 0;
+    uint64_t commands = 0;
+    uint64_t bucketTotals = 0;
+    uint32_t geometryCount = 0;
+    uint32_t aliasCount = 0;
+    uint32_t bucketCount = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(TransparentDrawBuildPush) == 72);
+static_assert(offsetof(TransparentDrawBuildPush, ordered) == 0);
+static_assert(offsetof(TransparentDrawBuildPush, work) == 8);
+static_assert(offsetof(TransparentDrawBuildPush, workOrdered) == 16);
+static_assert(offsetof(TransparentDrawBuildPush, aliases) == 24);
+static_assert(offsetof(TransparentDrawBuildPush, indexedGeometry) == 32);
+static_assert(offsetof(TransparentDrawBuildPush, commands) == 40);
+static_assert(offsetof(TransparentDrawBuildPush, bucketTotals) == 48);
+static_assert(offsetof(TransparentDrawBuildPush, geometryCount) == 56);
+static_assert(offsetof(TransparentDrawBuildPush, aliasCount) == 60);
+static_assert(offsetof(TransparentDrawBuildPush, bucketCount) == 64);
+static_assert(offsetof(TransparentDrawBuildPush, reserved) == 68);
+
 // HLSL GpuSceneTransparentCountPush (scalar-packed).
 struct TransparentCountPush {
     uint64_t buckets = 0;

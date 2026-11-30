@@ -14166,7 +14166,10 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
                      "content/shaders/gpu_scene_transparent_scatter.cs.hlsl.spv") ||
         !loadCompute(m_gpuTransparentSelectProgram,
                      m_gpuTransparentSelectModule,
-                     "content/shaders/gpu_scene_transparent_select.cs.hlsl.spv"))
+                     "content/shaders/gpu_scene_transparent_select.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentDrawBuildProgram,
+                     m_gpuTransparentDrawBuildModule,
+                     "content/shaders/gpu_scene_transparent_drawbuild.cs.hlsl.spv"))
         return;
 
     const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
@@ -14237,6 +14240,17 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     const size_t workBytes = size_t(sourceCount) * sizeof(tour::gpu_scene::TransparentWorkRow);
     if (!ensure(work, m_gpuTransparentWorkBytes, workBytes, "gpu transparent work"))
         return;
+    auto& workOrdered = m_gpuTransparentWorkOrderedBuffers[frameIndex];
+    if (!ensure(workOrdered,
+                m_gpuTransparentWorkOrderedBytes,
+                workBytes,
+                "gpu transparent ordered work"))
+        return;
+    auto& commands = m_gpuTransparentCommandBuffers[frameIndex];
+    const size_t commandBytes =
+        size_t(sourceCount) * sizeof(tour::gpu_scene::RasterIndirectCommand);
+    if (!ensure(commands, m_gpuTransparentCommandBytes, commandBytes, "gpu transparent commands"))
+        return;
 
     // Push ABIs.
     const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex);
@@ -14298,6 +14312,19 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     scatterPush.bucketCount = bucketCount;
     scatterPush.blockCount = blockCount;
 
+    tour::gpu_scene::TransparentDrawBuildPush drawBuildPush{};
+    drawBuildPush.ordered = m_context->GetBufferDeviceAddress(ordered);
+    drawBuildPush.work = m_context->GetBufferDeviceAddress(work);
+    drawBuildPush.workOrdered = m_context->GetBufferDeviceAddress(workOrdered);
+    drawBuildPush.aliases = m_gpuScenePersistentGeometry.AliasAddress(*m_context, frameIndex);
+    drawBuildPush.indexedGeometry =
+        m_gpuScenePersistentGeometry.DeviceAddress(*m_context, frameIndex);
+    drawBuildPush.commands = m_context->GetBufferDeviceAddress(commands);
+    drawBuildPush.bucketTotals = m_context->GetBufferDeviceAddress(bucketTotals);
+    drawBuildPush.geometryCount = m_gpuScenePersistentGeometry.Count(frameIndex);
+    drawBuildPush.aliasCount = m_gpuScenePersistentGeometry.AliasCount(frameIndex);
+    drawBuildPush.bucketCount = bucketCount;
+
     m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
         cmd.BindComputePipeline(m_gpuTransparentSelectProgram);
         cmd.PushConstants(0, sizeof(selectPush), &selectPush, smvk::ShaderStage::Compute);
@@ -14322,13 +14349,19 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
         cmd.BindComputePipeline(m_gpuTransparentScatterProgram);
         cmd.PushConstants(0, sizeof(scatterPush), &scatterPush, smvk::ShaderStage::Compute);
         cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+
+        cmd.BindComputePipeline(m_gpuTransparentDrawBuildProgram);
+        cmd.PushConstants(0, sizeof(drawBuildPush), &drawBuildPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
     });
 
     // Validation readback vs the CPU oracles (one-shot debug path).
     std::vector<uint32_t> gpuBuckets(sourceCount);
     std::vector<uint32_t> gpuOrdered(sourceCount, tour::gpu_scene::TransparentBucketInvalid);
-    std::vector<uint32_t> gpuTotals(tour::gpu_scene::MaxTransparentBuckets, 0u);
+    std::vector<uint32_t> gpuTotals(tour::gpu_scene::MaxTransparentBuckets + 1u, 0u);
     std::vector<tour::gpu_scene::TransparentWorkRow> gpuWork(sourceCount);
+    std::vector<tour::gpu_scene::RasterIndirectCommand> gpuCommands(sourceCount);
     if (!m_context->DownloadDataFromBuffer(
             buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)) ||
         !m_context->DownloadDataFromBuffer(
@@ -14336,7 +14369,11 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
         !m_context->DownloadDataFromBuffer(
             bucketTotals, gpuTotals.data(), gpuTotals.size() * sizeof(uint32_t)) ||
         !m_context->DownloadDataFromBuffer(
-            work, gpuWork.data(), gpuWork.size() * sizeof(tour::gpu_scene::TransparentWorkRow)))
+            work, gpuWork.data(), gpuWork.size() * sizeof(tour::gpu_scene::TransparentWorkRow)) ||
+        !m_context->DownloadDataFromBuffer(commands,
+                                           gpuCommands.data(),
+                                           gpuCommands.size() *
+                                               sizeof(tour::gpu_scene::RasterIndirectCommand)))
         return;
 
     // CPU oracle: per-source depth bucket, then a far-to-near stable ordering.
@@ -14423,20 +14460,40 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
             ++selectMismatch;
     }
 
+    // CPU oracle: indirect command build (mirrors the drawbuild shader).
+    const uint32_t validCount = uint32_t(cpuOrder.size());
+    const uint64_t grandTotalMismatch = (gpuTotals[bucketCount] != validCount) ? 1u : 0u;
+    const auto descriptors = m_gpuScenePersistentRegistry.Descriptors();
+    uint64_t commandMismatch = 0;
+    for (uint32_t j = 0; j < validCount; ++j) {
+        const tour::gpu_scene::RasterIndirectCommand& cmd = gpuCommands[j];
+        const uint32_t geometryId = gpuWork[cpuOrder[j]].identity.z;
+        const uint32_t slot = m_gpuScenePersistentRegistry.FromTransient(geometryId);
+        if (cmd.instanceCount != 1u || cmd.firstInstance != j ||
+            slot == tour::gpu_scene::InvalidIndex || slot >= descriptors.size() ||
+            cmd.indexCount != descriptors[slot].indexCount ||
+            cmd.firstIndex != descriptors[slot].firstIndex ||
+            cmd.vertexOffset != descriptors[slot].vertexOffset)
+            ++commandMismatch;
+    }
+
     std::fprintf(stderr,
                  "[Transparency] order validate: sources=%u buckets=%u valid=%u invalid=%llu "
                  "binMismatch=%llu orderMismatch=%llu totalMismatch=%llu "
-                 "selectResolved=%llu selectLegacy=%llu selectMismatch=%llu\n",
+                 "selectResolved=%llu selectLegacy=%llu selectMismatch=%llu "
+                 "grandTotalMismatch=%llu commandMismatch=%llu\n",
                  sourceCount,
                  bucketCount,
-                 uint32_t(cpuOrder.size()),
+                 validCount,
                  (unsigned long long)invalid,
                  (unsigned long long)binMismatch,
                  (unsigned long long)orderMismatch,
                  (unsigned long long)totalMismatch,
                  (unsigned long long)selectResolved,
                  (unsigned long long)selectLegacy,
-                 (unsigned long long)selectMismatch);
+                 (unsigned long long)selectMismatch,
+                 (unsigned long long)grandTotalMismatch,
+                 (unsigned long long)commandMismatch);
 }
 
 void WorldRenderer::PollCaptureReadback() {

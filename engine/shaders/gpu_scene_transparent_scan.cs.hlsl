@@ -50,4 +50,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         offset += g_totals[k];
     for (uint block = 0u; block < pc.blockCount; ++block)
         pc.blockBases.Get().values[block * GPU_SCENE_MAX_BUCKETS + b] += offset;
+    // The last active bucket publishes the grand total (valid source count) at
+    // bucketTotals[bucketCount] for the drawbuild's dispatch bound.
+    if (b + 1u == pc.bucketCount)
+        pc.bucketTotals.Get().values[pc.bucketCount] = offset + total;
 }
