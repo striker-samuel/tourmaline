@@ -15,6 +15,7 @@
 namespace tour::gpu_scene {
 
 inline constexpr uint32_t MaxTransparentBuckets = 128; // HLSL GPU_SCENE_MAX_BUCKETS
+inline constexpr uint32_t TransparentBucketCount = 64; // depth buckets in use (stage B)
 inline constexpr uint32_t TransparentBucketInvalid = 0xFFFFFFFFu;
 
 // HLSL: GpuSceneTransparentBinPush. Three BDA pointers, then the camera origin

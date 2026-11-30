@@ -59,6 +59,8 @@
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
 #include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_runtime.h>
+#include <Engine/Renderer/gpu_scene_transparent_bin.h>
+#include <Engine/Renderer/gpu_scene_transparent_order.h>
 #include <Engine/Renderer/gpu_scene_validation.h>
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
@@ -2854,23 +2856,67 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentCommandBuffers{};
     size_t m_gpuTransparentCommandBytes = 0;
-    // Stage B: run the full select -> bin -> count -> scan -> scatter ->
-    // drawbuild chain for the current flight and read back the grand-total
-    // draw count into m_gpuTransparentDrawCounts[frameIndex]. Returns false on
-    // any resource/shader failure (the direct path remains active).
+    // Render-graph logical wrappers for the three buffers that cross the
+    // compute -> Main boundary (command stream, reordered work, draw count).
+    std::array<smvk::BufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentCommandLogicalBacking{};
+    std::array<smvk::LogicalBufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentCommandLogical{};
+    std::array<smvk::BufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentWorkOrderedLogicalBacking{};
+    std::array<smvk::LogicalBufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentWorkOrderedLogical{};
+    std::array<smvk::BufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBucketTotalLogicalBacking{};
+    std::array<smvk::LogicalBufferHandle, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBucketTotalLogical{};
+    // Stage-B chain frame data (filled by PrepareTransparentGpuChain, consumed
+    // by RecordTransparentGpuChain). Programs are member-owned; the pushes carry
+    // the per-flight BDA addresses. Public so the free RecordTransparentGpuChain
+    // and the rendergraph FrameData table can instantiate it.
+  public:
+    struct TransparentGpuChainFrame {
+        smvk::ShaderProgram* select = nullptr;
+        smvk::ShaderProgram* bin = nullptr;
+        smvk::ShaderProgram* count = nullptr;
+        smvk::ShaderProgram* scan = nullptr;
+        smvk::ShaderProgram* scatter = nullptr;
+        smvk::ShaderProgram* drawBuild = nullptr;
+        tour::gpu_scene::TransparentSelectPush selectPush{};
+        tour::gpu_scene::TransparentBinPush binPush{};
+        tour::gpu_scene::TransparentCountPush countPush{};
+        tour::gpu_scene::TransparentScanPush scanPush{};
+        tour::gpu_scene::TransparentScatterPush scatterPush{};
+        tour::gpu_scene::TransparentDrawBuildPush drawBuildPush{};
+        uint32_t sourceCount = 0;
+        uint32_t blockCount = 0;
+    };
+
+  protected:
+    // Stage B: load the six programs, upload the source stream, ensure the
+    // chain buffers and fill `out` with the programs + push ABIs + dispatch
+    // dims. Returns false on any resource/shader failure (direct stays active).
+    bool PrepareTransparentGpuChain(uint32_t frameIndex,
+                                    const glm::vec3& camPos,
+                                    const glm::vec3& camFwd,
+                                    float nearPlane,
+                                    float farPlane,
+                                    TransparentGpuChainFrame& out);
+    // Stage B: prepare + declare the non-blocking producer pass (select -> bin
+    // -> count -> scan -> scatter -> drawbuild) whose command buffer + count
+    // Main consumes via DrawIndexedIndirectCount.
     bool BuildTransparentGpuChain(uint32_t frameIndex,
                                   const glm::vec3& camPos,
                                   const glm::vec3& camFwd,
                                   float nearPlane,
                                   float farPlane);
-    // Stage B validation: run the chain, then read back its buckets + ordered
-    // indices + work rows + commands and compare against the CPU oracles.
+    // Stage B validation: run the chain (blocking) and read back its buckets +
+    // ordered indices + work rows + commands to compare against CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,
                                      const glm::vec3& camPos,
                                      const glm::vec3& camFwd,
                                      float nearPlane,
                                      float farPlane);
-    std::array<uint32_t, smvk::limits::MaxFramesInFlight> m_gpuTransparentDrawCounts{};
     // One immutable generation mask per acquired flight. A zero entry is
     // legacy-owned; other entries are admitted instance generations. Its
     // BDA is an extra compute input, never a second draw source.
@@ -4164,10 +4210,14 @@ class WorldRenderer : public IRenderer {
         uint32_t sceneRasterCommandCount = 0;
         tour::gpu_scene::RasterVsPush sceneRasterVsPush{};
         // Stage-B transparent GPU draw (gpu_bucket): the drawbuild's command
-        // buffer + far-to-near count + the reordered work BDA for the raster VS.
+        // buffer + GPU-resident far-to-near count + the reordered work BDA for
+        // the raster VS. The count is consumed by DrawIndexedIndirectCount (no
+        // host readback).
         bool sceneTransparentActive = false;
         smvk::BufferHandle sceneTransparentCommands{};
-        uint32_t sceneTransparentCommandCount = 0;
+        smvk::BufferHandle sceneTransparentCountBuffer{};
+        uint64_t sceneTransparentCountOffset = 0;
+        uint32_t sceneTransparentMaxCount = 0;
         tour::gpu_scene::RasterVsPush sceneTransparentVsPush{};
         uint64_t renderViewsAddress = 0;
         uint32_t mainRenderView = 0;

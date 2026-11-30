@@ -10296,6 +10296,41 @@ void RecordGpuSceneProd(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
+// Non-blocking stage-B producer: runs select -> bin -> count -> scan ->
+// scatter -> drawbuild. Intra-chain edges are compute memory barriers; the
+// command/work/count buffers' compute -> DRAW_INDIRECT / SHADER_READ edges are
+// render-graph hints added by BuildTransparentGpuChain.
+void RecordTransparentGpuChain(smvk::CommandBuffer& cmd,
+                               const smvk::FrameContext& fc,
+                               const smvk::PassData& pd) {
+    const WorldRenderer::TransparentGpuChainFrame& f =
+        fc.rg->FrameData().Get<WorldRenderer::TransparentGpuChainFrame>(pd.frameSlot);
+    const uint32_t groups = (f.sourceCount + 63u) / 64u;
+    cmd.BindComputePipeline(*f.select);
+    cmd.PushConstants(0, sizeof(f.selectPush), &f.selectPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(groups, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.bin);
+    cmd.PushConstants(0, sizeof(f.binPush), &f.binPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(groups, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.count);
+    cmd.PushConstants(0, sizeof(f.countPush), &f.countPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.blockCount, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.scan);
+    cmd.PushConstants(0, sizeof(f.scanPush), &f.scanPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.scatter);
+    cmd.PushConstants(0, sizeof(f.scatterPush), &f.scatterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.blockCount, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.drawBuild);
+    cmd.PushConstants(0, sizeof(f.drawBuildPush), &f.drawBuildPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(groups, 1, 1);
+}
+
 struct GpuSceneCullChainFrame {
     smvk::ShaderProgram* program = nullptr;
     smvk::ShaderProgram* compactPrograms = nullptr;  // [3]
@@ -12035,8 +12070,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     // collector + stable sort below.
     const bool gpuBucketTransparent =
         self->m_transparentSubmitMode == smvk::TransparentSubmitMode::GpuBucket &&
-        self->m_transparentMode == smvk::TransparentMode::Blended && f.sceneTransparentActive &&
-        f.sceneTransparentCommandCount != 0u;
+        self->m_transparentMode == smvk::TransparentMode::Blended && f.sceneTransparentActive;
     if (gpuBucketTransparent) {
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuSceneRasterProgram,
@@ -12051,10 +12085,14 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                           sizeof(f.sceneTransparentVsPush),
                           &f.sceneTransparentVsPush,
                           smvk::ShaderStage::All);
-        cmd.DrawIndexedIndirect(f.sceneTransparentCommands,
-                                0,
-                                f.sceneTransparentCommandCount,
-                                sizeof(tour::gpu_scene::RasterIndirectCommand));
+        // The far-to-near draw count is GPU-resident at bucketTotals[bucketCount]
+        // (published by the scan); read it device-side, clamped to maxCount.
+        cmd.DrawIndexedIndirectCount(f.sceneTransparentCommands,
+                                     0,
+                                     f.sceneTransparentCountBuffer,
+                                     f.sceneTransparentCountOffset,
+                                     f.sceneTransparentMaxCount,
+                                     sizeof(tour::gpu_scene::RasterIndirectCommand));
     }
     if (!gpuBucketTransparent) {
         const bool ditheredTransp = (self->m_transparentMode == smvk::TransparentMode::Dithered);
@@ -14150,11 +14188,12 @@ tour::mem::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::
     return draws;
 }
 
-bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
-                                             const glm::vec3& camPos,
-                                             const glm::vec3& camFwd,
-                                             float nearPlane,
-                                             float farPlane) {
+bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
+                                               const glm::vec3& camPos,
+                                               const glm::vec3& camFwd,
+                                               float nearPlane,
+                                               float farPlane,
+                                               TransparentGpuChainFrame& out) {
     if (m_hideTransparent || m_gpuSceneTransparentSourceCount == 0)
         return false;
     // Lazy-load the compute programs. Each owns its module for the program's
@@ -14196,7 +14235,7 @@ bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
         return false;
 
     const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
-    const uint32_t bucketCount = 64u;
+    const uint32_t bucketCount = tour::gpu_scene::TransparentBucketCount;
     const uint32_t blockCount = (sourceCount + tour::gpu_scene::TransparentGroupSize - 1u) /
                                 tour::gpu_scene::TransparentGroupSize;
 
@@ -14348,44 +14387,77 @@ bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
     drawBuildPush.aliasCount = m_gpuScenePersistentGeometry.AliasCount(frameIndex);
     drawBuildPush.bucketCount = bucketCount;
 
-    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
-        cmd.BindComputePipeline(m_gpuTransparentSelectProgram);
-        cmd.PushConstants(0, sizeof(selectPush), &selectPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
+    out.select = &m_gpuTransparentSelectProgram;
+    out.bin = &m_gpuTransparentBinProgram;
+    out.count = &m_gpuTransparentCountProgram;
+    out.scan = &m_gpuTransparentScanProgram;
+    out.scatter = &m_gpuTransparentScatterProgram;
+    out.drawBuild = &m_gpuTransparentDrawBuildProgram;
+    out.selectPush = selectPush;
+    out.binPush = binPush;
+    out.countPush = countPush;
+    out.scanPush = scanPush;
+    out.scatterPush = scatterPush;
+    out.drawBuildPush = drawBuildPush;
+    out.sourceCount = sourceCount;
+    out.blockCount = blockCount;
+    return true;
+}
 
-        cmd.BindComputePipeline(m_gpuTransparentBinProgram);
-        cmd.PushConstants(0, sizeof(binPush), &binPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
-
-        cmd.BindComputePipeline(m_gpuTransparentCountProgram);
-        cmd.PushConstants(0, sizeof(countPush), &countPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(blockCount, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
-
-        cmd.BindComputePipeline(m_gpuTransparentScanProgram);
-        cmd.PushConstants(0, sizeof(scanPush), &scanPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(1u, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
-
-        cmd.BindComputePipeline(m_gpuTransparentScatterProgram);
-        cmd.PushConstants(0, sizeof(scatterPush), &scatterPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(blockCount, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
-
-        cmd.BindComputePipeline(m_gpuTransparentDrawBuildProgram);
-        cmd.PushConstants(0, sizeof(drawBuildPush), &drawBuildPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
-    });
-
-    // Read back the grand total (valid draw count) the scan published at
-    // bucketTotals[bucketCount]; it bounds the indirect draw in RecordMain.
-    uint32_t drawCount = 0u;
-    if (!m_context->DownloadDataFromBuffer(
-            bucketTotals, &drawCount, sizeof(uint32_t), size_t(bucketCount) * sizeof(uint32_t)))
+bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
+                                             const glm::vec3& camPos,
+                                             const glm::vec3& camFwd,
+                                             float nearPlane,
+                                             float farPlane) {
+    TransparentGpuChainFrame frame{};
+    if (!PrepareTransparentGpuChain(frameIndex, camPos, camFwd, nearPlane, farPlane, frame))
         return false;
-    m_gpuTransparentDrawCounts[frameIndex] = drawCount;
+
+    // Wrap the three cross-pass buffers in render-graph logicals (for the
+    // compute -> Main DRAW_INDIRECT / SHADER_READ barriers). Re-wrap only when
+    // the physical backing changes (a resize).
+    const smvk::BufferHandle commandHandle =
+        static_cast<smvk::BufferHandle>(m_gpuTransparentCommandBuffers[frameIndex]);
+    if (m_gpuTransparentCommandLogicalBacking[frameIndex] != commandHandle) {
+        if (!m_gpuTransparentCommandLogical[frameIndex].empty())
+            m_rendergraph->FreeBuffer(m_gpuTransparentCommandLogical[frameIndex]);
+        m_gpuTransparentCommandLogical[frameIndex] =
+            m_rendergraph->AddExternalBuffer(commandHandle, "GpuSceneTransparentCommands");
+        m_gpuTransparentCommandLogicalBacking[frameIndex] = commandHandle;
+    }
+    const smvk::BufferHandle workOrderedHandle =
+        static_cast<smvk::BufferHandle>(m_gpuTransparentWorkOrderedBuffers[frameIndex]);
+    if (m_gpuTransparentWorkOrderedLogicalBacking[frameIndex] != workOrderedHandle) {
+        if (!m_gpuTransparentWorkOrderedLogical[frameIndex].empty())
+            m_rendergraph->FreeBuffer(m_gpuTransparentWorkOrderedLogical[frameIndex]);
+        m_gpuTransparentWorkOrderedLogical[frameIndex] =
+            m_rendergraph->AddExternalBuffer(workOrderedHandle, "GpuSceneTransparentWorkOrdered");
+        m_gpuTransparentWorkOrderedLogicalBacking[frameIndex] = workOrderedHandle;
+    }
+    const smvk::BufferHandle bucketTotalHandle =
+        static_cast<smvk::BufferHandle>(m_gpuTransparentBucketTotalBuffers[frameIndex]);
+    if (m_gpuTransparentBucketTotalLogicalBacking[frameIndex] != bucketTotalHandle) {
+        if (!m_gpuTransparentBucketTotalLogical[frameIndex].empty())
+            m_rendergraph->FreeBuffer(m_gpuTransparentBucketTotalLogical[frameIndex]);
+        m_gpuTransparentBucketTotalLogical[frameIndex] =
+            m_rendergraph->AddExternalBuffer(bucketTotalHandle, "GpuSceneTransparentCounts");
+        m_gpuTransparentBucketTotalLogicalBacking[frameIndex] = bucketTotalHandle;
+    }
+
+    auto& pass = m_rendergraph->AddComputePass("GpuSceneTransparentChain");
+    smvk::BufferSyncRequest write{};
+    write.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+    write.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+    pass.AddBufferHint(m_gpuTransparentCommandLogical[frameIndex], write);
+    pass.AddBufferHint(m_gpuTransparentWorkOrderedLogical[frameIndex], write);
+    pass.AddBufferHint(m_gpuTransparentBucketTotalLogical[frameIndex], write);
+    TransparentGpuChainFrame& chainFrame =
+        m_rendergraph->PassFrameData<TransparentGpuChainFrame>(pass);
+    chainFrame = frame;
+    pass.SetRecordFn(&RecordTransparentGpuChain);
+
+    // The grand total stays GPU-resident at bucketTotals[bucketCount]; Main
+    // reads it via DrawIndexedIndirectCount (no host readback).
     return true;
 }
 
@@ -14394,15 +14466,48 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
                                                 const glm::vec3& camFwd,
                                                 float nearPlane,
                                                 float farPlane) {
-    if (!BuildTransparentGpuChain(frameIndex, camPos, camFwd, nearPlane, farPlane))
+    TransparentGpuChainFrame frame{};
+    if (!PrepareTransparentGpuChain(frameIndex, camPos, camFwd, nearPlane, farPlane, frame))
         return;
-    const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
-    const uint32_t bucketCount = 64u;
+    const uint32_t sourceCount = frame.sourceCount;
+    const uint32_t blockCount = frame.blockCount;
+    const uint32_t bucketCount = tour::gpu_scene::TransparentBucketCount;
     auto& buckets = m_gpuTransparentBucketBuffers[frameIndex];
     auto& ordered = m_gpuTransparentOrderedBuffers[frameIndex];
     auto& bucketTotals = m_gpuTransparentBucketTotalBuffers[frameIndex];
     auto& work = m_gpuTransparentWorkBuffers[frameIndex];
     auto& commands = m_gpuTransparentCommandBuffers[frameIndex];
+
+    // Run the chain blocking so the readback below is deterministic.
+    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+        const uint32_t groups = (sourceCount + 63u) / 64u;
+        cmd.BindComputePipeline(*frame.select);
+        cmd.PushConstants(
+            0, sizeof(frame.selectPush), &frame.selectPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(groups, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.bin);
+        cmd.PushConstants(0, sizeof(frame.binPush), &frame.binPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(groups, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.count);
+        cmd.PushConstants(0, sizeof(frame.countPush), &frame.countPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.scan);
+        cmd.PushConstants(0, sizeof(frame.scanPush), &frame.scanPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(1u, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.scatter);
+        cmd.PushConstants(
+            0, sizeof(frame.scatterPush), &frame.scatterPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.drawBuild);
+        cmd.PushConstants(
+            0, sizeof(frame.drawBuildPush), &frame.drawBuildPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(groups, 1u, 1u);
+    });
 
     // Validation readback vs the CPU oracles (one-shot debug path).
     std::vector<uint32_t> gpuBuckets(sourceCount);
@@ -21867,8 +21972,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         sceneTransparentActive
             ? static_cast<smvk::BufferHandle>(m_gpuTransparentCommandBuffers[fb.frameIndex])
             : smvk::BufferHandle{};
-    const uint32_t sceneTransparentCommandCount =
-        sceneTransparentActive ? m_gpuTransparentDrawCounts[fb.frameIndex] : 0u;
+    // The draw count is GPU-resident at bucketTotals[bucketCount] (published by
+    // the scan); Main reads it via DrawIndexedIndirectCount.
+    const smvk::BufferHandle sceneTransparentCountBuffer =
+        sceneTransparentActive
+            ? static_cast<smvk::BufferHandle>(m_gpuTransparentBucketTotalBuffers[fb.frameIndex])
+            : smvk::BufferHandle{};
+    const uint64_t sceneTransparentCountOffset =
+        uint64_t(tour::gpu_scene::TransparentBucketCount) * sizeof(uint32_t);
+    const uint32_t sceneTransparentMaxCount = m_gpuSceneTransparentSourceCount;
     const tour::gpu_scene::RasterVsPush sceneTransparentVsPush{
         sceneTransparentActive
             ? m_context->GetBufferDeviceAddress(m_gpuTransparentWorkOrderedBuffers[fb.frameIndex])
@@ -21876,7 +21988,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
         m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex),
         m_gpuSceneDatabase.instances.Size(),
-        sceneTransparentCommandCount,
+        sceneTransparentMaxCount,
         0u,
         0u,
         0u};
@@ -21900,7 +22012,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.sceneRasterVsPush = sceneRasterVsPush;
     mainFrame.sceneTransparentActive = sceneTransparentActive;
     mainFrame.sceneTransparentCommands = sceneTransparentCommands;
-    mainFrame.sceneTransparentCommandCount = sceneTransparentCommandCount;
+    mainFrame.sceneTransparentCountBuffer = sceneTransparentCountBuffer;
+    mainFrame.sceneTransparentCountOffset = sceneTransparentCountOffset;
+    mainFrame.sceneTransparentMaxCount = sceneTransparentMaxCount;
     mainFrame.sceneTransparentVsPush = sceneTransparentVsPush;
     mainFrame.renderViewsAddress = renderViewsAddress;
     mainFrame.mainRenderView = mainRenderView;
@@ -21916,6 +22030,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.mainSkinValid = mainSkinValid;
     mainFrame.placementFlight = fb.frameIndex;
     mainPass.SetRecordFn(&WorldRenderer::RecordMain, this);
+    // Stage-B transparent GPU chain: the command buffer (DRAW_INDIRECT), the
+    // reordered work rows (VERTEX BDA) and the draw-count word (DRAW_INDIRECT)
+    // are compute-written and device-read in Main.
+    if (sceneTransparentActive) {
+        smvk::BufferSyncRequest indirectRead{};
+        indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
+        indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+        mainPass.AddBufferHint(m_gpuTransparentCommandLogical[fb.frameIndex], indirectRead);
+        mainPass.AddBufferHint(m_gpuTransparentBucketTotalLogical[fb.frameIndex], indirectRead);
+        smvk::BufferSyncRequest vertexRead{};
+        vertexRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        vertexRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+        mainPass.AddBufferHint(m_gpuTransparentWorkOrderedLogical[fb.frameIndex], vertexRead);
+    }
     // Forward+ tile lists are device-written by the cull pass and
     // device-read here: explicit read hints order cull -> main and emit
     // the compute->fragment buffer barriers. With deferred shadows ON the
