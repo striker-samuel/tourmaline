@@ -48,4 +48,8 @@ Publish a bounded persistent GPU dynamic-instance/work stream from dirty transfo
 
 ## Prototype verification
 
-A local NumPy synthetic calculation checked the homogeneous matrix formulation on 1,000 reversed-Z perspective cases with randomized jitter, origin translations and yaw; max UV error ~4.26e-8 against double-precision direct projection. This is a math sanity check only; it is not a shader compilation, SPIR-V reflection, engine build, real scene parity test or performance measurement. No production integration has been attempted in this draft.
+The homogeneous matrix formulation has been reviewed algebraically only. No shader compilation, SPIR-V reflection, engine build, real scene parity test or performance measurement has been run for this draft. No production integration has been attempted.
+
+## Additional baseline supplied by the maintainer
+
+Same camera pin, --bench 30 --no-dlss: lit CPU/GPU 282/336 ms; unlit 350/342 ms; main draw GPU 128/75 ms; task/mesh triangle counter 536M in both. The main draw difference does not translate to total GPU savings in this run. Treat these as separate measured counters, not proof of causal attribution or an additive timing budget. Geometry workload and 93 ms execute merit profiling before the dynamic-light stress track. Record motion-pass GPU timings and task/mesh output independently to quantify the opportunity; the triangle counter is not necessarily post-raster visible triangles.
