@@ -754,8 +754,12 @@ struct FrameUniforms
     // Without this HLSL packs env at 500, which violates Block layout
     // rules for PhysicalStorageBuffer (spirv-val: member not aligned
     // to 16) and desyncs from the C++ struct, where the compiler pads
-    // env to 512. Mirrors C++ FrameUniforms::aoPad_.
-    float3 aoPad;
+    // env to 512. Mirrors C++ FrameUniforms::aoPad_. NOTE: this must be
+    // a scalar ARRAY (float[3]), not a float3 vector — DXC gives vec3
+    // 16-byte alignment in Block layout, so a float3 here lands at 500
+    // (offset % 16 != 0) and spirv-val rejects the struct (and DXC emits
+    // a malformed SPIR-V that SPIRV-Reflect then fails to parse).
+    float aoPad[3];
 
     // Configurable environment (skydome IBL + fog).
     // Must match C++ smvk::EnvironmentFrameData (8 x float4, 128 bytes).
