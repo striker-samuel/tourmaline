@@ -2541,8 +2541,67 @@ bool DecodeGltfSourceScene(const tinygltf::Model& model,
                 sampler.interpolation == "STEP"          ? smvk::source::Interpolation::Step
                 : sampler.interpolation == "CUBICSPLINE" ? smvk::source::Interpolation::CubicSpline
                                                          : smvk::source::Interpolation::Linear;
-            if (track.channel == smvk::source::AnimationChannel::Weights)
-                continue; // native .tourAnim has no morph weight channel yet
+            if (track.channel == smvk::source::AnimationChannel::Weights) {
+                const int meshIndex = model.nodes[size_t(channel.target_node)].mesh;
+                if (meshIndex < 0 || size_t(meshIndex) >= model.meshes.size())
+                    continue;
+                const auto& mesh = model.meshes[size_t(meshIndex)];
+                if (mesh.primitives.empty())
+                    continue;
+                const size_t targets = mesh.primitives.front().targets.size();
+                const bool cubic = track.interpolation == smvk::source::Interpolation::CubicSpline;
+                const size_t groups = cubic ? 3u : 1u;
+                if (!targets || targets >= uint64_t(UINT32_MAX) || !times.count ||
+                    times.type != TINYGLTF_TYPE_SCALAR || values.type != TINYGLTF_TYPE_SCALAR ||
+                    values.count % groups || values.count / groups % targets ||
+                    values.count / groups / targets != times.count)
+                    continue;
+                bool consistent = true;
+                for (const auto& primitive : mesh.primitives)
+                    if (primitive.targets.size() != targets)
+                        consistent = false;
+                if (!consistent)
+                    continue;
+                std::vector<smvk::source::AnimationTrack> decoded;
+                decoded.reserve(targets);
+                for (size_t target = 0; target < targets; ++target) {
+                    auto scalar = track;
+                    scalar.morphTarget = uint32_t(target);
+                    if (mesh.extras.IsObject() && mesh.extras.Has("targetNames")) {
+                        const auto& names = mesh.extras.Get("targetNames");
+                        if (names.IsArray() && target < names.ArrayLen() &&
+                            names.Get(int(target)).IsString())
+                            scalar.morphName = names.Get(int(target)).Get<std::string>();
+                    }
+                    scalar.keys.reserve(times.count);
+                    for (size_t k = 0; k < times.count; ++k) {
+                        double time = 0, weight = 0, in = 0, outTangent = 0;
+                        const size_t base = k * groups * targets + target;
+                        if (!animRead(times, k, &time, 1) ||
+                            !animRead(values, base + (cubic ? targets : 0), &weight, 1) ||
+                            (cubic && (!animRead(values, base, &in, 1) ||
+                                       !animRead(values, base + 2 * targets, &outTangent, 1))) ||
+                            !std::isfinite(time) || time < 0 ||
+                            (!scalar.keys.empty() && time <= scalar.keys.back().time) ||
+                            !std::isfinite(float(weight)) || !std::isfinite(float(in)) ||
+                            !std::isfinite(float(outTangent))) {
+                            consistent = false;
+                            break;
+                        }
+                        smvk::source::AnimationKey key{};
+                        key.time = time;
+                        key.value = glm::vec4(float(weight), float(in), float(outTangent), 0);
+                        scalar.keys.push_back(key);
+                    }
+                    if (!consistent)
+                        break;
+                    decoded.push_back(std::move(scalar));
+                }
+                if (consistent)
+                    for (auto& scalar : decoded)
+                        out.tracks.push_back(std::move(scalar));
+                continue;
+            }
             const size_t count = std::min(times.count, values.count);
             const size_t components =
                 track.channel == smvk::source::AnimationChannel::Rotation ? 4u : 3u;

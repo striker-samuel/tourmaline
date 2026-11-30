@@ -357,6 +357,26 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
                           : std::string())
                   << ";\n";
         }
+        for (const auto& track : clip.blendShapes) {
+            using smvk::touranim::BlendShapeSpline;
+            const char* interp = track.spline == BlendShapeSpline::Step ? "step"
+                               : track.spline == BlendShapeSpline::CatmullRom ? "catmullrom"
+                               : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
+                               : "linear";
+            const auto precision = o.precision();
+            o << std::setprecision(17);
+            o << "blendshape -node " << track.node << " -target " << track.target;
+            if (!track.name.empty())
+                o << " -name " << std::quoted(track.name);
+            o << " -interp " << interp << ";\n";
+            for (const auto& key : track.keys) {
+                o << "  " << key.t << " " << key.weight;
+                if (track.spline == BlendShapeSpline::CubicSpline)
+                    o << " " << key.inTangent << " " << key.outTangent;
+                o << ";\n";
+            }
+            o.precision(precision);
+        }
     }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
@@ -2044,7 +2064,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                         parentOf[size_t(c)] = int(n);
             std::map<int, std::map<int, std::vector<smvk::touranim::Key>>> rawByNode;
             for (const smvk::source::AnimationTrack& track : ga.tracks) {
-                if (track.node >= native.nodes.size())
+                if (track.node >= native.nodes.size() ||
+                    track.channel == smvk::source::AnimationChannel::Weights)
                     continue;
                 const int chan = track.channel == smvk::source::AnimationChannel::Rotation ? 1
                                  : track.channel == smvk::source::AnimationChannel::Scale  ? 2
@@ -2124,6 +2145,26 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 const int joint = gltfNodeMap[size_t(target)];
                 if (joint < 0 || ch.keys.empty())
                     continue;
+                if (ch.channel == smvk::source::AnimationChannel::Weights) {
+                    if (ch.morphTarget == smvk::source::InvalidIndex)
+                        continue;
+                    smvk::touranim::BlendShapeTrack morph{};
+                    morph.node = uint32_t(joint);
+                    morph.target = ch.morphTarget;
+                    morph.name = ch.morphName;
+                    using smvk::touranim::BlendShapeSpline;
+                    morph.spline = ch.interpolation == smvk::source::Interpolation::Step
+                                       ? BlendShapeSpline::Step
+                                   : ch.interpolation == smvk::source::Interpolation::CubicSpline
+                                       ? BlendShapeSpline::CubicSpline
+                                       : BlendShapeSpline::Linear;
+                    for (const auto& key : ch.keys) {
+                        morph.keys.push_back({key.time, key.value.x, key.value.y, key.value.z});
+                        lastT = std::max(lastT, key.time);
+                    }
+                    clip.blendShapes.push_back(std::move(morph));
+                    continue;
+                }
                 smvk::touranim::Track t{};
                 t.joint = uint32_t(joint);
                 t.name = (target >= 0 && target < int(native.nodes.size()))

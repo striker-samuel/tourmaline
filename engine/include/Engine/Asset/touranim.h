@@ -27,6 +27,17 @@
 //   track -joint 7 -attr scale -interp step;
 //     0.0000  1.000 1.000 1.000;
 //
+// Optional mesh-node blendshape tracks (additive grammar, version 1):
+//   blendshape -node 12 -target 3 -name "jawOpen" -interp linear;
+//     0.0 0.0;
+//     1.0 0.8;
+// -node is a cluster-space mesh node id; -target is the zero-based morph
+// target index on that node's mesh. -name is optional metadata, not identity.
+// Weights are finite scalar values, NOT normalized or clamped to [0,1].
+// step/linear/catmullrom use time and weight; cubicspline additionally
+// stores incoming and outgoing derivatives in weight units per second.
+// Blendshape tracks are separate from joint tracks and do not alter TRS.
+//
 // A key line is exactly "timestep value": t in seconds from clip start,
 // then the channel value — 3 floats for translate/scale (engine units),
 // 4 for rotate (UNIT QUATERNION xyzw; the editor inspector's degrees-XYZ
@@ -58,6 +69,7 @@
 // compatibility = edit compatibility across versions, same as .tour).
 
 #include <cstdint>
+#include <iosfwd>
 #include <span>
 #include <string>
 #include <vector>
@@ -108,6 +120,28 @@ struct Track {
     std::string name; // recorded joint name (verify-only, like .tour)
 };
 
+enum class BlendShapeSpline : uint8_t {
+    Step,
+    Linear,
+    CatmullRom,
+    CubicSpline,
+};
+
+struct BlendShapeKey {
+    double t = 0.0;
+    float weight = 0.0f;
+    float inTangent = 0.0f;
+    float outTangent = 0.0f;
+};
+
+struct BlendShapeTrack {
+    uint32_t node = 0;
+    uint32_t target = 0;
+    std::string name;
+    BlendShapeSpline spline = BlendShapeSpline::Linear;
+    std::vector<BlendShapeKey> keys;
+};
+
 // Named clip. One file may carry a set (idle/walk/run); each `clip` verb
 // starts a new one and owns every `track` until the next.
 struct Clip {
@@ -115,6 +149,7 @@ struct Clip {
     double duration = 0.0; // seconds, <= last key time (warn + clamp)
     double fps = 30.0;     // authoring rate, informational only
     std::vector<Track> tracks;
+    std::vector<BlendShapeTrack> blendShapes;
 };
 
 struct AnimDoc {
@@ -159,6 +194,19 @@ struct Skeleton {
 // for Translate/Scale (w unused), a unit quaternion xyzw for Rotate.
 // Untracked joints/channels keep their bind-pose locals (caller's job).
 glm::vec4 SampleTrack(const Track& track, double t);
+
+// Samples a scalar track with endpoint clamping (zero for an empty track).
+float SampleBlendShape(const BlendShapeTrack& track, double t);
+// Applies only this node's nonempty tracks to a caller-initialized palette.
+// Untracked weights retain the supplied defaults. Out-of-range targets or
+// invalid sample times fail before any writes. Later duplicate tracks win.
+bool SampleBlendShapePalette(const Clip& clip,
+                             uint32_t node,
+                             double t,
+                             std::span<float> weights);
+
+// Shared text writer used by the native writer and source derivation.
+void WriteBlendShapeTracks(std::ostream& out, const Clip& clip);
 
 // Build the skin palette the skinned vertex shader fetches:
 // palette[i] = scene.globalTransform[joints[i]] * inverseBind[i].
