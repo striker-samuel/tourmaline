@@ -3478,6 +3478,8 @@ void WorldRenderer::onDetach() {
     m_rayTracingCachedInstances.clear();
     m_rayTracingDebugSummary = {};
     m_rayTracingCachedWorld = nullptr;
+    m_rayTracingCachedTopologyRevision = 0;
+    m_rayTracingCachedTextureRevision = 0;
     m_rayTracingCacheValid = false;
     m_viewportResources.motionVectors.Destroy(*m_rendergraph);
     m_viewportResources.renderDepth.Destroy(*m_rendergraph);
@@ -15324,8 +15326,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Hardware sun shadows: build BLAS from the SHARED static position/
     // index heaps and TLAS from opaque world-space shadow casters.
     // Source geometry is finished streaming at this point. An unchanged
-    // list is a fast no-op; moving casters trigger an expensive but
-    // correct blocking rebuild (see the RHI's v1 limitations). DDGI
+    // list is a fast no-op; observed transform changes can refit the TLAS
+    // without relying on authored static/dynamic flags. The backend
+    // periodically rebuilds to bound accumulated refit degradation. DDGI
     // (dynamic diffuse GI) shares the SAME TLAS for its probe ray
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
@@ -15465,8 +15468,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          impostorSwapCount,
                          s_impostorRadius);
         }
+        // StaticVertexFmt describes storage, not mobility. Use actual
+        // transforms; topology revisions invalidate byte-identical candidates
+        // when pages or bindings are replaced.
+        const uint64_t topologyRevision = m_world->gpuSceneTopologyRevision;
+        const uint64_t textureRevision = m_context->TextureBindingRevision();
+        const bool hasMasked = std::any_of(rtInstances.begin(), rtInstances.end(),
+            [](const smvk::RayTracingInstance& inst) { return inst.opacityMode == 1u; });
+        const bool allowTlasRefit = m_rayTracingCacheValid &&
+            m_rayTracingCachedWorld == m_world &&
+            m_rayTracingCachedTopologyRevision == topologyRevision;
         const bool changed =
-            !m_rayTracingCacheValid || m_rayTracingCachedWorld != m_world ||
+            !allowTlasRefit ||
+            (hasMasked && m_rayTracingCachedTextureRevision != textureRevision) ||
             rtInstances.size() != m_rayTracingCachedInstances.size() ||
             (!rtInstances.empty() &&
              std::memcmp(rtInstances.data(),
@@ -15476,7 +15490,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (rtInstances.empty()) {
                 m_host.WaitForDeviceIdle();
                 m_context->ClearRayTracingWorld();
-            } else if (!m_context->BuildRayTracingWorld(rtInstances)) {
+            } else if (!m_context->BuildRayTracingWorld(rtInstances, allowTlasRefit)) {
                 // A failed build must not expose the previous world's TLAS.
                 m_host.WaitForDeviceIdle();
                 m_context->ClearRayTracingWorld();
@@ -15489,6 +15503,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_rayTracingDebugSummary =
                 smvk::SummarizeRayTracingCandidates(m_rayTracingCachedInstances);
             m_rayTracingCachedWorld = m_world;
+            m_rayTracingCachedTopologyRevision = topologyRevision;
+            m_rayTracingCachedTextureRevision = textureRevision;
             m_rayTracingCacheValid = true;
         }
     }

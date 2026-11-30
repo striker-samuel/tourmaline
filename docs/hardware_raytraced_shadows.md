@@ -53,11 +53,37 @@ reused when their static heap allocation tokens and surface ranges match;
 new or recycled ranges build new BLAS. Entries no longer referenced are
 retired after the device idle. Masked BLAS and micromaps are rebuilt
 because texture content/residency lacks a stable revision key. Static
-geometry is immutable for the lifetime of its allocation. The log reports
-built/reused BLAS counts per TLAS build. Multi-flight asynchronous TLAS
-update/refit remains future work. The RHI currently has one active TLAS per
+geometry is immutable for the lifetime of its allocation. Compatible
+changes use an in-place TLAS UPDATE, retaining all BLAS and micromaps.
+The log reports built/reused BLAS, TLAS mode and reason, moved instances
+and motion refits since the last full build. Multi-flight asynchronous
+TLAS maintenance remains future work. The RHI currently has one active TLAS per
 `ResourceManager`, so overlapping worlds/viewports sharing an RHI
 must not use this experimental path concurrently.
+
+## Motion-driven TLAS maintenance
+
+The collector uses the static vertex *format*, not the authored static-node
+flag: every eligible rigid caster contributes its current global transform.
+No static/dynamic partition is necessary, including legacy scenes.
+Skinned/deforming geometry remains outside this path.
+
+- Unchanged inputs and world/topology/texture dependencies are a no-op.
+- Compatible changes use Vulkan UPDATE with the original instance count,
+  ordered BLAS references, surface identities and live allocation tokens.
+  Texture binding revision changes in a masked scene invalidate refit;
+  otherwise retained micromaps keep the same material/texture inputs.
+- Add/remove/rebind, LOD/proxy substitution, allocation recycling, world
+  switches or explicit invalidation request a fresh TLAS build. Opaque BLAS
+  can still be reused by the persistent cache.
+- UPDATE does not rebalance the driver's BVH. A fresh BUILD is forced after
+  at most 32 motion refits or eight accumulated population sweeps (sum of
+  changed instance transforms / current instance count), whichever budget
+  is exhausted first. Translation, rotation and scale changes all count.
+  Material-only updates do not consume this budget. This is a bounded
+  heuristic, not a measured SAH or traversal-quality metric.
+- Device-idle synchronization and the single shared TLAS descriptor remain.
+  No asynchronous builds or per-flight TLAS ownership are introduced.
 
 ## Coverage and limitations
 
@@ -75,7 +101,7 @@ must not use this experimental path concurrently.
   trigger a rebuild when their raster surface offsets change.
 * The compute pass uses a hard sun ray. Soft sun disc sampling,
   denoising, transparent/masked any-hit, skinned geometry,
-  instanced multi-world descriptors, and incremental AS builds/refits
+  instanced multi-world descriptors, and asynchronous AS maintenance
   are future work.
 * Test on actual RT GPUs with Vulkan validation and DXC: compare
   ray on/off in Contact Shadows debug view, with PCF and EVSM,

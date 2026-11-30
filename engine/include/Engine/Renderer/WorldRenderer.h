@@ -5316,6 +5316,8 @@ class WorldRenderer : public IRenderer {
     // Derived only when RT caster candidates change; editor inspection is free per frame.
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
     const smvk::World* m_rayTracingCachedWorld = nullptr;
+    uint64_t m_rayTracingCachedTopologyRevision = 0;
+    uint64_t m_rayTracingCachedTextureRevision = 0;
     bool m_rayTracingCacheValid = false;
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system). World-space (NOT viewport-scoped):
