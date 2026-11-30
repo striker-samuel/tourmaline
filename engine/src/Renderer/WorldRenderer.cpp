@@ -66,6 +66,7 @@
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/gpu_scene_admission.h> // GpuSceneAdmissionFailure histogram (Epoch 0)
 #include <Engine/Renderer/gpu_scene_transparent_bin.h> // stage B depth-bin push ABI + oracle
+#include <Engine/Renderer/gpu_scene_transparent_order.h> // stage B count/scan/scatter ABI + order oracle
 #include <Engine/Renderer/static_impostor_gpu.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Rendergraph/ForwardPlusRenderer.h>
@@ -14133,105 +14134,223 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
                                                 float farPlane) {
     if (m_hideTransparent || m_gpuSceneTransparentSourceCount == 0)
         return;
-    // Lazy-load the depth-bin shader.
-    if (m_gpuTransparentBinProgram.shaderCount != 1) {
-        const std::vector<char> code =
-            smvk::shaders::Read("content/shaders/gpu_scene_transparent_bin.cs.hlsl.spv");
+    // Lazy-load the four compute programs. Each owns its module for the
+    // program's lifetime (a local Holder would destroy the module on return).
+    const auto loadCompute = [this](smvk::ShaderProgram& prog,
+                                    smvk::Holder<smvk::ShaderModuleHandle>& module,
+                                    const char* spvPath) -> bool {
+        if (prog.shaderCount == 1)
+            return true;
+        const std::vector<char> code = smvk::shaders::Read(spvPath);
         if (code.empty())
-            return;
-        // Own the module for the program's lifetime (the local would destroy
-        // it on return, leaving the program holding a dangling handle).
-        m_gpuTransparentBinModule = m_context->CreateShaderModule(code, "gpuTransparentBinCS");
-        if (m_gpuTransparentBinModule.empty())
-            return;
-        smvk::Shader cs{.module = m_gpuTransparentBinModule,
-                        .entryPoint = "mainCS",
-                        .stage = smvk::ShaderStage::Compute};
-        m_gpuTransparentBinProgram = {.shaders = {cs}, .shaderCount = 1};
-    }
+            return false;
+        module = m_context->CreateShaderModule(code, "gpuTransparentCS");
+        if (module.empty())
+            return false;
+        const smvk::Shader cs{
+            .module = module, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
+        prog = {.shaders = {cs}, .shaderCount = 1};
+        return true;
+    };
+    if (!loadCompute(m_gpuTransparentBinProgram,
+                     m_gpuTransparentBinModule,
+                     "content/shaders/gpu_scene_transparent_bin.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentCountProgram,
+                     m_gpuTransparentCountModule,
+                     "content/shaders/gpu_scene_transparent_count.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentScanProgram,
+                     m_gpuTransparentScanModule,
+                     "content/shaders/gpu_scene_transparent_scan.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentScatterProgram,
+                     m_gpuTransparentScatterModule,
+                     "content/shaders/gpu_scene_transparent_scatter.cs.hlsl.spv"))
+        return;
+
+    const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
+    const uint32_t bucketCount = 64u;
+    const uint32_t blockCount = (sourceCount + tour::gpu_scene::TransparentGroupSize - 1u) /
+                                tour::gpu_scene::TransparentGroupSize;
+
     // Upload the resolved source stream (re-uploaded each frame for now; the
     // persistent publication + change tracking is the follow-up).
-    const size_t bytes =
-        size_t(m_gpuSceneTransparentSourceCount) * sizeof(GpuSceneTransparentSource);
-    if (m_gpuTransparentSourceBuffer.empty() || m_gpuTransparentSourceBufferBytes < bytes) {
-        m_gpuTransparentSourceBuffer =
-            m_context->CreateBuffer(bytes, smvk::BufferType_Storage, "gpu transparent sources");
+    const size_t sourceBytes = size_t(sourceCount) * sizeof(GpuSceneTransparentSource);
+    if (m_gpuTransparentSourceBuffer.empty() || m_gpuTransparentSourceBufferBytes < sourceBytes) {
+        m_gpuTransparentSourceBuffer = m_context->CreateBuffer(
+            sourceBytes, smvk::BufferType_Storage, "gpu transparent sources");
         if (m_gpuTransparentSourceBuffer.empty())
             return;
-        m_gpuTransparentSourceBufferBytes = bytes;
+        m_gpuTransparentSourceBufferBytes = sourceBytes;
     }
     m_context->UploadDataToBuffer(m_gpuTransparentSourceBuffer,
                                   m_gpuSceneTransparentSources,
-                                  bytes,
+                                  sourceBytes,
                                   smvk::PipelineStageBit_Compute,
                                   smvk::AccessFlags::ShaderRead);
+
+    // Ensure the chain's storage buffers (bucket, block histogram/bases,
+    // per-bucket totals, ordered source indices).
+    const size_t bucketBytes = size_t(sourceCount) * sizeof(uint32_t);
+    const size_t blockCountsBytes =
+        size_t(blockCount) * tour::gpu_scene::MaxTransparentBuckets * sizeof(uint32_t);
+    const size_t bucketTotalsBytes = tour::gpu_scene::MaxTransparentBuckets * sizeof(uint32_t);
+    const size_t orderedBytes = size_t(sourceCount) * sizeof(uint32_t);
+    const auto ensure = [this](smvk::Holder<smvk::BufferHandle>& holder,
+                               size_t& cap,
+                               size_t bytes,
+                               const char* name) -> bool {
+        if (holder.empty() || cap < bytes) {
+            holder = m_context->CreateBuffer(bytes, smvk::BufferType_Storage, name);
+            if (holder.empty())
+                return false;
+            cap = bytes;
+        }
+        return true;
+    };
     auto& buckets = m_gpuTransparentBucketBuffers[frameIndex];
-    const size_t bucketBytes = size_t(m_gpuSceneTransparentSourceCount) * sizeof(uint32_t);
-    if (buckets.empty() || m_gpuTransparentBucketBufferBytes < bucketBytes) {
-        buckets = m_context->CreateBuffer(
-            bucketBytes, smvk::BufferType_Storage, "gpu transparent buckets");
-        if (buckets.empty())
-            return;
-        m_gpuTransparentBucketBufferBytes = bucketBytes;
-    }
-    const uint32_t bucketCount = 64u;
-    tour::gpu_scene::TransparentBinPush push{};
-    push.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
-    push.instances = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex).instances;
-    push.buckets = m_context->GetBufferDeviceAddress(buckets);
+    if (!ensure(buckets, m_gpuTransparentBucketBufferBytes, bucketBytes, "gpu transparent buckets"))
+        return;
+    auto& blockCounts = m_gpuTransparentBlockCountBuffers[frameIndex];
+    if (!ensure(blockCounts,
+                m_gpuTransparentBlockCountBytes,
+                blockCountsBytes,
+                "gpu transparent block counts"))
+        return;
+    auto& blockBases = m_gpuTransparentBlockBaseBuffers[frameIndex];
+    if (!ensure(blockBases,
+                m_gpuTransparentBlockBaseBytes,
+                blockCountsBytes,
+                "gpu transparent block bases"))
+        return;
+    auto& bucketTotals = m_gpuTransparentBucketTotalBuffers[frameIndex];
+    if (!ensure(bucketTotals,
+                m_gpuTransparentBucketTotalBytes,
+                bucketTotalsBytes,
+                "gpu transparent bucket totals"))
+        return;
+    auto& ordered = m_gpuTransparentOrderedBuffers[frameIndex];
+    if (!ensure(ordered, m_gpuTransparentOrderedBytes, orderedBytes, "gpu transparent ordered"))
+        return;
+
+    // Push ABIs.
+    tour::gpu_scene::TransparentBinPush binPush{};
+    binPush.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
+    binPush.instances = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex).instances;
+    binPush.buckets = m_context->GetBufferDeviceAddress(buckets);
     const tour::math::DoubleFloat3 origin = tour::math::SplitDoubleFloat(glm::dvec3(camPos));
-    push.originHigh[0] = origin.high.x;
-    push.originHigh[1] = origin.high.y;
-    push.originHigh[2] = origin.high.z;
-    push.originHigh[3] = origin.high.w;
-    push.originLow[0] = origin.low.x;
-    push.originLow[1] = origin.low.y;
-    push.originLow[2] = origin.low.z;
-    push.originLow[3] = origin.low.w;
-    push.camFwdNear[0] = camFwd.x;
-    push.camFwdNear[1] = camFwd.y;
-    push.camFwdNear[2] = camFwd.z;
-    push.camFwdNear[3] = nearPlane;
-    push.farInvRange[0] = farPlane;
-    push.farInvRange[1] = 1.0f / (farPlane - nearPlane);
-    push.farInvRange[2] = 0.0f;
-    push.farInvRange[3] = 0.0f;
-    push.counts[0] = m_gpuSceneTransparentSourceCount;
-    push.counts[1] = bucketCount;
-    push.counts[2] = 0u;
-    push.counts[3] = 0u;
+    binPush.originHigh[0] = origin.high.x;
+    binPush.originHigh[1] = origin.high.y;
+    binPush.originHigh[2] = origin.high.z;
+    binPush.originHigh[3] = origin.high.w;
+    binPush.originLow[0] = origin.low.x;
+    binPush.originLow[1] = origin.low.y;
+    binPush.originLow[2] = origin.low.z;
+    binPush.originLow[3] = origin.low.w;
+    binPush.camFwdNear[0] = camFwd.x;
+    binPush.camFwdNear[1] = camFwd.y;
+    binPush.camFwdNear[2] = camFwd.z;
+    binPush.camFwdNear[3] = nearPlane;
+    binPush.farInvRange[0] = farPlane;
+    binPush.farInvRange[1] = 1.0f / (farPlane - nearPlane);
+    binPush.farInvRange[2] = 0.0f;
+    binPush.farInvRange[3] = 0.0f;
+    binPush.counts[0] = sourceCount;
+    binPush.counts[1] = bucketCount;
+
+    tour::gpu_scene::TransparentCountPush countPush{};
+    countPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    countPush.blockCounts = m_context->GetBufferDeviceAddress(blockCounts);
+    countPush.sourceCount = sourceCount;
+    countPush.bucketCount = bucketCount;
+
+    tour::gpu_scene::TransparentScanPush scanPush{};
+    scanPush.blockCounts = m_context->GetBufferDeviceAddress(blockCounts);
+    scanPush.blockBases = m_context->GetBufferDeviceAddress(blockBases);
+    scanPush.bucketTotals = m_context->GetBufferDeviceAddress(bucketTotals);
+    scanPush.blockCount = blockCount;
+    scanPush.bucketCount = bucketCount;
+
+    tour::gpu_scene::TransparentScatterPush scatterPush{};
+    scatterPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    scatterPush.blockBases = m_context->GetBufferDeviceAddress(blockBases);
+    scatterPush.ordered = m_context->GetBufferDeviceAddress(ordered);
+    scatterPush.sourceCount = sourceCount;
+    scatterPush.bucketCount = bucketCount;
+    scatterPush.blockCount = blockCount;
 
     m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
         cmd.BindComputePipeline(m_gpuTransparentBinProgram);
-        cmd.PushConstants(0, sizeof(push), &push, smvk::ShaderStage::Compute);
-        cmd.Dispatch((m_gpuSceneTransparentSourceCount + 63u) / 64u, 1u, 1u);
+        cmd.PushConstants(0, sizeof(binPush), &binPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch((sourceCount + 63u) / 64u, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+
+        cmd.BindComputePipeline(m_gpuTransparentCountProgram);
+        cmd.PushConstants(0, sizeof(countPush), &countPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+
+        cmd.BindComputePipeline(m_gpuTransparentScanProgram);
+        cmd.PushConstants(0, sizeof(scanPush), &scanPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(1u, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+
+        cmd.BindComputePipeline(m_gpuTransparentScatterProgram);
+        cmd.PushConstants(0, sizeof(scatterPush), &scatterPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
     });
 
-    // Validation readback vs the CPU oracle (one-shot debug path).
-    std::vector<uint32_t> gpuBuckets(m_gpuSceneTransparentSourceCount);
+    // Validation readback vs the CPU oracles (one-shot debug path).
+    std::vector<uint32_t> gpuBuckets(sourceCount);
+    std::vector<uint32_t> gpuOrdered(sourceCount, tour::gpu_scene::TransparentBucketInvalid);
+    std::vector<uint32_t> gpuTotals(tour::gpu_scene::MaxTransparentBuckets, 0u);
     if (!m_context->DownloadDataFromBuffer(
-            buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)))
+            buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)) ||
+        !m_context->DownloadDataFromBuffer(
+            ordered, gpuOrdered.data(), gpuOrdered.size() * sizeof(uint32_t)) ||
+        !m_context->DownloadDataFromBuffer(
+            bucketTotals, gpuTotals.data(), gpuTotals.size() * sizeof(uint32_t)))
         return;
-    uint64_t mismatch = 0;
+
+    // CPU oracle: per-source depth bucket, then a far-to-near stable ordering.
+    std::vector<uint32_t> cpuBuckets(sourceCount);
     uint64_t invalid = 0;
-    for (uint32_t s = 0; s < m_gpuSceneTransparentSourceCount; ++s) {
+    for (uint32_t s = 0; s < sourceCount; ++s) {
         const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[src.node];
         const glm::vec3 center{model[3][0], model[3][1], model[3][2]};
         const double depth = double(glm::dot(center - camPos, camFwd));
-        const uint32_t expected =
+        cpuBuckets[s] =
             tour::gpu_scene::TransparentDepthBucket(depth, nearPlane, farPlane, bucketCount);
-        if (expected == tour::gpu_scene::TransparentBucketInvalid)
+        if (cpuBuckets[s] == tour::gpu_scene::TransparentBucketInvalid)
             ++invalid;
-        if (gpuBuckets[s] != expected)
-            ++mismatch;
     }
+    uint64_t binMismatch = 0;
+    for (uint32_t s = 0; s < sourceCount; ++s)
+        binMismatch += (gpuBuckets[s] != cpuBuckets[s]) ? 1u : 0u;
+
+    const std::vector<uint32_t> cpuOrder =
+        tour::gpu_scene::TransparentStableOrder(cpuBuckets.data(), sourceCount, bucketCount);
+    uint64_t orderMismatch = 0;
+    for (uint32_t j = 0; j < cpuOrder.size(); ++j)
+        orderMismatch += (gpuOrdered[j] != cpuOrder[j]) ? 1u : 0u;
+
+    uint64_t totalMismatch = 0;
+    for (uint32_t b = 0; b < bucketCount; ++b) {
+        uint32_t cpuCount = 0;
+        for (uint32_t s = 0; s < sourceCount; ++s)
+            cpuCount += (cpuBuckets[s] == b) ? 1u : 0u;
+        totalMismatch += (gpuTotals[b] != cpuCount) ? 1u : 0u;
+    }
+
     std::fprintf(stderr,
-                 "[Transparency] bin validate: sources=%u buckets=%u invalid=%llu mismatch=%llu\n",
-                 m_gpuSceneTransparentSourceCount,
+                 "[Transparency] order validate: sources=%u buckets=%u valid=%u invalid=%llu "
+                 "binMismatch=%llu orderMismatch=%llu totalMismatch=%llu\n",
+                 sourceCount,
                  bucketCount,
+                 uint32_t(cpuOrder.size()),
                  (unsigned long long)invalid,
-                 (unsigned long long)mismatch);
+                 (unsigned long long)binMismatch,
+                 (unsigned long long)orderMismatch,
+                 (unsigned long long)totalMismatch);
 }
 
 void WorldRenderer::PollCaptureReadback() {

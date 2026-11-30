@@ -2813,17 +2813,37 @@ class WorldRenderer : public IRenderer {
     GpuSceneTransparentSource* m_gpuSceneTransparentSources = nullptr;
     uint32_t m_gpuSceneTransparentSourceCount = 0;
     size_t m_gpuSceneTransparentSourceCapacity = 0;
-    // Stage B (gpu_scene_transparent_bin): the uploaded source stream + per-flight
-    // bucket output. Validation-only for now; the indirect build + draw land next.
+    // Stage B (gpu_scene_transparent_{bin,count,scan,scatter}): the uploaded
+    // source stream + the depth-bucket ordering chain buffers. Validation-only
+    // for now; the indirect build + draw land next.
     smvk::ShaderProgram m_gpuTransparentBinProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentBinModule{};
+    smvk::ShaderProgram m_gpuTransparentCountProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCountModule{};
+    smvk::ShaderProgram m_gpuTransparentScanProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentScanModule{};
+    smvk::ShaderProgram m_gpuTransparentScatterProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentScatterModule{};
     smvk::Holder<smvk::BufferHandle> m_gpuTransparentSourceBuffer{};
     size_t m_gpuTransparentSourceBufferBytes = 0;
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentBucketBuffers{};
     size_t m_gpuTransparentBucketBufferBytes = 0;
-    // Stage B validation: upload the source stream, dispatch the depth-bin shader
-    // and read back its buckets to compare against the CPU oracle.
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBlockCountBuffers{};
+    size_t m_gpuTransparentBlockCountBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBlockBaseBuffers{};
+    size_t m_gpuTransparentBlockBaseBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentBucketTotalBuffers{};
+    size_t m_gpuTransparentBucketTotalBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentOrderedBuffers{};
+    size_t m_gpuTransparentOrderedBytes = 0;
+    // Stage B validation: upload the source stream, run the depth-bin + stable
+    // count/scan/scatter chain and read back its buckets + ordered indices to
+    // compare against the CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,
                                      const glm::vec3& camPos,
                                      const glm::vec3& camFwd,
