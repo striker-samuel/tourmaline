@@ -1308,6 +1308,15 @@ struct World {
     // O(1) mask lookup after a single ::tour::frustumCullBVH walk.
     mutable ::tour::BvhTree staticBvh_;
     mutable bool staticBvhValid_ = false;
+    // Cached world-space scene AABB (ComputeSceneBounds). Invalidated by the
+    // topology revision (bumped on any mesh-table/resolve/edit — the same
+    // signal the GPU scene uses), so per-frame callers (env-tile dirty hash)
+    // pay O(1) instead of walking every mesh instance. Dynamic/rigid-moving
+    // nodes are intentionally out of scope (their CPU transform is gameplay
+    // state, not env framing).
+    mutable ::tour::Aabb sceneBoundsCache_{};
+    mutable bool sceneBoundsCacheValid_ = false;
+    mutable uint64_t sceneBoundsRevision_ = 0;
     // Set when the single-page COOKED tree was adopted (AdoptCookedStaticBvh)
     // instead of an incrementally built per-page forest. The cooked tree is
     // terminal for a single-page world: the first MergePage that makes the

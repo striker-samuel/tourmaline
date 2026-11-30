@@ -3273,6 +3273,11 @@ int Run(const PakArgs& c) {
         } else if (ext == ".ktx2" || ext == ".cubemanifest" || ext == ".givolumemanifest" ||
                    ext == ".givolume") {
             embed = std::move(*bytes);
+        } else if (ext == ".sdf" || ext == ".geometry" || ext == ".cooked" || ext == ".meta") {
+            // Cook-derived sidecars (mesh-local .geometry.sdf volume, cooked
+            // geometry, cook marker, identity ledger) are not content-set
+            // textures — skip them instead of trying to decode as an image.
+            continue;
         } else {
             // A source image: transcode to KTX2 (RGBA8, sRGB — the
             // authored-color assumption; data textures ship as .ktx2).

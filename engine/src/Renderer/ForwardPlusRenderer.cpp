@@ -63,6 +63,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
     const bool skinValid = fc.skinDeformedValid;
 
     smvk::CullMode boundMaskedCull = smvk::CullMode::FrontAndBack;
+    smvk::CullMode boundSolidCull = smvk::CullMode::FrontAndBack;
     auto ensureMaskedPipeline = [&](smvk::CullMode cull) {
         if (cull == boundMaskedCull)
             return;
@@ -77,8 +78,8 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
                                smvk::RasterSettings{.cullMode = cull});
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &depthPC, smvk::ShaderStage::All);
         boundMaskedCull = cull;
+        boundSolidCull = smvk::CullMode::FrontAndBack;
     };
-    smvk::CullMode boundSolidCull = smvk::CullMode::FrontAndBack;
     auto ensureSolidPipeline = [&](smvk::CullMode cull) {
         if (cull == boundSolidCull)
             return;
@@ -93,6 +94,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
                                smvk::RasterSettings{.cullMode = cull});
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &depthPC, smvk::ShaderStage::All);
         boundSolidCull = cull;
+        boundMaskedCull = smvk::CullMode::FrontAndBack;
     };
     auto drawPrepassNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
         if (gpuRasterOwnsNode && gpuRasterOwnsNode(item.node))
@@ -429,9 +431,13 @@ void RecordGpuSceneTask(smvk::CommandBuffer& cmd,
         auto push = f.tail;
         push.rasterClass = cls;
         cmd.PushConstants(tour::gpu_scene::kTaskMeshPrefixOffset,
-                          sizeof(push.prefix), &push.prefix, smvk::ShaderStage::All);
+                          sizeof(push.prefix),
+                          &push.prefix,
+                          smvk::ShaderStage::All);
         cmd.PushConstants(tour::gpu_scene::kTaskMeshTailOffset,
-                          tour::gpu_scene::kTaskMeshTailSize, &push, smvk::ShaderStage::All);
+                          tour::gpu_scene::kTaskMeshTailSize,
+                          &push,
+                          smvk::ShaderStage::All);
         cmd.DrawMeshTasksIndirect(f.indirect,
                                   uint64_t(cls) * sizeof(tour::gpu_scene::TaskMeshIndirectCommand),
                                   1u,

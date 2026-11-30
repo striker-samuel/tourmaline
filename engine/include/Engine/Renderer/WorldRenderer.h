@@ -4045,10 +4045,28 @@ class WorldRenderer : public IRenderer {
         bool motionRasterTwoSided = false;
         bool motionRasterMasked = false;
         bool motionRasterMaskedTwoSided = false;
+        // Indexed-raster (non-task/mesh) batched motion: reuse the raster
+        // work/instance/indirect streams with the motion VS, so the indexed
+        // leg submits a few indirect draws instead of a per-node walk.
+        bool rasterMotionActive = false;
+        smvk::BufferHandle rasterMotionCommands{};
+        uint32_t rasterMotionCommandCount = 0;
+        tour::gpu_scene::RasterMotionVsPush rasterMotionPush{};
+        // The task/mesh motion leg must re-rasterize the SAME set the Main
+        // pass drew: mirror Main's temporalPhase (3 = temporal survivor set,
+        // 0 = normal cull) so the task shader keeps identical meshlets.
+        bool sceneTaskTemporalActive = false;
     };
     static void RecordMotion(smvk::CommandBuffer&,
                              const smvk::FrameContext&,
                              const smvk::PassData&);
+    // Publishes the previous frame's instance transforms + camera-relative
+    // view to the per-flight GPU buffers the batched motion VS reads. The
+    // task/mesh prep publishes these inline; the indexed-raster motion leg
+    // (no task/mesh plan) calls this from the motion-pass construction so its
+    // RasterMotionVsPush carries valid prevTransforms/prevView BDAs. No-op
+    // when there is no history (first frame / camera cut).
+    void PublishGpuScenePrevTransforms(uint32_t flight);
     // CPU-authored debug line range (hoisted from RenderFrame so the Main
     // record function can carry it as an arena span).
     struct DebugDrawRange {
@@ -4116,6 +4134,13 @@ class WorldRenderer : public IRenderer {
     // Cached here so the GPU-scene shadow cascade cull can use it for the
     // fast "furthest visible depth" early-out (shadow-away-from-camera test).
     glm::vec3 m_sunLightDir{0.0f, -1.0f, 0.0f};
+    // Cached merged shadow-caster AABB (UpdateLights' caster-aware cascade
+    // depth fit). Topology-stable: recomputed only when the world's topology
+    // revision advances (the same signal the GPU scene uses), so the per-frame
+    // full-caster walk is O(1) for static scenes instead of O(casters).
+    // Dynamic/rigid-moving casters are out of scope (see World::ComputeSceneBounds).
+    smvk::ShadowCasterFitBounds m_casterFitBoundsCache{};
+    uint64_t m_casterFitBoundsRevision = 0;
     // Per-flight stats buffers + the readback plumbing (own ticket).
     smvk::Holder<smvk::BufferHandle> m_sdsmStatsBuffers[2]{};
     tour::mem::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmStatsBytes; readback destination

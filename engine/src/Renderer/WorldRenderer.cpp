@@ -6998,29 +6998,39 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     // extra flag-filtered walk per frame — the shadow passes do four.
     smvk::ShadowCasterFitBounds casterFit{};
     if (m_world) {
-        glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-        m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_StaticVertexFmt | smvk::IteratorFlagBit_CastShadow,
-            [&](const smvk::World::RenderItem& item) {
-                const smvk::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
-                if (!meshDesc)
-                    return;
-                glm::vec3 sphereCenter;
-                float sphereRadius = 0.0f;
-                smvk::MeshBoundsToWorld(m_world->m_hierarchy.globalTransform[item.node],
-                                        meshDesc->geometry.aabbMin,
-                                        meshDesc->geometry.aabbMax,
-                                        sphereCenter,
-                                        sphereRadius);
-                // Conservative sphere->box (the diagonal radius per axis
-                // over-covers slightly — depth coverage, never under-cover).
-                mn = glm::min(mn, sphereCenter - sphereRadius);
-                mx = glm::max(mx, sphereCenter + sphereRadius);
-            });
-        if (mn.x <= mx.x && mn.y <= mx.y && mn.z <= mx.z) {
-            casterFit.min = mn;
-            casterFit.max = mx;
-            casterFit.valid = true;
+        // Topology-stable cache: the merged caster AABB only changes when the
+        // world's mesh table / bindings change (gpuSceneTopologyRevision). A
+        // static scene (the benchmark grid) recomputes once and then pays O(1)
+        // per frame instead of walking every shadow caster.
+        if (m_casterFitBoundsRevision == m_world->gpuSceneTopologyRevision) {
+            casterFit = m_casterFitBoundsCache;
+        } else {
+            glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
+            m_world->forEachRenderItem(
+                smvk::IteratorFlagBit_StaticVertexFmt | smvk::IteratorFlagBit_CastShadow,
+                [&](const smvk::World::RenderItem& item) {
+                    const smvk::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
+                    if (!meshDesc)
+                        return;
+                    glm::vec3 sphereCenter;
+                    float sphereRadius = 0.0f;
+                    smvk::MeshBoundsToWorld(m_world->m_hierarchy.globalTransform[item.node],
+                                            meshDesc->geometry.aabbMin,
+                                            meshDesc->geometry.aabbMax,
+                                            sphereCenter,
+                                            sphereRadius);
+                    // Conservative sphere->box (the diagonal radius per axis
+                    // over-covers slightly — depth coverage, never under-cover).
+                    mn = glm::min(mn, sphereCenter - sphereRadius);
+                    mx = glm::max(mx, sphereCenter + sphereRadius);
+                });
+            if (mn.x <= mx.x && mn.y <= mx.y && mn.z <= mx.z) {
+                casterFit.min = mn;
+                casterFit.max = mx;
+                casterFit.valid = true;
+            }
+            m_casterFitBoundsCache = casterFit;
+            m_casterFitBoundsRevision = m_world->gpuSceneTopologyRevision;
         }
     }
 
@@ -7112,14 +7122,20 @@ WorldRenderer::FrameBindlessMap WorldRenderer::BuildPoolToBindlessMap() const {
                             std::hash<uint32_t>{},
                             std::equal_to<uint32_t>{},
                             tour::mem::LinearAllocatorSTL<Entry>{&tour::mem::FrameAllocator()}};
+    static const bool s_texUriDump = [] {
+        return std::getenv("TOURMALINE_TEX_URI_DUMP") != nullptr;
+    }();
     for (const auto& clusterPtr : m_world->pages) {
         if (!clusterPtr)
             continue;
         // The serialization enumeration allocates and sorts an owning
         // vector. Hot-path remapping only needs the live handles.
-        clusterPtr->ForEachTextureUri([&](smvk::StringViewT, smvk::TextureHandle h) {
-            if (!h.empty())
+        clusterPtr->ForEachTextureUri([&](smvk::StringViewT uri, smvk::TextureHandle h) {
+            if (!h.empty()) {
                 byPool[h.index()] = m_context->GetTextureBindlessIndex(h);
+                if (s_texUriDump)
+                    std::fprintf(stderr, "[TexUri] pool=%u uri=%s\n", h.index(), uri.Str().c_str());
+            }
         });
     }
     return byPool;
@@ -7250,14 +7266,25 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
                 return row;
             }
             if (std::getenv("TOURMALINE_MAT_AUDIT") && (i == 70u || i == 220u)) {
+                const int pool = mat->values.textures.x;
+                const auto hit = m_materialCachedBindless.find(static_cast<uint32_t>(pool));
+                const int mapped =
+                    (hit == m_materialCachedBindless.end()) ? -1 : static_cast<int>(hit->second);
                 std::fprintf(
                     stderr,
-                    "[MatAudit] i=%u shadingModel=%.0f alphaMode=%.0f texBase=%d remap=%d\n",
+                    "[MatAudit] i=%u shadingModel=%.0f alphaMode=%.0f cutoff=%.2f diffuseA=%.2f "
+                    "layerMode=%d texBase=%d mapHit=%d mapped=%d mapSize=%zu remap=%d\n",
                     i,
                     row.params.w,
                     row.params2.w,
-                    mat->values.textures.x,
-                    remapSlot(mat->values.textures.x));
+                    row.params.x,
+                    row.diffuse.a,
+                    row.layerMaterials.w,
+                    pool,
+                    hit != m_materialCachedBindless.end(),
+                    mapped,
+                    m_materialCachedBindless.size(),
+                    remapSlot(pool));
             }
             row.textures.x = remapSlot(row.textures.x);
             row.textures.y = remapSlot(row.textures.y);
@@ -7360,6 +7387,108 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     m_materialObservedRoughness = m_debugMaterialRoughness;
     m_materialLogicalCount = uploadCount;
 
+    if (std::getenv("TOURMALINE_MAT_DUMP")) {
+        static bool s_matDumpDone = false;
+        if (!s_matDumpDone) {
+            s_matDumpDone = true;
+            for (uint32_t i = 0; i < uploadCount; ++i) {
+                if (const smvk::Material* mat = sourceMaterial(i)) {
+                    const auto& v = mat->values;
+                    std::fprintf(stderr,
+                                 "[MatDump] i=%u diffuse=(%.3f,%.3f,%.3f) texBase=%d\n",
+                                 i,
+                                 v.diffuse.r,
+                                 v.diffuse.g,
+                                 v.diffuse.b,
+                                 v.textures.x);
+                }
+            }
+        }
+    }
+
+    if (std::getenv("TOURMALINE_TEX_READBACK")) {
+        static bool s_texRbDone = false;
+        if (!s_texRbDone) {
+            s_texRbDone = true;
+            for (const auto& clusterPtr : m_world->pages) {
+                if (!clusterPtr)
+                    continue;
+                for (const auto& [uri, h] : clusterPtr->ListTextureUris()) {
+                    if (h.empty() || !uri.contains("fabric"))
+                        continue;
+                    const smvk::ImageHandle img = m_context->GetTextureImageHandle(h);
+                    smvk::Format fmt = smvk::Format::Undefined;
+                    uint32_t w = 0, ht = 0;
+                    for (const auto& ti : m_context->ListTextureInfos()) {
+                        if (ti.handle == h) {
+                            fmt = ti.format;
+                            w = ti.extent.width;
+                            ht = ti.extent.height;
+                            break;
+                        }
+                    }
+                    std::fprintf(stderr,
+                                 "[TexRb] uri=%s format=%d extent=%ux%u\n",
+                                 uri.Str().c_str(),
+                                 (int)fmt,
+                                 w,
+                                 ht);
+                    if (fmt == smvk::Format::RGBA8_UNorm && w && ht) {
+                        std::vector<uint8_t> px((size_t)w * ht * 4);
+                        if (m_context->DownloadDataFromImage(
+                                img,
+                                smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                px.data(),
+                                px.size())) {
+                            double r = 0, g = 0, b = 0;
+                            const size_t n = (size_t)w * ht;
+                            for (size_t i = 0; i < n; ++i) {
+                                r += px[i * 4];
+                                g += px[i * 4 + 1];
+                                b += px[i * 4 + 2];
+                            }
+                            std::fprintf(
+                                stderr, "[TexRb] avg=(%.2f,%.2f,%.2f)\n", r / n, g / n, b / n);
+                        }
+                    } else if ((fmt == smvk::Format::BC1_RGB_SRGB ||
+                                fmt == smvk::Format::BC1_RGB_UNorm) &&
+                               w && ht) {
+                        const size_t blocks = ((size_t)w + 3) / 4 * ((size_t)ht + 3) / 4;
+                        std::vector<uint8_t> px(blocks * 8);
+                        if (m_context->DownloadDataFromImage(
+                                img,
+                                smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                px.data(),
+                                px.size())) {
+                            const auto e5 = [](uint32_t v) {
+                                return (uint8_t)((v << 3) | (v >> 2));
+                            };
+                            const auto e6 = [](uint32_t v) {
+                                return (uint8_t)((v << 2) | (v >> 4));
+                            };
+                            double r = 0, g = 0, b = 0;
+                            size_t n = 0;
+                            for (size_t blk = 0; blk < blocks; ++blk) {
+                                const uint8_t* d = &px[blk * 8];
+                                const uint32_t c0 = d[0] | (d[1] << 8);
+                                const uint32_t c1 = d[2] | (d[3] << 8);
+                                r += e5((c0 >> 11) & 31) + e5((c1 >> 11) & 31);
+                                g += e6((c0 >> 5) & 63) + e6((c1 >> 5) & 63);
+                                b += e5(c0 & 31) + e5(c1 & 31);
+                                n += 2;
+                            }
+                            std::fprintf(stderr,
+                                         "[TexRb] bc1 avg-endpoints=(%.2f,%.2f,%.2f)\n",
+                                         r / n,
+                                         g / n,
+                                         b / n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     constexpr size_t MATERIAL_FRAME_STRIDE =
         sizeof(smvk::MaterialValues) * engine::renderer::limits::MaxMaterials;
     const size_t frameOffset = size_t(currentFrame) * MATERIAL_FRAME_STRIDE;
@@ -7402,6 +7531,37 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
         return;
     }
     m_materialForceFull[currentFrame] = false;
+
+    if (std::getenv("TOURMALINE_MAT_READBACK")) {
+        constexpr size_t MAT_STRIDE = sizeof(smvk::MaterialValues);
+        const size_t frameBytes =
+            size_t(currentFrame) * (MAT_STRIDE * engine::renderer::limits::MaxMaterials);
+        smvk::MaterialValues gpu70{}, gpu220{};
+        const bool ok70 = m_context->DownloadDataFromBuffer(
+            m_resources.materialsBuffer, &gpu70, MAT_STRIDE, frameBytes + 70u * MAT_STRIDE);
+        const bool ok220 = m_context->DownloadDataFromBuffer(
+            m_resources.materialsBuffer, &gpu220, MAT_STRIDE, frameBytes + 220u * MAT_STRIDE);
+        std::fprintf(stderr,
+                     "[MatReadback] i=70  texBase=%d shadingModel=%.0f alphaMode=%.0f cutoff=%.2f "
+                     "diffuseA=%.2f layerMode=%d ok=%d\n",
+                     gpu70.textures.x,
+                     gpu70.params.w,
+                     gpu70.params2.w,
+                     gpu70.params.x,
+                     gpu70.diffuse.a,
+                     gpu70.layerMaterials.w,
+                     ok70);
+        std::fprintf(stderr,
+                     "[MatReadback] i=220 texBase=%d shadingModel=%.0f alphaMode=%.0f cutoff=%.2f "
+                     "diffuseA=%.2f layerMode=%d ok=%d\n",
+                     gpu220.textures.x,
+                     gpu220.params.w,
+                     gpu220.params2.w,
+                     gpu220.params.x,
+                     gpu220.diffuse.a,
+                     gpu220.layerMaterials.w,
+                     ok220);
+    }
 }
 
 // Texture-streaming tick (see Engine/Renderer/texture_streamer.h).
@@ -9110,6 +9270,20 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
         }
     }
 
+    if (std::getenv("TOURMALINE_LIGHT_DIAG")) {
+        static bool s_ld = false;
+        if (!s_ld) {
+            s_ld = true;
+            std::fprintf(stderr,
+                         "[LightDiag] forwardPlus=%zu spotShadowTiles=%u pointShadowTiles=%u "
+                         "sceneLights=%zu\n",
+                         lights.size(),
+                         m_spotShadowCount,
+                         m_pointShadowTileCount,
+                         m_world ? m_world->m_hierarchy.tables.lights.size() : 0u);
+        }
+    }
+
     // ---- Light sort by closest near-plane distance (the shared
     // PHASE-1 contract: every zBin index and tile-mask bit refers to
     // this order — an unsorted buffer degenerates every zBin window
@@ -10574,6 +10748,52 @@ void WorldRenderer::RecordShadowCaster(smvk::CommandBuffer& cmd,
     if (f.tsEnd)
         cmd.WriteStageTimestamp(stage, /*begin=*/false);
 }
+void WorldRenderer::PublishGpuScenePrevTransforms(uint32_t flight) {
+    // Indexed-raster batched motion's prev history (the task/mesh prep
+    // publishes the same buffers inline; this covers the no-task/mesh leg).
+    const bool prevReady = m_prevGpuSceneViewValid && m_prevGpuSceneTransformCount > 0u;
+    if (!prevReady)
+        return;
+    const uint32_t count = m_prevGpuSceneTransformCount;
+    if (m_gpuScenePrevTransformCapacities[flight] < count ||
+        m_gpuScenePrevTransformBuffers[flight].empty()) {
+        auto buf = m_context->CreateBuffer(count * sizeof(tour::gpu_scene::GpuScenePrevTransform),
+                                           smvk::BufferType_Storage,
+                                           "GPU scene prev transforms");
+        if (!buf.empty()) {
+            if (!m_gpuScenePrevTransformLogicals[flight].empty())
+                m_rendergraph->FreeBuffer(m_gpuScenePrevTransformLogicals[flight]);
+            m_gpuScenePrevTransformBuffers[flight] = std::move(buf);
+            m_gpuScenePrevTransformLogicals[flight] = m_rendergraph->AddExternalBuffer(
+                m_gpuScenePrevTransformBuffers[flight], "GPU scene prev transforms");
+            m_gpuScenePrevTransformCapacities[flight] = count;
+        }
+    }
+    if (m_gpuScenePrevViewBuffers[flight].empty()) {
+        auto buf = m_context->CreateBuffer(sizeof(tour::gpu_scene::RasterViewData),
+                                           smvk::BufferType_Storage,
+                                           "GPU scene prev view");
+        if (!buf.empty()) {
+            m_gpuScenePrevViewBuffers[flight] = std::move(buf);
+            m_gpuScenePrevViewLogicals[flight] = m_rendergraph->AddExternalBuffer(
+                m_gpuScenePrevViewBuffers[flight], "GPU scene prev view");
+        }
+    }
+    if (!m_gpuScenePrevTransformBuffers[flight].empty() &&
+        !m_gpuScenePrevViewBuffers[flight].empty()) {
+        m_context->UploadDataToBuffer(m_gpuScenePrevTransformBuffers[flight],
+                                      m_prevGpuSceneTransforms,
+                                      count * sizeof(tour::gpu_scene::GpuScenePrevTransform),
+                                      smvk::PipelineStage(smvk::PipelineStageBit_Vertex),
+                                      smvk::AccessFlags::ShaderRead);
+        m_context->UploadDataToBuffer(m_gpuScenePrevViewBuffers[flight],
+                                      &m_prevGpuSceneViewData,
+                                      sizeof(tour::gpu_scene::RasterViewData),
+                                      smvk::PipelineStage(smvk::PipelineStageBit_Vertex),
+                                      smvk::AccessFlags::ShaderRead);
+    }
+}
+
 void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                                  const smvk::FrameContext& fc,
                                  const smvk::PassData& pd) {
@@ -10607,6 +10827,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                 0, sizeof(IRenderer::PushConstants), &f.motionPC, smvk::ShaderStage::All);
             auto push = f.taskMeshPush;
             push.rasterClass = cls;
+            push.temporalPhase = f.sceneTaskTemporalActive ? 3u : 0u;
             cmd.PushConstants(tour::gpu_scene::kTaskMeshPrefixOffset,
                               sizeof(push.prefix),
                               &push.prefix,
@@ -10628,6 +10849,54 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
             drawBin(2u, smvk::CullMode::Back);
         if (f.motionRasterMaskedTwoSided)
             drawBin(3u, smvk::CullMode::None);
+    }
+    // Indexed-raster batched motion: the motion VS replays the raster
+    // work/instance/indirect streams. Depth/G-buffer/motion need no
+    // ProjectLit family distinction, so classes 4-7 draw with the same
+    // program as 0-3.
+    if (f.rasterMotionActive) {
+        cmd.BindStaticVertexFmt();
+        constexpr uint32_t kChunk = 65535;
+        const uint32_t binStride =
+            f.rasterMotionCommandCount / tour::gpu_scene::kRasterPipelineClassCount;
+        const auto drawBin = [&](uint32_t bin, smvk::CullMode cull) {
+            cmd.BindRenderPipeline(self->m_gpuSceneMotionProgram,
+                                   ::tour::vertex_layouts::Static,
+                                   motionDepth,
+                                   smvk::StencilSettings{},
+                                   smvk::BlendSettings::Opaque(),
+                                   smvk::MSAASettings::Count1(),
+                                   smvk::RasterSettings{.cullMode = cull});
+            cmd.PushConstants(
+                0, sizeof(IRenderer::PushConstants), &f.motionPC, smvk::ShaderStage::All);
+            cmd.PushConstants(tour::gpu_scene::kRasterVsPushOffset,
+                              sizeof(f.rasterMotionPush),
+                              &f.rasterMotionPush,
+                              smvk::ShaderStage::All);
+            const uint32_t base = bin * binStride;
+            for (uint32_t first = 0; first < binStride; first += kChunk) {
+                const uint32_t count = std::min(kChunk, binStride - first);
+                cmd.DrawIndexedIndirect(f.rasterMotionCommands,
+                                        uint64_t(base + first) *
+                                            sizeof(tour::gpu_scene::RasterIndirectCommand),
+                                        count,
+                                        sizeof(tour::gpu_scene::RasterIndirectCommand));
+            }
+        };
+        drawBin(0u, smvk::CullMode::Back);
+        drawBin(4u, smvk::CullMode::Back);
+        if (f.motionRasterTwoSided) {
+            drawBin(1u, smvk::CullMode::None);
+            drawBin(5u, smvk::CullMode::None);
+        }
+        if (f.motionRasterMasked) {
+            drawBin(2u, smvk::CullMode::Back);
+            drawBin(6u, smvk::CullMode::Back);
+        }
+        if (f.motionRasterMaskedTwoSided) {
+            drawBin(3u, smvk::CullMode::None);
+            drawBin(7u, smvk::CullMode::None);
+        }
     }
     smvk::CullMode boundMotionMaskedCull = smvk::CullMode::FrontAndBack;
     auto ensureMotionMaskedPipeline = [&](smvk::CullMode cull) {
@@ -10660,7 +10929,9 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     auto drawMotionNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
         if (item.material == smvk::World::kInvalidIndex)
             return;
-        if (f.gpuSceneMotionActive &&
+        // GPU-owned items are drawn by the batched task/mesh OR indexed-raster
+        // motion leg; the direct per-node loop only covers the legacy tail.
+        if ((f.gpuSceneMotionActive || f.rasterMotionActive) &&
             self->m_gpuSceneRasterOwnership.OwnsGpu(self->m_gpuSceneSync.SourceForNode(item.node)))
             return;
         if (((item.flags & smvk::IteratorFlagBit_Masked) != 0) != maskedPhase)
@@ -10750,7 +11021,8 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
             cmd.DrawIndexed(draw_set.indexCount, 1, draw_set.firstIndex, draw_set.baseVertex);
         };
     };
-    if (!f.gpuSceneMotionActive || self->m_gpuSceneRasterLegacyCount != 0) {
+    if ((!f.gpuSceneMotionActive && !f.rasterMotionActive) ||
+        self->m_gpuSceneRasterLegacyCount != 0) {
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
                                ::tour::vertex_layouts::Static,
                                motionDepth,
@@ -20064,15 +20336,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // streams with the motion VS, so the admitted opaque+MASK set submits
         // in a few indirect draws instead of a per-node walk. Skinned/legacy/
         // transparent sources stay on the direct path below.
-        // Opt-in (TOURMALINE_GPU_SCENE_MOTION=1): the frame-0 device-lost is
-        // fixed — the motion pass now declares the prev-frame transform + view
-        // buffer reads (AddBufferHint, below) so the graph inserts the missing
-        // write->read barrier on the shared raster streams. Still off by
-        // default until the batched leg is the default path; the direct
-        // per-node path remains the fallback.
+        // Default-on (TOURMALINE_GPU_SCENE_MOTION=0 opt-out), matching the
+        // raster + task/mesh + shadow cutovers: the batched task/mesh leg is
+        // the canonical geometry path now. The frame-0 device-lost is fixed —
+        // the motion pass declares the prev-frame transform + view buffer reads
+        // (AddBufferHint, below) so the graph inserts the missing write->read
+        // barrier on the shared raster streams. The direct per-node path
+        // remains the fallback for the indexed/legacy leg (no task/mesh plan).
         static const bool s_gpuSceneMotion = [] {
             const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
-            return e && std::strcmp(e, "1") == 0;
+            return !e || std::strcmp(e, "0") != 0;
         }();
         // GPU submission does not depend on previous-frame history. On the
         // first frame or after a camera/scene reset, the motion VS emits
@@ -20086,6 +20359,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool gpuSceneMotionActive = s_gpuSceneMotion &&
                                           m_gpuSceneMotionMeshProgram.shaderCount == 3 &&
                                           m_gpuSceneTaskMeshActive;
+        // Indexed-raster batched motion: the same raster work/instance/indirect
+        // streams the lit raster VS consumes, replayed by the motion VS. Covers
+        // the no-task/mesh (indexed) leg, and the native-suffix subset when the
+        // task/mesh leg owns the meshlets (the raster indirect then holds only
+        // the suffix — meshletBoundary). Absent program = the direct path.
+        const bool rasterMotionActive =
+            s_gpuSceneMotion && m_gpuSceneMotionProgram.shaderCount == 2 &&
+            m_gpuSceneRasterDrawActive && m_gpuSceneRasterDrawCapacity > 0;
+        // Publish prev transforms/views for the indexed leg (the task/mesh prep
+        // already published them inline when that leg is live).
+        if (rasterMotionActive && !gpuSceneMotionActive)
+            PublishGpuScenePrevTransforms(fb.frameIndex);
         {
             // One-time report: the batched task/mesh leg is active once the
             // task/mesh plan is available (including the first frame).
@@ -20093,6 +20378,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (!s_motionReported && gpuSceneMotionActive) {
                 s_motionReported = true;
                 std::fprintf(stderr, "[GpuSceneMotion] active: task/mesh\n");
+            }
+            static bool s_rasterMotionReported = false;
+            if (!s_rasterMotionReported && rasterMotionActive) {
+                s_rasterMotionReported = true;
+                std::fprintf(stderr, "[GpuSceneMotion] active: indexed raster\n");
             }
         }
         auto& motionPass = m_viewportResources.motionVectors.AddMotionVectorPass(
@@ -20129,6 +20419,43 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
                 motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], taskRead);
         }
+        // Indexed-raster motion reads the raster indirect command buffer + the
+        // work stream the lit raster VS consumes, plus the prev transform/view
+        // buffers (motion-unique reads — hint only when they exist).
+        if (rasterMotionActive) {
+            smvk::BufferSyncRequest indirectRead{};
+            indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
+            indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+            motionPass.AddBufferHint(m_gpuSceneRasterIndirectLogical[fb.frameIndex], indirectRead);
+            smvk::BufferSyncRequest vsRead{};
+            vsRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            vsRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+            motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], vsRead);
+            if (!m_gpuScenePrevTransformLogicals[fb.frameIndex].empty())
+                motionPass.AddBufferHint(m_gpuScenePrevTransformLogicals[fb.frameIndex], vsRead);
+            if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
+                motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], vsRead);
+        }
+        const uint64_t prevTransformsBda =
+            !m_gpuScenePrevTransformBuffers[fb.frameIndex].empty()
+                ? m_context->GetBufferDeviceAddress(m_gpuScenePrevTransformBuffers[fb.frameIndex])
+                : 0u;
+        const uint64_t prevViewBda =
+            !m_gpuScenePrevViewBuffers[fb.frameIndex].empty()
+                ? m_context->GetBufferDeviceAddress(m_gpuScenePrevViewBuffers[fb.frameIndex])
+                : 0u;
+        const bool motionPrevValid = m_prevGpuSceneViewValid && m_prevGpuSceneTransformCount > 0u &&
+                                     prevTransformsBda != 0u && prevViewBda != 0u;
+        const tour::gpu_scene::RasterMotionVsPush rasterMotionPush{
+            m_gpuSceneRasterWorkBda,
+            m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
+            m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex),
+            m_gpuSceneDatabase.instances.Size(),
+            m_gpuSceneRasterDrawCapacity,
+            prevTransformsBda,
+            prevViewBda,
+            motionPrevValid ? 1u : 0u,
+            motionPrevValid ? m_prevGpuSceneTransformCount : 0u};
         MotionFrame& motionFrame = m_rendergraph->PassFrameData<MotionFrame>(motionPass);
         motionFrame.motionPC = motionPC;
         motionFrame.gpuSceneMotionActive = gpuSceneMotionActive;
@@ -20141,6 +20468,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         motionFrame.motionRasterTwoSided = m_gpuSceneRasterDoubleSidedCount != 0;
         motionFrame.motionRasterMasked = m_gpuSceneRasterMaskedBackCount != 0;
         motionFrame.motionRasterMaskedTwoSided = m_gpuSceneRasterMaskedDoubleSidedCount != 0;
+        motionFrame.rasterMotionActive = rasterMotionActive;
+        motionFrame.rasterMotionCommands = m_gpuSceneRasterIndirect;
+        motionFrame.rasterMotionCommandCount = m_gpuSceneRasterDrawCapacity;
+        motionFrame.rasterMotionPush = rasterMotionPush;
+        motionFrame.sceneTaskTemporalActive = taskTemporalActive;
         motionPass.SetRecordFn(&WorldRenderer::RecordMotion, this);
         (void)motionPass;
     }

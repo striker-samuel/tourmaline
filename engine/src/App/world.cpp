@@ -3160,6 +3160,7 @@ std::optional<World::MaterialLocation> World::ResolveMaterialAcrossClusters(Stri
 
 void World::InvalidateStaticBvh() {
     staticBvhValid_ = false;
+    sceneBoundsCacheValid_ = false;
     staticBvhAdopted_ = false;
     staticBvh_.nodes.clear();
     staticBvh_.primIndices.clear();
@@ -3436,6 +3437,8 @@ bool World::AdoptCookedStaticBvh() {
 }
 
 ::tour::Aabb World::ComputeSceneBounds() const {
+    if (sceneBoundsCacheValid_ && sceneBoundsRevision_ == gpuSceneTopologyRevision)
+        return sceneBoundsCache_;
     ::tour::Aabb out = ::tour::Aabb::empty();
     for (const MeshRow& row : m_hierarchy.tables.meshes) {
         if (row.mesh >= meshLocations.size())
@@ -3450,6 +3453,9 @@ bool World::AdoptCookedStaticBvh() {
             continue;
         out.expand(WorldAabbForMesh(base, m_hierarchy.globalTransform[row.node]));
     }
+    sceneBoundsCache_ = out;
+    sceneBoundsCacheValid_ = true;
+    sceneBoundsRevision_ = gpuSceneTopologyRevision;
     return out;
 }
 
