@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <Engine/Memory/memory.h>
 #include <Engine/Memory/arena.h>
+#include <Engine/Memory/memory.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/vertex_layouts.h>
@@ -366,8 +366,7 @@ class FrameDataTable {
     FrameDataTable& operator=(const FrameDataTable&) = delete;
 
     // Allocate a default-constructed slot of type T; returns its stable index.
-    template <typename T>
-    uint32_t Allocate() {
+    template <typename T> uint32_t Allocate() {
         static_assert(std::is_trivially_copyable_v<T>,
                       "FrameDataTable slots must be trivially copyable");
         const uint32_t id = size_;
@@ -381,8 +380,7 @@ class FrameDataTable {
 
     // Copy a span of trivially-copyable elements into the arena; the returned
     // span lives until the next arena reset (the whole frame).
-    template <typename T>
-    std::span<const T> CopyArray(std::span<const T> src) {
+    template <typename T> std::span<const T> CopyArray(std::span<const T> src) {
         if (src.empty())
             return {};
         T* dst = static_cast<T*>(arena_->Allocate(src.size() * sizeof(T), alignof(T)));
@@ -390,16 +388,16 @@ class FrameDataTable {
         return {dst, src.size()};
     }
 
-    template <typename T>
-    T& Get(uint32_t id) {
+    template <typename T> T& Get(uint32_t id) {
         return *static_cast<T*>(pointers_[id]);
     }
-    template <typename T>
-    const T& Get(uint32_t id) const {
+    template <typename T> const T& Get(uint32_t id) const {
         return *static_cast<const T*>(pointers_[id]);
     }
 
-    [[nodiscard]] uint32_t Size() const { return size_; }
+    [[nodiscard]] uint32_t Size() const {
+        return size_;
+    }
 
     // Rewind the cursor at frame start (paired with the arena reset, which
     // reclaims the storage). Next frame re-grows from scratch.
@@ -732,7 +730,9 @@ struct RenderPass final {
         return *this;
     }
 
-    [[nodiscard]] bool HasRecordFn() const { return recordFn_ != nullptr; }
+    [[nodiscard]] bool HasRecordFn() const {
+        return recordFn_ != nullptr;
+    }
 
     // --------------------------------------------------------
     // Compute support (Forward+ light culling, etc.)
@@ -916,8 +916,7 @@ struct RenderGraph final {
     // a pass. The slot is typed; the record function reads the same type back
     // through PassData::frameSlot. Returns a writable reference the caller
     // fills with this frame's values.
-    template <typename T>
-    T& PassFrameData(RenderPass& pass) {
+    template <typename T> T& PassFrameData(RenderPass& pass) {
         if (pass.frameSlot_ == UINT32_MAX)
             pass.frameSlot_ = frameData_.Allocate<T>();
         return frameData_.Get<T>(pass.frameSlot_);
@@ -940,8 +939,12 @@ struct RenderGraph final {
     // The graph's per-flight data table (RFC "per-flight binding tables").
     // Renderers allocate a typed slot once and refresh it each frame; record
     // functions read it by index through the FrameContext's graph pointer.
-    [[nodiscard]] FrameDataTable& FrameData() { return frameData_; }
-    [[nodiscard]] const FrameDataTable& FrameData() const { return frameData_; }
+    [[nodiscard]] FrameDataTable& FrameData() {
+        return frameData_;
+    }
+    [[nodiscard]] const FrameDataTable& FrameData() const {
+        return frameData_;
+    }
 
     // ========================================================
     // Images
@@ -1112,6 +1115,29 @@ struct RenderGraph final {
     // migration where the caller has no FrameContext yet (samples/tests).
     void Execute(Framebuffer& fb, const FrameContext* fc = nullptr);
 
+    // Per-Execute CPU phase timings (milliseconds), refreshed on every Execute
+    // and read by the renderer's benchmark instrumentation to attribute the
+    // graph-recording cost. Bench-only convenience; not part of the record path.
+    struct ExecPhaseMs {
+        double resolveImages = 0.0;
+        double resolveBuffers = 0.0;
+        double compileHeap = 0.0;
+        double resolveViews = 0.0;
+        double snapshotSync = 0.0;
+        double barrierCompile = 0.0;
+        double record = 0.0;
+        double recordFn = 0.0; // the sum of the per-pass RecordFn calls within `record`
+    };
+    [[nodiscard]] const ExecPhaseMs& LastExecPhaseMs() const {
+        return lastExecPhaseMs_;
+    }
+
+    // Per-pass RecordFn CPU time (ms), accumulated across Execute calls. Read
+    // by the renderer's benchmark output to name the expensive pass.
+    [[nodiscard]] const std::unordered_map<std::string, double>& ExecRecordFnByName() const {
+        return execRecordFnByName_;
+    }
+
     // Independent blocking compute submission, between frames on the
     // graphics owner thread with other queue producers quiescent.
     void SubmitComputeBlocking(const std::function<void(CommandBuffer&)>& record);
@@ -1138,7 +1164,9 @@ struct RenderGraph final {
     void PrewarmCompiledGraph(bool useAsync);
 
     // Number of distinct permutations currently cached.
-    [[nodiscard]] size_t CompiledGraphCacheSize() const { return planCache_.size(); }
+    [[nodiscard]] size_t CompiledGraphCacheSize() const {
+        return planCache_.size();
+    }
 
     // --------------------------------------------------------
     // Resource resolution
@@ -1163,6 +1191,11 @@ struct RenderGraph final {
     // sibling in-flight flights never see each other's descriptor rewrites.
     uint32_t flightSlot_ = 0;
 
+    // Refreshed each Execute (see LastExecPhaseMs()).
+    ExecPhaseMs lastExecPhaseMs_;
+    // Accumulated per-pass RecordFn time (see ExecRecordFnByName()).
+    std::unordered_map<std::string, double> execRecordFnByName_;
+
     // The cheap half of compilation: canonicalize resources (dense ids +
     // per-flight handle keys) and build the per-pass access lists + the
     // structural GraphKey, WITHOUT running the timeline compiler. Execute
@@ -1182,7 +1215,8 @@ struct RenderGraph final {
     // Bounded compiled-permutation cache (checkpoint E): GraphKey -> Plan.
     // The plan is structure-stable; handles are resolved per frame, so a
     // transient-heap relayout does not invalidate cached plans.
-    mutable std::unordered_map<smvk::rg::GraphKey, std::shared_ptr<const smvk::rg::Plan>,
+    mutable std::unordered_map<smvk::rg::GraphKey,
+                               std::shared_ptr<const smvk::rg::Plan>,
                                smvk::rg::GraphKeyHash>
         planCache_;
     static constexpr size_t kMaxCompiledPermutations = 16;

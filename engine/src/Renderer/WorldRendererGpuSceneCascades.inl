@@ -96,9 +96,29 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
              glm::dvec4(0.0, -1.0, 0.0, cascadeRadius),
              glm::dvec4(0.0, 0.0, 1.0, cascadeRadius),
              glm::dvec4(0.0, 0.0, -1.0, cascadeRadius)}};
+        // Round-robin partial shadow update: only a subset of the leaf tickets
+        // participates each frame, keeping the per-frame candidate walk under
+        // MaxPassedInstanceCandidates and amortizing the casters across frames.
+        // (The persistent shadow atlas — the correctness half — is a follow-up;
+        // without it this bounds the cost but leaves the un-rendered batches
+        // gap.)
+        constexpr uint32_t kShadowBatches = 4u; // power of two
+        const uint32_t shadowBatch = m_frameCounter % kShadowBatches;
+        tour::gpu_scene::LeafTicket* batchTickets = nullptr;
+        size_t batchCount = 0u;
+        if (!tickets.empty()) {
+            batchTickets = static_cast<tour::gpu_scene::LeafTicket*>(
+                smvk::FrameArena().Allocate(tickets.size() * sizeof(tour::gpu_scene::LeafTicket),
+                                            alignof(tour::gpu_scene::LeafTicket)));
+            for (const tour::gpu_scene::LeafTicket& t : tickets)
+                if ((t.leaf.slot % kShadowBatches) == shadowBatch)
+                    batchTickets[batchCount++] = t;
+        }
+        const std::span<const tour::gpu_scene::LeafTicket> batchSpan(batchTickets, batchCount);
+
         const auto selectStart = std::chrono::steady_clock::now();
         const auto selected = tour::gpu_scene::SelectPassedInstanceRangesFrame(
-            m_gpuSceneDatabase, tickets, unionFrustum,
+            m_gpuSceneDatabase, batchSpan, unionFrustum,
             tour::gpu_scene::CandidateMode::Frustum, 65536u, 1048560u);
         const double selectMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - selectStart)
@@ -387,8 +407,10 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
         if (m_frameCounter % 60 == 0) {
             std::fprintf(stderr,
                          "[GpuSceneShadow] ticket %.3f ms | coarse %.3f ms (%u candidates, radius %.1f m) | "
-                         "prep %.3f ms\n",
-                         ticketMs, selectMs, selected.candidateCount, shadowFar, prepMs);
+                         "tickets %zu rejected %u unculled %u status %u | prep %.3f ms\n",
+                         ticketMs, selectMs, selected.candidateCount, shadowFar,
+                         tickets.size(), selected.rejectedLeaves, selected.unculledLeaves,
+                         static_cast<uint32_t>(selected.status), prepMs);
         }
     }
 }

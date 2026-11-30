@@ -18,8 +18,8 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/light.h>
 #include <Engine/Rendergraph/mipchain.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <glm/gtc/type_ptr.hpp>
@@ -708,7 +708,8 @@ struct CascadedShadowAtlas {
     // casters).
     RenderPass& AddCascadePass(RenderGraph& rg,
                                uint32_t cascadeIndex,
-                               const char* name = nullptr) const {
+                               const char* name = nullptr,
+                               bool preserve = false) const {
         assert(Valid());
         assert(cascadeIndex < cascadeCount);
         int32_t offX = 0, offY = 0;
@@ -717,7 +718,7 @@ struct CascadedShadowAtlas {
         pass.SetOffset(offX, offY)
             .SetExtent(tileExtent)
             .SetDepth(logicalView,
-                      AttachmentLoadOp::Clear,
+                      preserve ? AttachmentLoadOp::Load : AttachmentLoadOp::Clear,
                       AttachmentStoreOp::Store,
                       ClearDepthStencil(1.0f, 0));
         return pass;

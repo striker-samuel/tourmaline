@@ -101,7 +101,11 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
               s_benchFp = 0.0, s_benchFpGen = 0.0, s_benchFpUp = 0.0, s_benchFpDs = 0.0,
               s_benchPreMain = 0.0, s_benchPostMain = 0.0, s_benchPreA = 0.0, s_benchPreB = 0.0,
               s_benchPreC = 0.0, s_benchDrawRecord = 0.0, s_benchPreA_Early = 0.0,
-              s_benchPreA_Raster = 0.0, s_benchPreA_Task = 0.0, s_benchPreA_Shadow = 0.0;
+              s_benchPreA_Raster = 0.0, s_benchPreA_Task = 0.0, s_benchPreA_Shadow = 0.0,
+              s_benchUpdateDesc = 0.0, s_benchGraphExec = 0.0, s_benchRgResolveImages = 0.0,
+              s_benchRgResolveBuffers = 0.0, s_benchRgCompileHeap = 0.0,
+              s_benchRgResolveViews = 0.0, s_benchRgSnapshotSync = 0.0,
+              s_benchRgBarrierCompile = 0.0, s_benchRgRecord = 0.0, s_benchRgRecordFn = 0.0;
 
 // Descriptor defaults, pass sizing and static policy live in a separate
 // compilation fragment. Execution order and resource ownership stay here.
@@ -9912,9 +9916,9 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
     if (!m_context || !m_rendergraph || !m_swapchain)
         return false;
     const bool spriteRequested = m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
-        !m_externalParticleEmitters.empty() || !m_particleBursts.empty();
-    const bool meshRequested = !m_externalMeshParticleEmitters.empty() ||
-        m_meshParticleTailSeconds > 0.0f;
+                                 !m_externalParticleEmitters.empty() || !m_particleBursts.empty();
+    const bool meshRequested =
+        !m_externalMeshParticleEmitters.empty() || m_meshParticleTailSeconds > 0.0f;
     if (!spriteRequested && !meshRequested)
         return true;
 
@@ -9972,7 +9976,8 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
             sim.cameraZ = camera.z;
             cmd.BindComputePipeline(ps.simProgram);
             cmd.PushConstants(0, sizeof(sim), &sim, smvk::ShaderStage::All);
-            cmd.Dispatch(smvk::Particles::SimGroupsFor(ps.desc.maxParticles, ps.desc.simThreads), 1, 1);
+            cmd.Dispatch(
+                smvk::Particles::SimGroupsFor(ps.desc.maxParticles, ps.desc.simThreads), 1, 1);
             cmd.EmitGlobalMemoryBarrier();
         }
         if (meshRequested) {
@@ -9995,14 +10000,15 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
             sim.gravityY = m_particleDemo.gravityY;
             sim.dt = dt;
             sim.maxParticles = mp.desc.maxParticles;
-            smvk::MeshParticles::PushAndDispatchSim(cmd, mp.simProgram, sim,
-                mp.SimGroupsFor(sim.maxParticles));
+            smvk::MeshParticles::PushAndDispatchSim(
+                cmd, mp.simProgram, sim, mp.SimGroupsFor(sim.maxParticles));
         }
     });
     m_spriteParticlesSubmitted |= spriteCount > 0;
     m_meshParticleTailSeconds = std::max(0.0f, m_meshParticleTailSeconds - dt);
     for (const auto& row : meshRows)
-        m_meshParticleTailSeconds = std::max(m_meshParticleTailSeconds, std::max(row.life.x, row.life.y));
+        m_meshParticleTailSeconds =
+            std::max(m_meshParticleTailSeconds, std::max(row.life.x, row.life.y));
     return true;
 }
 
@@ -13850,7 +13856,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
         const double n = (double)m_host.GetFrameBudget(); // this render already accumulated
         std::printf("[perf] phases updates %.3f ms (u/l/m %.3f + stream %.3f + fp %.3f [gen %.3f "
                     "up %.3f ds %.3f]) passes %.3f ms (preA %.3f preB %.3f preC %.3f postMain "
-                    "%.3f) readbacks %.3f ms ui %.3f ms execute %.3f ms\n",
+                    "%.3f) readbacks %.3f ms ui %.3f ms execute %.3f ms (desc %.3f + graph %.3f)\n",
                     s_benchUpdates / n,
                     s_benchUpdA / n,
                     s_benchStream / n,
@@ -13865,7 +13871,34 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                     s_benchPostMain / n,
                     s_benchReadbacks / n,
                     s_benchUi / n,
-                    s_benchExecute / n);
+                    s_benchExecute / n,
+                    s_benchUpdateDesc / n,
+                    s_benchGraphExec / n);
+        std::printf("[perf] rg phases resolveImages %.3f resolveBuffers %.3f compileHeap %.3f "
+                    "resolveViews %.3f snapshotSync %.3f barrierCompile %.3f record %.3f ms "
+                    "(recordFn %.3f)\n",
+                    s_benchRgResolveImages / n,
+                    s_benchRgResolveBuffers / n,
+                    s_benchRgCompileHeap / n,
+                    s_benchRgResolveViews / n,
+                    s_benchRgSnapshotSync / n,
+                    s_benchRgBarrierCompile / n,
+                    s_benchRgRecord / n,
+                    s_benchRgRecordFn / n);
+        {
+            // Top passes by RecordFn CPU time (sorted descending).
+            std::vector<std::pair<double, std::string>> top;
+            for (const auto& [name, ms] : m_rendergraph->ExecRecordFnByName())
+                top.emplace_back(ms, name);
+            std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
+                return a.first > b.first;
+            });
+            std::printf("[perf] rg top recordFn");
+            const size_t kTop = 8;
+            for (size_t i = 0; i < top.size() && i < kTop; ++i)
+                std::printf(" | %s %.2f", top[i].second.c_str(), top[i].first / n);
+            std::printf("\n");
+        }
         // preA sub-split (task/mesh prep drilling): early = particles +
         // RenderView + shader loading (cached), raster = GI/validation/raster
         // setup, task = task/mesh inputs + PrepareTemporal + Prepare, shadow =
@@ -15473,11 +15506,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // when pages or bindings are replaced.
         const uint64_t topologyRevision = m_world->gpuSceneTopologyRevision;
         const uint64_t textureRevision = m_context->TextureBindingRevision();
-        const bool hasMasked = std::any_of(rtInstances.begin(), rtInstances.end(),
-            [](const smvk::RayTracingInstance& inst) { return inst.opacityMode == 1u; });
-        const bool allowTlasRefit = m_rayTracingCacheValid &&
-            m_rayTracingCachedWorld == m_world &&
-            m_rayTracingCachedTopologyRevision == topologyRevision;
+        const bool hasMasked = std::any_of(
+            rtInstances.begin(), rtInstances.end(), [](const smvk::RayTracingInstance& inst) {
+                return inst.opacityMode == 1u;
+            });
+        const bool allowTlasRefit = m_rayTracingCacheValid && m_rayTracingCachedWorld == m_world &&
+                                    m_rayTracingCachedTopologyRevision == topologyRevision;
         const bool changed =
             !allowTlasRefit ||
             (hasMasked && m_rayTracingCachedTextureRevision != textureRevision) ||
@@ -16374,9 +16408,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     auto& meshPs = m_viewportResources.meshParticles;
     m_meshParticlesReady = false;
     bool meshSimulationRun = false; // legacy name: visibility/draw only
-    if (m_particlesEnabled && m_passes.particles &&
-        m_meshParticleTailSeconds > 0.0f && m_gpuPlacementSeedCount > 0 &&
-        meshPs.Valid() &&
+    if (m_particlesEnabled && m_passes.particles && m_meshParticleTailSeconds > 0.0f &&
+        m_gpuPlacementSeedCount > 0 && meshPs.Valid() &&
         m_meshParticleDraw.Ensure(*m_context,
                                   "content/shaders/meshparticles_draw.vert.hlsl.spv",
                                   tour::placement::kPlacementUnlitPsPath)) {
@@ -18958,7 +18991,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 continue;
             }
             auto& shadowPass = m_viewportResources.directionalShadows.AddCascadePass(
-                *m_rendergraph, ci, cascadeNames[ci]);
+                *m_rendergraph,
+                ci,
+                cascadeNames[ci],
+                /*preserve=*/!m_cameraCutThisFrame);
             // GPU stage timer (kGpuStagePcfRaster): begin at the first
             // cascade, end at the LAST raster shadow pass (the last spot
             // tile or point cube face below when they run, else this
@@ -23602,6 +23638,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         SMVK_PROFILE_RENDER("UpdateDescriptors");
         m_context->UpdateDescriptors();
     }
+    const auto rfT4d = bench_clk::now();
     // Load-time precompile (checkpoint E prewarm): on the first rendered
     // frame, precompile the launch permutation into the bounded cache. Both
     // async-split variants are warmed so a later async toggle never compiles
@@ -23613,6 +23650,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_rendergraph->PrewarmCompiledGraph(true);
     }
     m_rendergraph->Execute(fb, &fc);
+    const auto rfT4e = bench_clk::now();
+    const auto rgPhases = m_rendergraph->LastExecPhaseMs();
     // TOURMALINE_FOG_TILE_DUMP=<frame>: one-shot post-Execute
     // download of the DEDICATED volumetric shadow atlas (the coarse
     // fog tile's ground truth - stats + an ASCII content map, the
@@ -24092,6 +24131,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         s_benchReadbacks += msd(rfT3 - rfT2).count();
         s_benchUi += msd(rfT4 - rfT3).count();
         s_benchExecute += msd(rfT5 - rfT4).count();
+        s_benchUpdateDesc += msd(rfT4d - rfT4).count();
+        s_benchGraphExec += msd(rfT4e - rfT4d).count();
+        s_benchRgResolveImages += rgPhases.resolveImages;
+        s_benchRgResolveBuffers += rgPhases.resolveBuffers;
+        s_benchRgCompileHeap += rgPhases.compileHeap;
+        s_benchRgResolveViews += rgPhases.resolveViews;
+        s_benchRgSnapshotSync += rgPhases.snapshotSync;
+        s_benchRgBarrierCompile += rgPhases.barrierCompile;
+        s_benchRgRecord += rgPhases.record;
+        s_benchRgRecordFn += rgPhases.recordFn;
     }
     if (m_captureQueued) {
         const bool scopedFrame = m_sequenceCaptureArmed && m_scopedCapture;
@@ -24134,7 +24183,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         {"auto_exposure_pin", m_autoExposurePin},
                         {"render_scale_f32", tour::snapshot::Bits(m_renderScale)},
                         {"delta_time_f32", tour::snapshot::Bits(m_renderTiming.shaderDeltaSeconds)},
-                        {"renderer_time_f32", tour::snapshot::Bits(static_cast<float>(m_renderTiming.shaderTimeSeconds))},
+                        {"renderer_time_f32",
+                         tour::snapshot::Bits(
+                             static_cast<float>(m_renderTiming.shaderTimeSeconds))},
                         {"lut_uri", m_lutFile},
                         {"lut_intensity_f32", tour::snapshot::Bits(m_lutIntensity)}};
                     if (m_snapshotStateExtension) {

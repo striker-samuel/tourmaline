@@ -40,8 +40,8 @@
 #endif
 #endif
 
-#include "volk.h"
 #include "detail/loader_enumeration.h"
+#include "volk.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
@@ -103,8 +103,8 @@ static std::atomic<tour::App*> g_platformOwner{nullptr};
 static std::atomic_bool g_coreActive{false};
 
 static bool ValidateGlobalDispatch() {
-    return vkGetInstanceProcAddr && vkCreateInstance &&
-           vkEnumerateInstanceExtensionProperties && vkEnumerateInstanceLayerProperties;
+    return vkGetInstanceProcAddr && vkCreateInstance && vkEnumerateInstanceExtensionProperties &&
+           vkEnumerateInstanceLayerProperties;
 }
 
 static void ReleaseAppLoader() {
@@ -573,7 +573,8 @@ bool checkDeviceExtensionSupport(VkPhysicalDevice device,
     const auto availableExtensions = smvk::detail::EnumerateVulkan<VkExtensionProperties>(
         [device](uint32_t* count, VkExtensionProperties* data) {
             return vkEnumerateDeviceExtensionProperties(device, nullptr, count, data);
-        }, "vkEnumerateDeviceExtensionProperties");
+        },
+        "vkEnumerateDeviceExtensionProperties");
 
     std::set<std::string> requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
     for (const auto& extension : availableExtensions) {
@@ -2597,11 +2598,11 @@ int smvk::VulkanCore::CreateInstance() {
 
     volkLoadInstance(instance_);
     if (!vkDestroyInstance || !vkEnumeratePhysicalDevices || !vkGetPhysicalDeviceProperties ||
-        !vkGetPhysicalDeviceFeatures2 || !vkGetPhysicalDeviceProperties2 ||
-        !vkGetDeviceProcAddr || !vkCreateDevice || !vkEnumerateDeviceExtensionProperties ||
-        !vkDestroySurfaceKHR || !vkGetPhysicalDeviceSurfaceSupportKHR ||
-        !vkGetPhysicalDeviceSurfaceCapabilitiesKHR || !vkGetPhysicalDeviceSurfaceFormatsKHR ||
-        !vkGetPhysicalDeviceSurfacePresentModesKHR || !vkGetPhysicalDeviceQueueFamilyProperties)
+        !vkGetPhysicalDeviceFeatures2 || !vkGetPhysicalDeviceProperties2 || !vkGetDeviceProcAddr ||
+        !vkCreateDevice || !vkEnumerateDeviceExtensionProperties || !vkDestroySurfaceKHR ||
+        !vkGetPhysicalDeviceSurfaceSupportKHR || !vkGetPhysicalDeviceSurfaceCapabilitiesKHR ||
+        !vkGetPhysicalDeviceSurfaceFormatsKHR || !vkGetPhysicalDeviceSurfacePresentModesKHR ||
+        !vkGetPhysicalDeviceQueueFamilyProperties)
         throw std::runtime_error("Vulkan instance dispatch is missing required entry points");
 
     if (enableValidationLayers) {
@@ -2620,7 +2621,8 @@ bool smvk::VulkanCore::Init() {
         const auto devices = smvk::detail::EnumerateVulkan<VkPhysicalDevice>(
             [](uint32_t* count, VkPhysicalDevice* data) {
                 return vkEnumeratePhysicalDevices(instance_, count, data);
-            }, "vkEnumeratePhysicalDevices");
+            },
+            "vkEnumeratePhysicalDevices");
         if (devices.empty())
             throw std::runtime_error("failed to find GPUs with Vulkan support!");
 
@@ -3258,9 +3260,8 @@ bool smvk::VulkanCore::Init() {
             }
             // Load immediately: later capability checks can throw.
             volkLoadDevice(device_);
-            if (!vkDestroyDevice || !vkDeviceWaitIdle || !vkGetDeviceQueue ||
-                !vkQueueSubmit2 || !vkCmdPipelineBarrier2 || !vkCmdBeginRendering ||
-                !vkCmdEndRendering)
+            if (!vkDestroyDevice || !vkDeviceWaitIdle || !vkGetDeviceQueue || !vkQueueSubmit2 ||
+                !vkCmdPipelineBarrier2 || !vkCmdBeginRendering || !vkCmdEndRendering)
                 throw std::runtime_error("Vulkan 1.3 device dispatch is incomplete");
             g_meshShaderSupported = enableMeshShader;
             g_rayQueriesSupported = enableRayQueries;
@@ -3332,7 +3333,8 @@ bool smvk::VulkanCore::Init() {
                 vkGetDeviceProcAddr(device_, "vkCmdSetCheckpointNV"));
             g_fnVkGetQueueCheckpointDataNV = reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(
                 vkGetDeviceProcAddr(device_, "vkGetQueueCheckpointDataNV"));
-            if (!enableDiagCheckpoints || !g_fnVkCmdSetCheckpointNV || !g_fnVkGetQueueCheckpointDataNV) {
+            if (!enableDiagCheckpoints || !g_fnVkCmdSetCheckpointNV ||
+                !g_fnVkGetQueueCheckpointDataNV) {
                 // Present-but-not-loadable: treat as absent (emission skips).
                 g_fnVkCmdSetCheckpointNV = nullptr;
                 g_fnVkGetQueueCheckpointDataNV = nullptr;
@@ -12980,7 +12982,8 @@ bool tour::App::InitializePlatform() {
             if (slGpa) {
                 // This vendored volk's volkInitializeCustom returns void: probe a
                 // global-level entry point afterwards to detect a dead SL loader.
-                volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(const_cast<void*>(slGpa)));
+                volkInitializeCustom(
+                    reinterpret_cast<PFN_vkGetInstanceProcAddr>(const_cast<void*>(slGpa)));
                 if (!ValidateGlobalDispatch() || volkGetInstanceVersion() < VK_API_VERSION_1_3) {
                     std::cerr << "Streamline loader failed to bootstrap - "
                                  "falling back to vulkan-1.dll\n";
@@ -13017,8 +13020,9 @@ bool tour::App::InitializePlatform() {
             // --fullscreen: exclusive fullscreen on the primary display (the passed
             // size is ignored; SDL sizes the window to the display's current mode).
             // Otherwise the default resizable window.
-            SDL_WindowFlags windowFlags = fullscreenRequested_ ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
-                                                               : (SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+            SDL_WindowFlags windowFlags = fullscreenRequested_
+                                              ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
+                                              : (SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
             window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
 
             if (!window) {
@@ -14647,6 +14651,18 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     // permanently pointing at its own EngineGlobals slice).
     const uint32_t flight = fb.frameIndex % smvk::limits::MaxFramesInFlight;
     flightSlot_ = flight;
+    // Benchmark phase timing (bench-only): attribute Execute's CPU cost to its
+    // sub-phases. `phase` is the previous mark; each mark() writes the elapsed
+    // ms into the given field and re-anchors.
+    using BenchClock = std::chrono::steady_clock;
+    using BenchMs = std::chrono::duration<double, std::milli>;
+    auto phase = BenchClock::now();
+    auto mark = [&](double& out) {
+        const auto now = BenchClock::now();
+        out = BenchMs(now - phase).count();
+        phase = now;
+    };
+    double recordFnMs = 0.0; // accumulated RecordFn time (subset of `record`)
     // Build-once: truncate any pass the renderers stopped emitting this frame
     // (a feature toggled off) BEFORE the analysis reads passes_.
     EndFrameDeclaration();
@@ -14663,10 +14679,12 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         SMVK_PROFILE_RENDER("RG_ResolveImages");
         ResolveImages();
     }
+    mark(lastExecPhaseMs_.resolveImages);
     {
         SMVK_PROFILE_RENDER("RG_ResolveBuffers");
         ResolveBuffers();
     }
+    mark(lastExecPhaseMs_.resolveBuffers);
 
     // Design B compile (see the transient-heap contract on the class):
     // the FIRST usages+sort feed the interval analysis; a layout change
@@ -14710,6 +14728,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         }
     }
     SMVK_PROFILE_TAG("passes", sorted.size());
+    mark(lastExecPhaseMs_.compileHeap);
 
     // Views resolve AFTER the transient pack (the 03_fuzz DEVICE_LOST
     // fix): CompileTransientHeap BINDS the heap images to their packed
@@ -14726,6 +14745,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         SMVK_PROFILE_RENDER("RG_ResolveImageViews");
         ResolveImageViews();
     }
+    mark(lastExecPhaseMs_.resolveViews);
 
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(fb.commandBufferOpaque);
     VulkanResourceManager& vctx = *static_cast<VulkanResourceManager*>(ctx_.GetVulkanOpaque());
@@ -14737,6 +14757,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         SMVK_PROFILE_RENDER("RG_SnapshotSyncStates");
         return vctx.SnapshotBufferSyncStates();
     }();
+    mark(lastExecPhaseMs_.snapshotSync);
 
     StageTimerCtx stageTimerCtx{};
     if (fb.swapchain) {
@@ -14983,6 +15004,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     // Batch-boundary bookkeeping for Plan-driven barrier emission.
     smvk::rg::Id prevSection = smvk::rg::Invalid;
     smvk::rg::Id prevBatch = smvk::rg::Invalid;
+    mark(lastExecPhaseMs_.barrierCompile);
     for (size_t pos = 0; pos < sorted.size(); ++pos) {
         const size_t sIdx = sorted[pos];
         // Split routing (computed before the profiler scope: Optick GPU
@@ -15439,7 +15461,11 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                              primitiveCountCtxPtr};
             if (pass.recordFn_) {
                 assert(fc != nullptr && "RecordFn pass executed without a FrameContext");
+                const auto recordFnT0 = BenchClock::now();
                 pass.recordFn_(cb, *fc, PassData{pass.passDataConfig_, pass.frameSlot_});
+                const double recordFnDt = BenchMs(BenchClock::now() - recordFnT0).count();
+                recordFnMs += recordFnDt;
+                execRecordFnByName_[passes_[sIdx].name_ ? passes_[sIdx].name_ : "?"] += recordFnDt;
             }
 #if defined(TOURMALINE_NSIGHT_MARKERS)
             if (nsightLabelActive)
@@ -15565,7 +15591,11 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
             reinterpret_cast<void*>(dstCmd), *this, pass, stageTimerCtxPtr, primitiveCountCtxPtr};
         if (pass.recordFn_) {
             assert(fc != nullptr && "RecordFn pass executed without a FrameContext");
+            const auto recordFnT0 = BenchClock::now();
             pass.recordFn_(cb, *fc, PassData{pass.passDataConfig_, pass.frameSlot_});
+            const double recordFnDt = BenchMs(BenchClock::now() - recordFnT0).count();
+            recordFnMs += recordFnDt;
+            execRecordFnByName_[passes_[sIdx].name_ ? passes_[sIdx].name_ : "?"] += recordFnDt;
         }
         vkCmdEndRendering(dstCmd);
         if (passTimingIndex >= 0)
@@ -15642,6 +15672,8 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
 
     vctx.CommitImageSyncStates(imageStates);
     vctx.CommitBufferSyncStates(bufferStates);
+    mark(lastExecPhaseMs_.record);
+    lastExecPhaseMs_.recordFn = recordFnMs;
 }
 // CommandBuffer – opaque handle firewall: public header stores void* but impl casts to
 // VkCommandBuffer
@@ -16048,8 +16080,7 @@ void smvk::CommandBuffer::DrawIndexedIndirectCount(BufferHandle buffer,
                                   maxCount,
                                   stride);
 }
-void smvk::RenderGraph::SubmitComputeBlocking(
-    const std::function<void(CommandBuffer&)>& record) {
+void smvk::RenderGraph::SubmitComputeBlocking(const std::function<void(CommandBuffer&)>& record) {
     auto& ctx = *static_cast<VulkanResourceManager*>(ctx_.GetVulkanOpaque());
     ctx_.WaitForUploadsLocal();
     VK_CHECK(vkDeviceWaitIdle(smvk::GetVkDevice()));
