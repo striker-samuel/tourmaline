@@ -307,6 +307,8 @@ class App {
 #pragma endregion
 
 #pragma region ===[ SDL3 / Window State ]===
+    void ReleasePlatform();
+    bool m_sdlInitAttempted = false;
     SDL_Window* window = nullptr;
     enum class InputTapeMode : uint8_t { Live, Record, Replay };
     InputTapeMode m_inputTapeMode = InputTapeMode::Live;

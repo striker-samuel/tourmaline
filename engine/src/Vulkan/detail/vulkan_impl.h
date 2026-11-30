@@ -358,6 +358,9 @@ struct VulkanCore {
 
     int CreateInstance();
     bool Init();
+
+  private:
+    bool ownsDispatch_ = false;
 };
 
 mem::LinearPtr<smvk::VulkanCore> CreateVulkanCoreWithWindow(

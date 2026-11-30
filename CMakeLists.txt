@@ -353,6 +353,10 @@ endif()
 # nlohmann::json (pinned git submodule; required for tinygltf)
 add_subdirectory(external/json)
 add_subdirectory(external/volk)  # Vulkan loader (pinned git submodule)
+# Single compiled Volk implementation with Win32 WSI entry points.
+if(WIN32)
+  target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+endif()
 
 # --- Deferred-shadow debug visualizers (paper 5.3/5.4) -------------------------
 # Per-pixel pipeline diagnostics: light culling steps, light-list membership,
