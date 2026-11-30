@@ -59,6 +59,14 @@ tourmaline_add_project(GameProject
 # a shifted layout, the design doc §7 dependency gap).
 # ---------------------------------------------------------------------------
 tourmaline_project_lit_variants(GAME_PROJECT_LIT_VARIANTS)
+# The project-lit family's fixed-lobe-count permutations (SG_LM_LOBE_COUNT)
+# fail SPIR-V reflection under -O3: DXC's DCE drops a push-constant-referenced
+# type/constant and SPIRV-Reflect then fails with "invalid ID reference".
+# Compile the family unoptimized so the full type graph stays live. Sample-
+# scoped, so the perf cost is irrelevant; the engine's own lit family is
+# unaffected.
+set(HLSL_FORCE_OD_FILES
+    "project_lit.frag.hlsl;project_lit_a2c.frag.hlsl;gfxmesh_project_lit.frag.hlsl")
 compile_shaders(
     "${CMAKE_CURRENT_SOURCE_DIR}/project/content/shaders"
     "${CMAKE_BINARY_DIR}/content/shaders"

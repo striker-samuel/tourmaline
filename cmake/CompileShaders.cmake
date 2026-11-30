@@ -143,6 +143,15 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
   if (NOT DEFINED HLSL_FORCE_O3_FILES)
     set(HLSL_FORCE_O3_FILES "gfxskinbounds.cs.hlsl")
   endif()
+  # Per-file -Od pins for RELEASE builds (file names, no directory): the
+  # mirror of HLSL_FORCE_O3_FILES. A caller (e.g. a project sample) sets
+  #   set(HLSL_FORCE_OD_FILES "a.frag.hlsl;b.frag.hlsl")
+  # before including this file when a shader's -O3 DCE produces a SPIR-V
+  # that the reflection tool cannot parse. -Od trades size/perf for the
+  # unoptimized (fully-live) type graph the reflector expects.
+  if (NOT DEFINED HLSL_FORCE_OD_FILES)
+    set(HLSL_FORCE_OD_FILES "")
+  endif()
   # Unpin escape hatch for driver re-tests: -DTOURMALINE_SHADER_OD_RETRY=ON
   # clears the -O3 pin so CI (tools/shader_od_retry.py) can retry the -Od
   # codegen that AVs nvgpucomp64.dll. Do NOT set this for normal builds —
@@ -264,7 +273,12 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                     -fspv-extension=SPV_EXT_descriptor_indexing
                     -fspv-extension=SPV_KHR_physical_storage_buffer)
             endif()
-            if (CMAKE_BUILD_TYPE MATCHES "Debug")
+            if (FILE_NAME IN_LIST HLSL_FORCE_OD_FILES AND NOT CMAKE_BUILD_TYPE MATCHES "Debug")
+                # -Od pin (Release): the -O3 DCE drops a type/constant the
+                # SPIR-V reflector still dereferences; keep the full live
+                # type graph instead (see HLSL_FORCE_OD_FILES above).
+                list(APPEND _COMMON -Od -Qstrip_debug)
+            elseif (CMAKE_BUILD_TYPE MATCHES "Debug")
                 # NOTE: do NOT use -fspv-debug=vulkan-with-source here. DXC
                 # 1.9.5399 emits DebugLine/DebugLexicalBlock column ends past
                 # the embedded source line length for some shaders (SMAA set),
