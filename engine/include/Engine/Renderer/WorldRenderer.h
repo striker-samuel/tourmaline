@@ -36,7 +36,6 @@
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
 #include <Engine/App/world.h>
-#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Camera/camera.h>
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
@@ -51,6 +50,7 @@
 #include <Engine/Renderer/DebugDraw.h>
 #include <Engine/Renderer/DebugDrawChannel.h>
 #include <Engine/Renderer/ShapeScene.h>
+#include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
@@ -4906,6 +4906,9 @@ class WorldRenderer : public IRenderer {
     bool m_prevViewProjValid = false; // false until the first frame completes
     tour::CameraChangeTracker m_cameraChanges;
     bool m_cameraCutThisFrame = false;
+    // Directional-light direction changed this frame (the cached shadow atlas
+    // is stale): clears the persistent cascade tiles like a camera cut.
+    bool m_sunChangedThisFrame = false;
     // ---- Temporal jitter bookkeeping (SMAA T2x / DLSS) ----
     // The motion vectors MUST carry the jitter (prevViewProj is jittered)
     // so SMAA T2x / DLSS reproject exactly. Non-temporal consumers (motion

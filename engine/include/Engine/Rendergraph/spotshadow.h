@@ -394,7 +394,10 @@ struct SpotShadowAtlas {
     // tileExtent) and Execute() clears exactly that tile (full-area render
     // pass + explicit scissor-clipped vkCmdClearAttachments), so per-tile
     // Clear both initializes the tile and preserves the others.
-    RenderPass& AddSpotPass(RenderGraph& rg, uint32_t slotIndex, const char* name = nullptr) const {
+    RenderPass& AddSpotPass(RenderGraph& rg,
+                            uint32_t slotIndex,
+                            const char* name = nullptr,
+                            bool preserve = false) const {
         assert(Valid());
         assert(slotIndex < slotCount);
         int32_t offX = 0, offY = 0;
@@ -403,7 +406,7 @@ struct SpotShadowAtlas {
         pass.SetOffset(offX, offY)
             .SetExtent(tileExtent)
             .SetDepth(logicalView,
-                      AttachmentLoadOp::Clear,
+                      preserve ? AttachmentLoadOp::Load : AttachmentLoadOp::Clear,
                       AttachmentStoreOp::Store,
                       ClearDepthStencil(1.0f, 0));
         return pass;

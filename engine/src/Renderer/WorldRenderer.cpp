@@ -6817,6 +6817,9 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     // lightDir points FROM the sun toward the scene (i.e. -toSun).
     glm::vec3 toSun = env.SunDirectionToSun();
     glm::vec3 lightDir = -toSun;
+    // The persistent shadow atlas is keyed to the sun direction: a meaningful
+    // change invalidates it (clears this frame, like a camera cut).
+    m_sunChangedThisFrame = glm::length2(lightDir - m_sunLightDir) > 1e-6f;
     m_sunLightDir = lightDir; // cached for the GPU-scene shadow cull early-out
     auto cameraView = m_camera.getViewMatrix();
     auto cameraProj = m_camera.getProjMatrix();
@@ -18970,7 +18973,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const char* evsmNames[4] = {
                     "EvsmCascade0", "EvsmCascade1", "EvsmCascade2", "EvsmCascade3"};
                 auto& momentPass = smvk::EvsmAsyncPrefilter::AddMomentPass(
-                    *m_rendergraph, m_viewportResources.evsmDir, ci, fb.frameIndex, evsmNames[ci]);
+                    *m_rendergraph,
+                    m_viewportResources.evsmDir,
+                    ci,
+                    fb.frameIndex,
+                    evsmNames[ci],
+                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
                 // GPU stage timer (kGpuStageEvsmCasters): begin at the
                 // first moment pass, end at the last (the last spot moment
                 // below when spots run, else this cascade).
@@ -18994,7 +19002,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 *m_rendergraph,
                 ci,
                 cascadeNames[ci],
-                /*preserve=*/!m_cameraCutThisFrame);
+                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
             // GPU stage timer (kGpuStagePcfRaster): begin at the first
             // cascade, end at the LAST raster shadow pass (the last spot
             // tile or point cube face below when they run, else this
@@ -19106,7 +19114,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool evsmTsBegin = (si == 0) && !evsmDirOn;
                 const bool evsmTsEnd = (si == spotCount - 1) && !pointPassesOn;
                 auto& momentPass = smvk::EvsmAsyncPrefilter::AddMomentPass(
-                    *m_rendergraph, m_viewportResources.evsmSpot, si, fb.frameIndex, spotNames[si]);
+                    *m_rendergraph,
+                    m_viewportResources.evsmSpot,
+                    si,
+                    fb.frameIndex,
+                    spotNames[si],
+                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
                 ShadowCasterFrame& spotMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 spotMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -19119,8 +19132,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 (void)momentPass;
                 continue;
             }
-            auto& spotPass =
-                m_viewportResources.spotShadows.AddSpotPass(*m_rendergraph, si, spotNames[si]);
+            auto& spotPass = m_viewportResources.spotShadows.AddSpotPass(
+                *m_rendergraph,
+                si,
+                spotNames[si],
+                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
             // GPU stage timer: the FIRST spot opens kGpuStagePcfRaster
             // when the directional block didn't (spot-only frames); the
             // LAST spot tile closes it unless point faces follow (the spot
@@ -19198,12 +19214,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // closes it (spot faces run LAST in the window).
                 const bool evsmTsBegin = (fi == 0) && !evsmDirOn && !spotPassesOn;
                 const bool evsmTsEnd = (fi == faceCount - 1);
-                auto& momentPass =
-                    smvk::EvsmAsyncPrefilter::AddMomentPass(*m_rendergraph,
-                                                            m_viewportResources.evsmSpot,
-                                                            tileIndex,
-                                                            fb.frameIndex,
-                                                            pointNames[fi]);
+                auto& momentPass = smvk::EvsmAsyncPrefilter::AddMomentPass(
+                    *m_rendergraph,
+                    m_viewportResources.evsmSpot,
+                    tileIndex,
+                    fb.frameIndex,
+                    pointNames[fi],
+                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
                 ShadowCasterFrame& faceMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 faceMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -19217,7 +19234,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 continue;
             }
             auto& facePass = m_viewportResources.spotShadows.AddSpotPass(
-                *m_rendergraph, tileIndex, pointNames[fi]);
+                *m_rendergraph,
+                tileIndex,
+                pointNames[fi],
+                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
             // GPU stage timer: the faces follow the spot tiles in the
             // raster stage - the first opens kGpuStagePcfRaster when no
             // earlier raster shadow pass did, the LAST face closes it.

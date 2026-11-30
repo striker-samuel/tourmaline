@@ -41,8 +41,8 @@
 // With OneFrameLag, sample index = (writeIndex + FLIGHTS - 1) % FLIGHTS.
 
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 #include <Engine/smvk.h>
 
@@ -496,9 +496,7 @@ struct EvsmAsyncPrefilter {
     };
 
     // Non-capturing record function for AddResolvePass (static compiled ABI).
-    static void RecordEvsmResolve(CommandBuffer& cmd,
-                                  const FrameContext& fc,
-                                  const PassData& pd) {
+    static void RecordEvsmResolve(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const ResolveFrame& f = fc.rg->FrameData().Get<ResolveFrame>(pd.frameSlot);
         cmd.WriteStageTimestamp(kGpuStageEvsmResolve, /*begin=*/true);
         cmd.BindComputePipeline(*f.program);
@@ -517,9 +515,7 @@ struct EvsmAsyncPrefilter {
     };
 
     // Non-capturing record function shared by both blur legs.
-    static void RecordEvsmBlur(CommandBuffer& cmd,
-                               const FrameContext& fc,
-                               const PassData& pd) {
+    static void RecordEvsmBlur(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const BlurFrame& f = fc.rg->FrameData().Get<BlurFrame>(pd.frameSlot);
         cmd.BindComputePipeline(*f.program);
         cmd.PushConstants(0, sizeof(f.push), &f.push, ShaderStage::Compute);
@@ -541,7 +537,8 @@ struct EvsmAsyncPrefilter {
                                      const EvsmAtlas& atlas,
                                      uint32_t tileIndex,
                                      uint32_t flight,
-                                     const char* name = nullptr) {
+                                     const char* name = nullptr,
+                                     bool preserve = false) {
         assert(atlas.Valid());
         assert(tileIndex < atlas.tileCount);
         int32_t offX = 0, offY = 0;
@@ -551,7 +548,7 @@ struct EvsmAsyncPrefilter {
         pass.SetOffset(offX, offY)
             .SetExtent(atlas.tileExtent)
             .SetDepth(atlas.msaaDepthLogical,
-                      AttachmentLoadOp::Clear,
+                      preserve ? AttachmentLoadOp::Load : AttachmentLoadOp::Clear,
                       AttachmentStoreOp::Store,
                       ClearDepthStencil(1.0f, 0));
         return pass;
