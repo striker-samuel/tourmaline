@@ -2854,14 +2854,23 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentCommandBuffers{};
     size_t m_gpuTransparentCommandBytes = 0;
-    // Stage B validation: upload the source stream, run the depth-bin + stable
-    // count/scan/scatter chain and read back its buckets + ordered indices to
-    // compare against the CPU oracles.
+    // Stage B: run the full select -> bin -> count -> scan -> scatter ->
+    // drawbuild chain for the current flight and read back the grand-total
+    // draw count into m_gpuTransparentDrawCounts[frameIndex]. Returns false on
+    // any resource/shader failure (the direct path remains active).
+    bool BuildTransparentGpuChain(uint32_t frameIndex,
+                                  const glm::vec3& camPos,
+                                  const glm::vec3& camFwd,
+                                  float nearPlane,
+                                  float farPlane);
+    // Stage B validation: run the chain, then read back its buckets + ordered
+    // indices + work rows + commands and compare against the CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,
                                      const glm::vec3& camPos,
                                      const glm::vec3& camFwd,
                                      float nearPlane,
                                      float farPlane);
+    std::array<uint32_t, smvk::limits::MaxFramesInFlight> m_gpuTransparentDrawCounts{};
     // One immutable generation mask per acquired flight. A zero entry is
     // legacy-owned; other entries are admitted instance generations. Its
     // BDA is an extra compute input, never a second draw source.
@@ -4154,6 +4163,12 @@ class WorldRenderer : public IRenderer {
         smvk::BufferHandle sceneRasterCommands{};
         uint32_t sceneRasterCommandCount = 0;
         tour::gpu_scene::RasterVsPush sceneRasterVsPush{};
+        // Stage-B transparent GPU draw (gpu_bucket): the drawbuild's command
+        // buffer + far-to-near count + the reordered work BDA for the raster VS.
+        bool sceneTransparentActive = false;
+        smvk::BufferHandle sceneTransparentCommands{};
+        uint32_t sceneTransparentCommandCount = 0;
+        tour::gpu_scene::RasterVsPush sceneTransparentVsPush{};
         uint64_t renderViewsAddress = 0;
         uint32_t mainRenderView = 0;
         uint32_t selectionLineVerts = 0;
