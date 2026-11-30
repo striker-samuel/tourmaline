@@ -34,6 +34,7 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/WorldRenderer.h> // FrameUniforms + the §1.1 layer-table pack contract
 #include <Engine/Renderer/gpu_scene_static.h>
+#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Rendergraph/rendergraph.h>
 
 namespace {
@@ -498,6 +499,41 @@ int main() {
             }
         }
         Check(order == 16u && visited == 0xffffu, "contract.omm-bird-bijection");
+    }
+
+    // RT cache identity: exact or contained static heap ranges reuse their
+    // allocation token; a recycled offset or heap reset never does.
+    {
+        smvk::StaticHeapArena arena(128);
+        uint64_t offset = 0, otherOffset = 0;
+        const auto first = arena.Allocate(32, 1, offset);
+        const auto other = arena.Allocate(16, 1, otherOffset);
+        auto snapshot = arena.SnapshotAllocations();
+        Check(first != 0 && other != 0, "contract.rt-alloc-live");
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, offset, 32) == first,
+              "contract.rt-alloc-exact");
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, offset + 4, 8) == first,
+              "contract.rt-alloc-contained");
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, offset + 28, 8) == 0,
+              "contract.rt-alloc-spanning");
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, offset, 0) == 0,
+              "contract.rt-alloc-empty");
+        arena.Free(first);
+        snapshot = arena.SnapshotAllocations();
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, offset, 32) == 0,
+              "contract.rt-alloc-retired");
+        uint64_t recycledOffset = 0;
+        const auto recycled = arena.Allocate(32, 1, recycledOffset);
+        snapshot = arena.SnapshotAllocations();
+        Check(recycledOffset == offset && recycled != 0 && recycled != first &&
+              smvk::StaticHeapArena::FindAllocation(snapshot, offset, 32) == recycled,
+              "contract.rt-alloc-recycled-offset");
+        Check(smvk::StaticHeapArena::FindAllocation(snapshot, otherOffset, 16) == other,
+              "contract.rt-alloc-unrelated-stable");
+        arena.Initialize(128);
+        const auto reset = arena.Allocate(32, 1, recycledOffset);
+        Check(reset != 0 && reset != recycled && reset != first,
+              "contract.rt-alloc-reset-identity");
     }
 
     // 9. MRT blend-state contract: the material's color blend applies to the

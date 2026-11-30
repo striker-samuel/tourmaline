@@ -45,12 +45,17 @@ submission builds the structures with appropriate build/build and
 build/compute barriers. The TLAS descriptor is written to every
 frame-in-flight set only after the build completes.
 
-**This v1 builder blocks** on a changed caster list or transform to
+**The builder still blocks** on a changed caster list or transform to
 avoid modifying an acceleration structure still being read by an
-in-flight frame. Unchanged static scenes reuse the built TLAS. Moving
-large numbers of casters can cause severe frame stalls; a production
-next step is persistent BLAS caching and multi-flight asynchronous
-TLAS update/refit. The RHI currently has one active TLAS per
+in-flight frame. Unchanged static scenes reuse the built TLAS. On a
+rebuild, opaque BLAS referenced by both the previous and new TLAS are
+reused when their static heap allocation tokens and surface ranges match;
+new or recycled ranges build new BLAS. Entries no longer referenced are
+retired after the device idle. Masked BLAS and micromaps are rebuilt
+because texture content/residency lacks a stable revision key. Static
+geometry is immutable for the lifetime of its allocation. The log reports
+built/reused BLAS counts per TLAS build. Multi-flight asynchronous TLAS
+update/refit remains future work. The RHI currently has one active TLAS per
 `ResourceManager`, so overlapping worlds/viewports sharing an RHI
 must not use this experimental path concurrently.
 

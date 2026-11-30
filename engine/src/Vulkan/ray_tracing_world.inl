@@ -18,20 +18,23 @@ bool smvk::VulkanResourceManager::SupportsRayQueries() const {
         && vkGetAccelerationStructureDeviceAddressKHR;
 }
 
-void smvk::VulkanResourceManager::ClearRayTracingWorld() {
-    // Caller must have drained in-flight graphics before releasing a TLAS
-    // referenced by an already-submitted ray-query dispatch.
-    auto release = [this](RtAcceleration& as) {
-        if (as.handle != VK_NULL_HANDLE)
-            vkDestroyAccelerationStructureKHR(device_, as.handle, nullptr);
-        if (as.buffer != VK_NULL_HANDLE)
-            vmaDestroyBuffer(m_allocator, as.buffer, as.allocation);
-        as = {};
-    };
-    release(rtTlas_);
-    for (RtAcceleration& as : rtBlas_)
-        release(as);
-    rtBlas_.clear();
+void smvk::VulkanResourceManager::ReleaseRtAcceleration(RtAcceleration& as) {
+    if (as.handle != VK_NULL_HANDLE)
+        vkDestroyAccelerationStructureKHR(device_, as.handle, nullptr);
+    if (as.buffer != VK_NULL_HANDLE)
+        vmaDestroyBuffer(m_allocator, as.buffer, as.allocation);
+    as = {};
+}
+
+void smvk::VulkanResourceManager::ClearRayTracingTlas() {
+    ReleaseRtAcceleration(rtTlas_);
+    if (rtMaterial_.buffer != VK_NULL_HANDLE)
+        vmaDestroyBuffer(m_allocator, rtMaterial_.buffer, rtMaterial_.allocation);
+    rtMaterial_ = {};
+    rtWorldReady_ = false;
+}
+
+void smvk::VulkanResourceManager::ClearRtOpacityMicromaps() {
     for (RtOpacityMicromap& mm : rtOpacityMicromaps_) {
         if (mm.handle)
             vkDestroyMicromapEXT(device_, mm.handle, nullptr);
@@ -40,10 +43,16 @@ void smvk::VulkanResourceManager::ClearRayTracingWorld() {
         mm = {};
     }
     rtOpacityMicromaps_.clear();
-    if (rtMaterial_.buffer != VK_NULL_HANDLE)
-        vmaDestroyBuffer(m_allocator, rtMaterial_.buffer, rtMaterial_.allocation);
-    rtMaterial_ = {};
-    rtWorldReady_ = false;
+}
+
+void smvk::VulkanResourceManager::ClearRayTracingWorld() {
+    // Caller must have drained in-flight graphics before releasing any AS.
+    ClearRayTracingTlas();
+    for (RtAcceleration& as : rtBlas_)
+        ReleaseRtAcceleration(as);
+    rtBlas_.clear();
+    rtBlasCache_.clear();
+    ClearRtOpacityMicromaps();
 }
 
 bool smvk::VulkanResourceManager::BuildRayTracingWorld(
@@ -91,7 +100,57 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     // single TLAS binding shared by all frame-in-flight descriptor sets.
     if (vkDeviceWaitIdle(device_) != VK_SUCCESS)
         return false;
-    ClearRayTracingWorld();
+    ClearRayTracingTlas();
+
+    // The static mesh ranges are immutable while allocated. Offsets alone
+    // are not identities: a retired page can be replaced at the same offset.
+    // Snapshot the live tokens after draining uploads and graphics. Unknown
+    // ranges are still supported by the old builder, but never cached.
+    const auto vertexRanges = staticVertexFmtHeap.m_staticVertexBlock.SnapshotAllocations();
+    const auto indexRanges = staticVertexFmtHeap.m_staticIndexBlock.SnapshotAllocations();
+    auto previousBlas = std::move(rtBlas_);
+    auto previousCache = std::move(rtBlasCache_);
+    rtBlas_.clear();
+    rtBlas_.resize(uniqueGeometry.size());
+    rtBlasCache_.clear();
+    std::vector<bool> reused(uniqueGeometry.size(), false);
+    size_t reusedCount = 0;
+    for (const auto& [geometryKey, i] : geometryIndex) {
+        const auto& g = uniqueGeometry[i];
+        // Masked BLAS also depend on texture content and residency (the
+        // bindless slot is not a texture revision). Keep rebuilding these
+        // and their micromaps until that dependency has a stable identity.
+        if (g.opacityMode != 0u)
+            continue;
+        const auto vertexId = StaticHeapArena::FindAllocation(
+            vertexRanges, uint64_t(g.baseVertex), g.vertexCount);
+        const auto indexId = StaticHeapArena::FindAllocation(
+            indexRanges, uint64_t(g.firstIndex) * 4u, uint64_t(g.indexCount) * 4u);
+        if (!vertexId || !indexId)
+            continue;
+        RtBlasCacheKey cacheKey{};
+        std::copy(geometryKey.begin(), geometryKey.end(), cacheKey.begin());
+        cacheKey[8] = vertexId;
+        cacheKey[9] = indexId;
+        cacheKey[10] = positions->deviceAddress;
+        cacheKey[11] = indices->deviceAddress;
+        rtBlasCache_.emplace(cacheKey, i);
+        const auto hit = previousCache.find(cacheKey);
+        if (hit == previousCache.end() || hit->second >= previousBlas.size())
+            continue;
+        auto& old = previousBlas[hit->second];
+        if (!old.handle)
+            continue;
+        rtBlas_[i] = old;
+        old = {};
+        reused[i] = true;
+        ++reusedCount;
+    }
+    // Retire entries not referenced by the new TLAS; the old TLAS is gone
+    // and the device is idle. Destroy old masked BLAS before their micromaps.
+    for (auto& as : previousBlas)
+        ReleaseRtAcceleration(as);
+    ClearRtOpacityMicromaps();
 
     // Micromaps must exist BEFORE any BLAS size query or build; the
     // optional builder runs compute alpha classification on device and
@@ -223,7 +282,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     };
 
     // The scratch buffer is shared between builds; barriers serialize
-    // scratch reuse. A single submission builds all BLAS and the TLAS.
+    // scratch reuse. A single submission builds cache misses and the TLAS.
     std::vector<VkAccelerationStructureBuildSizesInfoKHR> blasSizes(uniqueGeometry.size());
     // Keep pNext attachment/usage structures stable through BOTH the
     // BLAS size query and the recorded build command.
@@ -250,8 +309,8 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
             geo.geometry.triangles.pNext = &ommAttachments[i];
     };
     VkDeviceSize scratchMax = 0;
-    rtBlas_.resize(uniqueGeometry.size());
     for (size_t i = 0; i < uniqueGeometry.size(); ++i) {
+        if (reused[i]) continue;
         auto geo = getGeometry(uniqueGeometry[i]);
         attachOpacity(geo, i);
         auto bi = getInfo(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &geo);
@@ -367,6 +426,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     inputDependency.pMemoryBarriers = &inputBarrier;
     vkCmdPipelineBarrier2(cmd, &inputDependency);
     for (size_t i = 0; i < uniqueGeometry.size(); ++i) {
+        if (reused[i]) continue;
         auto geo = getGeometry(uniqueGeometry[i]);
         attachOpacity(geo, i);
         auto bi = getInfo(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &geo);
@@ -408,7 +468,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     }
     rtWorldReady_ = true;
-    std::fprintf(stderr, "[RayShadows] built BLAS=%zu TLAS instances=%u\n",
-        rtBlas_.size(), instanceCount);
+    std::fprintf(stderr, "[RayShadows] BLAS=%zu built=%zu reused=%zu TLAS instances=%u\n",
+        rtBlas_.size(), rtBlas_.size() - reusedCount, reusedCount, instanceCount);
     return true;
 }

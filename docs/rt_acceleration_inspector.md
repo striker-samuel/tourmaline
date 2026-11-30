@@ -18,7 +18,7 @@ The engine computes the CPU inspection snapshot only when the renderer's ray-tra
 
 BLAS grouping uses the same mesh offsets, vertex count and opacity-material key as the Vulkan builder. Counts represent *input candidates*, not verified resident GPU allocations; the builder additionally rejects invalid buffer ranges. The readiness indicator is authoritative for GPU TLAS availability. BLAS memory usage, internal BVH node counts, compaction, update/refit times and per-ray costs are **not** exposed or estimated.
 
-The existing ray-query path itself still rebuilds synchronously when the world or caster transforms change. This inspector does not make builds asynchronous or eliminate that pre-existing stall. On unsupported devices, ray shadows stay on the raster fallback.
+The ray-query path still rebuilds the TLAS synchronously when the world or caster transforms change. Opaque BLAS with matching live allocation identities are reused across successive TLAS builds; masked BLAS are rebuilt. The `[RayShadows]` log reports built/reused counts. This inspector does not make builds asynchronous or eliminate the device-idle stall. On unsupported devices, ray shadows stay on the raster fallback.
 
 ## Validation
 
@@ -28,7 +28,8 @@ After building on a ray-query-capable GPU:
 1. Enable hardware sun shadows; expand the inspector and confirm the GPU TLAS reports **ready**.
 2. Duplicate a mesh with a different transform; TLAS instances should increase while unique BLAS count should stay constant.
 3. Replace one mesh or change its opacity mode; confirm BLAS grouping changes.
-4. Remove the casters; confirm no stale GPU TLAS is reported as ready.
-5. With the panel closed, compare frame time to baseline; the debug snapshot should only refresh when caster inputs change.
+4. Move an opaque caster; confirm the log reports zero new opaque BLAS builds (masked BLAS may still build). Add one unique opaque surface; confirm only that BLAS is built and the other opaque BLAS are reused. Unload and reload different geometry into recycled offsets; confirm a cache miss for the recycled allocation.
+5. Remove the casters; confirm no stale GPU TLAS is reported as ready.
+6. With the panel closed, compare frame time to baseline; the debug snapshot should only refresh when caster inputs change.
 
 No native C++ compilation or Vulkan run was performed during authoring; CI and hardware testing are required.
