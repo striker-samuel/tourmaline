@@ -30,16 +30,17 @@ struct alignas(16) LeafClassifyView {
 static_assert(sizeof(LeafClassifyView) == 128);
 static_assert(offsetof(LeafClassifyView, inwardPlanes) == 32);
 
-// HLSL: GpuSceneLeafClassifyPush. Three BDA pointers then the counts uint4.
-// PACKING RULE (see InstanceCullGpuPush): after an odd run of 8-byte
-// pointers the counts uint4 is NOT rounded to 16, so it sits at offset 24.
+// HLSL: GpuSceneLeafClassifyPush. Four BDA pointers then the counts uint4
+// (the classify stage also zeroes the active-leaf counter the compact stage
+// accumulates, so it carries the counter pointer too).
 struct LeafClassifyPush {
     uint64_t leaves = 0;
     uint64_t views = 0;
     uint64_t masks = 0;
+    uint64_t counters = 0;
     glm::uvec4 counts{0u}; // x leafCount, y viewCount, z/w reserved
 };
-static_assert(sizeof(LeafClassifyPush) == 40);
-static_assert(offsetof(LeafClassifyPush, counts) == 24);
+static_assert(sizeof(LeafClassifyPush) == 48);
+static_assert(offsetof(LeafClassifyPush, counts) == 32);
 
 } // namespace tour::gpu_scene

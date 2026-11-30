@@ -51,12 +51,17 @@ groupshared uint s_waveActive[(LEAF_COMPACT_BLOCK + 31u) / 32u];
 groupshared uint s_blockBase;
 
 [numthreads(LEAF_COMPACT_BLOCK, 1, 1)]
-void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
-    // Reset the single counter on the first thread of the first group only,
-    // so the InterlockedAdd below starts from zero every frame.
-    if (gid.x == 0u && tid.x == 0u && (pcS.counts.z & 1u) != 0u) {
-        pcS.counters.Get().activeLeafCount = 0u;
-    }
+void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID) {
+    // tid.x is GROUP-LOCAL (0..LEAF_COMPACT_BLOCK-1): leafIndex, the wave
+    // index, and the "thread zero" gate below all rely on that. Using
+    // SV_DispatchThreadID here double-counted gid.x*BLOCK into leafIndex,
+    // indexed s_waveActive out of bounds for groups > 0, and made only one
+    // invocation in the whole dispatch (global tid.x==0) do the atomic
+    // reservation — so only group 0 ever contributed to the counter.
+    //
+    // No in-shader counter reset: the classify stage (the dispatch before
+    // this one) zeroes the counter, and the EmitGlobalMemoryBarrier between
+    // the two dispatches orders that reset ahead of these InterlockedAdds.
 
     const uint leafIndex = gid.x * LEAF_COMPACT_BLOCK + tid.x;
     uint mask = 0u;

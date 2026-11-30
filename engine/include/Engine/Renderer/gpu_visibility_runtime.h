@@ -197,6 +197,7 @@ class GpuVisibilityRuntime {
         classify.leaves = leaves;
         classify.views = viewsBda;
         classify.masks = masks;
+        classify.counters = counters;
         classify.counts = glm::uvec4(f.leafCount, f.viewCount, 0u, 0u);
 
         compact = {};

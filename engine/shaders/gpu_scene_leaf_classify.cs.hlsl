@@ -27,11 +27,17 @@ struct GpuSceneCullViews {
 struct GpuSceneLeafMasks {
     uint masks[GPU_SCENE_MAX_ROW_SLOTS];
 };
+// Shared with gpu_scene_leaf_compact.cs.hlsl (single device counter).
+struct GpuLeafCounters {
+    uint activeLeafCount;
+    uint3 reserved;
+};
 
 struct GpuSceneLeafClassifyPush {
     GPU_PTR_READ(GpuSceneLeaves) leaves;
     GPU_PTR_READ(GpuSceneCullViews) views;
     GPU_PTR_WRITE(GpuSceneLeafMasks) masks;
+    GPU_PTR_WRITE(GpuLeafCounters) counters;
     uint4 counts; // x leafCount, y viewCount, z/w reserved
 };
 GPU_PUSH(GpuSceneLeafClassifyPush, pcS);
@@ -60,7 +66,15 @@ bool LeafInView(GpuSceneLeaf leaf, GpuSceneCullView view) {
 }
 
 [numthreads(64, 1, 1)]
-void mainCS(uint3 tid : SV_DispatchThreadID) {
+void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
+    // Reset the active-leaf counter that the compact stage accumulates with
+    // InterlockedAdd. This is a SEPARATE dispatch from the compact, ordered by
+    // the EmitGlobalMemoryBarrier between them, so the reset cannot race the
+    // adds (the compact shader therefore needs no reset write of its own).
+    if (gid.x == 0u && tid.x == 0u) {
+        pcS.counters.Get().activeLeafCount = 0u;
+    }
+
     const uint leafIndex = tid.x;
     if (leafIndex >= pcS.counts.x || leafIndex >= GPU_SCENE_MAX_ROW_SLOTS)
         return;
