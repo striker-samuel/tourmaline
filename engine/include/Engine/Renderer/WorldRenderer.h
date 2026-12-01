@@ -2811,7 +2811,11 @@ class WorldRenderer : public IRenderer {
         // the GPU shader reads the instance table directly instead of a node map.
         uint32_t instanceSlot = 0;
         uint32_t instanceGeneration = 0;
+        // Dense Database.leaves slot the owning instance belongs to (for the
+        // broad-phase leaf cull). InvalidIndex = no leaf membership (fail open).
+        uint32_t leafSlot = tour::gpu_scene::InvalidIndex;
     };
+    static_assert(sizeof(GpuSceneTransparentSource) == 24);
     GpuSceneTransparentSource* m_gpuSceneTransparentSources = nullptr;
     uint32_t m_gpuSceneTransparentSourceCount = 0;
     size_t m_gpuSceneTransparentSourceCapacity = 0;
@@ -2874,6 +2878,10 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentDispatchBuffers{};
     size_t m_gpuTransparentDispatchBytes = 0;
+    // Per-frame per-leaf-slot visibility mask (broad-phase leaf cull).
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentLeafMaskBuffers{};
+    std::array<size_t, smvk::limits::MaxFramesInFlight> m_gpuTransparentLeafMaskBytes{};
     // Render-graph logical wrappers for the three buffers that cross the
     // compute -> Main boundary (command stream, reordered work, draw count).
     std::array<smvk::BufferHandle, smvk::limits::MaxFramesInFlight>
@@ -2944,6 +2952,14 @@ class WorldRenderer : public IRenderer {
                                      const glm::vec3& camFwd,
                                      float nearPlane,
                                      float farPlane);
+    // Stage B broad-phase diagnostic: run the bin (blocking) and compare its
+    // buckets against the CPU leaf-cull + sphere-cull + depth oracle.
+    void RunTransparentLeafCullDiag(uint32_t frameIndex,
+                                    const glm::vec3& camPos,
+                                    const glm::vec3& camFwd,
+                                    float nearPlane,
+                                    float farPlane,
+                                    const std::array<glm::vec4, 6>& inwardPlanes);
     // One immutable generation mask per acquired flight. A zero entry is
     // legacy-owned; other entries are admitted instance generations. Its
     // BDA is an extra compute input, never a second draw source.

@@ -14361,6 +14361,55 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     if (!ensure(dispatch, m_gpuTransparentDispatchBytes, dispatchBytes, "gpu transparent dispatch"))
         return false;
 
+    // Broad-phase leaf visibility mask (per leaf slot, fail-open). Computed on
+    // the CPU each frame over the ~leafCount spatial leaves (O(leaves), not
+    // O(sources)); consumed by the bin shader to skip invisible-leaf gathers.
+    auto& leafMask = m_gpuTransparentLeafMaskBuffers[frameIndex];
+    const size_t leafMaskBytes = size_t(m_gpuSceneDatabase.leaves.Size()) * sizeof(uint32_t);
+    if (leafMaskBytes != 0u) {
+        if (!ensure(leafMask,
+                    m_gpuTransparentLeafMaskBytes[frameIndex],
+                    leafMaskBytes,
+                    "gpu transparent leaf mask"))
+            return false;
+        std::vector<uint32_t> visible(m_gpuSceneDatabase.leaves.Size(), 1u);
+        const auto& leaves = m_gpuSceneDatabase.leaves.Rows();
+        const glm::dvec3 camD(camPos);
+        for (uint32_t slot = 0; slot < leaves.size(); ++slot) {
+            if (leaves[slot].identity.y != 1u)
+                continue;
+            const tour::gpu_scene::Leaf& L = leaves[slot].value;
+            if ((L.range.z & tour::gpu_scene::LeafFlagBoundsComplete) == 0u)
+                continue; // incomplete bounds fail open
+            const glm::dvec3 center = tour::math::JoinDoubleFloat(L.worldCenter) - camD;
+            const glm::dvec3 extents(L.halfExtents);
+            if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) ||
+                !std::isfinite(extents.x) || !std::isfinite(extents.y) ||
+                !std::isfinite(extents.z) || extents.x < 0.0 || extents.y < 0.0 || extents.z < 0.0)
+                continue;
+            bool culled = false;
+            for (uint32_t p = 0; p < 6u; ++p) {
+                const glm::dvec3 n(inwardPlanes[p]);
+                const double reach = glm::dot(glm::abs(n), extents);
+                const double d = glm::dot(n, center) + double(inwardPlanes[p].w);
+                if (!std::isfinite(d) || !std::isfinite(reach))
+                    break; // fail open
+                const double slack = 0.01 + 2e-6 * (std::abs(d) + reach + 1.0);
+                if (d + reach < -slack) {
+                    culled = true;
+                    break;
+                }
+            }
+            if (culled)
+                visible[slot] = 0u;
+        }
+        m_context->UploadDataToBuffer(leafMask,
+                                      visible.data(),
+                                      leafMaskBytes,
+                                      smvk::PipelineStageBit_Compute,
+                                      smvk::AccessFlags::ShaderRead);
+    }
+
     // Push ABIs.
     const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex);
     tour::gpu_scene::TransparentSelectPush selectPush{};
@@ -14380,6 +14429,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     tour::gpu_scene::TransparentBinPush binPush{};
     binPush.sources = m_context->GetBufferDeviceAddress(m_gpuTransparentSourceBuffer);
     binPush.instances = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex).instances;
+    binPush.leafMask = leafMaskBytes != 0u ? m_context->GetBufferDeviceAddress(leafMask) : 0u;
     binPush.buckets = m_context->GetBufferDeviceAddress(buckets);
     binPush.validBlockCounts = m_context->GetBufferDeviceAddress(validBlockCounts);
     const tour::math::DoubleFloat3 origin = tour::math::SplitDoubleFloat(glm::dvec3(camPos));
@@ -14535,6 +14585,104 @@ bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
     // The grand total stays GPU-resident at bucketTotals[bucketCount]; Main
     // reads it via DrawIndexedIndirectCount (no host readback).
     return true;
+}
+
+void WorldRenderer::RunTransparentLeafCullDiag(uint32_t frameIndex,
+                                               const glm::vec3& camPos,
+                                               const glm::vec3& camFwd,
+                                               float nearPlane,
+                                               float farPlane,
+                                               const std::array<glm::vec4, 6>& inwardPlanes) {
+    TransparentGpuChainFrame frame{};
+    if (!PrepareTransparentGpuChain(
+            frameIndex, camPos, camFwd, nearPlane, farPlane, inwardPlanes, frame))
+        return;
+    const uint32_t sourceCount = frame.sourceCount;
+    auto& buckets = m_gpuTransparentBucketBuffers[frameIndex];
+
+    // Run the bin pass blocking and read back the buckets.
+    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+        cmd.BindComputePipeline(*frame.bin);
+        cmd.PushConstants(0, sizeof(frame.binPush), &frame.binPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(frame.blockCount, 1u, 1u);
+    });
+    std::vector<uint32_t> gpuBuckets(sourceCount);
+    if (!m_context->DownloadDataFromBuffer(
+            buckets, gpuBuckets.data(), gpuBuckets.size() * sizeof(uint32_t)))
+        return;
+
+    // CPU oracle: leaf cull -> sphere cull -> depth bucket (mirrors the bin).
+    const glm::dvec3 camD(camPos);
+    const auto& leafRows = m_gpuSceneDatabase.leaves.Rows();
+    const auto& instRows = m_gpuSceneDatabase.instances.Rows();
+    const auto sphereCulled = [&](const tour::gpu_scene::Instance& inst) {
+        const glm::dvec3 p = tour::math::JoinDoubleFloat(inst.worldPosition);
+        const glm::dvec3 bx(inst.basisX), by(inst.basisY), bz(inst.basisZ);
+        const glm::dvec3 local(inst.localSphere);
+        const glm::dvec3 center = p + bx * local.x + by * local.y + bz * local.z - camD;
+        const double f = std::sqrt(glm::dot(bx, bx) + glm::dot(by, by) + glm::dot(bz, bz));
+        const double radius = f * double(inst.localSphere.w);
+        for (uint32_t q = 0; q < 6u; ++q) {
+            const glm::dvec3 n(inwardPlanes[q]);
+            const double d = glm::dot(n, center) + double(inwardPlanes[q].w);
+            const double slack = 0.02 + 2e-6 * (std::abs(d) + radius + 1.0);
+            if (d < -(radius + slack))
+                return true;
+        }
+        return false;
+    };
+    const auto leafCulled = [&](const tour::gpu_scene::Leaf& L) {
+        if ((L.range.z & tour::gpu_scene::LeafFlagBoundsComplete) == 0u)
+            return false;
+        const glm::dvec3 center = tour::math::JoinDoubleFloat(L.worldCenter) - camD;
+        const glm::dvec3 extents(L.halfExtents);
+        for (uint32_t q = 0; q < 6u; ++q) {
+            const glm::dvec3 n(inwardPlanes[q]);
+            const double reach = glm::dot(glm::abs(n), extents);
+            const double d = glm::dot(n, center) + double(inwardPlanes[q].w);
+            const double slack = 0.01 + 2e-6 * (std::abs(d) + reach + 1.0);
+            if (d + reach < -slack)
+                return true;
+        }
+        return false;
+    };
+    uint64_t mismatch = 0;
+    uint32_t printed = 0;
+    for (uint32_t s = 0; s < sourceCount; ++s) {
+        const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
+        uint32_t expected = tour::gpu_scene::TransparentBucketInvalid;
+        const auto leaf =
+            m_gpuSceneSync.LeafForInstance({src.instanceSlot, src.instanceGeneration});
+        bool leafVisible = !leaf;
+        if (leaf && leaf.slot < leafRows.size() && leafRows[leaf.slot].identity.y == 1u)
+            leafVisible = !leafCulled(leafRows[leaf.slot].value);
+        if (leafVisible && src.instanceSlot < instRows.size()) {
+            const auto& ir = instRows[src.instanceSlot];
+            if (ir.identity.y == 1u && ir.identity.x == src.instanceGeneration &&
+                !sphereCulled(ir.value)) {
+                const glm::mat4& model = m_world->m_hierarchy.globalTransform[src.node];
+                const glm::vec3 center{model[3][0], model[3][1], model[3][2]};
+                const double depth = double(glm::dot(center - camPos, camFwd));
+                expected = tour::gpu_scene::TransparentDepthBucket(
+                    depth, nearPlane, farPlane, tour::gpu_scene::TransparentBucketCount);
+            }
+        }
+        if (gpuBuckets[s] != expected) {
+            ++mismatch;
+            if (printed++ < 8) {
+                std::fprintf(stderr,
+                             "[LeafCullDiag] s=%u leafSlot=%u gpu=%u expected=%u\n",
+                             s,
+                             src.leafSlot,
+                             gpuBuckets[s],
+                             expected);
+            }
+        }
+    }
+    std::fprintf(stderr,
+                 "[LeafCullDiag] sources=%u MISMATCH=%llu\n",
+                 sourceCount,
+                 (unsigned long long)mismatch);
 }
 
 void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
@@ -16847,8 +16995,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 transparentCompatibleCount += transparentCompatible ? 1u : 0u;
                 if (transparentCompatible &&
                     m_gpuSceneTransparentSourceCount < m_gpuSceneTransparentSourceCapacity) {
+                    const tour::gpu_scene::Handle<tour::gpu_scene::Leaf> leaf =
+                        m_gpuSceneSync.LeafForInstance(instance);
                     m_gpuSceneTransparentSources[m_gpuSceneTransparentSourceCount++] = {
-                        item.node, item.mesh, item.material, instance.slot, instance.generation};
+                        item.node,
+                        item.mesh,
+                        item.material,
+                        instance.slot,
+                        instance.generation,
+                        leaf ? leaf.slot : tour::gpu_scene::InvalidIndex};
                 }
                 // GPU work carries this per-instance flag, and the
                 // indirect builder emits the work in exactly one fixed PSO
@@ -22073,6 +22228,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                           m_sceneNearClip,
                                                           m_sceneFarClip,
                                                           inwardPlanes);
+        if (std::getenv("TOURMALINE_LEAF_CULL_DIAG")) {
+            static bool s_leafDiag = false;
+            if (!s_leafDiag) {
+                s_leafDiag = true;
+                RunTransparentLeafCullDiag(fb.frameIndex,
+                                           m_cameraPositioner.cameraPosition_,
+                                           m_cameraPositioner.getForward(),
+                                           m_sceneNearClip,
+                                           m_sceneFarClip,
+                                           inwardPlanes);
+            }
+        }
     }
     const smvk::BufferHandle sceneTransparentCommands =
         sceneTransparentActive

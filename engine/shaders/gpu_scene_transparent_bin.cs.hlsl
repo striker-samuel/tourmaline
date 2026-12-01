@@ -23,6 +23,7 @@ struct GpuSceneTransparentSource {
     uint materialId;
     uint instanceSlot;
     uint instanceGeneration;
+    uint leafSlot; // dense Database.leaves slot (InvalidIndex = fail open)
 };
 
 struct GpuSceneTransparentSources {
@@ -35,10 +36,12 @@ struct GpuSceneBuckets {
     uint buckets[GPU_SCENE_MAX_ROW_SLOTS];
 };
 struct BlockCounts { uint values[GPU_SCENE_MAX_BLOCKS]; };
+struct LeafMask { uint visible[GPU_SCENE_MAX_ROW_SLOTS]; };
 
 struct GpuSceneTransparentBinPush {
     GPU_PTR_READ(GpuSceneTransparentSources) sources;
     GPU_PTR_READ(GpuSceneInstances) instances;
+    GPU_PTR_READ(LeafMask) leafMask;
     GPU_PTR_WRITE(GpuSceneBuckets) buckets;
     GPU_PTR_WRITE(BlockCounts) validBlockCounts;
     DoubleFloat3 origin;        // camera world position (split double-float)
@@ -64,7 +67,11 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint b = GPU_SCENE_INVALID;
     if (i < pc.counts.x && i < GPU_SCENE_MAX_ROW_SLOTS) {
         const GpuSceneTransparentSource src = pc.sources.Get().sources[i];
-        if (src.instanceSlot < GPU_SCENE_MAX_ROW_SLOTS) {
+        // Broad-phase leaf cull: skip the instance gather entirely for sources
+        // whose spatial leaf is invisible this frame.
+        const bool leafVisible = src.leafSlot >= GPU_SCENE_MAX_ROW_SLOTS ||
+                                 pc.leafMask.Get().visible[src.leafSlot] != 0u;
+        if (leafVisible && src.instanceSlot < GPU_SCENE_MAX_ROW_SLOTS) {
             const GpuSceneInstanceRow row = pc.instances.Get().rows[src.instanceSlot];
             if (row.identity.x == src.instanceGeneration && row.identity.y == 1u) {
                 const GpuSceneInstance inst = row.value;

@@ -21,6 +21,7 @@ struct GpuSceneTransparentSource {
     uint materialId;
     uint instanceSlot;
     uint instanceGeneration;
+    uint leafSlot; // dense Database.leaves slot (broad-phase cull)
 };
 struct TransparentSources { GpuSceneTransparentSource rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Instances { GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };

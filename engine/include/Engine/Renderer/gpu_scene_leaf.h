@@ -123,6 +123,16 @@ class LeafRegistry {
     [[nodiscard]] size_t LeafCount() const noexcept {
         return leaves_.size();
     }
+    // The leaf a live instance currently belongs to (empty if the instance has
+    // no published leaf membership). The returned Handle<Leaf>.slot is the
+    // dense Database.leaves slot; generation validates the row on the GPU.
+    [[nodiscard]] Handle<Leaf> LeafForInstance(InstanceId id) const {
+        const auto it = membership_.find(Pack(id));
+        if (it == membership_.end())
+            return {};
+        const auto li = leaves_.find(it->second);
+        return li == leaves_.end() ? Handle<Leaf>{} : li->second.leaf;
+    }
     [[nodiscard]] size_t PendingLeafCount() const noexcept {
         return dirty_.size();
     }

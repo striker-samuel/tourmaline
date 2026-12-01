@@ -498,7 +498,8 @@ class WorldSynchronizer {
             }();
             uint32_t skipStaleIndex = 0, skipNoKey = 0, skipNoCluster = 0, skipNoOwner = 0;
             for (const World::RenderItem& item : world.drawItems) {
-                if (item.node >= nodeKeyCount_ || item.node >= world.m_hierarchy.globalTransform.size() ||
+                if (item.node >= nodeKeyCount_ ||
+                    item.node >= world.m_hierarchy.globalTransform.size() ||
                     item.mesh >= world.meshLocations.size()) {
                     if (s_diag)
                         ++skipStaleIndex;
@@ -536,7 +537,8 @@ class WorldSynchronizer {
                 // factor every frame, so no per-camera CPU publication is
                 // required for the fade band.
                 record.flags = static_cast<uint32_t>(item.flags);
-                if (tour::transformhierarchy::IsDitherCloseupNode(world.m_hierarchy, int(item.node)))
+                if (tour::transformhierarchy::IsDitherCloseupNode(world.m_hierarchy,
+                                                                  int(item.node)))
                     record.flags |= kDitherCloseupFlags;
                 // Per-instance pipeline classification, independent of
                 // mesh sharing. Keep legacy admission until both raster
@@ -695,6 +697,10 @@ class WorldSynchronizer {
     }
     [[nodiscard]] size_t LeafCount() const {
         return leafRegistry_.LeafCount();
+    }
+    // The leaf a live instance belongs to (empty = no published membership).
+    [[nodiscard]] Handle<Leaf> LeafForInstance(SceneRegistry::InstanceId id) const {
+        return leafRegistry_.LeafForInstance(id);
     }
     [[nodiscard]] SceneRegistry::InstanceId Find(SourceKey k) const {
         return registry_.Find(k);
