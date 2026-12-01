@@ -9,22 +9,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TOUR_C_CATALOG_ABI_VERSION 1u
+#define TOUR_C_CATALOG_ABI_VERSION 2u
 
-// Kind values are the deployed appmanifest/pak identity ABI. Do not renumber.
+// Kind values match the SMPA catalog ABI; zero is Nil and gaps are reserved.
 enum tour_c_asset_kind {
     TOUR_C_KIND_NIL = 0,
-    TOUR_C_KIND_SCENE = 1,
-    TOUR_C_KIND_TEXTURE = 2,
-    TOUR_C_KIND_MESH = 3,
-    TOUR_C_KIND_SOUND = 4,
-    TOUR_C_KIND_SHADER = 5,
-    TOUR_C_KIND_GI = 6,
-    TOUR_C_KIND_AUDIOGRAPH = 7,
-    TOUR_C_KIND_SPRITESET = 8,
-    TOUR_C_KIND_STATEMACHINE = 9,
-    TOUR_C_KIND_NAVMESH = 10,
-    TOUR_C_KIND_SHAPE = 11
+    TOUR_C_KIND_SCENE = 10,
+    TOUR_C_KIND_MESH = 20,
+    TOUR_C_KIND_SHAPE = 21,
+    TOUR_C_KIND_TEXTURE = 41,
+    TOUR_C_KIND_SHADER = 42,
+    TOUR_C_KIND_SPRITESET = 43,
+    TOUR_C_KIND_GI = 63,
+    TOUR_C_KIND_SOUND = 100,
+    TOUR_C_KIND_AUDIOGRAPH = 101,
+    TOUR_C_KIND_STATEMACHINE = 121,
+    TOUR_C_KIND_NAVMESH = 122
 };
 
 // NUL-terminated strings are borrowed from the generated project_c.h.

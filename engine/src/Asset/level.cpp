@@ -90,6 +90,9 @@ bool BuildLevelBlob(std::string_view name,
                     std::span<const LevelSubInput> subs,
                     std::vector<uint8_t>& out) {
     out.clear();
+    for (const LevelSubInput& s : subs)
+        if (!tour::asset::IsPakAssetKind(s.kind))
+            return false;
     out.reserve(16 + name.size() + sceneKey.size() + 64);
     PutU32(out, kLevelMagic);
     PutStr(out, name);
@@ -134,7 +137,7 @@ bool ParseLevelBlob(std::span<const uint8_t> blob, LevelBlob& out) {
     std::vector<std::string> keys(subCount);
     for (uint32_t i = 0; i < subCount; ++i) {
         const uint32_t kind = c.u32();
-        if (kind < 1 || kind > 10)
+        if (!tour::asset::IsPakAssetKind(PakAssetKind(kind)))
             return false; // unknown kind: fail closed (recook)
         kinds[i] = PakAssetKind(kind);
         keys[i] = c.str();

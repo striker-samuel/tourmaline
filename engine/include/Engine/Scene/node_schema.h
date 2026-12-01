@@ -44,6 +44,7 @@
 namespace smvk {
 
 enum class SchemaFieldType : uint32_t {
+    Nil = 0,
     F32 = 1,
     I32 = 2,
     U32 = 3,

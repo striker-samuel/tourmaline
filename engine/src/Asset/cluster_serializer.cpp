@@ -2896,7 +2896,7 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t kind = c.u32();
         const std::string name = c.str();
-        if (!c.ok || kind > 5 || name.empty() || name.size() > 512) {
+        if (!c.ok || kind == 0 || kind > static_cast<uint32_t>(GiBinding::Kind::GiVolume) || name.empty() || name.size() > 512) {
             err = "bad gi registry entry";
             return false;
         }

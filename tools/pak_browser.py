@@ -2,14 +2,14 @@
 # Copyright (c) 2026 Samuel Martin
 # SPDX-License-Identifier: MIT
 
-"""Tourmaline package browser for SMP8 .pak archives and appmanifest 2 .tapp files.
+"""Tourmaline package browser for SMPA .pak archives and appmanifest 2 .tapp files.
 
 GUI: python tools/pak_browser.py [file.pak | project.tapp ...]
 CLI: python tools/pak_browser.py --cli-dump project.tapp
      python tools/pak_browser.py --cli-validate project.tapp
 
 The .tapp is a release pointer (entry scene and ordered package names);
-asset identities live in each package's #ids blob. SMP8 verifies the TOC at
+asset identities live in each package's #ids blob. SMPA verifies the TOC at
 open and verifies each stored payload independently on demand. CLI validation
 checks every page as well as the metadata, without requiring PyQt6 or lz4.
 """
@@ -24,8 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 # See Engine/Asset/pak.h, appmanifest.h and docs/pak_vnext.md.
-KPAK_MAGIC = 0x38504D53  # SMP8
-KPAK_FOOTER_MAGIC = 0x384D504B  # KPM8
+KPAK_MAGIC = 0x41504D53  # SMPA
+KPAK_FOOTER_MAGIC = 0x414D504B  # KPMA
 KHEADER_SIZE = 32
 KFOOTER_SIZE = 24
 KTOC_FIXED = 44  # hash, kind, flags, offset, size, slot, contentCrc, pathLen
@@ -33,36 +33,58 @@ KALIGN = 16
 FLAG_LZ4 = 1
 
 KINDS = {
-    1: "Scene", 2: "Mesh", 3: "Material", 4: "Texture",
-    5: "Light", 6: "Gi", 7: "Camera", 8: "Decal",
-    9: "Terrain", 10: "Level", 11: "Sound", 12: "Shader",
-    13: "Plan", 14: "Schema", 15: "Identity", 16: "AudioGraph",
-    17: "SpriteSet", 18: "StateMachine", 19: "NavMesh", 20: "Sdf",
-    21: "Shape", 22: "ShapePlacements", 23: "MapTile", 24: "MapManifest",
-    25: "EnvTile", 26: "Anim",
+    0: "Nil",
+    10: "Scene",
+    11: "Level",
+    12: "WorldManifest",
+    20: "Mesh",
+    21: "Shape",
+    22: "Sdf",
+    23: "ShapePlacements",
+    24: "BakedPlacement",
+    40: "Material",
+    41: "Texture",
+    42: "Shader",
+    43: "SpriteSet",
+    60: "Light",
+    61: "Camera",
+    62: "Decal",
+    63: "Gi",
+    80: "Terrain",
+    81: "MapManifest",
+    82: "MapTile",
+    83: "EnvTile",
+    100: "Sound",
+    101: "AudioGraph",
+    120: "Anim",
+    121: "StateMachine",
+    122: "NavMesh",
+    140: "Plan",
+    141: "Schema",
+    142: "Identity",
 }
 KIND_BY_NAME = {name: kind for kind, name in KINDS.items()}
 # The kinds PakServeVfsBytes serves by VFS path (keep in lockstep with
 # engine/src/Asset/pak.cpp's blob-kind list).
-VFS_KINDS = frozenset((4, 11, 12, 16, 17, 18, 19, 20, 21, 26))
-# The catalog kind ABI: byte 0 is Nil — the invalid/unset kind, never
-# stored; the real kinds start at 1. Kept in lockstep with the engine's
-# kCatalogKind* constants (engine/include/Engine/Asset/appmanifest.h);
-# new kinds APPEND here too.
-CATALOG_KINDS = (
-    "nil",
-    "scene",
-    "texture",
-    "mesh",
-    "sound",
-    "shader",
-    "gi",
-    "audiograph",
-    "spriteset",
-    "statemachine",
-    "navmesh",
-    "shape",
-)
+VFS_KINDS = frozenset(KIND_BY_NAME[name] for name in (
+    "Texture", "Sound", "Shader", "AudioGraph", "SpriteSet", "StateMachine",
+    "NavMesh", "Sdf", "Shape", "Anim"))
+# Catalog wire kinds share the pak numbering; only these kinds carry IDs.
+CATALOG_KINDS = {
+    0: "nil",
+    10: "scene",
+    20: "mesh",
+    21: "shape",
+    41: "texture",
+    42: "shader",
+    43: "spriteset",
+    63: "gi",
+    100: "sound",
+    101: "audiograph",
+    121: "statemachine",
+    122: "navmesh",
+}
+CATALOG_KIND_BY_NAME = {name: kind for kind, name in CATALOG_KINDS.items()}
 
 KTX2_PREFIX = bytes([0xAB, 0x4B, 0x54, 0x58, 0x20])
 KTX2_SUFFIX = bytes([0xBB, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -214,7 +236,7 @@ def parse_pak(source: str, data: bytes) -> PakFile:
     pak.flags, pak.toc_offset, pak.toc_count = flags, toc_off, toc_count
     pak.header_reserved = reserved
     if magic != KPAK_MAGIC:
-        pak.error = f"bad magic 0x{magic:08X} (expected SMP8; recook stale packages)"
+        pak.error = f"bad magic 0x{magic:08X} (expected SMPA; recook stale packages)"
         return pak
     foff = len(data) - KFOOTER_SIZE
     f_toc_off, f_toc_count, f_crc, f_magic = struct.unpack_from(
@@ -224,7 +246,7 @@ def parse_pak(source: str, data: bytes) -> PakFile:
     pak.footer_crc_stored = f_crc
     pak.header_footer_match = (f_toc_off, f_toc_count) == (toc_off, toc_count)
     if f_magic != KPAK_FOOTER_MAGIC:
-        pak.error = "bad footer magic (expected KPM8)"
+        pak.error = "bad footer magic (expected KPMA)"
         return pak
     if not pak.header_footer_match:
         pak.error = "header/footer TOC mismatch"
@@ -251,6 +273,9 @@ def parse_pak(source: str, data: bytes) -> PakFile:
             "<QIIQQIII", toc, off
         )
         off += KTOC_FIXED
+        if kind == 0 or kind not in KINDS:
+            pak.error = f"TOC entry {i}: Nil or unknown asset kind {kind}"
+            return pak
         if plen > 4096 or plen > len(toc) - off:
             pak.error = f"TOC entry {i}: invalid path length"
             return pak
@@ -392,7 +417,7 @@ def decode_ids(payload: bytes) -> dict:
             # mirror): a nonzero id, a non-Nil kind inside the ABI,
             # and the scene-name rule — names ride SCENE rows only
             # (kind 1 since the Nil-is-zero shift, PR #64).
-            if not asset_id or kind < 1 or kind >= len(CATALOG_KINDS) or (name and kind != 1):
+            if not asset_id or kind == 0 or kind not in CATALOG_KINDS or (name and kind != CATALOG_KIND_BY_NAME["scene"]):
                 raise ValueError("invalid identity row")
             rows.append({
                 "id": f"0x{asset_id:X}", "kind": CATALOG_KINDS[kind],
@@ -406,7 +431,7 @@ def decode_ids(payload: bytes) -> dict:
 
 
 def package_id_info(pak: PakFile) -> dict:
-    e = next((e for e in pak.entries if e.kind == 15 and e.path == "#ids"), None)
+    e = next((e for e in pak.entries if e.kind == KIND_BY_NAME["Identity"] and e.path == "#ids"), None)
     if e is None:
         return {"error": "missing #ids identity table (recook for appmanifest 2)"}
     payload, note = pak.payload(e)
@@ -561,9 +586,9 @@ def decode_gi(payload: bytes) -> dict:
     for _ in range(n):
         kind = c.u32()
         name = c.string()
-        if not c.ok or kind not in (0, 1) or not name:
+        if not c.ok or kind not in (1, 2, 3, 4, 5, 6) or not name:
             return {"error": "bad gi registry entry"}
-        rows.append({"kind": ("probes" if kind == 0 else "lightmap"), "name": name})
+        rows.append({"kind": {1: "probes", 2: "lightmap", 3: "regmanifest", 4: "givolumemanifest", 5: "cubemap", 6: "givolume"}[kind], "name": name})
     if not c.ok or c.o != len(payload):
         return {"error": "gi registry trailing bytes mismatch", "rows": rows}
     return {"count": n, "rows": rows}
@@ -691,7 +716,7 @@ def cli_dump(path: str, validate: bool = False) -> int:
         return result
     pak = _read_pak(path)
     print(f"pak: {path} ({pak.size} B)")
-    print(f"header: SMP8 flags={pak.flags} tocOffset={pak.toc_offset} "
+    print(f"header: SMPA flags={pak.flags} tocOffset={pak.toc_offset} "
           f"tocCount={pak.toc_count}")
     print(f"footer: TOC CRC=0x{pak.footer_crc_stored:08X} "
           f"computed=0x{pak.footer_crc_computed:08X} "
@@ -779,7 +804,7 @@ if HAVE_QT:
     class PakBrowser(QMainWindow):
         def __init__(self, initial_paks: list[str] | None = None):
             super().__init__()
-            self.setWindowTitle("Tourmaline Package Browser - SMP8 + .tapp")
+            self.setWindowTitle("Tourmaline Package Browser - SMPA + .tapp")
             self.resize(1280, 800)
             self.mounts: list[Mount] = []
             self._build_ui()
@@ -1075,7 +1100,7 @@ if HAVE_QT:
                 ("file", f"{pak.source} ({pak.size} B)"),
                 (
                     "magic",
-                    f"SMP8 {'OK' if not pak.error else 'INVALID'} "
+                    f"SMPA {'OK' if not pak.error else 'INVALID'} "
                     f"(flags={pak.flags})".strip(),
                 ),
                 ("toc", f"offset={pak.toc_offset} count={pak.toc_count}"),
@@ -1181,20 +1206,20 @@ if HAVE_QT:
             try:
                 if note and not note.startswith('lz4:'):
                     lines.append('payload unavailable; decode skipped')
-                elif e.kind == 15:
+                elif e.kind == KIND_BY_NAME["Identity"]:
                     lines.append('identity table:')
                     lines += self._fmt_dict(decode_ids(payload))
-                elif e.kind == 4:
+                elif e.kind == KIND_BY_NAME["Texture"]:
                     d = decode_texture(payload)
                     lines += self._fmt_texture(d)
-                elif e.kind == 2:
+                elif e.kind == KIND_BY_NAME["Mesh"]:
                     d = decode_mesh(payload)
                     lines += self._fmt_dict(d)
-                elif e.kind == 6:
+                elif e.kind == KIND_BY_NAME["Gi"]:
                     d = decode_gi(payload)
                     lines.append("gi registry:")
                     lines += self._fmt_dict(d)
-                elif e.kind == 1:
+                elif e.kind == KIND_BY_NAME["Scene"]:
                     d = decode_scene_summary(payload)
                     lines.append("scene summary (no cluster build):")
                     lines += self._fmt_dict(d)
@@ -1293,7 +1318,7 @@ if HAVE_QT:
                     )
                     if e is not None:
                         payload, _ = m.pak.payload(e)
-                        d = decode_texture(payload) if e.kind == 4 else {}
+                        d = decode_texture(payload) if e.kind == KIND_BY_NAME["Texture"] else {}
                         lines.append(
                             f"blob:       [{e.kind_name}] offset={e.offset} stored={e.size} "
                             f"ktx={d.get('ktxBytes', '?')} B "

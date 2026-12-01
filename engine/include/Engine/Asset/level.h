@@ -14,7 +14,7 @@
 // discipline): NO FORMAT VERSIONS. A breaking change bumps the magic
 // char (LVL1 -> LVL2); readers reject on mismatch, content recooks.
 //
-//   u32 magic "LVL1" (0x314C564C LE)
+//   u32 magic "LVL2" (0x324C564C LE)
 //   u32 nameLen + name bytes        the level's own ID (scene-independent,
 //                                   e.g. "town" — the pak entry path is
 //                                   levels/<name>.level)
@@ -42,12 +42,12 @@
 
 namespace smvk {
 
-inline constexpr uint32_t kLevelMagic = 0x314C564Cu; // "LVL1" LE
+inline constexpr uint32_t kLevelMagic = 0x324C564Cu; // "LVL2" LE
 
 // One packed sub-blob record (parsed view; offset/size are
 // payload-relative).
 struct LevelSubBlob {
-    PakAssetKind kind = PakAssetKind::Scene;
+    PakAssetKind kind = PakAssetKind::Nil;
     std::string key; // canonical (vfs-path-shaped) address
     uint64_t offset = 0;
     uint64_t size = 0;
@@ -68,7 +68,7 @@ struct LevelBlob {
 
 // Builder input (one packed payload; bytes copied into the blob).
 struct LevelSubInput {
-    PakAssetKind kind = PakAssetKind::Scene;
+    PakAssetKind kind = PakAssetKind::Nil;
     std::string key;
     std::span<const uint8_t> bytes;
 };

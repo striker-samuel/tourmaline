@@ -38,15 +38,15 @@ def pak_bytes(entries):
 def ids_blob(scene="main"):
     path = b"world.tour"
     name = scene.encode()
-    # kind byte 1 = Scene under the #64 ABI (0 is Nil).
-    return (struct.pack("<IIIQBI", 0x52544449, 1, 1, 0x1001, 1, len(path))
+    # Scene kind in the current catalog ABI (0 is Nil).
+    return (struct.pack("<IIIQBI", 0x52544449, 1, 1, 0x1001, browser.CATALOG_KIND_BY_NAME["scene"], len(path))
             + path + struct.pack("<I", len(name)) + name)
 
 
 class BrowserTests(unittest.TestCase):
-    def test_smp8_and_lazy_crc(self):
-        data = pak_bytes([(11, "audio/example.wav", b"RIFFtest"),
-                          (15, "#ids", ids_blob())])
+    def test_smpa_and_lazy_crc(self):
+        data = pak_bytes([(browser.KIND_BY_NAME["Sound"], "audio/example.wav", b"RIFFtest"),
+                          (browser.KIND_BY_NAME["Identity"], "#ids", ids_blob())])
         pak = browser.parse_pak("demo.pak", data)
         self.assertTrue(pak.valid, pak.error)
         self.assertTrue(pak.crc_ok)
@@ -58,7 +58,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(browser.package_id_info(pak)["rows"][0]["scene"], "main")
 
     def test_bad_page_and_toc_are_independent(self):
-        original = pak_bytes([(11, "audio/example.wav", b"RIFFtest")])
+        original = pak_bytes([(browser.KIND_BY_NAME["Sound"], "audio/example.wav", b"RIFFtest")])
         corrupt = bytearray(original)
         corrupt[32] ^= 0x01
         pak = browser.parse_pak("bad.pak", bytes(corrupt))
@@ -72,7 +72,7 @@ class BrowserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "world.pak").write_bytes(
-                pak_bytes([(15, "#ids", ids_blob())]))
+                pak_bytes([(browser.KIND_BY_NAME["Identity"], "#ids", ids_blob())]))
             tapp = root / "release.tapp"
             tapp.write_text('appmanifest 2\nentry world.pak main\n'
                             '[paks]\nworld.pak\n')
@@ -86,8 +86,14 @@ class BrowserTests(unittest.TestCase):
 
     def test_old_epoch_rejected(self):
         raw = bytearray(pak_bytes([]))
-        raw[:4] = b"SMP4"
-        self.assertFalse(browser.parse_pak("old.pak", bytes(raw)).valid)
+        for magic in (b"SMP4", b"SMP8", b"SMP9"):
+            raw[:4] = magic
+            self.assertFalse(browser.parse_pak("old.pak", bytes(raw)).valid)
+
+    def test_reserved_kind_values_rejected(self):
+        for kind in (0, 13, 255):
+            self.assertFalse(browser.parse_pak("bad.pak", pak_bytes([(kind, "bad", b"x")])).valid)
+        self.assertEqual(browser.KINDS[0], "Nil")
 
 
 if __name__ == "__main__":

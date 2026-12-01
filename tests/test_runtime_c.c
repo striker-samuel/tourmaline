@@ -6,9 +6,9 @@
 #include <assert.h>
 #include <string.h>
 
-_Static_assert(TOUR_C_CATALOG_ABI_VERSION == 1, "catalog ABI");
-_Static_assert(TOUR_C_KIND_SCENE == 1, "deployed kind identity");
-_Static_assert(TOUR_C_KIND_NAVMESH == 10, "deployed kind identity");
+_Static_assert(TOUR_C_CATALOG_ABI_VERSION == 2, "catalog ABI");
+_Static_assert(TOUR_C_KIND_SCENE == 10, "deployed kind identity");
+_Static_assert(TOUR_C_KIND_NAVMESH == 122, "deployed kind identity");
 
 int main(void) {
     char error[256] = {0};

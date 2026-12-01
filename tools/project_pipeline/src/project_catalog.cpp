@@ -768,16 +768,16 @@ uint64_t CatalogFingerprintOf(const ProjectCatalog& c) {
         }
     };
     push(c.scenes, smvk::kCatalogKindScene);
-    push(c.textures, smvk::kCatalogKindTexture);
     push(c.meshes, smvk::kCatalogKindMesh);
-    push(c.sounds, smvk::kCatalogKindSound);
+    push(c.shapes, smvk::kCatalogKindShape);
+    push(c.textures, smvk::kCatalogKindTexture);
     push(c.shaders, smvk::kCatalogKindShader);
-    push(c.gi, smvk::kCatalogKindGi);
-    push(c.audiographs, smvk::kCatalogKindAudioGraph);
     push(c.spritesets, smvk::kCatalogKindSpriteSet);
+    push(c.gi, smvk::kCatalogKindGi);
+    push(c.sounds, smvk::kCatalogKindSound);
+    push(c.audiographs, smvk::kCatalogKindAudioGraph);
     push(c.statemachines, smvk::kCatalogKindStateMachine);
     push(c.navmeshes, smvk::kCatalogKindNavMesh);
-    push(c.shapes, smvk::kCatalogKindShape);
     return smvk::ComputeCatalogFingerprint(ids.data(), kinds.data(), paths.data(), ids.size());
 }
 
@@ -1063,22 +1063,22 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
     os << "};\n\n"
        << "// The asset KIND enum - the values are an ABI (the runtime's\n"
        << "// catalog-fingerprint fold + the .tapp validation agree on\n"
-       << "// these bytes; zero is Nil, real kinds start at one).\n"
+       << "// these bytes; zero is Nil, gaps are reserved).\n"
        << "enum class AssetKind : std::uint8_t {\n";
     // Enum labels are also a two-column collection: align their '='.
     EmitAlignedRows(os,
                     {{"Nil", "= 0,"},
-                     {"Scene", "= 1,"},
-                     {"Texture", "= 2,"},
-                     {"Mesh", "= 3,"},
-                     {"Sound", "= 4,"},
-                     {"Shader", "= 5,"},
-                     {"Gi", "= 6,"},
-                     {"AudioGraph", "= 7,"},
-                     {"SpriteSet", "= 8,"},
-                     {"StateMachine", "= 9,"},
-                     {"NavMesh", "= 10,"},
-                     {"Shape", "= 11,"}});
+                     {"Scene", "= 10,"},
+                     {"Mesh", "= 20,"},
+                     {"Shape", "= 21,"},
+                     {"Texture", "= 41,"},
+                     {"Shader", "= 42,"},
+                     {"SpriteSet", "= 43,"},
+                     {"Gi", "= 63,"},
+                     {"Sound", "= 100,"},
+                     {"AudioGraph", "= 101,"},
+                     {"StateMachine", "= 121,"},
+                     {"NavMesh", "= 122,"}});
     os << "};\n\n"
        << "// The FLAT TYPED CATALOG: plain compile-time POD records -\n"
        << "// no startup strings, no maps, no runtime discovery table.\n"
@@ -1106,16 +1106,16 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
                                     "\"\"},"});
             };
         addRows(c.scenes, "scenes", "Scene");
-        addRows(c.textures, "textures", "Texture");
         addRows(c.meshes, "meshes", "Mesh");
-        addRows(c.sounds, "sounds", "Sound");
+        addRows(c.shapes, "shapes", "Shape");
+        addRows(c.textures, "textures", "Texture");
         addRows(c.shaders, "shaders", "Shader");
-        addRows(c.gi, "gi", "Gi");
-        addRows(c.audiographs, "audiographs", "AudioGraph");
         addRows(c.spritesets, "spritesets", "SpriteSet");
+        addRows(c.gi, "gi", "Gi");
+        addRows(c.sounds, "sounds", "Sound");
+        addRows(c.audiographs, "audiographs", "AudioGraph");
         addRows(c.statemachines, "statemachines", "StateMachine");
         addRows(c.navmeshes, "navmeshes", "NavMesh");
-        addRows(c.shapes, "shapes", "Shape");
         EmitAlignedRows(os, rows);
     }
     os << "};\n\n"
@@ -1129,16 +1129,16 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
             os << "    std::string_view(\"" << CppStr(e.symbol) << "\"),\n";
     };
     emitSymbols(c.scenes);
-    emitSymbols(c.textures);
     emitSymbols(c.meshes);
-    emitSymbols(c.sounds);
+    emitSymbols(c.shapes);
+    emitSymbols(c.textures);
     emitSymbols(c.shaders);
-    emitSymbols(c.gi);
-    emitSymbols(c.audiographs);
     emitSymbols(c.spritesets);
+    emitSymbols(c.gi);
+    emitSymbols(c.sounds);
+    emitSymbols(c.audiographs);
     emitSymbols(c.statemachines);
     emitSymbols(c.navmeshes);
-    emitSymbols(c.shapes);
     os << "};\n\n"
        << "// The catalog identity fingerprint: FNV-1a64 over the rows'\n"
        << "// stable identity in emission order (appmanifest.h's\n"
@@ -1399,7 +1399,7 @@ std::string ComputeCatalogContentHash(const ProjectCatalog& c) {
     // the same reason); the kind tags + field separators make the
     // serialization unambiguous.
     std::string canonical;
-    canonical += "tourmaline-catalog-v1\n";
+    canonical += "tourmaline-catalog-v2\n";
     canonical += "name " + c.projectName + "\n";
     canonical += "project 0x" + Hex64(c.projectId) + "\n";
     canonical += "entry 0x" + Hex64(c.entryScene) + "\n";

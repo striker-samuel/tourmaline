@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Samuel Martin
 # SPDX-License-Identifier: MIT
-"""Compare Tourmaline SMP8 .pak or appmanifest v2 .tapp releases.
+"""Compare Tourmaline SMPA .pak or appmanifest v2 .tapp releases.
 
 Logical identities are keyed by persistent #ids asset ID, not filenames.
 Physical pages are keyed by mount index, kind and TOC path; CRC, codec,
