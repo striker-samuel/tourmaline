@@ -64,15 +64,16 @@ using WorldPageDecalHandle = smvk::Handle<SceneDecal>;
 // exactly-one semantics (ResolveGiBakes takes the first).
 struct GiBinding {
     enum class Kind : uint32_t {
-        Probe = 0,            // gi/<name>.sggi world-field octree
-        Lightmap = 1,         // gi/<name>.sglm lightmap atlas
-        RegManifest = 2,      // gi/<name>.regmanifest (regular volumes)
-        GiVolumeManifest = 3, // gi/<name>.givolumemanifest (legacy manifest channel)
-        Cubemap = 4,          // textures/cubemaps/<name>.cubemanifest
-        GiVolume = 5,         // gi/<path>.givolume — ONE GI volume, FULL VFS
+        Nil = 0,
+        Probe = 1,            // gi/<name>.sggi world-field octree
+        Lightmap = 2,         // gi/<name>.sglm lightmap atlas
+        RegManifest = 3,      // gi/<name>.regmanifest (regular volumes)
+        GiVolumeManifest = 4, // gi/<name>.givolumemanifest (legacy manifest channel)
+        Cubemap = 5,          // textures/cubemaps/<name>.cubemanifest
+        GiVolume = 6,         // gi/<path>.givolume — ONE GI volume, FULL VFS
                               // path (the per-volume scene binding)
     };
-    Kind kind = Kind::Probe;
+    Kind kind = Kind::Nil;
     std::string name;
 };
 

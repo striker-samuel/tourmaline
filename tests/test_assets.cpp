@@ -865,6 +865,13 @@ void TestPakMalformedBounds() {
         RawPak p = BuildRawPak(40, UINT64_MAX);
         Check(!OpenRaw(p), "pak.bounds.size.wrap.rejected");
     }
+    // Nil and unassigned semantic range gaps are never valid TOC entries.
+    for (uint32_t kind : {0u, 13u, 255u}) {
+        RawPak p = BuildRawPak(32, 16);
+        p.Put32(p.entryOff + 8, kind);
+        p.Reseat();
+        Check(!OpenRaw(p), "pak.bounds.kind-reserved-rejected");
+    }
     // Blob pointing INSIDE the header (offset 0, 8 bytes): in-bounds
     // for the image but outside the payload region - rejected.
     {
@@ -1295,8 +1302,8 @@ void TestPakSmp8() {
     // reader, content recooks from zero.
     {
         std::vector<uint8_t> smp7 = img;
-        const uint32_t oldMagic = 0x37504D53u;  // "SMP7"
-        const uint32_t oldFooter = 0x374D504Bu; // "KPM7"
+        const uint32_t oldMagic = 0x39504D53u;  // "SMP9"
+        const uint32_t oldFooter = 0x394D504Bu; // "KPM9"
         memcpy(smp7.data(), &oldMagic, 4);
         memcpy(smp7.data() + smp7.size() - 4, &oldFooter, 4);
         std::string err;

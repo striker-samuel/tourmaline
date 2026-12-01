@@ -46,7 +46,7 @@ are still required for actual re-simulation.
 
 ## Package inspection and editor regression surfaces
 
-- `tools/pak_browser.py --cli-dump <pak-or-tapp>` reports SMP8 TOC metadata and per-pak `#ids`; `--cli-validate` verifies each stored page's CRC as well as manifest/TOC integrity, without PyQt6 or GPU. The GUI needs PyQt6. Appmanifest v2 `.tapp` files contain only entry information and an ordered `[paks]` pointer; identity records live in the paks. See `docs/pak_vnext.md` and CPU-only `tests/test_pak_browser.py`.
+- `tools/pak_browser.py --cli-dump <pak-or-tapp>` reports SMPA TOC metadata and per-pak `#ids`; `--cli-validate` verifies each stored page's CRC as well as manifest/TOC integrity, without PyQt6 or GPU. The GUI needs PyQt6. Appmanifest v2 `.tapp` files contain only entry information and an ordered `[paks]` pointer; identity records live in the paks. See `docs/pak_vnext.md` and CPU-only `tests/test_pak_browser.py`.
 - The editor routes F8 baked irradiance through an inline `WorldRenderer` (one live viewport: active F8, other F8, then viewport 0 Lit), and propagates selection bounds there. `editor_asset_inspect.h` supports typed inspector routing and a 64-KiB read-only UTF-8 fallback for generic files; `editor_asset_browser_nav.h` hides internal cubemap/GI-cook tiles **only in the UI**. See `docs/editor_tour_and_context.md` and corresponding editor regression tests.
 
 ## Runtime layers (app/src — the project façade stack)
@@ -158,7 +158,7 @@ are still required for actual re-simulation.
   the dropped ids). GPU-less tests drive it through the public
   `clusterLoader` seam.
 
-- **THE PAK CONTAINER IS SMP8** (the paged break — docs/pak_vnext.md is
+- **THE PAK CONTAINER IS SMPA** (the paged break — docs/pak_vnext.md is
   the format reference): per-entry `contentCrc` verified LAZILY at
   `Payload()` fetch (a corrupt page throws AT the page, neighbors stay
   servable), the footer CRC covers ONLY the TOC (`VerifyAll()` is the
@@ -168,7 +168,7 @@ are still required for actual re-simulation.
   and the cooked MESH PLAN (`PakAssetKind::Plan` blob at `"#meshplan"`:
   the family→member join; the runtime join is a plan lookup, NEVER a
   TOC string scan — a missing plan/family = version skew = loud
-  recook failure). Every SMP7-or-older pak fails closed at the magic
+  recook failure). Every SMP9-or-older pak fails closed at the magic
   (content recooks from zero — standing policy, no compat reader).
   Also: the per-pak `"#schemas"` registry blob, and
   WorldPage::PromoteDeferredMeshLodFromPage reads promote bytes from the

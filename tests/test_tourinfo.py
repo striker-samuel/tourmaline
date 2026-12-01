@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CPU-only contract tests for tourinfo; reuse test_pak_browser's SMP8 fixtures."""
+"""CPU-only contract tests for tourinfo; reuse test_pak_browser's SMPA fixtures."""
 import importlib.util
 import io
 import json
@@ -21,9 +21,9 @@ def sample_pak():
     payload = bytearray(32)
     toc = bytearray()
     for slot, (kind, path, data) in enumerate([
-        (4, "textures/normal.ktx", b"texture"),
-        (11, "audio/click.wav", b"RIFF"),
-        (15, "#ids", struct.pack("<IIIQBI", 0x52544449, 1, 1, 0x1001, 3, 19)
+        (pak.KIND_BY_NAME["Texture"], "textures/normal.ktx", b"texture"),
+        (pak.KIND_BY_NAME["Sound"], "audio/click.wav", b"RIFF"),
+        (pak.KIND_BY_NAME["Identity"], "#ids", struct.pack("<IIIQBI", 0x52544449, 1, 1, 0x1001, pak.CATALOG_KIND_BY_NAME["texture"], 19)
          + b"textures/normal.ktx" + struct.pack("<I", 0))]):
         import zlib
         off = len(payload)

@@ -65,37 +65,26 @@ struct AppManifest {
 // The catalog identity KIND BYTES — an ABI shared by three writers:
 // the generated project.h's AssetKind enum values, the per-pak
 // identity tables' kind bytes, and the runtime's validation.
-// Zero is the invalid/unset kind; real kinds start at 1. New kinds APPEND.
+// Zero is Nil; real kinds match the semantic pak-kind ranges. Gaps are reserved.
 inline constexpr uint8_t kCatalogKindNil = 0;
-inline constexpr uint8_t kCatalogKindScene = 1;
-inline constexpr uint8_t kCatalogKindTexture = 2;
-inline constexpr uint8_t kCatalogKindMesh = 3;
-inline constexpr uint8_t kCatalogKindSound = 4;
-// PROJECT-AUTHORED SHADER assets (compiled .spv the project owns —
-// distinct from the ENGINE-NATIVE set the engine-shaders.pak carries;
-// project recipes never control mandatory engine shader inclusion).
-inline constexpr uint8_t kCatalogKindShader = 5;
-// GI bake SETS (.givolumemanifest — a baked lighting set of one or
-// more GI volumes; loaded by GiKey through AssetManager::LoadGI,
-// blendable across two resident sets).
-inline constexpr uint8_t kCatalogKindGi = 6;
-// AUTHORED AUDIO GRAPHS (.audiograph — the audio system's node-graph
-// + cue asset; docs/audio_graph.md. The graph asset carries ALL of its
-// cues — the generated header additionally emits per-cue constants
-// bundling (graph id, cue ordinal) in project::audiocues).
-inline constexpr uint8_t kCatalogKindAudioGraph = 7;
-inline constexpr uint8_t kCatalogKindSpriteSet = 8;
-inline constexpr uint8_t kCatalogKindStateMachine = 9;
-inline constexpr uint8_t kCatalogKindNavMesh = 10;
-inline constexpr uint8_t kCatalogKindShape = 11;
+inline constexpr uint8_t kCatalogKindScene = 10;
+inline constexpr uint8_t kCatalogKindMesh = 20;
+inline constexpr uint8_t kCatalogKindShape = 21;
+inline constexpr uint8_t kCatalogKindTexture = 41;
+inline constexpr uint8_t kCatalogKindShader = 42;
+inline constexpr uint8_t kCatalogKindSpriteSet = 43;
+inline constexpr uint8_t kCatalogKindGi = 63;
+inline constexpr uint8_t kCatalogKindSound = 100;
+inline constexpr uint8_t kCatalogKindAudioGraph = 101;
+inline constexpr uint8_t kCatalogKindStateMachine = 121;
+inline constexpr uint8_t kCatalogKindNavMesh = 122;
 // The kind string <-> byte mapping ("scene"/"texture"/"mesh"/"sound"/
 // "shader"/"gi"/"audiograph"; false for any other spelling).
 [[nodiscard]] bool CatalogKindFromString(const std::string& kind, uint8_t& out);
 [[nodiscard]] const char* CatalogKindToString(uint8_t kind);
 
 // The CATALOG FINGERPRINT fold: FNV-1a64 over the rows in EMISSION
-// order (bucket order: scenes, textures, meshes, sounds, shaders,
-// gi; id-sorted within — the generator's exact emission sequence),
+// order (ascending kind byte, id-sorted within each bucket),
 // folding each row's STABLE IDENTITY: id (8 LE bytes), kind byte,
 // path bytes + a 0 separator. IDENTITY ONLY — the owning pak, its
 // mount index and the package filenames are DELIBERATELY NOT folded

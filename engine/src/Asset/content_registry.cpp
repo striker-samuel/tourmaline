@@ -785,9 +785,7 @@ uint64_t ContentRegistry::RecordFingerprint() const {
     std::stable_sort(
         ordered.begin(), ordered.end(), [](const ContentRecord* x, const ContentRecord* y) {
             if (x->kind != y->kind) {
-                // The generator's bucket order: scene, texture,
-                // mesh, sound, shader, gi, audiograph (the
-                // kCatalogKind* ABI).
+                // Ascending assigned kind byte, including reserved gaps.
                 return x->kind < y->kind;
             }
             return x->id < y->id;

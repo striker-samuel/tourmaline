@@ -1833,8 +1833,8 @@ void TestAppManifest() {
         // carries no package data at all (id, kind, path — identity
         // only; the physical half cannot reach this proof).
         // The kind-string <-> byte mapping (the ABI).
-        Check(smvk::kCatalogKindNil == 0 && smvk::kCatalogKindScene == 1 &&
-                  smvk::kCatalogKindAudioGraph == 7 && smvk::kCatalogKindNavMesh == 10 &&
+        Check(smvk::kCatalogKindNil == 0 && smvk::kCatalogKindScene == 10 &&
+                  smvk::kCatalogKindAudioGraph == 101 && smvk::kCatalogKindNavMesh == 122 &&
                   std::string(smvk::CatalogKindToString(smvk::kCatalogKindNil)).empty(),
               "tapp.fold-kind-zero-reserved");
         {
@@ -2140,7 +2140,7 @@ void TestShaderAssets() {
         Check(header.find("namespace shaders") != std::string::npos &&
                   header.find("struct ShaderKey") != std::string::npos
                   // #64: catalog kind 0 is Nil, real kinds start at 1 - Shader is 5.
-                  && FindNameValue(header, "Shader", "= 5") &&
+                  && FindNameValue(header, "Shader", "= 42") &&
                   header.find("AssetKind::Shader") != std::string::npos &&
                   header.find("shaders::" + catalog.shaders[0].symbol) != std::string::npos,
               "shaders.header-emits-shaderkey");
@@ -2318,7 +2318,7 @@ void TestAudioGraphAssets() {
         Check(header.find("namespace audiographs") != std::string::npos &&
                   header.find("struct AudioGraphKey") != std::string::npos &&
                   header.find("struct AudioCueKey") != std::string::npos &&
-                  FindNameValue(header, "AudioGraph", "= 7") &&
+                  FindNameValue(header, "AudioGraph", "= 101") &&
                   header.find("AssetKind::AudioGraph") != std::string::npos &&
                   header.find("audiographs::" + catalog.audiographs[0].symbol) != std::string::npos,
               "audiograph.header-emits-key");
@@ -3572,8 +3572,8 @@ void TestProjectCatalog() {
                       // the column): match name + padding + value, never a
                       // single-space literal.
                       && FindNameValue(text, "Nil", "= 0,") &&
-                      FindNameValue(text, "Scene", "= 1,") && FindNameValue(text, "Gi", "= 6,") &&
-                      FindNameValue(text, "NavMesh", "= 10,"),
+                      FindNameValue(text, "Scene", "= 10,") && FindNameValue(text, "Gi", "= 63,") &&
+                      FindNameValue(text, "NavMesh", "= 122,"),
                   "catalog.header-gi-kind-lane");
         }
     }

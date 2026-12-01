@@ -1,3 +1,5 @@
+> **Current format: SMPA / KPMA.** All older packages must be recooked. The SMP8 paging layout is unchanged; SMPA assigns sparse, explicit kind numbers, with `Nil = 0` reserved for unset values. Assigned ranges: 10–19 scene/level, 20–39 geometry/placement, 40–59 render resources, 60–79 lighting/cameras, 80–99 world tiles, 100–119 audio, 120–139 animation/gameplay, 140–159 metadata. Unassigned values and Nil are rejected in real TOC and catalog records. Shared catalog kinds use the same numbers, independently of stable content IDs. Level blobs use LVL2.
+
 # Pak vNext: SMP8 (the paged break)
 
 **Status:** landed — the container layer of the consolidated content
@@ -15,13 +17,13 @@ recooks from zero — the standing policy, now exercised: the sponza
 pak died exactly this way and recooked clean).
 
 ```
-Header  (32 B): magic "SMP8", reserved, flags, tocOffset, tocCount, reserved
+Header  (32 B): magic "SMPA", reserved, flags, tocOffset, tocCount, reserved
 Blobs   : payloads, 16-byte aligned. Each blob is a PAGE: an
           independently verifiable, independently readable extent.
 TOC     : per entry { u64 pathHash, u32 kind, u32 flags,
                       u64 offset, u64 size, u32 slot,
                       u32 contentCrc, u32 pathLen, path }
-Footer  (24 B): tocOffset, tocCount, tocCrc, magic "KPM8"
+Footer  (24 B): tocOffset, tocCount, tocCrc, magic "KPMA"
 ```
 
 The four SMP8 deltas over SMP7:

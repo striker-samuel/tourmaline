@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Samuel Martin
 # SPDX-License-Identifier: MIT
-"""tourinfo: headless, pipe-friendly Tourmaline SMP8 and .tapp inspection.
+"""tourinfo: headless, pipe-friendly Tourmaline SMPA and .tapp inspection.
 
 Uses pak_browser's existing format readers and decoders. No Vulkan, Qt, or
 third-party dependencies for metadata queries. LZ4 is optional for decoding
@@ -118,7 +118,7 @@ def read_source(path: str):
         manifest = None
         names, paths = [p.name], [p]
     else:
-        raise InspectionError("expected an SMP8 .pak or appmanifest v2 .tapp")
+        raise InspectionError("expected an SMPA .pak or appmanifest v2 .tapp")
     mounts = []
     for name, physical in zip(names, paths):
         image = pak._read_pak(str(physical))
@@ -129,7 +129,7 @@ def read_source(path: str):
 
 
 def read_ids(image, required=False):
-    if not any(e.path == "#ids" and e.kind == 15 for e in image.entries):
+    if not any(e.path == "#ids" and e.kind == pak.KIND_BY_NAME["Identity"] for e in image.entries):
         if required:
             raise InspectionError(f"{image.source}: missing #ids identity table")
         return []
@@ -173,7 +173,7 @@ def summary(source, manifest, mounts, sections=None):
     result = {
         "schema_version": SCHEMA_VERSION,
         "source": source,
-        "format": "appmanifest2" if manifest else "smp8",
+        "format": "appmanifest2" if manifest else "smpa",
         "entry": {"pak": manifest.entry_pak, "scene": manifest.entry_scene} if manifest else None,
         "pak_count": len(mounts),
         "entry_count": sum(len(image.entries) for _, image in mounts),
@@ -200,8 +200,9 @@ def decoded_entry(image, entry):
     data, note = image.payload(entry)
     if note and not note.startswith("lz4:"):
         raise InspectionError(f"{image.source}:{entry.path}: {note}")
-    decoders = {1: pak.decode_scene_summary, 2: pak.decode_mesh,
-                4: pak.decode_texture, 6: pak.decode_gi, 15: pak.decode_ids}
+    decoders = {pak.KIND_BY_NAME[name]: decoder for name, decoder in (
+        ("Scene", pak.decode_scene_summary), ("Mesh", pak.decode_mesh),
+        ("Texture", pak.decode_texture), ("Gi", pak.decode_gi), ("Identity", pak.decode_ids))}
     decoded = decoders[entry.kind](data) if entry.kind in decoders else None
     return {"record_type": "inspection", "pak": image.source, "path": entry.path,
             "slot": entry.slot, "kind": entry.kind_name.lower(),
@@ -352,7 +353,7 @@ def parser():
     p.add_argument("--limit", type=int, help="maximum number of matching records (0 allows none)")
     p.add_argument("--section", help="summary sections: entry,paks,assets,kinds")
     p.add_argument("--path", help="exact stored TOC path to inspect")
-    p.add_argument("--slot", type=int, help="exact SMP8 slot to inspect")
+    p.add_argument("--slot", type=int, help="exact SMPA slot to inspect")
     p.add_argument("--id", help="catalog asset ID to locate by its logical path")
     p.add_argument("--stdin", action="store_true", help="inspect JSONL records from standard input")
     p.add_argument("--deep", action="store_true", help="validate every stored page CRC (potentially expensive)")

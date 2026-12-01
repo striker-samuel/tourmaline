@@ -6,7 +6,7 @@
 #define TOUR_PROJECT_ID UINT64_C(0xa100902e)
 #define TOUR_PROJECT_GENERATION UINT64_C(10)
 #define TOUR_PROJECT_GENERATED_AT UINT64_C(1793967263)
-#define TOUR_PROJECT_CATALOG_FINGERPRINT UINT64_C(0x284380f03692325e)
+#define TOUR_PROJECT_CATALOG_FINGERPRINT UINT64_C(0x75c770a5b56b0fc9)
 #define TOUR_PROJECT_ENTRY_SCENE UINT64_C(0x1000)
 static const char tour_project_name[] = "GameProject";
 
@@ -24,8 +24,8 @@ static const tour_c_audio_cue tour_project_cue_forest_storm = {UINT64_C(0x7000),
 // Records in exactly the same kind/ID order as project::Assets.
 static const tour_c_asset_desc tour_project_assets[] = {
     {UINT64_C(0x1000), TOUR_C_KIND_SCENE, "content/scenes/game.tour", ""},
-    {UINT64_C(0x2000), TOUR_C_KIND_TEXTURE, "content/models/game/shared/stone.png", ""},
     {UINT64_C(0x3001), TOUR_C_KIND_MESH, "content/models/game/game.geometry", ""},
+    {UINT64_C(0x2000), TOUR_C_KIND_TEXTURE, "content/models/game/shared/stone.png", ""},
     {UINT64_C(0x4000), TOUR_C_KIND_SOUND, "content/audio/bells.wav", ""},
     {UINT64_C(0x7000), TOUR_C_KIND_AUDIOGRAPH, "content/audio/forest.audiograph", ""},
 };

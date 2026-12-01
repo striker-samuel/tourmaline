@@ -204,17 +204,17 @@ inline constexpr std::array Paks = {
 // these bytes; zero is Nil, real kinds start at one).
 enum class AssetKind : std::uint8_t {
     Nil = 0,
-    Scene = 1,
-    Texture = 2,
-    Mesh = 3,
-    Sound = 4,
-    Shader = 5,
-    Gi = 6,
-    AudioGraph = 7,
-    SpriteSet = 8,
-    StateMachine = 9,
-    NavMesh = 10,
-    Shape = 11,
+    Scene = 10,
+    Mesh = 20,
+    Shape = 21,
+    Texture = 41,
+    Shader = 42,
+    SpriteSet = 43,
+    Gi = 63,
+    Sound = 100,
+    AudioGraph = 101,
+    StateMachine = 121,
+    NavMesh = 122,
 };
 
 // The FLAT TYPED CATALOG: plain compile-time POD records -
@@ -234,8 +234,8 @@ struct AssetDesc {
 
 inline constexpr std::array Assets = {
     AssetDesc{scenes::game, AssetKind::Scene, "content/scenes/game.tour", ""},
-    AssetDesc{textures::stone, AssetKind::Texture, "content/models/game/shared/stone.png", ""},
     AssetDesc{meshes::game_2, AssetKind::Mesh, "content/models/game/game.geometry", ""},
+    AssetDesc{textures::stone, AssetKind::Texture, "content/models/game/shared/stone.png", ""},
     AssetDesc{sounds::bells, AssetKind::Sound, "content/audio/bells.wav", ""},
     AssetDesc{audiographs::forest, AssetKind::AudioGraph, "content/audio/forest.audiograph", ""},
 };
@@ -246,8 +246,8 @@ inline constexpr std::array Assets = {
 // are untouched; only MatchAssets reads this.
 inline constexpr std::array AssetSymbols = {
     std::string_view("game"),
-    std::string_view("stone"),
     std::string_view("game_2"),
+    std::string_view("stone"),
     std::string_view("bells"),
     std::string_view("forest"),
 };
@@ -259,7 +259,7 @@ inline constexpr std::array AssetSymbols = {
 // rows; ProjectRuntime::AttachCompiledCatalog compares them,
 // so a compiled game and its deployed content can never
 // silently disagree.
-inline constexpr std::uint64_t CatalogFingerprint = 0x284380f03692325eULL;
+inline constexpr std::uint64_t CatalogFingerprint = 0x75c770a5b56b0fc9ULL;
 
 // Compile-time lookup over the flat table (a constexpr
 // linear walk - the tables are tiny and the query is

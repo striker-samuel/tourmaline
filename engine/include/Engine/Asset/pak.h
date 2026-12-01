@@ -34,7 +34,7 @@ namespace tour::asset {
 //
 // Layout (all integers little-endian, all blobs 16-byte aligned):
 //
-//   Header  (32 B): magic "SMP8", u32 reserved, u32 flags, u64 tocOffset,
+//   Header  (32 B): magic "SMPA", u32 reserved, u32 flags, u64 tocOffset,
 //                   u64 tocCount, u32 reserved
 //   Blobs   : [payload bytes ...] (opaque to this layer; see
 //             Engine/Asset/cluster_serializer.h for Scene/Mesh/Material/
@@ -47,7 +47,7 @@ namespace tour::asset {
 //                          u64 offset, u64 size, u32 slot,
 //                          u32 contentCrc, u32 pathLen, path bytes }
 //   Footer  (24 B): u64 tocOffset, u64 tocCount, u32 tocCrc,
-//                   u32 magic "KPM8"
+//                   u32 magic "KPMA"
 //                   (tocCrc covers ONLY the TOC bytes - the mount
 //                   validates the small metadata cheaply; every blob
 //                   verifies through its own contentCrc at FETCH time,
@@ -106,8 +106,8 @@ namespace tour::asset {
 // blobs (e.g. bakery-appended textures) keep the full-resident path.
 // A breaking change to any of this bumps the magic below (never a
 // version field); content recooks from zero.
-inline constexpr uint32_t kPakMagic = 0x39504D53;       // "SMP9" LE
-inline constexpr uint32_t kPakFooterMagic = 0x394D504B; // "KPM9" LE
+inline constexpr uint32_t kPakMagic = 0x41504D53;       // "SMPA" LE
+inline constexpr uint32_t kPakFooterMagic = 0x414D504B; // "KPMA" LE
 // The per-pak MESH PLAN blob's reserved TOC path (SMP8): the cooked
 // family -> member join (see PakMeshPlanFamily). A fixed reserved
 // path, not a cluster-local one - one plan per PAK.
@@ -122,39 +122,14 @@ inline constexpr const char* kPakAssetIdsPath = "#ids";
 // fixed reserved path, exactly like #meshplan / #schemas / #ids.
 inline constexpr const char* kPakWorldManifestPath = "#world";
 
-// A breaking change to any of this bumps the pak magic (SMP8 is the
-// current epoch - the paged break: per-page contentCrc, stable slots,
-// the mesh plan, the schema registry); content recooks from zero.
+// SMPA: sparse semantic kind ranges; zero is the unset sentinel.
+// Unassigned values are reserved for future insertions, not valid entries.
+// Any incompatible wire change bumps the magic; recook from zero.
 enum class PakAssetKind : uint32_t {
-    Scene = 1,
-    Mesh = 2,
-    Material = 3,
-    Texture = 4,
-    // Cooked punctual light (KHR_lights_punctual). One blob per light,
-    // keyed by its asset URI — loaded back into the WorldPage lights pool
-    // exactly like Mesh blobs (see cluster_serializer.cpp).
-    Light = 5,
-    // Cooked GI registry: one blob per pak naming the GI bake payloads
-    // (probe volumes / lightmap atlases under content/gi/) the packed
-    // scenes were cooked against. Invisible to the VFS backends (they only
-    // serve Texture blobs); read via ParseGiRegistryBlob / ListPakScenes
-    // style discovery, never via file reads.
-    Gi = 6,
-    // Authored camera (editor camera node). One blob per camera, keyed
-    // by its asset URI — loaded back into the WorldPage cameras pool
-    // exactly like Light blobs (see cluster_serializer.cpp).
-    Camera = 7,
-    // Authored decal (editor/app decal node). One blob per decal, keyed
-    // by its asset URI — loaded back into the WorldPage decals pool
-    // exactly like Light blobs (see cluster_serializer.cpp). The SHAPE
-    // rides the node transform (scene-blob decal links), the blob carries
-    // the look (texture URIs + material knobs).
-    Decal = 8,
-    // Tiled terrain (SMP6): H-tile height/mask payloads + the single
-    // terrain/meta blob. Paths are terrain/h_XX_ZZ, terrain/m_XX_ZZ and
-    // terrain/meta (see Rendergraph/terrain_meta.h). Stored UNCOMPRESSED
-    // or LZ4 like any other blob (height RGBA8 deltas compress well).
-    Terrain = 9,
+    Nil = 0,
+
+    // Scene / level roots.
+    Scene = 10,
     // LEVEL (the exploration spike): ONE composite blob per pak packing
     // a playable unit — the scene payload + its baked data blobs
     // (cubemap set manifest + KTX2 rows, GI payloads, terrain meta...)
@@ -162,18 +137,32 @@ enum class PakAssetKind : uint32_t {
     // (gi/cubemaps/<id>.* etc.). The LEVEL owns the data (ID-keyed:
     // levels/<name>.level); the scene-stem bake-file association dies at
     // the pak level. See Asset/level.h for the blob format + accessors.
-    Level = 10,
-    // SOUND (the audio asset kind): one blob per .wav sound asset,
-    // keyed by its original VFS path, payload = the raw .wav bytes
-    // (LoadWavFromMemory decodes whatever SDL accepts — any rate/
-    // channel count/bit depth, converted at load). A VFS-addressable
-    // kind: PakBackend serves Sound blobs
-    // by path so cross-pak sound resolution + the runtime façade's
-    // ReadAsset(project::sounds::*) flow exactly like textures. The
-    // COOKED SCENE references sounds by their stable numeric content
-    // id (the scene blob's audio section) — never by path — and the
-    // per-pak "#ids" table carries the id -> (pak, path) join.
-    Sound = 11,
+    Level = 11,
+    // WORLDMANIFEST (the world's scene-list table): ONE blob per pak at the
+    // reserved path kPakWorldManifestPath ("#world") carrying the pak's
+    // FIXED-SIZE WorldManifestRow table — the content HASH, AABB and
+    // node/mesh counts of every scene, in scene-index order. The camera-
+    // streaming planner indexes it by OFFSET (never a TOC search, never a
+    // name search) and addresses bricks by their content hash. WorldPage-
+    // internal, invisible to the VFS backends.
+    WorldManifest = 12,
+
+    // Geometry and placement.
+    Mesh = 20,
+    Shape = 21,           // authored .shape spline / point cloud / primitive text
+    Sdf = 22,             // versioned mesh-local .geometry.sdf derived volume
+    ShapePlacements = 23, // cooked .tour scene-owned placements (not VFS)
+    // BAKED PLACEMENT (the authored PointInstancer cloud): one blob per
+    // .geometry family at "<stem>.baked_placement_cooked" carrying the
+    // cooked BakedPlacementCooked (resolved physical index ranges + bounds +
+    // bucketed tiles). WorldPage-internal, invisible to the VFS backends —
+    // read via PakReader::Find by path (the host derives it from the
+    // .geometry family path), never by content id.
+    BakedPlacement = 24,
+
+    // Materials and render resources.
+    Material = 40,
+    Texture = 41,
     // SHADER (the compiled-shader asset kind): one blob per compiled
     // shader stage/variant, keyed by its original VFS path (the same
     // "content/shaders/<file>.spv" strings every consumer already
@@ -187,36 +176,53 @@ enum class PakAssetKind : uint32_t {
     // engine-owned package (engine-shaders.pak — the build's
     // declared-output list) is a MANDATORY runtime dependency of
     // every graphics host.
-    Shader = 12,
-    // PLAN (SMP8, the cooked mesh-plan join): ONE blob per pak at the
-    // reserved path kPakMeshPlanPath ("#meshplan") carrying the
-    // family -> member table the cook resolves (see
-    // WriteMeshPlanBlob/ParseMeshPlanBlob): which Mesh blobs make up
-    // each .geometry family, with LOD indices. The runtime mesh join
-    // (the AssetStore's family acquire) reads the PLAN - never a TOC
-    // string-prefix scan (the consolidated architecture's "resolve
-    // ambiguity while cooking; no runtime name search"). WorldPage-
-    // internal like Scene/Mesh: consumed through PakReader, invisible
-    // to the VFS backends.
-    Plan = 13,
-    // SCHEMA (the project-defined node-schema registry): ONE blob per
-    // pak at the reserved path kPakSchemaRegistryPath ("#schemas")
-    // carrying the cooked schema LAYOUTS (Engine/Scene/node_schema.h)
-    // the project's scenes were authored against — the runtime + the
-    // generated project::types PODs decode the scene blob's v19
-    // schema-association rows against it. WorldPage-internal, invisible
-    // to the VFS backends.
-    Schema = 14,
-    // IDENTITY (the per-pak content-identity table): ONE blob per pak
-    // at the reserved path kPakAssetIdsPath ("#ids") carrying the
-    // pak's PakAssetIdRow set — the stable ids + kinds + logical paths
-    // (and optionally the cooked scene names) the pak OWNS. The
-    // DISCOVERY lane's metadata (the .tapp [ids] successor): a
-    // session builds its record table from the paks themselves
-    // (ContentRegistry::DiscoverPak — the light mount + one page
-    // read, no manifest, no whole-image load). WorldPage-internal,
-    // invisible to the VFS backends.
-    Identity = 15,
+    Shader = 42,
+    SpriteSet = 43,
+
+    // Lighting and cameras.
+    // Cooked punctual light (KHR_lights_punctual). One blob per light,
+    // keyed by its asset URI — loaded back into the WorldPage lights pool
+    // exactly like Mesh blobs (see cluster_serializer.cpp).
+    Light = 60,
+    // Authored camera (editor camera node). One blob per camera, keyed
+    // by its asset URI — loaded back into the WorldPage cameras pool
+    // exactly like Light blobs (see cluster_serializer.cpp).
+    Camera = 61,
+    // Authored decal (editor/app decal node). One blob per decal, keyed
+    // by its asset URI — loaded back into the WorldPage decals pool
+    // exactly like Light blobs (see cluster_serializer.cpp). The SHAPE
+    // rides the node transform (scene-blob decal links), the blob carries
+    // the look (texture URIs + material knobs).
+    Decal = 62,
+    // Cooked GI registry: one blob per pak naming the GI bake payloads
+    // (probe volumes / lightmap atlases under content/gi/) the packed
+    // scenes were cooked against. Invisible to the VFS backends (they only
+    // serve Texture blobs); read via ParseGiRegistryBlob / ListPakScenes
+    // style discovery, never via file reads.
+    Gi = 63,
+
+    // World / terrain pages.
+    // Tiled terrain (SMP6): H-tile height/mask payloads + the single
+    // terrain/meta blob. Paths are terrain/h_XX_ZZ, terrain/m_XX_ZZ and
+    // terrain/meta (see Rendergraph/terrain_meta.h). Stored UNCOMPRESSED
+    // or LZ4 like any other blob (height RGBA8 deltas compress well).
+    Terrain = 80,
+    MapManifest = 81,     // cooked world-wide Map ID, tile count and persistent placement index
+    MapTile = 82,         // cooked Map tile placement pages (logical world-cell content, not VFS)
+    EnvTile = 83,         // cooked immutable 64m environment-volume candidate page (not VFS)
+
+    // Audio.
+    // SOUND (the audio asset kind): one blob per .wav sound asset,
+    // keyed by its original VFS path, payload = the raw .wav bytes
+    // (LoadWavFromMemory decodes whatever SDL accepts — any rate/
+    // channel count/bit depth, converted at load). A VFS-addressable
+    // kind: PakBackend serves Sound blobs
+    // by path so cross-pak sound resolution + the runtime façade's
+    // ReadAsset(project::sounds::*) flow exactly like textures. The
+    // COOKED SCENE references sounds by their stable numeric content
+    // id (the scene blob's audio section) — never by path — and the
+    // per-pak "#ids" table carries the id -> (pak, path) join.
+    Sound = 100,
     // AUDIOGRAPH (the authored audio-graph asset kind): one blob per
     // .audiograph file, keyed by its original VFS path, payload = the
     // AUTHORED TEXT VERBATIM (the strict parser — engine/Engine/Asset/
@@ -227,33 +233,82 @@ enum class PakAssetKind : uint32_t {
     // exactly like sounds. A graph's SOURCE nodes reference sound
     // assets by VFS path (resolved loudly at instance create through
     // the same registry), never by stamped numeric id.
-    AudioGraph = 16,
-    SpriteSet = 17,
-    StateMachine = 18,    // immutable authored gameplay transition graph
-    NavMesh = 19,         // immutable precomputed navigation triangles
-    Sdf = 20,             // versioned mesh-local .geometry.sdf derived volume
-    Shape = 21,           // authored .shape spline / point cloud / primitive text
-    ShapePlacements = 22, // cooked .tour scene-owned placements (not VFS)
-    MapTile = 23,         // cooked Map tile placement pages (logical world-cell content, not VFS)
-    MapManifest = 24,     // cooked world-wide Map ID, tile count and persistent placement index
-    EnvTile = 25,         // cooked immutable 64m environment-volume candidate page (not VFS)
-    Anim = 26,            // VFS-addressable authored .anim clip (raw tourAnim text)
-    // WORLDMANIFEST (the world's scene-list table): ONE blob per pak at the
-    // reserved path kPakWorldManifestPath ("#world") carrying the pak's
-    // FIXED-SIZE WorldManifestRow table — the content HASH, AABB and
-    // node/mesh counts of every scene, in scene-index order. The camera-
-    // streaming planner indexes it by OFFSET (never a TOC search, never a
-    // name search) and addresses bricks by their content hash. WorldPage-
-    // internal, invisible to the VFS backends.
-    WorldManifest = 27,
-    // BAKED PLACEMENT (the authored PointInstancer cloud): one blob per
-    // .geometry family at "<stem>.baked_placement_cooked" carrying the
-    // cooked BakedPlacementCooked (resolved physical index ranges + bounds +
-    // bucketed tiles). WorldPage-internal, invisible to the VFS backends —
-    // read via PakReader::Find by path (the host derives it from the
-    // .geometry family path), never by content id.
-    BakedPlacement = 28,
+    AudioGraph = 101,
+
+    // Animation and gameplay.
+    Anim = 120,            // VFS-addressable authored .anim clip (raw tourAnim text)
+    StateMachine = 121,    // immutable authored gameplay transition graph
+    NavMesh = 122,         // immutable precomputed navigation triangles
+
+    // Package metadata.
+    // PLAN (SMP8, the cooked mesh-plan join): ONE blob per pak at the
+    // reserved path kPakMeshPlanPath ("#meshplan") carrying the
+    // family -> member table the cook resolves (see
+    // WriteMeshPlanBlob/ParseMeshPlanBlob): which Mesh blobs make up
+    // each .geometry family, with LOD indices. The runtime mesh join
+    // (the AssetStore's family acquire) reads the PLAN - never a TOC
+    // string-prefix scan (the consolidated architecture's "resolve
+    // ambiguity while cooking; no runtime name search"). WorldPage-
+    // internal like Scene/Mesh: consumed through PakReader, invisible
+    // to the VFS backends.
+    Plan = 140,
+    // SCHEMA (the project-defined node-schema registry): ONE blob per
+    // pak at the reserved path kPakSchemaRegistryPath ("#schemas")
+    // carrying the cooked schema LAYOUTS (Engine/Scene/node_schema.h)
+    // the project's scenes were authored against — the runtime + the
+    // generated project::types PODs decode the scene blob's v19
+    // schema-association rows against it. WorldPage-internal, invisible
+    // to the VFS backends.
+    Schema = 141,
+    // IDENTITY (the per-pak content-identity table): ONE blob per pak
+    // at the reserved path kPakAssetIdsPath ("#ids") carrying the
+    // pak's PakAssetIdRow set — the stable ids + kinds + logical paths
+    // (and optionally the cooked scene names) the pak OWNS. The
+    // DISCOVERY lane's metadata (the .tapp [ids] successor): a
+    // session builds its record table from the paks themselves
+    // (ContentRegistry::DiscoverPak — the light mount + one page
+    // read, no manifest, no whole-image load). WorldPage-internal,
+    // invisible to the VFS backends.
+    Identity = 142,
 };
+
+// A real wire kind must be assigned explicitly (not Nil or a reserved gap).
+constexpr bool IsPakAssetKind(PakAssetKind kind) {
+    switch (kind) {
+    case PakAssetKind::Scene:
+    case PakAssetKind::Level:
+    case PakAssetKind::WorldManifest:
+    case PakAssetKind::Mesh:
+    case PakAssetKind::Shape:
+    case PakAssetKind::Sdf:
+    case PakAssetKind::ShapePlacements:
+    case PakAssetKind::BakedPlacement:
+    case PakAssetKind::Material:
+    case PakAssetKind::Texture:
+    case PakAssetKind::Shader:
+    case PakAssetKind::SpriteSet:
+    case PakAssetKind::Light:
+    case PakAssetKind::Camera:
+    case PakAssetKind::Decal:
+    case PakAssetKind::Gi:
+    case PakAssetKind::Terrain:
+    case PakAssetKind::MapManifest:
+    case PakAssetKind::MapTile:
+    case PakAssetKind::EnvTile:
+    case PakAssetKind::Sound:
+    case PakAssetKind::AudioGraph:
+    case PakAssetKind::Anim:
+    case PakAssetKind::StateMachine:
+    case PakAssetKind::NavMesh:
+    case PakAssetKind::Plan:
+    case PakAssetKind::Schema:
+    case PakAssetKind::Identity:
+        return true;
+    default:
+        return false;
+    }
+}
+static_assert(static_cast<uint32_t>(PakAssetKind{}) == 0);
 
 enum PakEntryFlags : uint32_t {
     PakEntryFlag_None = 0,
@@ -264,7 +319,7 @@ enum PakEntryFlags : uint32_t {
 
 struct PakTocEntry {
     uint64_t pathHash = 0;
-    PakAssetKind kind = PakAssetKind::Scene;
+    PakAssetKind kind = PakAssetKind::Nil;
     uint32_t flags = 0;
     uint64_t offset = 0;
     uint64_t size = 0;

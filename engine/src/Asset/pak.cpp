@@ -429,7 +429,7 @@ bool PakWriter::AddBlob(PakAssetKind kind,
                         std::vector<uint8_t> payload,
                         bool storeUncompressed) {
     const VfsPath n = vfs::Normalize(path);
-    if (n.empty() || payload.empty())
+    if (!IsPakAssetKind(kind) || n.empty() || payload.empty())
         return false;
     if (streaming_ && !streamErr_.empty())
         return false; // a prior flush failed: refuse further writes
@@ -737,6 +737,10 @@ bool AppendPakBlobs(const std::string& pakPath,
                     std::vector<PakAppendInfo>& out,
                     std::string& err) {
     out.clear();
+    if (!IsPakAssetKind(kind)) {
+        err = "invalid pak asset kind";
+        return false;
+    }
     if (blobs.empty()) {
         err = "no blobs to append";
         return false;
@@ -822,7 +826,7 @@ bool AppendPakBlobs(const std::string& pakPath,
             f.read(reinterpret_cast<char*>(&e.slot), 4);
             f.read(reinterpret_cast<char*>(&e.contentCrc), 4);
             f.read(reinterpret_cast<char*>(&pathLen), 4);
-            if (!f || pathLen > 4096) {
+            if (!f || pathLen > 4096 || !IsPakAssetKind(static_cast<PakAssetKind>(kindRaw))) {
                 err = "pak TOC unreadable: " + pakPath;
                 return false;
             }
@@ -996,6 +1000,10 @@ bool ParseTocEntries(std::span<const uint8_t> toc,
             return false;
         }
         e.kind = static_cast<PakAssetKind>(kind);
+        if (!IsPakAssetKind(e.kind)) {
+            outError = "pak TOC contains Nil or unknown asset kind";
+            return false;
+        }
         e.path.assign(reinterpret_cast<const char*>(toc.data() + off), pathLen);
         off += pathLen;
         // Blob ranges live in the PAYLOAD region [kHeaderSize,
@@ -1612,7 +1620,7 @@ bool ParseAssetIdsBlob(std::span<const uint8_t> blob,
                   " no-identity value)";
             return false;
         }
-        if (row.kind == smvk::kCatalogKindNil || row.kind > smvk::kCatalogKindShape) {
+        if (smvk::CatalogKindToString(row.kind)[0] == '\0') {
             err = "identity table row kind byte out of the catalog ABI";
             return false;
         }
