@@ -5,6 +5,7 @@
 // See Engine/Asset/tour.h for the format contract.
 
 #include <Engine/Asset/tour.h>
+#include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 
 #include <algorithm>
 #include <cctype>
@@ -203,7 +204,8 @@ static bool IsGenericNodeVerb(Verb v) {
            v == Verb::SetScale || v == Verb::AssignMaterial || v == Verb::SetNoLightmap ||
            v == Verb::SetLightmap || v == Verb::SetDitherCloseup ||
            v == Verb::SetCastsVolumetricShadow || v == Verb::SetIgnoreSdfBake ||
-           v == Verb::SetStatic || v == Verb::SetVisibility || v == Verb::Parent;
+           v == Verb::SetStatic || v == Verb::SetVisibility || v == Verb::Parent ||
+           v == Verb::SetHlodRecipe;
 }
 static bool IsAttrNodeVerb(Verb v) {
     return v == Verb::AttachTriggerVolume || v == Verb::RemoveTriggerVolume ||
@@ -304,6 +306,12 @@ static void WriteCommandLine(std::ostream& f, const Command& c, const char* inde
         WriteNodeToken(f, c);
         WriteTargetKeys(f, c, true);
         f << " -type \"bool\" -v " << FlagVal(c.flag);
+        break;
+    case Verb::SetHlodRecipe:
+        f << "setHlodRecipe";
+        WriteNodeToken(f, c);
+        WriteTargetKeys(f, c, true);
+        f << " -type \"string\" -v " << Quote(c.text);
         break;
     case Verb::SetStatic:
         f << "setStatic";
@@ -2352,6 +2360,16 @@ bool LoadTourFromString(const std::string& text,
             c.verb = Verb::SetIgnoreSdfBake;
             c.node = fl.n;
             c.flag = (fl.v == "1" || fl.v == "on" || fl.v == "true");
+        } else if (effVerb == "setHlodRecipe") {
+            ::tour::gpu_scene::hlod_recipe::Recipe recipe;
+            if (!(fl.hasN || fl.hasUuid || fl.hasName) || !fl.hasV ||
+                !::tour::gpu_scene::hlod_recipe::Decode(fl.v, recipe)) {
+                err = "line " + std::to_string(lineNo) + ": invalid HLOD recipe";
+                return false;
+            }
+            c.verb = Verb::SetHlodRecipe;
+            c.node = fl.n;
+            c.text = ::tour::gpu_scene::hlod_recipe::Encode(recipe);
         } else if (effVerb == "setStatic" && (fl.hasN || fl.hasUuid || fl.hasName) && fl.hasV) {
             c.verb = Verb::SetStatic;
             c.node = fl.n;
@@ -4295,6 +4313,27 @@ bool ApplyTourToCluster(WorldPage& cluster,
             if (scene.ignoreSdfBake.size() != scene.hierarchy.size())
                 scene.ignoreSdfBake.assign(scene.hierarchy.size(), 0);
             scene.ignoreSdfBake[target] = c.flag ? 1 : 0;
+            break;
+        }
+        case Verb::SetHlodRecipe: {
+            uint32_t target = 0;
+            ::tour::gpu_scene::hlod_recipe::Recipe recipe;
+            if (!resolveNode(c.node, c, target)) {
+                if (!failCmd(c))
+                    return false;
+                break;
+            }
+            if (!::tour::gpu_scene::hlod_recipe::Decode(c.text, recipe)) {
+                if (err) *err = "tour: invalid HLOD recipe";
+                if (!failCmd(c)) return false;
+                break;
+            }
+            // Staging metadata only: generation-qualified and non-destructive.
+            auto& roots = cluster.authoredHlodRoots;
+            roots.erase(std::remove_if(roots.begin(), roots.end(), [&](const auto& row) {
+                return row.node == target;
+            }), roots.end());
+            roots.push_back({target, NodeGenerationOf(scene, target), recipe});
             break;
         }
         case Verb::SetStatic: {

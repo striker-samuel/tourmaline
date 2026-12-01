@@ -383,6 +383,7 @@ enum class Verb : uint8_t {
                               // degrees / size = FULL extents). Post-creation TRS
                               // edits on created rooms lower to position/rotation/
                               // size (the givolume lane).
+    SetHlodRecipe,            // node target; text = versioned HLOD recipe value
 };
 
 // Node-type table for createNode -at (Maya node types): whether the

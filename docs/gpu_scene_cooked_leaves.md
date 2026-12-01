@@ -77,3 +77,101 @@ No default switch is changed.
    regression in open terrain, and explicit review of memory/cook budget.
    Report actual results, not estimates; do not merge an enabled production
    switch until parity and engagement are demonstrated.
+
+
+## Authored HLOD substitution (follow-up implementation slice)
+
+Spatial partitioning is not an artistic substitution boundary. The artist
+marks a scene DAG root, and the .tour recipe owns the activation distance,
+hysteresis, small-object size filters and fusion policy. Nested marked
+roots can be processed bottom-up; spatial leaves remain independent
+acceleration data. The existing screen-space-error HLOD oracle is not
+the authority for authored groups.
+
+### Native recipe record
+
+Example (UUID or numeric target uses the existing logical-target resolver):
+
+    setHlodRecipe -n 42 -type "string" -v "1 1 150 10 0.125 0.25 1";
+
+The quoted fields are schema version, enabled, activation metres, exit
+hysteresis metres, minimum original world AABB volume in m^3, minimum
+maximum projected AABB area in m^2, and fuse-compatible-surfaces flag.
+Zero disables each size test. When both tests are enabled, omit only
+when both are strictly below the threshold; a large thin wall survives.
+Per-object protection overrides omission (the reference input supports
+this; editor flag wiring is still needed). The .tour document parser and
+writer round-trip this typed record and strict replay resolves it into
+generation-qualified WorldPage staging metadata. It is not yet a live
+editor inspector flag, and editor load/save command conversion needs
+explicit integration to retain the record in ordinary editing workflows.
+
+### Non-destructive geometry fusion
+
+gpu_scene_hlod_fusion.h provides a CPU reference that consumes eligible
+subtree members, their coarsest available retained MeshData, a
+root-from-mesh transform, original world AABB, and an externally resolved
+material/render-state batch ID. It chooses the highest available LOD
+index, omits only authored small objects, merges compatible surfaces
+respecting baseVertex/firstIndex, corrects mirrored winding and tangent
+handedness, clears stale lightmap charts, and preserves originals.
+Invalid geometry fails the complete substitute. Ineligible objects
+stay independent and must never be suppressed. The result explicitly
+separates replaced, omitted and independent source node IDs. This is
+surface batching, not geometric Boolean union or mesh simplification;
+full-vertex welding, simplification and meshlet regeneration should
+reuse the existing mesh optimizer. No runtime ownership is changed.
+
+### Integration remaining
+
+- Add checkbox/typed fields in editor inspector, undo/redo and
+  CmdToTour/TourToCmd round-trip, node deletion/reuse, referenced-scene
+  merge, save/load and stable UUID targeting. Carry protection flag
+  through same authoring paths. Do not silently drop recipe on re-save.
+- Gather each marked static root's eligible descendants after hierarchy
+  and LOD resolution, using the existing retained geometry and mesh
+  family metadata. Require opaque compatible surfaces, triangle lists,
+  no skin/deformation or mutable visibility. Explicitly track independent
+  dynamic/blended nodes. Integrate with the existing static-merge
+  infrastructure without destructive deletion or double-draw.
+- Generate root-local material blocks, run compatible full-vertex
+  remap/simplify and meshlet build, assign stable generated asset IDs,
+  serialize root/coverage/proxy references in PAK, and fingerprint
+  source geometry, material, transforms, LODs, protection and recipe.
+  Do not attach generated proxy nodes to the ordinary draw route.
+- Implement per-view authored distance to original aggregate bounds,
+  hysteresis and atomic source/proxy ownership. Select parent or its
+  children (including nested recipes) as a complete cut. Missing proxy
+  means originals, not missing geometry; streaming must retain a covering
+  representation. Keep Main PVS separate from shadows/RT and invalidate
+  certificates unless permanent occluders survive every representation.
+- No live GPU adoption, actual cooker proxy emission, editor inspector,
+  or PAK substitution wiring is included in this follow-up. The new
+  reference implementation and native document/replay staging are the
+  integrator's building blocks.
+
+### HLOD acceptance criteria
+
+1. Editor checkbox and all recipe values survive save/reopen, rename,
+   reimport UUID remapping, undo/redo, and nested/reference editing.
+   Malformed/NaN/negative values and invalid hysteresis fail explicitly.
+2. Fixture: static subtree with mixed materials, several source LODs,
+   mirrored/nonuniform transforms, large thin wall, tiny props, protected
+   object, dynamic/skinned/blended mesh. Coarsest LOD chosen per eligible
+   source, expected omissions only, correct surface ranges/UV seams,
+   compatible material blocks, unchanged original scene. Check nonzero
+   proxy triangles and meshlet coverage, repeat cook byte determinism.
+3. Distance sweep at activation and exit thresholds: exactly one
+   representation per eligible member, independent meshes always routed,
+   no oscillation inside hysteresis, correct nested root ownership.
+   Stream out proxy and children separately, stale generation, scene
+   reload, material change and teleport: no holes or stale ownership.
+4. Pixel/snapshot comparisons below activation must match originals;
+   above activation compare against the authored approximation budget,
+   not exact pixel equality. No missing protected geometry, wrong
+   material, mirrored normals, broken shadows or PVS false negatives.
+5. Five-repeat baseline with HLOD disabled versus enabled at identical
+   camera distances: record leaf/member visits, draws, meshlets,
+   triangles, frame times, memory, package bytes and cook time. Require
+   actual reduction in far geometry/draw work and no unexplained
+   near-view regression. Integrator owns test execution and merge.
