@@ -6,6 +6,9 @@
 // of source indices into per-bucket ordered ranges: bucket 0 (farthest) first,
 // and within a bucket the source index order is preserved (block-major, then
 // wave-major, then lane-major). No global counter atomics.
+//
+// Bucket matching uses six subgroup ballots (a 64-bucket id fits in 6 bits)
+// instead of iterating all 64 buckets: ~7 wave ops per thread instead of ~128.
 #include "gpu_platform.hlsli"
 
 #define GPU_SCENE_MAX_ROW_SLOTS 4194304u
@@ -39,6 +42,12 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint block = gid.x;
     if (block >= pc.blockCount || block >= GPU_SCENE_MAX_BLOCKS)
         return;
+    // Zero the per-wave bucket totals so buckets absent from a wave read 0.
+    for (uint t = lane.x; t < GPU_SCENE_MAX_BUCKETS * GPU_SCENE_MAX_WAVES;
+         t += GPU_SCENE_GROUP)
+        g_waveCounts[t] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
     const uint k = block * GPU_SCENE_GROUP + lane.x;
     uint b = GPU_SCENE_BUCKET_INVALID;
     uint i = GPU_SCENE_BUCKET_INVALID;
@@ -48,21 +57,38 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         if (x < pc.bucketCount)
             b = x;
     }
-    const uint waveSize = WaveGetLaneCount();
-    const uint wave = lane.x / waveSize;
-    uint localRank = 0u;
-    for (uint c = 0u; c < pc.bucketCount; ++c) {
-        const bool selected = (b == c);
-        const uint countInWave = WaveActiveCountBits(selected);
-        const uint rankInWave = WavePrefixCountBits(selected);
-        if (WaveIsFirstLane())
-            g_waveCounts[c * GPU_SCENE_MAX_WAVES + wave] = countInWave;
-        if (selected)
-            localRank = rankInWave;
+
+    // Six-ballot bucket match: narrow `peers` to valid lanes with my bucket.
+    uint4 peers = WaveActiveBallot(b < pc.bucketCount);
+    [unroll]
+    for (uint bit = 0u; bit < 6u; ++bit) {
+        const bool set = ((b >> bit) & 1u) != 0u;
+        const uint4 mask = WaveActiveBallot(set);
+        peers = set ? (peers & mask) : (peers & ~mask);
     }
+    const uint countInWave = countbits(peers);
+    const uint laneIndex = WaveGetLaneIndex();
+    uint4 preceding;
+    if (laneIndex < 32u)
+        preceding = uint4((1u << laneIndex) - 1u, 0u, 0u, 0u);
+    else if (laneIndex < 64u)
+        preceding = uint4(0xFFFFFFFFu, (1u << (laneIndex - 32u)) - 1u, 0u, 0u);
+    else if (laneIndex < 96u)
+        preceding = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, (1u << (laneIndex - 64u)) - 1u, 0u);
+    else
+        preceding = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, (1u << (laneIndex - 96u)) - 1u);
+    const uint rankInWave = countbits(peers & preceding);
+    const uint wave = lane.x / WaveGetLaneCount();
+
+    // Every valid lane writes the SAME per-wave bucket total (benign same-value
+    // race); invalid lanes contribute nothing.
+    if (b != GPU_SCENE_BUCKET_INVALID)
+        g_waveCounts[b * GPU_SCENE_MAX_WAVES + wave] = countInWave;
     GroupMemoryBarrierWithGroupSync();
     if (b == GPU_SCENE_BUCKET_INVALID)
         return; // barrier is behind us; no further workgroup barriers follow
+
+    uint localRank = rankInWave;
     for (uint w = 0u; w < wave; ++w)
         localRank += g_waveCounts[b * GPU_SCENE_MAX_WAVES + w];
     const uint blockBase = pc.blockBases.Get().values[block * GPU_SCENE_MAX_BUCKETS + b];
