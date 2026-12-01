@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Renderer/gpu_scene_upload.h>
 #include <Engine/Renderer/gpu_scene_pages.h>
+#include <Engine/Renderer/gpu_scene_upload.h>
 
 #include <algorithm>
 #include <array>
@@ -37,8 +37,7 @@ bool PublishTable(smvk::ResourceManager& ctx,
     size_t requiredRows = 0;
     size_t requiredBytes = 0;
     using Pages = TablePageLayout<Payload>;
-    if (!Pages::Capacity(table.Size(), requiredRows) ||
-        !Pages::Bytes(table.Size(), requiredBytes))
+    if (!Pages::Capacity(table.Size(), requiredRows) || !Pages::Bytes(table.Size(), requiredBytes))
         return false;
     bool fullCopy = false;
     if (mirror.capacityRows[flight] < table.Size() || mirror.buffers[flight].empty()) {
@@ -52,13 +51,14 @@ bool PublishTable(smvk::ResourceManager& ctx,
     }
     return table.Publish(
         flight, fullCopy, [&](size_t destination, const void* bytes, size_t count) {
-            ctx.UploadDataToBuffer(mirror.buffers[flight],
-                                   bytes,
-                                   count,
-                                   smvk::PipelineStage(smvk::PipelineStageBit_Compute | smvk::PipelineStageBit_Vertex),
-                                   smvk::AccessFlags::ShaderRead,
-                                   0,
-                                   destination);
+            ctx.UploadDataToBuffer(
+                mirror.buffers[flight],
+                bytes,
+                count,
+                smvk::PipelineStage(smvk::PipelineStageBit_Compute | smvk::PipelineStageBit_Vertex),
+                smvk::AccessFlags::ShaderRead,
+                0,
+                destination);
             return true;
         });
 }
@@ -76,6 +76,8 @@ struct Uploader::Impl {
     Mirror<Lod> lods;
     Mirror<Submesh> submeshes;
     Mirror<Instance> instances;
+    Mirror<HierarchyInstance> hierarchyInstances;
+    Mirror<HierarchyTransform> hierarchyTransforms;
     Mirror<Leaf> leaves;
     Mirror<LeafMember> leafMembers;
 };
@@ -93,6 +95,16 @@ bool Uploader::Publish(smvk::ResourceManager& ctx, RenderDatabase& scene, uint32
            PublishTable(ctx, scene.lods, impl_->lods, flight, "GPU scene LODs") &&
            PublishTable(ctx, scene.submeshes, impl_->submeshes, flight, "GPU scene submeshes") &&
            PublishTable(ctx, scene.instances, impl_->instances, flight, "GPU scene instances") &&
+           PublishTable(ctx,
+                        scene.hierarchyInstances,
+                        impl_->hierarchyInstances,
+                        flight,
+                        "GPU scene hierarchy instances") &&
+           PublishTable(ctx,
+                        scene.hierarchyTransforms,
+                        impl_->hierarchyTransforms,
+                        flight,
+                        "GPU scene hierarchy transforms") &&
            PublishTable(ctx, scene.leaves, impl_->leaves, flight, "GPU scene leaves") &&
            PublishTable(
                ctx, scene.leafMembers, impl_->leafMembers, flight, "GPU scene leaf members");
@@ -103,6 +115,8 @@ Addresses Uploader::DeviceAddresses(const smvk::ResourceManager& ctx, uint32_t f
             Address(ctx, impl_->lods, flight),
             Address(ctx, impl_->submeshes, flight),
             Address(ctx, impl_->instances, flight),
+            Address(ctx, impl_->hierarchyInstances, flight),
+            Address(ctx, impl_->hierarchyTransforms, flight),
             Address(ctx, impl_->leaves, flight),
             Address(ctx, impl_->leafMembers, flight)};
 }

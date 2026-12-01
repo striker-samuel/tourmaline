@@ -1830,6 +1830,26 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutU32(blob, b.sensor ? 1u : 0u);
                 }
             }
+            // Hierarchical-instance section (v23; v22 blobs end after the
+            // physics rows). One placement per `reference -instance` cell:
+            // u32 count + per record (hierarchyStart, hierarchyCount,
+            // translate xyz, rotate xyz, scale xyz). Always written.
+            {
+                PutU32(blob, static_cast<uint32_t>(cluster.hierarchyInstances.size()));
+                for (const auto& rec : cluster.hierarchyInstances) {
+                    PutU32(blob, rec.hierarchyStart);
+                    PutU32(blob, rec.hierarchyCount);
+                    PutF32(blob, rec.translate.x);
+                    PutF32(blob, rec.translate.y);
+                    PutF32(blob, rec.translate.z);
+                    PutF32(blob, rec.rotate.x);
+                    PutF32(blob, rec.rotate.y);
+                    PutF32(blob, rec.rotate.z);
+                    PutF32(blob, rec.scale.x);
+                    PutF32(blob, rec.scale.y);
+                    PutF32(blob, rec.scale.z);
+                }
+            }
             // STATIC-CULL BVH section (WorldPage::cookedStaticBvh): the
             // frustum-cull tree over this scene's STATIC mesh rows, baked
             // over LOD-family-union world AABBs. The World ADOPTS it at
@@ -2099,7 +2119,8 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     smvk::touranim::Skeleton* skeletonOut,
                     bool* hasSkeletonOut,
                     bool wantNodeNames,
-                    CookedStaticBvhOut* cookedStaticBvhOut) {
+                    CookedStaticBvhOut* cookedStaticBvhOut,
+                    std::vector<WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut) {
     auto fail = [&](const std::string& msg) {
         err = msg;
         return false;
@@ -2742,6 +2763,36 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     return fail("bad scene physics body record");
                 b.sensor = sensor != 0;
                 scene.tables.physicsBodies.push_back({node, b});
+            }
+        }
+        // Hierarchical-instance section (v23; v22 blobs end after the physics
+        // rows). Missing == no instances; present must be well-formed.
+        if (c.off < c.img.size()) {
+            const uint32_t count = c.u32();
+            if (!c.ok || count > nodeCount)
+                return fail("bad scene hierarchy-instance section");
+            for (uint32_t i = 0; i < count; ++i) {
+                WorldPage::HierarchyInstanceRecord rec{};
+                rec.hierarchyStart = c.u32();
+                rec.hierarchyCount = c.u32();
+                rec.translate.x = c.f32();
+                rec.translate.y = c.f32();
+                rec.translate.z = c.f32();
+                rec.rotate.x = c.f32();
+                rec.rotate.y = c.f32();
+                rec.rotate.z = c.f32();
+                rec.scale.x = c.f32();
+                rec.scale.y = c.f32();
+                rec.scale.z = c.f32();
+                if (!c.ok || rec.hierarchyCount > nodeCount - rec.hierarchyStart ||
+                    !(std::isfinite(rec.translate.x) && std::isfinite(rec.translate.y) &&
+                      std::isfinite(rec.translate.z) && std::isfinite(rec.rotate.x) &&
+                      std::isfinite(rec.rotate.y) && std::isfinite(rec.rotate.z) &&
+                      std::isfinite(rec.scale.x) && std::isfinite(rec.scale.y) &&
+                      std::isfinite(rec.scale.z)))
+                    return fail("bad scene hierarchy-instance record");
+                if (hierarchyInstancesOut)
+                    hierarchyInstancesOut->push_back(std::move(rec));
             }
         }
         // STATIC-CULL BVH section (WorldPage::cookedStaticBvh; the writer's
@@ -3864,7 +3915,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                             &cluster->skeleton,
                             &cluster->hasSkeleton,
                             wantNodeNames,
-                            &cookedBvh)) {
+                            &cookedBvh,
+                            &cluster->hierarchyInstances)) {
             // SELF-HEAL (geometry streaming only): ParseSceneBlob hard-
             // fails on an invalid mesh pak id - with streaming on, a
             // DEFERRED sibling sits invalid in meshByPakId. Cooked scenes
@@ -3903,7 +3955,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                                         &cluster->skeleton,
                                         &cluster->hasSkeleton,
                                         wantNodeNames,
-                                        &cookedBvh);
+                                        &cookedBvh,
+                                        &cluster->hierarchyInstances);
             }
             if (!healed)
                 return fail(perr);

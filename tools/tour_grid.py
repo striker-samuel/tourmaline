@@ -51,6 +51,10 @@ def parser():
                    help="cell origin Y, metres (default 0)")
     p.add_argument("--name-prefix", default="Cell",
                    help="placeholder name prefix (default Cell)")
+    p.add_argument("--instance", action="store_true",
+                   help="mark each cell as a hierarchical scene instance "
+                        "(`-instance`): a shared prototype + per-cell placement, "
+                        "not a full inline copy (requires the loader to consume it)")
     p.add_argument("--output", required=True, type=Path,
                    help="destination .tour path")
     p.add_argument("--dry-run", action="store_true",
@@ -104,9 +108,10 @@ def main(argv=None):
             z = origin_z + row * args.spacing_z
             for col in range(args.columns):
                 x = origin_x + col * args.spacing_x
+                inst = " -instance" if args.instance else ""
                 f.write(f"reference -n 0 -source \"{args.source}\" "
                         f"-name \"{args.name_prefix}_{row:04d}_{col:04d}\" "
-                        f"-t {x:g} {args.origin_y:g} {z:g};\n")
+                        f"-t {x:g} {args.origin_y:g} {z:g}{inst};\n")
                 written += 1
     tmp.replace(args.output)
     print(f"tour_grid: wrote {written} references "

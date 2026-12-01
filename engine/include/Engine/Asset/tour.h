@@ -475,6 +475,12 @@ struct ReferenceCmd {
     // scene's own source stays `reference -root` whatever it points
     // at — every existing model tour records it that way).
     bool asset = false;
+    // Hierarchical scene instance (`-instance`): the referenced .tour is a
+    // SHARED static prototype; this entry is one PLACEMENT of it (translate/
+    // rotate/scale), not a full inline. The loader records the prototype +
+    // placement instead of duplicating the subtree, so a grid of N identical
+    // cells becomes 1 prototype + N placements (see gpu_scene_scene_prototype).
+    bool instance = false;
 };
 
 struct Command {

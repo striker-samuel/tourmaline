@@ -149,6 +149,36 @@ struct alignas(16) Instance {
     uint32_t reserved[3] = {};
 };
 
+// ---- Hierarchical (sub-hierarchy) instancing ---------------------------
+// Distinct from the PLACEMENT instancer (Engine/Placement, point-cloud /
+// single-surface prototypes, no hierarchy). This instancer reuses a CONTIGUOUS
+// RANGE of the node hierarchy across many placements: the grid's 1024 identical
+// cells are one shared [hierarchyStart, +count) node range plus 1024 placement
+// records. The GPU stages resolve worldTransform = placement * localTransform
+// (localTransform = the node's own transform within the range) instead of
+// reading a pre-baked per-cell world basis.
+//
+// One placement of a shared sub-hierarchy range.
+GPU_STRUCT_NAME(GpuSceneHierarchyInstance)
+struct alignas(16) HierarchyInstance {
+    uint32_t hierarchyStart = 0; // first node of the shared sub-hierarchy
+    uint32_t hierarchyCount = 0; // node count (the range [start, start+count))
+    uint32_t transformStart = 0; // first per-instance transform entry (placement data)
+    uint32_t flags = 0;
+    glm::vec4 translate{0.0f}; // xyz world translation, w reserved
+    glm::vec4 rotate{0.0f};    // xyz Euler degrees, w reserved
+    glm::vec4 scale{1.0f};     // xyz per-axis scale, w reserved
+};
+
+// One node's cell-root-relative transform within a shared sub-hierarchy range.
+// The HierarchyInstance.transformStart indexes this table; the GPU composes
+// world = placement * local (placement = the instance's translate/rotate/scale,
+// local = this row).
+GPU_STRUCT_NAME(GpuSceneHierarchyTransform)
+struct alignas(16) HierarchyTransform {
+    glm::mat4 local{1.0f}; // cell-root-relative transform
+};
+
 // A leaf is cullable only if EVERY member has a valid, conservative
 // full-LOD-chain bound. Otherwise the future GPU pass must bypass leaf cull.
 inline constexpr uint32_t LeafFlagBoundsComplete = 1u << 0;
@@ -172,12 +202,16 @@ struct alignas(16) Leaf {
 static_assert(sizeof(Mesh) == 16 && sizeof(Lod) == 16);
 static_assert(sizeof(Submesh) == 16 && sizeof(Instance) == 128);
 static_assert(sizeof(Leaf) == 64 && sizeof(LeafMember) == 16);
+static_assert(sizeof(HierarchyInstance) == 64);
+static_assert(sizeof(HierarchyTransform) == 64);
 static_assert(sizeof(Row<Mesh>) == 32);
 static_assert(sizeof(Row<Lod>) == 32);
 static_assert(sizeof(Row<Submesh>) == 32);
 static_assert(sizeof(Row<Instance>) == 144);
 static_assert(sizeof(Row<Leaf>) == 80);
 static_assert(sizeof(Row<LeafMember>) == 32);
+static_assert(sizeof(Row<HierarchyInstance>) == 80);
+static_assert(sizeof(Row<HierarchyTransform>) == 80);
 static_assert(offsetof(Row<Instance>, identity) == 128);
 static_assert(offsetof(Instance, userData) == 112);
 static_assert(std::is_trivially_copyable_v<Row<Instance>>);
@@ -197,6 +231,8 @@ template <uint32_t FrameCount> struct Database {
     Table<Lod, FrameCount> lods;
     Table<Submesh, FrameCount> submeshes;
     Table<Instance, FrameCount> instances;
+    Table<HierarchyInstance, FrameCount> hierarchyInstances;
+    Table<HierarchyTransform, FrameCount> hierarchyTransforms;
     Table<Leaf, FrameCount> leaves;
     Table<LeafMember, FrameCount> leafMembers;
 };

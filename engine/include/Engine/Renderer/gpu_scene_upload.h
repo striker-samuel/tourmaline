@@ -24,6 +24,8 @@ struct Addresses {
     uint64_t lods = 0;
     uint64_t submeshes = 0;
     uint64_t instances = 0;
+    uint64_t hierarchyInstances = 0;
+    uint64_t hierarchyTransforms = 0;
     uint64_t leaves = 0;
     uint64_t leafMembers = 0;
 };

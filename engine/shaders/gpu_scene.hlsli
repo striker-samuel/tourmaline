@@ -56,6 +56,26 @@ struct GpuSceneInstance {
     uint3 reserved;  // padding (mirrors C++ Instance reserved[3])
 };
 
+// Hierarchical (sub-hierarchy) instancing (mirror gpu_scene.h HierarchyInstance):
+// one placement of a shared [hierarchyStart, +count) node range.
+// GPU_STRUCT_NAME(GpuSceneHierarchyInstance)
+struct GpuSceneHierarchyInstance {
+    uint hierarchyStart;
+    uint hierarchyCount;
+    uint transformStart;
+    uint flags;
+    float4 translate; // xyz world translation, w reserved
+    float4 rotate;    // xyz Euler degrees, w reserved
+    float4 scale;     // xyz per-axis scale, w reserved
+};
+
+// One node's cell-root-relative transform (the transform range indexed by
+// HierarchyInstance.transformStart).
+// GPU_STRUCT_NAME(GpuSceneHierarchyTransform)
+struct GpuSceneHierarchyTransform {
+    float4x4 local; // cell-root-relative transform
+};
+
 // Instance references are never draw IDs: generation must match the
 // GpuSceneInstanceRow identity before GPU culling/draw expansion.
 // GPU_STRUCT_NAME(GpuSceneLeafMember)
@@ -75,5 +95,7 @@ struct GpuSceneMeshRow { GpuSceneMesh value; uint4 identity; };
 struct GpuSceneLodRow { GpuSceneLod value; uint4 identity; };
 struct GpuSceneSubmeshRow { GpuSceneSubmesh value; uint4 identity; };
 struct GpuSceneInstanceRow { GpuSceneInstance value; uint4 identity; };
+struct GpuSceneHierarchyInstanceRow { GpuSceneHierarchyInstance value; uint4 identity; };
+struct GpuSceneHierarchyTransformRow { GpuSceneHierarchyTransform value; uint4 identity; };
 struct GpuSceneLeafRow { GpuSceneLeaf value; uint4 identity; };
 struct GpuSceneLeafMemberRow { GpuSceneLeafMember value; uint4 identity; };

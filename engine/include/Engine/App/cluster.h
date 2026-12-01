@@ -123,6 +123,23 @@ struct WorldPage {
     smvk::Pool<SceneCamera, SceneCamera> cameras;
     smvk::Pool<SceneDecal, SceneDecal> decals;
 
+    // ---- Hierarchical (sub-hierarchy) instancing (`reference -instance`) ---
+    // DISTINCT from the PLACEMENT instancer (Engine/Placement). A `-instance`
+    // reference is one PLACEMENT of a shared CONTIGUOUS RANGE of the node
+    // hierarchy, not a full inline. The record names the range + placement;
+    // the renderer emits one HierarchyInstance per record. During the
+    // transition the subtree is STILL inlined (hierarchyStart anchors it), so
+    // the flat-instance path keeps rendering until the GPU composes
+    // world = placement * local.
+    struct HierarchyInstanceRecord {
+        uint32_t hierarchyStart = 0; // first node of the shared sub-hierarchy
+        uint32_t hierarchyCount = 0; // node count (filled after the subtree lands)
+        glm::vec3 translate{0.0f};   // placement translation
+        glm::vec3 rotate{0.0f};      // placement rotation (Euler degrees)
+        glm::vec3 scale{1.0f};       // placement per-axis scale
+    };
+    std::vector<HierarchyInstanceRecord> hierarchyInstances;
+
     WorldPageStaticMeshHandle UploadMesh(const MeshData& data);
     // Batched UploadMesh: identical semantics per entry (heap
     // range allocation, pool entry, uri/lod registration happen at the

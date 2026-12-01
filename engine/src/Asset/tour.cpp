@@ -1072,6 +1072,8 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
         f << (sourceVerb ? "source" : "reference");
         if (r.root)
             f << " -root"; // the scene's own source: no placeholder/ns
+        if (r.instance)
+            f << " -instance";
         f << " -n " << r.parent << (sourceVerb ? " -p " : " -source ") << Quote(r.source);
         if (!r.guid.empty())
             f << " -guid " << r.guid;
@@ -1369,6 +1371,8 @@ struct Flags {
     bool root = false; // -root (reference lines only: the scene's
                        // own source, inlined without placeholder/ns)
     bool hasRoot = false;
+    bool instance = false; // -instance (reference lines: shared-prototype placement)
+    bool hasInstance = false;
     std::string uuid; // -uuid <hex> (delete addressing / uuid lines)
     bool hasUuid = false;
     std::string guid; // -guid <hex> (reference asset identity:
@@ -1456,6 +1460,10 @@ static bool ParseFlags(const std::vector<std::string>& toks,
             f.hasRoot = true;
             f.root = true;
             ++i;
+        } else if (k == "-instance") {
+            f.hasInstance = true;
+            f.instance = true;
+            ++i;
         } else if (k == "-t") {
             ++i;
             auto isFlag = [](const std::string& w) {
@@ -1463,7 +1471,7 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -1484,7 +1492,7 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -2494,6 +2502,7 @@ bool LoadTourFromString(const std::string& text,
             r.guid = fl.hasGuid ? fl.guid : "";
             r.parent = fl.hasN ? fl.n : 0;
             r.root = fl.hasRoot;
+            r.instance = fl.hasInstance;
             if (fl.hasName)
                 r.name = fl.name;
             if (fl.hasNamespace) {

@@ -9,6 +9,7 @@
 #include <Engine/App/world.h>
 #include <Engine/Memory/arena.h>
 #include <Engine/Renderer/gpu_scene_leaf.h>
+#include <Engine/Renderer/gpu_scene_scene_prototype.h>
 #include <Engine/Renderer/gpu_scene_upload.h>
 
 #include <algorithm>
@@ -606,6 +607,39 @@ class WorldSynchronizer {
             stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount), db);
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
+            // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):
+            // report the repeated-subtree (grid cell) reduction, no DB mutation.
+            if (const char* e = std::getenv("TOURMALINE_GRID_DIAG"); e && std::atoi(e) != 0) {
+                const tour::gpu_scene::hierarchy::GridDetection det = DiagnoseGrid();
+                std::unordered_set<uint32_t> mats;
+                size_t nonRoot = 0;
+                for (size_t i = 0; i < world.m_hierarchy.hierarchy.size(); ++i)
+                    if (world.m_hierarchy.hierarchy[i].parent >= 0)
+                        ++nonRoot;
+                for (const auto& item : world.drawItems)
+                    mats.insert(item.material);
+                size_t hierarchyRecords = 0;
+                for (const auto& page : world.pages)
+                    if (page)
+                        hierarchyRecords += page->hierarchyInstances.size();
+                std::fprintf(stderr,
+                             "[GridDiag] detected=%d cells=%u prototypes=%u meshesPerCell=%u "
+                             "flatInstances=%u distinctMaterials=%zu hierarchyRecords=%zu "
+                             "nodes=%zu nonRoot=%zu\n",
+                             det.detected ? 1 : 0,
+                             det.cellCount,
+                             det.prototypeCount,
+                             det.meshPerCell,
+                             det.flatInstances,
+                             mats.size(),
+                             hierarchyRecords,
+                             world.m_hierarchy.hierarchy.size(),
+                             nonRoot);
+            }
+            // Publish the source-authored hierarchy placements (shared node
+            // range + placement) to the DB; the flat Instance path keeps
+            // rendering the inlined cells until the GPU composes placement*local.
+            EmitHierarchyInstances(world, db);
             // Retain a sorted, de-duplicated mesh source map in AppArena.
             // Geometry-only revisions must never rebuild it from drawItems.
             auto meshLess = [](const MeshSourceEntry& a, const MeshSourceEntry& b) {
@@ -710,6 +744,91 @@ class WorldSynchronizer {
     // persist the merged NodeId itself as an ownership key.
     [[nodiscard]] SourceKey SourceForNode(NodeId node) const noexcept {
         return node < nodeKeyCount_ ? nodeKeys_[node] : SourceKey{};
+    }
+    // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):
+    // builds the per-node structure view (parent + local transform + mesh +
+    // material) and reports repeated identical subtrees — the grid cells the
+    // scene-prototype path could collapse. Does NOT mutate the DB. Memory-heavy
+    // on huge grids (one GridNode per node); opt-in only.
+    [[nodiscard]] tour::gpu_scene::hierarchy::GridDetection DiagnoseGrid() const {
+        tour::gpu_scene::hierarchy::GridDetection out{};
+        if (!world_)
+            return out;
+        const auto& scene = world_->m_hierarchy;
+        const size_t n = scene.hierarchy.size();
+        if (n == 0)
+            return out;
+        std::vector<tour::gpu_scene::hierarchy::GridNode> nodes(n);
+        for (size_t i = 0; i < n; ++i) {
+            nodes[i].parent = scene.hierarchy[i].parent >= 0
+                                  ? static_cast<uint32_t>(scene.hierarchy[i].parent)
+                                  : tour::gpu_scene::hierarchy::Invalid;
+            if (i < scene.localTransform.size())
+                nodes[i].local = glm::dmat4(scene.localTransform[i]);
+        }
+        for (const World::RenderItem& item : world_->drawItems) {
+            if (item.node >= n)
+                continue;
+            // The mesh LOCATION index and mesh handle are per-cell (each grid
+            // cell has its own mesh-table entries even though the geometry
+            // uploads are shared), so neither is a stable identity across
+            // cells. The (material + local transform) pair uniquely identifies
+            // a mesh placement within a cell and IS shared across identical
+            // cells — use it as the diagnostic identity proxy. The real mesh
+            // identity is preserved in the Build path's PrototypeMesh.refs.
+            nodes[item.node].mesh = 1u; // constant marker: renderable (non-Invalid)
+            nodes[item.node].material = item.material;
+        }
+        return tour::gpu_scene::hierarchy::DetectGrid(nodes);
+    }
+    // Emit HierarchyInstance + HierarchyTransform rows from the clusters'
+    // `reference -instance` records (the source-authored cells). The FIRST
+    // record is the prototype: its cell-root-relative transforms are computed
+    // once (from the baked globals) and published to hierarchyTransforms; every
+    // cell (identical by construction) shares that range via transformStart.
+    // world = placement * local is then composable on the GPU.
+    void EmitHierarchyInstances(World& world, RenderDatabase& db) {
+        if (world.m_hierarchy.globalTransform.size() != world.m_hierarchy.hierarchy.size())
+            return;
+        uint32_t sharedTransformStart = 0;
+        bool published = false;
+        for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size(); ++i) {
+            const WorldPage* c = world.pages[i].get();
+            if (!c || c->hierarchyInstances.empty())
+                continue;
+            const auto& nodes = world.pageMergedNodes[i];
+            for (const auto& rec : c->hierarchyInstances) {
+                if (rec.hierarchyStart >= nodes.size())
+                    continue;
+                const uint32_t merged = nodes[rec.hierarchyStart];
+                if (merged == 0 || merged == InvalidIndex ||
+                    merged >= world.m_hierarchy.hierarchy.size())
+                    continue;
+                const uint32_t cellRoot = merged - 1u; // the placeholder anchors the range
+                const glm::mat4 invCellRoot =
+                    glm::inverse(world.m_hierarchy.globalTransform[cellRoot]);
+                if (!published) {
+                    sharedTransformStart = static_cast<uint32_t>(db.hierarchyTransforms.Size());
+                    for (uint32_t k = 0; k < rec.hierarchyCount; ++k) {
+                        const uint32_t node = merged + k;
+                        if (node >= world.m_hierarchy.globalTransform.size())
+                            break;
+                        HierarchyTransform t{};
+                        t.local = invCellRoot * world.m_hierarchy.globalTransform[node];
+                        (void)db.hierarchyTransforms.Insert(t);
+                    }
+                    published = true;
+                }
+                HierarchyInstance row{};
+                row.hierarchyStart = merged;
+                row.hierarchyCount = rec.hierarchyCount;
+                row.transformStart = sharedTransformStart;
+                row.translate = glm::vec4(rec.translate, 0.0f);
+                row.rotate = glm::vec4(rec.rotate, 0.0f);
+                row.scale = glm::vec4(rec.scale, 0.0f);
+                (void)db.hierarchyInstances.Insert(row);
+            }
+        }
     }
 
   private:

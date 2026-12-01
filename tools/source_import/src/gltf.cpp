@@ -2714,7 +2714,8 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
             const smvk::WorldPageStaticMeshHandle primMesh =
                 getOrCreateMesh(sourceNode.mesh, primIndex);
             SetMesh(cluster.m_hierarchy, primNode, primMesh.index());
-            SetMaterial(cluster.m_hierarchy, primNode, getOrCreateMaterial(primitive.material).index());
+            SetMaterial(
+                cluster.m_hierarchy, primNode, getOrCreateMaterial(primitive.material).index());
             markAsChanged(cluster.m_hierarchy, primNode);
             // SKIN RECORD (the Northlight data path): node.skin indexes
             // the top-level skins array; the JOINTS_0/WEIGHTS_0 streams +
@@ -4019,9 +4020,11 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             // reference builds its parts into separate clusters, so its
             // placeholder + transform move to each part cluster's root.
             const int parentNode =
-                isRoot ? 0 : ((pRaw < uint64_t(cluster.m_hierarchy.hierarchy.size())) ? int(pRaw) : 0);
+                isRoot ? 0
+                       : ((pRaw < uint64_t(cluster.m_hierarchy.hierarchy.size())) ? int(pRaw) : 0);
             const int level = cluster.m_hierarchy.hierarchy[size_t(parentNode)].level + 1;
-            int ph = 0; // root anchor: the scene root node
+            int ph = 0;                          // root anchor: the scene root node
+            uint32_t instanceIndex = UINT32_MAX; // filled for `-instance` references
             glm::mat4 refTransform(1.0f);
             std::string name =
                 r.name.empty() ? std::filesystem::path(resolved).stem().string() : r.name;
@@ -4047,6 +4050,16 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     setNodeName(cluster.m_hierarchy, ph, "REF " + name, /*dedupe=*/false);
                     if (r.hasTranslate || r.hasRotate || r.hasScale)
                         cluster.m_hierarchy.localTransform[size_t(ph)] = refTransform;
+                    // Hierarchical (sub-hierarchy) instance: record the
+                    // placement + placeholder anchor (hierarchyCount is filled
+                    // once the subtree lands). The renderer shares this node
+                    // range across placements instead of the flat per-cell
+                    // instances.
+                    if (r.instance) {
+                        instanceIndex = static_cast<uint32_t>(cluster.hierarchyInstances.size());
+                        cluster.hierarchyInstances.push_back(
+                            {static_cast<uint32_t>(ph) + 1u, 0u, r.translate, r.rotate, r.scale});
+                    }
                 }
             }
             if (cur.depth == 0 && outPlaceholderNodes)
@@ -4416,6 +4429,17 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 // un-restorable on re-enable). The EDITOR applies the
                 // disabled-hide on the resolved world instead (its passes
                 // filter visibility per frame, so toggling is instant).
+            }
+            if (instanceIndex != UINT32_MAX) {
+                // Fill the shared sub-hierarchy's node count now that the
+                // subtree has landed: nodes [ph+1, hierarchy.size()) are the
+                // cell's inlined subtree.
+                const uint32_t nodeCountNow =
+                    static_cast<uint32_t>(cluster.m_hierarchy.hierarchy.size());
+                cluster.hierarchyInstances[instanceIndex].hierarchyCount =
+                    nodeCountNow > static_cast<uint32_t>(ph) + 1u
+                        ? nodeCountNow - static_cast<uint32_t>(ph) - 1u
+                        : 0u;
             }
             ++applied;
             ++successfulReferences;

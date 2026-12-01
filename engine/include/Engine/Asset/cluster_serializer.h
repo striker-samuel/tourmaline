@@ -228,18 +228,24 @@ struct SceneLinkMaps {
 // string table are cursor-skipped with ZERO allocations (a flat
 // stress grid carries ~1M of each; materializing them was 1M heap
 // strings nobody read). Material names always load (diagnostics).
-bool ParseSceneBlob(std::span<const uint8_t> payload,
-                    TransformHierarchy& scene,
-                    std::string& nameOut,
-                    const SceneLinkMaps* maps,
-                    std::string& err,
-                    smvk::touranim::Skeleton* skeletonOut = nullptr,
-                    bool* hasSkeletonOut = nullptr,
-                    bool wantNodeNames = true,
-                    // Static-cull BVH section out (optional, the skeleton
-                    // pattern): null = validate-and-skip (listers, tools);
-                    // non-null consumes the section when present.
-                    CookedStaticBvhOut* cookedStaticBvhOut = nullptr);
+bool ParseSceneBlob(
+    std::span<const uint8_t> payload,
+    TransformHierarchy& scene,
+    std::string& nameOut,
+    const SceneLinkMaps* maps,
+    std::string& err,
+    smvk::touranim::Skeleton* skeletonOut = nullptr,
+    bool* hasSkeletonOut = nullptr,
+    bool wantNodeNames = true,
+    // Static-cull BVH section out (optional, the skeleton
+    // pattern): null = validate-and-skip (listers, tools);
+    // non-null consumes the section when present.
+    CookedStaticBvhOut* cookedStaticBvhOut = nullptr,
+    // Hierarchical-instance section out (optional): null =
+    // skip; non-null fills the placement records the
+    // `reference -instance` cells authored. Missing section
+    // (pre-instancing paks) leaves it empty.
+    std::vector<WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut = nullptr);
 
 } // namespace smvk
 
