@@ -22,6 +22,7 @@
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/bvh.h>
+#include <Engine/Renderer/gpu_scene_leaf_bake.h>
 #include <Engine/smvk.h>
 
 namespace tour {
@@ -111,6 +112,8 @@ struct WorldPage {
     // path fails on a pre-section pak unless World::legacyStaticFallback
     // opts into the on-load rebuild.
     bool cookedStaticBvhPresent = false;
+    // Optional immutable cook artifact; no live GPU handles or culling authority.
+    tour::gpu_scene::leaf_bake::Data cookedGpuLeaves;
     [[nodiscard]] bool hasBvh() const {
         return cookedStaticBvhPresent;
     }
