@@ -4375,6 +4375,99 @@ void TestNodeNameStripping() {
     }
 }
 
+// The scene blob's v23 HIERARCHICAL-INSTANCE section, appended after the
+// static-bvh + receiver-mask tail and ONLY emitted when the scene has
+// `reference -instance` cells. Guards the append-only contract that broke
+// pre-v23 pak loads: the section must trail the static-bvh bytes (never sit
+// between the physics rows and the static-bvh framing), so a pre-v23 blob
+// parses with an empty out instead of misreading the static-bvh payload
+// length as an instance count.
+void TestHierarchyInstanceSection() {
+    using namespace smvk;
+    auto mkCluster = [] {
+        auto c = std::make_unique<WorldPage>(nullptr);
+        c->SetOfflineMode(true);
+        const WorldPageStaticMeshHandle mh = c->UploadMesh(MakeQuad());
+        c->RegisterMeshUri("models/hier.gltf#mesh.0", mh);
+        const int root = addNode(c->m_hierarchy, -1, 0);  // 0
+        const int ph = addNode(c->m_hierarchy, root, 1);  // 1 placeholder
+        const int child = addNode(c->m_hierarchy, ph, 2); // 2
+        SetMesh(c->m_hierarchy, uint32_t(child), mh.index());
+        MarkSubtreeStatic(c->m_hierarchy, root);
+        recalculateGlobalTransforms(c->m_hierarchy);
+        return c;
+    };
+    auto cook = [](WorldPage& c, std::vector<uint8_t>& img) {
+        PakWriter w;
+        std::string err;
+        WorldPageSerializeStats stats;
+        Check(SerializeClusters({&c}, {"Hier"}, w, &stats, &err, nullptr, 0, nullptr, nullptr, 0) &&
+                  err.empty(),
+              "hier.serialize.ok");
+        img = w.Finalize();
+    };
+    auto parse = [](const std::vector<uint8_t>& img,
+                    std::vector<WorldPage::HierarchyInstanceRecord>& out) {
+        std::string err;
+        auto reader = PakReader::Open(std::span<const uint8_t>(img), err);
+        if (!reader)
+            return false;
+        const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+        if (scenes.size() != 1)
+            return false;
+        TransformHierarchy scene;
+        std::string nameOut, perr;
+        return ParseSceneBlob(reader->Payload(*scenes[0]),
+                              scene,
+                              nameOut,
+                              nullptr,
+                              perr,
+                              nullptr,
+                              nullptr,
+                              /*wantNodeNames=*/true,
+                              /*cookedStaticBvhOut=*/nullptr,
+                              &out) &&
+               perr.empty();
+    };
+
+    // (a) Populated: one placement record round-trips exactly through the
+    // v23 section appended after the static-bvh tail.
+    {
+        auto c = mkCluster();
+        WorldPage::HierarchyInstanceRecord rec;
+        rec.hierarchyStart = 2;
+        rec.hierarchyCount = 1;
+        rec.translate = glm::vec3(10.0f, 20.0f, 30.0f);
+        rec.rotate = glm::vec3(90.0f, 45.0f, -15.0f);
+        rec.scale = glm::vec3(2.0f, 3.0f, 4.0f);
+        c->hierarchyInstances.push_back(rec);
+        std::vector<uint8_t> img;
+        cook(*c, img);
+        std::vector<WorldPage::HierarchyInstanceRecord> out;
+        Check(parse(img, out), "hier.pak.parse");
+        Check(out.size() == 1, "hier.pak.count");
+        if (out.size() == 1) {
+            Check(out[0].hierarchyStart == 2 && out[0].hierarchyCount == 1, "hier.pak.range");
+            Check(out[0].translate == glm::vec3(10.0f, 20.0f, 30.0f) &&
+                      out[0].rotate == glm::vec3(90.0f, 45.0f, -15.0f) &&
+                      out[0].scale == glm::vec3(2.0f, 3.0f, 4.0f),
+                  "hier.pak.trs");
+        }
+    }
+    // (b) Absent (pre-v23 shape): a non-instanced scene writes NO section,
+    // so the blob parses cleanly with an empty out — pinning the append-only
+    // contract that a pre-v23 pak (physics -> static-bvh tail) is never
+    // misread as an instance count.
+    {
+        auto c = mkCluster();
+        std::vector<uint8_t> img;
+        cook(*c, img);
+        std::vector<WorldPage::HierarchyInstanceRecord> out;
+        Check(parse(img, out), "hier.absent.parse");
+        Check(out.empty(), "hier.absent.empty");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -4438,6 +4531,7 @@ int main() {
     run("TestAudioSceneSection", TestAudioSceneSection);
     run("TestAudioRoomSection", TestAudioRoomSection);
     run("TestStaticBvhSection", TestStaticBvhSection);
+    run("TestHierarchyInstanceSection", TestHierarchyInstanceSection);
     run("TestNodeNameStripping", TestNodeNameStripping);
     run("TestStaticSubtrees", TestStaticSubtrees);
     run("TestMeshlets", TestMeshlets);
