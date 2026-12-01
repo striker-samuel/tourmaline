@@ -2776,6 +2776,18 @@ class WorldRenderer : public IRenderer {
     uint32_t m_prevGpuSceneTransformCount = 0;
     tour::gpu_scene::RasterViewData m_prevGpuSceneViewData{};
     bool m_prevGpuSceneViewValid = false;
+    // P0 depth-reconstructed camera-motion seed (docs/hybrid_motion_vectors.md):
+    // a fullscreen motion_camera.frag.hlsl pass replaces the geometry-replay
+    // RecordMotion when the scene is provably static. Opt-in (debug) until
+    // parity gates pass; the legacy motion path stays the fallback.
+    smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraVsModule{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraPsModule{};
+    smvk::ShaderProgram m_motionCameraProgram{};
+    uint64_t m_prevGpuSceneTopologyRevision = ~uint64_t(0);
+    // True when the GPU-scene sync reconciled any instance this frame (a
+    // transform/material/userdata change). Gates the depth-reconstructed
+    // motion seed: any instance change forces the geometry-replay fallback.
+    bool m_gpuSceneAnyInstanceChanged = false;
     // The validation-only verdict target is a BDA write. Register its
     // per-flight physical buffer with the rendergraph so compute writes are
     // represented in graph synchronization and not just a raw device address.
@@ -4022,7 +4034,7 @@ class WorldRenderer : public IRenderer {
     float CascadeFar() const {
         if (m_cascadeMaxDistance > 0.0f)
             return std::clamp(m_cascadeMaxDistance, default_near_clip + 1.0f, m_sceneFarClip);
-        return std::min(m_sceneFarClip, 2000.0f);
+        return std::min(m_sceneFarClip, 1200.0f);
     }
     // Live tile extent (atlas after Ensure; falls back to the selected
     // resolution before the first Ensure).
@@ -5072,6 +5084,16 @@ class WorldRenderer : public IRenderer {
     bool m_prevViewProjValid = false; // false until the first frame completes
     tour::CameraChangeTracker m_cameraChanges;
     bool m_cameraCutThisFrame = false;
+    // The camera moved/rotated by a visible amount this frame (well below the
+    // CameraChangeTracker's 45-degree/5-metre CUT thresholds). The persistent
+    // shadow atlas is keyed to the per-frame light VP, which shifts with any
+    // camera motion, so it must reset like a cut on continuous rotation/pan —
+    // otherwise the stale tiles (rasterized with last frame's VP) are sampled
+    // with this frame's VP and the shadows tear.
+    bool m_cameraMovedThisFrame = false;
+    glm::vec3 m_shadowPrevCamPos{0.0f};
+    glm::quat m_shadowPrevCamOri{1.0f, 0.0f, 0.0f, 0.0f};
+    bool m_shadowPrevCamValid = false;
     // Directional-light direction changed this frame (the cached shadow atlas
     // is stale): clears the persistent cascade tiles like a camera cut.
     bool m_sunChangedThisFrame = false;

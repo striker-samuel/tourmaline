@@ -7618,51 +7618,97 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                                std::hash<uint32_t>,
                                std::equal_to<uint32_t>,
                                tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
-        FrameMinDistanceMap minDist{0,
-                                    std::hash<uint32_t>{},
-                                    std::equal_to<uint32_t>{},
-                                    tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>{
-                                        &tour::mem::FrameAllocator()}};
-        minDist.reserve(256);
         const glm::vec3 eye = m_cameraPositioner.cameraPosition_;
-        // The streamer keys demand by BINDLESS slot (RequestMip/
-        // RequestMipsByDistance look entries up through
-        // GetTextureBindlessIndex), but MaterialValues.textures store
-        // POOL indices - remap through the same pool->bindless map as
-        // UpdateMaterials, or the CPU demand leg misses every entry
-        // once pool!=bindless (re-imports) and streamed
-        // textures never upgrade on distance.
-        const FrameBindlessMap bindlessByPool = BuildPoolToBindlessMap();
-        auto note = [&](int poolIdx, float dist) {
-            if (poolIdx < 0)
-                return;
-            const auto hit = bindlessByPool.find(static_cast<uint32_t>(poolIdx));
-            if (hit == bindlessByPool.end())
-                return; // no live texture: nothing to demand
-            auto it = minDist.find(hit->second);
-            if (it == minDist.end() || dist < it->second)
-                minDist[hit->second] = dist;
+        // Demand is keyed by BINDLESS slot, but MaterialValues.textures store
+        // POOL indices (see UpdateMaterials: pool==bindless only holds by
+        // creation-order luck). Materials are few (hundreds) against millions
+        // of instances, so remap pool->bindless and dense-index the distinct
+        // slots ONCE per pass, then accumulate min-distance with flat array
+        // writes. The old path did ~5 unordered_map lookups per instance
+        // (bindlessByPool.find + minDist.find) x instanceCount every 4th
+        // frame - a dominant CPU cost on the million-instance stress grids.
+        const uint32_t materialCount = static_cast<uint32_t>(m_world->materialLocations.size());
+        std::vector<uint32_t> denseToSlot;                  // dense lane -> bindless slot
+        std::unordered_map<uint32_t, uint32_t> slotToDense; // bindless slot -> dense lane
+        denseToSlot.reserve(64);
+        slotToDense.reserve(64);
+        const auto lane = [&](uint32_t slot) -> uint32_t {
+            const auto it = slotToDense.find(slot);
+            if (it != slotToDense.end())
+                return it->second;
+            const uint32_t d = static_cast<uint32_t>(denseToSlot.size());
+            slotToDense.emplace(slot, d);
+            denseToSlot.push_back(slot);
+            return d;
         };
-        m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_Renderable, [&](const smvk::World::RenderItem& item) {
-                if (item.material == smvk::World::kInvalidIndex)
-                    return;
-                const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*m_world).GetMaterial(item.material);
-                if (!mat)
-                    return;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                const float dist = glm::distance(eye, glm::vec3(model[3]));
-                note(mat->values.textures.x, dist);
-                note(mat->values.textures.y, dist);
-                note(mat->values.textures.z, dist);
-                note(mat->values.textures.w, dist);
-                note(mat->values.textures2.x, dist);
-            });
-        SMVK_PROFILE_TAG("slots", minDist.size());
+        const auto remapPool = [&](int poolIdx) -> uint32_t {
+            if (poolIdx < 0)
+                return UINT32_MAX;
+            const auto hit = m_materialCachedBindless.find(static_cast<uint32_t>(poolIdx));
+            if (hit == m_materialCachedBindless.end())
+                return UINT32_MAX; // no live texture: nothing to demand
+            return lane(hit->second);
+        };
+        // materialDense[material * 5 + t] = dense lane, UINT32_MAX = none.
+        std::vector<uint32_t> materialDense(size_t(materialCount) * 5u, UINT32_MAX);
+        for (uint32_t i = 0; i < materialCount; ++i) {
+            const smvk::Material* mat = static_cast<const smvk::World&>(*m_world).GetMaterial(i);
+            if (!mat)
+                continue;
+            uint32_t* slot = &materialDense[size_t(i) * 5u];
+            slot[0] = remapPool(mat->values.textures.x);
+            slot[1] = remapPool(mat->values.textures.y);
+            slot[2] = remapPool(mat->values.textures.z);
+            slot[3] = remapPool(mat->values.textures.w);
+            slot[4] = remapPool(mat->values.textures2.x);
+        }
+        const uint32_t denseCount = static_cast<uint32_t>(denseToSlot.size());
+        float* minDist = static_cast<float*>(
+            smvk::FrameArena().Allocate(denseCount * sizeof(float), alignof(float)));
+        std::fill_n(minDist, denseCount, std::numeric_limits<float>::infinity());
+        // Accumulate per-texture min-distance with a SINGLE SEQUENTIAL pass
+        // over the GPU-scene instance table (dense SoA, cache-friendly): each
+        // instance carries its world position + world material directly, so
+        // this avoids the per-item matrix loads / material fetches / drawItems
+        // indirection of the old World drawItems walk while keeping the EXACT
+        // instance-origin distance. (A leaf-AABB proxy under-estimates the
+        // distance on the huge conservative leaf bounds and made the streamer
+        // over-upgrade to full mips — the retarget churn dwarfed the pass.)
+        if (m_gpuSceneDatabaseReady) {
+            const auto& instRows = m_gpuSceneDatabase.instances.Rows();
+            const glm::dvec3 eyeD(eye);
+            for (const auto& row : instRows) {
+                if (row.identity.y == 0u)
+                    continue; // tombstone
+                const uint32_t mat = row.value.refs.z;
+                if (mat >= materialCount)
+                    continue;
+                const glm::dvec3 p = tour::math::JoinDoubleFloat(row.value.worldPosition);
+                const float dist = static_cast<float>(glm::distance(eyeD, p));
+                const uint32_t* lane = &materialDense[size_t(mat) * 5u];
+                for (uint32_t t = 0; t < 5u; ++t) {
+                    const uint32_t d = lane[t];
+                    if (d != UINT32_MAX && dist < minDist[d])
+                        minDist[d] = dist;
+                }
+            }
+        }
+        FrameMinDistanceMap minDistMap{
+            0,
+            std::hash<uint32_t>{},
+            std::equal_to<uint32_t>{},
+            tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>{
+                &tour::mem::FrameAllocator()}};
+        minDistMap.reserve(denseCount);
+        for (uint32_t d = 0; d < denseCount; ++d) {
+            const float v = minDist[d];
+            if (v != std::numeric_limits<float>::infinity())
+                minDistMap.emplace(denseToSlot[d], v);
+        }
+        SMVK_PROFILE_TAG("slots", minDistMap.size());
         const float fovY = glm::radians(kCameraFovYDegrees);
         m_textureStreamer->RequestMipsByDistance(
-            minDist, static_cast<float>(renderExtent.height), fovY, streamFrame);
+            minDistMap, static_cast<float>(renderExtent.height), fovY, streamFrame);
     }
     {
         SMVK_PROFILE_STREAM("TexStreamingUpdate");
@@ -10407,11 +10453,14 @@ void RecordGpuSceneCullChain(smvk::CommandBuffer& cmd,
                              const smvk::FrameContext& fc,
                              const smvk::PassData& pd) {
     const GpuSceneCullChainFrame& f = fc.rg->FrameData().Get<GpuSceneCullChainFrame>(pd.frameSlot);
+    cmd.WriteStageTimestamp(smvk::kGpuStageSceneBuild, /*begin=*/true);
     cmd.BindComputePipeline(*f.program);
     cmd.PushConstants(0, sizeof(f.gpuPush), &f.gpuPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(f.groups, 1, 1);
-    if (!f.compactReady)
+    if (!f.compactReady) {
+        cmd.WriteStageTimestamp(smvk::kGpuStageSceneBuild, /*begin=*/false);
         return;
+    }
     GpuSceneComputeDependency(cmd);
     if (!tour::gpu_scene::GpuSceneFusedCount()) {
         // Non-fused: the separate compact-count kernel still runs.
@@ -10427,8 +10476,10 @@ void RecordGpuSceneCullChain(smvk::CommandBuffer& cmd,
     cmd.BindComputePipeline(f.compactPrograms[2]);
     cmd.PushConstants(0, sizeof(f.scatterPush), &f.scatterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(f.groups, 1, 1);
-    if (!f.workReady)
+    if (!f.workReady) {
+        cmd.WriteStageTimestamp(smvk::kGpuStageSceneBuild, /*begin=*/false);
         return;
+    }
     GpuSceneComputeDependency(cmd);
     cmd.BindComputePipeline(f.workPrograms[0]);
     cmd.PushConstants(0, sizeof(f.workSelect), &f.workSelect, smvk::ShaderStage::Compute);
@@ -10558,8 +10609,10 @@ void RecordGpuSceneCullChain(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
         cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
     }
-    if (!f.indirectReady)
+    if (!f.indirectReady) {
+        cmd.WriteStageTimestamp(smvk::kGpuStageSceneBuild, /*begin=*/false);
         return;
+    }
     GpuSceneComputeDependency(cmd);
     cmd.BindComputePipeline(f.indirectPrograms[0]);
     cmd.PushConstants(0, sizeof(f.indirectArgs), &f.indirectArgs, smvk::ShaderStage::Compute);
@@ -10568,6 +10621,7 @@ void RecordGpuSceneCullChain(smvk::CommandBuffer& cmd,
     cmd.BindComputePipeline(f.indirectPrograms[1]);
     cmd.PushConstants(0, sizeof(f.indirectVerify), &f.indirectVerify, smvk::ShaderStage::Compute);
     cmd.DispatchIndirect(f.indirectBuffer, 0);
+    cmd.WriteStageTimestamp(smvk::kGpuStageSceneBuild, /*begin=*/false);
 }
 struct GpuSceneCascadeBuildFrame {
     smvk::ShaderProgram* cullProgram = nullptr;
@@ -10988,6 +11042,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                                  const smvk::PassData& pd) {
     auto* self = const_cast<WorldRenderer*>(static_cast<const WorldRenderer*>(pd.config));
     const MotionFrame& f = fc.rg->FrameData().Get<MotionFrame>(pd.frameSlot);
+    cmd.WriteStageTimestamp(smvk::kGpuStageMotion, /*begin=*/true);
     const smvk::DepthSettings motionDepth{
         .depthFunc = smvk::CompareOp::GreaterEqual,
         .writeEnable = false,
@@ -11277,6 +11332,49 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &f.motionPC, smvk::ShaderStage::All);
         drawDitheredMotion();
     }
+    cmd.WriteStageTimestamp(smvk::kGpuStageMotion, /*begin=*/false);
+}
+// P0 depth-reconstructed camera motion (docs/hybrid_motion_vectors.md): a
+// fullscreen pass that reconstructs camera-only velocity from the 1x
+// reversed-Z depth, replacing the geometry-replay RecordMotion for static
+// scenes. Push ABI mirrors motion_camera.frag.hlsl (mat4 + 4 uint, 80 bytes).
+struct MotionCameraFrame {
+    smvk::ShaderProgram* program = nullptr;
+    glm::mat4 clipToPrevClip{1.0f};
+    uint32_t depthTextureIndex = UINT32_MAX;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t historyValid = 0;
+};
+void RecordMotionCamera(smvk::CommandBuffer& cmd,
+                        const smvk::FrameContext& fc,
+                        const smvk::PassData& pd) {
+    const MotionCameraFrame& f = fc.rg->FrameData().Get<MotionCameraFrame>(pd.frameSlot);
+    struct MotionCameraPush {
+        glm::mat4 clipToPrevClip;
+        uint32_t depthTextureIndex;
+        uint32_t width;
+        uint32_t height;
+        uint32_t historyValid;
+    };
+    static_assert(sizeof(MotionCameraPush) == 80);
+    static_assert(offsetof(MotionCameraPush, clipToPrevClip) == 0);
+    static_assert(offsetof(MotionCameraPush, depthTextureIndex) == 64);
+    MotionCameraPush push{};
+    push.clipToPrevClip = f.clipToPrevClip;
+    push.depthTextureIndex = f.depthTextureIndex;
+    push.width = f.width;
+    push.height = f.height;
+    push.historyValid = f.historyValid;
+    cmd.BindRenderPipeline(*f.program,
+                           ::tour::vertex_layouts::Empty,
+                           smvk::DepthSettings::Disabled(),
+                           smvk::StencilSettings::DefaultDisabled(),
+                           smvk::BlendSettings::Opaque(),
+                           smvk::MSAASettings::Count1(),
+                           smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+    cmd.PushConstants(0, sizeof(push), &push, smvk::ShaderStage::All);
+    cmd.Draw(3, 1, 0, 0);
 }
 void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                         const smvk::FrameContext& fc,
@@ -12090,6 +12188,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         self->m_transparentSubmitMode == smvk::TransparentSubmitMode::GpuBucket &&
         self->m_transparentMode == smvk::TransparentMode::Blended && f.sceneTransparentActive;
     if (gpuBucketTransparent) {
+        cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/true);
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuSceneRasterProgram,
                                ::tour::vertex_layouts::Static,
@@ -12111,6 +12210,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      f.sceneTransparentCountOffset,
                                      f.sceneTransparentMaxCount,
                                      sizeof(tour::gpu_scene::RasterIndirectCommand));
+        cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/false);
     }
     if (!gpuBucketTransparent) {
         const bool ditheredTransp = (self->m_transparentMode == smvk::TransparentMode::Dithered);
@@ -13953,7 +14053,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
             const double sn = (double)s_benchStageFrames;
             const double recN = (double)m_host.GetFrameBudget();
             std::printf(
-                "[perf] main draw gpu %s | cull gpu %s | record cpu %.4f ms\n",
+                "[perf] main draw gpu %s | cull gpu %s | build gpu %s | record cpu %.4f ms\n",
                 m_stageGpuValid[smvk::kGpuStageMainDraw]
                     ? (std::to_string(s_benchStageMs[smvk::kGpuStageMainDraw] / sn) + " ms").c_str()
                     : "(off)",
@@ -13961,7 +14061,20 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                     ? (std::to_string(s_benchStageMs[smvk::kGpuStageSceneCull] / sn) + " ms")
                           .c_str()
                     : "(off)",
+                m_stageGpuValid[smvk::kGpuStageSceneBuild]
+                    ? (std::to_string(s_benchStageMs[smvk::kGpuStageSceneBuild] / sn) + " ms")
+                          .c_str()
+                    : "(off)",
                 s_benchDrawRecord / recN);
+            std::printf(
+                "[perf] motion gpu %s | transparent gpu %s\n",
+                m_stageGpuValid[smvk::kGpuStageMotion]
+                    ? (std::to_string(s_benchStageMs[smvk::kGpuStageMotion] / sn) + " ms").c_str()
+                    : "(off)",
+                m_stageGpuValid[smvk::kGpuStageTransparent]
+                    ? (std::to_string(s_benchStageMs[smvk::kGpuStageTransparent] / sn) + " ms")
+                          .c_str()
+                    : "(off)");
         }
         const double n = (double)m_host.GetFrameBudget(); // this render already accumulated
         std::printf("[perf] phases updates %.3f ms (u/l/m %.3f + stream %.3f + fp %.3f [gen %.3f "
@@ -15917,6 +16030,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                            m_sceneFovYDeg,
                                            m_sceneNearClip};
     m_cameraCutThisFrame = m_cameraChanges.Observe(cameraPose) == tour::CameraChange::Cut;
+    // Shadow-atlas invalidation on ANY visible camera motion (not just the
+    // 45-degree/5-metre cut): the persistent cascade tiles are keyed to the
+    // per-frame light VP, so a sub-cut rotation or pan still shifts the
+    // projection and tears the stale tiles. Compare position + orientation
+    // against the previous frame with a tight epsilon.
+    {
+        const glm::vec3 camPosNow = m_cameraPositioner.getPosition();
+        const glm::quat camOriNow = m_cameraPositioner.getOrientation();
+        const bool moved = m_shadowPrevCamValid &&
+                           (glm::distance(camPosNow, m_shadowPrevCamPos) > 1e-3f ||
+                            glm::abs(glm::dot(glm::normalize(camOriNow),
+                                              glm::normalize(m_shadowPrevCamOri))) < 0.999999f);
+        m_cameraMovedThisFrame = moved;
+        m_shadowPrevCamPos = camPosNow;
+        m_shadowPrevCamOri = camOriNow;
+        m_shadowPrevCamValid = true;
+    }
     if (m_cameraCutThisFrame) {
         smvk::SmaaInvalidateHistory(m_smaaT2x);
         smvk::SsrTaaInvalidateHistory(m_ssrTaa);
@@ -16774,6 +16904,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     return {};
                 return m_gpuScenePhysicalLodIds[worldMesh][lod];
             });
+        // Any reconciled instance change (transform/material/userdata) this
+        // frame forces the depth-reconstructed motion seed to fall back to the
+        // geometry replay (the seed only models camera motion).
+        m_gpuSceneAnyInstanceChanged =
+            gpuSceneSync.created != 0u || gpuSceneSync.updated != 0u || gpuSceneSync.retired != 0u;
         if (gpuSceneSync.leafPublicationOk)
             m_gpuSceneDatabaseReady =
                 m_gpuSceneUploader.Publish(*m_context, m_gpuSceneDatabase, fb.frameIndex);
@@ -19797,7 +19932,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     ci,
                     fb.frameIndex,
                     evsmNames[ci],
-                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                    /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                        !m_sunChangedThisFrame);
                 // GPU stage timer (kGpuStageEvsmCasters): begin at the
                 // first moment pass, end at the last (the last spot moment
                 // below when spots run, else this cascade).
@@ -19821,7 +19957,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 *m_rendergraph,
                 ci,
                 cascadeNames[ci],
-                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                    !m_sunChangedThisFrame);
             // GPU stage timer (kGpuStagePcfRaster): begin at the first
             // cascade, end at the LAST raster shadow pass (the last spot
             // tile or point cube face below when they run, else this
@@ -19938,7 +20075,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     si,
                     fb.frameIndex,
                     spotNames[si],
-                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                    /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                        !m_sunChangedThisFrame);
                 ShadowCasterFrame& spotMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 spotMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -19955,7 +20093,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 *m_rendergraph,
                 si,
                 spotNames[si],
-                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                    !m_sunChangedThisFrame);
             // GPU stage timer: the FIRST spot opens kGpuStagePcfRaster
             // when the directional block didn't (spot-only frames); the
             // LAST spot tile closes it unless point faces follow (the spot
@@ -20039,7 +20178,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     tileIndex,
                     fb.frameIndex,
                     pointNames[fi],
-                    /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                    /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                        !m_sunChangedThisFrame);
                 ShadowCasterFrame& faceMomentFrame =
                     m_rendergraph->PassFrameData<ShadowCasterFrame>(momentPass);
                 faceMomentFrame.program = &m_viewportResources.spotShadows.program;
@@ -20056,7 +20196,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 *m_rendergraph,
                 tileIndex,
                 pointNames[fi],
-                /*preserve=*/!m_cameraCutThisFrame && !m_sunChangedThisFrame);
+                /*preserve=*/!m_cameraCutThisFrame && !m_cameraMovedThisFrame &&
+                    !m_sunChangedThisFrame);
             // GPU stage timer: the faces follow the spot tiles in the
             // raster stage - the first opens kGpuStagePcfRaster when no
             // earlier raster shadow pass did, the LAST face closes it.
@@ -21172,154 +21313,235 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // shadingModel == Masked (Cull Back phase, like the prepass).
     // ---------------------------------------------------------------------
     if (m_passes.motionVectors && m_viewportResources.motionVectors.Valid()) {
-        IRenderer::PushConstants motionPC = pc;
-        // Batched GPU-scene motion: reuse the indexed raster work/instance/
-        // indirect streams with the motion VS, so the admitted opaque+MASK
-        // set submits in four indirect draws instead of a per-node walk.
-        // Skinned/legacy/transparent sources stay on the direct path below.
-        // The batched leg reuses the indexed raster work/instance/indirect
-        // streams with the motion VS, so the admitted opaque+MASK set submits
-        // in a few indirect draws instead of a per-node walk. Skinned/legacy/
-        // transparent sources stay on the direct path below.
-        // Default-on (TOURMALINE_GPU_SCENE_MOTION=0 opt-out), matching the
-        // raster + task/mesh + shadow cutovers: the batched task/mesh leg is
-        // the canonical geometry path now. The frame-0 device-lost is fixed —
-        // the motion pass declares the prev-frame transform + view buffer reads
-        // (AddBufferHint, below) so the graph inserts the missing write->read
-        // barrier on the shared raster streams. The direct per-node path
-        // remains the fallback for the indexed/legacy leg (no task/mesh plan).
-        static const bool s_gpuSceneMotion = [] {
-            const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
-            return !e || std::strcmp(e, "0") != 0;
-        }();
-        // GPU submission does not depend on previous-frame history. On the
-        // first frame or after a camera/scene reset, the motion VS emits
-        // prevClip = currClip when prevValid == 0. Do not send millions of
-        // otherwise GPU-owned static objects down the direct path just
-        // because their history has not been captured yet.
-        // Batched motion via the task/mesh path: reuse the shared task shader
-        // + meshlet dispatch, with a motion mesh shader emitting pos + prevClip.
-        // The previous view/transforms are published into the task/mesh params
-        // buffer earlier in the frame (see the TaskMeshInputs fill).
-        const bool gpuSceneMotionActive = s_gpuSceneMotion &&
-                                          m_gpuSceneMotionMeshProgram.shaderCount == 3 &&
-                                          m_gpuSceneTaskMeshActive;
-        // Indexed-raster batched motion: the same raster work/instance/indirect
-        // streams the lit raster VS consumes, replayed by the motion VS. Covers
-        // the no-task/mesh (indexed) leg, and the native-suffix subset when the
-        // task/mesh leg owns the meshlets (the raster indirect then holds only
-        // the suffix — meshletBoundary). Absent program = the direct path.
-        const bool rasterMotionActive =
-            s_gpuSceneMotion && m_gpuSceneMotionProgram.shaderCount == 2 &&
-            m_gpuSceneRasterDrawActive && m_gpuSceneRasterDrawCapacity > 0;
-        // Publish prev transforms/views for the indexed leg (the task/mesh prep
-        // already published them inline when that leg is live).
-        if (rasterMotionActive && !gpuSceneMotionActive)
-            PublishGpuScenePrevTransforms(fb.frameIndex);
-        {
-            // One-time report: the batched task/mesh leg is active once the
-            // task/mesh plan is available (including the first frame).
-            static bool s_motionReported = false;
-            if (!s_motionReported && gpuSceneMotionActive) {
-                s_motionReported = true;
-                std::fprintf(stderr, "[GpuSceneMotion] active: task/mesh\n");
+        // P0 depth-reconstructed camera-motion seed (docs/hybrid_motion_vectors.md):
+        // a fullscreen motion_camera.frag.hlsl pass replaces the geometry-replay
+        // RecordMotion when the scene is provably static. Default-on (opt-out
+        // TOURMALINE_MOTION_DEPTH_STATIC=0); any instance change, camera cut or
+        // invalid history falls back to the legacy geometry replay.
+        // P0 depth-reconstructed seed is disabled by default: the
+        // double-float clip-to-prev-clip reprojection is still under
+        // validation (see the regression on camera move). Opt back in with
+        // TOURMALINE_MOTION_DEPTH_STATIC=1 once parity is re-established.
+        const bool motionDepthStaticEnabled =
+            std::getenv("TOURMALINE_MOTION_DEPTH_STATIC") != nullptr &&
+            std::atoi(std::getenv("TOURMALINE_MOTION_DEPTH_STATIC")) != 0;
+        bool motionSeeded = false;
+        if (motionDepthStaticEnabled && m_world && m_prevGpuSceneViewValid &&
+            !m_cameraCutThisFrame && !m_gpuSceneAnyInstanceChanged &&
+            m_gfxRenderer.State().skinDeformedBda == 0 &&
+            m_world->gpuSceneTopologyRevision == m_prevGpuSceneTopologyRevision) {
+            if (m_motionCameraProgram.shaderCount == 0) {
+                try {
+                    auto vs = m_context->CreateShaderModule(
+                        smvk::shaders::Read("content/shaders/tonemap.vert.hlsl.spv"),
+                        "motionCameraVert");
+                    auto ps = m_context->CreateShaderModule(
+                        smvk::shaders::Read("content/shaders/motion_camera.frag.hlsl.spv"),
+                        "motionCameraFrag");
+                    if (!vs.empty() && !ps.empty()) {
+                        smvk::Shader vsS{.module = vs,
+                                         .entryPoint = "mainVS",
+                                         .stage = smvk::ShaderStage::Vertex};
+                        smvk::Shader psS{.module = ps,
+                                         .entryPoint = "mainPS",
+                                         .stage = smvk::ShaderStage::Fragment};
+                        m_motionCameraProgram = {.shaders = {vsS, psS}, .shaderCount = 2};
+                        m_motionCameraVsModule = std::move(vs);
+                        m_motionCameraPsModule = std::move(ps);
+                    }
+                } catch (...) {
+                }
             }
-            static bool s_rasterMotionReported = false;
-            if (!s_rasterMotionReported && rasterMotionActive) {
-                s_rasterMotionReported = true;
-                std::fprintf(stderr, "[GpuSceneMotion] active: indexed raster\n");
+            if (m_motionCameraProgram.shaderCount == 2 &&
+                m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX) {
+                const glm::dvec3 origin = m_cameraPositioner.cameraPosition_;
+                glm::dmat4 translated(1.0);
+                translated[3] = glm::dvec4(origin, 1.0);
+                const glm::dmat4 currentRelativeVP = glm::dmat4(frameData.viewProj) * translated;
+                const glm::dmat4 prevRelativeVP =
+                    glm::dmat4(m_prevGpuSceneViewData.relativeViewProjection);
+                const glm::dvec3 prevOrigin =
+                    tour::math::JoinDoubleFloat(m_prevGpuSceneViewData.origin);
+                const glm::dmat4 clipToPrevClip = prevRelativeVP *
+                                                  glm::translate(origin - prevOrigin) *
+                                                  glm::inverse(currentRelativeVP);
+
+                auto& seedPass = m_rendergraph->AddPass("MotionCameraSeed");
+                seedPass.SetOffset(0, 0)
+                    .SetExtent(renderExtent)
+                    .SetInputImages({m_viewportResources.renderDepth.logicalView})
+                    .SetColor({m_viewportResources.motionVectors.target.logicalView},
+                              smvk::AttachmentLoadOp::Clear,
+                              smvk::AttachmentStoreOp::Store,
+                              smvk::ClearColor(0, 0, 0, 0));
+                MotionCameraFrame& seedFrame =
+                    m_rendergraph->PassFrameData<MotionCameraFrame>(seedPass);
+                seedFrame.program = &m_motionCameraProgram;
+                seedFrame.clipToPrevClip = glm::mat4(clipToPrevClip);
+                seedFrame.depthTextureIndex = m_viewportResources.renderDepth.bindlessIndex;
+                seedFrame.width = renderExtent.width;
+                seedFrame.height = renderExtent.height;
+                seedFrame.historyValid = 1u;
+                seedPass.SetRecordFn(&RecordMotionCamera);
+                motionSeeded = true;
             }
         }
-        auto& motionPass = m_viewportResources.motionVectors.AddMotionVectorPass(
-            *m_rendergraph,
-            m_viewportResources.renderDepth.logicalView,
-            m_viewportResources.motionVectors.target.logicalView,
-            renderExtent,
-            "MotionVectors");
-        // The batched task/mesh leg reads the task/mesh indirect command
-        // buffer (DrawMeshTasksIndirect) + the group/offset/work streams the
-        // task shader consumes — the SAME edges the task/mesh prepass declares.
-        // Without these edges the render graph inserts no barrier, and the
-        // task shader can read a partially-written (or stale) group whose
-        // workSlot is garbage.
-        if (gpuSceneMotionActive) {
-            smvk::BufferSyncRequest indirectRead{};
-            indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
-            indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
-            motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.indirectLogical, indirectRead);
-            smvk::BufferSyncRequest taskRead{};
-            taskRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            taskRead.barrierMasks.stageMask =
-                smvk::PipelineStageBit_Task | smvk::PipelineStageBit_Mesh;
-            motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.groupLogical, taskRead);
-            motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.offsetLogical, taskRead);
-            motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], taskRead);
-            // The prev-frame transform + view buffers are motion-unique reads:
-            // without these hints the graph inserts no write->read barrier and
-            // the motion mesh shader can sample a stale/partial snapshot (the
-            // frame-0 device-lost). Empty on the first frame / camera cut
-            // (no history), so only hint them when they exist.
-            if (!m_gpuScenePrevTransformLogicals[fb.frameIndex].empty())
-                motionPass.AddBufferHint(m_gpuScenePrevTransformLogicals[fb.frameIndex], taskRead);
-            if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
-                motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], taskRead);
+        m_prevGpuSceneTopologyRevision = m_world ? m_world->gpuSceneTopologyRevision : ~uint64_t(0);
+        if (!motionSeeded) {
+            IRenderer::PushConstants motionPC = pc;
+            // Batched GPU-scene motion: reuse the indexed raster work/instance/
+            // indirect streams with the motion VS, so the admitted opaque+MASK
+            // set submits in four indirect draws instead of a per-node walk.
+            // Skinned/legacy/transparent sources stay on the direct path below.
+            // The batched leg reuses the indexed raster work/instance/indirect
+            // streams with the motion VS, so the admitted opaque+MASK set submits
+            // in a few indirect draws instead of a per-node walk. Skinned/legacy/
+            // transparent sources stay on the direct path below.
+            // Default-on (TOURMALINE_GPU_SCENE_MOTION=0 opt-out), matching the
+            // raster + task/mesh + shadow cutovers: the batched task/mesh leg is
+            // the canonical geometry path now. The frame-0 device-lost is fixed —
+            // the motion pass declares the prev-frame transform + view buffer reads
+            // (AddBufferHint, below) so the graph inserts the missing write->read
+            // barrier on the shared raster streams. The direct per-node path
+            // remains the fallback for the indexed/legacy leg (no task/mesh plan).
+            static const bool s_gpuSceneMotion = [] {
+                const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
+                return !e || std::strcmp(e, "0") != 0;
+            }();
+            // GPU submission does not depend on previous-frame history. On the
+            // first frame or after a camera/scene reset, the motion VS emits
+            // prevClip = currClip when prevValid == 0. Do not send millions of
+            // otherwise GPU-owned static objects down the direct path just
+            // because their history has not been captured yet.
+            // Batched motion via the task/mesh path: reuse the shared task shader
+            // + meshlet dispatch, with a motion mesh shader emitting pos + prevClip.
+            // The previous view/transforms are published into the task/mesh params
+            // buffer earlier in the frame (see the TaskMeshInputs fill).
+            const bool gpuSceneMotionActive = s_gpuSceneMotion &&
+                                              m_gpuSceneMotionMeshProgram.shaderCount == 3 &&
+                                              m_gpuSceneTaskMeshActive;
+            // Indexed-raster batched motion: the same raster work/instance/indirect
+            // streams the lit raster VS consumes, replayed by the motion VS. Covers
+            // the no-task/mesh (indexed) leg, and the native-suffix subset when the
+            // task/mesh leg owns the meshlets (the raster indirect then holds only
+            // the suffix — meshletBoundary). Absent program = the direct path.
+            const bool rasterMotionActive =
+                s_gpuSceneMotion && m_gpuSceneMotionProgram.shaderCount == 2 &&
+                m_gpuSceneRasterDrawActive && m_gpuSceneRasterDrawCapacity > 0;
+            // Publish prev transforms/views for the indexed leg (the task/mesh prep
+            // already published them inline when that leg is live).
+            if (rasterMotionActive && !gpuSceneMotionActive)
+                PublishGpuScenePrevTransforms(fb.frameIndex);
+            {
+                // One-time report: the batched task/mesh leg is active once the
+                // task/mesh plan is available (including the first frame).
+                static bool s_motionReported = false;
+                if (!s_motionReported && gpuSceneMotionActive) {
+                    s_motionReported = true;
+                    std::fprintf(stderr, "[GpuSceneMotion] active: task/mesh\n");
+                }
+                static bool s_rasterMotionReported = false;
+                if (!s_rasterMotionReported && rasterMotionActive) {
+                    s_rasterMotionReported = true;
+                    std::fprintf(stderr, "[GpuSceneMotion] active: indexed raster\n");
+                }
+            }
+            auto& motionPass = m_viewportResources.motionVectors.AddMotionVectorPass(
+                *m_rendergraph,
+                m_viewportResources.renderDepth.logicalView,
+                m_viewportResources.motionVectors.target.logicalView,
+                renderExtent,
+                "MotionVectors");
+            // The batched task/mesh leg reads the task/mesh indirect command
+            // buffer (DrawMeshTasksIndirect) + the group/offset/work streams the
+            // task shader consumes — the SAME edges the task/mesh prepass declares.
+            // Without these edges the render graph inserts no barrier, and the
+            // task shader can read a partially-written (or stale) group whose
+            // workSlot is garbage.
+            if (gpuSceneMotionActive) {
+                smvk::BufferSyncRequest indirectRead{};
+                indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
+                indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+                motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.indirectLogical, indirectRead);
+                smvk::BufferSyncRequest taskRead{};
+                taskRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                taskRead.barrierMasks.stageMask =
+                    smvk::PipelineStageBit_Task | smvk::PipelineStageBit_Mesh;
+                motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.groupLogical, taskRead);
+                motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.offsetLogical, taskRead);
+                motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], taskRead);
+                // The prev-frame transform + view buffers are motion-unique reads:
+                // without these hints the graph inserts no write->read barrier and
+                // the motion mesh shader can sample a stale/partial snapshot (the
+                // frame-0 device-lost). Empty on the first frame / camera cut
+                // (no history), so only hint them when they exist.
+                if (!m_gpuScenePrevTransformLogicals[fb.frameIndex].empty())
+                    motionPass.AddBufferHint(m_gpuScenePrevTransformLogicals[fb.frameIndex],
+                                             taskRead);
+                if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
+                    motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], taskRead);
+            }
+            // Indexed-raster motion reads the raster indirect command buffer + the
+            // work stream the lit raster VS consumes, plus the prev transform/view
+            // buffers (motion-unique reads — hint only when they exist).
+            if (rasterMotionActive) {
+                smvk::BufferSyncRequest indirectRead{};
+                indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
+                indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+                motionPass.AddBufferHint(m_gpuSceneRasterIndirectLogical[fb.frameIndex],
+                                         indirectRead);
+                smvk::BufferSyncRequest vsRead{};
+                vsRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                vsRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+                motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], vsRead);
+                if (!m_gpuScenePrevTransformLogicals[fb.frameIndex].empty())
+                    motionPass.AddBufferHint(m_gpuScenePrevTransformLogicals[fb.frameIndex],
+                                             vsRead);
+                if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
+                    motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], vsRead);
+            }
+            const uint64_t prevTransformsBda =
+                !m_gpuScenePrevTransformBuffers[fb.frameIndex].empty()
+                    ? m_context->GetBufferDeviceAddress(
+                          m_gpuScenePrevTransformBuffers[fb.frameIndex])
+                    : 0u;
+            const uint64_t prevViewBda =
+                !m_gpuScenePrevViewBuffers[fb.frameIndex].empty()
+                    ? m_context->GetBufferDeviceAddress(m_gpuScenePrevViewBuffers[fb.frameIndex])
+                    : 0u;
+            const bool motionPrevValid = m_prevGpuSceneViewValid &&
+                                         m_prevGpuSceneTransformCount > 0u &&
+                                         prevTransformsBda != 0u && prevViewBda != 0u;
+            const tour::gpu_scene::RasterMotionVsPush rasterMotionPush{
+                m_gpuSceneRasterWorkBda,
+                m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
+                m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex),
+                m_gpuSceneDatabase.instances.Size(),
+                m_gpuSceneRasterDrawCapacity,
+                prevTransformsBda,
+                prevViewBda,
+                motionPrevValid ? 1u : 0u,
+                motionPrevValid ? m_prevGpuSceneTransformCount : 0u};
+            MotionFrame& motionFrame = m_rendergraph->PassFrameData<MotionFrame>(motionPass);
+            motionFrame.motionPC = motionPC;
+            motionFrame.gpuSceneMotionActive = gpuSceneMotionActive;
+            motionFrame.taskMeshPush = m_gpuSceneTaskMeshPlan.graphics;
+            motionFrame.taskMeshIndirect = m_gpuSceneTaskMeshPlan.indirectHandle;
+            motionFrame.renderViewsAddress = renderViewsAddress;
+            motionFrame.mainRenderView = mainRenderView;
+            motionFrame.frameUniformsAddress = frameUniformsAddress;
+            motionFrame.liveMainCullView = liveMainCullView;
+            motionFrame.motionRasterTwoSided = m_gpuSceneRasterDoubleSidedCount != 0;
+            motionFrame.motionRasterMasked = m_gpuSceneRasterMaskedBackCount != 0;
+            motionFrame.motionRasterMaskedTwoSided = m_gpuSceneRasterMaskedDoubleSidedCount != 0;
+            motionFrame.rasterMotionActive = rasterMotionActive;
+            motionFrame.rasterMotionCommands = m_gpuSceneRasterIndirect;
+            motionFrame.rasterMotionCommandCount = m_gpuSceneRasterDrawCapacity;
+            motionFrame.rasterMotionPush = rasterMotionPush;
+            motionFrame.sceneTaskTemporalActive = taskTemporalActive;
+            motionPass.SetRecordFn(&WorldRenderer::RecordMotion, this);
+            (void)motionPass;
         }
-        // Indexed-raster motion reads the raster indirect command buffer + the
-        // work stream the lit raster VS consumes, plus the prev transform/view
-        // buffers (motion-unique reads — hint only when they exist).
-        if (rasterMotionActive) {
-            smvk::BufferSyncRequest indirectRead{};
-            indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
-            indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
-            motionPass.AddBufferHint(m_gpuSceneRasterIndirectLogical[fb.frameIndex], indirectRead);
-            smvk::BufferSyncRequest vsRead{};
-            vsRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            vsRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
-            motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], vsRead);
-            if (!m_gpuScenePrevTransformLogicals[fb.frameIndex].empty())
-                motionPass.AddBufferHint(m_gpuScenePrevTransformLogicals[fb.frameIndex], vsRead);
-            if (!m_gpuScenePrevViewLogicals[fb.frameIndex].empty())
-                motionPass.AddBufferHint(m_gpuScenePrevViewLogicals[fb.frameIndex], vsRead);
-        }
-        const uint64_t prevTransformsBda =
-            !m_gpuScenePrevTransformBuffers[fb.frameIndex].empty()
-                ? m_context->GetBufferDeviceAddress(m_gpuScenePrevTransformBuffers[fb.frameIndex])
-                : 0u;
-        const uint64_t prevViewBda =
-            !m_gpuScenePrevViewBuffers[fb.frameIndex].empty()
-                ? m_context->GetBufferDeviceAddress(m_gpuScenePrevViewBuffers[fb.frameIndex])
-                : 0u;
-        const bool motionPrevValid = m_prevGpuSceneViewValid && m_prevGpuSceneTransformCount > 0u &&
-                                     prevTransformsBda != 0u && prevViewBda != 0u;
-        const tour::gpu_scene::RasterMotionVsPush rasterMotionPush{
-            m_gpuSceneRasterWorkBda,
-            m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
-            m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex),
-            m_gpuSceneDatabase.instances.Size(),
-            m_gpuSceneRasterDrawCapacity,
-            prevTransformsBda,
-            prevViewBda,
-            motionPrevValid ? 1u : 0u,
-            motionPrevValid ? m_prevGpuSceneTransformCount : 0u};
-        MotionFrame& motionFrame = m_rendergraph->PassFrameData<MotionFrame>(motionPass);
-        motionFrame.motionPC = motionPC;
-        motionFrame.gpuSceneMotionActive = gpuSceneMotionActive;
-        motionFrame.taskMeshPush = m_gpuSceneTaskMeshPlan.graphics;
-        motionFrame.taskMeshIndirect = m_gpuSceneTaskMeshPlan.indirectHandle;
-        motionFrame.renderViewsAddress = renderViewsAddress;
-        motionFrame.mainRenderView = mainRenderView;
-        motionFrame.frameUniformsAddress = frameUniformsAddress;
-        motionFrame.liveMainCullView = liveMainCullView;
-        motionFrame.motionRasterTwoSided = m_gpuSceneRasterDoubleSidedCount != 0;
-        motionFrame.motionRasterMasked = m_gpuSceneRasterMaskedBackCount != 0;
-        motionFrame.motionRasterMaskedTwoSided = m_gpuSceneRasterMaskedDoubleSidedCount != 0;
-        motionFrame.rasterMotionActive = rasterMotionActive;
-        motionFrame.rasterMotionCommands = m_gpuSceneRasterIndirect;
-        motionFrame.rasterMotionCommandCount = m_gpuSceneRasterDrawCapacity;
-        motionFrame.rasterMotionPush = rasterMotionPush;
-        motionFrame.sceneTaskTemporalActive = taskTemporalActive;
-        motionPass.SetRecordFn(&WorldRenderer::RecordMotion, this);
-        (void)motionPass;
     }
 
     // ---------------------------------------------------------------------

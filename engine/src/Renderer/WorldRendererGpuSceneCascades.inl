@@ -96,14 +96,14 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
              glm::dvec4(0.0, -1.0, 0.0, cascadeRadius),
              glm::dvec4(0.0, 0.0, 1.0, cascadeRadius),
              glm::dvec4(0.0, 0.0, -1.0, cascadeRadius)}};
-        // Round-robin partial shadow update: only a subset of the leaf tickets
-        // participates each frame, keeping the per-frame candidate walk under
-        // MaxPassedInstanceCandidates and amortizing the casters across frames.
-        // (The persistent shadow atlas — the correctness half — is a follow-up;
-        // without it this bounds the cost but leaves the un-rendered batches
-        // gap.)
-        constexpr uint32_t kShadowBatches = 4u; // power of two
-        const uint32_t shadowBatch = m_frameCounter % kShadowBatches;
+        // Render EVERY leaf ticket each frame. The round-robin partial update
+        // (commit 61376790) was paired with a persistent atlas that is only
+        // valid when the light VP is stable — i.e. a stationary camera. On any
+        // camera motion the VP shifts every frame, so a partial batch leaves
+        // the cascade incomplete and the shadows tear/flicker. Bistro single
+        // has ~4 tickets (503 casters), far under the 1M candidate cap, so the
+        // batching buys nothing here; render all casters for correctness and
+        // restore the dense-grid batching behind a candidate-count guard later.
         tour::gpu_scene::LeafTicket* batchTickets = nullptr;
         size_t batchCount = 0u;
         if (!tickets.empty()) {
@@ -111,8 +111,7 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
                 smvk::FrameArena().Allocate(tickets.size() * sizeof(tour::gpu_scene::LeafTicket),
                                             alignof(tour::gpu_scene::LeafTicket)));
             for (const tour::gpu_scene::LeafTicket& t : tickets)
-                if ((t.leaf.slot % kShadowBatches) == shadowBatch)
-                    batchTickets[batchCount++] = t;
+                batchTickets[batchCount++] = t;
         }
         const std::span<const tour::gpu_scene::LeafTicket> batchSpan(batchTickets, batchCount);
 

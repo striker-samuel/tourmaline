@@ -1457,6 +1457,16 @@ enum GpuStageTimer : uint32_t {
     // honest when comparing the indexed leg (cull is external) against the
     // task/mesh leg (cull is partly inline).
     kGpuStageSceneCull,
+    // GPU-scene pre-draw BUILD compute (compact + work-select + prefix +
+    // raster draw-build for the Main view). Timestamped separately from the
+    // cull so the compute-vs-raster split is visible on the task/mesh leg.
+    kGpuStageSceneBuild,
+    // Motion-vector pass (the task/mesh + indexed geometry redraw for
+    // velocity) and the blended-transparent draw (the gpu_bucket far-to-near
+    // indirect draw) — the two remaining non-trivial render legs that are not
+    // covered by kGpuStageMainDraw / kGpuStagePcfRaster.
+    kGpuStageMotion,
+    kGpuStageTransparent,
     kGpuStageCount
 };
 

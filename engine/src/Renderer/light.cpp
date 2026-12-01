@@ -255,28 +255,30 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
     // errors don't clip shadows exactly at the edge.
     //
     if (enableTexelSnap && shadowMapRes > 0) {
-        // Provisional texel sizes from the tight fit.
-        const float unitsPerTexelX0 = (maxX - minX) / static_cast<float>(shadowMapRes);
+        // Rotation-invariant texel size. The frustum slice's bounding-sphere
+        // radius depends only on the slice's depth range + FOV — not the
+        // camera's yaw/pitch — so a grid derived from it stays fixed while
+        // the camera rotates. The old per-axis texel (maxX-minX)/res shrank
+        // and grew as the slice rotated through the light-space XY plane,
+        // which made the snap grid itself rotate and the shadow "swim" on
+        // camera rotation. One shared stable texel keeps the shadow stable.
+        float sphereRadius = 0.0f;
+        for (const glm::vec3& corner : corners) {
+            sphereRadius = std::max(sphereRadius, glm::length(corner - center));
+        }
+        const float stableTexel =
+            std::max(sphereRadius * 2.0f / static_cast<float>(shadowMapRes), 1e-6f);
 
-        const float unitsPerTexelY0 = (maxY - minY) / static_cast<float>(shadowMapRes);
+        // Grow the window by two stable texels per axis: the quantized view
+        // leaves the slice up to one stable texel off-center, so the tight
+        // fit alone could clip a texel-wide strip at the edge.
+        minX -= 2.0f * stableTexel;
+        maxX += 2.0f * stableTexel;
+        minY -= 2.0f * stableTexel;
+        maxY += 2.0f * stableTexel;
 
-        // Grow the window two texels per axis: the quantized view leaves
-        // the slice up to one texel off-center, so the tight fit alone
-        // could clip a texel-wide strip at the edge.
-        minX -= 2.0f * unitsPerTexelX0;
-        maxX += 2.0f * unitsPerTexelX0;
-        minY -= 2.0f * unitsPerTexelY0;
-        maxY += 2.0f * unitsPerTexelY0;
-
-        // Texel sizes of the grown window; quantization must use the final
-        // size so each grid step is exactly one texel.
-        const float unitsPerTexelX = (maxX - minX) / static_cast<float>(shadowMapRes);
-
-        const float unitsPerTexelY = (maxY - minY) / static_cast<float>(shadowMapRes);
-
-        const float snappedX = std::floor(outView[3][0] / unitsPerTexelX) * unitsPerTexelX;
-
-        const float snappedY = std::floor(outView[3][1] / unitsPerTexelY) * unitsPerTexelY;
+        const float snappedX = std::floor(outView[3][0] / stableTexel) * stableTexel;
+        const float snappedY = std::floor(outView[3][1] / stableTexel) * stableTexel;
 
         const float dx = snappedX - outView[3][0];
         const float dy = snappedY - outView[3][1];
