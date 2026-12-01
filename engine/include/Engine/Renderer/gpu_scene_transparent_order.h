@@ -141,19 +141,6 @@ static_assert(offsetof(TransparentScatterPush, bucketCount) == 36);
 static_assert(offsetof(TransparentScatterPush, blockCount) == 40);
 static_assert(offsetof(TransparentScatterPush, reserved) == 44);
 
-// HLSL GpuSceneTransparentCompactCountPush (scalar-packed).
-struct TransparentCompactCountPush {
-    uint64_t buckets = 0;
-    uint64_t blockCounts = 0;
-    uint32_t sourceCount = 0;
-    uint32_t reserved = 0;
-};
-static_assert(sizeof(TransparentCompactCountPush) == 24);
-static_assert(offsetof(TransparentCompactCountPush, buckets) == 0);
-static_assert(offsetof(TransparentCompactCountPush, blockCounts) == 8);
-static_assert(offsetof(TransparentCompactCountPush, sourceCount) == 16);
-static_assert(offsetof(TransparentCompactCountPush, reserved) == 20);
-
 // HLSL GpuSceneTransparentCompactScanPush (scalar-packed).
 struct TransparentCompactScanPush {
     uint64_t blockCounts = 0;

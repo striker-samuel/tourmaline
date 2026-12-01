@@ -2830,8 +2830,6 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentSelectModule{};
     smvk::ShaderProgram m_gpuTransparentDrawBuildProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentDrawBuildModule{};
-    smvk::ShaderProgram m_gpuTransparentCompactCountProgram{};
-    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCompactCountModule{};
     smvk::ShaderProgram m_gpuTransparentCompactScanProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCompactScanModule{};
     smvk::ShaderProgram m_gpuTransparentCompactScatterProgram{};
@@ -2902,7 +2900,6 @@ class WorldRenderer : public IRenderer {
         smvk::ShaderProgram* scan = nullptr;
         smvk::ShaderProgram* scatter = nullptr;
         smvk::ShaderProgram* drawBuild = nullptr;
-        smvk::ShaderProgram* compactCount = nullptr;
         smvk::ShaderProgram* compactScan = nullptr;
         smvk::ShaderProgram* compactScatter = nullptr;
         tour::gpu_scene::TransparentSelectPush selectPush{};
@@ -2911,7 +2908,6 @@ class WorldRenderer : public IRenderer {
         tour::gpu_scene::TransparentScanPush scanPush{};
         tour::gpu_scene::TransparentScatterPush scatterPush{};
         tour::gpu_scene::TransparentDrawBuildPush drawBuildPush{};
-        tour::gpu_scene::TransparentCompactCountPush compactCountPush{};
         tour::gpu_scene::TransparentCompactScanPush compactScanPush{};
         tour::gpu_scene::TransparentCompactScatterPush compactScatterPush{};
         smvk::BufferHandle dispatchBuffer{};
