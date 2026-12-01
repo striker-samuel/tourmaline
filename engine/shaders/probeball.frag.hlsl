@@ -14,12 +14,12 @@
 // chrome ball's mirror of the open sky showed a sunless band while the
 // direct sky bloomed the disc ("the bloom doesn't match the open sky").
 // The FS adds the disc at the reflect direction — the sun's IMAGE in the
-// mirror, the exact disc+rim math of EvaluateSkyColor (environment.hlsli)
-// read from the frame env through the FrameUniforms BDA, so the ball's
-// sky matches the runtime sky by construction.
+// mirror, using the same atmosphere-attenuated solar image as the runtime
+// sky (atmosphere.hlsli), read from the frame env through the BDA.
 #define PROBEBALL_PASS
 #include "common.hlsli"
 #include "gpu_platform.hlsli"
+#include "atmosphere.hlsli"
 
 // Mirrors smvk::probeball::ProbeBallPush (C++, probeball.h) exactly.
 struct ProbeBallPush
@@ -57,20 +57,10 @@ float4 mainPS(VSOut IN) : SV_Target0
     const float intensity = max(pb.probe.z, 0.0f);
     float3 rgb = cube.SampleLevel(smp, R, 0.0).rgb * intensity;
 
-    // The analytic sun's image in the mirror (the runtime sky's disc):
-    // the exact EvaluateSkyColor disc + rim math over the reflect
-    // direction, from the same frame env the sky pass reads — the ball's
-    // sky then blooms exactly like the direct sky.
-    const EnvironmentFrameData env = pb.frame.Get().env;
-    if (env.sunDirection.w > -0.5f) {
-        const float cosA = dot(R, normalize(env.sunDirection.xyz));
-        if (cosA > env.sunDirection.w) {
-            const float3 sunHdr = env.sunColor.rgb
-                * max(env.sunColor.w, 0.0f);
-            const float rim = smoothstep(env.sunDirection.w,
-                min(env.sunDirection.w + 0.0008f, 1.0f), cosA);
-            rgb = lerp(rgb, sunHdr, rim) * intensity;
-        }
-    }
+    // The same attenuated solar image as the runtime dome, added to the
+    // baked capture (which intentionally excludes the direct sun disc).
+    const float4 sunDirection = pb.frame.Get().env.sunDirection;
+    const float4 sunColor = pb.frame.Get().env.sunColor;
+    rgb += AtmosphereSunDisc(R, sunDirection, sunColor) * intensity;
     return float4(rgb, 1.0f);
 }
