@@ -493,6 +493,14 @@ RunConfig RunConfig::Parse() {
             std::fprintf(
                 stderr, "[RunConfig] bad TOURMALINE_CONTACT_SHADOWS (want 1|on|0|off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_LOCAL_CONTACT_SHADOWS")) != nullptr) {
+        bool on = false;
+        if (IsOnOff(Trimmed(v), on))
+            c.localContactShadows = on ? OnOffPin::On : OnOffPin::Off;
+        else
+            std::fprintf(stderr,
+                         "[RunConfig] bad TOURMALINE_LOCAL_CONTACT_SHADOWS (want 1|on|0|off): %s\n", v);
+    }
     // Geometry LOD streaming: parsed for the log line only - the
     // SERIALIZER reads the env directly (the defer decision happens at
     // cluster parse, before any renderer state exists; the
@@ -742,6 +750,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " PROBE_PREMIX=%s", onOffStr(*probePremix));
     if (contactShadows)
         std::fprintf(stderr, " CONTACT_SHADOWS=%s", onOffStr(*contactShadows));
+    if (localContactShadows)
+        std::fprintf(stderr, " LOCAL_CONTACT_SHADOWS=%s", onOffStr(*localContactShadows));
     if (contactShadowSteps)
         std::fprintf(stderr, " CONTACT_SHADOWS_STEPS=%d", *contactShadowSteps);
     if (contactShadowDist)
@@ -876,6 +886,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CUBEMAP_BALLS",
         "TOURMALINE_PROBE_PREMIX",
         "TOURMALINE_CONTACT_SHADOWS",
+        "TOURMALINE_LOCAL_CONTACT_SHADOWS",
         "TOURMALINE_CONTACT_SHADOWS_STEPS",
         "TOURMALINE_CONTACT_SHADOWS_DIST",
         "TOURMALINE_CONTACT_SHADOWS_THICKNESS",

@@ -8859,6 +8859,8 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             // frame's point selection honors it - six cube-face tiles).
             if ((L.flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0)
                 pl.flags |= smvk::kForwardPlusFlag_CastShadow;
+            if ((L.flags & ::SceneLight::kSceneLightFlag_ContactShadow) != 0)
+                pl.flags |= smvk::kForwardPlusFlag_ContactShadow;
             pl.shadowTile = -1;
             pl.shadowMapIndex = -1;
             pl.cookieIndex = -1; // points never project a gobo
@@ -8888,6 +8890,8 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             // tile selection honors the request.
             if ((L.flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0)
                 sl.flags |= smvk::kForwardPlusFlag_CastShadow;
+            if ((L.flags & ::SceneLight::kSceneLightFlag_ContactShadow) != 0)
+                sl.flags |= smvk::kForwardPlusFlag_ContactShadow;
             sl.shadowTile = -1;
             sl.shadowMapIndex = -1;
             // Authored spot COOKIE (gobo): the .texture asset path (or
@@ -9055,6 +9059,14 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
             }
             lights.push_back(L);
             ++m_lightCrowdCount;
+        }
+    }
+    // Independent headless opt-in: contact shadows require no atlas tile.
+    // Apply to the frame copy so the authored scene flags stay unchanged.
+    if (m_headlessPins.localContactShadows == OnOffPin::On) {
+        for (auto& light : lights) {
+            if (light.type == smvk::kForwardPlusPoint || light.type == smvk::kForwardPlusSpot)
+                light.flags |= smvk::kForwardPlusFlag_ContactShadow;
         }
     }
     // ONE live count: the scene's forward+ set (which the spawner

@@ -72,6 +72,9 @@ struct SceneLight {
     // so existing content is unaffected; editor-created spots/points
     // default it on for the useful case.
     static constexpr uint32_t kSceneLightFlag_CastShadow = 1 << 1;
+    // Opt-in screen-space contact shadows for point/spot lights, independent
+    // of the shadow-map request and local atlas budget. Off by default.
+    static constexpr uint32_t kSceneLightFlag_ContactShadow = 1 << 2;
     Type type = Type::Point;
     glm::vec3 color{1.0f, 1.0f, 1.0f};
     // Units match the runtime shaders (see Renderer/light.h):

@@ -149,6 +149,8 @@ struct RunConfig {
     // ---- texel size cannot resolve) ----
     // contactShadows: 1|on|0|off (unset = default wins)
     std::optional<OnOffPin> contactShadows;
+    // Independent global opt-in for point/spot contact shadows.
+    std::optional<OnOffPin> localContactShadows;
     // contactShadowSteps: 4..32 march samples (unset = default wins)
     std::optional<int> contactShadowSteps;
     // contactShadowDist: 0.05..2 m march length (unset = default wins) -
