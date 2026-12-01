@@ -2895,21 +2895,25 @@ class WorldRenderer : public IRenderer {
   protected:
     // Stage B: load the six programs, upload the source stream, ensure the
     // chain buffers and fill `out` with the programs + push ABIs + dispatch
-    // dims. Returns false on any resource/shader failure (direct stays active).
+    // dims. `inwardPlanes` are the 6 camera-relative frustum half-spaces
+    // (normal.xyz, d); the validation harness passes all-pass planes. Returns
+    // false on any resource/shader failure (direct stays active).
     bool PrepareTransparentGpuChain(uint32_t frameIndex,
                                     const glm::vec3& camPos,
                                     const glm::vec3& camFwd,
                                     float nearPlane,
                                     float farPlane,
+                                    const std::array<glm::vec4, 6>& inwardPlanes,
                                     TransparentGpuChainFrame& out);
-    // Stage B: prepare + declare the non-blocking producer pass (select -> bin
+    // Stage B: prepare + declare the non-blocking producer pass (bin -> select
     // -> count -> scan -> scatter -> drawbuild) whose command buffer + count
     // Main consumes via DrawIndexedIndirectCount.
     bool BuildTransparentGpuChain(uint32_t frameIndex,
                                   const glm::vec3& camPos,
                                   const glm::vec3& camFwd,
                                   float nearPlane,
-                                  float farPlane);
+                                  float farPlane,
+                                  const std::array<glm::vec4, 6>& inwardPlanes);
     // Stage B validation: run the chain (blocking) and read back its buckets +
     // ordered indices + work rows + commands to compare against CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,

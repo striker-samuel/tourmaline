@@ -10296,22 +10296,23 @@ void RecordGpuSceneProd(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
-// Non-blocking stage-B producer: runs select -> bin -> count -> scan ->
-// scatter -> drawbuild. Intra-chain edges are compute memory barriers; the
-// command/work/count buffers' compute -> DRAW_INDIRECT / SHADER_READ edges are
-// render-graph hints added by BuildTransparentGpuChain.
+// Non-blocking stage-B producer: runs bin (frustum cull + depth) -> select
+// (geometry, skipping culled sources) -> count -> scan -> scatter -> drawbuild.
+// Intra-chain edges are compute memory barriers; the command/work/count buffers'
+// compute -> DRAW_INDIRECT / SHADER_READ edges are render-graph hints added by
+// BuildTransparentGpuChain.
 void RecordTransparentGpuChain(smvk::CommandBuffer& cmd,
                                const smvk::FrameContext& fc,
                                const smvk::PassData& pd) {
     const WorldRenderer::TransparentGpuChainFrame& f =
         fc.rg->FrameData().Get<WorldRenderer::TransparentGpuChainFrame>(pd.frameSlot);
     const uint32_t groups = (f.sourceCount + 63u) / 64u;
-    cmd.BindComputePipeline(*f.select);
-    cmd.PushConstants(0, sizeof(f.selectPush), &f.selectPush, smvk::ShaderStage::Compute);
-    cmd.Dispatch(groups, 1, 1);
-    cmd.EmitComputeMemoryBarrier();
     cmd.BindComputePipeline(*f.bin);
     cmd.PushConstants(0, sizeof(f.binPush), &f.binPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(groups, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.BindComputePipeline(*f.select);
+    cmd.PushConstants(0, sizeof(f.selectPush), &f.selectPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(groups, 1, 1);
     cmd.EmitComputeMemoryBarrier();
     cmd.BindComputePipeline(*f.count);
@@ -14193,6 +14194,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
                                                const glm::vec3& camFwd,
                                                float nearPlane,
                                                float farPlane,
+                                               const std::array<glm::vec4, 6>& inwardPlanes,
                                                TransparentGpuChainFrame& out) {
     if (m_hideTransparent || m_gpuSceneTransparentSourceCount == 0)
         return false;
@@ -14322,6 +14324,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     selectPush.meshes = sceneAddrs.meshes;
     selectPush.lods = sceneAddrs.lods;
     selectPush.submeshes = sceneAddrs.submeshes;
+    selectPush.buckets = m_context->GetBufferDeviceAddress(buckets);
     selectPush.work = m_context->GetBufferDeviceAddress(work);
     selectPush.sourceCount = sourceCount;
     selectPush.instanceSlots = m_gpuSceneDatabase.instances.Size();
@@ -14350,6 +14353,12 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     binPush.farInvRange[1] = 1.0f / (farPlane - nearPlane);
     binPush.farInvRange[2] = 0.0f;
     binPush.farInvRange[3] = 0.0f;
+    for (uint32_t p = 0; p < 6u; ++p) {
+        binPush.inwardPlanes[p][0] = inwardPlanes[p].x;
+        binPush.inwardPlanes[p][1] = inwardPlanes[p].y;
+        binPush.inwardPlanes[p][2] = inwardPlanes[p].z;
+        binPush.inwardPlanes[p][3] = inwardPlanes[p].w;
+    }
     binPush.counts[0] = sourceCount;
     binPush.counts[1] = bucketCount;
 
@@ -14408,9 +14417,11 @@ bool WorldRenderer::BuildTransparentGpuChain(uint32_t frameIndex,
                                              const glm::vec3& camPos,
                                              const glm::vec3& camFwd,
                                              float nearPlane,
-                                             float farPlane) {
+                                             float farPlane,
+                                             const std::array<glm::vec4, 6>& inwardPlanes) {
     TransparentGpuChainFrame frame{};
-    if (!PrepareTransparentGpuChain(frameIndex, camPos, camFwd, nearPlane, farPlane, frame))
+    if (!PrepareTransparentGpuChain(
+            frameIndex, camPos, camFwd, nearPlane, farPlane, inwardPlanes, frame))
         return false;
 
     // Wrap the three cross-pass buffers in render-graph logicals (for the
@@ -14467,7 +14478,16 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
                                                 float nearPlane,
                                                 float farPlane) {
     TransparentGpuChainFrame frame{};
-    if (!PrepareTransparentGpuChain(frameIndex, camPos, camFwd, nearPlane, farPlane, frame))
+    // All-pass frustum: the validation harness checks bin/order/geometry, not
+    // the cull, so every source stays visible (the CPU oracle matches).
+    static const std::array<glm::vec4, 6> kAllPassPlanes{glm::vec4(0.0f, 0.0f, 0.0f, 1e30f),
+                                                         glm::vec4(0.0f, 0.0f, 0.0f, 1e30f),
+                                                         glm::vec4(0.0f, 0.0f, 0.0f, 1e30f),
+                                                         glm::vec4(0.0f, 0.0f, 0.0f, 1e30f),
+                                                         glm::vec4(0.0f, 0.0f, 0.0f, 1e30f),
+                                                         glm::vec4(0.0f, 0.0f, 0.0f, 1e30f)};
+    if (!PrepareTransparentGpuChain(
+            frameIndex, camPos, camFwd, nearPlane, farPlane, kAllPassPlanes, frame))
         return;
     const uint32_t sourceCount = frame.sourceCount;
     const uint32_t blockCount = frame.blockCount;
@@ -14481,13 +14501,13 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     // Run the chain blocking so the readback below is deterministic.
     m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
         const uint32_t groups = (sourceCount + 63u) / 64u;
+        cmd.BindComputePipeline(*frame.bin);
+        cmd.PushConstants(0, sizeof(frame.binPush), &frame.binPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(groups, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
         cmd.BindComputePipeline(*frame.select);
         cmd.PushConstants(
             0, sizeof(frame.selectPush), &frame.selectPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(groups, 1u, 1u);
-        cmd.EmitComputeMemoryBarrier();
-        cmd.BindComputePipeline(*frame.bin);
-        cmd.PushConstants(0, sizeof(frame.binPush), &frame.binPush, smvk::ShaderStage::Compute);
         cmd.Dispatch(groups, 1u, 1u);
         cmd.EmitComputeMemoryBarrier();
         cmd.BindComputePipeline(*frame.count);
@@ -14571,6 +14591,13 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     for (uint32_t s = 0; s < sourceCount; ++s) {
         const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
         tour::gpu_scene::TransparentWorkRow expected{};
+        // The select shader skips sources the depth-bin culled (invalid bucket);
+        // the GPU work row stays invalid and the oracle skips geometry too.
+        if (cpuBuckets[s] == tour::gpu_scene::TransparentBucketInvalid) {
+            if (gpuWork[s].identity != expected.identity || gpuWork[s].detail != expected.detail)
+                ++selectMismatch;
+            continue;
+        }
         const uint32_t slot = src.instanceSlot;
         if (slot < instRows.size() && instRows[slot].identity.y == 1u &&
             instRows[slot].identity.x == src.instanceGeneration) {
@@ -21962,11 +21989,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_transparentMode == smvk::TransparentMode::Blended && !m_hideTransparent &&
         m_gpuSceneTransparentSourceCount != 0u && m_gpuSceneRasterProgram.shaderCount == 2;
     if (sceneTransparentActive) {
+        const auto frustum = tour::gpu_scene::LegacyRelativeFrustum(
+            m_renderViews.Get(mainRenderView), glm::dvec3(m_cameraPositioner.cameraPosition_));
+        std::array<glm::vec4, 6> inwardPlanes{};
+        for (uint32_t p = 0; p < 6u; ++p)
+            inwardPlanes[p] = glm::vec4(frustum.planes[p]);
         sceneTransparentActive = BuildTransparentGpuChain(fb.frameIndex,
                                                           m_cameraPositioner.cameraPosition_,
                                                           m_cameraPositioner.getForward(),
                                                           m_sceneNearClip,
-                                                          m_sceneFarClip);
+                                                          m_sceneFarClip,
+                                                          inwardPlanes);
     }
     const smvk::BufferHandle sceneTransparentCommands =
         sceneTransparentActive

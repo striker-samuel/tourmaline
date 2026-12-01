@@ -6,7 +6,8 @@
 // the selected single surface's geometry/material). Picks the finest resident
 // LOD (LOD 0 is finest) and requires exactly one submesh on that LOD so a
 // source maps to exactly one draw; multi-submesh sources are marked invalid and
-// remain on the legacy path.
+// remain on the legacy path. Sources already culled by the depth-bin frustum
+// (invalid bucket) are skipped without resolving geometry.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
@@ -26,6 +27,7 @@ struct Instances { GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Meshes { GpuSceneMeshRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Lods { GpuSceneLodRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Submeshes { GpuSceneSubmeshRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
+struct Buckets { uint buckets[GPU_SCENE_MAX_ROW_SLOTS]; };
 
 // Matches the opaque gpu_scene_work_scatter work row: identity = instance slot,
 // generation, registered geometry, material; detail = LOD, submesh slot,
@@ -39,6 +41,7 @@ struct Push {
     GPU_PTR_READ(Meshes) meshes;
     GPU_PTR_READ(Lods) lods;
     GPU_PTR_READ(Submeshes) submeshes;
+    GPU_PTR_READ(Buckets) buckets;
     GPU_PTR_WRITE(WorkBuffer) work;
     uint sourceCount;
     uint instanceSlots;
@@ -56,6 +59,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     WorkRow wr;
     wr.identity = uint4(GPU_SCENE_INVALID, 0u, GPU_SCENE_INVALID, GPU_SCENE_INVALID);
     wr.detail = uint4(0u, 0u, 0u, 0u);
+    // Culled by the depth-bin frustum: keep the invalid work row, skip geometry.
+    if (pc.buckets.Get().buckets[i] == GPU_SCENE_INVALID) {
+        pc.work.Get().rows[i] = wr;
+        return;
+    }
     const GpuSceneTransparentSource src = pc.sources.Get().rows[i];
     if (src.instanceSlot >= pc.instanceSlots || src.instanceSlot >= GPU_SCENE_MAX_ROW_SLOTS) {
         pc.work.Get().rows[i] = wr;

@@ -31,13 +31,14 @@ struct alignas(16) TransparentWorkRow {
 static_assert(sizeof(TransparentWorkRow) == 32);
 
 // HLSL GpuSceneTransparentSelectPush (scalar-packed). The trailing `reserved`
-// pads the 6-BDA aggregate to its 8-byte alignment.
+// pads the 7-BDA aggregate to its 8-byte alignment.
 struct TransparentSelectPush {
     uint64_t sources = 0;
     uint64_t instances = 0;
     uint64_t meshes = 0;
     uint64_t lods = 0;
     uint64_t submeshes = 0;
+    uint64_t buckets = 0; // depth-bin frustum result (skip culled sources)
     uint64_t work = 0;
     uint32_t sourceCount = 0;
     uint32_t instanceSlots = 0;
@@ -46,19 +47,20 @@ struct TransparentSelectPush {
     uint32_t submeshSlots = 0;
     uint32_t reserved = 0;
 };
-static_assert(sizeof(TransparentSelectPush) == 72);
+static_assert(sizeof(TransparentSelectPush) == 80);
 static_assert(offsetof(TransparentSelectPush, sources) == 0);
 static_assert(offsetof(TransparentSelectPush, instances) == 8);
 static_assert(offsetof(TransparentSelectPush, meshes) == 16);
 static_assert(offsetof(TransparentSelectPush, lods) == 24);
 static_assert(offsetof(TransparentSelectPush, submeshes) == 32);
-static_assert(offsetof(TransparentSelectPush, work) == 40);
-static_assert(offsetof(TransparentSelectPush, sourceCount) == 48);
-static_assert(offsetof(TransparentSelectPush, instanceSlots) == 52);
-static_assert(offsetof(TransparentSelectPush, meshSlots) == 56);
-static_assert(offsetof(TransparentSelectPush, lodSlots) == 60);
-static_assert(offsetof(TransparentSelectPush, submeshSlots) == 64);
-static_assert(offsetof(TransparentSelectPush, reserved) == 68);
+static_assert(offsetof(TransparentSelectPush, buckets) == 40);
+static_assert(offsetof(TransparentSelectPush, work) == 48);
+static_assert(offsetof(TransparentSelectPush, sourceCount) == 56);
+static_assert(offsetof(TransparentSelectPush, instanceSlots) == 60);
+static_assert(offsetof(TransparentSelectPush, meshSlots) == 64);
+static_assert(offsetof(TransparentSelectPush, lodSlots) == 68);
+static_assert(offsetof(TransparentSelectPush, submeshSlots) == 72);
+static_assert(offsetof(TransparentSelectPush, reserved) == 76);
 
 // HLSL GpuSceneTransparentDrawBuildPush (scalar-packed).
 struct TransparentDrawBuildPush {
