@@ -681,7 +681,8 @@ void TestReferences() {
     // namespace is the master tour (its nodes carry no prefix).
     Check(findNodeByName(cluster->m_hierarchy, "vehicle:Wheel") >= 0, "ref subtree namespaced");
     Check(findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "ref nested placeholder");
-    Check(findNodeByName(cluster->m_hierarchy, "vehicle:gear:Gear") >= 0, "ref nested namespaced chain");
+    Check(findNodeByName(cluster->m_hierarchy, "vehicle:gear:Gear") >= 0,
+          "ref nested namespaced chain");
     // Resolved sources: one canonical path per doc reference, in order
     // (the raw string is what the file says; this is what bound — the
     // wheel TOUR's resolved model source is its .geometry artifact).
@@ -746,8 +747,8 @@ void TestReferences() {
         if (placeholders.size() == 2 && placeholders[0] >= 0 && placeholders[1] >= 0)
             Check(std::abs(world->m_hierarchy.localTransform[size_t(placeholders[0])][3].x + 4.0f) <
                           1e-4f &&
-                      std::abs(world->m_hierarchy.localTransform[size_t(placeholders[1])][3].x - 6.0f) <
-                          1e-4f,
+                      std::abs(world->m_hierarchy.localTransform[size_t(placeholders[1])][3].x -
+                               6.0f) < 1e-4f,
                   "prefab instance placements are independent");
         Check(findNodeByName(world->m_hierarchy, "left:Wheel") >= 0 &&
                   findNodeByName(world->m_hierarchy, "left:gear:Gear") >= 0 &&
@@ -1052,8 +1053,8 @@ void TestRootReference() {
     Check(defCluster->m_hierarchy.hierarchy.size() == dirCluster->m_hierarchy.hierarchy.size(),
           "rootref parity node count");
     bool namesMatch = true;
-    for (size_t n = 0;
-         n < defCluster->m_hierarchy.hierarchy.size() && n < dirCluster->m_hierarchy.hierarchy.size();
+    for (size_t n = 0; n < defCluster->m_hierarchy.hierarchy.size() &&
+                       n < dirCluster->m_hierarchy.hierarchy.size();
          ++n)
         namesMatch = namesMatch && getNodeName(defCluster->m_hierarchy, int(n)) ==
                                        getNodeName(dirCluster->m_hierarchy, int(n));
@@ -1239,7 +1240,8 @@ void TestTourReferences() {
               "tourref -ref attr applied in replay");
     }
     Check(findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "tourref nested placeholder");
-    Check(findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0, "tourref nested namespaced chain");
+    Check(findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
+          "tourref nested namespaced chain");
 
     // Multiple instances of the SAME .tour source must remain distinct:
     // each has an independent namespace and a different placement frame.
@@ -1546,7 +1548,8 @@ void TestGiVolumeVerbs() {
     setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
     Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "GI volume replay ok");
-    Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "GI volume replay appends node");
+    Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1,
+          "GI volume replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "GI volume replay parent");
     Check(getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1", "GI volume replay name");
@@ -1723,7 +1726,8 @@ void TestCreateParentSentinel() {
         std::string err;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "sentinel parent replays (legacy -p 4294967295)");
-        Check(cluster->m_hierarchy.tables.cubemaps.size() == 1, "sentinel-parent cubemap def created");
+        Check(cluster->m_hierarchy.tables.cubemaps.size() == 1,
+              "sentinel-parent cubemap def created");
         if (cluster->m_hierarchy.tables.cubemaps.size() == 1) {
             const uint32_t created = cluster->m_hierarchy.tables.cubemaps.begin()->node;
             Check(cluster->m_hierarchy.hierarchy[created].parent == root,
@@ -2032,7 +2036,8 @@ void TestTerrainVerbs() {
     Check(added == 1 + 4, "terrain replay group+4 tiles");
     const uint32_t group = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[group].parent == root, "terrain replay group parent");
-    Check(getNodeName(cluster->m_hierarchy, int(group)) == "Terrain_1", "terrain replay group name");
+    Check(getNodeName(cluster->m_hierarchy, int(group)) == "Terrain_1",
+          "terrain replay group name");
     uint32_t tileMeshes = 0;
     for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
         const uint32_t n = row.node;
@@ -2131,7 +2136,8 @@ void TestDelete() {
     doc2.commands.push_back(r2);
     Check(smvk::tour::ApplyTourToCluster(*cluster, doc2, &warns, &err), "delete replay ok");
     Check(FindMesh(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops mesh link");
-    Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops material link");
+    Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) == nullptr,
+          "delete drops material link");
     Check(FindLight(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops light link");
     Check(getNodeName(cluster->m_hierarchy, g0) == "Deleted_Wall", "delete keeps ids stable");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g1)) &&
@@ -2281,7 +2287,8 @@ void TestDeleteAddressing() {
     // meshA unlinked through its uuid (the STALE numeric id 9999 in the
     // variant below must not matter); meshB untouched.
     Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr, "uuid delete unlinks");
-    Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr, "uuid delete spares siblings");
+    Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr,
+          "uuid delete spares siblings");
 
     // Stale id + valid uuid: uuid wins even when -n points elsewhere.
     {
@@ -2294,7 +2301,8 @@ void TestDeleteAddressing() {
         SetNodeUuidRaw(cluster->m_hierarchy, uint32_t(meshB), d2.uuid);
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc2, &warns, &err),
               "uuid wins over stale id");
-        Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr, "uuid delete hits by uuid");
+        Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr,
+              "uuid delete hits by uuid");
     }
     // DAG path disambiguates duplicated basenames: grpA/Mesh.
     {
@@ -2307,7 +2315,8 @@ void TestDeleteAddressing() {
         d3.name = "grpA/Mesh";
         doc3.commands.push_back(d3);
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc3, &warns, &err), "path delete ok");
-        Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr, "path delete hits right leaf");
+        Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr,
+              "path delete hits right leaf");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr,
               "path delete spares other leaf");
     }
@@ -2476,9 +2485,11 @@ void TestLogicalNodeTargets() {
         doc.commands.push_back(v);
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical path replay ok");
-        Check(cluster->m_hierarchy.localTransform[size_t(meshA)][3] == glm::vec4(7.0f, 0.0f, 0.0f, 1.0f),
+        Check(cluster->m_hierarchy.localTransform[size_t(meshA)][3] ==
+                  glm::vec4(7.0f, 0.0f, 0.0f, 1.0f),
               "logical path hits");
-        Check(cluster->m_hierarchy.localTransform[size_t(meshB)][3] == glm::vec4(0.0f, 0.0f, 0.0f, 1.0f),
+        Check(cluster->m_hierarchy.localTransform[size_t(meshB)][3] ==
+                  glm::vec4(0.0f, 0.0f, 0.0f, 1.0f),
               "logical path spares sibling");
     }
 
@@ -3181,7 +3192,8 @@ void TestTextureCacheConsult() {
         importer.setTextureSource(std::make_shared<HostTextureSource>(dir));
         importer.setArtifactCache(&cache);
         importer.import(0);
-        return cluster->m_hierarchy.tables.meshes.size() == 1 && cluster->textures.numObjects() >= 0;
+        return cluster->m_hierarchy.tables.meshes.size() == 1 &&
+               cluster->textures.numObjects() >= 0;
     };
 
     FakeCache cache;
@@ -4799,6 +4811,45 @@ void TestLightCookieBakeRecords() {
           "light cookie bake rejects non-power-of-two resolution");
 }
 
+// A hierarchical scene instance on an ASSET source (`.geometry`) round-trips
+// through SaveTour as the `source -instance -p ...` spelling: the serializer
+// writes `source` for asset references, and the `source` verb parser must read
+// `-instance` back or the flag is dropped on the cook's re-save (the grid
+// --instance cook depended on this).
+void TestSourceInstanceRoundTrip() {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / "tour_src_inst";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+
+    smvk::tour::Doc doc;
+    smvk::tour::ReferenceCmd r{};
+    r.parent = 0;
+    r.source = "models/cell.geometry"; // .geometry -> asset (the `source` verb)
+    r.name = "cell";
+    r.asset = true;
+    r.instance = true;
+    r.translate = glm::vec3(-620.0f, 0.0f, -620.0f);
+    r.hasTranslate = true;
+    doc.references.push_back(r);
+
+    const std::string path = (dir / "grid.tour").string();
+    std::string err;
+    Check(smvk::tour::SaveTour(path, doc, err), "srcinst save");
+    smvk::tour::Doc back;
+    std::vector<std::string> warns;
+    Check(smvk::tour::LoadTour(path, back, err, &warns), "srcinst load");
+    Check(back.references.size() == 1, "srcinst count");
+    if (back.references.size() == 1) {
+        const auto& rb = back.references[0];
+        Check(rb.asset && rb.instance, "srcinst asset+instance preserved");
+        Check(rb.source == "models/cell.geometry", "srcinst source");
+        Check(rb.hasTranslate && rb.translate.x == -620.0f, "srcinst translate");
+    }
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     TestLightCookieBakeRecords();
     TestShapePlacements();
@@ -4821,6 +4872,7 @@ int main() {
     TestReplay();
     TestReferences();
     TestReferenceNamespaceFuzz();
+    TestSourceInstanceRoundTrip();
     TestNestedModernTourRoot();
     TestTourReferences();
     TestLightVerbs();

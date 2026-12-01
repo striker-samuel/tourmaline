@@ -109,9 +109,13 @@ def main(argv=None):
             for col in range(args.columns):
                 x = origin_x + col * args.spacing_x
                 inst = " -instance" if args.instance else ""
-                f.write(f"reference -n 0 -source \"{args.source}\" "
+                # -instance leads the reference (matching the serializer's
+                # canonical `reference [-root] [-instance] -n ...` order):
+                # the line-ending ';' glues to the last -t value (which the
+                # parser strips), never to a flag token.
+                f.write(f"reference{inst} -n 0 -source \"{args.source}\" "
                         f"-name \"{args.name_prefix}_{row:04d}_{col:04d}\" "
-                        f"-t {x:g} {args.origin_y:g} {z:g}{inst};\n")
+                        f"-t {x:g} {args.origin_y:g} {z:g};\n")
                 written += 1
     tmp.replace(args.output)
     print(f"tour_grid: wrote {written} references "

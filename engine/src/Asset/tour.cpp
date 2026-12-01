@@ -1766,6 +1766,14 @@ bool LoadTourFromString(const std::string& text,
                         if (!next(v))
                             continue;
                         ParseFlagWord(v, r.enabled);
+                    } else if (tok == "-instance") {
+                        // Hierarchical scene instance (shared-prototype
+                        // placement). The `reference` verb is the canonical
+                        // spelling; `source -instance` appears only when a
+                        // SaveTour round-trips an asset (`.geometry`) source
+                        // that carried -instance — parse it back so the flag
+                        // survives the cook's re-save.
+                        r.instance = true;
                     } else if (tok == "-t") {
                         double x = 0, y = 0, z = 0;
                         std::string v;
