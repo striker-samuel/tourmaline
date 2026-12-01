@@ -38,7 +38,7 @@ struct TransparentSelectPush {
     uint64_t meshes = 0;
     uint64_t lods = 0;
     uint64_t submeshes = 0;
-    uint64_t buckets = 0; // depth-bin frustum result (skip culled sources)
+    uint64_t dense = 0; // compacted source-index list (skip culled sources)
     uint64_t work = 0;
     uint32_t sourceCount = 0;
     uint32_t instanceSlots = 0;
@@ -53,7 +53,7 @@ static_assert(offsetof(TransparentSelectPush, instances) == 8);
 static_assert(offsetof(TransparentSelectPush, meshes) == 16);
 static_assert(offsetof(TransparentSelectPush, lods) == 24);
 static_assert(offsetof(TransparentSelectPush, submeshes) == 32);
-static_assert(offsetof(TransparentSelectPush, buckets) == 40);
+static_assert(offsetof(TransparentSelectPush, dense) == 40);
 static_assert(offsetof(TransparentSelectPush, work) == 48);
 static_assert(offsetof(TransparentSelectPush, sourceCount) == 56);
 static_assert(offsetof(TransparentSelectPush, instanceSlots) == 60);
@@ -92,15 +92,17 @@ static_assert(offsetof(TransparentDrawBuildPush, reserved) == 68);
 // HLSL GpuSceneTransparentCountPush (scalar-packed).
 struct TransparentCountPush {
     uint64_t buckets = 0;
+    uint64_t dense = 0; // compacted source-index list
     uint64_t blockCounts = 0;
     uint32_t sourceCount = 0;
     uint32_t bucketCount = 0;
 };
-static_assert(sizeof(TransparentCountPush) == 24);
+static_assert(sizeof(TransparentCountPush) == 32);
 static_assert(offsetof(TransparentCountPush, buckets) == 0);
-static_assert(offsetof(TransparentCountPush, blockCounts) == 8);
-static_assert(offsetof(TransparentCountPush, sourceCount) == 16);
-static_assert(offsetof(TransparentCountPush, bucketCount) == 20);
+static_assert(offsetof(TransparentCountPush, dense) == 8);
+static_assert(offsetof(TransparentCountPush, blockCounts) == 16);
+static_assert(offsetof(TransparentCountPush, sourceCount) == 24);
+static_assert(offsetof(TransparentCountPush, bucketCount) == 28);
 
 // HLSL GpuSceneTransparentScanPush (scalar-packed).
 struct TransparentScanPush {
@@ -118,11 +120,10 @@ static_assert(offsetof(TransparentScanPush, blockCount) == 24);
 static_assert(offsetof(TransparentScanPush, bucketCount) == 28);
 
 // HLSL GpuSceneTransparentScatterPush (scalar-packed). The trailing `reserved`
-// pads the aggregate to the 8-byte alignment of the three BDA members so the
-// C++ struct is byte-identical to the shader's scalar push block (36 bytes of
-// payload + 4 bytes of tail padding).
+// pads the aggregate to the 8-byte alignment of the four BDA members.
 struct TransparentScatterPush {
     uint64_t buckets = 0;
+    uint64_t dense = 0; // compacted source-index list
     uint64_t blockBases = 0;
     uint64_t ordered = 0;
     uint32_t sourceCount = 0;
@@ -130,14 +131,58 @@ struct TransparentScatterPush {
     uint32_t blockCount = 0;
     uint32_t reserved = 0;
 };
-static_assert(sizeof(TransparentScatterPush) == 40);
+static_assert(sizeof(TransparentScatterPush) == 48);
 static_assert(offsetof(TransparentScatterPush, buckets) == 0);
-static_assert(offsetof(TransparentScatterPush, blockBases) == 8);
-static_assert(offsetof(TransparentScatterPush, ordered) == 16);
-static_assert(offsetof(TransparentScatterPush, sourceCount) == 24);
-static_assert(offsetof(TransparentScatterPush, bucketCount) == 28);
-static_assert(offsetof(TransparentScatterPush, blockCount) == 32);
-static_assert(offsetof(TransparentScatterPush, reserved) == 36);
+static_assert(offsetof(TransparentScatterPush, dense) == 8);
+static_assert(offsetof(TransparentScatterPush, blockBases) == 16);
+static_assert(offsetof(TransparentScatterPush, ordered) == 24);
+static_assert(offsetof(TransparentScatterPush, sourceCount) == 32);
+static_assert(offsetof(TransparentScatterPush, bucketCount) == 36);
+static_assert(offsetof(TransparentScatterPush, blockCount) == 40);
+static_assert(offsetof(TransparentScatterPush, reserved) == 44);
+
+// HLSL GpuSceneTransparentCompactCountPush (scalar-packed).
+struct TransparentCompactCountPush {
+    uint64_t buckets = 0;
+    uint64_t blockCounts = 0;
+    uint32_t sourceCount = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(TransparentCompactCountPush) == 24);
+static_assert(offsetof(TransparentCompactCountPush, buckets) == 0);
+static_assert(offsetof(TransparentCompactCountPush, blockCounts) == 8);
+static_assert(offsetof(TransparentCompactCountPush, sourceCount) == 16);
+static_assert(offsetof(TransparentCompactCountPush, reserved) == 20);
+
+// HLSL GpuSceneTransparentCompactScanPush (scalar-packed).
+struct TransparentCompactScanPush {
+    uint64_t blockCounts = 0;
+    uint64_t blockBases = 0;
+    uint64_t dispatch = 0;
+    uint32_t blockCount = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(TransparentCompactScanPush) == 32);
+static_assert(offsetof(TransparentCompactScanPush, blockCounts) == 0);
+static_assert(offsetof(TransparentCompactScanPush, blockBases) == 8);
+static_assert(offsetof(TransparentCompactScanPush, dispatch) == 16);
+static_assert(offsetof(TransparentCompactScanPush, blockCount) == 24);
+static_assert(offsetof(TransparentCompactScanPush, reserved) == 28);
+
+// HLSL GpuSceneTransparentCompactScatterPush (scalar-packed).
+struct TransparentCompactScatterPush {
+    uint64_t buckets = 0;
+    uint64_t blockBases = 0;
+    uint64_t dense = 0;
+    uint32_t sourceCount = 0;
+    uint32_t reserved = 0;
+};
+static_assert(sizeof(TransparentCompactScatterPush) == 32);
+static_assert(offsetof(TransparentCompactScatterPush, buckets) == 0);
+static_assert(offsetof(TransparentCompactScatterPush, blockBases) == 8);
+static_assert(offsetof(TransparentCompactScatterPush, dense) == 16);
+static_assert(offsetof(TransparentCompactScatterPush, sourceCount) == 24);
+static_assert(offsetof(TransparentCompactScatterPush, reserved) == 28);
 
 // CPU oracle: far-to-near stable ordering of source indices given per-source
 // depth buckets. Returns the ordered list of source indices (length = number of

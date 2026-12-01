@@ -16,11 +16,13 @@
 #define GPU_SCENE_BUCKET_INVALID 0xFFFFFFFFu
 
 struct Buckets { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
+struct Dense { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct BlockBases { uint values[GPU_SCENE_MAX_BLOCKS * GPU_SCENE_MAX_BUCKETS]; };
 struct Ordered { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
 
 struct Push {
     GPU_PTR_READ(Buckets) buckets;
+    GPU_PTR_READ(Dense) dense;
     GPU_PTR_READ(BlockBases) blockBases;
     GPU_PTR_WRITE(Ordered) ordered;
     uint sourceCount;
@@ -37,9 +39,11 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint block = gid.x;
     if (block >= pc.blockCount || block >= GPU_SCENE_MAX_BLOCKS)
         return;
-    const uint i = block * GPU_SCENE_GROUP + lane.x;
+    const uint k = block * GPU_SCENE_GROUP + lane.x;
     uint b = GPU_SCENE_BUCKET_INVALID;
-    if (i < pc.sourceCount && i < GPU_SCENE_MAX_ROW_SLOTS) {
+    uint i = GPU_SCENE_BUCKET_INVALID;
+    if (k < pc.sourceCount && k < GPU_SCENE_MAX_ROW_SLOTS) {
+        i = pc.dense.Get().values[k];
         const uint x = pc.buckets.Get().values[i];
         if (x < pc.bucketCount)
             b = x;

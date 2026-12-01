@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 // Stage B of docs/gpu_scene_transparent_tile_depth_binning.md: resolve each
-// admitted transparent source to a raster work row (instance slot/generation +
-// the selected single surface's geometry/material). Picks the finest resident
-// LOD (LOD 0 is finest) and requires exactly one submesh on that LOD so a
-// source maps to exactly one draw; multi-submesh sources are marked invalid and
-// remain on the legacy path. Sources already culled by the depth-bin frustum
-// (invalid bucket) are skipped without resolving geometry.
+// compacted (surviving) transparent source to a raster work row (instance
+// slot/generation + the selected single surface's geometry/material). Reads the
+// dense source-index list produced by the compaction, so it is dispatched over
+// validCount and never resolves culled sources. Picks the finest resident LOD
+// (LOD 0 is finest) and requires exactly one submesh on that LOD; multi-submesh
+// sources are marked invalid and remain on the legacy path.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
@@ -27,7 +27,7 @@ struct Instances { GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Meshes { GpuSceneMeshRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Lods { GpuSceneLodRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct Submeshes { GpuSceneSubmeshRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
-struct Buckets { uint buckets[GPU_SCENE_MAX_ROW_SLOTS]; };
+struct Dense { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
 
 // Matches the opaque gpu_scene_work_scatter work row: identity = instance slot,
 // generation, registered geometry, material; detail = LOD, submesh slot,
@@ -41,7 +41,7 @@ struct Push {
     GPU_PTR_READ(Meshes) meshes;
     GPU_PTR_READ(Lods) lods;
     GPU_PTR_READ(Submeshes) submeshes;
-    GPU_PTR_READ(Buckets) buckets;
+    GPU_PTR_READ(Dense) dense;
     GPU_PTR_WRITE(WorkBuffer) work;
     uint sourceCount;
     uint instanceSlots;
@@ -53,17 +53,13 @@ GPU_PUSH(Push, pc);
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
-    const uint i = tid.x;
-    if (i >= pc.sourceCount || i >= GPU_SCENE_MAX_ROW_SLOTS)
+    const uint k = tid.x;
+    if (k >= pc.sourceCount || k >= GPU_SCENE_MAX_ROW_SLOTS)
         return;
+    const uint i = pc.dense.Get().values[k]; // surviving source index
     WorkRow wr;
     wr.identity = uint4(GPU_SCENE_INVALID, 0u, GPU_SCENE_INVALID, GPU_SCENE_INVALID);
     wr.detail = uint4(0u, 0u, 0u, 0u);
-    // Culled by the depth-bin frustum: keep the invalid work row, skip geometry.
-    if (pc.buckets.Get().buckets[i] == GPU_SCENE_INVALID) {
-        pc.work.Get().rows[i] = wr;
-        return;
-    }
     const GpuSceneTransparentSource src = pc.sources.Get().rows[i];
     if (src.instanceSlot >= pc.instanceSlots || src.instanceSlot >= GPU_SCENE_MAX_ROW_SLOTS) {
         pc.work.Get().rows[i] = wr;

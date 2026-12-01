@@ -2830,6 +2830,12 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentSelectModule{};
     smvk::ShaderProgram m_gpuTransparentDrawBuildProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentDrawBuildModule{};
+    smvk::ShaderProgram m_gpuTransparentCompactCountProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCompactCountModule{};
+    smvk::ShaderProgram m_gpuTransparentCompactScanProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCompactScanModule{};
+    smvk::ShaderProgram m_gpuTransparentCompactScatterProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuTransparentCompactScatterModule{};
     smvk::Holder<smvk::BufferHandle> m_gpuTransparentSourceBuffer{};
     size_t m_gpuTransparentSourceBufferBytes = 0;
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
@@ -2856,6 +2862,20 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuTransparentCommandBuffers{};
     size_t m_gpuTransparentCommandBytes = 0;
+    // Compaction scratch: per-block valid counts/bases + the dense surviving
+    // source-index list + the indirect-dispatch group counts.
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentValidBlockCountBuffers{};
+    size_t m_gpuTransparentValidBlockCountBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentValidBlockBaseBuffers{};
+    size_t m_gpuTransparentValidBlockBaseBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentDenseBuffers{};
+    size_t m_gpuTransparentDenseBytes = 0;
+    std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
+        m_gpuTransparentDispatchBuffers{};
+    size_t m_gpuTransparentDispatchBytes = 0;
     // Render-graph logical wrappers for the three buffers that cross the
     // compute -> Main boundary (command stream, reordered work, draw count).
     std::array<smvk::BufferHandle, smvk::limits::MaxFramesInFlight>
@@ -2882,12 +2902,19 @@ class WorldRenderer : public IRenderer {
         smvk::ShaderProgram* scan = nullptr;
         smvk::ShaderProgram* scatter = nullptr;
         smvk::ShaderProgram* drawBuild = nullptr;
+        smvk::ShaderProgram* compactCount = nullptr;
+        smvk::ShaderProgram* compactScan = nullptr;
+        smvk::ShaderProgram* compactScatter = nullptr;
         tour::gpu_scene::TransparentSelectPush selectPush{};
         tour::gpu_scene::TransparentBinPush binPush{};
         tour::gpu_scene::TransparentCountPush countPush{};
         tour::gpu_scene::TransparentScanPush scanPush{};
         tour::gpu_scene::TransparentScatterPush scatterPush{};
         tour::gpu_scene::TransparentDrawBuildPush drawBuildPush{};
+        tour::gpu_scene::TransparentCompactCountPush compactCountPush{};
+        tour::gpu_scene::TransparentCompactScanPush compactScanPush{};
+        tour::gpu_scene::TransparentCompactScatterPush compactScatterPush{};
+        smvk::BufferHandle dispatchBuffer{};
         uint32_t sourceCount = 0;
         uint32_t blockCount = 0;
     };

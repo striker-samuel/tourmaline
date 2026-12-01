@@ -14,10 +14,12 @@
 #define GPU_SCENE_MAX_BLOCKS (GPU_SCENE_MAX_ROW_SLOTS / GPU_SCENE_GROUP)
 
 struct Buckets { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
+struct Dense { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct BlockCounts { uint values[GPU_SCENE_MAX_BLOCKS * GPU_SCENE_MAX_BUCKETS]; };
 
 struct Push {
     GPU_PTR_READ(Buckets) buckets;
+    GPU_PTR_READ(Dense) dense;
     GPU_PTR_WRITE(BlockCounts) blockCounts;
     uint sourceCount;
     uint bucketCount;
@@ -34,8 +36,9 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (lane.x < GPU_SCENE_MAX_BUCKETS)
         g_local[lane.x] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    const uint i = block * GPU_SCENE_GROUP + lane.x;
-    if (i < pc.sourceCount && i < GPU_SCENE_MAX_ROW_SLOTS) {
+    const uint k = block * GPU_SCENE_GROUP + lane.x;
+    if (k < pc.sourceCount && k < GPU_SCENE_MAX_ROW_SLOTS) {
+        const uint i = pc.dense.Get().values[k];
         const uint b = pc.buckets.Get().values[i];
         if (b < pc.bucketCount)
             InterlockedAdd(g_local[b], 1u);

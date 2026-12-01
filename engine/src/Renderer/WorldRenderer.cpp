@@ -10296,40 +10296,64 @@ void RecordGpuSceneProd(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
-// Non-blocking stage-B producer: runs bin (frustum cull + depth) -> select
-// (geometry, skipping culled sources) -> count -> scan -> scatter -> drawbuild.
-// Intra-chain edges are compute memory barriers; the command/work/count buffers'
-// compute -> DRAW_INDIRECT / SHADER_READ edges are render-graph hints added by
-// BuildTransparentGpuChain.
+// Non-blocking stage-B producer: bin (frustum cull + depth) -> compact (valid
+// sources -> dense list) -> select (geometry) -> count -> scan -> scatter ->
+// drawbuild. The compacted passes (select/count/scatter/drawbuild) dispatch
+// indirectly over validCount; intra-chain edges are compute barriers and the
+// command/work/count buffers' compute -> DRAW_INDIRECT / SHADER_READ edges are
+// render-graph hints added by BuildTransparentGpuChain.
 void RecordTransparentGpuChain(smvk::CommandBuffer& cmd,
                                const smvk::FrameContext& fc,
                                const smvk::PassData& pd) {
     const WorldRenderer::TransparentGpuChainFrame& f =
         fc.rg->FrameData().Get<WorldRenderer::TransparentGpuChainFrame>(pd.frameSlot);
     const uint32_t groups = (f.sourceCount + 63u) / 64u;
+
     cmd.BindComputePipeline(*f.bin);
     cmd.PushConstants(0, sizeof(f.binPush), &f.binPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(groups, 1, 1);
     cmd.EmitComputeMemoryBarrier();
-    cmd.BindComputePipeline(*f.select);
-    cmd.PushConstants(0, sizeof(f.selectPush), &f.selectPush, smvk::ShaderStage::Compute);
-    cmd.Dispatch(groups, 1, 1);
-    cmd.EmitComputeMemoryBarrier();
-    cmd.BindComputePipeline(*f.count);
-    cmd.PushConstants(0, sizeof(f.countPush), &f.countPush, smvk::ShaderStage::Compute);
+
+    cmd.BindComputePipeline(*f.compactCount);
+    cmd.PushConstants(
+        0, sizeof(f.compactCountPush), &f.compactCountPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(f.blockCount, 1, 1);
     cmd.EmitComputeMemoryBarrier();
+
+    cmd.BindComputePipeline(*f.compactScan);
+    cmd.PushConstants(0, sizeof(f.compactScanPush), &f.compactScanPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+
+    cmd.BindComputePipeline(*f.compactScatter);
+    cmd.PushConstants(
+        0, sizeof(f.compactScatterPush), &f.compactScatterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.blockCount, 1, 1);
+    cmd.EmitComputeMemoryBarrier(true); // publish the indirect dispatch groups
+
+    cmd.BindComputePipeline(*f.select);
+    cmd.PushConstants(0, sizeof(f.selectPush), &f.selectPush, smvk::ShaderStage::Compute);
+    cmd.DispatchIndirect(f.dispatchBuffer, 0);
+    cmd.EmitComputeMemoryBarrier();
+
+    cmd.BindComputePipeline(*f.count);
+    cmd.PushConstants(0, sizeof(f.countPush), &f.countPush, smvk::ShaderStage::Compute);
+    cmd.DispatchIndirect(f.dispatchBuffer, 12);
+    cmd.EmitComputeMemoryBarrier();
+
     cmd.BindComputePipeline(*f.scan);
     cmd.PushConstants(0, sizeof(f.scanPush), &f.scanPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(1, 1, 1);
     cmd.EmitComputeMemoryBarrier();
+
     cmd.BindComputePipeline(*f.scatter);
     cmd.PushConstants(0, sizeof(f.scatterPush), &f.scatterPush, smvk::ShaderStage::Compute);
-    cmd.Dispatch(f.blockCount, 1, 1);
+    cmd.DispatchIndirect(f.dispatchBuffer, 12);
     cmd.EmitComputeMemoryBarrier();
+
     cmd.BindComputePipeline(*f.drawBuild);
     cmd.PushConstants(0, sizeof(f.drawBuildPush), &f.drawBuildPush, smvk::ShaderStage::Compute);
-    cmd.Dispatch(groups, 1, 1);
+    cmd.DispatchIndirect(f.dispatchBuffer, 0);
 }
 
 struct GpuSceneCullChainFrame {
@@ -14233,7 +14257,16 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
                      "content/shaders/gpu_scene_transparent_select.cs.hlsl.spv") ||
         !loadCompute(m_gpuTransparentDrawBuildProgram,
                      m_gpuTransparentDrawBuildModule,
-                     "content/shaders/gpu_scene_transparent_drawbuild.cs.hlsl.spv"))
+                     "content/shaders/gpu_scene_transparent_drawbuild.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentCompactCountProgram,
+                     m_gpuTransparentCompactCountModule,
+                     "content/shaders/gpu_scene_transparent_compact_count.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentCompactScanProgram,
+                     m_gpuTransparentCompactScanModule,
+                     "content/shaders/gpu_scene_transparent_compact_scan.cs.hlsl.spv") ||
+        !loadCompute(m_gpuTransparentCompactScatterProgram,
+                     m_gpuTransparentCompactScatterModule,
+                     "content/shaders/gpu_scene_transparent_compact_scatter.cs.hlsl.spv"))
         return false;
 
     const uint32_t sourceCount = m_gpuSceneTransparentSourceCount;
@@ -14315,6 +14348,28 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
         size_t(sourceCount) * sizeof(tour::gpu_scene::RasterIndirectCommand);
     if (!ensure(commands, m_gpuTransparentCommandBytes, commandBytes, "gpu transparent commands"))
         return false;
+    const size_t validBlockCountsBytes = size_t(blockCount) * sizeof(uint32_t);
+    auto& validBlockCounts = m_gpuTransparentValidBlockCountBuffers[frameIndex];
+    if (!ensure(validBlockCounts,
+                m_gpuTransparentValidBlockCountBytes,
+                validBlockCountsBytes,
+                "gpu transparent valid block counts"))
+        return false;
+    auto& validBlockBases = m_gpuTransparentValidBlockBaseBuffers[frameIndex];
+    const size_t validBlockBasesBytes = (size_t(blockCount) + 1u) * sizeof(uint32_t);
+    if (!ensure(validBlockBases,
+                m_gpuTransparentValidBlockBaseBytes,
+                validBlockBasesBytes,
+                "gpu transparent valid block bases"))
+        return false;
+    auto& dense = m_gpuTransparentDenseBuffers[frameIndex];
+    const size_t denseBytes = size_t(sourceCount) * sizeof(uint32_t);
+    if (!ensure(dense, m_gpuTransparentDenseBytes, denseBytes, "gpu transparent dense"))
+        return false;
+    auto& dispatch = m_gpuTransparentDispatchBuffers[frameIndex];
+    const size_t dispatchBytes = 2u * 3u * sizeof(uint32_t);
+    if (!ensure(dispatch, m_gpuTransparentDispatchBytes, dispatchBytes, "gpu transparent dispatch"))
+        return false;
 
     // Push ABIs.
     const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, frameIndex);
@@ -14324,7 +14379,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     selectPush.meshes = sceneAddrs.meshes;
     selectPush.lods = sceneAddrs.lods;
     selectPush.submeshes = sceneAddrs.submeshes;
-    selectPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    selectPush.dense = m_context->GetBufferDeviceAddress(dense);
     selectPush.work = m_context->GetBufferDeviceAddress(work);
     selectPush.sourceCount = sourceCount;
     selectPush.instanceSlots = m_gpuSceneDatabase.instances.Size();
@@ -14364,6 +14419,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
 
     tour::gpu_scene::TransparentCountPush countPush{};
     countPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    countPush.dense = m_context->GetBufferDeviceAddress(dense);
     countPush.blockCounts = m_context->GetBufferDeviceAddress(blockCounts);
     countPush.sourceCount = sourceCount;
     countPush.bucketCount = bucketCount;
@@ -14377,11 +14433,29 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
 
     tour::gpu_scene::TransparentScatterPush scatterPush{};
     scatterPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    scatterPush.dense = m_context->GetBufferDeviceAddress(dense);
     scatterPush.blockBases = m_context->GetBufferDeviceAddress(blockBases);
     scatterPush.ordered = m_context->GetBufferDeviceAddress(ordered);
     scatterPush.sourceCount = sourceCount;
     scatterPush.bucketCount = bucketCount;
     scatterPush.blockCount = blockCount;
+
+    tour::gpu_scene::TransparentCompactCountPush compactCountPush{};
+    compactCountPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    compactCountPush.blockCounts = m_context->GetBufferDeviceAddress(validBlockCounts);
+    compactCountPush.sourceCount = sourceCount;
+
+    tour::gpu_scene::TransparentCompactScanPush compactScanPush{};
+    compactScanPush.blockCounts = m_context->GetBufferDeviceAddress(validBlockCounts);
+    compactScanPush.blockBases = m_context->GetBufferDeviceAddress(validBlockBases);
+    compactScanPush.dispatch = m_context->GetBufferDeviceAddress(dispatch);
+    compactScanPush.blockCount = blockCount;
+
+    tour::gpu_scene::TransparentCompactScatterPush compactScatterPush{};
+    compactScatterPush.buckets = m_context->GetBufferDeviceAddress(buckets);
+    compactScatterPush.blockBases = m_context->GetBufferDeviceAddress(validBlockBases);
+    compactScatterPush.dense = m_context->GetBufferDeviceAddress(dense);
+    compactScatterPush.sourceCount = sourceCount;
 
     tour::gpu_scene::TransparentDrawBuildPush drawBuildPush{};
     drawBuildPush.ordered = m_context->GetBufferDeviceAddress(ordered);
@@ -14402,12 +14476,19 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     out.scan = &m_gpuTransparentScanProgram;
     out.scatter = &m_gpuTransparentScatterProgram;
     out.drawBuild = &m_gpuTransparentDrawBuildProgram;
+    out.compactCount = &m_gpuTransparentCompactCountProgram;
+    out.compactScan = &m_gpuTransparentCompactScanProgram;
+    out.compactScatter = &m_gpuTransparentCompactScatterProgram;
     out.selectPush = selectPush;
     out.binPush = binPush;
     out.countPush = countPush;
     out.scanPush = scanPush;
     out.scatterPush = scatterPush;
     out.drawBuildPush = drawBuildPush;
+    out.compactCountPush = compactCountPush;
+    out.compactScanPush = compactScanPush;
+    out.compactScatterPush = compactScatterPush;
+    out.dispatchBuffer = static_cast<smvk::BufferHandle>(dispatch);
     out.sourceCount = sourceCount;
     out.blockCount = blockCount;
     return true;
@@ -14505,14 +14586,31 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
         cmd.PushConstants(0, sizeof(frame.binPush), &frame.binPush, smvk::ShaderStage::Compute);
         cmd.Dispatch(groups, 1u, 1u);
         cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.compactCount);
+        cmd.PushConstants(
+            0, sizeof(frame.compactCountPush), &frame.compactCountPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.compactScan);
+        cmd.PushConstants(
+            0, sizeof(frame.compactScanPush), &frame.compactScanPush, smvk::ShaderStage::Compute);
+        cmd.Dispatch(1u, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier();
+        cmd.BindComputePipeline(*frame.compactScatter);
+        cmd.PushConstants(0,
+                          sizeof(frame.compactScatterPush),
+                          &frame.compactScatterPush,
+                          smvk::ShaderStage::Compute);
+        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.EmitComputeMemoryBarrier(true);
         cmd.BindComputePipeline(*frame.select);
         cmd.PushConstants(
             0, sizeof(frame.selectPush), &frame.selectPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(groups, 1u, 1u);
+        cmd.DispatchIndirect(frame.dispatchBuffer, 0);
         cmd.EmitComputeMemoryBarrier();
         cmd.BindComputePipeline(*frame.count);
         cmd.PushConstants(0, sizeof(frame.countPush), &frame.countPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.DispatchIndirect(frame.dispatchBuffer, 12);
         cmd.EmitComputeMemoryBarrier();
         cmd.BindComputePipeline(*frame.scan);
         cmd.PushConstants(0, sizeof(frame.scanPush), &frame.scanPush, smvk::ShaderStage::Compute);
@@ -14521,12 +14619,12 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
         cmd.BindComputePipeline(*frame.scatter);
         cmd.PushConstants(
             0, sizeof(frame.scatterPush), &frame.scatterPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(blockCount, 1u, 1u);
+        cmd.DispatchIndirect(frame.dispatchBuffer, 12);
         cmd.EmitComputeMemoryBarrier();
         cmd.BindComputePipeline(*frame.drawBuild);
         cmd.PushConstants(
             0, sizeof(frame.drawBuildPush), &frame.drawBuildPush, smvk::ShaderStage::Compute);
-        cmd.Dispatch(groups, 1u, 1u);
+        cmd.DispatchIndirect(frame.dispatchBuffer, 0);
     });
 
     // Validation readback vs the CPU oracles (one-shot debug path).
@@ -14591,13 +14689,10 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
     for (uint32_t s = 0; s < sourceCount; ++s) {
         const GpuSceneTransparentSource& src = m_gpuSceneTransparentSources[s];
         tour::gpu_scene::TransparentWorkRow expected{};
-        // The select shader skips sources the depth-bin culled (invalid bucket);
-        // the GPU work row stays invalid and the oracle skips geometry too.
-        if (cpuBuckets[s] == tour::gpu_scene::TransparentBucketInvalid) {
-            if (gpuWork[s].identity != expected.identity || gpuWork[s].detail != expected.detail)
-                ++selectMismatch;
+        // The compacted select only writes work rows for surviving sources; a
+        // culled source's work row is never touched (skip the comparison).
+        if (cpuBuckets[s] == tour::gpu_scene::TransparentBucketInvalid)
             continue;
-        }
         const uint32_t slot = src.instanceSlot;
         if (slot < instRows.size() && instRows[slot].identity.y == 1u &&
             instRows[slot].identity.x == src.instanceGeneration) {
