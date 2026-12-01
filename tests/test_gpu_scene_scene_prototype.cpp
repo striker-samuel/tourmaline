@@ -91,6 +91,96 @@ int main() {
         CHECK(!hi::Validate(bad, 10));
     }
 
+    // --- World composition: noncommuting rotations and nonuniform scale ---
+    {
+        hi::HierarchyInstance p{};
+        p.translate = glm::vec4(100000000.0f, 20, -3, 0);
+        p.rotate = glm::vec4(90, 90, 90, 0);
+        p.scale = glm::vec4(2, 3, 4, 0);
+        tour::gpu_scene::HierarchyTransform local{};
+        local.local[3] = glm::vec4(1, 2, 3, 1);
+        const glm::dmat4 world = hi::ComposeWorld(p, local);
+        // S*(1,2,3)=(2,6,12), Rz=(-6,2,12), Ry=(12,2,6),
+        // Rx=(12,-6,2), then translate.
+        CHECK(Near(world[3].x, 100000012.0));
+        CHECK(Near(world[3].y, 14.0));
+        CHECK(Near(world[3].z, -1.0));
+        CHECK(hi::PlacementMatchesRoot(p, hi::ComposePlacement(p)));
+        glm::dmat4 moved = hi::ComposePlacement(p);
+        moved[3].x += 1.0;
+        CHECK(!hi::PlacementMatchesRoot(p, moved));
+    }
+
+    // --- Page mapping: the placeholder need not precede the merged range ---
+    {
+        const uint32_t mapped[] = {7, 42, 43, 99};
+        uint32_t root = hi::Invalid, first = hi::Invalid;
+        CHECK(hi::MapContiguousRange(mapped, 4, 1, 2, 100, root, first));
+        CHECK(root == 7 && first == 42);
+        CHECK(!hi::MapContiguousRange(mapped, 4, 1, 3, 100, root, first));
+        CHECK(!hi::MapContiguousRange(mapped, 4, 3, 2, 100, root, first));
+        CHECK(!hi::MapContiguousRange(mapped, 4, 0, 1, 100, root, first));
+        const uint32_t hole[] = {0, 5, hi::Invalid};
+        CHECK(!hi::MapContiguousRange(hole, 3, 1, 2, 100, root, first));
+    }
+
+    // --- Transform ranges: mixed prototypes, reuse, retirement and retry ---
+    {
+        using namespace tour::gpu_scene;
+        Database<2> db;
+        HierarchyTransform a[2]{}, b[2]{};
+        a[1].local[3].x = 1.0f;
+        b[1].local[3].x = 2.0f;
+        hi::HierarchyInstance row{};
+        row.hierarchyStart = 1;
+        row.hierarchyCount = 2;
+        hi::TransformRangePublisher<2> publisher;
+        CHECK(publisher.Publish(db, row, a, 2, 20));
+        row.hierarchyStart = 3;
+        CHECK(publisher.Publish(db, row, b, 2, 20));
+        row.hierarchyStart = 5;
+        CHECK(publisher.Publish(db, row, a, 2, 20));
+        CHECK(db.hierarchyInstances.LiveCount() == 3);
+        CHECK(db.hierarchyTransforms.LiveCount() == 4);
+        CHECK(db.hierarchyInstances.Rows().size() == 3);
+        if (db.hierarchyInstances.Rows().size() == 3) {
+            const auto& rows = db.hierarchyInstances.Rows();
+            CHECK(rows[0].value.transformStart == rows[2].value.transformStart);
+            CHECK(rows[0].value.transformStart != rows[1].value.transformStart);
+            CHECK(rows[2].value.hierarchyStart == 5);
+        }
+        row.hierarchyCount = 1;
+        CHECK(publisher.Publish(db, row, a, 1, 20));
+        CHECK(db.hierarchyTransforms.LiveCount() == 5);
+        row.hierarchyCount = 2;
+        b[0].local[0].x = std::numeric_limits<float>::quiet_NaN();
+        CHECK(!publisher.Publish(db, row, b, 2, 20));
+        CHECK(db.hierarchyInstances.LiveCount() == 4);
+        const auto old = db.hierarchyInstances.Rows()[0].identity.x;
+        const auto writer = [](size_t, const void*, size_t) { return true; };
+        CHECK(db.hierarchyInstances.Publish(0, true, writer));
+        CHECK(db.hierarchyTransforms.Publish(0, true, writer));
+        hi::RetireHierarchyRows(db);
+        CHECK(db.hierarchyInstances.LiveCount() == 0);
+        CHECK(db.hierarchyTransforms.LiveCount() == 0);
+        CHECK(db.hierarchyInstances.PendingRows(0) == 4);
+        CHECK(db.hierarchyTransforms.PendingRows(0) == 5);
+        hi::TransformRangePublisher<2> rebuilt;
+        CHECK(rebuilt.Publish(db, row, a, 2, 20));
+        CHECK(db.hierarchyTransforms.LiveCount() == 2);
+        CHECK(db.hierarchyInstances.Rows()[0].identity.x != old);
+        for (const auto& entry : db.hierarchyInstances.Rows()) {
+            if (entry.identity.y != 1u)
+                continue;
+            const uint32_t first = entry.value.transformStart;
+            CHECK(first < db.hierarchyTransforms.Size());
+            if (first < db.hierarchyTransforms.Size() &&
+                entry.value.hierarchyCount <= db.hierarchyTransforms.Size() - first)
+                for (uint32_t k = 0; k < entry.value.hierarchyCount; ++k)
+                    CHECK(db.hierarchyTransforms.Rows()[first + k].identity.y == 1u);
+        }
+    }
+
     // --- DetectGrid: repeated identical subtrees are detected without names ---
     {
         std::vector<hi::GridNode> nodes;

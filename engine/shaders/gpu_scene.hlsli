@@ -76,6 +76,42 @@ struct GpuSceneHierarchyTransform {
     float4x4 local; // cell-root-relative transform
 };
 
+// The placement uses T * Rx * Ry * Rz * S (degrees), just like the CPU
+// oracle. Apply scale, then Z, Y, X to a column vector.
+float3 GpuSceneHierarchyPlacementVector(GpuSceneHierarchyInstance placement, float3 v) {
+    float3 s, c;
+    sincos(radians(placement.rotate.xyz), s, c);
+    v *= placement.scale.xyz;
+    v = float3(c.z * v.x - s.z * v.y, s.z * v.x + c.z * v.y, v.z);
+    v = float3(c.y * v.x + s.y * v.z, v.y, -s.y * v.x + c.y * v.z);
+    return float3(v.x, c.x * v.y - s.x * v.z, s.x * v.y + c.x * v.z);
+}
+
+// Expansion consumers can reuse the existing instance-space cull/LOD/raster
+// math by replacing only its affine transform. Mesh/material/bounds/flags
+// remain the prototype's. Keep the translation split: summing the cell's
+// large world origin and small node offset into one float loses precision.
+GpuSceneInstance GpuSceneComposeHierarchyInstance(
+    GpuSceneInstance prototype,
+    GpuSceneHierarchyInstance placement,
+    GpuSceneHierarchyTransform transform) {
+    prototype.basisX = float4(GpuSceneHierarchyPlacementVector(
+        placement, mul(transform.local, float4(1, 0, 0, 0)).xyz), 0);
+    prototype.basisY = float4(GpuSceneHierarchyPlacementVector(
+        placement, mul(transform.local, float4(0, 1, 0, 0)).xyz), 0);
+    prototype.basisZ = float4(GpuSceneHierarchyPlacementVector(
+        placement, mul(transform.local, float4(0, 0, 1, 0)).xyz), 0);
+    float3 offset = GpuSceneHierarchyPlacementVector(
+        placement, mul(transform.local, float4(0, 0, 0, 1)).xyz);
+    // Error-free TwoSum of the two float32 terms (without reassociation).
+    precise float3 high = placement.translate.xyz + offset;
+    precise float3 b = high - placement.translate.xyz;
+    precise float3 low = (placement.translate.xyz - (high - b)) + (offset - b);
+    prototype.worldPosition.high = float4(high, 0);
+    prototype.worldPosition.low = float4(low, 0);
+    return prototype;
+}
+
 // Instance references are never draw IDs: generation must match the
 // GpuSceneInstanceRow identity before GPU culling/draw expansion.
 // GPU_STRUCT_NAME(GpuSceneLeafMember)
