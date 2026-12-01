@@ -716,6 +716,7 @@ class WorldSynchronizer {
     void Reset(RenderDatabase& db) {
         leafRegistry_.Clear(db);
         registry_.Clear(db);
+        hierarchy::RetireHierarchyRows(db);
         (void)registry_.TakeDeltas();
         nodeKeyCount_ = 0;
         meshSourceCount_ = 0; // Retain AppArena capacity for subsequent Worlds.
@@ -781,54 +782,70 @@ class WorldSynchronizer {
         }
         return tour::gpu_scene::hierarchy::DetectGrid(nodes);
     }
-    // Emit HierarchyInstance + HierarchyTransform rows from the clusters'
-    // `reference -instance` records (the source-authored cells). The FIRST
-    // record is the prototype: its cell-root-relative transforms are computed
-    // once (from the baked globals) and published to hierarchyTransforms; every
-    // cell (identical by construction) shares that range via transformStart.
-    // world = placement * local is then composable on the GPU.
+    // Publish only valid static authored ranges. Transform sharing is based
+    // on actual relative matrices, never on the first record in the World.
+    // The existing flat path remains the owner of all draws in this revision.
     void EmitHierarchyInstances(World& world, RenderDatabase& db) {
-        if (world.m_hierarchy.globalTransform.size() != world.m_hierarchy.hierarchy.size())
+        hierarchy::RetireHierarchyRows(db);
+        const size_t worldCount = world.m_hierarchy.hierarchy.size();
+        if (world.m_hierarchy.globalTransform.size() != worldCount)
             return;
-        uint32_t sharedTransformStart = 0;
-        bool published = false;
+
+        uint32_t maxCount = 0;
         for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size(); ++i) {
-            const WorldPage* c = world.pages[i].get();
-            if (!c || c->hierarchyInstances.empty())
+            const auto* page = world.pages[i].get();
+            if (!page)
+                continue;
+            const size_t mappedCount = world.pageMergedNodes[i].size();
+            for (const auto& rec : page->hierarchyInstances)
+                if (rec.hierarchyStart > 0u && rec.hierarchyStart < mappedCount &&
+                    rec.hierarchyCount <= mappedCount - rec.hierarchyStart)
+                    maxCount = std::max(maxCount, rec.hierarchyCount);
+        }
+        if (maxCount == 0u)
+            return;
+
+        // Reuse a single range-sized scratch array for all placements.
+        auto* transforms = static_cast<HierarchyTransform*>(
+            smvk::FrameArena().Allocate(size_t(maxCount) * sizeof(HierarchyTransform),
+                                        alignof(HierarchyTransform)));
+        std::uninitialized_value_construct_n(transforms, maxCount);
+        hierarchy::TransformRangePublisher<smvk::limits::MaxFramesInFlight> publisher;
+        for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size(); ++i) {
+            const WorldPage* page = world.pages[i].get();
+            if (!page)
                 continue;
             const auto& nodes = world.pageMergedNodes[i];
-            for (const auto& rec : c->hierarchyInstances) {
-                if (rec.hierarchyStart >= nodes.size())
+            for (const auto& rec : page->hierarchyInstances) {
+                uint32_t root = InvalidIndex, first = InvalidIndex;
+                if (!hierarchy::MapContiguousRange(nodes.data(), nodes.size(),
+                                                   rec.hierarchyStart, rec.hierarchyCount,
+                                                   worldCount, root, first))
                     continue;
-                const uint32_t merged = nodes[rec.hierarchyStart];
-                if (merged == 0 || merged == InvalidIndex ||
-                    merged >= world.m_hierarchy.hierarchy.size())
-                    continue;
-                const uint32_t cellRoot = merged - 1u; // the placeholder anchors the range
-                const glm::mat4 invCellRoot =
-                    glm::inverse(world.m_hierarchy.globalTransform[cellRoot]);
-                if (!published) {
-                    sharedTransformStart = static_cast<uint32_t>(db.hierarchyTransforms.Size());
-                    for (uint32_t k = 0; k < rec.hierarchyCount; ++k) {
-                        const uint32_t node = merged + k;
-                        if (node >= world.m_hierarchy.globalTransform.size())
-                            break;
-                        HierarchyTransform t{};
-                        t.local = invCellRoot * world.m_hierarchy.globalTransform[node];
-                        (void)db.hierarchyTransforms.Insert(t);
-                    }
-                    published = true;
-                }
+
                 HierarchyInstance row{};
-                row.hierarchyStart = merged;
+                row.hierarchyStart = first;
                 row.hierarchyCount = rec.hierarchyCount;
-                row.transformStart = sharedTransformStart;
                 row.translate = glm::vec4(rec.translate, 0.0f);
                 row.rotate = glm::vec4(rec.rotate, 0.0f);
                 row.scale = glm::vec4(rec.scale, 0.0f);
-                (void)db.hierarchyInstances.Insert(row);
+
+                const glm::dmat4 rootMatrix =
+                    tour::transformhierarchy::GlobalTransformDouble(world.m_hierarchy, root);
+                if (!hierarchy::PlacementMatchesRoot(row, rootMatrix))
+                    continue;
+                const double determinant = glm::determinant(rootMatrix);
+                if (!std::isfinite(determinant) || determinant == 0.0)
+                    continue;
+                const glm::dmat4 invRoot = glm::inverse(rootMatrix);
+                for (uint32_t k = 0; k < row.hierarchyCount; ++k)
+                    transforms[k].local = glm::mat4(
+                        invRoot * tour::transformhierarchy::GlobalTransformDouble(
+                                      world.m_hierarchy, first + k));
+                (void)publisher.Publish(db, row, transforms, row.hierarchyCount, worldCount);
             }
         }
+        std::destroy_n(transforms, maxCount);
     }
 
   private:
