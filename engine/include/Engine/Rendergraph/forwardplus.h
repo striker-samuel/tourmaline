@@ -224,6 +224,8 @@ inline ForwardPlusLight MakeProbeLightEntry(const glm::vec3& center,
 // selection (upper limit + screenspace/distance heuristic) decides which
 // requesting spots actually get a tile (shadowTile >= 0).
 static constexpr int32_t kForwardPlusFlag_CastShadow = 1 << 0;
+// Independent screen-space shadow request; must match common.hlsli.
+static constexpr int32_t kForwardPlusFlag_ContactShadow = 1 << 1;
 
 // Light function types (must match light.hlsli EvaluateLightFunction).
 // Flicker = stepped candle-like noise over time; Pulse = sine breathing;

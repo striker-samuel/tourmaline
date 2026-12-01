@@ -408,6 +408,7 @@ struct DirectionalCascadeBuffer
 // direct-lighting loop via `li >= nlights` (probes sort last, nlights is
 // lights-only) and consumed by EvaluateSpecularEnv's type filter.
 static const int kForwardPlusProbe = 2;
+static const int kForwardPlusFlag_ContactShadow = 1 << 1; // forwardplus.h
 struct ForwardPlusLight
 {
     float4 color;       // 0  linear RGB + pad
@@ -418,7 +419,7 @@ struct ForwardPlusLight
     float innerAngle;   // 48 radians (spot)
     float outerAngle;   // 52 radians (spot)
     int type;           // 56 0=point, 1=spot
-    int flags;          // 60 bit0 = cast-shadow request
+    int flags;          // 60 bit0 = atlas request, bit1 = contact-shadow request
     int shadowTile;     // 64 spot: tile index; point: FIRST of 6 face tiles; -1 = unshadowed
     int shadowMapIndex; // 68 bindless atlas index, -1 = unshadowed
     float shadowBias;   // 72 receiver-depth bias (perspective)

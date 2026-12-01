@@ -130,6 +130,7 @@ $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every op
 
 ## Sun contact shadows
 
+- `TOURMALINE_LOCAL_CONTACT_SHADOWS=0|1` (also `off|on`) independently opts all runtime point/spot lights into short screen-space contact shadows in Deferred Shadows phase 4. Default unset/off leaves existing lighting unchanged; no sun contact-shadow toggle or atlas tile is required. Native callers can opt in individual lights using `SceneLight::kSceneLightFlag_ContactShadow` or `smvk::kForwardPlusFlag_ContactShadow` on the corresponding GPU light. The global `0` does not clear individual requests. The march uses 12 samples, 0.35 m reach, 0.03 m thickness and 0.01 m bias, capped before the emitter. It uses opaque depth only, shares deferred visibility slots and their overflow fallback, and has no separate per-material receive gate or temporal filter. Dense lights increase GPU work.
 - `TOURMALINE_CONTACT_SHADOWS=0|1` pins the sun contact shadows on/off
   headless (contact_shadow.h — the pre-Main depth raymarch toward the
   sun, min'd with the CSM/EVSM factor in the lit body; the panel
