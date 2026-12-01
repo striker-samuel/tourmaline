@@ -3,6 +3,7 @@
 
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Scene/static_export.h>
+#include <Engine/Renderer/gpu_scene_leaf_bake.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1942,6 +1943,25 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                                                 nodeCount,
                                                 bvhHashRows.data(),
                                                 static_cast<uint32_t>(bvhHashRows.size()));
+                // Same dense node identity and LOD-family-union bounds as the static BVH.
+                // No mesh AABB is treated as an opaque occluder. Until certified
+                // wall extraction exists, the normal cooker emits all-visible PVS.
+                namespace lb = ::tour::gpu_scene::leaf_bake;
+                std::vector<lb::Member> leafInputs;
+                leafInputs.reserve(bvhPrims.size());
+                for (const auto& p : bvhPrims)
+                    leafInputs.push_back({p.node, {{p.bounds.mn.x, p.bounds.mn.y, p.bounds.mn.z},
+                                                  {p.bounds.mx.x, p.bounds.mx.y, p.bounds.mx.z}}});
+                lb::Data bakedLeaves;
+                if (lb::Build(leafInputs, nodeCount, stateHash, bakedLeaves)) {
+                    auto leafBytes = lb::Pack(bakedLeaves);
+                    if (leafBytes.empty() ||
+                        !writer.AddBlob(PakAssetKind::Plan, lb::Path(SceneTocPath(ci, multi)),
+                                        std::move(leafBytes)))
+                        return fail("static leaf bake serialize failed");
+                } else {
+                    std::fprintf(stderr, "[LeafBake] invalid/oversized scene; runtime fallback\n");
+                }
                 PutU32(blob, static_cast<uint32_t>(bvhBytes.size()));
                 blob.insert(blob.end(), bvhBytes.begin(), bvhBytes.end());
                 PutU32(blob, nodeCount); // bakedNodeCount (the fold's prefix bound)
@@ -3973,6 +3993,22 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         cluster->cookedStaticBvhStateHash = cookedBvh.stateHash;
         cluster->cookedStaticBvhNodeCount = cookedBvh.bakedNodeCount;
         cluster->cookedStaticBvhPresent = cookedBvh.present;
+        // Optional data, retained for the adoption seam; no production
+        // rejection is enabled here. The static BVH hash is a necessary,
+        // not sufficient, condition for trusting future occlusion proofs.
+        namespace lb = ::tour::gpu_scene::leaf_bake;
+        if (const auto* leafEntry =
+                reader.Find(PakAssetKind::Plan, lb::Path(sceneEntries[sceneIndex]->path))) {
+            try {
+                lb::Data leaves;
+                if (lb::Parse(reader.Payload(*leafEntry), leaves) && cookedBvh.present &&
+                    leaves.stateHash == cookedBvh.stateHash &&
+                    leaves.nodeCount == cookedBvh.bakedNodeCount)
+                    cluster->cookedGpuLeaves = std::move(leaves);
+            } catch (const std::exception&) {
+                std::fprintf(stderr, "[LeafBake] unreadable payload; runtime fallback\n");
+            }
+        }
         if (!sceneName.empty())
             std::cerr << "DeserializeCluster: scene[" << sceneIndex << "] '" << sceneName << "'\n";
         // The skeleton (the knight's joint table + inverse binds) landed

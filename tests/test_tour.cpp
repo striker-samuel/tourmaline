@@ -20,6 +20,7 @@
 
 #include <Engine/App/cluster.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Renderer/gpu_scene_hlod_fusion.h>
 #include <Engine/Scene/scene.h>
 
 #include <source_import/asset_export.h>
@@ -4799,7 +4800,59 @@ void TestLightCookieBakeRecords() {
           "light cookie bake rejects non-power-of-two resolution");
 }
 
+void TestAuthoredHlodRecipe() {
+    namespace hr = ::tour::gpu_scene::hlod_recipe;
+    smvk::tour::Doc doc, loaded;
+    std::string err;
+    Check(smvk::tour::LoadTourFromString(
+        "setHlodRecipe -n 7 -type \"string\" -v \"1 1 150 10 0.125 0.25 1\";\n",doc,err),
+        "hlod.parse");
+    Check(doc.commands.size()==1 && doc.commands[0].verb==smvk::tour::Verb::SetHlodRecipe,
+        "hlod.verb");
+    const auto path=TempTour();
+    Check(smvk::tour::SaveTour(path,doc,err) && smvk::tour::LoadTour(path,loaded,err),
+        "hlod.tour.roundtrip");
+    hr::Recipe r;
+    Check(loaded.commands.size()==1 && hr::Decode(loaded.commands[0].text,r) &&
+        r.enabled && r.distance==150 && r.minArea==0.25, "hlod.recipe.values");
+    Check(!hr::Decode("1 1 10 20 0 0 1",r), "hlod.bad.hysteresis");
+    Check(hr::Omit(r,{0,0,0},{0.1,0.1,0.1},false), "hlod.omit.small");
+    Check(!hr::Omit(r,{0,0,0},{0.1,0.1,0.1},true), "hlod.keep.protected");
+    Check(!hr::Omit(r,{0,0,0},{10,10,0.0001},false), "hlod.keep.thin.wall");
+    Check(!hr::WantProxy(r,{0,0,0},{10,10,10},{159,0,0},false,true,true),
+        "hlod.near.bounds");
+    Check(hr::WantProxy(r,{0,0,0},{10,10,10},{160,0,0},false,true,true),
+        "hlod.authored.distance");
+    Check(hr::WantProxy(r,{0,0,0},{10,10,10},{155,0,0},true,true,true),
+        "hlod.hysteresis");
+    Check(!hr::WantProxy(r,{0,0,0},{10,10,10},{160,0,0},false,false,true),
+        "hlod.missing.proxy");
+    ::tour::MeshData mesh;
+    for (auto p : {glm::vec3(0,0,0),glm::vec3(1,0,0),glm::vec3(0,1,0)}) {
+        ::tour::MeshVertex v{};
+        v.pos=p; v.normal={0,0,1}; v.tangent={1,0,0,1};
+        mesh.vertices.push_back(v);
+    }
+    mesh.indices={0,1,2};
+    const hr::LodSource lods[]={{0,&mesh},{2,&mesh}};
+    hr::Source a{},b{};
+    a.node=1; a.batch=5; a.eligible=true; a.lods=lods;
+    a.originalHi={1,1,1};
+    b=a; b.node=2; b.rootFromMesh[0][0]=-1;
+    const hr::Source sources[]={a,b};
+    hr::Fusion fused;
+    Check(hr::Fuse(r,sources,fused) && fused.blocks.size()==1 &&
+        fused.blocks[0].mesh.indices.size()==6 && fused.replaced.size()==2,
+        "hlod.fuse.compatible");
+    Check(!fused.blocks.empty() && fused.blocks[0].mesh.indices[4]==5 &&
+        fused.blocks[0].mesh.vertices[3].tangent.w==-1,
+        "hlod.mirrored.winding");
+    Check(mesh.indices.size()==3 && mesh.vertices.size()==3, "hlod.sources.preserved");
+    std::filesystem::remove(path);
+}
+
 int main() {
+    TestAuthoredHlodRecipe();
     TestLightCookieBakeRecords();
     TestShapePlacements();
     TestPhysicsAuthoring();
