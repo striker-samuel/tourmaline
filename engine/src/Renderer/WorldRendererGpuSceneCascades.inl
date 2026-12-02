@@ -743,8 +743,11 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                                                   sizeof(zero),
                                                   smvk::PipelineStageBit_Compute,
                                                   smvk::AccessFlags::ShaderWrite);
-                    rasterPush.stats = m_context->GetBufferDeviceAddress(statsBuf);
+                    const uint64_t statsBda = m_context->GetBufferDeviceAddress(statsBuf);
+                    rasterPush.stats = statsBda;
                     rasterPush.statsEnabled = 1u;
+                    workSelect.stats = statsBda;
+                    workSelect.statsEnabled = 1u;
                 }
             }
 
@@ -805,20 +808,25 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 if (ci == 0u)
                     std::fprintf(stderr,
                                  "[ShadowCasters] splits near=%.1f c0=%.1f c1=%.1f c2=%.1f "
-                                 "far=%.1f (lambda=%.2f)\n",
+                                 "far=%.1f (lambda=%.2f) lodBudget=%.2f lodEnabled=%d\n",
                                  m_cascadeSplitsDbg[0],
                                  m_cascadeSplitsDbg[1],
                                  m_cascadeSplitsDbg[2],
                                  m_cascadeSplitsDbg[3],
                                  m_cascadeSplitsDbg[4],
-                                 m_cascadeLambda);
+                                 m_cascadeLambda,
+                                 m_shadowLodPixelBudget,
+                                 m_lodEnabled ? 1 : 0);
                 tour::gpu_scene::ShadowCasterStats stats = m_shadowStatsLast[ci];
                 std::fprintf(stderr,
-                             "[ShadowCasters] cascade%u casters=%u tris=%u (expanded=%u)\n",
+                             "[ShadowCasters] cascade%u casters=%u tris=%u lod:",
                              ci,
                              casters,
-                             stats.triCount,
-                             totalRows);
+                             stats.triCount);
+                for (uint32_t l = 0; l < 16u; ++l)
+                    if (stats.lodHist[l])
+                        std::fprintf(stderr, " %u:%u", l, stats.lodHist[l]);
+                std::fprintf(stderr, "\n");
             }
         }
     }

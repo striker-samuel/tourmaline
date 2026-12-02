@@ -37,6 +37,7 @@ struct RasterIndirectCmd {
 struct GpuSceneShadowStats {
     uint triCount;
     uint casterCount;
+    uint lodHist[16];
     uint reserved0;
     uint reserved1;
 };

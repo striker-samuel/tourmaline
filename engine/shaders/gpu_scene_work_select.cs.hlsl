@@ -30,6 +30,13 @@ struct Counts { uint values[GS_MAX_CANDIDATES]; };
 // to 0xFF when no finer level is desired. An empty slot writes mesh = GS_INVALID.
 struct DemandEntry { uint mesh; uint lods; };
 struct DemandBuffer { DemandEntry rows[GS_MAX_CANDIDATES]; };
+struct GpuSceneShadowStats {
+    uint triCount;
+    uint casterCount;
+    uint lodHist[16];
+    uint reserved0;
+    uint reserved1;
+};
 struct Push {
     GPU_PTR_READ(VerdictBuffer) compact;
     GPU_PTR_READ(OffsetBuffer) compactOffsets;
@@ -50,6 +57,9 @@ struct Push {
     uint4 limits2; // lod slots, submesh slots, reserved, reserved
     float4 lodEyeBudget; // absolute float camera xyz, pixel budget w
     float4 lodProjection; // viewport height, vertical FOV radians, enabled, reserved
+    GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
+    uint statsEnabled;                  // 0 = skip the atomics
+    uint statsPad;
 };
 GPU_PUSH(Push, pcW);
 
@@ -175,6 +185,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         demand.mesh = meshIndex;
         demand.lods = (selected.identity.z << 8) |
                       (desiredLod < selected.identity.z ? desiredLod : 0xFFu);
+        if (pcW.statsEnabled != 0u) {
+            InterlockedAdd(pcW.stats.Get().lodHist[min(selected.identity.z, 15u)], 1u);
+        }
     }
     pcW.demand.Get().rows[i] = demand;
 }

@@ -129,13 +129,16 @@ struct RasterWorkDrawBuildPush {
 };
 
 // GPU-side shadow-caster statistics (atomic-accumulated; caller-cleared).
+// triCount/casterCount are written by the draw-build; lodHist by the
+// work-select (the selected LOD distribution).
 struct alignas(16) ShadowCasterStats {
-    uint32_t triCount = 0;    // sum of indexCount/3 over emitted draw commands
-    uint32_t casterCount = 0; // emitted command count (visible casters)
+    uint32_t triCount = 0;     // sum of indexCount/3 over emitted draw commands
+    uint32_t casterCount = 0;  // emitted command count (visible casters)
+    uint32_t lodHist[16] = {}; // selected-LOD histogram (LOD 0 = finest)
     uint32_t reserved0 = 0;
     uint32_t reserved1 = 0;
 };
-static_assert(sizeof(ShadowCasterStats) == 16);
+static_assert(sizeof(ShadowCasterStats) == 80);
 
 // CPU oracle for GPU Scene's camera-relative dither input. Subtract the
 // real double-precision eye before rounding to shader float: a float32

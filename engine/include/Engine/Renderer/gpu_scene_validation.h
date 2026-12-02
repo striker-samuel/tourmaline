@@ -193,6 +193,11 @@ struct WorkSelectPush {
     glm::uvec4 limits2{0u};
     glm::vec4 lodEyeBudget{0.0f};
     glm::vec4 lodProjection{0.0f};
+    // Optional per-dispatch statistics sink (benchmark): the work-select
+    // atomically histograms the selected LOD. statsEnabled==0 skips it.
+    uint64_t stats = 0;
+    uint32_t statsEnabled = 0;
+    uint32_t statsPad = 0;
 };
 struct WorkPrefixPush {
     uint64_t counts = 0, offsets = 0;
@@ -203,10 +208,11 @@ struct WorkScatterPush {
     alignas(16) glm::uvec4 limits{0u};
     uint64_t bases = 0; // fused prefix-add: exclusive group base (local offset + base)
 };
-static_assert(sizeof(WorkSelectPush) == 144);
+static_assert(sizeof(WorkSelectPush) == 160);
 static_assert(offsetof(WorkSelectPush, demand) == 64);
 static_assert(offsetof(WorkSelectPush, limits) == 80);
 static_assert(offsetof(WorkSelectPush, lodEyeBudget) == 112);
+static_assert(offsetof(WorkSelectPush, stats) == 144);
 static_assert(sizeof(WorkPrefixPush) == 24);
 static_assert(sizeof(WorkScatterPush) == 64);
 static_assert(offsetof(WorkScatterPush, limits) == 32);
