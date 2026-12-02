@@ -2748,6 +2748,13 @@ class WorldRenderer : public IRenderer {
     // the candidate scatter's conservative sphere/cone tests.
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuSceneMeshletViewBuffers{};
+    // Indexed-meshlet temporal visibility (seed/remainder/Main at cluster
+    // granularity). Reuses the task/mesh GsTemporalHistory format and clear
+    // program (the two backends are mutually exclusive).
+    bool m_gpuSceneMeshletTemporalActive = false;
+    tour::gpu_scene::TaskMeshTemporalFrame m_gpuSceneMeshletTemporalFrame{};
+    tour::gpu_scene::CandidateValidator::MeshletCompactPlan m_gpuSceneMeshletPlan{};
+    tour::gpu_scene::MeshletScatterParams m_gpuSceneMeshletScatterParams{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterVsModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterFsModule{};
     smvk::ShaderProgram m_gpuSceneRasterProgram{};
