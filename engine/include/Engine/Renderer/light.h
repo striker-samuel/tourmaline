@@ -124,7 +124,8 @@ struct alignas(16) GpuDirectionalLightDescription {
     float intensity = .0f;
     int shadow_map_index = -1;
     int numCascades = 1;
-    float pad_ = 0.0f; // scalar pad: keeps lightVP 16-byte aligned (no straddling vec3)
+    float finalCascadeFade =
+        0.0f; // fraction of the last cascade fading to lit (0 = off); pad for lightVP alignment
     float lightVP[16] = {};
     GpuCascadeDescription cascades[4];
 };

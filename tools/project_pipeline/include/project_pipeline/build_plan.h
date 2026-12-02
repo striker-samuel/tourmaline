@@ -136,6 +136,7 @@ struct BuildPlan {
     float importLodError = 0.01f;
     bool importImpostor = false;
     uint32_t importImpostorRes = 64;
+    bool importBoxProxy = false;
     // TOPOLOGICAL order: dependencies first, so mounting/packing in
     // plan order is always correct. Authored order is the deterministic
     // tiebreak (RES-03: same inputs -> same order, every time).
@@ -149,7 +150,8 @@ struct BuildPlan {
                bakeCubemaps == o.bakeCubemaps && bakeSdf == o.bakeSdf &&
                importLods == o.importLods && importLodRatios == o.importLodRatios &&
                importLodError == o.importLodError && importImpostor == o.importImpostor &&
-               importImpostorRes == o.importImpostorRes && paks == o.paks;
+               importImpostorRes == o.importImpostorRes && importBoxProxy == o.importBoxProxy &&
+               paks == o.paks;
     }
 };
 

@@ -2240,6 +2240,65 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
         }
     }
 
+    // Shadow proxy LOD: append a 12-tri AABB box as the coarsest level for
+    // EVERY GPU-driven static mesh — NOT gated on largePlaced. Chain-less
+    // meshes (gpuDriven but not largePlaced) otherwise pin at LOD 0 in the far
+    // cascades, which is exactly the 55% of casters the texel selector could
+    // not simplify. The box carries the exact AABB, so the silhouette stays
+    // conservative. Error: 4x the coarsest meshopt level when a chain exists,
+    // else the bounding-sphere radius (half the AABB diagonal — the box's
+    // maximum deviation from the mesh).
+    if (meshOptConfig.boxProxyLod && out.data.skin.empty() && !out.data.vertices.empty() &&
+        gpuDriven) {
+        smvk::CookedLod proxy;
+        const glm::vec3 mn = out.data.aabbMin;
+        const glm::vec3 mx = out.data.aabbMax;
+        const glm::vec3 c[8] = {
+            {mn.x, mn.y, mn.z},
+            {mx.x, mn.y, mn.z},
+            {mx.x, mx.y, mn.z},
+            {mn.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z},
+            {mx.x, mn.y, mx.z},
+            {mx.x, mx.y, mx.z},
+            {mn.x, mx.y, mx.z},
+        };
+        static const uint32_t kBoxIndices[36] = {
+            0, 2, 1, 0, 3, 2, // -Z
+            4, 5, 6, 4, 6, 7, // +Z
+            0, 1, 5, 0, 5, 4, // -Y
+            3, 7, 6, 3, 6, 2, // +Y
+            0, 4, 7, 0, 7, 3, // -X
+            1, 2, 6, 1, 6, 5, // +X
+        };
+        const glm::vec3 center = (mn + mx) * 0.5f;
+        proxy.upload.vertices.resize(8);
+        for (uint32_t i = 0; i < 8u; ++i) {
+            smvk::MeshVertex v{};
+            v.pos = c[i];
+            v.color = glm::vec4(1.0f);
+            v.texCoord = glm::vec2(0.0f);
+            v.texCoord2 = glm::vec2(0.0f);
+            v.normal = glm::normalize(c[i] - center);
+            v.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            v.chartId = 0xFFFFFFFFu;
+            proxy.upload.vertices[i] = v;
+        }
+        proxy.upload.indices.assign(kBoxIndices, kBoxIndices + 36);
+        proxy.upload.aabbMin = mn;
+        proxy.upload.aabbMax = mx;
+        // Single surface: the whole box (12 tris). The box is a shadow-only
+        // proxy, so it shares the base mesh's material and needs no lightmap
+        // chart.
+        proxy.upload.surfaces.push_back(smvk::Surface{0u, 36u, 0 /* baseVertex */});
+        proxy.localError = out.lodChain.empty() ? 0.5f * glm::length(mx - mn)
+                                                : out.lodChain.back().localError * 4.0f;
+        proxy.relativeError = 1.0f; // maximally simplified
+        proxy.triCount = 12u;
+        proxy.shadowOnly = true;
+        out.lodChain.push_back(std::move(proxy));
+    }
+
     return out;
 }
 
@@ -2308,6 +2367,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
                 sib.lod.screenThreshold = -1.0f;
                 sib.lod.triCount = kept.triCount;
                 sib.lod.acmr = 0.0f;
+                sib.lod.shadowOnly = kept.shadowOnly;
                 if (meshletConfig.enabled &&
                     smvk::EligibleForGpuDrivenMesh(kept.upload.indices.size() / 3) &&
                     !kept.upload.vertices.empty() && !kept.upload.indices.empty()) {
@@ -3324,6 +3384,7 @@ size_t BuildFromMeshAsset(
                 lod.screenThreshold = s.screenThreshold;
                 lod.triCount = s.triCount;
                 lod.acmr = s.acmr;
+                lod.shadowOnly = s.shadowOnly;
                 cluster.RegisterMeshLod(sibUri, lod);
             }
         }
@@ -4349,7 +4410,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 }
                 builtFromMesh = anyPartBuilt;
             }
-            if (!builtFromMesh) {
+            if (!builtFromMesh && !skipSubtree) {
                 // The ONLY path is the artifact build (above): a zero node
                 // count means the .geometry parsed but built nothing
                 // (degenerate geometry / empty pool / heap full) — LOUD,

@@ -541,6 +541,10 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
                 if (toks[1] != "on" && toks[1] != "off")
                     return Fail(lineNo, "import", "'import impostor' takes 'on' or 'off'", err);
                 out.importImpostor = toks[1] == "on";
+            } else if (toks[0] == "box-proxy") {
+                if (toks[1] != "on" && toks[1] != "off")
+                    return Fail(lineNo, "import", "'import box-proxy' takes 'on' or 'off'", err);
+                out.importBoxProxy = toks[1] == "on";
             } else if (toks[0] == "impostor-res") {
                 char* end = nullptr;
                 const unsigned long r = std::strtoul(toks[1].c_str(), &end, 10);
@@ -558,7 +562,7 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
                             "import",
                             "unknown import setting '" + toks[0] +
                                 "' (only lods, lod-ratios, lod-error,"
-                                " impostor and impostor-res exist)",
+                                " impostor, impostor-res and box-proxy exist)",
                             err);
             }
         } else if (directive == "materialChannel") {

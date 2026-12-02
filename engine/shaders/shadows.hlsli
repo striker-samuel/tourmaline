@@ -401,6 +401,21 @@ float GetShadowFactorCascaded(
                 shadow = lerp(shadow, nextShadow, t);
         }
     }
+    // Final-cascade distance fade: fade to lit over the last cascade's fade
+    // band so shadow doesn't hard-pop at the far plane (fadeFrac == 0 = off).
+    if (usedK + 1 == int(numCascades)) {
+        float fadeFrac = cb.Get().dir.finalCascadeFade;
+        if (fadeFrac > 0.0f) {
+            float splitEnd = cb.Get().dir.cascades[usedK].splitEnd;
+            float splitStart =
+                (usedK == 0) ? 0.0f : cb.Get().dir.cascades[usedK - 1].splitEnd;
+            float fadeStart = splitEnd - fadeFrac * (splitEnd - splitStart);
+            if (viewDepth > fadeStart) {
+                float t = smoothstep(fadeStart, splitEnd, viewDepth);
+                shadow = lerp(shadow, 1.0f, t);
+            }
+        }
+    }
     return shadow;
 }
 //// ---- Cascaded path – atlas sampling (upgraded builder) ----
@@ -1025,6 +1040,20 @@ float GetShadowFactorEvsmCascaded(
                 samplerId, evsmAtlasIdx, exponent, pix, nextValid);
             if (nextValid)
                 shadow = lerp(shadow, nextShadow, t);
+        }
+    }
+    // Final-cascade distance fade (mirrors the PCF path).
+    if (usedK + 1 == int(numCascades)) {
+        float fadeFrac = cb.Get().dir.finalCascadeFade;
+        if (fadeFrac > 0.0f) {
+            float splitEnd = cb.Get().dir.cascades[usedK].splitEnd;
+            float splitStart =
+                (usedK == 0) ? 0.0f : cb.Get().dir.cascades[usedK - 1].splitEnd;
+            float fadeStart = splitEnd - fadeFrac * (splitEnd - splitStart);
+            if (viewDepth > fadeStart) {
+                float t = smoothstep(fadeStart, splitEnd, viewDepth);
+                shadow = lerp(shadow, 1.0f, t);
+            }
         }
     }
     return shadow;

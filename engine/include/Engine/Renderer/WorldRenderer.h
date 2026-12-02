@@ -54,6 +54,7 @@
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_raster_geometry.h>
 #include <Engine/Renderer/gpu_scene_raster_ownership.h>
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
@@ -2633,6 +2634,50 @@ class WorldRenderer : public IRenderer {
     // verdicts, feeding the existing compact/work/raster chain (production).
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuVisibilityExpandModule{};
     smvk::ShaderProgram m_gpuVisibilityExpandProgram{};
+    // Hierarchical (sub-hierarchy) instancing chain: placement cull -> prefix
+    // scan -> expansion -> direct instance cull, materializing the shared
+    // range's synthetic instances for the work/raster stages.
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyCullModule{};
+    smvk::ShaderProgram m_hierarchyCullProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyPrefixModule{};
+    smvk::ShaderProgram m_hierarchyPrefixProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyExpandModule{};
+    smvk::ShaderProgram m_hierarchyExpandProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyInstanceCullModule{};
+    smvk::ShaderProgram m_hierarchyInstanceCullProgram{};
+    // Transient buffers for the hierarchy expansion (placement counts, prefix
+    // offsets, and the expanded synthetic instances), lazily allocated per
+    // frame and grown to the current placement/stride counts.
+    smvk::Holder<smvk::BufferHandle> m_hierarchyCountsBuffer{};
+    uint32_t m_hierarchyCountsCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyOffsetsBuffer{};
+    uint32_t m_hierarchyOffsetsCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyExpandedBuffer{};
+    uint32_t m_hierarchyExpandedCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyVerdictBuffer{};
+    uint32_t m_hierarchyVerdictCapacity = 0;
+    uint32_t m_hierarchyPlacementCount = 0;
+    uint32_t m_hierarchyMaxStride = 0;
+    uint32_t m_hierarchyFlatCount = 0;    // placementCount * maxStride (synthetic rows)
+    uint32_t m_hierarchyNonCellCount = 0; // flat non-cell rows copied into the expanded buffer
+    smvk::Holder<smvk::BufferHandle> m_hierarchyViewBuffer{};
+    uint64_t m_hierarchyExpandedBda = 0;   // per-frame BDA of the expanded instance buffer
+    uint32_t m_hierarchyExpandedCount = 0; // per-frame row count of the expanded buffer
+    bool m_hierarchyRenderActive = false;  // this frame runs the hierarchy production path
+
+    // When the hierarchy production path owns the draw, the raster/work stages
+    // read the transient expanded instance buffer (flat non-cell root rows
+    // copied verbatim + composed placement*local cell rows) instead of the
+    // persistent flat instance table.
+    [[nodiscard]] uint64_t GpuSceneInstanceBda(uint32_t flight) const {
+        return m_hierarchyRenderActive
+                   ? m_hierarchyExpandedBda
+                   : m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances;
+    }
+    [[nodiscard]] uint32_t GpuSceneInstanceCount() const {
+        return m_hierarchyRenderActive ? m_hierarchyExpandedCount
+                                       : m_gpuSceneDatabase.instances.Size();
+    }
     // Opt-in GPU Scene task/amplification + mesh raster path.
     // CPU admission keeps the indexed renderer as an all-scene fallback:
     // no partial submesh ownership or double draws.
@@ -2741,6 +2786,7 @@ class WorldRenderer : public IRenderer {
     struct GpuSceneCascadeFlight {
         smvk::Holder<smvk::BufferHandle> viewBuffer{};
         smvk::LogicalBufferHandle viewLogical{};
+        smvk::Holder<smvk::BufferHandle> cullViewBuffer{}; // hierarchy instance-cull view
         smvk::BufferHandle indirectBacking{};
         smvk::LogicalBufferHandle indirectLogical{};
         smvk::BufferHandle workBacking{};
@@ -2749,6 +2795,15 @@ class WorldRenderer : public IRenderer {
     std::array<std::array<GpuSceneCascadeFlight, smvk::limits::MaxFramesInFlight>,
                smvk::kMaxCascades>
         m_gpuSceneCascadeFlights{};
+    // Per-cascade shadow-caster statistics buffers (benchmark): the draw-build
+    // atomically accumulates submitted triangles + casters; the CPU zeroes
+    // them before each cascade and reads them back for TOURMALINE_SHADOW_CASTERS_DIAG.
+    std::array<std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>,
+               smvk::kMaxCascades>
+        m_shadowStatsBuffers{};
+    // Last-frame per-cascade caster statistics (read back before the buffer is
+    // cleared each frame; printed by TOURMALINE_SHADOW_CASTERS_DIAG).
+    std::array<tour::gpu_scene::ShadowCasterStats, smvk::kMaxCascades> m_shadowStatsLast{};
     // Batched GPU-scene motion vectors: reuses the indexed raster work/
     // instance/indirect streams with a motion VS + FS. The previous-frame
     // transforms + camera-relative view are snapshotted at the end of each
@@ -3494,6 +3549,10 @@ class WorldRenderer : public IRenderer {
     // coherent silhouettes, no peter-panning), and a coarser budget also
     // reduces LOD transitions. TOURMALINE_SHADOW_LODBUDGET overrides.
     float m_shadowLodPixelBudget = 4.0f;
+    // Final-cascade distance fade fraction (0 = hard cutoff): over the last
+    // this fraction of the far cascade's depth band, the shadow fades to lit.
+    // TOURMALINE_SHADOW_FADE overrides.
+    float m_shadowFadeFraction = 0.0f;
     // LOD-selection hysteresis (mirrors m_lodFrameInputs.hysteresis). 0 =
     // the GPU-scene canonical stateless threshold; TOURMALINE_LOD_HYSTERESIS
     // restores the sticky CPU band (kLodSelectHysteresis) as an opt-in.
@@ -4049,6 +4108,10 @@ class WorldRenderer : public IRenderer {
     float m_cascadeSplitsDbg[5] = {};
     float m_cascadeBiasDbg[4] = {};
     float m_cascadeNormalBiasDbg[4] = {};
+    // Per-cascade shadow-map texel density (tileExtent / orthoWidth, texels per
+    // world unit). The shadow work-select uses this (light-space texel
+    // footprint) for LOD selection instead of the main-view pixel metric.
+    float m_cascadeTexelDensity[4] = {};
     // ---- SDSM (Sample Distribution Shadow Maps) ----
     // GPU-driven, distribution-based cascade fitting:
     //  - sdsm_stats.cs.hlsl reduces the CURRENT frame's render depth every

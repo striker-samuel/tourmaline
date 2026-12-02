@@ -80,6 +80,7 @@ struct LevelSource {
     uint32_t surfaceCount = 1u;
     bool resident = false;    // physical payload is in GPU memory
     bool boundsKnown = false; // including deferred metadata
+    bool shadowOnly = false;  // skip in the lit view (AABB shadow proxy)
 };
 
 struct SyncStats {
@@ -288,7 +289,8 @@ class SceneRegistry {
                           src.simplifyError,
                           (src.resident ? LodFlagResident : 0u) |
                               (src.boundsKnown ? LodFlagBoundsKnown : 0u) |
-                              (filterable ? LodFlagFilterable : 0u)};
+                              (filterable ? LodFlagFilterable : 0u) |
+                              (src.shadowOnly ? LodFlagShadowOnly : 0u)};
             const Lod* prevLod = db.lods.Get(state.lods[level]);
             if ((!prevLod || std::memcmp(prevLod, &lod, sizeof(lod)) != 0) &&
                 !db.lods.Update(state.lods[level], lod))
@@ -490,24 +492,18 @@ class WorldSynchronizer {
             // The source-record list is only consumed by Reconcile below.
             // Allocate it from the current FrameArena; no persistent heap vector.
             const size_t maxRecords = world.drawItems.size();
-            // Hierarchical rendering gate: when on, `reference -instance` cells
-            // are NOT emitted as flat Instance rows (the GPU expansion composes
-            // them from the shared range + placement).
-            static const bool s_hierarchyRender = [] {
-                const char* e = std::getenv("TOURMALINE_HIERARCHY_RENDER");
-                return e && std::atoi(e) != 0;
-            }();
             auto* records = maxRecords
                                 ? static_cast<SourceRecord*>(smvk::FrameArena().Allocate(
                                       maxRecords * sizeof(SourceRecord), alignof(SourceRecord)))
                                 : nullptr;
-            // Hierarchical-instancing "don't inline" (TOURMALINE_HIERARCHY_RENDER=1):
-            // mark the merged nodes of `reference -instance` cells, and capture
-            // each renderable node's identity so the hierarchy emission below can
-            // build HierarchyTransform rows without a flat Instance row.
+            // Hierarchical-instancing "don't inline" (always on): mark the merged
+            // nodes of `-instance` cells and capture each renderable node's
+            // identity so the hierarchy emission below can build HierarchyTransform
+            // rows without a flat Instance row. The GPU expansion composes the
+            // cells from the shared range + placement instead.
             uint8_t* isCellNode = nullptr;
             HierarchyNodeMeta* hierarchyMeta = nullptr;
-            if (s_hierarchyRender) {
+            {
                 isCellNode = static_cast<uint8_t*>(
                     smvk::FrameArena().Allocate(nodeCount * sizeof(uint8_t), alignof(uint8_t)));
                 std::fill_n(isCellNode, nodeCount, uint8_t(0));
@@ -639,7 +635,7 @@ class WorldSynchronizer {
                         record.localSphere = glm::vec4(center, radius);
                     }
                 }
-                if (s_hierarchyRender && hierarchyMeta) {
+                if (hierarchyMeta) {
                     hierarchyMeta[item.node] = HierarchyNodeMeta{
                         record.mesh, record.material, record.flags, record.localSphere};
                     if (isCellNode[item.node])
@@ -678,7 +674,7 @@ class WorldSynchronizer {
                 std::fprintf(stderr,
                              "[GridDiag] detected=%d cells=%u prototypes=%u meshesPerCell=%u "
                              "flatInstances=%u distinctMaterials=%zu hierarchyRecords=%zu "
-                             "nodes=%zu nonRoot=%zu emittedInstances=%u hierarchyRender=%d\n",
+                             "nodes=%zu nonRoot=%zu emittedInstances=%u hierarchyRender=1\n",
                              det.detected ? 1 : 0,
                              det.cellCount,
                              det.prototypeCount,
@@ -688,8 +684,7 @@ class WorldSynchronizer {
                              hierarchyRecords,
                              world.m_hierarchy.hierarchy.size(),
                              nonRoot,
-                             db.instances.LiveCount(),
-                             s_hierarchyRender ? 1 : 0);
+                             db.instances.LiveCount());
             }
             // Publish the source-authored hierarchy placements (shared node
             // range + placement) to the DB; the flat Instance path keeps
@@ -981,6 +976,7 @@ class WorldSynchronizer {
                 level.simplifyError = l.error;
                 level.resident = l.resident;
                 level.boundsKnown = l.boundsKnown;
+                level.shadowOnly = l.shadowOnly;
                 if (!surfaceIds.empty()) {
                     level.surfaceCount =
                         uint32_t(std::min<size_t>(surfaceIds.size(), kMaxSubmeshesPerLod));

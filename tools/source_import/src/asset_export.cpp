@@ -831,7 +831,7 @@ constexpr uint32_t kMeshMagic = ('M' << 24) | ('E' << 16) | ('S' << 8) | 'H';
 // PackedVertexLightmap stream (count-gated; empty = uncharted). Older
 // .mesh files fail closed — reimport from zero per the no-conversion
 // policy.
-constexpr uint32_t kMeshVersion = 4;
+constexpr uint32_t kMeshVersion = 5;
 
 } // namespace
 
@@ -999,6 +999,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
             PutF32(b, s.screenThreshold);
             PutU32(b, s.triCount);
             PutF32(b, s.acmr);
+            PutU8(b, s.shadowOnly ? 1u : 0u);
         }
     }
     // --- Trailing SKIN section (the Northlight data path; files above
@@ -1278,6 +1279,8 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
                 s.screenThreshold = r.F32();
                 s.triCount = r.U32();
                 s.acmr = r.F32();
+                if (version >= 5)
+                    s.shadowOnly = r.U8() != 0u;
             }
         }
         if (!r.ok) {
@@ -1401,6 +1404,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
     meshOpt.generateLods = config.lods;
     meshOpt.lodRatios = config.lodRatios;
     meshOpt.lodTargetError = config.lodTargetError;
+    meshOpt.boxProxyLod = config.boxProxyLod;
 
     // 2) Manifest identity — THE IDENTITY LEDGER, separate from the
     // source-byte fingerprints (the identity contract):
@@ -1854,6 +1858,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                                 s.screenThreshold = li->screenThreshold;
                                 s.triCount = li->triCount;
                                 s.acmr = li->acmr;
+                                s.shadowOnly = li->shadowOnly;
                             }
                             chain.push_back(std::move(s));
                         }
@@ -2153,8 +2158,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 {
                     const glm::mat4 rawLocal = native.nodes[size_t(target)].localTransform;
                     if (joint < int(cluster->m_hierarchy.localTransform.size())) {
-                        basis =
-                            cluster->m_hierarchy.localTransform[size_t(joint)] * glm::inverse(rawLocal);
+                        basis = cluster->m_hierarchy.localTransform[size_t(joint)] *
+                                glm::inverse(rawLocal);
                         basisScale = glm::vec3(glm::length(glm::vec3(basis[0])),
                                                glm::length(glm::vec3(basis[1])),
                                                glm::length(glm::vec3(basis[2])));
@@ -2632,6 +2637,7 @@ std::string ImportFingerprintFor(const DeriveConfig& config) {
       << ";shaderLods=" << (config.shaderLods ? 1 : 0) << ";lodError=" << std::fixed
       << std::setprecision(4) << config.lodTargetError << ";meshletSplit=" << std::setprecision(3)
       << config.meshletSplitFactor << ";meshletMinTris=" << config.meshletMinTris
+      << ";boxProxy=" << (config.boxProxyLod ? 1 : 0)
       << ";impostor=" << (config.impostorProxy ? 1 : 0)
       << ";impostorRes=" << config.impostorResolution << ";lodRatios=";
     for (size_t i = 0; i < config.lodRatios.size(); ++i)

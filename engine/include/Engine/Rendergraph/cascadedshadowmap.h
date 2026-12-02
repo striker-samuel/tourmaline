@@ -608,6 +608,10 @@ struct CascadedShadowAtlas {
         // merged AABB of the caster-candidate geometry + the explicit max
         // shadow distance clamp. Null = the slice-only fit.
         const ShadowCasterFitBounds* casterBounds = nullptr,
+        // Final-cascade distance fade: fraction (0..1) of the LAST cascade's
+        // view-depth band over which the shadow fades to fully lit at the far
+        // plane. 0 = hard cutoff (default). Removes the far-edge shadow pop.
+        float finalCascadeFade = 0.0f,
         float maxShadowDistance = kDirectionalShadowMaxDistance) const {
         assert(Valid());
         assert(splits.size() == static_cast<size_t>(cascadeCount + 1));
@@ -621,6 +625,7 @@ struct CascadedShadowAtlas {
         dir.intensity = intensity;
         dir.shadow_map_index = shadowMapIndex;
         dir.numCascades = static_cast<int>(cascadeCount);
+        dir.finalCascadeFade = finalCascadeFade;
 
         const float invAtlasW = 1.0f / static_cast<float>(gridExtent.width);
         const float invAtlasH = 1.0f / static_cast<float>(gridExtent.height);
@@ -671,7 +676,10 @@ struct CascadedShadowAtlas {
             const CascadedReceiverBias bias = ComputeCascadeReceiverBias(texelWorld, depthRange);
             dir.cascades[i].bias = bias.depthNdc;
             dir.cascades[i].normalBias = bias.normalWorld;
-            dir.cascades[i].pad_ = 0.0f;
+            // pad_ doubles as the cascade's max ortho width (world units) for
+            // the shadow-LOD light-space texel footprint (spots reuse it as
+            // their near plane).
+            dir.cascades[i].pad_ = (std::max)(orthoW, orthoH);
             dir.cascades[i].invShadowSize = glm::vec2(1.0f / static_cast<float>(tileExtent.width),
                                                       1.0f / static_cast<float>(tileExtent.height));
 

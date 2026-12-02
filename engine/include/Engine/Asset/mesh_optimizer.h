@@ -69,6 +69,12 @@ struct MeshOptConfig {
     // base groupId; the scene keeps referencing LOD0. The renderer selects
     // siblings at draw time from LodInfo::simplifyError (see below).
     bool generateLods = false;
+    // Shadow proxy LOD (opt-in, requires generateLods): append a 12-tri AABB
+    // box as the coarsest level. Its localError is a large multiple of the
+    // coarsest meshopt LOD, so the runtime only selects it under the shadow
+    // pass's coarser pixel budget (shadow-only by construction — see
+    // m_shadowLodPixelBudget vs m_lodPixelBudget in the renderer).
+    bool boxProxyLod = false;
     // Triangle-count ratios vs LOD0, coarsest-last. Default
     // 75/50/30/15%: gentle steps + one extra level (the runtime pick is
     // ERROR-driven per pixel budget, so the chain wants many fine
@@ -143,6 +149,10 @@ struct LodInfo {
     float screenThreshold = -1.0f; // reserved selection hook, renderer ignores
     uint32_t triCount = 0;
     float acmr = 0.0f;
+    // Shadow-only level (the cook-time 12-tri AABB box proxy): the lit view's
+    // selector skips it regardless of distance; only the shadow pass's coarser
+    // budget (m_shadowLodPixelBudget) may select it.
+    bool shadowOnly = false;
 };
 
 // One kept LOD candidate: compacted upload + error metrics. localError is
@@ -153,6 +163,7 @@ struct CookedLod {
     float relativeError = 0.0f;
     float localError = 0.0f;
     uint32_t triCount = 0;
+    bool shadowOnly = false; // shadow-only proxy level (AABB box, etc.)
 };
 
 // ---------------------------------------------------------------------------

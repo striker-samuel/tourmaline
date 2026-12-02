@@ -807,6 +807,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             PutF32(blob, lod.screenThreshold);
             PutU32(blob, lod.triCount);
             PutF32(blob, lod.acmr);
+            PutU32(blob, lod.shadowOnly ? 1u : 0u);
             // Lightmap chunk (cooked --lightmap; texCoord2 in the vertex
             // payload below carries the per-vertex CHART-LOCAL uvs + chartId,
             // and the per-chart atlas transforms follow here for the shader
@@ -3422,6 +3423,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         lod.screenThreshold = c.f32();
         lod.triCount = c.u32();
         lod.acmr = c.f32();
+        lod.shadowOnly = c.u32() != 0u;
         const uint32_t lmChunk = c.u32();
         const uint32_t lmXformCount = c.u32();
         std::vector<glm::vec4> lmXforms;

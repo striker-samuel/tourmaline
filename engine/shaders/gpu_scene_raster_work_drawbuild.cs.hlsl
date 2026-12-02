@@ -34,6 +34,13 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
+struct GpuSceneShadowStats {
+    uint triCount;
+    uint casterCount;
+    uint lodHist[16];
+    uint reserved0;
+    uint reserved1;
+};
 struct WorkBuffer { SceneSubmeshWork rows[GS_RASTER_MAX_WORK]; };
 struct OffsetBuffer { uint values[GS_RASTER_MAX_CANDIDATES + 1u]; };
 struct GeometryBuffer { RasterIndexedGeometry rows[GS_RASTER_MAX_GEO]; };
@@ -52,6 +59,9 @@ struct RasterWorkDrawBuildPush {
     GPU_PTR_READ(AliasBuffer) aliases;
     uint aliasCount;
     uint meshletBoundary; // task/mesh owns ids < this boundary when non-zero
+    GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
+    uint statsEnabled;                  // 0 = skip the atomics
+    uint statsPad;
 };
 GPU_PUSH(RasterWorkDrawBuildPush, pc);
 
@@ -101,6 +111,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                     command.firstIndex = indexed.firstIndex;
                     command.vertexOffset = indexed.vertexOffset;
                     command.firstInstance = workIndex;
+                    if (pc.statsEnabled != 0u) {
+                        InterlockedAdd(pc.stats.Get().triCount, indexed.indexCount / 3u);
+                        InterlockedAdd(pc.stats.Get().casterCount, 1u);
+                    }
                     }
                 }
             }

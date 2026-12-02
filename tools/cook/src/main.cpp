@@ -3221,8 +3221,9 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         positions.push_back(p);
         radii.emplace_back(def.radius, def.radius * 0.5f);
         pinned.push_back(1);
-        tool::err() << "  [CUBE] authored pinned probe ('" << getNodeName(cluster.m_hierarchy, int(node))
-                    << "' @" << p.x << "," << p.y << "," << p.z << ") r=" << def.radius << "\n"
+        tool::err() << "  [CUBE] authored pinned probe ('"
+                    << getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << "," << p.y
+                    << "," << p.z << ") r=" << def.radius << "\n"
                     << std::flush;
     }
 
@@ -4134,6 +4135,7 @@ bool WriteCookedArtifactsBack(const Args& args,
                 sib.screenThreshold = r.lod.screenThreshold;
                 sib.triCount = r.lod.triCount;
                 sib.acmr = r.lod.acmr;
+                sib.shadowOnly = r.lod.shadowOnly;
                 bool replaced = false;
                 for (auto& e : chain) {
                     if (e.lodIndex == sibN) {
@@ -5055,6 +5057,13 @@ int Run(const CookArgs& c) {
                     }
                     continue;
                 }
+                // Shadow-only proxy levels (the AABB box) survive regardless of
+                // world-space eligibility: they are 12 tris and selected only by
+                // the shadow pass, so a source-small mesh scaled down still wants
+                // its box in the far cascades. CookLodSiblings never regenerates
+                // them, so dropping them here silently loses the proxy.
+                if (lod.shadowOnly)
+                    continue;
                 const auto base = owner->FindMeshByUri(smvk::BaseMeshUriForLod(uri));
                 if (base && eligibleMeshes.contains(base->index()))
                     continue;
@@ -6982,8 +6991,12 @@ int Run(const CookArgs& c) {
     if (haveTour && !cluster->m_hierarchy.giCapturesSource.empty()) {
         std::string serr;
         std::vector<std::string> superseded;
-        if (!smvk::tour::StampGiAssets(
-                tour, cluster->m_hierarchy, createdGiVolumes, &serr, &superseded, &createdTransforms)) {
+        if (!smvk::tour::StampGiAssets(tour,
+                                       cluster->m_hierarchy,
+                                       createdGiVolumes,
+                                       &serr,
+                                       &superseded,
+                                       &createdTransforms)) {
             tool::err() << "Tour giAsset stamp failed: " << serr << std::endl;
             return 1;
         }
@@ -7004,7 +7017,8 @@ int Run(const CookArgs& c) {
                 ++deleted;
         }
         tool::out() << "Tour stamped: " << tour.giAssets.size()
-                    << " giAsset binding(s) (captures: " << cluster->m_hierarchy.giCapturesSource << ")"
+                    << " giAsset binding(s) (captures: " << cluster->m_hierarchy.giCapturesSource
+                    << ")"
                     << (superseded.empty()
                             ? std::string()
                             : " (deleted " + std::to_string(deleted) + "/" +
