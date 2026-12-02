@@ -87,7 +87,7 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     distances = [int(x) for x in args.distances.split(",")]
-    budgets = [int(x) for x in args.budgets.split(",")]
+    budgets = [float(x) for x in args.budgets.split(",")]
 
     print(f"# pak={args.pak} bench={args.bench}")
     print("# dist  budget  pcf_ms  frame_ms  | per-cascade casters/tris(lod)")
@@ -103,7 +103,7 @@ def main(argv=None):
                 f"c{ci}:{c['casters']}/{c['tris']//1000}k[{'/'.join(f'{l}:{n}' for l, n in sorted(c['lod'].items()))}]"
                 for ci, c in sorted(casc.items())
             )
-            print(f"{d:5d}  {b:6d}  {r['pcf_ms'] or -1:7.2f}  {r['frame_ms'] or -1:8.2f}  | "
+            print(f"{d:5d}  {b:6g}  {r['pcf_ms'] or -1:7.2f}  {r['frame_ms'] or -1:8.2f}  | "
                   f"cast={total_cast} tris={total_tris//1000}k | {detail}")
             rows.append((d, b, r["pcf_ms"], r["frame_ms"], total_cast, total_tris))
             sys.stdout.flush()
