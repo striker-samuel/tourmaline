@@ -199,10 +199,11 @@ void CheckStableCompaction() {
 
 void CheckSubmeshWorkExpansion() {
     CHECK(sizeof(SceneSubmeshWork) == 32);
-    CHECK(sizeof(WorkSelectPush) == 144);
+    CHECK(sizeof(WorkSelectPush) == 160);
     CHECK(offsetof(WorkSelectPush, demand) == 64);
     CHECK(offsetof(WorkSelectPush, limits) == 80);
     CHECK(offsetof(WorkSelectPush, lodEyeBudget) == 112);
+    CHECK(offsetof(WorkSelectPush, stats) == 144);
     CHECK(sizeof(WorkPrefixPush) == 24);
     CHECK(sizeof(WorkScatterPush) == 64);
 
