@@ -4108,6 +4108,10 @@ class WorldRenderer : public IRenderer {
     float m_cascadeSplitsDbg[5] = {};
     float m_cascadeBiasDbg[4] = {};
     float m_cascadeNormalBiasDbg[4] = {};
+    // Per-cascade shadow-map texel density (tileExtent / orthoWidth, texels per
+    // world unit). The shadow work-select uses this (light-space texel
+    // footprint) for LOD selection instead of the main-view pixel metric.
+    float m_cascadeTexelDensity[4] = {};
     // ---- SDSM (Sample Distribution Shadow Maps) ----
     // GPU-driven, distribution-based cascade fitting:
     //  - sdsm_stats.cs.hlsl reduces the CURRENT frame's render depth every

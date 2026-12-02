@@ -121,8 +121,15 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         pcW.lodProjection.y > 0.0f && pcW.lodProjection.y < 3.14159f &&
         distance > 0.0f && isfinite(distance) &&
         scale > 0.0f && isfinite(scale);
+    // lodProjection.w selects the density metric: 0 = perspective (main view,
+    // pixels/world from viewport height + FOV + distance), 1 = ortho (shadow,
+    // x carries the precomputed texels/world for this cascade).
     const float pixelsPerWorldUnit = useError ?
-        pcW.lodProjection.x / (2.0f * tan(pcW.lodProjection.y * 0.5f) * distance) : 0.0f;
+        (pcW.lodProjection.w > 0.5f
+             ? pcW.lodProjection.x
+             : pcW.lodProjection.x /
+                   (2.0f * tan(pcW.lodProjection.y * 0.5f) * distance))
+        : 0.0f;
     WorkChoice selected = choice;
     uint selectedWork = 0u;
     bool found = false;

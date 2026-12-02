@@ -467,9 +467,13 @@ if (s_gpuSceneVisibilityProd && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 continue;
             workSelect.lodEyeBudget =
                 glm::vec4(m_cameraPositioner.cameraPosition_, m_shadowLodPixelBudget);
+            // Shadow LOD uses the light-space texel footprint (x = texels per
+            // world unit for this cascade, w = ortho mode), NOT the main-view
+            // pixel metric — so the budget is in shadow texels and actually
+            // simplifies distant casters.
             workSelect.lodProjection =
-                glm::vec4(float(renderExtent.height), glm::radians(kCameraFovYDegrees),
-                          m_lodEnabled ? 1.0f : 0.0f, 0.0f);
+                glm::vec4(m_cascadeTexelDensity[ci], 1.0f,
+                          m_lodEnabled ? 1.0f : 0.0f, 1.0f);
             const uint64_t denseBda =
                 m_context->GetBufferDeviceAddress(validator.VerdictBuffer(flight));
             if (denseBda == 0)
@@ -661,9 +665,13 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 continue;
             workSelect.lodEyeBudget =
                 glm::vec4(m_cameraPositioner.cameraPosition_, m_shadowLodPixelBudget);
+            // Shadow LOD uses the light-space texel footprint (x = texels per
+            // world unit for this cascade, w = ortho mode), NOT the main-view
+            // pixel metric — so the budget is in shadow texels and actually
+            // simplifies distant casters.
             workSelect.lodProjection =
-                glm::vec4(float(renderExtent.height), glm::radians(kCameraFovYDegrees),
-                          m_lodEnabled ? 1.0f : 0.0f, 0.0f);
+                glm::vec4(m_cascadeTexelDensity[ci], 1.0f,
+                          m_lodEnabled ? 1.0f : 0.0f, 1.0f);
             const uint64_t denseBda =
                 m_context->GetBufferDeviceAddress(validator.VerdictBuffer(flight));
             if (denseBda == 0)
@@ -808,7 +816,8 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 if (ci == 0u)
                     std::fprintf(stderr,
                                  "[ShadowCasters] splits near=%.1f c0=%.1f c1=%.1f c2=%.1f "
-                                 "far=%.1f (lambda=%.2f) lodBudget=%.2f lodEnabled=%d fade=%.2f\n",
+                                 "far=%.1f (lambda=%.2f) lodBudget=%.2f lodEnabled=%d fade=%.2f "
+                                 "dens0=%.2f dens3=%.2f\n",
                                  m_cascadeSplitsDbg[0],
                                  m_cascadeSplitsDbg[1],
                                  m_cascadeSplitsDbg[2],
@@ -817,7 +826,9 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                                  m_cascadeLambda,
                                  m_shadowLodPixelBudget,
                                  m_lodEnabled ? 1 : 0,
-                                 m_shadowFadeFraction);
+                                 m_shadowFadeFraction,
+                                 m_cascadeTexelDensity[0],
+                                 m_cascadeTexelDensity[3]);
                 tour::gpu_scene::ShadowCasterStats stats = m_shadowStatsLast[ci];
                 std::fprintf(stderr,
                              "[ShadowCasters] cascade%u casters=%u tris=%u lod:",

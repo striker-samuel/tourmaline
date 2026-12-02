@@ -676,7 +676,10 @@ struct CascadedShadowAtlas {
             const CascadedReceiverBias bias = ComputeCascadeReceiverBias(texelWorld, depthRange);
             dir.cascades[i].bias = bias.depthNdc;
             dir.cascades[i].normalBias = bias.normalWorld;
-            dir.cascades[i].pad_ = 0.0f;
+            // pad_ doubles as the cascade's max ortho width (world units) for
+            // the shadow-LOD light-space texel footprint (spots reuse it as
+            // their near plane).
+            dir.cascades[i].pad_ = (std::max)(orthoW, orthoH);
             dir.cascades[i].invShadowSize = glm::vec2(1.0f / static_cast<float>(tileExtent.width),
                                                       1.0f / static_cast<float>(tileExtent.height));
 

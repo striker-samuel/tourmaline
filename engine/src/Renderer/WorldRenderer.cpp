@@ -7103,6 +7103,10 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     for (uint32_t i = 0; i < NUM_CASCADES; ++i) {
         m_cascadeBiasDbg[i] = dir.cascades[i].bias;
         m_cascadeNormalBiasDbg[i] = dir.cascades[i].normalBias;
+        // Shadow-map texel density (texels per world unit) = tileExtent /
+        // orthoWidth. The cascade builder stores the max ortho width in pad_.
+        const float orthoW = dir.cascades[i].pad_ > 1e-6f ? dir.cascades[i].pad_ : 1.0f;
+        m_cascadeTexelDensity[i] = static_cast<float>(CascadeTileExtent().width) / orthoW;
     }
     // Keep lights[0].lightVP in sync for legacy single-cascade path / debug
     std::memcpy(light.lightVP, dir.lightVP, sizeof(light.lightVP));
