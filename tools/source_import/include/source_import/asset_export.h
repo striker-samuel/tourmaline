@@ -324,6 +324,7 @@ struct MeshAsset {
         float screenThreshold = -1.0f;
         uint32_t triCount = 0;
         float acmr = 0.0f;
+        bool shadowOnly = false; // shadow-only proxy level (AABB box)
     };
     std::vector<std::vector<LodSibling>> lodChains;
 };
@@ -358,6 +359,11 @@ struct DeriveConfig {
     // relative meshopt_simplify budget (fraction of extents).
     std::vector<float> lodRatios{0.75f, 0.5f, 0.3f, 0.15f};
     float lodTargetError = 0.01f;
+    // Opt-in shadow proxy LOD (default OFF): appends a 12-tri AABB box as the
+    // coarsest LOD so the shadow pass's coarser pixel budget selects it at far
+    // texel densities (the far cascades), never in the lit view. Rides the
+    // derive fingerprint so toggling it re-derives.
+    bool boxProxyLod = false;
     // Opt-in impostor ray-tracing proxy (default OFF). When enabled, the
     // derivation bakes a six-view depth proxy (BakeImpostorProxy) into each
     // static opaque geometry blob at `impostorResolution` per atlas tile; the

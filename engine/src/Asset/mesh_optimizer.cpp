@@ -1122,6 +1122,7 @@ bool CookLodSiblings(WorldPage& cluster,
             llod.screenThreshold = -1.0f;
             llod.triCount = kept.triCount;
             llod.acmr = 0.0f;
+            llod.shadowOnly = kept.shadowOnly;
             cluster.RegisterMeshLod(lodUri, llod);
             // Lightmap chunk (lobe count) + chart transforms: the sibling
             // shares LOD0's atlas rects, so it carries the same count on

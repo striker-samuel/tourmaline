@@ -1033,6 +1033,9 @@ struct World {
             glm::vec3 boundsMin{0.0f};
             glm::vec3 boundsMax{0.0f};
             bool boundsKnown = false;
+            // Shadow-only proxy level (the AABB box): never selected by the
+            // lit view's picker, only by the shadow pass.
+            bool shadowOnly = false;
         };
         std::vector<Level> levels;
         // True when any level is deferred: gates the desired-LOD

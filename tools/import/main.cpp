@@ -65,7 +65,7 @@ void Usage() {
     std::cout << "import.exe <input> [--meshlets on|off] [--lods on|off]\n"
               << "    [--meshlet-split-factor 2.0] [--meshlet-min-tris 24]\n"
               << "    [--shader-lods on|off] [--impostor on|off]\n"
-              << "    [--impostor-res 64] [--force]\n"
+              << "    [--box-proxy on|off] [--impostor-res 64] [--force]\n"
               << "  (the raw-source -> engine-format converter:\n"
               << "   .glb/.gltf/.obj derives the .geometry + .material/.anim\n"
               << "   + .meta artifact family next to the source - the SAME\n"
@@ -138,6 +138,11 @@ int main(int argc, char** argv) {
             if (!need(v))
                 return 1;
             config.impostorProxy = ParseOnOff(v);
+        } else if (a == "--box-proxy") {
+            std::string v;
+            if (!need(v))
+                return 1;
+            config.boxProxyLod = ParseOnOff(v);
         } else if (a == "--impostor-res") {
             std::string v;
             if (!need(v))

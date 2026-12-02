@@ -2591,11 +2591,13 @@ void World::RebuildLodChains() {
             const StringViewT uri = LodSiblingUri(base, li);
             bool found = false;
             float err = 0.0f;
+            bool shadowOnly = false;
             for (const auto& clusterPtr : pages) {
                 if (!clusterPtr)
                     continue;
                 if (auto hit = clusterPtr->GetMeshLod(uri)) {
                     err = hit->simplifyError;
+                    shadowOnly = hit->shadowOnly;
                     found = true;
                     break;
                 }
@@ -2614,6 +2616,7 @@ void World::RebuildLodChains() {
                 // the resident subset, the demand pass sees the
                 // full chain.
                 LodChain::Level deferred{MeshLocation{}, err, false};
+                deferred.shadowOnly = shadowOnly;
                 for (const auto& clusterPtr : pages) {
                     if (!clusterPtr)
                         continue;
@@ -2629,6 +2632,7 @@ void World::RebuildLodChains() {
                 continue;
             }
             LodChain::Level resident{*meshHit, err, true};
+            resident.shadowOnly = shadowOnly;
             if (const StaticMesh* levelMesh = meshHit->cluster->staticMeshes.get(meshHit->handle)) {
                 resident.boundsMin = levelMesh->geometry.aabbMin;
                 resident.boundsMax = levelMesh->geometry.aabbMax;
@@ -2943,6 +2947,12 @@ uint32_t World::SelectLodIndex(uint32_t meshIndex,
     const uint32_t n = (uint32_t)std::min<size_t>(chain.levels.size(), 16);
     for (uint32_t i = 0; i < n; ++i) {
         if (!chain.levels[i].resident)
+            continue;
+        // Shadow-only proxy levels (the AABB box) are never selected by the
+        // CPU direct-draw path: the GPU-driven shadow selector owns them (it
+        // gates them on lodProjection.w == ortho). Skipping here keeps the
+        // lit view correct and the direct-draw shadow at its meshopt coarsest.
+        if (chain.levels[i].shadowOnly)
             continue;
         errors[nr] = chain.levels[i].error * scale;
         levelIdx[nr] = i;

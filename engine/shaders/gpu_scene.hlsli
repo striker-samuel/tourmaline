@@ -17,6 +17,7 @@ struct GpuSceneMesh {
 
 // Lod flags: 1 = resident payload, 2 = bound metadata known,
 // 4 = registered in the transient meshlet geometry table.
+// 8 = shadow-only proxy level (the AABB box): skipped by the lit view.
 // Mesh flags: 1 = conservative bounds known for ALL LODs.
 // GPU_STRUCT_NAME(GpuSceneLod)
 struct GpuSceneLod {
@@ -25,6 +26,7 @@ struct GpuSceneLod {
     float simplifyError;
     uint flags;
 };
+#define GPU_SCENE_LOD_SHADOW_ONLY (1u << 3)
 
 // GPU_STRUCT_NAME(GpuSceneSubmesh)
 struct GpuSceneSubmesh {

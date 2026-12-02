@@ -414,6 +414,7 @@ bool RefreshPlanImports(const Project& project,
     importSettings.lodTargetError = plan.importLodError;
     importSettings.impostorProxy = plan.importImpostor;
     importSettings.impostorResolution = plan.importImpostorRes;
+    importSettings.boxProxyLod = plan.importBoxProxy;
     for (const std::string& artifact : families) {
         const fs::path artifactAbs = projectRoot / fs::path(artifact);
         // The family's source (a mesh source format — .gltf/.glb/.obj):

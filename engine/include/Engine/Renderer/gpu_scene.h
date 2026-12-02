@@ -54,6 +54,7 @@ struct alignas(16) Mesh {
 inline constexpr uint32_t LodFlagResident = 1u << 0;
 inline constexpr uint32_t LodFlagBoundsKnown = 1u << 1;
 inline constexpr uint32_t LodFlagFilterable = 1u << 2;
+inline constexpr uint32_t LodFlagShadowOnly = 1u << 3;
 // GPU instance culling must require this flag on the referenced mesh.
 inline constexpr uint32_t MeshFlagCompleteBounds = 1u << 0;
 // Extra GPU-scene raster classification bit in Instance.refs.w; World

@@ -2242,7 +2242,7 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
             // LOD's error, so the runtime LOD selector picks it only at very
             // distant texel densities (the far shadow cascades). The box
             // carries the exact AABB, so the silhouette stays conservative.
-            if (!out.lodChain.empty()) {
+            if (meshOptConfig.boxProxyLod && !out.lodChain.empty()) {
                 smvk::CookedLod proxy;
                 const glm::vec3 mn = out.data.aabbMin;
                 const glm::vec3 mx = out.data.aabbMax;
@@ -2287,6 +2287,7 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
                 proxy.localError = out.lodChain.back().localError * 4.0f;
                 proxy.relativeError = 1.0f; // maximally simplified
                 proxy.triCount = 12u;
+                proxy.shadowOnly = true;
                 out.lodChain.push_back(std::move(proxy));
             }
         }
@@ -2360,6 +2361,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
                 sib.lod.screenThreshold = -1.0f;
                 sib.lod.triCount = kept.triCount;
                 sib.lod.acmr = 0.0f;
+                sib.lod.shadowOnly = kept.shadowOnly;
                 if (meshletConfig.enabled &&
                     smvk::EligibleForGpuDrivenMesh(kept.upload.indices.size() / 3) &&
                     !kept.upload.vertices.empty() && !kept.upload.indices.empty()) {
@@ -3376,6 +3378,7 @@ size_t BuildFromMeshAsset(
                 lod.screenThreshold = s.screenThreshold;
                 lod.triCount = s.triCount;
                 lod.acmr = s.acmr;
+                lod.shadowOnly = s.shadowOnly;
                 cluster.RegisterMeshLod(sibUri, lod);
             }
         }

@@ -168,6 +168,10 @@ struct ProjectRecipe {
     // six-view depth proxy into static opaque geometry at import. Default OFF.
     bool importImpostor = false;
     uint32_t importImpostorRes = 64; // per-view atlas tile (2..512)
+    // Opt-in shadow-proxy LOD (DeriveConfig::boxProxyLod): appends a 12-tri
+    // AABB box as the coarsest LOD so the shadow pass's coarser pixel budget
+    // selects it at far texel densities. Default OFF.
+    bool importBoxProxy = false;
     MaterialPackingRule materialPacking;
     std::vector<RecipePak> paks; // authored order
 

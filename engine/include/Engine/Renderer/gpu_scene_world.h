@@ -80,6 +80,7 @@ struct LevelSource {
     uint32_t surfaceCount = 1u;
     bool resident = false;    // physical payload is in GPU memory
     bool boundsKnown = false; // including deferred metadata
+    bool shadowOnly = false;  // skip in the lit view (AABB shadow proxy)
 };
 
 struct SyncStats {
@@ -288,7 +289,8 @@ class SceneRegistry {
                           src.simplifyError,
                           (src.resident ? LodFlagResident : 0u) |
                               (src.boundsKnown ? LodFlagBoundsKnown : 0u) |
-                              (filterable ? LodFlagFilterable : 0u)};
+                              (filterable ? LodFlagFilterable : 0u) |
+                              (src.shadowOnly ? LodFlagShadowOnly : 0u)};
             const Lod* prevLod = db.lods.Get(state.lods[level]);
             if ((!prevLod || std::memcmp(prevLod, &lod, sizeof(lod)) != 0) &&
                 !db.lods.Update(state.lods[level], lod))
@@ -974,6 +976,7 @@ class WorldSynchronizer {
                 level.simplifyError = l.error;
                 level.resident = l.resident;
                 level.boundsKnown = l.boundsKnown;
+                level.shadowOnly = l.shadowOnly;
                 if (!surfaceIds.empty()) {
                     level.surfaceCount =
                         uint32_t(std::min<size_t>(surfaceIds.size(), kMaxSubmeshesPerLod));

@@ -143,7 +143,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             lod.value.submeshCount == 0u ||
             lod.value.submeshCount > GS_MAX_SUBMESHES ||
             lod.value.firstSubmesh >= subSlots ||
-            lod.value.submeshCount > subSlots - lod.value.firstSubmesh)
+            lod.value.submeshCount > subSlots - lod.value.firstSubmesh ||
+            ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u &&
+             pcW.lodProjection.w <= 0.5f))
             continue;
         uint workCount = 0u;
         for (uint j = 0u; j < lod.value.submeshCount; ++j) {
@@ -180,7 +182,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                 pcW.lods.Get().rows[mesh.value.firstLod + lodIndex];
             if (lod.identity.y != 1u || !isfinite(lod.value.simplifyError) ||
                 lod.value.simplifyError < 0.0f ||
-                lod.value.simplifyError * scale * pixelsPerWorldUnit > pcW.lodEyeBudget.w)
+                lod.value.simplifyError * scale * pixelsPerWorldUnit > pcW.lodEyeBudget.w ||
+                ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u &&
+                 pcW.lodProjection.w <= 0.5f))
                 continue;
             desiredLod = lodIndex;
             break; // finest in-budget
