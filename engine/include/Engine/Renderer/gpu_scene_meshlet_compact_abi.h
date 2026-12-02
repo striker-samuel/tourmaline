@@ -38,6 +38,21 @@ struct MeshletCandidateCountPush {
     uint32_t selectedCount = 0, workCapacity = 0, meshCount = 0;
     uint32_t geometryCount = 0, aliasCount = 0, unused = 0;
 };
+// Temporal/HZB parameters for the candidate scatter, carried in a GPU buffer
+// (the scatter push is at the 128-byte minimum push-constant range). Mirrors
+// the task/mesh GsTaskMeshParams temporal tail.
+struct MeshletScatterParams {
+    uint32_t viewValid = 1;   // 0 = skip frustum rejection (diagnostic)
+    uint32_t coneEnabled = 1; // 0 = degenerate cones
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    uint64_t rasterView = 0; // GsRasterView (relative VP + origin)
+    uint64_t hiz = 0;        // reversed-Z MIN HZB (0 = disabled)
+    uint32_t hizWidth = 0, hizHeight = 0, hizMips = 0, hizValid = 0;
+    uint64_t historyPrevious = 0;
+    uint64_t historyCurrent = 0;
+    uint32_t historyCapacity = 0, historyValid = 0;
+};
 struct MeshletCandidateScatterPush {
     uint64_t work = 0, sceneWorkOffsets = 0, meshletOffsets = 0;
     uint64_t meshes = 0, geometry = 0, aliases = 0, clusters = 0;
@@ -45,7 +60,8 @@ struct MeshletCandidateScatterPush {
     uint32_t sceneCandidateCount = 0, workCapacity = 0;
     uint32_t meshCount = 0, geometryCount = 0, aliasCount = 0;
     uint32_t clusterCount = 0, instanceCount = 0, candidateCapacity = 0;
-    uint32_t indexBase = 0, viewValid = 0, coneEnabled = 0, reserved = 0;
+    uint32_t indexBase = 0, temporalPhase = 0;
+    uint64_t params = 0;
 };
 struct MeshletPsoCountPush {
     uint64_t candidates = 0, meshletOffsets = 0, blockCounts = 0;
@@ -72,6 +88,14 @@ static_assert(offsetof(CompactMeshletCandidate, rasterClass) == 16);
 static_assert(std::is_trivially_copyable_v<CompactMeshletCandidate>);
 static_assert(sizeof(MeshletCandidateCountPush) == 72);
 static_assert(sizeof(MeshletCandidateScatterPush) == 128);
+static_assert(offsetof(MeshletCandidateScatterPush, indexBase) == 112);
+static_assert(offsetof(MeshletCandidateScatterPush, temporalPhase) == 116);
+static_assert(offsetof(MeshletCandidateScatterPush, params) == 120);
+static_assert(sizeof(MeshletScatterParams) == 72);
+static_assert(offsetof(MeshletScatterParams, rasterView) == 16);
+static_assert(offsetof(MeshletScatterParams, hiz) == 24);
+static_assert(offsetof(MeshletScatterParams, historyPrevious) == 48);
+static_assert(offsetof(MeshletScatterParams, historyCurrent) == 56);
 static_assert(sizeof(MeshletPsoCountPush) == 40);
 static_assert(sizeof(MeshletPsoScatterPush) == 112);
 static_assert(offsetof(MeshletPsoScatterPush, binOffsets) == 64);

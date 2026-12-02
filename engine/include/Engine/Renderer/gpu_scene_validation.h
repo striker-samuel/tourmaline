@@ -1029,7 +1029,7 @@ class CandidateValidator {
                                              uint64_t instancesAddress,
                                              uint32_t instanceCount,
                                              uint64_t viewAddress,
-                                             uint32_t coneEnabled,
+                                             const MeshletScatterParams& scatterParams,
                                              MeshletCompactPlan& plan) {
         if (flight >= Flights || worstMeshlets == 0 || !meshesAddress || !clustersAddress ||
             !geometryAddress || !aliasAddress || !instancesAddress || !viewAddress ||
@@ -1130,6 +1130,28 @@ class CandidateValidator {
         if (!work || !sceneOffsets || !counts || !offsets || !sums || !bases || !candidates ||
             !psoBlocksBda || !psoBasesBda || !classCounts || !commands || !clusterIds)
             return false;
+        // Temporal/HZB scatter params (uploaded per flight; the BDA rides the
+        // scatter push). Allocated lazily and re-uploaded when the caller's
+        // params change (the temporal phase is a push field, not part of the
+        // params buffer, so a single upload serves all three phases).
+        if (f.meshletScatterParams.empty() ||
+            f.meshletScatterParamsSize < sizeof(MeshletScatterParams)) {
+            auto next = ctx.CreateBuffer(sizeof(MeshletScatterParams),
+                                         smvk::BufferType_Storage,
+                                         "GPU scene meshlet scatter params");
+            if (next.empty())
+                return false;
+            f.meshletScatterParams = std::move(next);
+            f.meshletScatterParamsSize = sizeof(MeshletScatterParams);
+        }
+        const uint64_t paramsBda = ctx.GetBufferDeviceAddress(f.meshletScatterParams);
+        if (paramsBda == 0u)
+            return false;
+        ctx.UploadDataToBuffer(f.meshletScatterParams,
+                               &scatterParams,
+                               sizeof(scatterParams),
+                               smvk::PipelineStage(smvk::PipelineStageBit_Compute),
+                               smvk::AccessFlags::ShaderRead);
         f.meshletCandidateCapacity = candidateCapacity;
         f.meshletCommandCapacity = commandCapacity;
         plan = {};
@@ -1168,8 +1190,8 @@ class CandidateValidator {
         plan.scatter.instanceCount = instanceCount;
         plan.scatter.candidateCapacity = candidateCapacity;
         plan.scatter.indexBase = clusterIndexBase;
-        plan.scatter.viewValid = 1u;
-        plan.scatter.coneEnabled = coneEnabled;
+        plan.scatter.params = paramsBda;
+        plan.scatter.temporalPhase = 0u; // caller overrides per temporal phase
         plan.psoCount = {
             candidates, offsets, psoBlocksBda, extent, candidateCapacity, psoBlocks, 0u};
         // The #301 scan, unchanged: workOffsets = the meshlet offsets (the
@@ -1322,12 +1344,14 @@ class CandidateValidator {
         smvk::Holder<smvk::BufferHandle> meshletClassCounts{};
         smvk::Holder<smvk::BufferHandle> meshletCommands{};
         smvk::Holder<smvk::BufferHandle> meshletClusterIds{};
+        smvk::Holder<smvk::BufferHandle> meshletScatterParams{};
         size_t meshletCountsSize = 0, meshletOffsetsSize = 0;
         size_t meshletBlockSumsSize = 0, meshletBlockBasesSize = 0;
         size_t meshletCandidatesSize = 0;
         size_t meshletPsoBlocksSize = 0, meshletPsoBasesSize = 0;
         size_t meshletClassCountsSize = 0, meshletCommandsSize = 0;
         size_t meshletClusterIdsSize = 0;
+        size_t meshletScatterParamsSize = 0;
         uint32_t meshletCandidateCapacity = 0;
         uint32_t meshletCommandCapacity = 0;
         size_t indirectVerifiedSize = 0;

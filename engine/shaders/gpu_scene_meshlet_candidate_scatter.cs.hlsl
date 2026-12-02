@@ -2,16 +2,37 @@
 // SPDX-License-Identifier: MIT
 // Meshlet expansion stage 3: write one DENSE candidate per true work/cluster,
 // after the stock GPU work-prefix block/groups/add scan. No PSO x lane array.
-// Dispatch *indirectly* using gpu_scene_meshlet_dispatch.cs.hlsl.
 // Invalid/cull candidates carry class INVALID; #301-style PSO count/scan/
 // scatter packs only surviving records into indexed commands.
+// Temporal parity with the task/mesh visibility model: seed (prior-visible)
+// / remainder (new, HZB-tested) / Main (survivor) phases at CLUSTER
+// granularity, keyed by (instance slot, generation, cluster id).
+#define GPU_SCENE_RASTER_HIZCULL_PASS // common.hlsli: MaterialsBuffer, no scene pc
+#include "common.hlsli"
+#include "gfxfilter.hlsli"
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
+
 #define MAX_WORK 1048576u
 #define MAX_CANDIDATES 1048576u
 #define MAX_GEO 65535u
 #define MAX_CLUSTERS 4194304u
 #define INVALID 0xffffffffu
+
+// Exact meshlet history key: persistent instance slot + generation + global
+// cluster id (mirrors gpu_scene_task_mesh.hlsli, but self-contained so this
+// compute kernel need not include the whole task/mesh ABI).
+#define GS_TEMPORAL_HASH_LIMIT 1048576u
+struct GsTemporalEntry { uint state; uint slot; uint generation; uint clusterId; };
+struct GsTemporalHistory {
+    uint overflow;
+    uint reserved0;
+    uint reserved1;
+    uint reserved2;
+    GsTemporalEntry entries[GS_TEMPORAL_HASH_LIMIT];
+};
+#include "gpu_scene_meshlet_temporal.hlsli"
+
 struct WorkRow { uint4 identity; uint4 detail; };
 struct Work { WorkRow rows[MAX_WORK]; };
 struct Offset { uint values[MAX_WORK+1u]; };
@@ -25,10 +46,31 @@ struct Cluster { uint4 a; float4 b; float4 c; float4 d; uint4 e; };
 struct Clusters { Cluster rows[MAX_CLUSTERS]; };
 struct Instances { GpuSceneInstanceRow rows[MAX_CLUSTERS]; };
 struct View { DoubleFloat3 origin; float4 planes[6]; };
+struct RasterView { float4x4 relativeViewProjection; DoubleFloat3 origin; };
 // 32-byte candidate contract: draw = (firstIndex,indexCount,vertexOffsetBits,
 // originalWorkSlot); meta = (PSO class or INVALID,clusterId,flags,reserved).
 struct Candidate { uint4 draw; uint4 meta; };
 struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+
+// Temporal/HZB parameters, carried in a GPU buffer rather than the (already
+// 128-byte) scatter push. Mirrors the task/mesh GsTaskMeshParams tail.
+struct ScatterParams {
+    uint viewValid;   // 0 = skip frustum rejection (diagnostic)
+    uint coneEnabled; // 0 = degenerate cones
+    uint pad0;
+    uint pad1;
+    GPU_PTR_READ(RasterView) rasterView; // relative VP + origin (HZB projection)
+    GPU_PTR_READ(HzbBuffer) hiz;         // reversed-Z MIN HZB (0 = disabled)
+    uint hizWidth;
+    uint hizHeight;
+    uint hizMips;
+    uint hizValid;                       // 1 = run the cluster occlusion test
+    GPU_PTR_READ(GsTemporalHistory) historyPrevious;
+    GPU_PTR(GsTemporalHistory) historyCurrent;
+    uint historyCapacity;
+    uint historyValid;
+};
+
 struct Push {
     GPU_PTR_READ(Work) work;
     GPU_PTR_READ(SceneOffsets) sceneWorkOffsets;
@@ -49,9 +91,8 @@ struct Push {
     uint instanceCount;
     uint candidateCapacity;
     uint indexBase;
-    uint viewValid;
-    uint coneEnabled;
-    uint reserved;
+    uint temporalPhase; // 0 normal, 1 seed, 2 remainder, 3 Main
+    GPU_PTR_READ(ScatterParams) params;
 };
 GPU_PUSH(Push, pc);
 bool SphereVisible(float4 s, GpuSceneInstance inst, View view) {
@@ -84,6 +125,32 @@ bool ConeCulled(Cluster c, GpuSceneInstance inst, View view) {
     float al=dot(axis,axis), pl=dot(apex,apex);
     if (!isfinite(al)||!isfinite(pl)||al<1e-12f||pl<1e-12f) return false;
     return dot(axis*rsqrt(al),apex*rsqrt(pl))>=c.c.w;
+}
+// Meshlet-level reversed-Z MIN Hi-Z occlusion: project the cluster sphere and
+// reject it when its nearest depth sits behind every covered Hi-Z texel.
+// Mirrors the task/mesh MeshletOccluded, fed by the params buffer.
+bool MeshletOccluded(float4 bound, GpuSceneInstance inst) {
+    const ScatterParams p=pc.params.Get();
+    if (!all(isfinite(bound)) || bound.w <= 0.0f || p.hizMips == 0u ||
+        p.hizWidth == 0u || p.hizHeight == 0u || p.hizValid == 0u)
+        return false;
+    const RasterView rv=p.rasterView.Get();
+    const float3 originRelative=DoubleFloatRelative(inst.worldPosition,rv.origin);
+    const float3 x=inst.basisX.xyz, y=inst.basisY.xyz, z=inst.basisZ.xyz;
+    const float4x4 model=float4x4(
+        x.x, y.x, z.x, originRelative.x,
+        x.y, y.y, z.y, originRelative.y,
+        x.z, y.z, z.z, originRelative.z,
+        0.0f, 0.0f, 0.0f, 1.0f);
+    GfxHzbCtx ctx;
+    ctx.viewProj=rv.relativeViewProjection;
+    ctx.eye=float3(0.0f,0.0f,0.0f);
+    ctx.width=p.hizWidth;
+    ctx.height=p.hizHeight;
+    ctx.mips=p.hizMips;
+    ctx.hzb=p.hiz;
+    const BoundProjection bp=ProjectBound(bound,model,ctx);
+    return bp.testable && bp.onTarget && BoundHzbOccluded(bp,ctx);
 }
 [numthreads(128,1,1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
@@ -118,6 +185,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     if (g.count==0u) return;
     const GpuSceneInstanceRow row=pc.instances.Get().rows[w.identity.x];
     if (row.identity.y!=1u || row.identity.x!=w.identity.y) return;
+    const ScatterParams sp=pc.params.Get();
     const Mesh m=pc.meshes.Get().rows[id];
     const bool hasMeshlets=m.count!=0u&&
                            m.first<=pc.clusterCount&&m.count<=pc.clusterCount-m.first;
@@ -138,12 +206,49 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         const Cluster c=pc.clusters.Get().rows[clusterId];
         if (c.a.y==0u || c.a.y>0x55555555u || c.a.x>INVALID-pc.indexBase)
             return;
-        if (pc.viewValid!=0u) {
+        bool keep=true;
+        if (sp.viewValid!=0u) {
             const View view=pc.view.Get();
-            if (!SphereVisible(c.b,row.value,view)) return;
-            if (pc.coneEnabled!=0u && (w.detail.z&1u)==0u &&
-                ConeCulled(c,row.value,view)) return;
+            keep=SphereVisible(c.b,row.value,view);
+            if (keep && sp.coneEnabled!=0u && (w.detail.z&1u)==0u)
+                keep=!ConeCulled(c,row.value,view);
         }
+        // Temporal visibility (mirrors gpu_scene_meshlet.task.hlsl): the
+        // history key is (instance slot, generation, cluster id) — never the
+        // indirect command ordinal. First frame / invalid history fails open.
+        const bool temporal=pc.temporalPhase>=1u && pc.temporalPhase<=3u &&
+            sp.historyCapacity!=0u && sp.historyCapacity<=GS_TEMPORAL_HASH_LIMIT &&
+            (sp.historyCapacity&(sp.historyCapacity-1u))==0u;
+        if (keep && temporal) {
+            const uint slotKey=w.identity.x, gen=w.identity.y;
+            bool prior=false;
+            if (sp.historyValid!=0u)
+                prior=MeshletHistoryContains(sp.historyPrevious,sp.historyCapacity,
+                                             slotKey,gen,clusterId);
+            if (pc.temporalPhase==1u) {
+                // Only previously visible meshlets seed the depth target.
+                keep=prior;
+            } else if (pc.temporalPhase==2u) {
+                // Only new/disoccluded meshlets test the seed-only HZB.
+                keep=!prior;
+                if (keep && sp.hizValid!=0u)
+                    keep=!MeshletOccluded(c.b,row.value);
+            } else {
+                // Main consumes the EXACT current-frame survivor set; overflow
+                // fails open. Steady-state survivors are re-tested against the
+                // shared HZB (temporal disocclusion only, so a static camera
+                // never re-tests occluded meshlets).
+                keep=sp.historyCurrent.Get().overflow!=0u ||
+                     MeshletHistoryContains(sp.historyCurrent,sp.historyCapacity,
+                                            slotKey,gen,clusterId);
+                if (keep && sp.hizValid!=0u)
+                    keep=!MeshletOccluded(c.b,row.value);
+            }
+        }
+        if (!keep) return;
+        if (temporal && pc.temporalPhase<=2u)
+            MeshletHistoryRecord(sp.historyCurrent,sp.historyCapacity,
+                                 w.identity.x,w.identity.y,clusterId);
         first=c.a.x+pc.indexBase;
         count=c.a.y*3u;
         vertexOffset=0;

@@ -18965,6 +18965,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         }
                     }
                     if (viewBda != 0) {
+                        tour::gpu_scene::MeshletScatterParams scatterParams{};
+                        scatterParams.viewValid = 1u;
+                        scatterParams.coneEnabled = m_wireframe ? 0u : 1u;
+                        // The temporal phases (raster view + HZB + history)
+                        // are filled by the temporal dispatch below; the
+                        // non-temporal compact path leaves them null.
                         meshletCompactReady = m_gpuSceneValidator.PrepareMeshletCompact(
                             *m_context,
                             fb.frameIndex,
@@ -18981,7 +18987,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
                             uint32_t(m_gpuSceneDatabase.instances.Size()),
                             viewBda,
-                            m_wireframe ? 0u : 1u,
+                            scatterParams,
                             meshletPlan);
                     }
                 }
