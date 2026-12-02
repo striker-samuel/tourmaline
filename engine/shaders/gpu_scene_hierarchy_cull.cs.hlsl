@@ -54,6 +54,14 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
     const GpuSceneHierarchyInstance p = row.value;
+    // Pass-all (countsInfo.y != 0): keep every placement alive so the shadow
+    // instance-cull sees off-screen casters (a placement outside the main
+    // frustum can still cast a shadow into view). The per-view instance-cull
+    // does the actual filtering.
+    if (pcS.countsInfo.y != 0u) {
+        pcS.counts.Get().values[slot] = p.hierarchyCount;
+        return;
+    }
     // Aggregate AABB -> bounding sphere in cell-root space.
     const float3 half = (p.boundsMax.xyz - p.boundsMin.xyz) * 0.5f;
     const float3 centerLocal = p.boundsMin.xyz + half;

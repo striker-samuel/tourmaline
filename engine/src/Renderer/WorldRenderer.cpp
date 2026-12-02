@@ -19757,7 +19757,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 cullPush.counts = countsBda;
                 cullPush.view = viewBda;
                 cullPush.countsInfo[0] = m_hierarchyPlacementCount;
-                cullPush.countsInfo[1] = 0u;
+                cullPush.countsInfo[1] = 1u; // pass-all: keep off-screen shadow casters
                 cullPush.countsInfo[2] = 0u;
                 cullPush.countsInfo[3] = 0u;
                 tour::gpu_scene::HierarchyExpandPush expandPush{};
