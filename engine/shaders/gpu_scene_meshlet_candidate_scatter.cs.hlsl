@@ -119,7 +119,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const GpuSceneInstanceRow row=pc.instances.Get().rows[w.identity.x];
     if (row.identity.y!=1u || row.identity.x!=w.identity.y) return;
     const Mesh m=pc.meshes.Get().rows[id];
-    const bool hasMeshlets=m.count!=0u&&m.count<=1024u&&
+    const bool hasMeshlets=m.count!=0u&&
                            m.first<=pc.clusterCount&&m.count<=pc.clusterCount-m.first;
     const bool fallback=!hasMeshlets;
     uint first=g.first, count=g.count,clusterId=INVALID;

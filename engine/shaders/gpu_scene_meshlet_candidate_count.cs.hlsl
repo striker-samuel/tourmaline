@@ -3,14 +3,14 @@
 // Meshlet expansion stage 1: one count per GPU submesh work record.
 // Run the existing gpu_scene_work_prefix_{block,groups,add} pipeline over
 // these counts to obtain workOffsets[workCount] = exact candidate count.
-// Per-record counts <= 1024 prevent 32-bit prefix overflow at 1M work slots.
 // Oversized/unknown mesh registrations generate ONE whole-submesh fallback.
+// No per-work meshlet cap: the host preflight bounds the DENSE total to
+// kMeshletCandidateLimit, so the 32-bit prefix here cannot overflow.
 // This shader is staged; it is not yet dispatched by WorldRenderer.
 #include "gpu_platform.hlsli"
 #define MAX_WORK 1048576u
 #define MAX_GEO 65535u
 #define MAX_CANDIDATES 1048576u
-#define MAX_CLUSTERS_PER_WORK 1024u
 #define INVALID 0xffffffffu
 struct WorkRow { uint4 identity; uint4 detail; };
 struct Work { WorkRow rows[MAX_WORK]; };
@@ -54,7 +54,6 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         pc.geometry.Get().rows[geometryId].indexCount == 0u) return;
     const Mesh m = pc.meshes.Get().rows[id];
     const bool bounded = m.clusterCount != 0u &&
-                         m.clusterCount <= MAX_CLUSTERS_PER_WORK &&
                          m.clusterStart <= 4194304u &&
                          m.clusterCount <= 4194304u - m.clusterStart;
     pc.counts.Get().values[i] = bounded ? m.clusterCount : 1u;

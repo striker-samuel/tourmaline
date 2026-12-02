@@ -1030,9 +1030,9 @@ class CandidateValidator {
                                              uint64_t viewAddress,
                                              uint32_t coneEnabled,
                                              MeshletCompactPlan& plan) {
-        if (flight >= Flights || worstMeshlets == 0 || worstMeshlets > 1024u || !meshesAddress ||
-            !clustersAddress || !geometryAddress || !aliasAddress || !instancesAddress ||
-            !viewAddress || clusterIndexBase == 0xffffffffu)
+        if (flight >= Flights || worstMeshlets == 0 || !meshesAddress || !clustersAddress ||
+            !geometryAddress || !aliasAddress || !instancesAddress || !viewAddress ||
+            clusterIndexBase == 0xffffffffu)
             return false;
         auto& f = flight_[flight];
         // The validate fixtures reserve 16 work rows per candidate and are

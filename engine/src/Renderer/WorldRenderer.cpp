@@ -18930,8 +18930,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     const auto& gfxTables = m_gfxRenderer.State();
                     uint32_t worstMeshlets = 0;
                     for (const auto& mesh : gfxTables.meshes)
-                        worstMeshlets =
-                            std::max(worstMeshlets, std::min(uint32_t(mesh.clusterCount), 1024u));
+                        worstMeshlets = std::max(worstMeshlets, uint32_t(mesh.clusterCount));
                     const uint64_t meshesBda =
                         m_context->GetBufferDeviceAddress(gfxTables.meshesBuffer);
                     const uint64_t clustersBda =
