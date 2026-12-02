@@ -122,11 +122,18 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
 namespace engine {
 
 // The Vulkan 1.3 indexed path must not allocate/register a second cooked
-// cluster index stream. Build those optional resources only if task/mesh is
-// supported and has not been explicitly disabled by the user.
+// cluster index stream unless a meshlet-granularity backend actually consumes
+// it. Two independent selectors want that stream: the task/mesh (mesh-shader)
+// path, and the separately-selectable INDEXED meshlet backend (P1). Disabling
+// task/mesh must not disable the indexed meshlet registration.
+static bool GpuSceneIndexedMeshletsWanted() {
+    const char* env = std::getenv("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS");
+    return env && std::strcmp(env, "1") == 0;
+}
 static bool GpuSceneCookedMeshletsWanted() {
     const char* env = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
-    return smvk::SupportsMeshShaders() && (!env || std::strcmp(env, "0") != 0);
+    const bool taskMesh = (!env || std::strcmp(env, "0") != 0);
+    return smvk::SupportsMeshShaders() && (taskMesh || GpuSceneIndexedMeshletsWanted());
 }
 
 smvk::ShaderProgram& WorldRenderer::SpecProgramFor(const smvk::ShaderProgram& base,
@@ -16806,7 +16813,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const char* env = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
         // The GPU Scene task/mesh cutover is the CANONICAL geometry path:
         // ON by default (the env pin is an explicit opt-OUT, "0" only).
-        return !env || std::strcmp(env, "0") != 0;
+        // The separately-selectable INDEXED meshlet backend (P1) takes
+        // precedence: selecting it disables the task/mesh path so the two
+        // backends never both own the meshlet-carrying meshes.
+        return (!env || std::strcmp(env, "0") != 0) && !GpuSceneIndexedMeshletsWanted();
     }();
     if (s_gpuSceneTaskMesh && smvk::SupportsMeshShaders()) {
         const char* const taskComputePaths[3] = {
@@ -18908,8 +18918,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneMeshletCompactActive = false;
                 tour::gpu_scene::CandidateValidator::MeshletCompactPlan meshletPlan{};
                 bool meshletCompactReady = false;
-                if (!taskReady && s_gpuSceneMeshlets && gpuSceneRasterMode && workReady &&
-                    rasterReady && m_gpuSceneTaskGeometryIdsCompatible &&
+                if ((GpuSceneIndexedMeshletsWanted() || !taskReady) && s_gpuSceneMeshlets &&
+                    gpuSceneRasterMode && workReady && rasterReady &&
+                    m_gpuSceneTaskGeometryIdsCompatible &&
                     m_gfxRenderer.State().indexedRangesResident &&
                     m_gpuSceneMeshletPrograms[0].shaderCount == 1 &&
                     m_gpuSceneMeshletPrograms[1].shaderCount == 1 &&

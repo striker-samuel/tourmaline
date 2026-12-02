@@ -1008,6 +1008,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_GPU_SCENE_ATOMIC_APPEND",
         "TOURMALINE_GPU_SCENE_TASK_MESH",
         "TOURMALINE_GPU_SCENE_MESHLETS",
+        "TOURMALINE_GPU_SCENE_INDEXED_MESHLETS",
         "TOURMALINE_FAST_VERTEX",
         // Stale doc-only (AGENTS.md): warn to guide migration, not error.
         "TOURMALINE_TRANSPARENCY",
