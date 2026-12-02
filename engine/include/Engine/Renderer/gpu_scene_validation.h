@@ -1261,6 +1261,23 @@ class CandidateValidator {
         return count;
     }
 
+    // Non-mutating compact-count readback (diagnostic): the terminal prefix
+    // offset == the number of visible verdicts the compaction admitted. Reads
+    // the PREVIOUS flight's result (the current frame's compact has not run
+    // yet when the caller dispatches), so it is one frame stale by design.
+    [[nodiscard]] uint32_t ReadbackCompactCount(smvk::ResourceManager& ctx, uint32_t flight) const {
+        if (flight >= Flights)
+            return UINT32_MAX;
+        const auto& f = flight_[flight];
+        if (!f.compactPrepared || f.groupCount == 0 || f.offsets.empty())
+            return UINT32_MAX;
+        uint32_t total = 0;
+        if (!ctx.DownloadDataFromBuffer(
+                f.offsets, &total, sizeof(total), size_t(f.groupCount) * sizeof(uint32_t)))
+            return UINT32_MAX;
+        return total;
+    }
+
   private:
     struct Flight {
         smvk::Holder<smvk::BufferHandle> ranges{}, view{}, verdicts{};

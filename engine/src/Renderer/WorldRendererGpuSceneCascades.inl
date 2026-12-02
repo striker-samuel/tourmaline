@@ -767,6 +767,28 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
             shadowFrame.instanceCount = totalRows;
             pass.SetRecordFn(&RecordGpuSceneHierarchyShadow);
             validator.MarkDispatched(flight);
+            if (static const bool s_diag = [] {
+                    const char* e = std::getenv("TOURMALINE_SHADOW_CASTERS_DIAG");
+                    return e && std::atoi(e) != 0;
+                }();
+                s_diag && m_frameCounter % 60u == 0u) {
+                const uint32_t casters = validator.ReadbackCompactCount(*m_context, flight);
+                if (ci == 0u)
+                    std::fprintf(stderr,
+                                 "[ShadowCasters] splits near=%.1f c0=%.1f c1=%.1f c2=%.1f "
+                                 "far=%.1f (lambda=%.2f)\n",
+                                 m_cascadeSplitsDbg[0],
+                                 m_cascadeSplitsDbg[1],
+                                 m_cascadeSplitsDbg[2],
+                                 m_cascadeSplitsDbg[3],
+                                 m_cascadeSplitsDbg[4],
+                                 m_cascadeLambda);
+                std::fprintf(stderr,
+                             "[ShadowCasters] cascade%u casters=%u (expanded=%u)\n",
+                             ci,
+                             casters,
+                             totalRows);
+            }
         }
     }
 }
