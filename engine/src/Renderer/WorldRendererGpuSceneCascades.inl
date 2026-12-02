@@ -719,6 +719,35 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
             if (!viewBda || !cullViewBda)
                 continue;
 
+            // Benchmark statistics: allocate + clear the per-cascade stats sink
+            // and point the draw-build at it (submitted triangles + casters).
+            static const bool s_statsDiag = [] {
+                const char* e = std::getenv("TOURMALINE_SHADOW_CASTERS_DIAG");
+                return e && std::atoi(e) != 0;
+            }();
+            if (s_statsDiag) {
+                auto& statsBuf = m_shadowStatsBuffers[ci][flight];
+                if (statsBuf.empty())
+                    statsBuf = m_context->CreateBuffer(
+                        sizeof(tour::gpu_scene::ShadowCasterStats),
+                        smvk::BufferType_Storage,
+                        "shadow caster stats");
+                if (!statsBuf.empty()) {
+                    // Read the previous frame's accumulation (before clearing
+                    // for this frame's draw-build), then clear.
+                    (void)m_context->DownloadDataFromBuffer(
+                        statsBuf, &m_shadowStatsLast[ci], sizeof(m_shadowStatsLast[ci]));
+                    const tour::gpu_scene::ShadowCasterStats zero{};
+                    m_context->UploadDataToBuffer(statsBuf,
+                                                  &zero,
+                                                  sizeof(zero),
+                                                  smvk::PipelineStageBit_Compute,
+                                                  smvk::AccessFlags::ShaderWrite);
+                    rasterPush.stats = m_context->GetBufferDeviceAddress(statsBuf);
+                    rasterPush.statsEnabled = 1u;
+                }
+            }
+
             tour::gpu_scene::HierarchyInstanceCullPush instCullPush{};
             instCullPush.instances = m_hierarchyExpandedBda;
             instCullPush.verdicts = denseBda;
@@ -783,10 +812,12 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                                  m_cascadeSplitsDbg[3],
                                  m_cascadeSplitsDbg[4],
                                  m_cascadeLambda);
+                tour::gpu_scene::ShadowCasterStats stats = m_shadowStatsLast[ci];
                 std::fprintf(stderr,
-                             "[ShadowCasters] cascade%u casters=%u (expanded=%u)\n",
+                             "[ShadowCasters] cascade%u casters=%u tris=%u (expanded=%u)\n",
                              ci,
                              casters,
+                             stats.triCount,
                              totalRows);
             }
         }

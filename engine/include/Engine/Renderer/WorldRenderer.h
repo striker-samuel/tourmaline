@@ -2795,6 +2795,15 @@ class WorldRenderer : public IRenderer {
     std::array<std::array<GpuSceneCascadeFlight, smvk::limits::MaxFramesInFlight>,
                smvk::kMaxCascades>
         m_gpuSceneCascadeFlights{};
+    // Per-cascade shadow-caster statistics buffers (benchmark): the draw-build
+    // atomically accumulates submitted triangles + casters; the CPU zeroes
+    // them before each cascade and reads them back for TOURMALINE_SHADOW_CASTERS_DIAG.
+    std::array<std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>,
+               smvk::kMaxCascades>
+        m_shadowStatsBuffers{};
+    // Last-frame per-cascade caster statistics (read back before the buffer is
+    // cleared each frame; printed by TOURMALINE_SHADOW_CASTERS_DIAG).
+    std::array<tour::gpu_scene::ShadowCasterStats, smvk::kMaxCascades> m_shadowStatsLast{};
     // Batched GPU-scene motion vectors: reuses the indexed raster work/
     // instance/indirect streams with a motion VS + FS. The previous-frame
     // transforms + camera-relative view are snapshotted at the end of each

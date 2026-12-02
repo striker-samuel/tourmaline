@@ -119,7 +119,23 @@ struct RasterWorkDrawBuildPush {
     // below this boundary (they are drawn by the mesh shader), leaving only
     // the native-suffix (indexed-raster) subset. 0 disables the skip.
     uint32_t meshletBoundary = 0;
+    // Optional per-dispatch statistics sink (benchmark): a ShadowCasterStats
+    // BDA plus an enable flag. The draw-build atomically accumulates the
+    // submitted triangle count; the caller zeroes the buffer before dispatch
+    // and reads it back after. statsEnabled==0 skips the atomics entirely.
+    uint64_t stats = 0;
+    uint32_t statsEnabled = 0;
+    uint32_t statsPad = 0;
 };
+
+// GPU-side shadow-caster statistics (atomic-accumulated; caller-cleared).
+struct alignas(16) ShadowCasterStats {
+    uint32_t triCount = 0;    // sum of indexCount/3 over emitted draw commands
+    uint32_t casterCount = 0; // emitted command count (visible casters)
+    uint32_t reserved0 = 0;
+    uint32_t reserved1 = 0;
+};
+static_assert(sizeof(ShadowCasterStats) == 16);
 
 // CPU oracle for GPU Scene's camera-relative dither input. Subtract the
 // real double-precision eye before rounding to shader float: a float32
@@ -278,7 +294,7 @@ static_assert(sizeof(RasterGroup) == 16 && alignof(RasterGroup) == 16);
 static_assert(sizeof(RasterIndirectCommand) == 20);
 static_assert(sizeof(InstanceReference) == 8);
 static_assert(sizeof(RasterDrawBuildPush) == 32);
-static_assert(sizeof(RasterWorkDrawBuildPush) == 64);
+static_assert(sizeof(RasterWorkDrawBuildPush) == 80);
 static_assert(offsetof(RasterIndirectCommand, firstInstance) == 16);
 static_assert(std::is_trivially_copyable_v<RasterIndirectCommand>);
 
