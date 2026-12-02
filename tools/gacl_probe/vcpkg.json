@@ -1,0 +1,9 @@
+{
+  "name": "tourmaline-gacl-probe",
+  "version-string": "0.1.0",
+  "dependencies": [
+    { "name": "microsoft-gacl", "default-features": false },
+    { "name": "directxtex", "default-features": false }
+  ],
+  "builtin-baseline": "56bb2411609227288b70117ead2c47585ba07713"
+}
