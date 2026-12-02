@@ -997,6 +997,7 @@ class CandidateValidator {
         // Consumer state.
         smvk::BufferHandle commands{};    // 20B VkDrawIndexedIndirectCommand rows
         smvk::BufferHandle classCounts{}; // 4 exact GPU counts + 4 overflow words
+        smvk::BufferHandle clusterIds{};  // one uint32 cluster id per command row
         uint32_t candidateCapacity = 0;   // CPU-proved dense candidate bound
         uint32_t commandCapacity = 0;     // reserved commands (sum of bins)
         uint32_t workCapacity = 0;        // work-row scan extent
@@ -1107,7 +1108,12 @@ class CandidateValidator {
                     f.meshletCommands,
                     f.meshletCommandsSize,
                     size_t(commandCapacity) * sizeof(RasterIndirectCommand),
-                    "scene meshlet compact commands"))
+                    "scene meshlet compact commands") ||
+            !Ensure(ctx,
+                    f.meshletClusterIds,
+                    f.meshletClusterIdsSize,
+                    size_t(commandCapacity) * sizeof(uint32_t),
+                    "scene meshlet compact cluster ids"))
             return false;
         const uint64_t work = ctx.GetBufferDeviceAddress(f.workOutput);
         const uint64_t sceneOffsets = ctx.GetBufferDeviceAddress(f.workOffsets);
@@ -1120,8 +1126,9 @@ class CandidateValidator {
         const uint64_t psoBasesBda = ctx.GetBufferDeviceAddress(f.meshletPsoBases);
         const uint64_t classCounts = ctx.GetBufferDeviceAddress(f.meshletClassCounts);
         const uint64_t commands = ctx.GetBufferDeviceAddress(f.meshletCommands);
+        const uint64_t clusterIds = ctx.GetBufferDeviceAddress(f.meshletClusterIds);
         if (!work || !sceneOffsets || !counts || !offsets || !sums || !bases || !candidates ||
-            !psoBlocksBda || !psoBasesBda || !classCounts || !commands)
+            !psoBlocksBda || !psoBasesBda || !classCounts || !commands || !clusterIds)
             return false;
         f.meshletCandidateCapacity = candidateCapacity;
         f.meshletCommandCapacity = commandCapacity;
@@ -1186,6 +1193,7 @@ class CandidateValidator {
         plan.psoScatter.blockBases = psoBasesBda;
         plan.psoScatter.classCounts = classCounts;
         plan.psoScatter.commands = commands;
+        plan.psoScatter.clusterIds = clusterIds;
         plan.psoScatter.workCapacity = extent;
         plan.psoScatter.candidateCapacity = candidateCapacity;
         plan.psoScatter.blockCount = psoBlocks;
@@ -1194,6 +1202,7 @@ class CandidateValidator {
         std::copy_n(binCapacities, 4, plan.psoScatter.binCapacities);
         plan.commands = f.meshletCommands;
         plan.classCounts = f.meshletClassCounts;
+        plan.clusterIds = f.meshletClusterIds;
         plan.candidateCapacity = candidateCapacity;
         plan.commandCapacity = commandCapacity;
         plan.workCapacity = extent;
@@ -1312,11 +1321,13 @@ class CandidateValidator {
         smvk::Holder<smvk::BufferHandle> meshletPsoBlocks{}, meshletPsoBases{};
         smvk::Holder<smvk::BufferHandle> meshletClassCounts{};
         smvk::Holder<smvk::BufferHandle> meshletCommands{};
+        smvk::Holder<smvk::BufferHandle> meshletClusterIds{};
         size_t meshletCountsSize = 0, meshletOffsetsSize = 0;
         size_t meshletBlockSumsSize = 0, meshletBlockBasesSize = 0;
         size_t meshletCandidatesSize = 0;
         size_t meshletPsoBlocksSize = 0, meshletPsoBasesSize = 0;
         size_t meshletClassCountsSize = 0, meshletCommandsSize = 0;
+        size_t meshletClusterIdsSize = 0;
         uint32_t meshletCandidateCapacity = 0;
         uint32_t meshletCommandCapacity = 0;
         size_t indirectVerifiedSize = 0;

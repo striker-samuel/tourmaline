@@ -60,6 +60,11 @@ struct MeshletPsoScatterPush {
     uint32_t pad0 = 0, pad1 = 0;
     alignas(16) uint32_t binOffsets[4]{};
     alignas(16) uint32_t binCapacities[4]{};
+    // Cluster-id sidecar: one uint32 per command row, the surviving meshlet's
+    // global cluster id (or 0xFFFFFFFF for a whole-submesh fallback). Written
+    // by the PSO scatter, consumed by the temporal history so it can key on
+    // (instance slot, generation, cluster id) instead of the indirect index.
+    uint64_t clusterIds = 0;
 };
 static_assert(sizeof(CompactMeshletCandidate) == 32);
 static_assert(offsetof(CompactMeshletCandidate, originalWorkSlot) == 12);
@@ -68,9 +73,10 @@ static_assert(std::is_trivially_copyable_v<CompactMeshletCandidate>);
 static_assert(sizeof(MeshletCandidateCountPush) == 72);
 static_assert(sizeof(MeshletCandidateScatterPush) == 128);
 static_assert(sizeof(MeshletPsoCountPush) == 40);
-static_assert(sizeof(MeshletPsoScatterPush) == 96);
+static_assert(sizeof(MeshletPsoScatterPush) == 112);
 static_assert(offsetof(MeshletPsoScatterPush, binOffsets) == 64);
 static_assert(offsetof(MeshletPsoScatterPush, binCapacities) == 80);
+static_assert(offsetof(MeshletPsoScatterPush, clusterIds) == 96);
 // C++ mirror of the candidate scatter's View buffer input (the HLSL
 // DoubleFloat3 origin + six origin-relative frustum planes, 128 bytes).
 // The planes come from LegacyRelativeFrustum: w already folds the origin,

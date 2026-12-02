@@ -19,6 +19,7 @@ struct Cmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOff
 // A legal bin-3 destination can therefore be as large as 4M-1, even though
 // the source candidate stream is capped at 1M.
 struct Commands { Cmd rows[MAX_COMMANDS]; };
+struct ClusterIds { uint values[MAX_COMMANDS]; };
 struct Push {
     GPU_PTR_READ(Candidates) candidates;
     GPU_PTR_READ(Offsets) meshletOffsets;
@@ -33,6 +34,7 @@ struct Push {
     uint pad1;
     uint4 binOffsets;
     uint4 binCapacities;
+    GPU_PTR_WRITE(ClusterIds) clusterIds;
 };
 GPU_PUSH(Push, pc);
 groupshared uint waveCounts[CLASSES*256u];
@@ -77,4 +79,5 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     cmd.vertexOffset=asint(c.draw.z);
     cmd.firstInstance=c.draw.w;
     pc.commands.Get().rows[offset+base+localRank]=cmd;
+    pc.clusterIds.Get().values[offset+base+localRank]=c.meta.y;
 }
