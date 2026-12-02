@@ -18915,7 +18915,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneTaskTemporalFrame = m_gpuSceneTaskTemporalReady
                                                   ? temporalTaskPlan
                                                   : tour::gpu_scene::TaskMeshTemporalFrame{};
-                if (!m_gpuSceneTaskTemporalReady)
+                // The task/mesh temporal history is shared with the indexed
+                // meshlet backend (they are mutually exclusive). Only the
+                // task/mesh leg may invalidate it here; the indexed leg owns
+                // its commit/invalidate in the compact Hi-Z flow below.
+                if (!m_gpuSceneTaskTemporalReady && !GpuSceneIndexedMeshletsWanted())
                     m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
                 if (taskReady) {
                     static bool s_taskActiveReported = false;
@@ -21731,6 +21735,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     // emits survivors) + PSO compaction, all cluster-granular.
                     // The seed (phase 1) scatter already ran in the cull chain
                     // and this seed HZB is what the remainder tests against.
+                    static uint32_t s_meshletTemporalEngaged = 0;
+                    if (s_meshletTemporalEngaged++ < 3)
+                        std::fprintf(stderr,
+                                     "[GpuSceneMeshletTemporal] engaged: hist=%u prev=%d\n",
+                                     m_gpuSceneMeshletTemporalFrame.capacity,
+                                     m_gpuSceneMeshletTemporalFrame.previousValid);
                     auto& temporal = m_rendergraph->AddComputePass("GpuSceneMeshletTemporal");
                     smvk::BufferSyncRequest currentRW{};
                     currentRW.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
