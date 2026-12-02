@@ -70,6 +70,13 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
         return;
     }
+    // Shadow-caster filter (counts.z != 0): only instances with the CastShadow
+    // flag (refs.w bit 5) survive, so the cascade chain emits shadow casters
+    // and never re-rasterizes non-casting instances into the shadow atlas.
+    if (pcS.counts.z != 0u && (row.value.refs.w & (1u << 5)) == 0u) {
+        pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+        return;
+    }
     const bool visible = HierarchySphereVisible(row.value, pcS.view.Get());
     // The generation must match the row's identity.x so the work-select's
     // `inst.identity.x == verdict.y` admission and the raster VS's

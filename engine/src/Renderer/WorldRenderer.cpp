@@ -10833,6 +10833,80 @@ void RecordGpuSceneCascadeBuildFused(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
+// Hierarchical-instancing shadow-caster chain: the Main path's expanded
+// instance buffer (flat non-cell root + composed placement*local cells) is
+// re-culled per cascade against the cascade frustum with a CastShadow filter,
+// then compact -> work -> raster produces the cascade's shadow casters. The
+// expanded buffer is shared with the Main path (the placement cull already
+// pruned non-visible placements there; the cascade frustum culls the rest).
+struct GpuSceneHierarchyShadowFrame {
+    smvk::ShaderProgram* instanceCullProgram = nullptr;
+    smvk::ShaderProgram* compactPrograms = nullptr;  // [3]
+    smvk::ShaderProgram* workPrograms = nullptr;     // [3]
+    smvk::ShaderProgram* workScanPrograms = nullptr; // [3]
+    smvk::ShaderProgram* rasterProgram = nullptr;
+    tour::gpu_scene::HierarchyInstanceCullPush instanceCullPush{};
+    tour::gpu_scene::CompactCountPush countPush{};
+    tour::gpu_scene::CompactPrefixPush prefixPush{};
+    tour::gpu_scene::CompactScatterPush scatterPush{};
+    tour::gpu_scene::WorkSelectPush workSelect{};
+    tour::gpu_scene::WorkPrefixPush workPrefix{};
+    tour::gpu_scene::WorkScatterPush workScatter{};
+    tour::gpu_scene::ParallelWorkBlockPush workBlock{};
+    tour::gpu_scene::ParallelWorkGroupPush workGroups{};
+    tour::gpu_scene::ParallelWorkAddPush workAdd{};
+    tour::gpu_scene::RasterWorkDrawBuildPush rasterPush{};
+    uint32_t groups = 0;
+    uint32_t instanceCount = 0;
+};
+void RecordGpuSceneHierarchyShadow(smvk::CommandBuffer& cmd,
+                                   const smvk::FrameContext& fc,
+                                   const smvk::PassData& pd) {
+    const GpuSceneHierarchyShadowFrame& f =
+        fc.rg->FrameData().Get<GpuSceneHierarchyShadowFrame>(pd.frameSlot);
+    cmd.BindComputePipeline(*f.instanceCullProgram);
+    cmd.PushConstants(
+        0, sizeof(f.instanceCullPush), &f.instanceCullPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.groups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[0]);
+    cmd.PushConstants(0, sizeof(f.countPush), &f.countPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.groups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[1]);
+    cmd.PushConstants(0, sizeof(f.prefixPush), &f.prefixPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[2]);
+    cmd.PushConstants(0, sizeof(f.scatterPush), &f.scatterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.groups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workPrograms[0]);
+    cmd.PushConstants(0, sizeof(f.workSelect), &f.workSelect, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.groups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workScanPrograms[0]);
+    cmd.PushConstants(0, sizeof(f.workBlock), &f.workBlock, smvk::ShaderStage::Compute);
+    cmd.Dispatch((f.instanceCount + 255u) / 256u, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workScanPrograms[1]);
+    cmd.PushConstants(0, sizeof(f.workGroups), &f.workGroups, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    if (!tour::gpu_scene::GpuSceneFusedWorkAdd()) {
+        cmd.EmitGlobalMemoryBarrier();
+        cmd.BindComputePipeline(f.workScanPrograms[2]);
+        cmd.PushConstants(0, sizeof(f.workAdd), &f.workAdd, smvk::ShaderStage::Compute);
+        cmd.Dispatch((f.instanceCount + 255u) / 256u, 1, 1);
+    }
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workPrograms[2]);
+    cmd.PushConstants(0, sizeof(f.workScatter), &f.workScatter, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.groups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(*f.rasterProgram);
+    cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
+}
 struct SsrDebugViewFrame {
     smvk::ShaderProgram* program = nullptr;
     uint32_t push[4] = {};

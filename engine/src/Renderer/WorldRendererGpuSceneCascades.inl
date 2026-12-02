@@ -559,6 +559,218 @@ if (s_gpuSceneVisibilityProd && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
     }
 }
 
+// Hierarchical-instancing shadow-caster chain: re-cull the Main hierarchy
+// production's expanded instance buffer (flat non-cell root + composed
+// placement*local cells) per cascade against the cascade frustum with a
+// CastShadow filter, then compact -> work -> raster produces the cascade's
+// shadow casters. The expanded buffer is shared with the Main path (the
+// placement cull there already pruned Main-invisible placements); the cascade
+// frustum culls the remainder and the CastShadow filter drops non-casters.
+if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
+    m_gpuSceneDatabaseReady && m_passes.directionalShadows && m_world &&
+    cascadeViewBase != smvk::RenderViewSet::kInvalidIndex && m_gpuSceneRasterDrawActive &&
+    m_hierarchyExpandedBda != 0 && m_hierarchyExpandedCount != 0) {
+    const uint32_t flight = fb.frameIndex;
+    const uint32_t totalRows = m_hierarchyExpandedCount;
+    const glm::dvec3 origin(m_cameraPositioner.cameraPosition_);
+    // Lazy-load the parallel work-scan kernels (the Main hierarchy production
+    // block loads compact/work/raster; the scan kernels are shadow-only).
+    static constexpr const char* scanPaths[3] = {
+        "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
+        "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
+        "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
+    for (uint32_t i = 0; i < 3u; ++i) {
+        if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
+            continue;
+        try {
+            auto bytes = smvk::shaders::Read(scanPaths[i]);
+            m_gpuSceneWorkScanModules[i] =
+                m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
+            if (!m_gpuSceneWorkScanModules[i].empty()) {
+                smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
+                                .entryPoint = "mainCS",
+                                .stage = smvk::ShaderStage::Compute};
+                m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
+            }
+        } catch (...) {
+        }
+    }
+    const bool chainReady =
+        m_hierarchyInstanceCullProgram.shaderCount == 1 &&
+        m_gpuSceneCompactPrograms[0].shaderCount == 1 &&
+        m_gpuSceneCompactPrograms[1].shaderCount == 1 &&
+        m_gpuSceneCompactPrograms[2].shaderCount == 1 &&
+        m_gpuSceneWorkPrograms[0].shaderCount == 1 &&
+        m_gpuSceneWorkPrograms[1].shaderCount == 1 &&
+        m_gpuSceneWorkPrograms[2].shaderCount == 1 &&
+        m_gpuSceneWorkScanPrograms[0].shaderCount == 1 &&
+        m_gpuSceneWorkScanPrograms[1].shaderCount == 1 &&
+        m_gpuSceneWorkScanPrograms[2].shaderCount == 1 &&
+        m_gpuSceneRasterBuildProgram.shaderCount == 1;
+    if (chainReady) {
+        for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci) {
+            const uint32_t sourceView = cascadeViewBase + ci;
+            if (sourceView >= m_renderViews.Count())
+                break;
+            const auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
+                m_renderViews.Get(sourceView), sourceView, origin);
+            if (!packed.valid)
+                continue;
+            const tour::gpu_scene::RelativeFrustum cascadeFrustum =
+                tour::gpu_scene::LegacyRelativeFrustum(m_renderViews.Get(sourceView), origin);
+            tour::gpu_scene::InstanceCullGpuView cullViewData{};
+            if (!tour::gpu_scene::PackInstanceCullView(cascadeFrustum, cullViewData))
+                continue;
+            auto& validator = m_gpuSceneCascadeValidators[ci];
+            tour::gpu_scene::CompactCountPush countPush{};
+            tour::gpu_scene::CompactPrefixPush prefixPush{};
+            tour::gpu_scene::CompactScatterPush scatterPush{};
+            tour::gpu_scene::WorkSelectPush workSelect{};
+            tour::gpu_scene::WorkPrefixPush workPrefix{};
+            tour::gpu_scene::WorkScatterPush workScatter{};
+            tour::gpu_scene::ParallelWorkBlockPush workBlock{};
+            tour::gpu_scene::ParallelWorkGroupPush workGroups{};
+            tour::gpu_scene::ParallelWorkAddPush workAdd{};
+            tour::gpu_scene::RasterWorkDrawBuildPush rasterPush{};
+            smvk::BufferHandle rasterCommands{};
+            const auto addresses = m_gpuSceneUploader.DeviceAddresses(*m_context, flight);
+            if (!validator.PrepareFusedVerdicts(*m_context, flight, totalRows) ||
+                !validator.PrepareCompaction(
+                    *m_context, flight, totalRows, countPush, prefixPush, scatterPush) ||
+                !validator.PrepareWorkExpansion(*m_context,
+                                                flight,
+                                                m_gpuSceneDatabase,
+                                                addresses,
+                                                totalRows,
+                                                workSelect,
+                                                workPrefix,
+                                                workScatter,
+                                                m_hierarchyExpandedBda,
+                                                totalRows) ||
+                !validator.PrepareParallelWorkPrefix(
+                    *m_context, flight, workBlock, workGroups, workAdd, workScatter) ||
+                !validator.PrepareRasterCommands(
+                    *m_context,
+                    flight,
+                    m_gpuScenePersistentGeometry.DeviceAddress(*m_context, flight),
+                    m_gpuScenePersistentGeometry.Count(flight),
+                    m_gpuScenePersistentGeometry.AliasAddress(*m_context, flight),
+                    m_gpuScenePersistentGeometry.AliasCount(flight),
+                    rasterPush,
+                    rasterCommands))
+                continue;
+            workSelect.lodEyeBudget =
+                glm::vec4(m_cameraPositioner.cameraPosition_, m_shadowLodPixelBudget);
+            workSelect.lodProjection =
+                glm::vec4(float(renderExtent.height), glm::radians(kCameraFovYDegrees),
+                          m_lodEnabled ? 1.0f : 0.0f, 0.0f);
+            const uint64_t denseBda =
+                m_context->GetBufferDeviceAddress(validator.VerdictBuffer(flight));
+            if (denseBda == 0)
+                continue;
+
+            auto& resources = m_gpuSceneCascadeFlights[ci][flight];
+            if (resources.viewBuffer.empty()) {
+                resources.viewBuffer = m_context->CreateBuffer(
+                    sizeof(tour::gpu_scene::RasterViewData), smvk::BufferType_Storage,
+                    "GPUScene shadow raster RenderView");
+                if (!resources.viewBuffer.empty())
+                    resources.viewLogical = m_rendergraph->AddExternalBuffer(
+                        resources.viewBuffer, "GPUScene shadow raster RenderView");
+            }
+            if (resources.cullViewBuffer.empty()) {
+                resources.cullViewBuffer = m_context->CreateBuffer(
+                    sizeof(tour::gpu_scene::InstanceCullGpuView), smvk::BufferType_Storage,
+                    "GPUScene shadow cull RenderView");
+            }
+            const smvk::BufferHandle work = validator.RasterWorkBuffer(flight);
+            const uint64_t workBda = validator.RasterWorkAddress(*m_context, flight);
+            if (resources.viewBuffer.empty() || resources.viewLogical.empty() ||
+                resources.cullViewBuffer.empty() || work.empty() || workBda == 0 ||
+                rasterCommands.empty())
+                continue;
+            if (resources.indirectBacking != rasterCommands) {
+                if (!resources.indirectLogical.empty())
+                    m_rendergraph->FreeBuffer(resources.indirectLogical);
+                resources.indirectLogical = m_rendergraph->AddExternalBuffer(
+                    rasterCommands, "GPUScene shadow indirect");
+                resources.indirectBacking = rasterCommands;
+            }
+            if (resources.workBacking != work) {
+                if (!resources.workLogical.empty())
+                    m_rendergraph->FreeBuffer(resources.workLogical);
+                resources.workLogical =
+                    m_rendergraph->AddExternalBuffer(work, "GPUScene shadow work");
+                resources.workBacking = work;
+            }
+            if (resources.indirectLogical.empty() || resources.workLogical.empty())
+                continue;
+            m_context->UploadDataToBuffer(resources.viewBuffer, &packed.raster,
+                                          sizeof(packed.raster),
+                                          smvk::PipelineStageBit_Vertex,
+                                          smvk::AccessFlags::ShaderRead);
+            m_context->UploadDataToBuffer(resources.cullViewBuffer, &cullViewData,
+                                          sizeof(cullViewData),
+                                          smvk::PipelineStageBit_Compute,
+                                          smvk::AccessFlags::ShaderRead);
+            const uint64_t viewBda = m_context->GetBufferDeviceAddress(resources.viewBuffer);
+            const uint64_t cullViewBda =
+                m_context->GetBufferDeviceAddress(resources.cullViewBuffer);
+            if (!viewBda || !cullViewBda)
+                continue;
+
+            tour::gpu_scene::HierarchyInstanceCullPush instCullPush{};
+            instCullPush.instances = m_hierarchyExpandedBda;
+            instCullPush.verdicts = denseBda;
+            instCullPush.view = cullViewBda;
+            instCullPush.counts[0] = 0u;
+            instCullPush.counts[1] = totalRows;
+            instCullPush.counts[2] = 1u; // shadow-caster filter
+            instCullPush.counts[3] = 0u;
+
+            auto& result = gpuCascades[ci];
+            result.ready = true;
+            result.commands = rasterCommands;
+            result.capacity = rasterPush.commandCapacity;
+            result.indirectLogical = resources.indirectLogical;
+            result.workLogical = resources.workLogical;
+            result.viewLogical = resources.viewLogical;
+            result.vs = {workBda, m_hierarchyExpandedBda, viewBda, totalRows,
+                         rasterPush.commandCapacity};
+
+            const uint32_t groups = (totalRows + 63u) / 64u;
+            auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyShadow");
+            smvk::BufferSyncRequest write{};
+            write.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            write.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+            pass.AddBufferHint(result.indirectLogical, write);
+            pass.AddBufferHint(result.workLogical, write);
+            GpuSceneHierarchyShadowFrame& shadowFrame =
+                m_rendergraph->PassFrameData<GpuSceneHierarchyShadowFrame>(pass);
+            shadowFrame.instanceCullProgram = &m_hierarchyInstanceCullProgram;
+            shadowFrame.compactPrograms = m_gpuSceneCompactPrograms.data();
+            shadowFrame.workPrograms = m_gpuSceneWorkPrograms.data();
+            shadowFrame.workScanPrograms = m_gpuSceneWorkScanPrograms.data();
+            shadowFrame.rasterProgram = &m_gpuSceneRasterBuildProgram;
+            shadowFrame.instanceCullPush = instCullPush;
+            shadowFrame.countPush = countPush;
+            shadowFrame.prefixPush = prefixPush;
+            shadowFrame.scatterPush = scatterPush;
+            shadowFrame.workSelect = workSelect;
+            shadowFrame.workPrefix = workPrefix;
+            shadowFrame.workScatter = workScatter;
+            shadowFrame.workBlock = workBlock;
+            shadowFrame.workGroups = workGroups;
+            shadowFrame.workAdd = workAdd;
+            shadowFrame.rasterPush = rasterPush;
+            shadowFrame.groups = groups;
+            shadowFrame.instanceCount = totalRows;
+            pass.SetRecordFn(&RecordGpuSceneHierarchyShadow);
+            validator.MarkDispatched(flight);
+        }
+    }
+}
+
 // recordGpuCascade / hintGpuCascade are now WorldRenderer member/static
 // helpers (RecordGpuCascade / HintGpuCascade); the shadow passes call them
 // through `this` and no longer capture a local callable.

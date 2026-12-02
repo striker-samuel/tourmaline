@@ -2786,6 +2786,7 @@ class WorldRenderer : public IRenderer {
     struct GpuSceneCascadeFlight {
         smvk::Holder<smvk::BufferHandle> viewBuffer{};
         smvk::LogicalBufferHandle viewLogical{};
+        smvk::Holder<smvk::BufferHandle> cullViewBuffer{}; // hierarchy instance-cull view
         smvk::BufferHandle indirectBacking{};
         smvk::LogicalBufferHandle indirectLogical{};
         smvk::BufferHandle workBacking{};
