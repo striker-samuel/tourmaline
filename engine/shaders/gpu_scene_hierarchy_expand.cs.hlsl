@@ -91,6 +91,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const GpuSceneInstance synth = GpuSceneComposeHierarchyInstance(p, node);
     GpuSceneInstanceRow result;
     result.value = synth;
-    result.identity = uint4(0, 1, 0, 0); // generation 0, alive 1
+    // The compact/work stages require a nonzero generation to admit a verdict;
+    // synthetic rows use generation 1 (they are rebuilt every frame, so the
+    // exact value is irrelevant as long as it matches the cull verdict's y).
+    result.identity = uint4(1u, 1u, 0u, 0u);
     pcS.expanded.Get().rows[flat] = result;
 }

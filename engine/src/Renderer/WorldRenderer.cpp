@@ -10342,23 +10342,39 @@ void RecordGpuSceneProd(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
-struct HierarchyExpandFrame {
+// Hierarchical-instancing production frame: the placement cull -> flat expand
+// -> direct instance cull chain feeds the SAME compact -> work -> raster
+// stages the fused/cpu path uses, so the expanded synthetic instances (flat
+// non-cell root copied verbatim + composed placement*local cell rows) become
+// the frame's GPU draw source. All stages record in one pass with internal
+// compute barriers; the raster commands + work buffer are the Main draw source.
+struct GpuSceneHierarchyProdFrame {
     smvk::ShaderProgram* cullProgram = nullptr;
-    smvk::ShaderProgram* prefixProgram = nullptr;
     smvk::ShaderProgram* expandProgram = nullptr;
     smvk::ShaderProgram* instanceCullProgram = nullptr;
+    smvk::ShaderProgram* compactPrograms = nullptr; // [3]
+    smvk::ShaderProgram* workPrograms = nullptr;    // [3]
+    smvk::ShaderProgram* rasterProgram = nullptr;
     tour::gpu_scene::HierarchyCullPush cullPush{};
-    tour::gpu_scene::HierarchyPrefixPush prefixPush{};
     tour::gpu_scene::HierarchyExpandPush expandPush{};
     tour::gpu_scene::HierarchyInstanceCullPush instanceCullPush{};
+    tour::gpu_scene::CompactCountPush countPush{};
+    tour::gpu_scene::CompactPrefixPush prefixPush{};
+    tour::gpu_scene::CompactScatterPush scatterPush{};
+    tour::gpu_scene::WorkSelectPush workSelect{};
+    tour::gpu_scene::WorkPrefixPush workPrefix{};
+    tour::gpu_scene::WorkScatterPush workScatter{};
+    tour::gpu_scene::RasterWorkDrawBuildPush rasterPush{};
     uint32_t cullGroups = 0;
     uint32_t expandGroups = 0;
     uint32_t instanceCullGroups = 0;
+    uint32_t denseGroups = 0; // totalRows / 64 (compact + work select/scatter)
 };
-void RecordHierarchyExpand(smvk::CommandBuffer& cmd,
-                           const smvk::FrameContext& fc,
-                           const smvk::PassData& pd) {
-    const HierarchyExpandFrame& f = fc.rg->FrameData().Get<HierarchyExpandFrame>(pd.frameSlot);
+void RecordGpuSceneHierarchyProd(smvk::CommandBuffer& cmd,
+                                 const smvk::FrameContext& fc,
+                                 const smvk::PassData& pd) {
+    const GpuSceneHierarchyProdFrame& f =
+        fc.rg->FrameData().Get<GpuSceneHierarchyProdFrame>(pd.frameSlot);
     cmd.BindComputePipeline(*f.cullProgram);
     cmd.PushConstants(0, sizeof(f.cullPush), &f.cullPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(f.cullGroups, 1, 1);
@@ -10371,6 +10387,34 @@ void RecordHierarchyExpand(smvk::CommandBuffer& cmd,
     cmd.PushConstants(
         0, sizeof(f.instanceCullPush), &f.instanceCullPush, smvk::ShaderStage::Compute);
     cmd.Dispatch(f.instanceCullGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[0]);
+    cmd.PushConstants(0, sizeof(f.countPush), &f.countPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.denseGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[1]);
+    cmd.PushConstants(0, sizeof(f.prefixPush), &f.prefixPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.compactPrograms[2]);
+    cmd.PushConstants(0, sizeof(f.scatterPush), &f.scatterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.denseGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workPrograms[0]);
+    cmd.PushConstants(0, sizeof(f.workSelect), &f.workSelect, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.denseGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workPrograms[1]);
+    cmd.PushConstants(0, sizeof(f.workPrefix), &f.workPrefix, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(f.workPrograms[2]);
+    cmd.PushConstants(0, sizeof(f.workScatter), &f.workScatter, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.denseGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(*f.rasterProgram);
+    cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
 // Non-blocking stage-B producer: bin (frustum cull + depth) -> compact (valid
 // sources -> dense list) -> select (geometry) -> count -> scan -> scatter ->
@@ -17476,12 +17520,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool programsReady = m_hierarchyCullProgram.shaderCount == 1 &&
                                    m_hierarchyExpandProgram.shaderCount == 1 &&
                                    m_hierarchyInstanceCullProgram.shaderCount == 1;
-        if (programsReady && flatCount != 0 && flatCount <= 4194304u) {
+        // The expanded buffer holds the flat non-cell rows (copied verbatim,
+        // including any tombstones) followed by placementCount*maxStride
+        // synthetic cell rows. Using Size() (not LiveCount()) keeps the copy
+        // contiguous-correct; tombstones become not-alive rows that cull out.
+        const uint32_t nonCellCount = m_gpuSceneDatabase.instances.Size();
+        const uint32_t totalRows = nonCellCount + flatCount;
+        if (programsReady && flatCount != 0 && totalRows <= 4194304u) {
             const uint64_t countsBytes = size_t(placementCount) * sizeof(uint32_t);
             const uint64_t expandedBytes =
-                size_t(flatCount) * sizeof(tour::gpu_scene::Row<tour::gpu_scene::Instance>);
-            const uint64_t verdictBytes =
-                size_t(flatCount) * sizeof(tour::gpu_scene::InstanceCullVerdict);
+                size_t(totalRows) * sizeof(tour::gpu_scene::Row<tour::gpu_scene::Instance>);
             if (m_hierarchyCountsCapacity < countsBytes) {
                 auto b = m_context->CreateBuffer(
                     countsBytes, smvk::BufferType_Storage, "hierarchy placement counts");
@@ -17496,13 +17544,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     m_hierarchyExpandedBuffer = std::move(b),
                     m_hierarchyExpandedCapacity = uint32_t(expandedBytes);
             }
-            if (m_hierarchyVerdictCapacity < verdictBytes) {
-                auto b = m_context->CreateBuffer(
-                    verdictBytes, smvk::BufferType_Storage, "hierarchy verdicts");
-                if (!b.empty())
-                    m_hierarchyVerdictBuffer = std::move(b),
-                    m_hierarchyVerdictCapacity = uint32_t(verdictBytes);
-            }
             if (m_hierarchyViewBuffer.empty()) {
                 m_hierarchyViewBuffer =
                     m_context->CreateBuffer(sizeof(tour::gpu_scene::InstanceCullGpuView),
@@ -17511,73 +17552,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex);
             if (!m_hierarchyCountsBuffer.empty() && !m_hierarchyExpandedBuffer.empty() &&
-                !m_hierarchyVerdictBuffer.empty() && !m_hierarchyViewBuffer.empty() &&
-                sceneAddrs.hierarchyInstances && sceneAddrs.hierarchyTransforms) {
+                !m_hierarchyViewBuffer.empty() && sceneAddrs.hierarchyInstances &&
+                sceneAddrs.hierarchyTransforms) {
                 tour::gpu_scene::InstanceCullGpuView viewData{};
-                const bool viewOk = tour::gpu_scene::PackInstanceCullView(hierarchyView, viewData);
-                if (viewOk) {
+                if (tour::gpu_scene::PackInstanceCullView(hierarchyView, viewData)) {
                     m_context->UploadDataToBuffer(m_hierarchyViewBuffer,
                                                   &viewData,
                                                   sizeof(viewData),
                                                   smvk::PipelineStageBit_Compute,
                                                   smvk::AccessFlags::ShaderRead);
-                    const uint64_t countsBda =
-                        m_context->GetBufferDeviceAddress(m_hierarchyCountsBuffer);
-                    const uint64_t expandedBda =
-                        m_context->GetBufferDeviceAddress(m_hierarchyExpandedBuffer);
-                    const uint64_t verdictBda =
-                        m_context->GetBufferDeviceAddress(m_hierarchyVerdictBuffer);
-                    const uint64_t viewBda =
-                        m_context->GetBufferDeviceAddress(m_hierarchyViewBuffer);
-                    tour::gpu_scene::HierarchyCullPush cullPush{};
-                    cullPush.placements = sceneAddrs.hierarchyInstances;
-                    cullPush.counts = countsBda;
-                    cullPush.view = viewBda;
-                    cullPush.countsInfo[0] = placementCount;
-                    cullPush.countsInfo[1] = 0u;
-                    cullPush.countsInfo[2] = 0u;
-                    cullPush.countsInfo[3] = 0u;
-                    tour::gpu_scene::HierarchyExpandPush expandPush{};
-                    expandPush.placements = sceneAddrs.hierarchyInstances;
-                    expandPush.nodes = sceneAddrs.hierarchyTransforms;
-                    expandPush.counts = countsBda;
-                    expandPush.persistent = sceneAddrs.instances;
-                    expandPush.expanded = expandedBda;
-                    expandPush.countsInfo[0] = placementCount;
-                    expandPush.countsInfo[1] = maxStride;
-                    expandPush.countsInfo[2] = m_gpuSceneDatabase.instances.LiveCount();
-                    expandPush.countsInfo[3] = 0u;
-                    tour::gpu_scene::HierarchyInstanceCullPush instCullPush{};
-                    instCullPush.instances = expandedBda;
-                    instCullPush.verdicts = verdictBda;
-                    instCullPush.view = viewBda;
-                    const uint32_t totalRows = m_gpuSceneDatabase.instances.LiveCount() + flatCount;
-                    instCullPush.counts[0] = 0u;
-                    instCullPush.counts[1] = totalRows;
-                    instCullPush.counts[2] = 0u;
-                    instCullPush.counts[3] = 0u;
-                    auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyExpand");
-                    HierarchyExpandFrame& frame =
-                        m_rendergraph->PassFrameData<HierarchyExpandFrame>(pass);
-                    frame.cullProgram = &m_hierarchyCullProgram;
-                    frame.expandProgram = &m_hierarchyExpandProgram;
-                    frame.instanceCullProgram = &m_hierarchyInstanceCullProgram;
-                    frame.cullPush = cullPush;
-                    frame.expandPush = expandPush;
-                    frame.instanceCullPush = instCullPush;
-                    frame.cullGroups = (placementCount + 63u) / 64u;
-                    frame.expandGroups = (totalRows + 63u) / 64u;
-                    frame.instanceCullGroups = (totalRows + 63u) / 64u;
-                    pass.SetRecordFn(&RecordHierarchyExpand);
+                    m_hierarchyRenderActive = true;
                     m_hierarchyPlacementCount = placementCount;
                     m_hierarchyMaxStride = maxStride;
-                    if (m_frameCounter % 60u == 0u)
-                        std::fprintf(stderr,
-                                     "[GpuSceneHierarchy] placements=%u stride=%u "
-                                     "flat=%u dispatched\n",
-                                     placementCount,
-                                     maxStride,
-                                     flatCount);
+                    m_hierarchyFlatCount = flatCount;
+                    m_hierarchyNonCellCount = nonCellCount;
+                    m_hierarchyExpandedCount = totalRows;
+                    m_hierarchyExpandedBda =
+                        m_context->GetBufferDeviceAddress(m_hierarchyExpandedBuffer);
                 }
             }
         }
@@ -17811,8 +17802,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          int(m_debugView),
                          int(GetActiveGIVariant()));
     }
-    if ((s_gpuSceneValidate || gpuSceneRasterMode) && !s_gpuSceneVisibilityProd && m_world &&
-        m_gpuSceneDatabaseReady && mainRenderView != smvk::RenderViewSet::kInvalidIndex &&
+    if ((s_gpuSceneValidate || gpuSceneRasterMode) && !s_gpuSceneVisibilityProd &&
+        !m_hierarchyRenderActive && m_world && m_gpuSceneDatabaseReady &&
+        mainRenderView != smvk::RenderViewSet::kInvalidIndex &&
         (gpuSceneRasterMode || (m_frameCounter % 120u) == 0u)) {
         if (m_gpuSceneCullProgram.shaderCount == 0) {
             try {
@@ -19551,6 +19543,217 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
     }
+    // Hierarchical-instancing production path: when the hierarchy expansion
+    // owns the frame, the placement cull -> flat expand -> direct instance
+    // cull chain feeds the SAME compact -> work -> raster stages the fused /
+    // CPU path uses, with the transient expanded instance buffer (flat
+    // non-cell root copied verbatim + composed placement*local cells) as the
+    // instance source. This replaces the CPU coarse-selector path (skipped
+    // above via !m_hierarchyRenderActive) for the whole world.
+    if (m_hierarchyRenderActive && gpuSceneRasterMode) {
+        const uint32_t flight = fb.frameIndex;
+        const uint32_t totalRows = m_hierarchyExpandedCount;
+        // Lazy-load the compact + work + raster programs (the CPU path block
+        // that normally loads them is skipped when the hierarchy is active).
+        static constexpr const char* compactPaths[3] = {
+            "content/shaders/gpu_scene_compact_count.cs.hlsl.spv",
+            "content/shaders/gpu_scene_compact_prefix.cs.hlsl.spv",
+            "content/shaders/gpu_scene_compact_scatter.cs.hlsl.spv"};
+        for (uint32_t i = 0; i < 3u; ++i) {
+            if (m_gpuSceneCompactPrograms[i].shaderCount != 0)
+                continue;
+            try {
+                auto bytes = smvk::shaders::Read(compactPaths[i]);
+                m_gpuSceneCompactModules[i] =
+                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneCompactCS");
+                if (!m_gpuSceneCompactModules[i].empty()) {
+                    smvk::Shader cs{.module = m_gpuSceneCompactModules[i],
+                                    .entryPoint = "mainCS",
+                                    .stage = smvk::ShaderStage::Compute};
+                    m_gpuSceneCompactPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
+                }
+            } catch (...) {
+            }
+        }
+        static constexpr const char* workPaths[3] = {
+            "content/shaders/gpu_scene_work_select.cs.hlsl.spv",
+            "content/shaders/gpu_scene_work_prefix.cs.hlsl.spv",
+            "content/shaders/gpu_scene_work_scatter.cs.hlsl.spv"};
+        for (uint32_t i = 0; i < 3u; ++i) {
+            if (m_gpuSceneWorkPrograms[i].shaderCount != 0)
+                continue;
+            try {
+                auto bytes = smvk::shaders::Read(workPaths[i]);
+                m_gpuSceneWorkModules[i] =
+                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkCS");
+                if (!m_gpuSceneWorkModules[i].empty()) {
+                    smvk::Shader cs{.module = m_gpuSceneWorkModules[i],
+                                    .entryPoint = "mainCS",
+                                    .stage = smvk::ShaderStage::Compute};
+                    m_gpuSceneWorkPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
+                }
+            } catch (...) {
+            }
+        }
+        if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
+            try {
+                auto bytes = smvk::shaders::Read(
+                    "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
+                m_gpuSceneRasterBuildModule =
+                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneRasterBuildCS");
+                if (!m_gpuSceneRasterBuildModule.empty()) {
+                    smvk::Shader cs{.module = m_gpuSceneRasterBuildModule,
+                                    .entryPoint = "mainCS",
+                                    .stage = smvk::ShaderStage::Compute};
+                    m_gpuSceneRasterBuildProgram = {.shaders = {cs}, .shaderCount = 1};
+                }
+            } catch (...) {
+            }
+        }
+        const bool chainProgramsReady = m_gpuSceneCompactPrograms[0].shaderCount == 1 &&
+                                        m_gpuSceneCompactPrograms[1].shaderCount == 1 &&
+                                        m_gpuSceneCompactPrograms[2].shaderCount == 1 &&
+                                        m_gpuSceneWorkPrograms[0].shaderCount == 1 &&
+                                        m_gpuSceneWorkPrograms[1].shaderCount == 1 &&
+                                        m_gpuSceneWorkPrograms[2].shaderCount == 1 &&
+                                        m_gpuSceneRasterBuildProgram.shaderCount == 1;
+        if (chainProgramsReady) {
+            tour::gpu_scene::CompactCountPush countPush{};
+            tour::gpu_scene::CompactPrefixPush prefixPush{};
+            tour::gpu_scene::CompactScatterPush scatterPush{};
+            tour::gpu_scene::WorkSelectPush workSelect{};
+            tour::gpu_scene::WorkPrefixPush workPrefix{};
+            tour::gpu_scene::WorkScatterPush workScatter{};
+            tour::gpu_scene::RasterWorkDrawBuildPush rasterPush{};
+            smvk::BufferHandle rasterCommands{};
+            const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, flight);
+            const bool prepared =
+                m_gpuSceneValidator.PrepareFusedVerdicts(*m_context, flight, totalRows) &&
+                m_gpuSceneValidator.PrepareCompaction(
+                    *m_context, flight, totalRows, countPush, prefixPush, scatterPush) &&
+                m_gpuSceneValidator.PrepareWorkExpansion(*m_context,
+                                                         flight,
+                                                         m_gpuSceneDatabase,
+                                                         sceneAddrs,
+                                                         totalRows,
+                                                         workSelect,
+                                                         workPrefix,
+                                                         workScatter,
+                                                         m_hierarchyExpandedBda,
+                                                         totalRows) &&
+                m_gpuSceneValidator.PrepareRasterCommands(
+                    *m_context,
+                    flight,
+                    m_gpuScenePersistentGeometry.DeviceAddress(*m_context, flight),
+                    m_gpuScenePersistentGeometry.Count(flight),
+                    m_gpuScenePersistentGeometry.AliasAddress(*m_context, flight),
+                    m_gpuScenePersistentGeometry.AliasCount(flight),
+                    rasterPush,
+                    rasterCommands);
+            if (prepared) {
+                workSelect.lodEyeBudget =
+                    glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
+                workSelect.lodProjection = glm::vec4(float(renderExtent.height),
+                                                     glm::radians(kCameraFovYDegrees),
+                                                     m_lodEnabled ? 1.0f : 0.0f,
+                                                     0.0f);
+                const uint64_t countsBda =
+                    m_context->GetBufferDeviceAddress(m_hierarchyCountsBuffer);
+                const uint64_t viewBda = m_context->GetBufferDeviceAddress(m_hierarchyViewBuffer);
+                const uint64_t denseBda =
+                    m_context->GetBufferDeviceAddress(m_gpuSceneValidator.VerdictBuffer(flight));
+                tour::gpu_scene::HierarchyCullPush cullPush{};
+                cullPush.placements = sceneAddrs.hierarchyInstances;
+                cullPush.counts = countsBda;
+                cullPush.view = viewBda;
+                cullPush.countsInfo[0] = m_hierarchyPlacementCount;
+                cullPush.countsInfo[1] = 0u;
+                cullPush.countsInfo[2] = 0u;
+                cullPush.countsInfo[3] = 0u;
+                tour::gpu_scene::HierarchyExpandPush expandPush{};
+                expandPush.placements = sceneAddrs.hierarchyInstances;
+                expandPush.nodes = sceneAddrs.hierarchyTransforms;
+                expandPush.counts = countsBda;
+                expandPush.persistent = sceneAddrs.instances;
+                expandPush.expanded = m_hierarchyExpandedBda;
+                expandPush.countsInfo[0] = m_hierarchyPlacementCount;
+                expandPush.countsInfo[1] = m_hierarchyMaxStride;
+                expandPush.countsInfo[2] = m_hierarchyNonCellCount;
+                expandPush.countsInfo[3] = 0u;
+                tour::gpu_scene::HierarchyInstanceCullPush instCullPush{};
+                instCullPush.instances = m_hierarchyExpandedBda;
+                instCullPush.verdicts = denseBda;
+                instCullPush.view = viewBda;
+                instCullPush.counts[0] = 0u;
+                instCullPush.counts[1] = totalRows;
+                instCullPush.counts[2] = 0u;
+                instCullPush.counts[3] = 0u;
+                const uint32_t denseGroups = (totalRows + 63u) / 64u;
+                auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyProd");
+                GpuSceneHierarchyProdFrame& frame =
+                    m_rendergraph->PassFrameData<GpuSceneHierarchyProdFrame>(pass);
+                frame.cullProgram = &m_hierarchyCullProgram;
+                frame.expandProgram = &m_hierarchyExpandProgram;
+                frame.instanceCullProgram = &m_hierarchyInstanceCullProgram;
+                frame.compactPrograms = m_gpuSceneCompactPrograms.data();
+                frame.workPrograms = m_gpuSceneWorkPrograms.data();
+                frame.rasterProgram = &m_gpuSceneRasterBuildProgram;
+                frame.cullPush = cullPush;
+                frame.expandPush = expandPush;
+                frame.instanceCullPush = instCullPush;
+                frame.countPush = countPush;
+                frame.prefixPush = prefixPush;
+                frame.scatterPush = scatterPush;
+                frame.workSelect = workSelect;
+                frame.workPrefix = workPrefix;
+                frame.workScatter = workScatter;
+                frame.rasterPush = rasterPush;
+                frame.cullGroups = (m_hierarchyPlacementCount + 63u) / 64u;
+                frame.expandGroups = denseGroups;
+                frame.instanceCullGroups = denseGroups;
+                frame.denseGroups = denseGroups;
+                pass.SetRecordFn(&RecordGpuSceneHierarchyProd);
+                m_gpuSceneValidator.MarkDispatched(flight);
+
+                // Register the hierarchy raster commands + work buffer as the
+                // Main draw source (root + composed cells).
+                const smvk::BufferHandle workHandle = m_gpuSceneValidator.RasterWorkBuffer(flight);
+                const uint64_t workBda = m_gpuSceneValidator.RasterWorkAddress(*m_context, flight);
+                if (!rasterCommands.empty() && !workHandle.empty() && workBda != 0) {
+                    if (m_gpuSceneRasterLogicalBacking[flight] != rasterCommands) {
+                        if (!m_gpuSceneRasterIndirectLogical[flight].empty())
+                            m_rendergraph->FreeBuffer(m_gpuSceneRasterIndirectLogical[flight]);
+                        m_gpuSceneRasterIndirectLogical[flight] = m_rendergraph->AddExternalBuffer(
+                            rasterCommands, "GpuSceneRasterIndirect");
+                        m_gpuSceneRasterLogicalBacking[flight] = rasterCommands;
+                    }
+                    if (m_gpuSceneRasterWorkLogicalBacking[flight] != workHandle) {
+                        if (!m_gpuSceneRasterWorkLogical[flight].empty())
+                            m_rendergraph->FreeBuffer(m_gpuSceneRasterWorkLogical[flight]);
+                        m_gpuSceneRasterWorkLogical[flight] =
+                            m_rendergraph->AddExternalBuffer(workHandle, "GpuSceneRasterWork");
+                        m_gpuSceneRasterWorkLogicalBacking[flight] = workHandle;
+                    }
+                    m_gpuSceneRasterDrawActive = !m_gpuSceneRasterIndirectLogical[flight].empty() &&
+                                                 !m_gpuSceneRasterWorkLogical[flight].empty();
+                    if (m_gpuSceneRasterDrawActive) {
+                        m_gpuSceneRasterOwnership.CommitGpuPrepared();
+                        m_gpuSceneRasterIndirect = rasterCommands;
+                        m_gpuSceneRasterWorkBda = workBda;
+                        m_gpuSceneRasterDrawCapacity = rasterPush.commandCapacity;
+                    }
+                }
+                if (m_frameCounter % 60u == 0u)
+                    std::fprintf(stderr,
+                                 "[GpuSceneHierarchy] placements=%u stride=%u flat=%u "
+                                 "totalRows=%u dispatched\n",
+                                 m_hierarchyPlacementCount,
+                                 m_hierarchyMaxStride,
+                                 m_hierarchyFlatCount,
+                                 totalRows);
+            }
+        }
+    }
     if (m_gpuSceneRasterEnabled && m_gpuSceneRasterDrawActive != m_gpuSceneRasterPreviouslyActive) {
         std::fprintf(stderr,
                      "[GpuSceneRaster] %s admittedStatic=%u transparent=%u legacySources=%u"
@@ -21229,9 +21432,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const uint32_t flight = fb.frameIndex;
             const tour::gpu_scene::RasterVsPush tail{
                 m_gpuSceneRasterWorkBda,
-                m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
+                GpuSceneInstanceBda(flight),
                 m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
-                m_gpuSceneDatabase.instances.Size(),
+                GpuSceneInstanceCount(),
                 m_gpuSceneRasterDrawCapacity};
             const bool seededHiz = m_fpRenderer.AppendGpuSceneCompactPrepass(
                 fc,
@@ -21319,9 +21522,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const uint32_t flight = fb.frameIndex;
                 const tour::gpu_scene::RasterVsPush tail{
                     m_gpuSceneRasterWorkBda,
-                    m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
+                    GpuSceneInstanceBda(flight),
                     m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
-                    m_gpuSceneDatabase.instances.Size(),
+                    GpuSceneInstanceCount(),
                     m_gpuSceneRasterDrawCapacity};
                 // GPU T5 remainder has already been classified by the
                 // current work builder and culled against the SEED-only
@@ -22612,9 +22815,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const uint32_t sceneRasterCommandCount = m_gpuSceneRasterDrawCapacity;
     const tour::gpu_scene::RasterVsPush sceneRasterVsPush{
         m_gpuSceneRasterWorkBda,
-        m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex).instances,
+        GpuSceneInstanceBda(fb.frameIndex),
         m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex),
-        m_gpuSceneDatabase.instances.Size(),
+        GpuSceneInstanceCount(),
         m_gpuSceneRasterDrawCapacity,
         mainSkinValid ? mainSkinBda : 0,
         mainSkinValid ? mainSkinBase : 0u,

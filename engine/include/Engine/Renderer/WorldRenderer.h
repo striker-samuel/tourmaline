@@ -2658,7 +2658,26 @@ class WorldRenderer : public IRenderer {
     uint32_t m_hierarchyVerdictCapacity = 0;
     uint32_t m_hierarchyPlacementCount = 0;
     uint32_t m_hierarchyMaxStride = 0;
+    uint32_t m_hierarchyFlatCount = 0;    // placementCount * maxStride (synthetic rows)
+    uint32_t m_hierarchyNonCellCount = 0; // flat non-cell rows copied into the expanded buffer
     smvk::Holder<smvk::BufferHandle> m_hierarchyViewBuffer{};
+    uint64_t m_hierarchyExpandedBda = 0;   // per-frame BDA of the expanded instance buffer
+    uint32_t m_hierarchyExpandedCount = 0; // per-frame row count of the expanded buffer
+    bool m_hierarchyRenderActive = false;  // this frame runs the hierarchy production path
+
+    // When the hierarchy production path owns the draw, the raster/work stages
+    // read the transient expanded instance buffer (flat non-cell root rows
+    // copied verbatim + composed placement*local cell rows) instead of the
+    // persistent flat instance table.
+    [[nodiscard]] uint64_t GpuSceneInstanceBda(uint32_t flight) const {
+        return m_hierarchyRenderActive
+                   ? m_hierarchyExpandedBda
+                   : m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances;
+    }
+    [[nodiscard]] uint32_t GpuSceneInstanceCount() const {
+        return m_hierarchyRenderActive ? m_hierarchyExpandedCount
+                                       : m_gpuSceneDatabase.instances.Size();
+    }
     // Opt-in GPU Scene task/amplification + mesh raster path.
     // CPU admission keeps the indexed renderer as an all-scene fallback:
     // no partial submesh ownership or double draws.

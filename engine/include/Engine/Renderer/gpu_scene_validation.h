@@ -730,16 +730,24 @@ class CandidateValidator {
                                             uint32_t candidateCount,
                                             WorkSelectPush& select,
                                             WorkPrefixPush& prefix,
-                                            WorkScatterPush& scatter) {
+                                            WorkScatterPush& scatter,
+                                            uint64_t instancesOverride = 0,
+                                            uint32_t instanceCountOverride = 0) {
         // Validation reserves 16 submesh work records per candidate for
         // arbitrary reference fixtures. Production supports the current
         // one-submesh-per-LOD database and reserves one work per candidate.
         // Admission checks must reject multi-submesh production scenes.
+        // The instance-source override (hierarchical instancing) swaps the
+        // transient expanded instance buffer in place of the persistent flat
+        // table; the override BDA/count are validated alongside the base.
+        const uint32_t instanceSlots =
+            instanceCountOverride ? instanceCountOverride : db.instances.Size();
+        const uint64_t instanceBda = instancesOverride ? instancesOverride : addresses.instances;
         if (flight >= Flights || candidateCount == 0u ||
             candidateCount > (flight_[flight].validate ? 32768u : 1048576u) ||
-            db.instances.Size() > MaxShaderRowSlots || db.meshes.Size() > MaxShaderRowSlots ||
+            instanceSlots > MaxShaderRowSlots || db.meshes.Size() > MaxShaderRowSlots ||
             db.lods.Size() > MaxShaderRowSlots || db.submeshes.Size() > MaxShaderRowSlots ||
-            !addresses.instances || !addresses.meshes || !addresses.lods || !addresses.submeshes)
+            !instanceBda || !addresses.meshes || !addresses.lods || !addresses.submeshes)
             return false;
         auto& f = flight_[flight];
         if (!f.compactPrepared || f.candidateCount != candidateCount)
@@ -793,15 +801,14 @@ class CandidateValidator {
         select = {};
         select.compact = compact;
         select.compactOffsets = compactOffsets;
-        select.instances = addresses.instances;
+        select.instances = instanceBda;
         select.meshes = addresses.meshes;
         select.lods = addresses.lods;
         select.submeshes = addresses.submeshes;
         select.choices = choices;
         select.counts = counts;
         select.demand = demand;
-        select.limits =
-            glm::uvec4(candidateCount, f.groupCount, db.instances.Size(), db.meshes.Size());
+        select.limits = glm::uvec4(candidateCount, f.groupCount, instanceSlots, db.meshes.Size());
         select.limits2 = glm::uvec4(db.lods.Size(), db.submeshes.Size(), 0u, 0u);
         prefix = {counts, offsets, candidateCount, 0u};
         scatter = {};

@@ -71,5 +71,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
     const bool visible = HierarchySphereVisible(row.value, pcS.view.Get());
-    pcS.verdicts.Get().values[tid.x].value = uint4(slot, 0u, visible ? 1u : 0u, 0u);
+    // The generation must match the row's identity.x so the work-select's
+    // `inst.identity.x == verdict.y` admission and the raster VS's
+    // `row.identity.x == generation` recheck both pass for copied root rows
+    // (their original generation) and synthetic rows (generation 1).
+    pcS.verdicts.Get().values[tid.x].value =
+        uint4(slot, row.identity.x, visible ? 1u : 0u, 0u);
 }
