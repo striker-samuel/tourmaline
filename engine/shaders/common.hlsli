@@ -379,7 +379,7 @@ struct GpuDirectionalLightDescription
     float intensity;
     int shadow_map_index;
     int numCascades;
-    float pad_; // scalar pad: keeps lightVP 16-byte aligned (no straddling vec3)
+    float finalCascadeFade; // fraction of the last cascade fading to lit (0 = off); pad for lightVP alignment
     float4x4 lightVP; // fallback / cascade 0
     GpuCascadeDescription cascades[4];
     // total 624 bytes – matches C++ GpuDirectionalLightDescription exactly

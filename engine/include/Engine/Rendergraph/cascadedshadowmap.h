@@ -608,6 +608,10 @@ struct CascadedShadowAtlas {
         // merged AABB of the caster-candidate geometry + the explicit max
         // shadow distance clamp. Null = the slice-only fit.
         const ShadowCasterFitBounds* casterBounds = nullptr,
+        // Final-cascade distance fade: fraction (0..1) of the LAST cascade's
+        // view-depth band over which the shadow fades to fully lit at the far
+        // plane. 0 = hard cutoff (default). Removes the far-edge shadow pop.
+        float finalCascadeFade = 0.0f,
         float maxShadowDistance = kDirectionalShadowMaxDistance) const {
         assert(Valid());
         assert(splits.size() == static_cast<size_t>(cascadeCount + 1));
@@ -621,6 +625,7 @@ struct CascadedShadowAtlas {
         dir.intensity = intensity;
         dir.shadow_map_index = shadowMapIndex;
         dir.numCascades = static_cast<int>(cascadeCount);
+        dir.finalCascadeFade = finalCascadeFade;
 
         const float invAtlasW = 1.0f / static_cast<float>(gridExtent.width);
         const float invAtlasH = 1.0f / static_cast<float>(gridExtent.height);

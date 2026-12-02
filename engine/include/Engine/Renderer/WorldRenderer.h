@@ -3549,6 +3549,10 @@ class WorldRenderer : public IRenderer {
     // coherent silhouettes, no peter-panning), and a coarser budget also
     // reduces LOD transitions. TOURMALINE_SHADOW_LODBUDGET overrides.
     float m_shadowLodPixelBudget = 4.0f;
+    // Final-cascade distance fade fraction (0 = hard cutoff): over the last
+    // this fraction of the far cascade's depth band, the shadow fades to lit.
+    // TOURMALINE_SHADOW_FADE overrides.
+    float m_shadowFadeFraction = 0.0f;
     // LOD-selection hysteresis (mirrors m_lodFrameInputs.hysteresis). 0 =
     // the GPU-scene canonical stateless threshold; TOURMALINE_LOD_HYSTERESIS
     // restores the sticky CPU band (kLodSelectHysteresis) as an opt-in.

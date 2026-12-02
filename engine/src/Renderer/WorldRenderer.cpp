@@ -1146,6 +1146,14 @@ bool WorldRenderer::onAttach() {
         if (b >= 0.05f && b <= 256.0f)
             m_shadowLodPixelBudget = b;
     }
+    // Headless final-cascade distance fade (TOURMALINE_SHADOW_FADE=<0..1>):
+    // the far cascade fades to lit over the last this fraction of its band.
+    // 0 = hard cutoff (default). Clamped to [0, 0.95].
+    if (const char* fadeEnv = std::getenv("TOURMALINE_SHADOW_FADE")) {
+        const float f = float(std::atof(trimEnv(fadeEnv).data()));
+        if (f >= 0.0f && f <= 0.95f)
+            m_shadowFadeFraction = f;
+    }
     // Headless cascade max-distance pin (TOURMALINE_CASCADE_MAX_DISTANCE=<m>):
     // caps CascadeFar() so the far cascade stops before a huge scene's tail.
     // 0 = scene far clip (the default). This is the far-shadow coverage
@@ -7082,7 +7090,8 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
             // angular radius becomes the physical penumbra angle.
             std::tan(glm::radians(env.sunDiscSizeDeg)),
             m_evsmSoftness,
-            casterFit.valid ? &casterFit : nullptr);
+            casterFit.valid ? &casterFit : nullptr,
+            m_shadowFadeFraction);
     // UI bias scales over the engine's texel-scaled per-cascade bias.
     for (uint32_t i = 0; i < NUM_CASCADES; ++i) {
         dir.cascades[i].bias *= m_cascadeDepthBiasScale;
