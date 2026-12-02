@@ -3493,6 +3493,12 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
     // build the .geometry once and share its uploads/materials across every
     // reference — the node hierarchy + instance bindings still differ.
     std::map<std::string, BuiltMeshCacheEntry> builtMeshCache;
+    // Hierarchical-instancing "don't inline": a `reference -instance` source
+    // builds its sub-hierarchy ONCE (the prototype); later placements of the
+    // SAME source reuse that node range instead of duplicating the subtree.
+    // Maps the resolved source -> {prototypeStart, prototypeCount} (merged
+    // cluster-local node ids).
+    std::map<std::string, std::pair<uint32_t, uint32_t>> instancePrototype;
     // Per-source .geometry PARSE cache (the read + LoadMeshAssetBytes are
     // ALSO per-reference in an instanced scene): the parsed asset + manifest
     // + canonical path are reused across the N `source` lines.
@@ -4025,6 +4031,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             const int level = cluster.m_hierarchy.hierarchy[size_t(parentNode)].level + 1;
             int ph = 0;                          // root anchor: the scene root node
             uint32_t instanceIndex = UINT32_MAX; // filled for `-instance` references
+            bool skipSubtree = false;            // non-prototype placement: reuse the shared range
             glm::mat4 refTransform(1.0f);
             std::string name =
                 r.name.empty() ? std::filesystem::path(resolved).stem().string() : r.name;
@@ -4051,14 +4058,26 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     if (r.hasTranslate || r.hasRotate || r.hasScale)
                         cluster.m_hierarchy.localTransform[size_t(ph)] = refTransform;
                     // Hierarchical (sub-hierarchy) instance: record the
-                    // placement + placeholder anchor (hierarchyCount is filled
-                    // once the subtree lands). The renderer shares this node
-                    // range across placements instead of the flat per-cell
-                    // instances.
+                    // placement + shared range. The FIRST placement of a source
+                    // is the prototype (its subtree is built below); later
+                    // placements reuse that range and skip the inlined subtree.
                     if (r.instance) {
                         instanceIndex = static_cast<uint32_t>(cluster.hierarchyInstances.size());
-                        cluster.hierarchyInstances.push_back(
-                            {static_cast<uint32_t>(ph) + 1u, 0u, r.translate, r.rotate, r.scale});
+                        const auto proto = instancePrototype.find(resolved);
+                        if (proto == instancePrototype.end()) {
+                            cluster.hierarchyInstances.push_back({static_cast<uint32_t>(ph) + 1u,
+                                                                  0u,
+                                                                  r.translate,
+                                                                  r.rotate,
+                                                                  r.scale});
+                        } else {
+                            cluster.hierarchyInstances.push_back({proto->second.first,
+                                                                  proto->second.second,
+                                                                  r.translate,
+                                                                  r.rotate,
+                                                                  r.scale});
+                            skipSubtree = true;
+                        }
                     }
                 }
             }
@@ -4072,7 +4091,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             // glTF import fallback is gone: glTF is import-only, see
             // the resolution head). A build failure is a LOUD skip.
             bool builtFromMesh = false;
-            if (meshLoaded) {
+            if (!skipSubtree && meshLoaded) {
                 assert(cachedMesh);
                 const smvk::assets::MeshAsset& meshAsset = cachedMesh->asset;
                 smvk::assets::AssetManifest& meshManifest = cachedMesh->manifest;
@@ -4431,15 +4450,22 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 // filter visibility per frame, so toggling is instant).
             }
             if (instanceIndex != UINT32_MAX) {
-                // Fill the shared sub-hierarchy's node count now that the
-                // subtree has landed: nodes [ph+1, hierarchy.size()) are the
-                // cell's inlined subtree.
-                const uint32_t nodeCountNow =
-                    static_cast<uint32_t>(cluster.m_hierarchy.hierarchy.size());
-                cluster.hierarchyInstances[instanceIndex].hierarchyCount =
-                    nodeCountNow > static_cast<uint32_t>(ph) + 1u
-                        ? nodeCountNow - static_cast<uint32_t>(ph) - 1u
-                        : 0u;
+                if (skipSubtree) {
+                    // Non-prototype placement: the shared range + count were
+                    // copied from the prototype (see the record above); the
+                    // inlined subtree was skipped.
+                } else {
+                    // Prototype: fill the shared sub-hierarchy's node count now
+                    // that the subtree has landed, and publish it so later
+                    // placements of this source reuse the range.
+                    const uint32_t nodeCountNow =
+                        static_cast<uint32_t>(cluster.m_hierarchy.hierarchy.size());
+                    const uint32_t count = nodeCountNow > static_cast<uint32_t>(ph) + 1u
+                                               ? nodeCountNow - static_cast<uint32_t>(ph) - 1u
+                                               : 0u;
+                    cluster.hierarchyInstances[instanceIndex].hierarchyCount = count;
+                    instancePrototype[resolved] = {static_cast<uint32_t>(ph) + 1u, count};
+                }
             }
             ++applied;
             ++successfulReferences;
@@ -4449,38 +4475,44 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             // commands stay ignored, only its references are followed).
             // ROOT references skip the sibling lookup: their sibling
             // tour IS the master doc being applied (self-cycle).
-            const smvk::tour::Doc* nestedDoc = nullptr;
-            smvk::tour::Doc siblingTour;
-            if (haveRefTour) {
-                nestedDoc = &refTour;
-            } else if (!isRoot && !partitioned) {
-                const std::string tourPath = ReferenceTourPathFor(std::filesystem::path(resolved));
-                std::string tourText;
-                if (ReadTourTextAt(tourPath, vfs, tourText)) {
-                    std::string err;
-                    if (smvk::tour::LoadTourFromString(tourText, siblingTour, err) &&
-                        !siblingTour.references.empty()) {
-                        nestedDoc = &siblingTour;
-                    } else if (!err.empty()) {
-                        std::cerr << "[References] sibling tour parse failed '" << tourPath
-                                  << "': " << err << "\n";
+            // A non-prototype placement (skipSubtree) has no inlined subtree
+            // and its source's nested references were already followed by the
+            // prototype, so it must not re-queue them.
+            if (!skipSubtree) {
+                const smvk::tour::Doc* nestedDoc = nullptr;
+                smvk::tour::Doc siblingTour;
+                if (haveRefTour) {
+                    nestedDoc = &refTour;
+                } else if (!isRoot && !partitioned) {
+                    const std::string tourPath =
+                        ReferenceTourPathFor(std::filesystem::path(resolved));
+                    std::string tourText;
+                    if (ReadTourTextAt(tourPath, vfs, tourText)) {
+                        std::string err;
+                        if (smvk::tour::LoadTourFromString(tourText, siblingTour, err) &&
+                            !siblingTour.references.empty()) {
+                            nestedDoc = &siblingTour;
+                        } else if (!err.empty()) {
+                            std::cerr << "[References] sibling tour parse failed '" << tourPath
+                                      << "': " << err << "\n";
+                        }
                     }
                 }
-            }
-            if (nestedDoc && !nestedDoc->references.empty()) {
-                Level next{};
-                next.doc = *nestedDoc;
-                next.baseDir = baseDir;
-                next.chain = cur.chain;
-                next.chain.push_back(norm);
-                // Root references never extend the namespace chain (the
-                // master's own contents stay unprefixed at every depth).
-                next.nsPrefix =
-                    isRoot ? cur.nsPrefix
-                           : cur.nsPrefix + (r.nameSpace.empty() ? name : r.nameSpace) + ":";
-                next.depth = cur.depth + 1;
-                next.nodeBase = subtreeBase;
-                queue.push_back(std::move(next));
+                if (nestedDoc && !nestedDoc->references.empty()) {
+                    Level next{};
+                    next.doc = *nestedDoc;
+                    next.baseDir = baseDir;
+                    next.chain = cur.chain;
+                    next.chain.push_back(norm);
+                    // Root references never extend the namespace chain (the
+                    // master's own contents stay unprefixed at every depth).
+                    next.nsPrefix =
+                        isRoot ? cur.nsPrefix
+                               : cur.nsPrefix + (r.nameSpace.empty() ? name : r.nameSpace) + ":";
+                    next.depth = cur.depth + 1;
+                    next.nodeBase = subtreeBase;
+                    queue.push_back(std::move(next));
+                }
             }
         }
     }
