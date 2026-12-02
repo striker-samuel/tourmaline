@@ -867,6 +867,8 @@ class WorldSynchronizer {
                 const uint32_t cellRoot = merged - 1u; // the placeholder anchors the range
                 const glm::mat4 invCellRoot =
                     glm::inverse(world.m_hierarchy.globalTransform[cellRoot]);
+                glm::vec3 aggMin(std::numeric_limits<float>::max());
+                glm::vec3 aggMax(std::numeric_limits<float>::lowest());
                 if (!published) {
                     sharedTransformStart = static_cast<uint32_t>(db.hierarchyTransforms.Size());
                     for (uint32_t k = 0; k < rec.hierarchyCount; ++k) {
@@ -894,6 +896,17 @@ class WorldSynchronizer {
                             }
                         }
                         (void)db.hierarchyTransforms.Insert(t);
+                        // Conservative cell-root-relative AABB: the node's mesh
+                        // sphere under `local` (rotation/scale uniformized by the
+                        // max basis length).
+                        const glm::vec3 center =
+                            glm::vec3(t.local * glm::vec4(glm::vec3(t.localSphere), 1.0f));
+                        const float radius = t.localSphere.w *
+                                             std::max(glm::length(glm::vec3(t.local[0])),
+                                                      std::max(glm::length(glm::vec3(t.local[1])),
+                                                               glm::length(glm::vec3(t.local[2]))));
+                        aggMin = glm::min(aggMin, center - glm::vec3(radius));
+                        aggMax = glm::max(aggMax, center + glm::vec3(radius));
                     }
                     published = true;
                 }
@@ -904,6 +917,8 @@ class WorldSynchronizer {
                 row.translate = glm::vec4(rec.translate, 0.0f);
                 row.rotate = glm::vec4(rec.rotate, 0.0f);
                 row.scale = glm::vec4(rec.scale, 0.0f);
+                row.boundsMin = glm::vec4(aggMin, 0.0f);
+                row.boundsMax = glm::vec4(aggMax, 0.0f);
                 (void)db.hierarchyInstances.Insert(row);
             }
         }

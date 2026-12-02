@@ -67,6 +67,8 @@ struct GpuSceneHierarchyInstance {
     float4 translate; // xyz world translation, w reserved
     float4 rotate;    // xyz Euler degrees, w reserved
     float4 scale;     // xyz per-axis scale, w reserved
+    float4 boundsMin; // aggregate AABB min (cell-root space), w reserved
+    float4 boundsMax; // aggregate AABB max (cell-root space), w reserved
 };
 
 // One node of a shared sub-hierarchy range: renderable identity (mesh,

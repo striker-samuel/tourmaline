@@ -168,6 +168,12 @@ struct alignas(16) HierarchyInstance {
     glm::vec4 translate{0.0f}; // xyz world translation, w reserved
     glm::vec4 rotate{0.0f};    // xyz Euler degrees, w reserved
     glm::vec4 scale{1.0f};     // xyz per-axis scale, w reserved
+    // Conservative aggregate AABB of the shared range, in CELL-ROOT space
+    // (the space HierarchyTransform.local lives in). The placement cull
+    // transforms these 8 corners by translate/rotate/scale to get the world
+    // AABB and frustum-tests it before expanding the range.
+    glm::vec4 boundsMin{0.0f};
+    glm::vec4 boundsMax{0.0f};
 };
 
 // One node of a shared sub-hierarchy range: its renderable identity (mesh,
@@ -205,7 +211,7 @@ struct alignas(16) Leaf {
 static_assert(sizeof(Mesh) == 16 && sizeof(Lod) == 16);
 static_assert(sizeof(Submesh) == 16 && sizeof(Instance) == 128);
 static_assert(sizeof(Leaf) == 64 && sizeof(LeafMember) == 16);
-static_assert(sizeof(HierarchyInstance) == 64);
+static_assert(sizeof(HierarchyInstance) == 96);
 static_assert(sizeof(HierarchyTransform) == 96);
 static_assert(sizeof(Row<Mesh>) == 32);
 static_assert(sizeof(Row<Lod>) == 32);
@@ -213,7 +219,7 @@ static_assert(sizeof(Row<Submesh>) == 32);
 static_assert(sizeof(Row<Instance>) == 144);
 static_assert(sizeof(Row<Leaf>) == 80);
 static_assert(sizeof(Row<LeafMember>) == 32);
-static_assert(sizeof(Row<HierarchyInstance>) == 80);
+static_assert(sizeof(Row<HierarchyInstance>) == 112);
 static_assert(sizeof(Row<HierarchyTransform>) == 112);
 static_assert(offsetof(Row<Instance>, identity) == 128);
 static_assert(offsetof(Instance, userData) == 112);
