@@ -10342,6 +10342,36 @@ void RecordGpuSceneProd(smvk::CommandBuffer& cmd,
     cmd.PushConstants(0, sizeof(f.rasterPush), &f.rasterPush, smvk::ShaderStage::Compute);
     cmd.Dispatch((f.rasterPush.commandCapacity + 127u) / 128u, 1, 1);
 }
+struct HierarchyExpandFrame {
+    smvk::ShaderProgram* cullProgram = nullptr;
+    smvk::ShaderProgram* prefixProgram = nullptr;
+    smvk::ShaderProgram* expandProgram = nullptr;
+    smvk::ShaderProgram* instanceCullProgram = nullptr;
+    tour::gpu_scene::HierarchyCullPush cullPush{};
+    tour::gpu_scene::HierarchyPrefixPush prefixPush{};
+    tour::gpu_scene::HierarchyExpandPush expandPush{};
+    tour::gpu_scene::HierarchyInstanceCullPush instanceCullPush{};
+    uint32_t cullGroups = 0;
+    uint32_t expandGroups = 0;
+    uint32_t instanceCullGroups = 0;
+};
+void RecordHierarchyExpand(smvk::CommandBuffer& cmd,
+                           const smvk::FrameContext& fc,
+                           const smvk::PassData& pd) {
+    const HierarchyExpandFrame& f = fc.rg->FrameData().Get<HierarchyExpandFrame>(pd.frameSlot);
+    cmd.BindComputePipeline(*f.cullProgram);
+    cmd.PushConstants(0, sizeof(f.cullPush), &f.cullPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.cullGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(*f.expandProgram);
+    cmd.PushConstants(0, sizeof(f.expandPush), &f.expandPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.expandGroups, 1, 1);
+    cmd.EmitGlobalMemoryBarrier();
+    cmd.BindComputePipeline(*f.instanceCullProgram);
+    cmd.PushConstants(
+        0, sizeof(f.instanceCullPush), &f.instanceCullPush, smvk::ShaderStage::Compute);
+    cmd.Dispatch(f.instanceCullGroups, 1, 1);
+}
 // Non-blocking stage-B producer: bin (frustum cull + depth) -> compact (valid
 // sources -> dense list) -> select (geometry) -> count -> scan -> scatter ->
 // drawbuild. The compacted passes (select/count/scatter/drawbuild) dispatch
@@ -17392,6 +17422,166 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         dirLight,
         {static_cast<float>(CascadeTileExtent().width),
          static_cast<float>(CascadeTileExtent().height)});
+    // Hierarchical instancing: expand the shared ranges into synthetic
+    // instances (placement cull -> flat expand -> direct instance cull) so
+    // the cells render from the shared node range + placements.
+    const glm::dvec3 hierarchyOrigin(m_cameraPositioner.cameraPosition_);
+    const tour::gpu_scene::RelativeFrustum hierarchyView =
+        tour::gpu_scene::LegacyRelativeFrustum(m_renderViews.Get(mainRenderView), hierarchyOrigin);
+    const uint32_t placementCount = m_gpuSceneDatabase.hierarchyInstances.LiveCount();
+    const uint32_t transformCount = m_gpuSceneDatabase.hierarchyTransforms.LiveCount();
+    if (m_frameCounter % 60u == 0u)
+        std::fprintf(stderr,
+                     "[HierarchyDiag] placements=%u transforms=%u\n",
+                     placementCount,
+                     transformCount);
+    if (placementCount != 0 && transformCount != 0) {
+        uint32_t maxStride = 0;
+        for (const auto& row : m_gpuSceneDatabase.hierarchyInstances.Rows()) {
+            if (row.identity.y != 1u)
+                continue;
+            maxStride = std::max(maxStride, row.value.hierarchyCount);
+        }
+        const uint32_t flatCount = placementCount * maxStride;
+        const auto loadProgram = [&](const char* path,
+                                     const char* name,
+                                     smvk::Holder<smvk::ShaderModuleHandle>& module,
+                                     smvk::ShaderProgram& program) {
+            if (program.shaderCount == 0) {
+                try {
+                    auto bytes = smvk::shaders::Read(path);
+                    module = m_context->CreateShaderModule(std::move(bytes), name);
+                    if (!module.empty()) {
+                        smvk::Shader cs{.module = module,
+                                        .entryPoint = "mainCS",
+                                        .stage = smvk::ShaderStage::Compute};
+                        program = {.shaders = {cs}, .shaderCount = 1};
+                    }
+                } catch (...) {
+                }
+            }
+        };
+        loadProgram("content/shaders/gpu_scene_hierarchy_cull.cs.hlsl.spv",
+                    "hierarchyCullCS",
+                    m_hierarchyCullModule,
+                    m_hierarchyCullProgram);
+        loadProgram("content/shaders/gpu_scene_hierarchy_expand.cs.hlsl.spv",
+                    "hierarchyExpandCS",
+                    m_hierarchyExpandModule,
+                    m_hierarchyExpandProgram);
+        loadProgram("content/shaders/gpu_scene_hierarchy_instance_cull.cs.hlsl.spv",
+                    "hierarchyInstanceCullCS",
+                    m_hierarchyInstanceCullModule,
+                    m_hierarchyInstanceCullProgram);
+        const bool programsReady = m_hierarchyCullProgram.shaderCount == 1 &&
+                                   m_hierarchyExpandProgram.shaderCount == 1 &&
+                                   m_hierarchyInstanceCullProgram.shaderCount == 1;
+        if (programsReady && flatCount != 0 && flatCount <= 4194304u) {
+            const uint64_t countsBytes = size_t(placementCount) * sizeof(uint32_t);
+            const uint64_t expandedBytes =
+                size_t(flatCount) * sizeof(tour::gpu_scene::Row<tour::gpu_scene::Instance>);
+            const uint64_t verdictBytes =
+                size_t(flatCount) * sizeof(tour::gpu_scene::InstanceCullVerdict);
+            if (m_hierarchyCountsCapacity < countsBytes) {
+                auto b = m_context->CreateBuffer(
+                    countsBytes, smvk::BufferType_Storage, "hierarchy placement counts");
+                if (!b.empty())
+                    m_hierarchyCountsBuffer = std::move(b),
+                    m_hierarchyCountsCapacity = uint32_t(countsBytes);
+            }
+            if (m_hierarchyExpandedCapacity < expandedBytes) {
+                auto b = m_context->CreateBuffer(
+                    expandedBytes, smvk::BufferType_Storage, "hierarchy expanded");
+                if (!b.empty())
+                    m_hierarchyExpandedBuffer = std::move(b),
+                    m_hierarchyExpandedCapacity = uint32_t(expandedBytes);
+            }
+            if (m_hierarchyVerdictCapacity < verdictBytes) {
+                auto b = m_context->CreateBuffer(
+                    verdictBytes, smvk::BufferType_Storage, "hierarchy verdicts");
+                if (!b.empty())
+                    m_hierarchyVerdictBuffer = std::move(b),
+                    m_hierarchyVerdictCapacity = uint32_t(verdictBytes);
+            }
+            if (m_hierarchyViewBuffer.empty()) {
+                m_hierarchyViewBuffer =
+                    m_context->CreateBuffer(sizeof(tour::gpu_scene::InstanceCullGpuView),
+                                            smvk::BufferType_Storage,
+                                            "hierarchy cull view");
+            }
+            const auto sceneAddrs = m_gpuSceneUploader.DeviceAddresses(*m_context, fb.frameIndex);
+            if (!m_hierarchyCountsBuffer.empty() && !m_hierarchyExpandedBuffer.empty() &&
+                !m_hierarchyVerdictBuffer.empty() && !m_hierarchyViewBuffer.empty() &&
+                sceneAddrs.hierarchyInstances && sceneAddrs.hierarchyTransforms) {
+                tour::gpu_scene::InstanceCullGpuView viewData{};
+                const bool viewOk = tour::gpu_scene::PackInstanceCullView(hierarchyView, viewData);
+                if (viewOk) {
+                    m_context->UploadDataToBuffer(m_hierarchyViewBuffer,
+                                                  &viewData,
+                                                  sizeof(viewData),
+                                                  smvk::PipelineStageBit_Compute,
+                                                  smvk::AccessFlags::ShaderRead);
+                    const uint64_t countsBda =
+                        m_context->GetBufferDeviceAddress(m_hierarchyCountsBuffer);
+                    const uint64_t expandedBda =
+                        m_context->GetBufferDeviceAddress(m_hierarchyExpandedBuffer);
+                    const uint64_t verdictBda =
+                        m_context->GetBufferDeviceAddress(m_hierarchyVerdictBuffer);
+                    const uint64_t viewBda =
+                        m_context->GetBufferDeviceAddress(m_hierarchyViewBuffer);
+                    tour::gpu_scene::HierarchyCullPush cullPush{};
+                    cullPush.placements = sceneAddrs.hierarchyInstances;
+                    cullPush.counts = countsBda;
+                    cullPush.view = viewBda;
+                    cullPush.countsInfo[0] = placementCount;
+                    cullPush.countsInfo[1] = 0u;
+                    cullPush.countsInfo[2] = 0u;
+                    cullPush.countsInfo[3] = 0u;
+                    tour::gpu_scene::HierarchyExpandPush expandPush{};
+                    expandPush.placements = sceneAddrs.hierarchyInstances;
+                    expandPush.nodes = sceneAddrs.hierarchyTransforms;
+                    expandPush.counts = countsBda;
+                    expandPush.persistent = sceneAddrs.instances;
+                    expandPush.expanded = expandedBda;
+                    expandPush.countsInfo[0] = placementCount;
+                    expandPush.countsInfo[1] = maxStride;
+                    expandPush.countsInfo[2] = m_gpuSceneDatabase.instances.LiveCount();
+                    expandPush.countsInfo[3] = 0u;
+                    tour::gpu_scene::HierarchyInstanceCullPush instCullPush{};
+                    instCullPush.instances = expandedBda;
+                    instCullPush.verdicts = verdictBda;
+                    instCullPush.view = viewBda;
+                    const uint32_t totalRows = m_gpuSceneDatabase.instances.LiveCount() + flatCount;
+                    instCullPush.counts[0] = 0u;
+                    instCullPush.counts[1] = totalRows;
+                    instCullPush.counts[2] = 0u;
+                    instCullPush.counts[3] = 0u;
+                    auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyExpand");
+                    HierarchyExpandFrame& frame =
+                        m_rendergraph->PassFrameData<HierarchyExpandFrame>(pass);
+                    frame.cullProgram = &m_hierarchyCullProgram;
+                    frame.expandProgram = &m_hierarchyExpandProgram;
+                    frame.instanceCullProgram = &m_hierarchyInstanceCullProgram;
+                    frame.cullPush = cullPush;
+                    frame.expandPush = expandPush;
+                    frame.instanceCullPush = instCullPush;
+                    frame.cullGroups = (placementCount + 63u) / 64u;
+                    frame.expandGroups = (totalRows + 63u) / 64u;
+                    frame.instanceCullGroups = (totalRows + 63u) / 64u;
+                    pass.SetRecordFn(&RecordHierarchyExpand);
+                    m_hierarchyPlacementCount = placementCount;
+                    m_hierarchyMaxStride = maxStride;
+                    if (m_frameCounter % 60u == 0u)
+                        std::fprintf(stderr,
+                                     "[GpuSceneHierarchy] placements=%u stride=%u "
+                                     "flat=%u dispatched\n",
+                                     placementCount,
+                                     maxStride,
+                                     flatCount);
+                }
+            }
+        }
+    }
     // The coarse VOLUMETRIC shadow tile's dedicated view (the fog
     // god-ray ortho - shadow.vert's renderViewIndex path, the single
     // VP source; a plain AllocateView with no cascade/spot flag so

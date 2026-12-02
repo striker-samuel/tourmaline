@@ -54,6 +54,7 @@
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_raster_geometry.h>
 #include <Engine/Renderer/gpu_scene_raster_ownership.h>
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
@@ -2633,6 +2634,31 @@ class WorldRenderer : public IRenderer {
     // verdicts, feeding the existing compact/work/raster chain (production).
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuVisibilityExpandModule{};
     smvk::ShaderProgram m_gpuVisibilityExpandProgram{};
+    // Hierarchical (sub-hierarchy) instancing chain: placement cull -> prefix
+    // scan -> expansion -> direct instance cull, materializing the shared
+    // range's synthetic instances for the work/raster stages.
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyCullModule{};
+    smvk::ShaderProgram m_hierarchyCullProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyPrefixModule{};
+    smvk::ShaderProgram m_hierarchyPrefixProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyExpandModule{};
+    smvk::ShaderProgram m_hierarchyExpandProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyInstanceCullModule{};
+    smvk::ShaderProgram m_hierarchyInstanceCullProgram{};
+    // Transient buffers for the hierarchy expansion (placement counts, prefix
+    // offsets, and the expanded synthetic instances), lazily allocated per
+    // frame and grown to the current placement/stride counts.
+    smvk::Holder<smvk::BufferHandle> m_hierarchyCountsBuffer{};
+    uint32_t m_hierarchyCountsCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyOffsetsBuffer{};
+    uint32_t m_hierarchyOffsetsCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyExpandedBuffer{};
+    uint32_t m_hierarchyExpandedCapacity = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyVerdictBuffer{};
+    uint32_t m_hierarchyVerdictCapacity = 0;
+    uint32_t m_hierarchyPlacementCount = 0;
+    uint32_t m_hierarchyMaxStride = 0;
+    smvk::Holder<smvk::BufferHandle> m_hierarchyViewBuffer{};
     // Opt-in GPU Scene task/amplification + mesh raster path.
     // CPU admission keeps the indexed renderer as an all-scene fallback:
     // no partial submesh ownership or double draws.

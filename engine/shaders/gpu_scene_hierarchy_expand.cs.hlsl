@@ -3,9 +3,11 @@
 
 // Hierarchical (sub-hierarchy) instancing: expand each HierarchyInstance
 // placement into per-node synthetic GpuSceneInstance rows, composing
-// world = placement * local in-shader. The output is COMPACTED by the
-// placement cull + prefix scan: a culled placement contributes zero rows, so
-// the expanded stream only contains the visible placements' nodes.
+// world = placement * local in-shader. The output stream is laid out as
+// [non-cell rows (copied), synthetic rows (flat placement * stride + nodeIdx)];
+// culled placements and group nodes are written as not-alive rows. The result
+// is a single transient instance buffer the work/raster stages read instead of
+// the persistent flat table.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
@@ -20,50 +22,75 @@ struct GpuSceneHierarchyTransforms {
 struct GpuSceneExpandedInstances {
     GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
 };
-struct GpuScenePlacementOffsets {
+struct GpuScenePlacementCounts {
     uint values[1024];
 };
 
 struct GpuSceneHierarchyExpandPush {
     GPU_PTR_READ(GpuSceneHierarchyInstances) placements;
     GPU_PTR_READ(GpuSceneHierarchyTransforms) nodes;
-    GPU_PTR_READ(GpuScenePlacementOffsets) offsets;
+    GPU_PTR_READ(GpuScenePlacementCounts) counts;
+    GPU_PTR_READ(GpuSceneExpandedInstances) persistent; // the flat non-cell rows
     GPU_PTR_WRITE(GpuSceneExpandedInstances) expanded;
-    uint4 counts; // x placementCount, y stride (max nodes), z/w reserved
+    uint4 countsInfo; // x placementCount, y stride, z nonCellCount, w reserved
 };
 GPU_PUSH(GpuSceneHierarchyExpandPush, pcS);
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint flat = tid.x;
-    const uint stride = pcS.counts.y;
-    if (stride == 0u)
-        return;
-    const uint placement = flat / stride;
-    const uint nodeIdx = flat % stride;
-    if (placement >= pcS.counts.x)
-        return;
+    const uint nonCell = pcS.countsInfo.z;
+    GpuSceneInstanceRow empty;
+    empty.value = (GpuSceneInstance)0;
+    empty.identity = uint4(0, 0, 0, 0);
 
+    // Copy the flat non-cell rows verbatim (they keep their slots).
+    if (flat < nonCell) {
+        const GpuSceneInstanceRow row = pcS.persistent.Get().rows[flat];
+        pcS.expanded.Get().rows[flat] = row;
+        return;
+    }
+
+    const uint stride = pcS.countsInfo.y;
+    if (stride == 0u) {
+        pcS.expanded.Get().rows[flat] = empty;
+        return;
+    }
+    const uint local = flat - nonCell;
+    const uint placement = local / stride;
+    const uint nodeIdx = local % stride;
+
+    if (placement >= pcS.countsInfo.x) {
+        pcS.expanded.Get().rows[flat] = empty;
+        return;
+    }
+    if (pcS.counts.Get().values[placement] == 0u) {
+        pcS.expanded.Get().rows[flat] = empty;
+        return;
+    }
     const GpuSceneHierarchyInstanceRow pRow = pcS.placements.Get().rows[placement];
-    if (pRow.identity.y != 1u)
+    if (pRow.identity.y != 1u) {
+        pcS.expanded.Get().rows[flat] = empty;
         return;
+    }
     const GpuSceneHierarchyInstance p = pRow.value;
-    if (nodeIdx >= p.hierarchyCount)
+    if (nodeIdx >= p.hierarchyCount) {
+        pcS.expanded.Get().rows[flat] = empty;
         return;
-    // Culled placements are not written at all (their prefix count is zero).
-    if (pcS.offsets.Get().values[placement + 1] == pcS.offsets.Get().values[placement])
-        return;
-
+    }
     const GpuSceneHierarchyTransformRow nRow = pcS.nodes.Get().rows[p.transformStart + nodeIdx];
-    if (nRow.identity.y != 1u)
+    if (nRow.identity.y != 1u) {
+        pcS.expanded.Get().rows[flat] = empty;
         return;
+    }
     const GpuSceneHierarchyTransform node = nRow.value;
-    if (node.refs.x == 0xFFFFFFFFu)
-        return; // group node: no renderable row
-
+    if (node.refs.x == 0xFFFFFFFFu) {
+        pcS.expanded.Get().rows[flat] = empty;
+        return;
+    }
     const GpuSceneInstance synth = GpuSceneComposeHierarchyInstance(p, node);
     GpuSceneInstanceRow result;
     result.value = synth;
     result.identity = uint4(0, 1, 0, 0); // generation 0, alive 1
-    pcS.expanded.Get().rows[pcS.offsets.Get().values[placement] + nodeIdx] = result;
+    pcS.expanded.Get().rows[flat] = result;
 }
