@@ -207,7 +207,12 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         if (c.a.y==0u || c.a.y>0x55555555u || c.a.x>INVALID-pc.indexBase)
             return;
         bool keep=true;
-        if (sp.viewValid!=0u) {
+        // Skinned instances: the cluster's bind-pose sphere/cone/bounds are
+        // unsafe for an animated pose, so keep every meshlet (conservative —
+        // the same "skip cone+HZB for skinned" rule the task/mesh shader
+        // applies). The deformed-bounds cull is the documented follow-up.
+        const bool skinned=(row.value.refs.w & GPU_SCENE_INSTANCE_SKINNED)!=0u;
+        if (!skinned && sp.viewValid!=0u) {
             const View view=pc.view.Get();
             keep=SphereVisible(c.b,row.value,view);
             if (keep && sp.coneEnabled!=0u && (w.detail.z&1u)==0u)
