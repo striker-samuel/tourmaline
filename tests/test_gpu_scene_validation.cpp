@@ -199,10 +199,11 @@ void CheckStableCompaction() {
 
 void CheckSubmeshWorkExpansion() {
     CHECK(sizeof(SceneSubmeshWork) == 32);
-    CHECK(sizeof(WorkSelectPush) == 144);
+    CHECK(sizeof(WorkSelectPush) == 160);
     CHECK(offsetof(WorkSelectPush, demand) == 64);
     CHECK(offsetof(WorkSelectPush, limits) == 80);
     CHECK(offsetof(WorkSelectPush, lodEyeBudget) == 112);
+    CHECK(offsetof(WorkSelectPush, stats) == 144);
     CHECK(sizeof(WorkPrefixPush) == 24);
     CHECK(sizeof(WorkScatterPush) == 64);
 
@@ -408,6 +409,23 @@ void CheckLegacyRebasing() {
     verdict = ReferenceCandidate(db, member.slot, frustum);
     CHECK(verdict.value.x == InvalidIndex && verdict.value.z == 0);
 }
+void CheckOrthographicShadowTexelScale() {
+    glm::mat4 vp(1.0f);
+    vp[0][0] = 0.02f;  // 100 world units across
+    vp[1][1] = -0.01f; // 200 world units vertically, flipped Y
+    const float scale = OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u);
+    CHECK(std::abs(scale - 20.48f) < 0.001f);
+    CHECK(std::abs(OrthographicTexelsPerWorldUnit(vp, 1024u, 2048u) - 10.24f) < 0.001f);
+    CHECK(OrthographicTexelsPerWorldUnit(vp, 0u, 2048u) == 0.0f);
+    vp[1][0] = 0.01f; // shear: conservative bound must exceed row norm
+    CHECK(OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u) > scale);
+    vp[2][3] = 1.0f; // perspective is deliberately unsupported
+    CHECK(OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u) == 0.0f);
+    vp[2][3] = 0.0f;
+    vp[0][0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u) == 0.0f);
+}
+
 void CheckGpuSceneRenderViews() {
     smvk::RenderViewSet source;
     const glm::mat4 vp(1.0f);
@@ -478,6 +496,7 @@ int main() {
     CheckProjectedErrorWorkSelection();
     CheckRasterPsoBins();
     CheckLegacyRebasing();
+    CheckOrthographicShadowTexelScale();
     CheckGpuSceneRenderViews();
     CheckGpuVisibilityFrameAbi();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);

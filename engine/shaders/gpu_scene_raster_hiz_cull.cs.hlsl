@@ -18,7 +18,7 @@
 #include "gpu_scene.hlsli"
 
 #define GS_RASTER_MAX_WORK 1048576u
-#define GS_RASTER_MAX_COMMANDS (4u * GS_RASTER_MAX_WORK)
+#define GS_RASTER_MAX_COMMANDS (8u * GS_RASTER_MAX_WORK)
 #define GS_RASTER_MAX_INSTANCES 4194304u
 
 struct RasterIndirectCommand {

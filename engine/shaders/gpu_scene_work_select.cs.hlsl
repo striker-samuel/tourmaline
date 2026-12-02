@@ -56,7 +56,7 @@ struct Push {
     uint4 limits; // candidates, groups, instance slots, mesh slots
     uint4 limits2; // lod slots, submesh slots, reserved, reserved
     float4 lodEyeBudget; // absolute float camera xyz, pixel budget w
-    float4 lodProjection; // viewport height, vertical FOV radians, enabled, reserved
+    float4 lodProjection; // viewport height, vertical FOV radians, enabled, orthographic texels/world (0 = perspective)
     GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
     uint statsEnabled;                  // 0 = skip the atomics
     uint statsPad;
@@ -107,7 +107,16 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const float3 bx = inst.value.basisX.xyz;
     const float3 by = inst.value.basisY.xyz;
     const float3 bz = inst.value.basisZ.xyz;
-    const float scale = max(length(bx), max(length(by), length(bz)));
+    const bool orthographic = pcW.lodProjection.w > 0.0f &&
+                              isfinite(pcW.lodProjection.w);
+    // Orthographic shadow mode uses a conservative spectral-norm bound
+    // (maximum absolute row sum of B^T B), including affine shear.
+    // Keep the existing perspective metric bit-for-bit unchanged.
+    const float xy = abs(dot(bx, by)), xz = abs(dot(bx, bz)), yz = abs(dot(by, bz));
+    const float scale = orthographic ?
+        sqrt(max(dot(bx,bx) + xy + xz,
+                 max(dot(by,by) + xy + yz, dot(bz,bz) + xz + yz))) :
+        max(length(bx), max(length(by), length(bz)));
     const float3 center =
         (inst.value.worldPosition.high.xyz - pcW.lodEyeBudget.xyz) +
         inst.value.worldPosition.low.xyz +
@@ -117,19 +126,16 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const float distance = max(length(center) - radius, 0.0f);
     const bool useError = pcW.lodProjection.z != 0.0f &&
         pcW.lodEyeBudget.w >= 0.0f && isfinite(pcW.lodEyeBudget.w) &&
-        pcW.lodProjection.x > 0.0f &&
-        pcW.lodProjection.y > 0.0f && pcW.lodProjection.y < 3.14159f &&
-        distance > 0.0f && isfinite(distance) &&
+        (orthographic || (pcW.lodProjection.x > 0.0f &&
+         pcW.lodProjection.y > 0.0f && pcW.lodProjection.y < 3.14159f &&
+         distance > 0.0f && isfinite(distance))) &&
         scale > 0.0f && isfinite(scale);
     // lodProjection.w selects the density metric: 0 = perspective (main view,
-    // pixels/world from viewport height + FOV + distance), 1 = ortho (shadow,
-    // x carries the precomputed texels/world for this cascade).
+    // pixels/world from viewport height + FOV + distance), > 0 = orthographic
+    // (shadow), where w carries the texels/world upper bound for this cascade.
     const float pixelsPerWorldUnit = useError ?
-        (pcW.lodProjection.w > 0.5f
-             ? pcW.lodProjection.x
-             : pcW.lodProjection.x /
-                   (2.0f * tan(pcW.lodProjection.y * 0.5f) * distance))
-        : 0.0f;
+        (orthographic ? pcW.lodProjection.w :
+         pcW.lodProjection.x / (2.0f * tan(pcW.lodProjection.y * 0.5f) * distance)) : 0.0f;
     WorkChoice selected = choice;
     uint selectedWork = 0u;
     bool found = false;

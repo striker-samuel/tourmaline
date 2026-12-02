@@ -192,7 +192,7 @@ struct WorkSelectPush {
     alignas(16) glm::uvec4 limits{0u};
     glm::uvec4 limits2{0u};
     glm::vec4 lodEyeBudget{0.0f};
-    glm::vec4 lodProjection{0.0f};
+    glm::vec4 lodProjection{0.0f}; // w = orthographic texels/world, 0 = perspective
     // Optional per-dispatch statistics sink (benchmark): the work-select
     // atomically histograms the selected LOD. statsEnabled==0 skips it.
     uint64_t stats = 0;

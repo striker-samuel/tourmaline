@@ -20885,7 +20885,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // its own Hi-Z with no temporal remainder/history.)
     if (s_gpuSceneTemporal && !m_gpuSceneMeshletCompactActive && m_gpuSceneRasterDrawActive &&
         temporalProgramsReady && !m_gpuScenePhysicalIndexedRanges.empty() &&
-        temporalCommands != 0 && temporalSlots != 0 && temporalCommands <= 4u * 1048576u &&
+        temporalCommands != 0 && temporalSlots != 0 &&
+        temporalCommands <= tour::gpu_scene::kRasterPipelineClassCount * 1048576u &&
         temporalSlots <= 4194304u) {
         const uint32_t previousFlight = m_gpuSceneRasterLastHistoryFlight;
         gpuHistoryValid =
