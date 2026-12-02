@@ -21,7 +21,7 @@ struct Meshes { Mesh rows[MAX_GEO]; };
 struct Indexed { uint count; uint first; int vertexOffset; uint flags; };
 struct Geometry { Indexed rows[MAX_GEO]; };
 struct Aliases { uint slots[MAX_GEO]; };
-struct Cluster { uint4 a; float4 b; float4 c; float4 d; };
+struct Cluster { uint4 a; float4 b; float4 c; float4 d; uint4 e; };
 struct Clusters { Cluster rows[MAX_CLUSTERS]; };
 struct Instances { GpuSceneInstanceRow rows[MAX_CLUSTERS]; };
 struct View { DoubleFloat3 origin; float4 planes[6]; };
@@ -123,19 +123,20 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                            m.first<=pc.clusterCount&&m.count<=pc.clusterCount-m.first;
     const bool fallback=!hasMeshlets;
     uint first=g.first, count=g.count,clusterId=INVALID;
+    int vertexOffset=g.vertexOffset;
     if (!fallback) {
         if (lane>=m.count) return;
         clusterId=m.first+lane;
-        // The host validates whole-submesh ownership at publication
-        // (RegisterMeshFromCooked/Upload fail-closed on ANY malformed
-        // cluster, and ResolveIndexedGeometry re-checks contiguity). A
-        // cluster reaching this lane is trusted: an invalid one is dropped
-        // rather than drawn as a whole-submesh fallback, which would
-        // duplicate every valid sibling cluster.
+        // Cluster indices are heap-global ids in the static index monoblock:
+        // they draw with vertexOffset 0 (see gfxbatchcull/gfxfilter, which
+        // emit firstIndex = clusterIndexBase + c.a.x, vertexOffset = 0). The
+        // native surface range (g) is a DIFFERENT index region and must never
+        // be compared against the cluster region. The host validates
+        // triCount/indexOffset at publication (fail-closed); only the cheap
+        // overflow guards remain. An invalid cluster is dropped, never drawn
+        // as a whole-submesh fallback that would duplicate valid siblings.
         const Cluster c=pc.clusters.Get().rows[clusterId];
-        const uint f=c.a.x+pc.indexBase,n=c.a.y*3u;
-        if (c.a.y==0u || c.a.y>0x55555555u || c.a.x>INVALID-pc.indexBase ||
-            f<g.first||n>g.count||f-g.first>g.count-n)
+        if (c.a.y==0u || c.a.y>0x55555555u || c.a.x>INVALID-pc.indexBase)
             return;
         if (pc.viewValid!=0u) {
             const View view=pc.view.Get();
@@ -143,9 +144,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             if (pc.coneEnabled!=0u && (w.detail.z&1u)==0u &&
                 ConeCulled(c,row.value,view)) return;
         }
-        first=f;count=n;
+        first=c.a.x+pc.indexBase;
+        count=c.a.y*3u;
+        vertexOffset=0;
     }
-    candidate.draw=uint4(first,count,asuint(g.vertexOffset),slot);
+    candidate.draw=uint4(first,count,asuint(vertexOffset),slot);
     candidate.meta=uint4(w.detail.z,clusterId,0u,0u);
     pc.candidates.Get().rows[i]=candidate;
 }
