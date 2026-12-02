@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -91,23 +94,45 @@ bool Uploader::Publish(smvk::ResourceManager& ctx, RenderDatabase& scene, uint32
     // The tables are independent publications. A failure retains pending
     // rows for the failing table; callers must NOT consume a partial frame
     // snapshot, and must retry Publish before recording GPU work.
-    return PublishTable(ctx, scene.meshes, impl_->meshes, flight, "GPU scene meshes") &&
-           PublishTable(ctx, scene.lods, impl_->lods, flight, "GPU scene LODs") &&
-           PublishTable(ctx, scene.submeshes, impl_->submeshes, flight, "GPU scene submeshes") &&
-           PublishTable(ctx, scene.instances, impl_->instances, flight, "GPU scene instances") &&
-           PublishTable(ctx,
-                        scene.hierarchyInstances,
-                        impl_->hierarchyInstances,
-                        flight,
-                        "GPU scene hierarchy instances") &&
-           PublishTable(ctx,
-                        scene.hierarchyTransforms,
-                        impl_->hierarchyTransforms,
-                        flight,
-                        "GPU scene hierarchy transforms") &&
-           PublishTable(ctx, scene.leaves, impl_->leaves, flight, "GPU scene leaves") &&
-           PublishTable(
-               ctx, scene.leafMembers, impl_->leafMembers, flight, "GPU scene leaf members");
+    const bool diag = [] {
+        const char* e = std::getenv("TOURMALINE_UPLOAD_DIAG");
+        return e && std::atoi(e) != 0;
+    }();
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok =
+        PublishTable(ctx, scene.meshes, impl_->meshes, flight, "GPU scene meshes") &&
+        PublishTable(ctx, scene.lods, impl_->lods, flight, "GPU scene LODs") &&
+        PublishTable(ctx, scene.submeshes, impl_->submeshes, flight, "GPU scene submeshes") &&
+        PublishTable(ctx, scene.instances, impl_->instances, flight, "GPU scene instances") &&
+        PublishTable(ctx,
+                     scene.hierarchyInstances,
+                     impl_->hierarchyInstances,
+                     flight,
+                     "GPU scene hierarchy instances") &&
+        PublishTable(ctx,
+                     scene.hierarchyTransforms,
+                     impl_->hierarchyTransforms,
+                     flight,
+                     "GPU scene hierarchy transforms") &&
+        PublishTable(ctx, scene.leaves, impl_->leaves, flight, "GPU scene leaves") &&
+        PublishTable(ctx, scene.leafMembers, impl_->leafMembers, flight, "GPU scene leaf members");
+    if (diag) {
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                .count();
+        std::fprintf(stderr,
+                     "[Upload] instances=%u (%.2f MB) hierarchyInst=%u hierarchyTransform=%u "
+                     "leaves=%u members=%u publishMs=%.3f\n",
+                     scene.instances.LiveCount(),
+                     double(scene.instances.Size()) * double(sizeof(Row<Instance>)) /
+                         (1024.0 * 1024.0),
+                     scene.hierarchyInstances.LiveCount(),
+                     scene.hierarchyTransforms.LiveCount(),
+                     scene.leaves.LiveCount(),
+                     scene.leafMembers.LiveCount(),
+                     ms);
+    }
+    return ok;
 }
 
 Addresses Uploader::DeviceAddresses(const smvk::ResourceManager& ctx, uint32_t flight) const {

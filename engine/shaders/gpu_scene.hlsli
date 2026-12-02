@@ -69,11 +69,14 @@ struct GpuSceneHierarchyInstance {
     float4 scale;     // xyz per-axis scale, w reserved
 };
 
-// One node's cell-root-relative transform (the transform range indexed by
-// HierarchyInstance.transformStart).
+// One node of a shared sub-hierarchy range: renderable identity (mesh,
+// material, bounds, flags — the fields Instance.refs/localSphere carry) plus
+// its cell-root-relative transform. Indexed by HierarchyInstance.transformStart.
 // GPU_STRUCT_NAME(GpuSceneHierarchyTransform)
 struct GpuSceneHierarchyTransform {
-    float4x4 local; // cell-root-relative transform
+    uint4 refs;         // mesh slot, mesh generation, material, flags
+    float4 localSphere; // xyz mesh-local center, w radius
+    float4x4 local;     // cell-root-relative transform
 };
 
 // Instance references are never draw IDs: generation must match the
@@ -99,3 +102,39 @@ struct GpuSceneHierarchyInstanceRow { GpuSceneHierarchyInstance value; uint4 ide
 struct GpuSceneHierarchyTransformRow { GpuSceneHierarchyTransform value; uint4 identity; };
 struct GpuSceneLeafRow { GpuSceneLeaf value; uint4 identity; };
 struct GpuSceneLeafMemberRow { GpuSceneLeafMember value; uint4 identity; };
+
+// The placement's LINEAR part, applied to a column vector: scale, then Z, Y,
+// X rotation (degrees) — the same T*Rx*Ry*Rz*S order as the CPU
+// ComposePlacement. Translation is added separately (split for precision).
+float3 GpuSceneHierarchyPlacementVector(GpuSceneHierarchyInstance placement, float3 v) {
+    float3 s, c;
+    sincos(radians(placement.rotate.xyz), s, c);
+    v *= placement.scale.xyz;
+    v = float3(c.z * v.x - s.z * v.y, s.z * v.x + c.z * v.y, v.z);
+    v = float3(c.y * v.x + s.y * v.z, v.y, -s.y * v.x + c.y * v.z);
+    return float3(v.x, c.x * v.y - s.x * v.z, s.x * v.y + c.x * v.z);
+}
+
+// Compose one node of a hierarchy placement into a full GpuSceneInstance:
+// world = placement * local. The node's renderable identity (mesh/material/
+// bounds/flags) comes from the HierarchyTransform row; the placement supplies
+// translate/rotate/scale. The translation is TwoSum-split so summing the cell's
+// large world origin and the small node offset does not lose precision.
+GpuSceneInstance GpuSceneComposeHierarchyInstance(GpuSceneHierarchyInstance placement,
+                                                  GpuSceneHierarchyTransform node) {
+    GpuSceneInstance result;
+    result.refs = node.refs;
+    result.localSphere = node.localSphere;
+    result.userData = 0;
+    result.reserved = uint3(0, 0, 0);
+    result.basisX = float4(GpuSceneHierarchyPlacementVector(placement, mul(node.local, float4(1, 0, 0, 0)).xyz), 0);
+    result.basisY = float4(GpuSceneHierarchyPlacementVector(placement, mul(node.local, float4(0, 1, 0, 0)).xyz), 0);
+    result.basisZ = float4(GpuSceneHierarchyPlacementVector(placement, mul(node.local, float4(0, 0, 1, 0)).xyz), 0);
+    const float3 offset = GpuSceneHierarchyPlacementVector(placement, mul(node.local, float4(0, 0, 0, 1)).xyz);
+    precise float3 high = placement.translate.xyz + offset;
+    precise float3 b = high - placement.translate.xyz;
+    precise float3 low = (placement.translate.xyz - (high - b)) + (offset - b);
+    result.worldPosition.high = float4(high, 0);
+    result.worldPosition.low = float4(low, 0);
+    return result;
+}

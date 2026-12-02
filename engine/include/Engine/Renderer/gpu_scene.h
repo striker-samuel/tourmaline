@@ -170,13 +170,16 @@ struct alignas(16) HierarchyInstance {
     glm::vec4 scale{1.0f};     // xyz per-axis scale, w reserved
 };
 
-// One node's cell-root-relative transform within a shared sub-hierarchy range.
-// The HierarchyInstance.transformStart indexes this table; the GPU composes
-// world = placement * local (placement = the instance's translate/rotate/scale,
-// local = this row).
+// One node of a shared sub-hierarchy range: its renderable identity (mesh,
+// material, bounds, flags — the same fields Instance.refs/localSphere carry)
+// plus its cell-root-relative transform. The HierarchyInstance.transformStart
+// indexes this table; the GPU composes world = placement * local (placement =
+// the instance's translate/rotate/scale, local = this row's `local`).
 GPU_STRUCT_NAME(GpuSceneHierarchyTransform)
 struct alignas(16) HierarchyTransform {
-    glm::mat4 local{1.0f}; // cell-root-relative transform
+    glm::uvec4 refs{InvalidIndex}; // mesh slot, mesh generation, material, flags
+    glm::vec4 localSphere{0.0f};   // xyz mesh-local center, w radius
+    glm::mat4 local{1.0f};         // cell-root-relative transform
 };
 
 // A leaf is cullable only if EVERY member has a valid, conservative
@@ -203,7 +206,7 @@ static_assert(sizeof(Mesh) == 16 && sizeof(Lod) == 16);
 static_assert(sizeof(Submesh) == 16 && sizeof(Instance) == 128);
 static_assert(sizeof(Leaf) == 64 && sizeof(LeafMember) == 16);
 static_assert(sizeof(HierarchyInstance) == 64);
-static_assert(sizeof(HierarchyTransform) == 64);
+static_assert(sizeof(HierarchyTransform) == 96);
 static_assert(sizeof(Row<Mesh>) == 32);
 static_assert(sizeof(Row<Lod>) == 32);
 static_assert(sizeof(Row<Submesh>) == 32);
@@ -211,7 +214,7 @@ static_assert(sizeof(Row<Instance>) == 144);
 static_assert(sizeof(Row<Leaf>) == 80);
 static_assert(sizeof(Row<LeafMember>) == 32);
 static_assert(sizeof(Row<HierarchyInstance>) == 80);
-static_assert(sizeof(Row<HierarchyTransform>) == 80);
+static_assert(sizeof(Row<HierarchyTransform>) == 112);
 static_assert(offsetof(Row<Instance>, identity) == 128);
 static_assert(offsetof(Instance, userData) == 112);
 static_assert(std::is_trivially_copyable_v<Row<Instance>>);
