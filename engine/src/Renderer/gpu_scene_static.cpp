@@ -295,6 +295,17 @@ uint32_t RegisterMeshFromCooked(StaticGeometry& s,
             return UINT32_MAX;
         if (m.triangleOffset + m.triangleCount * 3 > (uint32_t)cooked.triangles.size())
             return UINT32_MAX;
+        // Every local triangle id must index within this meshlet's vertex
+        // window. AppendMeshlet would otherwise silently drop the meshlet,
+        // leaving a gap in the contiguous cluster stream and breaking the
+        // whole-submesh ownership contract the shader now trusts. Reject
+        // the whole mesh instead (fail-closed), never a partial meshlet
+        // partition.
+        const uint8_t* localTris = cooked.triangles.data() + m.triangleOffset;
+        for (uint32_t i = 0; i < m.triangleCount * 3; ++i) {
+            if (localTris[i] >= m.vertexCount)
+                return UINT32_MAX;
+        }
     }
     const uint32_t clusterStart = (uint32_t)s.clusters.size();
     const uint32_t meshIndex = (uint32_t)s.meshes.size();

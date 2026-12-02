@@ -126,27 +126,24 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     if (!fallback) {
         if (lane>=m.count) return;
         clusterId=m.first+lane;
+        // The host validates whole-submesh ownership at publication
+        // (RegisterMeshFromCooked/Upload fail-closed on ANY malformed
+        // cluster, and ResolveIndexedGeometry re-checks contiguity). A
+        // cluster reaching this lane is trusted: an invalid one is dropped
+        // rather than drawn as a whole-submesh fallback, which would
+        // duplicate every valid sibling cluster.
         const Cluster c=pc.clusters.Get().rows[clusterId];
-        if (c.a.y==0u || c.a.y>0x55555555u ||
-            c.a.x>INVALID-pc.indexBase) {
-            // Invalid meshlet metadata: fail open with a whole-submesh
-            // draw. This may duplicate valid clusters but never loses a
-            // triangle. Publication should validate metadata beforehand.
-            clusterId=INVALID;
-        } else {
-            const uint f=c.a.x+pc.indexBase,n=c.a.y*3u;
-            if (f<g.first||n>g.count||f-g.first>g.count-n) {
-                clusterId=INVALID;
-            } else {
-                if (pc.viewValid!=0u) {
-                    const View view=pc.view.Get();
-                    if (!SphereVisible(c.b,row.value,view)) return;
-                    if (pc.coneEnabled!=0u && (w.detail.z&1u)==0u &&
-                        ConeCulled(c,row.value,view)) return;
-                }
-                first=f;count=n;
-            }
+        const uint f=c.a.x+pc.indexBase,n=c.a.y*3u;
+        if (c.a.y==0u || c.a.y>0x55555555u || c.a.x>INVALID-pc.indexBase ||
+            f<g.first||n>g.count||f-g.first>g.count-n)
+            return;
+        if (pc.viewValid!=0u) {
+            const View view=pc.view.Get();
+            if (!SphereVisible(c.b,row.value,view)) return;
+            if (pc.coneEnabled!=0u && (w.detail.z&1u)==0u &&
+                ConeCulled(c,row.value,view)) return;
         }
+        first=f;count=n;
     }
     candidate.draw=uint4(first,count,asuint(g.vertexOffset),slot);
     candidate.meta=uint4(w.detail.z,clusterId,0u,0u);
