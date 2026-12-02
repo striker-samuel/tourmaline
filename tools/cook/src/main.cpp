@@ -5057,6 +5057,13 @@ int Run(const CookArgs& c) {
                     }
                     continue;
                 }
+                // Shadow-only proxy levels (the AABB box) survive regardless of
+                // world-space eligibility: they are 12 tris and selected only by
+                // the shadow pass, so a source-small mesh scaled down still wants
+                // its box in the far cascades. CookLodSiblings never regenerates
+                // them, so dropping them here silently loses the proxy.
+                if (lod.shadowOnly)
+                    continue;
                 const auto base = owner->FindMeshByUri(smvk::BaseMeshUriForLod(uri));
                 if (base && eligibleMeshes.contains(base->index()))
                     continue;
