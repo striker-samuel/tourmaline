@@ -17542,15 +17542,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          static_cast<float>(CascadeTileExtent().height)});
     // Hierarchical instancing: expand the shared ranges into synthetic
     // instances (placement cull -> flat expand -> direct instance cull) so
-    // the cells render from the shared node range + placements. Mirrors the
-    // sync-level "don't inline" gate: the hierarchy tables are ALWAYS
-    // published (the sync emits them regardless), so the renderer must gate
-    // the expansion on the same env pin the sync used to skip the flat cell
-    // rows — otherwise the cells would be drawn twice (flat + expanded).
-    static const bool s_hierarchyRender = [] {
-        const char* e = std::getenv("TOURMALINE_HIERARCHY_RENDER");
-        return e && std::atoi(e) != 0;
-    }();
+    // the cells render from the shared node range + placements. This is the
+    // default render path; it only engages when the sync published hierarchy
+    // placements (placementCount != 0), so scenes without `-instance` sources
+    // fall through to the CPU coarse-selector path unchanged.
     const glm::dvec3 hierarchyOrigin(m_cameraPositioner.cameraPosition_);
     const tour::gpu_scene::RelativeFrustum hierarchyView =
         tour::gpu_scene::LegacyRelativeFrustum(m_renderViews.Get(mainRenderView), hierarchyOrigin);
@@ -17561,7 +17556,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                      "[HierarchyDiag] placements=%u transforms=%u\n",
                      placementCount,
                      transformCount);
-    if (s_hierarchyRender && placementCount != 0 && transformCount != 0) {
+    if (placementCount != 0 && transformCount != 0) {
         uint32_t maxStride = 0;
         for (const auto& row : m_gpuSceneDatabase.hierarchyInstances.Rows()) {
             if (row.identity.y != 1u)
