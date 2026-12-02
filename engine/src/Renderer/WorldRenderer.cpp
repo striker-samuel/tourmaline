@@ -19136,7 +19136,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         }
                         m_gpuSceneMeshletTemporalActive = meshletTemporalActive;
                         m_gpuSceneMeshletPlan = meshletPlan;
-                        m_gpuSceneMeshletScatterParams = scatterParams;
                     }
                 }
                 // The admitted generation is a *per-flight* GPU input:

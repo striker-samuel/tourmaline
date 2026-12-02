@@ -2754,7 +2754,6 @@ class WorldRenderer : public IRenderer {
     bool m_gpuSceneMeshletTemporalActive = false;
     tour::gpu_scene::TaskMeshTemporalFrame m_gpuSceneMeshletTemporalFrame{};
     tour::gpu_scene::CandidateValidator::MeshletCompactPlan m_gpuSceneMeshletPlan{};
-    tour::gpu_scene::MeshletScatterParams m_gpuSceneMeshletScatterParams{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterVsModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterFsModule{};
     smvk::ShaderProgram m_gpuSceneRasterProgram{};
