@@ -627,6 +627,15 @@ JoltPhysics). After cloning or pulling:
 The rest of `external/` is vendored content (trimmed/patched trees,
 binary packages — see `THIRD_PARTY_NOTICES.md`).
 
+**No Git LFS.** This repository does not use Git LFS — there is no
+`.gitattributes` LFS config and nothing is `lfs`-tracked. Authored
+binary content (`.gltf`/`.glb` models, `.material` files, textures,
+paks, `.tapp` releases) is committed as ordinary Git objects; the large
+build-time artifacts (`.pak`/`.tapp`/`.spv` output, staging trees,
+fetched third-party archives) are generated or downloaded, not stored in
+the repo. Do not add an LFS pointer or an LFS tracking rule; keep new
+assets as normal tracked files.
+
 ## Shaders
 
 - Source: `engine/shaders/` (HLSL, compiled by DXC via
