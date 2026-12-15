@@ -155,17 +155,31 @@ provider uses an upper bound of candidate indices plus one resident root
 page per requested cell, which callers may override when they know
 cooked-page byte sizes.
 
+**Lifecycle accounting (landed):** reservations move through
+`Loading → Ready → Retiring → Freed`. `Retire` marks logical retirement
+without returning the GPU credit — a Retiring entry still consumes memory
+and blocks admission until `Free` (physical reclamation after the GPU
+fence) runs. `Release` remains the immediate abort for failed loads,
+cancellation and teleports. The Scene provider retires via `Retire` and
+exposes `CompleteRetirement` for the host's deferred-retirement fence.
+
+**Global priority admission (landed, v1):** `Reserve` carries a priority;
+when a request cannot fit, it displaces the lowest-priority IN-FLIGHT
+(Loading) reservation to admit higher-urgency work regardless of provider
+registration order, and reports the displaced key through the
+`EvictionSink` so the owning provider cancels that load. Resident and
+retiring allocations are never displaced.
+
 **Important limitations:** this is admission reservation accounting,
 not measured Vulkan allocation enforcement. The Scene/Map legacy Cluster
 loader has not been migrated to authoritative GPU resource size reporting.
-Environment global shape/look GPU buffers, other provider caches, staging
-transients, and deferred GPU retirement are also not yet charged to this
-pool. The current scheduler's provider iteration still decides which
-provider reaches the budget first; global cross-provider priority dispatch
-and hardware-validated memory ceilings remain follow-up integration work.
-Do not claim that setting a finite `maxResidentGpuBytes` caps total device
-VRAM until every physical allocator registers and releases allocations
-after the GPU retirement fences.
+Environment global shape/look GPU buffers, other provider caches, and
+staging transients are also not yet charged to this pool. Cross-provider
+displacement currently targets in-flight loads only; resident-content
+preemption and hardware-validated memory ceilings remain follow-up
+integration work. Do not claim that setting a finite `maxResidentGpuBytes`
+caps total device VRAM until every physical allocator registers and
+releases allocations after the GPU retirement fences.
 
 ## Shared request ticket lifecycle (post-#266 cleanup)
 

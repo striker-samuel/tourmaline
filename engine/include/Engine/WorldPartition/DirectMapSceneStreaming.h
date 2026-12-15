@@ -6,14 +6,28 @@
 // the source must supply a decoded immutable Scene, stable resource leases,
 // and valid World resource bindings before the hierarchy is published.
 // Unsupported component types fail through World::InstantiateSceneHierarchy.
+//
+// ASYNC MODEL: tile page IO (ReadMapTile) and per-placement Scene resolution
+// run OFF the render thread on a single dedicated worker. The worker never
+// touches World; it only produces resolved, resource-backed scene payloads.
+// The render thread PUBLISHES at a safe point — the provider's pre-dispatch
+// frame hook folds completed tiles (InstantiateSceneHierarchy, batched into
+// one World scene transaction per tile, then Activate) inside CommitFrame.
+// Generation-tagged requests make a stale result from an aborted/unbound
+// stream a no-op. This is the ScenePageStreamer's Enqueue/FoldCompleted
+// discipline carried forward for the direct path.
 #include <Engine/App/world.h>
 #include <Engine/WorldPartition/SceneTileProvider.h>
 #include <Engine/WorldPartition/map_tile_pak.h>
 
+#include <algorithm>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,9 +39,10 @@ struct DirectScenePayload {
     tour::transformhierarchy::WorldSceneResourceMap resources;
 };
 
-// All callbacks run on the update thread. No GPU resource lifetime may end
-// before the host's deferred retirement fence. The scene resolver must not
-// mutate World; it prepares independent resource-backed scene data only.
+// All World-mutating publication runs on the render thread. No GPU resource
+// lifetime may end before the host's deferred retirement fence. The scene
+// resolver must not mutate World AND must be safe to call on the worker
+// thread; it prepares independent resource-backed scene data only.
 class DirectMapSceneStreaming {
   public:
     using ResolveScene = std::function<bool(uint64_t, DirectScenePayload&, std::string&)>;
@@ -35,10 +50,25 @@ class DirectMapSceneStreaming {
     DirectMapSceneStreaming(tour::World& world, ResolveScene resolve)
         : world_(world), resolve_(std::move(resolve)) {
         provider_.SetCallbacks([this](const SceneTileDescriptor& d,
-                                      DesiredResidency,
-                                      uint64_t ticket) { Load(d, ticket); },
+                                      DesiredResidency desired,
+                                      float priority,
+                                      uint64_t ticket) { Load(d, desired, priority, ticket); },
                                [this](const SceneTileDescriptor& d) { return Retire(d.tile); });
+        provider_.SetFrameCallback([this](uint64_t) { DrainCompleted(); });
+        worker_ = std::thread([this] { WorkerMain(); });
     }
+
+    ~DirectMapSceneStreaming() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        cvRequest_.notify_all();
+        if (worker_.joinable())
+            worker_.join();
+    }
+    DirectMapSceneStreaming(const DirectMapSceneStreaming&) = delete;
+    DirectMapSceneStreaming& operator=(const DirectMapSceneStreaming&) = delete;
 
     SceneTileProvider& Provider() {
         return provider_;
@@ -55,6 +85,10 @@ class DirectMapSceneStreaming {
     size_t PersistentInstanceCount() const {
         return persistent_.size();
     }
+    // Tiles enqueued or being read/resolved on the worker, not yet published.
+    size_t InFlightTileCount() const {
+        return inFlight_.size();
+    }
 
     // Reader and resolver must outlive the binding; borrowed provider must
     // be unregistered from WorldPartition before this object is destroyed.
@@ -65,7 +99,7 @@ class DirectMapSceneStreaming {
             return false;
         }
         if (ActiveMap() || provider_.ResidentCount() || provider_.PendingCount() ||
-            !active_.empty() || !persistent_.empty() || !orphaned_.empty()) {
+            !active_.empty() || !persistent_.empty() || !orphaned_.empty() || !inFlight_.empty()) {
             error_ = "retire the prior Map before binding a replacement";
             return false;
         }
@@ -80,8 +114,20 @@ class DirectMapSceneStreaming {
             error_ = "World already owns a different active Map's instances";
             return false;
         }
+        // Persistent placements resolve + instantiate synchronously at bind
+        // (a one-time cost), batched into ONE World scene transaction.
+        std::vector<ResolvedPlacement> resolved;
+        std::string resolveErr;
+        if (!ResolvePlacements(persistent, resolved, resolveErr)) {
+            error_ = resolveErr;
+            world_.SetActiveMapIdentity(0);
+            return false;
+        }
         std::vector<uint64_t> created;
-        if (!InstantiateRecords(persistent, created)) {
+        world_.BeginSceneTransaction();
+        const bool instantiated = InstantiateResolved(std::move(resolved), created);
+        world_.EndSceneTransaction();
+        if (!instantiated) {
             if (!Rollback(created))
                 orphaned_ = std::move(created);
             if (orphaned_.empty())
@@ -105,6 +151,17 @@ class DirectMapSceneStreaming {
     // the host continues to own GPU fences for all referenced assets.
     bool UnbindMap() {
         error_.clear();
+        // Cancel outstanding async work: bump the generation so any in-flight
+        // result is discarded, then wait for the worker to drain before
+        // touching reader_ or retiring anything.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++generation_;
+            pending_.clear();
+        }
+        WaitForWorkerIdle();
+        DrainCompleted(); // discards stale (pre-unbind) results
+        inFlight_.clear();
         provider_.OnStreamingInterests(nullptr, 0);
         provider_.RetireFrame(0);
         if (!active_.empty()) {
@@ -125,7 +182,78 @@ class DirectMapSceneStreaming {
         return true;
     }
 
+    // Deterministic completion for tests and teardown (never the per-frame
+    // hot path): WaitForWorkerIdle blocks until the worker has drained every
+    // enqueued request; DrainCompleted folds finished results into the World
+    // (render-thread publication — the same fold the frame hook runs).
+    void WaitForWorkerIdle() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cvIdle_.wait(lock, [this] { return pending_.empty() && !busy_; });
+    }
+    // Folds every finished worker result (render-thread publication): wanted
+    // tiles are batch-instantiated + activated in one World transaction.
+    void DrainCompleted() {
+        std::vector<LoadResult> results;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            results.swap(done_);
+        }
+        for (LoadResult& r : results) {
+            inFlight_.erase(r.tile);
+            if (r.generation != generation_)
+                continue; // stale: a rebind/unbind aborted this tile mid-flight
+            // Interest may have dropped while the worker was reading: the
+            // provider cancels the ticket + releases the reservation in its
+            // RetireFrame, so drop the result without paying instantiate.
+            if (!provider_.IsWanted(r.tile, r.ticket))
+                continue;
+            if (!r.ok) {
+                error_ = r.error;
+                provider_.ResetPending(r.tile, r.ticket); // retry next frame
+                continue;
+            }
+            std::vector<uint64_t> created;
+            world_.BeginSceneTransaction();
+            const bool instantiated = InstantiateResolved(std::move(r.placements), created);
+            world_.EndSceneTransaction();
+            if (!instantiated) {
+                if (!Rollback(created))
+                    orphaned_.insert(orphaned_.end(), created.begin(), created.end());
+                provider_.ResetPending(r.tile, r.ticket);
+                continue;
+            }
+            if (!provider_.Activate(r.tile, r.ticket)) {
+                // A late completion may not resurrect a tile no longer wanted.
+                if (!Rollback(created))
+                    orphaned_.insert(orphaned_.end(), created.begin(), created.end());
+                continue;
+            }
+            active_.emplace(r.tile, std::move(created));
+        }
+    }
+
   private:
+    struct ResolvedPlacement {
+        uint64_t sceneAssetId = 0;
+        glm::dmat4 worldTransform{1.0};
+        DirectScenePayload payload;
+    };
+    struct LoadRequest {
+        WorldTileKey tile;
+        uint64_t ticket = 0;
+        uint64_t generation = 0;
+        float priority = 1.0f;
+        const smvk::PakReader* reader = nullptr;
+    };
+    struct LoadResult {
+        WorldTileKey tile;
+        uint64_t ticket = 0;
+        uint64_t generation = 0;
+        bool ok = false;
+        std::string error;
+        std::vector<ResolvedPlacement> placements;
+    };
+
     bool Rollback(std::vector<uint64_t>& instances) {
         while (!instances.empty()) {
             if (!world_.RetireSceneHierarchy(instances.back())) {
@@ -137,24 +265,42 @@ class DirectMapSceneStreaming {
         return true;
     }
 
-    bool InstantiateRecords(const std::vector<tour::CookedMapPlacement>& placements,
-                            std::vector<uint64_t>& created) {
+    // Worker-side: resolve every placement into an independent, resource-
+    // backed scene payload. Never mutates World. Thread-safe: resolve_ is
+    // immutable after construction and must itself be World-free.
+    bool ResolvePlacements(const std::vector<tour::CookedMapPlacement>& placements,
+                           std::vector<ResolvedPlacement>& out,
+                           std::string& err) {
         for (const auto& placement : placements) {
             DirectScenePayload payload;
-            std::string err;
-            if (!resolve_(placement.sceneAssetId, payload, err) || !payload.scene) {
-                error_ = "Scene resolver failed for " + std::to_string(placement.sceneAssetId) +
-                         ": " + err;
+            std::string resolveErr;
+            if (!resolve_(placement.sceneAssetId, payload, resolveErr) || !payload.scene) {
+                err = "Scene resolver failed for " + std::to_string(placement.sceneAssetId) + ": " +
+                      resolveErr;
                 return false;
             }
+            out.push_back(ResolvedPlacement{
+                placement.sceneAssetId, placement.worldTransform, std::move(payload)});
+        }
+        return true;
+    }
+
+    // Render-side: publish a batch of resolved placements. On failure the
+    // already-created instance ids remain in `created` for the caller to
+    // roll back. The caller wraps the batch in a World scene transaction.
+    bool InstantiateResolved(std::vector<ResolvedPlacement> placements,
+                             std::vector<uint64_t>& created) {
+        for (auto& placement : placements) {
             // World performs exact typed-resource and unsupported-component
             // validation; no placeholder resources or dropped nodes.
-            const uint64_t instance = world_.InstantiateSceneHierarchy(*payload.scene,
-                                                                       placement.sceneAssetId,
-                                                                       placement.worldTransform,
-                                                                       std::move(payload.assets),
-                                                                       err,
-                                                                       &payload.resources);
+            std::string err;
+            const uint64_t instance =
+                world_.InstantiateSceneHierarchy(*placement.payload.scene,
+                                                 placement.sceneAssetId,
+                                                 placement.worldTransform,
+                                                 std::move(placement.payload.assets),
+                                                 err,
+                                                 &placement.payload.resources);
             if (!instance) {
                 error_ = "direct Scene publication failed: " + err;
                 return false;
@@ -164,7 +310,11 @@ class DirectMapSceneStreaming {
         return true;
     }
 
-    void Load(const SceneTileDescriptor& descriptor, uint64_t ticket) {
+    // Render thread: enqueue a tile read to the worker (no blocking IO here).
+    void Load(const SceneTileDescriptor& descriptor,
+              DesiredResidency,
+              float priority,
+              uint64_t ticket) {
         if (!orphaned_.empty()) {
             error_ = "unretired direct instances require cleanup before further loading";
             provider_.ResetPending(descriptor.tile, ticket);
@@ -175,25 +325,19 @@ class DirectMapSceneStreaming {
             provider_.ResetPending(descriptor.tile, ticket);
             return;
         }
-        std::vector<tour::CookedMapPlacement> records;
-        if (!tour::mapcook::ReadMapTile(*reader_, descriptor.tile, records)) {
-            error_ = "missing or corrupt Map tile";
-            provider_.ResetPending(descriptor.tile, ticket);
-            return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            pending_.push_back(
+                LoadRequest{descriptor.tile, ticket, generation_, priority, reader_});
+            std::stable_sort(
+                pending_.begin(), pending_.end(), [](const LoadRequest& a, const LoadRequest& b) {
+                    if (a.priority != b.priority)
+                        return a.priority > b.priority;
+                    return WorldTileKeyLess{}(a.tile, b.tile);
+                });
         }
-        std::vector<uint64_t> created;
-        if (!InstantiateRecords(records, created)) {
-            if (!Rollback(created))
-                orphaned_.insert(orphaned_.end(), created.begin(), created.end());
-            provider_.ResetPending(descriptor.tile, ticket);
-            return;
-        }
-        if (!provider_.Activate(descriptor.tile, ticket)) {
-            if (!Rollback(created))
-                orphaned_.insert(orphaned_.end(), created.begin(), created.end());
-            return;
-        }
-        active_.emplace(descriptor.tile, std::move(created));
+        cvRequest_.notify_one();
+        inFlight_[descriptor.tile] = ticket;
     }
 
     bool Retire(WorldTileKey tile) {
@@ -206,14 +350,69 @@ class DirectMapSceneStreaming {
         return true;
     }
 
+    void WorkerMain() {
+        for (;;) {
+            LoadRequest req;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                cvRequest_.wait(lock, [this] { return stop_ || !pending_.empty(); });
+                if (pending_.empty()) {
+                    if (stop_) {
+                        cvIdle_.notify_all();
+                        return;
+                    }
+                    continue;
+                }
+                // Highest-priority request first (kept sorted at enqueue).
+                req = std::move(pending_.front());
+                pending_.erase(pending_.begin());
+                busy_ = true;
+            }
+
+            // Blocking tile IO + Scene resolution on THIS thread only. The
+            // reader pointer is captured at enqueue; the render thread owns
+            // the reader's lifetime and joins this worker before release.
+            LoadResult result;
+            result.tile = req.tile;
+            result.ticket = req.ticket;
+            result.generation = req.generation;
+            std::vector<tour::CookedMapPlacement> records;
+            if (!req.reader || !tour::mapcook::ReadMapTile(*req.reader, req.tile, records)) {
+                result.ok = false;
+                result.error = "missing or corrupt Map tile";
+            } else {
+                result.ok = ResolvePlacements(records, result.placements, result.error);
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                busy_ = false;
+                done_.push_back(std::move(result));
+                if (pending_.empty())
+                    cvIdle_.notify_all();
+            }
+        }
+    }
+
     tour::World& world_;
     ResolveScene resolve_;
     const smvk::PakReader* reader_ = nullptr;
     SceneTileProvider provider_;
     std::map<WorldTileKey, std::vector<uint64_t>, WorldTileKeyLess> active_;
+    std::map<WorldTileKey, uint64_t, WorldTileKeyLess> inFlight_; // tile -> ticket
     std::vector<uint64_t> persistent_;
     std::vector<uint64_t> orphaned_; // failed rollback remains reachable for retry
     std::string error_;
+
+    std::thread worker_;
+    std::mutex mutex_;                  // guards pending_ + done_ + stop_ + busy_
+    std::condition_variable cvRequest_; // signaled on enqueue / stop
+    std::condition_variable cvIdle_;    // signaled when the worker drains
+    std::vector<LoadRequest> pending_;  // priority-ordered
+    std::vector<LoadResult> done_;      // drained by the render thread
+    bool stop_ = false;
+    bool busy_ = false; // worker mid-request
+    uint64_t generation_ = 0;
 };
 
 } // namespace engine::worldpartition

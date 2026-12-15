@@ -4,15 +4,29 @@
 #include <algorithm>
 #include <unordered_set>
 
-#include <Engine/WorldPartition/WorldPartition.h>
 #include <Engine/WorldPartition/StreamBudgetPool.h>
+#include <Engine/WorldPartition/WorldPartition.h>
 
 namespace engine::worldpartition {
 
-WorldPartition::WorldPartition() : budgets_(std::make_unique<StreamBudgetPool>()) {}
+WorldPartition::WorldPartition() : budgets_(std::make_unique<StreamBudgetPool>()) {
+    // Global arbitration: when the shared pool displaces a lower-priority
+    // in-flight reservation to admit higher-urgency work, route the displaced
+    // key to every provider so the owner can cancel that load. providers_ is
+    // populated by AddProvider before any Reserve can fire (during the first
+    // UpdateFrame), so reading it at call time is safe.
+    budgets_->SetEvictionSink([this](const StreamBudgetKey& key, float) {
+        for (IWorldStreamProvider* p : providers_)
+            p->OnReservationDisplaced(key);
+    });
+}
 WorldPartition::~WorldPartition() = default;
-StreamBudgetPool& WorldPartition::Budgets() { return *budgets_; }
-const StreamBudgetPool& WorldPartition::Budgets() const { return *budgets_; }
+StreamBudgetPool& WorldPartition::Budgets() {
+    return *budgets_;
+}
+const StreamBudgetPool& WorldPartition::Budgets() const {
+    return *budgets_;
+}
 
 void WorldPartition::AddProvider(IWorldStreamProvider* provider) {
     // Borrowed providers are registered at most once, including Release

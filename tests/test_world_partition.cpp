@@ -21,8 +21,8 @@
 #include <glm/glm.hpp>
 
 #include <Engine/Placement/placement_stream_provider.h>
-#include <Engine/WorldPartition/WorldPartition.h>
 #include <Engine/WorldPartition/StreamBudgetPool.h>
+#include <Engine/WorldPartition/WorldPartition.h>
 
 namespace wp = engine::worldpartition;
 
@@ -161,7 +161,8 @@ int main() {
         glm::ivec2 cachedCell(0);
         unsigned first = 0, count = 0, resolves = 0;
         const auto resolve = [&](glm::ivec2 cell, unsigned newFirst, unsigned newCount) {
-            if (live && !tileChanged(cachedCell, cell)) return;
+            if (live && !tileChanged(cachedCell, cell))
+                return;
             live = true;
             cachedCell = cell;
             first = newFirst;
@@ -177,8 +178,7 @@ int main() {
               "envzone.tile-cache-clears-unresident-range");
         resolve(kEnvZoneCellOutOfGrid, 0, 0);
         resolve(kEnvZoneCellOutOfGrid, 0, 0);
-        Check(count == 0 && resolves == 3,
-              "envzone.tile-cache-far-fallback-reuses-miss");
+        Check(count == 0 && resolves == 3, "envzone.tile-cache-far-fallback-reuses-miss");
     }
     {
         // Bounds math: cell (-1,-1) spans [-256,0) x [-256,0).
@@ -383,36 +383,25 @@ int main() {
         const wp::StreamBudgetKey scene{41, wp::StreamLayer::Scene, {0, 0}};
         const wp::StreamBudgetKey env{41, wp::StreamLayer::Environment, {0, 0}, {0, 0}};
         const wp::StreamBudgetKey other{41, wp::StreamLayer::Environment, {1, 0}, {4, 0}};
-        Check(!budgets.Reserve(scene, 0, 256),
-              "budget.reject-unknown-io-with-finite-cap");
-        Check(!budgets.Reserve(scene, 64, 0),
-              "budget.reject-unknown-vram-with-finite-cap");
-        Check(budgets.Reserve(scene, 64, 512),
-              "budget.scene-reservation");
-        Check(!budgets.Reserve(scene, 64, 512),
-              "budget.no-duplicate-reservation");
-        Check(budgets.Reserve(env, 64, 512),
-              "budget.environment-shares-pool");
-        Check(!budgets.Reserve(other, 1, 1),
-              "budget.blocks-over-capacity");
-        Check(budgets.InFlightIoBytes() == 128 &&
-              budgets.ReservedGpuBytes() == 1024 &&
-              budgets.InFlightRequests() == 2,
+        Check(!budgets.Reserve(scene, 0, 256), "budget.reject-unknown-io-with-finite-cap");
+        Check(!budgets.Reserve(scene, 64, 0), "budget.reject-unknown-vram-with-finite-cap");
+        Check(budgets.Reserve(scene, 64, 512), "budget.scene-reservation");
+        Check(!budgets.Reserve(scene, 64, 512), "budget.no-duplicate-reservation");
+        Check(budgets.Reserve(env, 64, 512), "budget.environment-shares-pool");
+        Check(!budgets.Reserve(other, 1, 1), "budget.blocks-over-capacity");
+        Check(budgets.InFlightIoBytes() == 128 && budgets.ReservedGpuBytes() == 1024 &&
+                  budgets.InFlightRequests() == 2,
               "budget.tracks-global-totals");
         Check(budgets.CompleteIo(scene) && budgets.InFlightIoBytes() == 64 &&
-              budgets.InFlightRequests() == 1,
+                  budgets.InFlightRequests() == 1,
               "budget.io-completion-frees-bandwidth");
-        Check(!budgets.Reserve(other, 1, 1),
-              "budget.gpu-cap-survives-io-completion");
+        Check(!budgets.Reserve(other, 1, 1), "budget.gpu-cap-survives-io-completion");
         Check(budgets.Release(scene) && budgets.ReservedGpuBytes() == 512,
               "budget.retirement-frees-gpu-reservation");
-        Check(budgets.Reserve(other, 1, 1) &&
-              budgets.ReservationCount() == 2,
+        Check(budgets.Reserve(other, 1, 1) && budgets.ReservationCount() == 2,
               "budget.retired-capacity-can-be-reused");
-        Check(budgets.Release(env) && budgets.Release(other) &&
-              budgets.InFlightIoBytes() == 0 &&
-              budgets.ReservedGpuBytes() == 0 &&
-              budgets.InFlightRequests() == 0,
+        Check(budgets.Release(env) && budgets.Release(other) && budgets.InFlightIoBytes() == 0 &&
+                  budgets.ReservedGpuBytes() == 0 && budgets.InFlightRequests() == 0,
               "budget.cancel-and-retire-release-all");
     }
 
@@ -428,6 +417,83 @@ int main() {
         in.radiusMeters = 256.0;
         p.SetInterests(&in, 1);
         Check(p.ActiveCellCount() == 9, "coverage.radius-interest");
+    }
+
+    // ---- GPU lifetime/residency lifecycle (Retiring vs Freed) ----
+    {
+        wp::StreamBudgetPool pool;
+        pool.SetLimits({128, 768, 4});
+        const wp::StreamBudgetKey a{41, wp::StreamLayer::Scene, {0, 0}};
+        Check(pool.Reserve(a, 64, 512), "lifecycle.reserve-loading");
+        Check(pool.StateOf(a) == wp::StreamBudgetPool::ReservationState::Loading,
+              "lifecycle.starts-loading");
+        Check(pool.CompleteIo(a) &&
+                  pool.StateOf(a) == wp::StreamBudgetPool::ReservationState::Ready,
+              "lifecycle.io-completion-ready");
+        // Logical retirement does NOT return the GPU credit.
+        Check(pool.Retire(a) && pool.StateOf(a) == wp::StreamBudgetPool::ReservationState::Retiring,
+              "lifecycle.retire-marks-retiring");
+        Check(pool.RetiringGpuBytes() == 512 && pool.ReservedGpuBytes() == 512 &&
+                  pool.RetiringCount() == 1,
+              "lifecycle.retiring-still-consumes-memory");
+        // A retired tile still blocks fresh admission (it occupies memory).
+        Check(!pool.Reserve({41, wp::StreamLayer::Scene, {1, 0}}, 64, 512),
+              "lifecycle.retiring-blocks-admission");
+        // Only physical completion (Free) returns the credit.
+        Check(pool.Free(a) && pool.ReservedGpuBytes() == 0 && pool.RetiringCount() == 0,
+              "lifecycle.free-returns-credit");
+        Check(pool.Reserve({41, wp::StreamLayer::Scene, {1, 0}}, 64, 512),
+              "lifecycle.capacity-reusable-after-free");
+        Check(pool.Release({41, wp::StreamLayer::Scene, {1, 0}}),
+              "lifecycle.release-aborts-immediately");
+    }
+
+    // ---- global priority arbitration: a critical request displaces a
+    //      background in-flight reservation from another provider ----
+    {
+        wp::StreamBudgetPool pool;
+        pool.SetLimits({128, 1024, 1}); // one in-flight request at a time
+        std::vector<wp::StreamBudgetKey> displaced;
+        pool.SetEvictionSink([&](wp::StreamBudgetKey key, float) { displaced.push_back(key); });
+        const wp::StreamBudgetKey background{41, wp::StreamLayer::Environment, {5, 5}, {0, 0}};
+        const wp::StreamBudgetKey critical{41, wp::StreamLayer::Collision, {0, 0}};
+        Check(pool.Reserve(background, 64, 256, 0.0f), "arbitration.background-admitted");
+        // Equal priority cannot displace.
+        Check(!pool.Reserve(critical, 64, 256, 0.0f), "arbitration.equal-priority-no-displace");
+        // Higher priority displaces the in-flight background reservation.
+        Check(pool.Reserve(critical, 64, 256, 10.0f), "arbitration.critical-displaces-background");
+        Check(displaced.size() == 1 && displaced[0] == background,
+              "arbitration.displaced-key-reported");
+        Check(!pool.Contains(background) && pool.Contains(critical),
+              "arbitration.background-evicted");
+    }
+
+    // ---- resident-content preemption + retiring is never displaced ----
+    {
+        wp::StreamBudgetPool pool;
+        pool.SetLimits({128, 512, 4});
+        std::vector<wp::StreamBudgetKey> displaced;
+        pool.SetEvictionSink([&](wp::StreamBudgetKey key, float) { displaced.push_back(key); });
+        const wp::StreamBudgetKey resident{41, wp::StreamLayer::Scene, {0, 0}};
+        const wp::StreamBudgetKey urgent{41, wp::StreamLayer::Scene, {1, 0}};
+        Check(pool.Reserve(resident, 64, 512, 0.0f) && pool.CompleteIo(resident),
+              "arbitration.resident-ready");
+        // A strictly-higher-priority request displaces the RESIDENT tile.
+        Check(pool.Reserve(urgent, 64, 512, 10.0f), "arbitration.critical-displaces-resident");
+        Check(displaced.size() == 1 && displaced[0] == resident,
+              "arbitration.resident-displaced-key");
+        Check(!pool.Contains(resident) && pool.Contains(urgent), "arbitration.resident-evicted");
+    }
+    {
+        wp::StreamBudgetPool pool;
+        pool.SetLimits({128, 512, 4});
+        const wp::StreamBudgetKey a{41, wp::StreamLayer::Scene, {0, 0}};
+        const wp::StreamBudgetKey b{41, wp::StreamLayer::Scene, {1, 0}};
+        Check(pool.Reserve(a, 64, 512, 0.0f) && pool.CompleteIo(a) && pool.Retire(a),
+              "arbitration.retiring-marked");
+        // A Retiring entry still holds its memory: it is never displaced and
+        // keeps blocking admission even for a higher-priority request.
+        Check(!pool.Reserve(b, 64, 512, 10.0f), "arbitration.retiring-not-displaced");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

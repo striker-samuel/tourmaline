@@ -308,6 +308,7 @@ class StreamRequestSink {
 // this frame's publication point defer to the next frame).
 // ---------------------------------------------------------------------------
 class StreamBudgetPool;
+struct StreamBudgetKey;
 
 class IWorldStreamProvider {
   public:
@@ -334,6 +335,11 @@ class IWorldStreamProvider {
     virtual void RetireFrame(uint64_t frameIndex) {
         (void)frameIndex;
     }
+    // A higher-priority request displaced one of this provider's in-flight
+    // reservations in the shared budget pool (the global-arbitration seam).
+    // The provider must cancel that load so its physical work matches the
+    // pool's accounting. Default: no-op (providers without admission costs).
+    virtual void OnReservationDisplaced(const StreamBudgetKey&) {}
 };
 
 // ---------------------------------------------------------------------------

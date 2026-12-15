@@ -1134,30 +1134,42 @@ uint64_t World::InstantiateSceneHierarchy(
         // merge (they carry the default psoClass from the push_back).
         for (size_t i = oldDrawCount; i < drawItems.size(); ++i)
             drawItems[i].psoClass = PsoClassFor(drawItems[i]);
-        const auto byPso = [](const RenderItem& a, const RenderItem& b) {
-            if (a.psoClass != b.psoClass)
-                return a.psoClass < b.psoClass;
-            return a.material < b.material;
-        };
-        std::stable_sort(drawItems.begin() + oldDrawCount, drawItems.end(), byPso);
-        std::inplace_merge(
-            drawItems.begin(), drawItems.begin() + oldDrawCount, drawItems.end(), byPso);
-        RebuildPsoBinOffsets();
-        itemFlags.clear();
-        itemFlags.reserve(drawItems.size());
-        for (const RenderItem& item : drawItems)
-            itemFlags.push_back(item.flags);
+        if (sceneMutationDepth_ == 0) {
+            const auto byPso = [](const RenderItem& a, const RenderItem& b) {
+                if (a.psoClass != b.psoClass)
+                    return a.psoClass < b.psoClass;
+                return a.material < b.material;
+            };
+            std::stable_sort(drawItems.begin() + oldDrawCount, drawItems.end(), byPso);
+            std::inplace_merge(
+                drawItems.begin(), drawItems.begin() + oldDrawCount, drawItems.end(), byPso);
+            RebuildPsoBinOffsets();
+            itemFlags.clear();
+            itemFlags.reserve(drawItems.size());
+            for (const RenderItem& item : drawItems)
+                itemFlags.push_back(item.flags);
+        } else {
+            // Inside a transaction: defer the sort + O(total) rebuilds to
+            // EndSceneTransaction (the whole tile flushes once).
+            sceneDerivedDirty_ = true;
+        }
     }
     // Streaming path: the direct Map adapter bypasses ResolveAndFixup_pages(),
     // so the per-mesh LOD chains are never rebuilt for the meshes a tile just
     // published. Rebuild them eagerly (matching the resolve tail) — the GPU
     // work selector and the CPU LOD picker both index lodChains, and a stale
     // empty chain leaves streamed geometry with no expandable submesh work.
-    RebuildLodChains();
-    InvalidateStaticBvh();
-    flagLists.clear();
-    dirtyCull = true;
-    ++gpuSceneTopologyRevision;
+    // Inside a scene transaction these O(total) rebuilds defer to
+    // EndSceneTransaction (one flush per tile, not per placement).
+    if (sceneMutationDepth_ == 0) {
+        RebuildLodChains();
+        InvalidateStaticBvh();
+        flagLists.clear();
+        dirtyCull = true;
+        ++gpuSceneTopologyRevision;
+    } else {
+        sceneDerivedDirty_ = true;
+    }
     return instance;
 }
 
@@ -1187,17 +1199,51 @@ bool World::RetireSceneHierarchy(uint64_t instanceId) {
                                            ownedSlots.begin(), ownedSlots.end(), item.node);
                                    }),
                     drawItems.end());
+    if (sceneMutationDepth_ == 0) {
+        itemFlags.clear();
+        itemFlags.reserve(drawItems.size());
+        for (const RenderItem& item : drawItems)
+            itemFlags.push_back(item.flags);
+        RebuildPsoBinOffsets();
+        InvalidateLodCache();
+        InvalidateStaticBvh();
+        flagLists.clear();
+        dirtyCull = true;
+        ++gpuSceneTopologyRevision;
+    } else {
+        sceneDerivedDirty_ = true;
+    }
+    return true;
+}
+
+void World::EndSceneTransaction() {
+    if (sceneMutationDepth_ == 0)
+        return;
+    if (--sceneMutationDepth_ != 0)
+        return; // still inside an outer transaction
+    if (!sceneDerivedDirty_)
+        return;
+    sceneDerivedDirty_ = false;
+    // One O(total) derived-cache rebuild for the whole transaction: restore
+    // the (psoClass, material) draw order, the pso bins + itemFlags mirror,
+    // the LOD chains and the static BVH. std::stable_sort preserves insertion
+    // order for equal keys, matching the incremental inplace_merge semantics.
+    const auto byPso = [](const RenderItem& a, const RenderItem& b) {
+        if (a.psoClass != b.psoClass)
+            return a.psoClass < b.psoClass;
+        return a.material < b.material;
+    };
+    std::stable_sort(drawItems.begin(), drawItems.end(), byPso);
+    RebuildPsoBinOffsets();
     itemFlags.clear();
     itemFlags.reserve(drawItems.size());
     for (const RenderItem& item : drawItems)
         itemFlags.push_back(item.flags);
-    RebuildPsoBinOffsets();
-    InvalidateLodCache();
-    InvalidateStaticBvh();
     flagLists.clear();
+    RebuildLodChains();
+    InvalidateStaticBvh();
     dirtyCull = true;
     ++gpuSceneTopologyRevision;
-    return true;
 }
 
 void World::RegisterPage(std::unique_ptr<WorldPage> cluster) {

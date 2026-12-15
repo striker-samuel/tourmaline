@@ -207,13 +207,15 @@ int main() {
             interest.radiusMeters = 0;
             interest.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
             partition.SetInterests(&interest, 1);
-            partition.UpdateFrame(1);
+            partition.UpdateFrame(1);   // enqueue the tile read on the worker
+            stream.WaitForWorkerIdle(); // read + resolve complete
+            partition.UpdateFrame(2);   // fold -> instantiate + activate
             CHECK(stream.ActiveTileCount() == 1 && mapWorld.worldSceneInstances.Count() == 2 &&
                   resolveCalls == 2 && mapWorld.pages.empty());
             // Dropping interest removes only the tiled instance. Persistent
             // placement must survive until the explicit Map unbind.
             partition.SetInterests(nullptr, 0);
-            partition.UpdateFrame(2);
+            partition.UpdateFrame(3);
             CHECK(stream.ActiveTileCount() == 0 && mapWorld.worldSceneInstances.Count() == 1);
             partition.ClearProviders();
             CHECK(stream.UnbindMap() && stream.PersistentInstanceCount() == 0 &&
@@ -222,10 +224,12 @@ int main() {
             CHECK(stream.BindMap(*reader, 300));
             partition.AddProvider(&stream.Provider());
             partition.SetInterests(&interest, 1);
-            partition.UpdateFrame(3);
+            partition.UpdateFrame(4); // enqueue again
+            stream.WaitForWorkerIdle();
+            partition.UpdateFrame(5); // fold
             CHECK(stream.ActiveTileCount() == 1);
             partition.SetInterests(nullptr, 0);
-            partition.UpdateFrame(4);
+            partition.UpdateFrame(6);
             partition.ClearProviders();
             CHECK(stream.UnbindMap());
         }
@@ -265,7 +269,9 @@ int main() {
             interest.radiusMeters = 0;
             interest.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
             partition.SetInterests(&interest, 1);
-            partition.UpdateFrame(1);
+            partition.UpdateFrame(1); // enqueue the tile read on the worker
+            stream.WaitForWorkerIdle();
+            partition.UpdateFrame(2); // fold: publication rejects the scene
             // The rejection text: World::InstantiateSceneHierarchy's
             // RESIDENT-RESOURCE validation fires first ("local mesh has
             // no resident World resource"); the registry's binding
@@ -278,7 +284,7 @@ int main() {
                   stream.LastError().find("resource") != std::string::npos &&
                   mapWorld.pages.empty());
             partition.SetInterests(nullptr, 0);
-            partition.UpdateFrame(2);
+            partition.UpdateFrame(3);
             partition.ClearProviders();
             CHECK(stream.UnbindMap());
         }

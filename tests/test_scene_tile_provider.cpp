@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Headless scene tile residency tests; integrator runs these via CTest.
 
-#include <Engine/WorldPartition/SceneTileProvider.h>
-#include <Engine/WorldPartition/CubemapTileProvider.h>
-#include <Engine/WorldPartition/CubemapCapturePlanning.h>
 #include <Engine/WorldPartition/CubemapCaptureDiagnostics.h>
+#include <Engine/WorldPartition/CubemapCapturePlanning.h>
+#include <Engine/WorldPartition/CubemapTileProvider.h>
+#include <Engine/WorldPartition/SceneTileProvider.h>
 #include <Engine/WorldPartition/StreamTicketLedger.h>
 #include <cstdlib>
 #include <iostream>
@@ -29,7 +29,7 @@ int main() {
         "manifest accepted");
     std::vector<uint64_t> requested, retired, tickets;
     tiles.SetCallbacks(
-        [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, uint64_t ticket) {
+        [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, float, uint64_t ticket) {
             requested.push_back(d.contentId);
             tickets.push_back(ticket);
         },
@@ -106,10 +106,11 @@ int main() {
               "priority fixture installed");
         budget.SetMaxNewRequestsPerFrame(1);
         std::vector<uint64_t> loadOrder;
-        budget.SetCallbacks([&](const wp::SceneTileDescriptor& d,
-                                wp::DesiredResidency,
-                                uint64_t) { loadOrder.push_back(d.contentId); },
-                            [](const wp::SceneTileDescriptor&) { return true; });
+        budget.SetCallbacks(
+            [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, float, uint64_t) {
+                loadOrder.push_back(d.contentId);
+            },
+            [](const wp::SceneTileDescriptor&) { return true; });
         wp::WorldPartition p;
         p.AddProvider(&budget);
         wp::StreamingInterest interests[2]{};
@@ -135,13 +136,12 @@ int main() {
         wp::SceneTileProvider budgeted;
         check(budgeted.SetManifest({{{88, {0, 0}}, 1}, {{88, {1, 0}}, 2}}),
               "budgeted scene fixture accepted");
-        budgeted.SetCostEstimator([](const wp::SceneTileDescriptor&) {
-            return std::pair<uint64_t,uint64_t>{80, 200};
-        });
+        budgeted.SetCostEstimator(
+            [](const wp::SceneTileDescriptor&) { return std::pair<uint64_t, uint64_t>{80, 200}; });
         std::vector<uint64_t> loaded;
         std::vector<uint64_t> tickets;
         budgeted.SetCallbacks(
-            [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, uint64_t ticket) {
+            [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, float, uint64_t ticket) {
                 loaded.push_back(d.contentId);
                 tickets.push_back(ticket);
             },
@@ -156,35 +156,39 @@ int main() {
         p.UpdateFrame(1);
         check(loaded.size() == 1 && p.Budgets().InFlightRequests() == 1,
               "global budget admits one scene IO request");
-        check(budgeted.Activate({88, {0, 0}}, tickets[0]),
-              "scene first request activated");
+        check(budgeted.Activate({88, {0, 0}}, tickets[0]), "scene first request activated");
         p.UpdateFrame(2);
         check(loaded.size() == 1 && p.Budgets().InFlightRequests() == 0 &&
-              p.Budgets().ReservedGpuBytes() == 200,
+                  p.Budgets().ReservedGpuBytes() == 200,
               "resident scene GPU budget blocks second tile");
         interest.position = glm::dvec3(384, 0, 128);
         interest.radiusMeters = 0;
         p.SetInterests(&interest, 1);
-        p.UpdateFrame(3); // old tile retires after CommitFrame
+        p.UpdateFrame(3); // old tile retires: Retiring, GPU bytes still held
+        check(p.Budgets().RetiringGpuBytes() == 200,
+              "retired tile's GPU bytes remain reserved until the fence passes");
+        check(loaded.size() == 1, "retiring tile still blocks fresh admission");
+        budgeted.CompleteRetirement({88, {0, 0}}); // the GPU fence passes
         p.UpdateFrame(4);
         check(loaded.size() == 2 && loaded.back() == 2,
-              "second tile admitted after old reservation retires");
+              "second tile admitted after retired tile's GPU fence passes");
         check(budgeted.ResetPending({88, {1, 0}}, tickets.back()) &&
-              p.Budgets().ReservationCount() == 0,
+                  p.Budgets().ReservationCount() == 0,
               "failed tile IO releases shared reservation");
         p.ClearProviders();
     }
     {
-        struct Request { int id; float priority; };
+        struct Request {
+            int id;
+            float priority;
+        };
         std::vector<Request> work{{1, 1.0f}, {2, 3.0f}, {3, 3.0f}, {4, -1.0f}};
-        wp::SelectStreamRequests(work, 2, [](const Request& a, const Request& b) {
-            return a.priority > b.priority;
-        });
+        wp::SelectStreamRequests(
+            work, 2, [](const Request& a, const Request& b) { return a.priority > b.priority; });
         check(work.size() == 2 && work[0].id == 2 && work[1].id == 3,
               "shared request selector respects budget and stable ties");
-        wp::SelectStreamRequests(work, 0, [](const Request& a, const Request& b) {
-            return a.priority > b.priority;
-        });
+        wp::SelectStreamRequests(
+            work, 0, [](const Request& a, const Request& b) { return a.priority > b.priority; });
         check(work.empty(), "shared request selector honors zero budget");
     }
     {
@@ -194,11 +198,9 @@ int main() {
         check(first.has_value() && ledger.PendingCount() == 1,
               "ticket issue creates one pending request");
         check(!ledger.Issue(7, 1).has_value(), "duplicate issue rejected");
-        check(first.has_value() && !ledger.Accept(7, *first + 1),
-              "wrong ticket cannot activate");
+        check(first.has_value() && !ledger.Accept(7, *first + 1), "wrong ticket cannot activate");
         ledger.CancelUndesired([](int) { return false; });
-        check(first.has_value() && !ledger.Accept(7, *first),
-              "cancelled ticket cannot activate");
+        check(first.has_value() && !ledger.Accept(7, *first), "cancelled ticket cannot activate");
         const auto second = ledger.Issue(7, 2);
         check(second.has_value() && first.has_value() && *second != *first,
               "reissue after cancellation has new generation");
@@ -209,13 +211,13 @@ int main() {
         const auto third = ledger.Issue(7, 122);
         check(third.has_value(), "request resumes after cooldown");
         ledger.Clear();
-        check(ledger.PendingCount() == 0 && third.has_value() &&
-              !ledger.Accept(7, *third), "source change rejects stale completion");
+        check(ledger.PendingCount() == 0 && third.has_value() && !ledger.Accept(7, *third),
+              "source change rejects stale completion");
         const auto fourth = ledger.Issue(7, 123);
         check(fourth.has_value() && third.has_value() && *fourth > *third,
               "clear never resets ticket generations");
-        check(fourth.has_value() && ledger.Accept(7, *fourth) &&
-              ledger.PendingCount() == 0, "valid completion clears pending");
+        check(fourth.has_value() && ledger.Accept(7, *fourth) && ledger.PendingCount() == 0,
+              "valid completion clears pending");
     }
     {
         // Bounded octree capture planning follows the WorldPartition grid,
@@ -226,12 +228,10 @@ int main() {
         v.cascades = {{64.0f, 2.0f}, {256.0f, 3.0f}, {512.0f, 5.0f}};
         std::vector<wp::CubemapTileCaptureSet> sets;
         std::string err;
-        check(wp::PlanCubemapTileCaptures(v, {}, sets, err) &&
-                  sets.size() == 6 && sets.front().cell.x == -1 &&
-                  sets.back().cell.x == 0 && sets.back().cascade == 2,
+        check(wp::PlanCubemapTileCaptures(v, {}, sets, err) && sets.size() == 6 &&
+                  sets.front().cell.x == -1 && sets.back().cell.x == 0 && sets.back().cascade == 2,
               "cubemap tile planning splits at negative/positive world-cell seam");
-        check(wp::SelectCubemapCascade(v, 1.0) == 0 &&
-                  wp::SelectCubemapCascade(v, 100.0) == 1 &&
+        check(wp::SelectCubemapCascade(v, 1.0) == 0 && wp::SelectCubemapCascade(v, 100.0) == 1 &&
                   wp::SelectCubemapCascade(v, 300.0) == 2 &&
                   wp::SelectCubemapCascade(v, 512.0) == 3,
               "cubemap distance tiers terminate at IBL/sky without baking");
@@ -241,19 +241,14 @@ int main() {
         v.cascades[1].maxProbesPerCell = 16;
         v.cascades[2].maxProbesPerCell = 32;
         std::vector<wp::CubemapTileCaptureSet> tiered;
-        check(wp::PlanCubemapTileCaptures(v, {}, tiered, err) &&
-                  tiered.size() == 6 &&
-                  tiered[0].probes.size() <= 8 &&
-                  tiered[1].probes.size() <= 16 &&
-                  tiered[2].probes.size() <= 32 &&
-                  tiered[3].probes.size() <= 8 &&
-                  tiered[4].probes.size() <= 16 &&
-                  tiered[5].probes.size() <= 32,
+        check(wp::PlanCubemapTileCaptures(v, {}, tiered, err) && tiered.size() == 6 &&
+                  tiered[0].probes.size() <= 8 && tiered[1].probes.size() <= 16 &&
+                  tiered[2].probes.size() <= 32 && tiered[3].probes.size() <= 8 &&
+                  tiered[4].probes.size() <= 16 && tiered[5].probes.size() <= 32,
               "cubemap cascade budgets bound each tile and tier separately");
         v.cascades[1].outerRadiusMeters = 32.0f;
         const size_t oldSize = sets.size();
-        check(!wp::PlanCubemapTileCaptures(v, {}, sets, err) &&
-                  sets.size() == oldSize,
+        check(!wp::PlanCubemapTileCaptures(v, {}, sets, err) && sets.size() == oldSize,
               "invalid cascade config leaves existing captures untouched");
     }
     {
@@ -272,16 +267,13 @@ int main() {
         first.probes = {a, b};
 
         const auto base = wp::AnalyzeCubemapCaptureQuality(first);
-        check(base.probes == 2 && !base.hasPrevious &&
-                  base.minInfluenceMeters == 3.0f &&
-                  base.medianInfluenceMeters == 7.0f &&
-                  base.maxInfluenceMeters == 7.0f,
+        check(base.probes == 2 && !base.hasPrevious && base.minInfluenceMeters == 3.0f &&
+                  base.medianInfluenceMeters == 7.0f && base.maxInfluenceMeters == 7.0f,
               "cubemap diagnostics measure probe radius distribution");
 
         wp::CubemapTileCaptureSet copy = first;
         const auto same = wp::AnalyzeCubemapCaptureQuality(copy, &first);
-        check(same.hasPrevious && same.matchingPreviousPositions == 2 &&
-                  same.equivalentToPrevious,
+        check(same.hasPrevious && same.matchingPreviousPositions == 2 && same.equivalentToPrevious,
               "cubemap diagnostics identify equivalent tiers");
 
         copy.probes[1].position.x += 1.0f; // equal count, different geometry
@@ -293,14 +285,12 @@ int main() {
         copy = first;
         copy.probes[0].influenceRadius += 2.0f;
         const auto changedRadius = wp::AnalyzeCubemapCaptureQuality(copy, &first);
-        check(changedRadius.matchingPreviousPositions == 2 &&
-                  !changedRadius.equivalentToPrevious,
+        check(changedRadius.matchingPreviousPositions == 2 && !changedRadius.equivalentToPrevious,
               "cubemap diagnostics distinguish equal-position radius changes");
 
         copy.probes = {a, a}; // two current probes cannot match one prior
         const auto duplicate = wp::AnalyzeCubemapCaptureQuality(copy, &first);
-        check(duplicate.matchingPreviousPositions == 1 &&
-                  !duplicate.equivalentToPrevious,
+        check(duplicate.matchingPreviousPositions == 1 && !duplicate.equivalentToPrevious,
               "cubemap diagnostics one-to-one match prevents false overlap");
 
         wp::CubemapTileCaptureSet empty{};
@@ -340,14 +330,93 @@ int main() {
         part.UpdateFrame(2);
         check(requestCount == 1 && cubes.PendingCount() == 1,
               "cubemap tile request is deduplicated");
-        check(!cubes.Activate(one.tile, ticket + 1) &&
-                  cubes.Activate(one.tile, ticket) && cubes.ResidentCount() == 1,
+        check(!cubes.Activate(one.tile, ticket + 1) && cubes.Activate(one.tile, ticket) &&
+                  cubes.ResidentCount() == 1,
               "cubemap tile rejects incorrect completion ticket");
         interest.position = {600.0, 0.0, 600.0};
         part.SetInterests(&interest, 1);
         part.UpdateFrame(3);
         check(retireCount == 1 && cubes.ResidentCount() == 0,
               "cubemap tile retires after losing streaming interest");
+    }
+    {
+        // Residency policy: an activation radius (load) plus a larger eviction
+        // radius (retain) prevents load/evict churn across a cell boundary.
+        wp::SceneTileProvider policy;
+        check(policy.SetManifest({{{50, {0, 0}}, 1}, {{50, {1, 0}}, 2}, {{50, {2, 0}}, 3}}),
+              "policy manifest accepted");
+        policy.SetMaxNewRequestsPerFrame(8);
+        policy.SetEvictionMarginMeters(256.0);
+        std::vector<uint64_t> requested, retired, tickets;
+        policy.SetCallbacks(
+            [&](const wp::SceneTileDescriptor& d, wp::DesiredResidency, float, uint64_t t) {
+                requested.push_back(d.contentId);
+                tickets.push_back(t);
+            },
+            [&](const wp::SceneTileDescriptor& d) {
+                retired.push_back(d.contentId);
+                return true;
+            });
+        wp::WorldPartition p;
+        p.AddProvider(&policy);
+        wp::StreamingInterest interest{};
+        interest.world = 50;
+        interest.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
+        interest.position = glm::dvec3(128, 0, 128);
+        interest.radiusMeters = 0;
+        p.SetInterests(&interest, 1);
+        p.UpdateFrame(1);
+        check(requested.size() == 1 && requested[0] == 1, "policy loads only the containing tile");
+        check(policy.Activate({50, {0, 0}}, tickets[0]), "policy activates the first tile");
+        // Move into cell (1,0): (1,0) enters the activation radius and loads,
+        // (0,0) is outside it but inside the eviction margin so it is RETAINED,
+        // (2,0) is outside the activation radius and not resident -> not loaded.
+        interest.position = glm::dvec3(300, 0, 128);
+        p.SetInterests(&interest, 1);
+        p.UpdateFrame(2);
+        check(requested.size() == 2 && requested[1] == 2, "policy loads the newly-entered tile");
+        check(policy.IsResident({50, {0, 0}}), "eviction margin retains the resident tile");
+        check(!policy.IsResident({50, {2, 0}}),
+              "non-resident tile beyond the activation radius is not loaded");
+        (void)retired;
+    }
+    {
+        // Minimum residency: a just-activated tile survives interest loss for a
+        // few frames so boundary oscillation cannot load/unload churn it.
+        wp::SceneTileProvider residency;
+        check(residency.SetManifest({{{60, {0, 0}}, 1}}), "min-residency manifest accepted");
+        residency.SetMinResidencyFrames(3);
+        std::vector<uint64_t> tix;
+        int loads = 0, retires = 0;
+        residency.SetCallbacks(
+            [&](const wp::SceneTileDescriptor&, wp::DesiredResidency, float, uint64_t t) {
+                tix.push_back(t);
+                ++loads;
+            },
+            [&](const wp::SceneTileDescriptor&) {
+                ++retires;
+                return true;
+            });
+        wp::WorldPartition p;
+        p.AddProvider(&residency);
+        wp::StreamingInterest in{};
+        in.world = 60;
+        in.layerMask = wp::StreamLayerBit(wp::StreamLayer::Scene);
+        in.position = glm::dvec3(128, 0, 128);
+        in.radiusMeters = 0;
+        p.SetInterests(&in, 1);
+        p.UpdateFrame(1);
+        check(loads == 1 && residency.Activate({60, {0, 0}}, tix[0]), "min-residency activates");
+        p.SetInterests(nullptr, 0); // interest drops immediately
+        p.UpdateFrame(2);
+        check(residency.IsResident({60, {0, 0}}) && retires == 0,
+              "min-residency holds at +1 frame");
+        p.UpdateFrame(3);
+        check(residency.IsResident({60, {0, 0}}) && retires == 0,
+              "min-residency holds at +2 frames");
+        p.UpdateFrame(4); // 4 - 1 = 3 >= minResidencyFrames -> retire
+        check(!residency.IsResident({60, {0, 0}}) && retires == 1,
+              "min-residency releases after the window");
     }
     std::cout << "scene_tile_provider failures=" << failures << "\n";
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

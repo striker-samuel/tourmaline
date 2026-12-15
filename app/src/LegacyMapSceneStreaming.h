@@ -29,6 +29,7 @@ class LegacyMapSceneStreaming {
         : scenes_(scenes), world_(world), context_(context), streamer_(streamer) {
         provider_.SetCallbacks([this](const engine::worldpartition::SceneTileDescriptor& desc,
                                       engine::worldpartition::DesiredResidency,
+                                      float,
                                       uint64_t ticket) { Load(desc, ticket); },
                                [this](const engine::worldpartition::SceneTileDescriptor& desc) {
                                    return Retire(desc.tile);

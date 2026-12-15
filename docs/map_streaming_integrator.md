@@ -93,14 +93,26 @@ old `ProjectScenes, World, ResourceManager, TextureStreamer`
 constructor must supply the new resolver or explicitly opt into the
 compatibility adapter.
 
+**Async execution model (landed):** tile page IO (`ReadMapTile`) and
+per-placement `ResolveScene` run OFF the render thread on a dedicated
+worker. The worker never mutates `World`; it only produces resolved,
+resource-backed payloads. The render thread publishes at a safe point —
+the provider's pre-dispatch frame hook folds completed tiles into
+`World::InstantiateSceneHierarchy`, batched into ONE World scene
+transaction per tile, then `Activate`. Generation-tagged requests make a
+stale result from an aborted/unbound stream a no-op. `ResolveScene` must
+therefore be World-free and thread-safe (it already was by contract).
+Budget accounting now distinguishes `Loading → Ready → Retiring → Freed`:
+a retired tile keeps its GPU bytes reserved until the host's
+`CompleteRetirement` (the GPU fence) physically frees them.
+
 **Not a complete production asset-pipeline cutover yet:** the repository
 still needs a concrete cooked-Scene decoder and stable GPU resource
 publisher implementing `ResolveScene` for all shipped component kinds,
-as well as asynchronous reads, dependencies, fence-safe asset release,
-and production performance validation. The new adapter is functional
-for source Scenes/resources that satisfy its contract and refuses those
-that do not. Do not delete the legacy implementation until full
-content coverage is demonstrated.
+dependency-aware prefetch, and production performance validation. The new
+adapter is functional for source Scenes/resources that satisfy its
+contract and refuses those that do not. Do not delete the legacy
+implementation until full content coverage is demonstrated.
 
 ## Integrator gates
 

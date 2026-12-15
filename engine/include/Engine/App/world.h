@@ -347,6 +347,20 @@ struct World {
         const tour::transformhierarchy::WorldSceneResourceMap* bindings = nullptr);
     bool RetireSceneHierarchy(uint64_t instanceId);
 
+    // BATCHED scene-mutation transaction (the streaming path). A tile's N
+    // placements (or its N retired instances) are ONE logical transaction:
+    // inside a transaction, InstantiateSceneHierarchy/RetireSceneHierarchy
+    // still mutate the hierarchy, flags and drawItems, but DEFER the O(total)
+    // derived-cache rebuilds (draw-order sort + pso bins + itemFlags mirror +
+    // LOD chains + static BVH) to a single flush at EndSceneTransaction().
+    // Activating one tile therefore costs ~O(tile) instead of O(world) per
+    // placement. Transactions nest; the flush runs only when the outermost
+    // transaction ends. The render thread must own the whole begin/end pair.
+    void BeginSceneTransaction() {
+        ++sceneMutationDepth_;
+    }
+    void EndSceneTransaction();
+
     // Registration of a region root is separate from node lifetime;
     // the caller must retire the subtree independently at unload.
     uint64_t RegisterRegion(NodeHandle root, RegionKind kind = RegionKind::Scene) {
@@ -387,6 +401,11 @@ struct World {
 
     bool pagesDirty_ = false; // pending cluster scene merge
     mutable bool dirtyCull = true;
+    // Batch scene-mutation state (see BeginSceneTransaction): nonzero depth
+    // defers the derived-cache rebuilds; sceneDerivedDirty_ records that at
+    // least one deferred mutation is pending the single flush.
+    uint32_t sceneMutationDepth_ = 0;
+    bool sceneDerivedDirty_ = false;
     std::vector<IteratorFlags> flags; // indexed by node
     std::vector<std::unique_ptr<WorldPage>> pages;
     // INCREMENTAL FOLD STATE (persists across MergePage/UnmergePage
