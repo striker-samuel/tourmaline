@@ -85,7 +85,8 @@ int main() {
     // engine's TOC parsing and the #ids parser, not a duplicate reader.
     tour::asset::PakWriter writer;
     const std::vector<tour::asset::PakAssetIdRow> ids = {
-        {0x1001, 1, "content/scenes/main.tour", "main"}};
+        {0x1001, static_cast<uint8_t>(tour::asset::PakAssetKind::Scene),
+         "content/scenes/main.tour", "main"}};
     Check(writer.AddBlob(
               tour::asset::PakAssetKind::Identity, "#ids", tour::asset::WriteAssetIdsBlob(ids)),
           "identity page added to synthetic SMP8 pak");
