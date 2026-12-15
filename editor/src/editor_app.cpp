@@ -1264,7 +1264,7 @@ bool EditorApp::TryLoadGiVolumes() {
     namespace fs = std::filesystem;
     // The HARD identification (no stems, no manifests): each authored
     // GI volume carries its baked .givolume ON THE LIVE SCENE
-    // (SceneGiVolume::bakeSource — the tour's giAsset givolume record, resolved
+    // (::tour::transformhierarchy::SceneGiVolume::bakeSource — the tour's giAsset givolume record, resolved
     // by ReplayTourDoc and kept current by the bake flows' stamp
     // read-back). Volumes without a binding = authored but never baked
     // (honest miss, named per volume). The binding paths are

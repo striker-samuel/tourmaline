@@ -104,13 +104,13 @@ struct DecalRow {
 // Node -> authored GI volume (was giVolumeForNode).
 struct GiVolumeRow {
     ::tour::transformhierarchy::NodeId node = 0;
-    SceneGiVolume volume{};
+    ::tour::transformhierarchy::SceneGiVolume volume{};
 };
 
 // Node -> authored cubemap capture pin (was cubemapForNode).
 struct CubemapRow {
     ::tour::transformhierarchy::NodeId node = 0;
-    SceneCubemap cubemap{};
+    ::tour::transformhierarchy::SceneCubemap cubemap{};
 };
 
 // Node -> export/cook settings (was exportForNode; deliberately
@@ -118,7 +118,7 @@ struct CubemapRow {
 // behavior from the map era).
 struct ExportRow {
     ::tour::transformhierarchy::NodeId node = 0;
-    SceneExportSettings settings{};
+    ::tour::transformhierarchy::SceneExportSettings settings{};
 };
 
 // Node -> authored environment look block (was envForNode).
@@ -130,16 +130,16 @@ struct EnvRow {
 // Node -> authored env-volume shape (was envVolumeForNode).
 struct EnvVolumeRow {
     ::tour::transformhierarchy::NodeId node = 0;
-    EnvVolume volume{};
+    ::tour::transformhierarchy::EnvVolume volume{};
 };
 
 // Node -> authored audio source (the emitter association; see
-// SceneAudioSource). Inline payload like giVolume/envVolume: an
+// ::tour::transformhierarchy::SceneAudioSource). Inline payload like giVolume/envVolume: an
 // emitter is a node-local definition — no pool, the sounds list is
 // asset REFERENCES (the clips themselves are shared pak assets).
 struct AudioSourceRow {
     ::tour::transformhierarchy::NodeId node = 0;
-    SceneAudioSource source{};
+    ::tour::transformhierarchy::SceneAudioSource source{};
 };
 
 // Node -> authored AUDIO ROOM (the environmental-reverb volume; see
@@ -301,12 +301,12 @@ bool SetMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId n
 bool SetLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t light);
 bool SetCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t camera);
 bool SetDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t decal);
-bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneGiVolume& volume);
-bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneCubemap& cubemap);
-bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneExportSettings& settings);
+bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneGiVolume& volume);
+bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneCubemap& cubemap);
+bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneExportSettings& settings);
 bool SetEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneEnv& environment);
-bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const EnvVolume& volume);
-bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioSource& source);
+bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::EnvVolume& volume);
+bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneAudioSource& source);
 bool SetAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioRoom& room);
 bool SetPhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ScenePhysicsBody& body);
 bool SetTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneTriggerVolume& trigger);

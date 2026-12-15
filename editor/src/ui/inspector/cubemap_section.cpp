@@ -67,7 +67,7 @@ void EditorApp::DrawCubemapSection(uint32_t node) {
     auto it = FindCubemap(scene, node);
     if (!it)
         return;
-    ::SceneCubemap& def = it->cubemap;
+    ::tour::transformhierarchy::SceneCubemap& def = it->cubemap;
     ImGui::Separator();
     ImGui::Text("Cubemap capture: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("pinned probe — wins weight ties at load");

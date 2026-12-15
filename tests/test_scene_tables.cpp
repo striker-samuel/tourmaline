@@ -402,10 +402,10 @@ int main() {
         SetMaterial(s, 2, 32);
         SetDecal(s, 2, 40);
         SetCamera(s, 2, 50);
-        SceneAudioSource audio;
+        ::tour::transformhierarchy::SceneAudioSource audio;
         audio.volume = 0.8f;
         audio.minDistance = 2.0f;
-        audio.sounds.push_back(AudioSoundRef{"Bells", "content/audio/bells.wav", 0, 1.0f, true});
+        audio.sounds.push_back(::tour::transformhierarchy::AudioSoundRef{"Bells", "content/audio/bells.wav", 0, 1.0f, true});
         SetAudioSource(s, 2, audio);
         tour::transformhierarchy::SceneAudioRoom room;
         room.priority = 4;
@@ -426,7 +426,7 @@ int main() {
             // A GI-volume row on the SAME node coexists (one placement,
             // two independent associations) — the room neither requires
             // nor disturbs it.
-            Check(SetGiVolume(s, 2, SceneGiVolume{}) && FindGiVolume(s, 2) &&
+            Check(SetGiVolume(s, 2, ::tour::transformhierarchy::SceneGiVolume{}) && FindGiVolume(s, 2) &&
                       tour::transformhierarchy::FindAudioRoom(s, 2),
                   "audio room + GI volume coexist on one node");
             RemoveGiVolume(s, 2);
@@ -458,7 +458,7 @@ int main() {
                   "audio row payload round-trips");
             // Inline-payload replacement in place (string-carrying —
             // the move-not-copy convention).
-            SceneAudioSource audio2;
+            ::tour::transformhierarchy::SceneAudioSource audio2;
             audio2.volume = 0.5f;
             Check(SetAudioSource(s, 2, audio2) && s.tables.audioSources.size() == 1 &&
                       FindAudioSource(s, 2)->source.volume == 0.5f &&
@@ -466,9 +466,9 @@ int main() {
                   "re-SetAudioSource replaces in place");
             // Swap-and-pop keeps the payload whole (the moved row keeps
             // its strings).
-            SceneAudioSource audio3;
+            ::tour::transformhierarchy::SceneAudioSource audio3;
             audio3.sounds.push_back(
-                AudioSoundRef{"Wind", "content/audio/wind.wav", 0, 0.5f, false});
+                ::tour::transformhierarchy::AudioSoundRef{"Wind", "content/audio/wind.wav", 0, 0.5f, false});
             SetAudioSource(s, 3, audio3);
             Check(RemoveAudioSource(s, 2) && FindAudioSource(s, 3) &&
                       FindAudioSource(s, 3)->source.sounds[0].name == "Wind",

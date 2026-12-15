@@ -3024,7 +3024,7 @@ void WorldRenderer::DrawWorldMapWindow() {
             dl->AddQuad(p[0], p[1], p[2], p[3], col, isActive ? 3.0f : 1.5f);
             // Infinite X/Z faces: arrows from the edge midpoint
             // outward (Y-only infinities show as a Y tag below).
-            const uint32_t faceBits[4] = {kEnvInfNegX, kEnvInfPosX, kEnvInfNegZ, kEnvInfPosZ};
+            const uint32_t faceBits[4] = {::tour::transformhierarchy::kEnvInfNegX, ::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfNegZ, ::tour::transformhierarchy::kEnvInfPosZ};
             const glm::vec2 edgeMid[4] = {c - ax, c + ax, c - az, c + az};
             const glm::vec2 edgeDir[4] = {-ax, ax, -az, az};
             for (int f = 0; f < 4; ++f) {
@@ -3055,7 +3055,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                               sizeof(label),
                               "%u%s",
                               node,
-                              (infMask & (kEnvInfNegY | kEnvInfPosY)) != 0 ? " Yinf" : "");
+                              (infMask & (::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY)) != 0 ? " Yinf" : "");
                 dl->AddText(ImVec2(WX(c.x) + 4.0f, WZ(c.y) - 8.0f), col, label);
             }
         }

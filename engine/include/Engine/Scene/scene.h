@@ -313,7 +313,7 @@ struct TransformHierarchy {
     // The scene's WORLD-FIELD GI binding (tour giAsset kind World): the
     // baked probe-octree artifact this scene uses. Empty = never baked
     // (the runtime sky-IBL ambient + the editor's honest "no baked
-    // volume" warnings). Same convention as SceneGiVolume::bakeSource
+    // volume" warnings). Same convention as ::tour::transformhierarchy::SceneGiVolume::bakeSource
     // (RANDOM MINTED VFS path — the record is the identity — + the
     // artifact's .meta GUID when known). giWorldInputHash: the bake-input
     // hash at bake time (the pak gate's freshness check).
@@ -693,10 +693,10 @@ inline bool IsVisibleNode(const TransformHierarchy& scene, int node) {
     return true;
 }
 
-// ---- Env zones (see SceneEnv + TransformHierarchy::envForNode + EnvVolume) -----------
+// ---- Env zones (see SceneEnv + TransformHierarchy::envForNode + ::tour::transformhierarchy::EnvVolume) -----------
 // A zone = an env node whose transform defines COVERAGE: translation +
 // rotation = the placement, scale = half extents per LOCAL axis. The
-// unit cube [-1,1]^3 maps onto the box; an EnvVolume entry (when present)
+// unit cube [-1,1]^3 maps onto the box; an ::tour::transformhierarchy::EnvVolume entry (when present)
 // pushes individual faces to infinity (kEnvInf* bits — half-spaces and
 // slabs), while a legacy INFINITE scale component unbounds the whole
 // axis. A disabled volume covers nothing. True when `p` lands inside

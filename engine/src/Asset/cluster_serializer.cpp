@@ -1691,7 +1691,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutF32(blob, row->source.minDistance);
                     PutF32(blob, row->source.maxDistance);
                     PutU32(blob, static_cast<uint32_t>(row->source.sounds.size()));
-                    for (const AudioSoundRef& s : row->source.sounds) {
+                    for (const ::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds) {
                         uint64_t id = s.soundId;
                         if (id == 0 && !s.assetPath.empty()) {
                             id = soundIdOf(s.assetPath);
@@ -2497,7 +2497,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 const uint32_t enabled = c.u32();
                 if (!c.ok || node >= nodeCount)
                     return fail("bad scene env-volume mapping");
-                EnvVolume vol{};
+                ::tour::transformhierarchy::EnvVolume vol{};
                 vol.infMask = mask & 63u;
                 vol.priority = priority;
                 vol.blendWeight = std::clamp(weight, 0.0f, 1.0f);
@@ -2637,14 +2637,14 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 const uint32_t soundCount = c.u32();
                 if (!c.ok || node >= nodeCount || soundCount > 1024)
                     return fail("bad scene audio-source section");
-                SceneAudioSource src{};
+                ::tour::transformhierarchy::SceneAudioSource src{};
                 src.volume = std::max(volume, 0.0f);
                 src.spatial = (flags & 1u) != 0;
                 src.playOnLoad = (flags & 2u) != 0;
                 src.minDistance = std::max(minD, 0.0f);
                 src.maxDistance = std::max(maxD, 1e-3f);
                 src.sounds.resize(soundCount);
-                for (AudioSoundRef& s : src.sounds) {
+                for (::tour::transformhierarchy::AudioSoundRef& s : src.sounds) {
                     s.soundId = c.u64();
                     const float gain = c.f32();
                     const uint32_t loop = c.u32();

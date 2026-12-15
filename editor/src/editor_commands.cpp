@@ -582,7 +582,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 c.beforeGiVolume = true;
                 c.beforeGi = row->volume;
             }
-            SetGiVolume(scene, c.node, SceneGiVolume{});
+            SetGiVolume(scene, c.node, ::tour::transformhierarchy::SceneGiVolume{});
         } else if (c.beforeGiVolume)
             SetGiVolume(scene, c.node, c.beforeGi);
         else
@@ -666,7 +666,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
             // slot marks absent so undo REMOVES it.
             c.audioSlotHad = false;
             if (const AudioSourceRow* arow = FindAudioSource(scene, c.node))
-                for (const AudioSoundRef& s : arow->source.sounds)
+                for (const ::tour::transformhierarchy::AudioSoundRef& s : arow->source.sounds)
                     if (s.name == c.afterText) {
                         c.audioSlotHad = true;
                         c.beforeText = s.assetPath;
@@ -683,7 +683,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 AddNodeAudioSound(
                     c.node, c.afterText, c.beforeText, float(c.beforeNum), c.beforeFlag);
             else {
-                AudioSoundRef discarded{}; // (absent-add undo: nothing to keep)
+                ::tour::transformhierarchy::AudioSoundRef discarded{}; // (absent-add undo: nothing to keep)
                 RemoveNodeAudioSound(c.node, c.afterText, discarded);
             }
         }
@@ -696,7 +696,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
             // whether anything was erased at all, so a remove of a
             // nonexistent slot is a NO-OP both directions.
             c.audioSlotHad = false;
-            AudioSoundRef removed{};
+            ::tour::transformhierarchy::AudioSoundRef removed{};
             if (RemoveNodeAudioSound(c.node, c.afterText, removed)) {
                 c.audioSlotHad = true;
                 c.beforeText = removed.assetPath;
@@ -1735,7 +1735,7 @@ void EditorApp::ExecUncreateCamera(EditCmd& c) {
 // A created audio source is a WORLD transform node (translate = the
 // emitter pose; the audio manager resolves the node's GLOBAL transform
 // at use, so parenting applies like meshes) plus a node-local
-// SceneAudioSource row in scene.tables.audioSources — the EnvVolumeRow
+// ::tour::transformhierarchy::SceneAudioSource row in scene.tables.audioSources — the EnvVolumeRow
 // inline-payload pattern, so the inspector (FindAudioSource), the
 // outliner tags and the tour all pick it up with no special cases. NO
 // pool entry (unlike cameras): the payload IS the row. Undo removes
@@ -1769,11 +1769,11 @@ void EditorApp::ExecCreateAudioSource(EditCmd& c) {
     const uint32_t nameId = uint32_t(scene.nodeNames.size());
     scene.nodeNames.push_back(c.afterText);
     SetNodeNameIndex(scene, uint32_t(created), nameId);
-    // Inline payload: the DEFAULT SceneAudioSource, or — when
+    // Inline payload: the DEFAULT ::tour::transformhierarchy::SceneAudioSource, or — when
     // DuplicateSelection seeded audioDupFrom — the source node's LIVE
     // payload (the camera-duplicate precedent, minus the pool: the
     // payload is inline, so the copy IS the whole state).
-    SceneAudioSource payload{};
+    ::tour::transformhierarchy::SceneAudioSource payload{};
     if (c.audioDupFrom != UINT32_MAX && c.audioDupFrom < scene.hierarchy.size()) {
         if (const AudioSourceRow* src = FindAudioSource(scene, c.audioDupFrom))
             payload = src->source;
@@ -1917,7 +1917,7 @@ void EditorApp::ExecUncreateAudioRoom(EditCmd& c) {
 //
 // A created GI volume is a WORLD transform node (translate = box center,
 // scale = full extents, axis-aligned — rotation ignored by design) plus
-// a node-local SceneGiVolume definition in the scene's GI-volume
+// a node-local ::tour::transformhierarchy::SceneGiVolume definition in the scene's GI-volume
 // table — so gizmos,
 // the inspector, the outliner and the tour all pick it up with no
 // special cases. Undo removes the node when it is still the childless
@@ -1976,7 +1976,7 @@ void EditorApp::ExecCreateGiVolume(EditCmd& c) {
     const uint32_t nameId = uint32_t(scene.nodeNames.size());
     scene.nodeNames.push_back(c.afterText);
     SetNodeNameIndex(scene, uint32_t(created), nameId);
-    ::SceneGiVolume def{};
+    ::tour::transformhierarchy::SceneGiVolume def{};
     def.priority = c.giVolumePriority;
     def.spacing = std::max(c.giVolumeSpacing, 1e-3f);
     // Hard spatial membership. Legacy serialized fade values are still
@@ -2022,7 +2022,7 @@ void EditorApp::ExecUncreateGiVolume(EditCmd& c) {
 // The exportSettings node (the scene's WorldSettings-style export config).
 //
 // A created node is a WORLD transform node (identity; a config node, no
-// shape) plus a node-local SceneExportSettings payload in
+// shape) plus a node-local ::tour::transformhierarchy::SceneExportSettings payload in
 // scene.exportForNode — the inspector, the outliner, the tour (createNode
 // -at exportSettings + setExportAttr) and the cooks all pick it up with
 // no special cases. The AUTO-SEED singleton: EnsureExportSettingsNode
@@ -2049,11 +2049,11 @@ uint32_t EditorApp::FindExportSettingsNode() const {
     return best;
 }
 
-const SceneExportSettings& EditorApp::ExportCfg() const {
+const ::tour::transformhierarchy::SceneExportSettings& EditorApp::ExportCfg() const {
     // The live export settings: the node's payload, or the defaults when
     // the scene carries none (transient — the auto-seed fires on every
     // scene open; "none" means a mid-session undo removed the node).
-    static const SceneExportSettings kDefaults{};
+    static const ::tour::transformhierarchy::SceneExportSettings kDefaults{};
     if (!m_world)
         return kDefaults;
     const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -2107,7 +2107,7 @@ void EditorApp::ExecCreateExportSettings(EditCmd& c) {
     const uint32_t nameId = uint32_t(scene.nodeNames.size());
     scene.nodeNames.push_back(c.afterText.empty() ? "ExportSettings" : c.afterText);
     SetNodeNameIndex(scene, uint32_t(created), nameId);
-    SetExport(scene, uint32_t(created), SceneExportSettings{});
+    SetExport(scene, uint32_t(created), ::tour::transformhierarchy::SceneExportSettings{});
     if (m_replayingTour)
         m_tourCreatedExportNodes.push_back(uint32_t(created));
     ::tour::transformhierarchy::markAsChanged(scene, created);
@@ -2159,7 +2159,7 @@ bool EditorApp::ReadNodeExportAttr(uint32_t node,
     auto it = FindExport(scene, node);
     if (!it)
         return false;
-    const SceneExportSettings& es = it->settings;
+    const ::tour::transformhierarchy::SceneExportSettings& es = it->settings;
     if (attr == "meshopt")
         flag = es.meshopt;
     else if (attr == "lods")
@@ -2284,7 +2284,7 @@ int EditorApp::CreatedExportIndex(uint32_t worldNode) const {
 // Created cubemap captures (pinned specular probe nodes).
 //
 // A created capture is a WORLD transform node (translate = the pinned
-// probe position) plus a node-local SceneCubemap definition in
+// probe position) plus a node-local ::tour::transformhierarchy::SceneCubemap definition in
 // scene.cubemapForNode — gizmos, the inspector, the outliner and the
 // cook's --cubemap harvest all pick it up with no special cases. Undo
 // removes the node when it is still the childless tail (ids stay
@@ -2332,7 +2332,7 @@ void EditorApp::ExecCreateCubemap(EditCmd& c) {
     const uint32_t nameId = uint32_t(scene.nodeNames.size());
     scene.nodeNames.push_back(c.afterText);
     SetNodeNameIndex(scene, uint32_t(created), nameId);
-    ::SceneCubemap def{};
+    ::tour::transformhierarchy::SceneCubemap def{};
     def.radius = std::max(c.cubemapRadius, 1e-2f);
     SetCubemap(scene, uint32_t(created), def);
     if (m_replayingTour)
@@ -2552,10 +2552,10 @@ void EditorApp::ExecUndelete(EditCmd& c) {
     else if (c.beforeFlag)
         SetGiVolume(scene,
                     n,
-                    ::SceneGiVolume{
+                    ::tour::transformhierarchy::SceneGiVolume{
                         uint32_t(c.beforeVec4.x), c.beforeVec4.y, c.beforeVec4.z, c.beforeVec4.w});
     if (c.beforeCubemap)
-        SetCubemap(scene, n, ::SceneCubemap{float(c.beforeNum)});
+        SetCubemap(scene, n, ::tour::transformhierarchy::SceneCubemap{float(c.beforeNum)});
     if (c.beforeCamera && c.beforeCamIdx >= 0.0 &&
         c.beforeCamIdx < double(m_world->cameraLocations.size()))
         SetCamera(scene, n, uint32_t(c.beforeCamIdx));
@@ -3217,7 +3217,7 @@ bool EditorApp::ReadNodeGiVolumeAttr(uint32_t node,
     auto it = FindGiVolume(scene, node);
     if (!it)
         return false;
-    const ::SceneGiVolume& def = it->volume;
+    const ::tour::transformhierarchy::SceneGiVolume& def = it->volume;
     if (attr == "priority") {
         num = double(def.priority);
     } else if (attr == "spacing") {
@@ -3257,7 +3257,7 @@ bool EditorApp::WriteNodeGiVolumeAttr(uint32_t node,
     auto it = FindGiVolume(scene, node);
     if (!it)
         return false;
-    ::SceneGiVolume& def = it->volume;
+    ::tour::transformhierarchy::SceneGiVolume& def = it->volume;
     if (attr == "priority") {
         def.priority = uint32_t(std::max(num, 0.0));
     } else if (attr == "spacing") {
@@ -3368,7 +3368,7 @@ bool EditorApp::ReadNodeCubemapAttr(uint32_t node,
     auto it = FindCubemap(scene, node);
     if (!it)
         return false;
-    const ::SceneCubemap& def = it->cubemap;
+    const ::tour::transformhierarchy::SceneCubemap& def = it->cubemap;
     if (attr == "radius") {
         num = double(def.radius);
     } else if (attr == "name") {
@@ -3394,7 +3394,7 @@ bool EditorApp::WriteNodeCubemapAttr(uint32_t node,
     auto it = FindCubemap(scene, node);
     if (!it)
         return false;
-    ::SceneCubemap& def = it->cubemap;
+    ::tour::transformhierarchy::SceneCubemap& def = it->cubemap;
     if (attr == "radius") {
         def.radius = std::max(float(num), 1e-2f);
     } else if (attr == "name") {
@@ -3521,7 +3521,7 @@ bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
     const AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
-    const SceneAudioSource& def = row->source;
+    const ::tour::transformhierarchy::SceneAudioSource& def = row->source;
     if (attr == "volume") {
         num = double(def.volume);
     } else if (attr == "spatial") {
@@ -3558,7 +3558,7 @@ bool EditorApp::WriteNodeAudioSourceAttr(uint32_t node,
     AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
-    SceneAudioSource& def = row->source;
+    ::tour::transformhierarchy::SceneAudioSource& def = row->source;
     if (attr == "volume") {
         // Emitter contract gates (the tour parser enforces the same):
         // volume >= 0.
@@ -3717,12 +3717,12 @@ void EditorApp::AddNodeAudioSound(uint32_t node,
     AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return;
-    AudioSoundRef slot;
+    ::tour::transformhierarchy::AudioSoundRef slot;
     slot.name = slotName;
     slot.assetPath = assetPath;
     slot.gain = std::clamp(gain, 0.0f, 16.0f);
     slot.loop = loop;
-    for (AudioSoundRef& s : row->source.sounds)
+    for (::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds)
         if (s.name == slotName) {
             s = slot; // in place: replaced slots keep their position
             return;
@@ -3732,7 +3732,7 @@ void EditorApp::AddNodeAudioSound(uint32_t node,
 
 bool EditorApp::RemoveNodeAudioSound(uint32_t node,
                                      const std::string& slotName,
-                                     AudioSoundRef& removedOut) {
+                                     ::tour::transformhierarchy::AudioSoundRef& removedOut) {
     // Erase by slot NAME; removedOut carries the erased slot's captured
     // value back for the undo path (the caller re-adds it EXACTLY).
     // False when no such slot existed (a no-op remove).

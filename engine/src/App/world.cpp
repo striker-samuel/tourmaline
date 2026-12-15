@@ -291,7 +291,7 @@ WorldPage& World::EnsureDynamicPage(ResourceManager* ctx) {
 
 AudioSourceHandle World::SpawnAudioSource(const glm::mat4& localFrame,
                                           ::tour::transformhierarchy::NodeId parent,
-                                          const SceneAudioSource& def) {
+                                          const ::tour::transformhierarchy::SceneAudioSource& def) {
     WorldPage& dyn = EnsureDynamicPage(nullptr);
     // Durable home: the dynamic cluster's own scene (survives pak
     // unloads + resolves — the CreateDecalAt pattern). `parent`

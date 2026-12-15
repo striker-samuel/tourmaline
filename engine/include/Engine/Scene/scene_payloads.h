@@ -337,16 +337,3 @@ inline constexpr int kSceneEnvFloatCount = 17;
 // GLOBAL compat aliases (the migration bridge - retire with the call
 // sites; the boundary scanner guards against NEW globals, these are
 // the tracked pre-existing set).
-using tour::transformhierarchy::AudioSoundRef;
-using tour::transformhierarchy::EnvVolume;
-using tour::transformhierarchy::kEnvInfNegX;
-using tour::transformhierarchy::kEnvInfNegY;
-using tour::transformhierarchy::kEnvInfNegZ;
-using tour::transformhierarchy::kEnvInfPosX;
-using tour::transformhierarchy::kEnvInfPosY;
-using tour::transformhierarchy::kEnvInfPosZ;
-using tour::transformhierarchy::kSceneEnvFloatCount;
-using tour::transformhierarchy::SceneAudioSource;
-using tour::transformhierarchy::SceneCubemap;
-using tour::transformhierarchy::SceneExportSettings;
-using tour::transformhierarchy::SceneGiVolume;

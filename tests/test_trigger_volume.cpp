@@ -22,7 +22,7 @@ int main() {
     SceneTriggerVolume trigger{};
     trigger.tag = "Door";
     check(SetTriggerVolume(scene, uint32_t(node), trigger), "attach trigger");
-    check(SetGiVolume(scene, uint32_t(node), SceneGiVolume{}) &&
+    check(SetGiVolume(scene, uint32_t(node), ::tour::transformhierarchy::SceneGiVolume{}) &&
               SetAudioRoom(scene, uint32_t(node), SceneAudioRoom{}),
           "GI, audio and trigger coexist on same volume");
     TriggerVolumeTracker tracker;

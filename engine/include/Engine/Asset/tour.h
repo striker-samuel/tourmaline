@@ -77,7 +77,7 @@
 
 #include <Engine/Asset/meshlet.h> // kMeshletMaxVertices/Triangles (the engine meshlet canon)
 #include <Engine/Scene/node_plugs.h>
-#include <Engine/Scene/scene.h> // SceneExportSettings (the export-settings node payload)
+#include <Engine/Scene/scene.h> // ::tour::transformhierarchy::SceneExportSettings (the export-settings node payload)
 
 namespace tour {
 struct WorldPage;
@@ -96,7 +96,7 @@ inline constexpr int kTourVersion = 1;
 
 // Cook settings interchange is GONE: the export settings are a SCENE
 // NODE now (createNode -at exportSettings + setExportAttr verbs, the
-// payload in ::tour::transformhierarchy::TransformHierarchy::exportForNode / SceneExportSettings — the WorldSettings
+// payload in ::tour::transformhierarchy::TransformHierarchy::exportForNode / ::tour::transformhierarchy::SceneExportSettings — the WorldSettings
 // pattern). The old `cook` block + TourCook struct died with it: Cook.exe
 // reads the settings off the replayed scene (CLI flags still win); the
 // editor authors them on the auto-seeded singleton node.
@@ -295,7 +295,7 @@ enum class Verb : uint8_t {
                               // (attr "name").
     SetExportAttr,            // node = target cluster id, or the created
                               // exportSettings node ref (kCreateExportRefBase | k);
-                              // text = attr — a SceneExportSettings field name
+                              // text = attr — a ::tour::transformhierarchy::SceneExportSettings field name
                               // ("meshopt","lods","lodRatios","lodError",
                               // "lightmap","lmMetersPerTexel","lmLobes",
                               // "lmAtlasWidth","lmRays","lmProxyRes",
@@ -309,7 +309,7 @@ enum class Verb : uint8_t {
                               // value (-type bool); name = string value (-type
                               // string). The scene's WorldSettings-style export
                               // config node (the cook block REPLACEMENT — see
-                              // SceneExportSettings).
+                              // ::tour::transformhierarchy::SceneExportSettings).
     CreateCamera,             // node = PARENT cluster id; text = camera name;
                               // vec = local position; svec = local rotation in
                               // DEGREES (editor TRS convention); vec4 =
@@ -330,7 +330,7 @@ enum class Verb : uint8_t {
     CreateAudioSource,        // node = PARENT cluster id; text = source name;
                               // vec = local position. An authored audio-source
                               // node (the emitter association): a plain transform
-                              // + the DEFAULT SceneAudioSource payload - the
+                              // + the DEFAULT ::tour::transformhierarchy::SceneAudioSource payload - the
                               // properties + sound slots ride setAudioAttr /
                               // addAudioSound lines tabulated under the create
                               // (the exportSettings pattern; nothing audio lives
@@ -659,7 +659,7 @@ struct Doc {
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification — the world field + one record per authored convex
     // volume. Resolved onto the replayed scene by ApplyTourToCluster
-    // (::tour::transformhierarchy::TransformHierarchy::giWorld* + SceneGiVolume::bake*), read by the pak cooker / the
+    // (::tour::transformhierarchy::TransformHierarchy::giWorld* + ::tour::transformhierarchy::SceneGiVolume::bake*), read by the pak cooker / the
     // editor loaders. The bake owner upserts these after every bake.
     std::vector<GiAssetCmd> giAssets;
     // fileInfo constants (Maya fileInfo block): fixed format metadata
@@ -688,7 +688,7 @@ struct Doc {
     std::vector<std::pair<std::string, std::string>> editorSettings;
     // NOTE: no cook block anymore — the export settings are a SCENE NODE
     // (createNode -at exportSettings + setExportAttr, payload in
-    // ::tour::transformhierarchy::TransformHierarchy::exportForNode); see SceneExportSettings. The old `cook`
+    // ::tour::transformhierarchy::TransformHierarchy::exportForNode); see ::tour::transformhierarchy::SceneExportSettings. The old `cook`
     // verb + TourCook struct are gone (old files: the verb warns + skips;
     // settings default until re-authored on the node).
 };
@@ -735,7 +735,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 
 // The bake owner's STAMP: mirror a replayed scene's GI bindings onto the
 // doc's giAsset records. The SCENE is the authority — the bake updates
-// ::tour::transformhierarchy::TransformHierarchy::giWorldSource + SceneGiVolume::bakeSource in place (unbaked volumes
+// ::tour::transformhierarchy::TransformHierarchy::giWorldSource + ::tour::transformhierarchy::SceneGiVolume::bakeSource in place (unbaked volumes
 // keep their old bindings; deleted volumes drop), then this regenerates
 // doc.giAssets to match (World record when the scene carries one, one
 // GiVolume record per bound volume, family-ref addressed over createdGiVolumes).
@@ -823,13 +823,13 @@ bool OverrideAttrFromString(const std::string& s, OverrideAttr& out);
 const char* OverrideAttrName(OverrideAttr a);
 bool OverridePatternMatches(const std::string& pattern, const std::string& nodeName);
 
-// Apply one SetExportAttr command onto a SceneExportSettings payload
+// Apply one SetExportAttr command onto a ::tour::transformhierarchy::SceneExportSettings payload
 // (field-name keyed; value rides flag/name/number per the attr's type).
 // The ONE mapping for the replay (ApplyTourToCluster), the editor live
 // path, and the doc walk below (the same lines, so the results agree
 // by construction). Unknown attrs warn-and-skip through warnOut (never
 // fatal); returns false only then.
-bool ApplyExportAttr(SceneExportSettings& es, const Command& c, std::string* warnOut = nullptr);
+bool ApplyExportAttr(::tour::transformhierarchy::SceneExportSettings& es, const Command& c, std::string* warnOut = nullptr);
 
 // Reads the scene's export settings straight off a Doc's command list:
 // the FIRST createNode -at exportSettings (the singleton rule) + its
@@ -841,7 +841,7 @@ bool ApplyExportAttr(SceneExportSettings& es, const Command& c, std::string* war
 // false when not (out stays untouched). warnOut collects non-fatal
 // notes (duplicates, unknown attrs, -n forms left to the replay).
 bool ExportSettingsFromDoc(const Doc& doc,
-                           SceneExportSettings& out,
+                           ::tour::transformhierarchy::SceneExportSettings& out,
                            std::string* warnOut = nullptr);
 
 } // namespace tour::asset

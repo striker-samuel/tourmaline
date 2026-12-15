@@ -18,7 +18,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-// SceneAudioSource (the AudioSourceRow inline payload — the Delete
+// ::tour::transformhierarchy::SceneAudioSource (the AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
 #include <Engine/Scene/scene_payloads.h>
 
@@ -87,7 +87,7 @@ enum class EditVerb : uint8_t {
     CreateGiVolume,           // append a GI volume node (world): a DAG
                               // transform (translate = box center, scale = full
                               // extents, axis-aligned — rotation ignored) + a
-                              // node-local SceneGiVolume definition (m_giVolumeForNode).
+                              // node-local ::tour::transformhierarchy::SceneGiVolume definition (m_giVolumeForNode).
                               // c.node = CREATED world id once forward-executed
                               // (UINT32_MAX before); c.node2 = parent world id;
                               // afterText = name; afterVec = local position;
@@ -106,7 +106,7 @@ enum class EditVerb : uint8_t {
     SetGiVolumeAttr,      // GI volume property edit; c.node = GI volume node
                           // (world), giVolumeAttr selects the channel (see below).
     CreateCubemap,        // append a cubemap capture node (world): a pinned
-                          // specular probe position + node-local SceneCubemap
+                          // specular probe position + node-local ::tour::transformhierarchy::SceneCubemap
                           // definition (m_cubemapForNode). c.node = CREATED
                           // world id once forward-executed (UINT32_MAX
                           // before); c.node2 = parent world id; afterText =
@@ -128,7 +128,7 @@ enum class EditVerb : uint8_t {
                           // DAG transform (translate = the emitter pose; the
                           // audio manager resolves the node's GLOBAL
                           // transform at use, so parenting applies like
-                          // meshes) + a node-local SceneAudioSource payload
+                          // meshes) + a node-local ::tour::transformhierarchy::SceneAudioSource payload
                           // in scene.tables.audioSources (the EnvVolumeRow
                           // inline-payload pattern — NO pool entry). c.node
                           // = CREATED world id once forward-executed
@@ -182,7 +182,7 @@ enum class EditVerb : uint8_t {
     CreateExportSettings, // append the scene's WorldSettings-style
                           // EXPORT CONFIG node (world): a DAG transform node
                           // (identity; no shape) + a node-local
-                          // SceneExportSettings payload in
+                          // ::tour::transformhierarchy::SceneExportSettings payload in
                           // scene.exportForNode. The AUTO-SEED singleton (one
                           // per scene; not on the Create menu). c.node =
                           // CREATED world id once forward-executed
@@ -190,7 +190,7 @@ enum class EditVerb : uint8_t {
                           // afterText = name.
     SetExportAttr,        // exportSettings payload edit; c.node = the
                           // exportSettings node (world), exportAttr selects
-                          // the SceneExportSettings field (see below); value
+                          // the ::tour::transformhierarchy::SceneExportSettings field (see below); value
                           // rides number (scalars) / afterFlag (bools) /
                           // afterText (strings).
 };
@@ -259,7 +259,7 @@ struct EditCmd {
     bool beforeTriggerVolume = false;
     tour::transformhierarchy::SceneTriggerVolume beforeTrigger{};
     bool beforeGiVolume = false;
-    SceneGiVolume beforeGi{};
+    ::tour::transformhierarchy::SceneGiVolume beforeGi{};
     // CreateCubemap payload (live-world domain; pinned probe position
     // in afterVec, name in afterText, parent in node2):
     float cubemapRadius = 1.5f; // influence radius (m), fade = r/2
@@ -304,7 +304,7 @@ struct EditCmd {
     // reads the same values.)
     // CreateAudioSource duplication source (DuplicateSelection): when
     // != UINT32_MAX, ExecCreateAudioSource copies that node's LIVE
-    // SceneAudioSource payload instead of planting the default — the
+    // ::tour::transformhierarchy::SceneAudioSource payload instead of planting the default — the
     // camera-duplicate precedent, minus the pool (the payload is
     // inline, so the copy IS the whole lens-equivalent).
     uint32_t audioDupFrom = UINT32_MAX;
@@ -313,7 +313,7 @@ struct EditCmd {
     // EXACTLY — the camera/cubemap capture precedent, minus the pool
     // index since there is none).
     bool beforeAudioSource = false;
-    SceneAudioSource beforeAudio{};
+    ::tour::transformhierarchy::SceneAudioSource beforeAudio{};
     // SetAudioRoomAttr channel ("enabled","priority","insideFade",
     // "outsideFade","wet","rt60","damping","transitionSeconds","name",
     // "position","rotation","size"). Value rides number (scalars) /
@@ -330,7 +330,7 @@ struct EditCmd {
     // value (undo restores it EXACTLY; a node carries at most one).
     bool beforeAudioRoom = false;
     tour::transformhierarchy::SceneAudioRoom beforeRoom{};
-    // SetExportAttr channel — a SceneExportSettings field name
+    // SetExportAttr channel — a ::tour::transformhierarchy::SceneExportSettings field name
     // ("meshopt","lods","lodRatios","lodError","lightmap",
     // "lmMetersPerTexel","lmLobes","lmAtlasWidth","lmRays",
     // "lmProxyRes","lmExcludeSmall","lmExcludeKw","cubemap",

@@ -71,7 +71,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     AudioSourceRow* it = FindAudioSource(scene, node);
     if (!it)
         return;
-    ::SceneAudioSource& def = it->source;
+    ::tour::transformhierarchy::SceneAudioSource& def = it->source;
     ImGui::Separator();
     ImGui::Text("Audio source: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("emitter — pose = node transform (gizmo);"
@@ -174,7 +174,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     ImGui::TextDisabled("sounds");
     for (size_t si = 0; si < def.sounds.size(); ++si) {
         ImGui::PushID(int(si));
-        const AudioSoundRef& slot = def.sounds[si];
+        const ::tour::transformhierarchy::AudioSoundRef& slot = def.sounds[si];
         ImGui::Text("%s", slot.name.c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton("x")) {
@@ -235,7 +235,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         std::string name = "Sound";
         for (int n = 2;; ++n) {
             bool taken = false;
-            for (const AudioSoundRef& s : def.sounds)
+            for (const ::tour::transformhierarchy::AudioSoundRef& s : def.sounds)
                 if (s.name == name) {
                     taken = true;
                     break;

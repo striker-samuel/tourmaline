@@ -810,7 +810,7 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
     const GiVolumeRow* it = FindGiVolume(m_world->m_hierarchy, node);
     if (!it)
         return;
-    const ::SceneGiVolume cv = it->volume;
+    const ::tour::transformhierarchy::SceneGiVolume cv = it->volume;
     // The gates; authored, else the contract default (+-20% around the
     // preferred spacing).
     float low = cv.spacingLow;

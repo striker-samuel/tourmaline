@@ -1517,7 +1517,7 @@ void EditorApp::RecordGiProbeLatticePass(int vpIdx) {
             glm::mat3 axes;
             if (!GiVolumeOBB(node, center, axes, half))
                 continue;
-            const ::SceneGiVolume& cvg = FindGiVolume(m_world->m_hierarchy, node)->volume;
+            const ::tour::transformhierarchy::SceneGiVolume& cvg = FindGiVolume(m_world->m_hierarchy, node)->volume;
             // The SEEDED layout previews exactly what the bake builds.
             const float spacing =
                 std::max(cvg.optSpacing > 0.0f ? cvg.optSpacing : cvg.spacing, 0.01f);

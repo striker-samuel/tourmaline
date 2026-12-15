@@ -380,7 +380,7 @@ inline constexpr uint8_t kModalAlt = 4;
 
 // ---------------------------------------------------------------------------
 // Cook settings — SESSION-ONLY (machine-local paths; the bake knobs live
-// on the scene's exportSettings NODE now: SceneExportSettings, authored
+// on the scene's exportSettings NODE now: ::tour::transformhierarchy::SceneExportSettings, authored
 // in the inspector, persisted as createNode -at exportSettings +
 // setExportAttr tour verbs, consumed by Cook.exe off the replayed scene
 // and by the editor bakes through ExportCfg()). outPak/contentDir never
@@ -1566,7 +1566,7 @@ class EditorApp : public tour::App {
                              const glm::vec4& v4,
                              double num,
                              const std::string& text);
-    // Export-settings property channels — the SceneExportSettings
+    // Export-settings property channels — the ::tour::transformhierarchy::SceneExportSettings
     // field names (see EditCmd::exportAttr) — the inspector's
     // before-state + live-write path for SetExportAttr. False when the
     // node is not the exportSettings node.
@@ -1595,7 +1595,7 @@ class EditorApp : public tour::App {
     // the scene carries none — transient: EnsureExportSettingsNode
     // auto-seeds on every scene open). Every bake knob consumer reads
     // this, never session state.
-    const SceneExportSettings& ExportCfg() const;
+    const ::tour::transformhierarchy::SceneExportSettings& ExportCfg() const;
     // The AUTO-SEED (WorldSettings scaffold): every open scene carries
     // exactly one exportSettings node. Plain Do() (joins history, so
     // the save emits it like any create; undo removes it — the next
@@ -1605,7 +1605,7 @@ class EditorApp : public tour::App {
     // (every field via undoable SetExportAttr).
     void DrawExportSettingsSection(uint32_t node);
     // Created-exportSettings execution (ExecCmd cases): append/remove
-    // the world node + the node-local SceneExportSettings payload.
+    // the world node + the node-local ::tour::transformhierarchy::SceneExportSettings payload.
     // ExecCreateExportSettings records the assigned id back into the
     // command (c.node).
     void DraftCreateExportSettings();
@@ -1655,7 +1655,7 @@ class EditorApp : public tour::App {
                            bool loop);
     bool RemoveNodeAudioSound(uint32_t node,
                               const std::string& slotName,
-                              AudioSoundRef& removedOut);
+                              ::tour::transformhierarchy::AudioSoundRef& removedOut);
     // Next free "AudioSource_N" over live node names (1-based) — the
     // UniqueCameraName pattern.
     std::string UniqueAudioSourceName() const;
@@ -1705,7 +1705,7 @@ class EditorApp : public tour::App {
     // AddAudioSound/RemoveAudioSound; pose via the transform gizmo).
     void DrawAudioSection(uint32_t node);
     // Created-audio-source execution (ExecCmd cases): append/remove the
-    // world node + the node-local SceneAudioSource row (inline payload,
+    // world node + the node-local ::tour::transformhierarchy::SceneAudioSource row (inline payload,
     // NO pool — simpler than the camera create). ExecCreateAudioSource
     // records the assigned id back into the command (c.node), copies
     // audioDupFrom's live payload when set (DuplicateSelection), and
@@ -1714,7 +1714,7 @@ class EditorApp : public tour::App {
     void ExecCreateAudioSource(EditCmd& c);
     void ExecUncreateAudioSource(EditCmd& c);
     // Create menu: audio source at the active camera target (the
-    // DEFAULT SceneAudioSource payload — spatial, 1/30 m distances;
+    // DEFAULT ::tour::transformhierarchy::SceneAudioSource payload — spatial, 1/30 m distances;
     // properties + sound slots edit in the inspector).
     void DraftCreateAudioSource();
     // Create menu: locator — a NAMED bare transform (no mesh, no light,
@@ -1755,12 +1755,12 @@ class EditorApp : public tour::App {
     // (influence radius 1.5 m; baked as a 'pin' row by the cook).
     void DraftCreateCubemap();
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
-    // node + node-local SceneGiVolume definition. ExecCreateGiVolume records
+    // node + node-local ::tour::transformhierarchy::SceneGiVolume definition. ExecCreateGiVolume records
     // the assigned id back into the command (c.node).
     void ExecCreateGiVolume(EditCmd& c);
     void ExecUncreateGiVolume(EditCmd& c);
     // Created-cubemap execution (ExecCmd cases): append/remove the world
-    // node + node-local SceneCubemap definition. ExecCreateCubemap
+    // node + node-local ::tour::transformhierarchy::SceneCubemap definition. ExecCreateCubemap
     // records the assigned id back into the command (c.node).
     void ExecCreateCubemap(EditCmd& c);
     void ExecUncreateCubemap(EditCmd& c);

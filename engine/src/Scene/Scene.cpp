@@ -707,14 +707,14 @@ void loadNameRows(FILE* f, TransformHierarchy& scene) {
         SetNodeNameIndex(scene, ms[i * 2 + 0], ms[i * 2 + 1]);
 }
 
-// Authored-environment record I/O (see SceneEnv): kSceneEnvFloatCount
+// Authored-environment record I/O (see SceneEnv): ::tour::transformhierarchy::kSceneEnvFloatCount
 // floats in fixed order + a length-prefixed NUL-terminated string
 // (saveStringList encoding). Returns false on any short read (caller
 // keeps defaults; the env section is always last, so a short read simply
-// ends parsing). Bools/modes ride as 0/1 floats (see kSceneEnvFloatCount
+// ends parsing). Bools/modes ride as 0/1 floats (see ::tour::transformhierarchy::kSceneEnvFloatCount
 // for the postfx order).
 static void saveEnvFloats(FILE* f, const SceneEnv& e) {
-    const float floats[kSceneEnvFloatCount] = {
+    const float floats[::tour::transformhierarchy::kSceneEnvFloatCount] = {
         e.skyColor.x,
         e.skyColor.y,
         e.skyColor.z,
@@ -733,9 +733,9 @@ static void saveEnvFloats(FILE* f, const SceneEnv& e) {
         e.volumetrics,
         e.zonePriority,
     };
-    static_assert(sizeof(floats) / sizeof(float) == kSceneEnvFloatCount,
-                  "env float order drifted from kSceneEnvFloatCount");
-    fwrite(floats, sizeof(float), kSceneEnvFloatCount, f);
+    static_assert(sizeof(floats) / sizeof(float) == ::tour::transformhierarchy::kSceneEnvFloatCount,
+                  "env float order drifted from ::tour::transformhierarchy::kSceneEnvFloatCount");
+    fwrite(floats, sizeof(float), ::tour::transformhierarchy::kSceneEnvFloatCount, f);
     const uint32_t len = (uint32_t)e.skyboxUri.length();
     fwrite(&len, sizeof(len), 1, f);
     if (len > 0)
@@ -743,8 +743,8 @@ static void saveEnvFloats(FILE* f, const SceneEnv& e) {
 }
 
 static bool loadEnvFloats(FILE* f, SceneEnv& e) {
-    float floats[kSceneEnvFloatCount] = {};
-    if (fread(floats, sizeof(float), kSceneEnvFloatCount, f) != kSceneEnvFloatCount)
+    float floats[::tour::transformhierarchy::kSceneEnvFloatCount] = {};
+    if (fread(floats, sizeof(float), ::tour::transformhierarchy::kSceneEnvFloatCount, f) != ::tour::transformhierarchy::kSceneEnvFloatCount)
         return false;
     e.skyColor = glm::vec3(floats[0], floats[1], floats[2]);
     e.skyIntensity = floats[3];
@@ -1363,8 +1363,8 @@ bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::Nod
     if (hasVol && !volRow->volume.enabled)
         return false;
     const uint32_t infMask = hasVol ? volRow->volume.infMask : 0u;
-    const uint32_t negBit[3] = {kEnvInfNegX, kEnvInfNegY, kEnvInfNegZ};
-    const uint32_t posBit[3] = {kEnvInfPosX, kEnvInfPosY, kEnvInfPosZ};
+    const uint32_t negBit[3] = {::tour::transformhierarchy::kEnvInfNegX, ::tour::transformhierarchy::kEnvInfNegY, ::tour::transformhierarchy::kEnvInfNegZ};
+    const uint32_t posBit[3] = {::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfPosY, ::tour::transformhierarchy::kEnvInfPosZ};
     const glm::mat4& g = scene.globalTransform[zone];
     float half[3];
     ZoneHalfExtents(scene, zone, half);
@@ -1437,7 +1437,7 @@ float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::
         if (const EnvVolumeRow* volRow = FindEnvVolume(scene, node))
             infMask = volRow->volume.infMask;
         const uint32_t faceBits[3] = {
-            kEnvInfNegX | kEnvInfPosX, kEnvInfNegY | kEnvInfPosY, kEnvInfNegZ | kEnvInfPosZ};
+            ::tour::transformhierarchy::kEnvInfNegX | ::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY, ::tour::transformhierarchy::kEnvInfNegZ | ::tour::transformhierarchy::kEnvInfPosZ};
         double volume = 1.0;
         bool unbounded = false;
         for (int a = 0; a < 3; ++a) {

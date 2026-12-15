@@ -166,13 +166,13 @@ void EditorApp::DrawEnvPanel() {
                     "wins when present). Overlap: higher wins; ties go "
                     "innermost.");
         // VOLUME settings (Unreal-style bounds + blending over the
-        // transform box; see EnvVolume). Created on first edit below
+        // transform box; see ::tour::transformhierarchy::EnvVolume). Created on first edit below
         // (inheriting the look's priority, so legacy zones don't jump);
         // absent = legacy zone behavior.
         auto& scene = m_world->m_hierarchy;
         const EnvVolumeRow* vit = FindEnvVolume(scene, m_envCurrent);
         const bool hasEntry = vit != nullptr;
-        EnvVolume tmp = hasEntry ? vit->volume : EnvVolume{};
+        ::tour::transformhierarchy::EnvVolume tmp = hasEntry ? vit->volume : ::tour::transformhierarchy::EnvVolume{};
         bool volChanged = false;
         bool priEdited = false;
         if (attr::Check("Volume enabled",
@@ -188,12 +188,12 @@ void EditorApp::DrawEnvPanel() {
                 const char* label;
                 uint32_t bit;
             };
-            const FaceBit faces[6] = {{"X-", kEnvInfNegX},
-                                      {"X+", kEnvInfPosX},
-                                      {"Y-", kEnvInfNegY},
-                                      {"Y+", kEnvInfPosY},
-                                      {"Z-", kEnvInfNegZ},
-                                      {"Z+", kEnvInfPosZ}};
+            const FaceBit faces[6] = {{"X-", ::tour::transformhierarchy::kEnvInfNegX},
+                                      {"X+", ::tour::transformhierarchy::kEnvInfPosX},
+                                      {"Y-", ::tour::transformhierarchy::kEnvInfNegY},
+                                      {"Y+", ::tour::transformhierarchy::kEnvInfPosY},
+                                      {"Z-", ::tour::transformhierarchy::kEnvInfNegZ},
+                                      {"Z+", ::tour::transformhierarchy::kEnvInfPosZ}};
             ImGui::SeparatorText("Infinite faces");
             for (int i = 0; i < 6; ++i) {
                 bool set = (tmp.infMask & faces[i].bit) != 0;
@@ -1318,7 +1318,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
         }
     }
     // Env-volume settings (envvol.n groups, one per node carrying an
-    // entry; see EnvVolume). Sorted + cluster-remapped like env.n above.
+    // entry; see ::tour::transformhierarchy::EnvVolume). Sorted + cluster-remapped like env.n above.
     {
         std::vector<uint32_t> vnodes;
         if (m_world) {
@@ -1331,7 +1331,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
                 const int cn = WorldToCluster(n);
                 if (cn < 0)
                     continue; // unmapped node: keep the file loadable
-                const EnvVolume& v = (*FindEnvVolume(m_world->m_hierarchy, n)).volume;
+                const ::tour::transformhierarchy::EnvVolume& v = (*FindEnvVolume(m_world->m_hierarchy, n)).volume;
                 put("envvol.n.node", std::to_string(uint32_t(cn)));
                 put("envvol.n.mask", std::to_string(v.infMask & 63u));
                 put("envvol.n.priority", std::to_string(v.priority));
@@ -1427,12 +1427,12 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
     // default from them — mirrors the tour replay).
     struct VolEntry {
         uint32_t node = UINT32_MAX;
-        EnvVolume vol{};
+        ::tour::transformhierarchy::EnvVolume vol{};
     };
     std::vector<VolEntry> nodeVols;
     bool inVol = false;
     uint32_t volCluster = UINT32_MAX;
-    EnvVolume volCur{};
+    ::tour::transformhierarchy::EnvVolume volCur{};
 
     auto applyField = [](EditorEnv& e, const std::string& f, const std::string& v) {
         if (f == "skyColor")
@@ -1611,7 +1611,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
                     nodeVols.push_back({volCluster, volCur});
                 inVol = true;
                 volCluster = uint32_t(StrFloat(val, -1.0f));
-                volCur = EnvVolume{};
+                volCur = ::tour::transformhierarchy::EnvVolume{};
             } else if (inVol) {
                 if (field == "mask") {
                     const int m = int(StrFloat(val, 0.0f));
@@ -1649,7 +1649,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
         const uint32_t wn = PageToWorld(entry.node);
         if (wn == UINT32_MAX || wn >= scene.hierarchy.size())
             continue; // dangling volume: drop (never fatal)
-        EnvVolume vol = entry.vol;
+        ::tour::transformhierarchy::EnvVolume vol = entry.vol;
         vol.blendWeight = std::clamp(vol.blendWeight, 0.0f, 1.0f);
         if (!(vol.blendRadius >= 0.0f))
             vol.blendRadius = 0.0f;

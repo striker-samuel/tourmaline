@@ -17,7 +17,7 @@ int main() {
     assert(SetPhysicsBody(scene, b, ScenePhysicsBody{}));
     assert(SetPhysicsBody(scene, c, ScenePhysicsBody{}));
     assert(SetTriggerVolume(scene, b, SceneTriggerVolume{}));
-    assert(SetGiVolume(scene, a, SceneGiVolume{}));
+    assert(SetGiVolume(scene, a, ::tour::transformhierarchy::SceneGiVolume{}));
     assert(plugs::Find("physics.mass")->kind == plugs::Kind::Number);
     assert(plugs::Find("trigger.tag")->kind == plugs::Kind::String);
     assert(!plugs::Find("no.such.attribute"));

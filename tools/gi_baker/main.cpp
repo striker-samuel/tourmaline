@@ -1056,7 +1056,7 @@ int Run(Args& args) {
     std::vector<GiVolumeSpecVolume> tourGiVolumes;
     for (const GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
         const ::tour::transformhierarchy::NodeId node = row.node;
-        const SceneGiVolume& def = row.volume;
+        const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
         if (node >= cluster->m_hierarchy.globalTransform.size())
             continue;
         GiVolumeSpecVolume v{};
@@ -1089,7 +1089,7 @@ int Run(Args& args) {
     // merkle (the 1 m cell grid over the traced static content). The
     // per-unit freshness checks below skip re-bakes whose recorded
     // input hash still matches.
-    ::SceneExportSettings esNode{};
+    ::tour::transformhierarchy::SceneExportSettings esNode{};
     const bool hasEsNode = haveTour && smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
     const bool maskTransmission = args.maskTransmissionSet
                                       ? args.maskTransmission
@@ -1508,7 +1508,7 @@ int Run(Args& args) {
     // --gi-volume-spec entries. Bake each volume's dense probe grid by the
     // per-probe direct trace, write gi/<scene>_<name>.givolume and BIND the
     // artifact to its authored definition (the replayed scene's
-    // SceneGiVolume::bakeSource — the stamp at the end of Run mirrors the
+    // ::tour::transformhierarchy::SceneGiVolume::bakeSource — the stamp at the end of Run mirrors the
     // bindings onto the tour's giAsset records). Runs in addition to
     // whatever else was asked for; like --regular-out, a GI-volume-only run
     // (no --out) exits after this block.
@@ -1606,7 +1606,7 @@ int Run(Args& args) {
             // Layout selection (the cook's contract): the editor's SEEDED
             // result wins, else the density-gates search, else the legacy
             // fixed spacing. Authored tour volumes carry the fields on
-            // their SceneGiVolume (cvIt above); hand-written specs stay
+            // their ::tour::transformhierarchy::SceneGiVolume (cvIt above); hand-written specs stay
             // legacy.
             smvk::gi::GiVolumeLayoutSeed seed{};
             float spacingLow = 0.0f, spacingHigh = 0.0f;

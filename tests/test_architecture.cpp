@@ -1002,7 +1002,8 @@ int main() {
             // Semantic::NodeLinks enum value - a regex cannot disambiguate.
             {"Scene/scene.h", 2, 0},
             {"Scene/scene_tables.h", 60, 0},
-            {"Scene/scene_payloads.h", 13, 0},
+            // scene_payloads.h: the global transformhierarchy bridge (13 type/
+            // constant re-exports) is retired; call sites write ::tour::transformhierarchy::*.
             // scene_node_id.h: the global NodeId/NodeHandle/PackNodeHandle
             // bridge was retired (call sites now write
             // ::tour::transformhierarchy::NodeId etc.); its R9 row is deleted.

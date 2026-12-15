@@ -8,7 +8,7 @@
 //
 // A zone is an env ENTITY (scene.envForNode) whose transform defines an
 // OBB: translation + rotation = placement, column lengths = half extents,
-// an INFINITE column or an EnvVolume inf-mask face = an unbounded slab /
+// an INFINITE column or an ::tour::transformhierarchy::EnvVolume inf-mask face = an unbounded slab /
 // half-space (the exact contract lives in ::tour::transformhierarchy::ZoneCovers). The look rides the
 // node's SceneEnv block.
 //
@@ -69,7 +69,7 @@ struct EnvZone {
 // common.hlsli). worldToLocal holds the ROWS of the sanitized inverse
 // frame (four float4, so the shader uses dot products and never depends
 // on HLSL/GLM matrix conventions). halfAndMask.xyz = asuint(half
-// extents), .w = the EnvVolume inf-mask bits. shape = (priority,
+// extents), .w = the ::tour::transformhierarchy::EnvVolume inf-mask bits. shape = (priority,
 // blendWeight, blendRadius, reserved). sky/fog/vol mirror EnvZone.
 struct EnvZoneGpu {
     glm::vec4 worldToLocal[4]{};

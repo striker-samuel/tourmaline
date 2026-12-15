@@ -15312,10 +15312,10 @@ static smvk::EnvironmentSettings MapSceneEnv(const tour::transformhierarchy::Sce
 // DERIVES the GPU records from the world's zone entities - the env
 // table rows (scene.tables.envs) - nodes whose transforms define
 // coverage (translation/rotation = placement,
-// column lengths = half extents, an INFINITE column or an EnvVolume
+// column lengths = half extents, an INFINITE column or an ::tour::transformhierarchy::EnvVolume
 // inf-mask face = an unbounded slab/half-space). Unlike the removed map
 // there is no world extent, texel grid or 4-zone cap: the OBB is exact 3D,
-// rotation-aware and EnvVolume's blendWeight/blendRadius ride the record.
+// rotation-aware and ::tour::transformhierarchy::EnvVolume's blendWeight/blendRadius ride the record.
 // Records are sorted priority desc -> innermost (bounded volume) -> node id,
 // so the shader's first influencing record wins. ALWAYS ON since the
 // rework: zone ZERO is the scene's DEFAULT environment, packed as a
@@ -24815,7 +24815,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     const GiVolumeRow* cvRow = FindGiVolume(m_world->m_hierarchy, node);
                     if (!cvRow)
                         continue;
-                    const ::SceneGiVolume& cvg = cvRow->volume;
+                    const ::tour::transformhierarchy::SceneGiVolume& cvg = cvRow->volume;
                     // The SEEDED layout (the editor's optimized props)
                     // previews exactly what the bake will build; no
                     // seed = the preferred spacing, phase 0.

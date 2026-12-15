@@ -211,7 +211,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 if (!cluster)
                     continue;
                 for (const AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources)
-                    for (const AudioSoundRef& s : row.source.sounds)
+                    for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
             }
@@ -220,7 +220,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                     continue;
                 const AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
                 if (row)
-                    for (const AudioSoundRef& s : row->source.sounds)
+                    for (const ::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
             }
@@ -412,7 +412,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     // actives on the same emitter.
     void UpdateEmitter(tour::World& world,
                        const EmitterKey& key,
-                       const SceneAudioSource* def,
+                       const ::tour::transformhierarchy::SceneAudioSource* def,
                        uint32_t mergedNode,
                        const ListenerPose& listener) {
         if (!def || mergedNode == UINT32_MAX || mergedNode >= world.m_hierarchy.globalTransform.size())
@@ -424,7 +424,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         // authored intent).
         if (!state.autoplayed && def->playOnLoad && !def->sounds.empty()) {
             state.autoplayed = true;
-            const AudioSoundRef& slot = def->sounds.front();
+            const ::tour::transformhierarchy::AudioSoundRef& slot = def->sounds.front();
             if (slot.soundId != 0) {
                 std::string err;
                 CachedClip& cached = m_clips[slot.soundId];
@@ -482,7 +482,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
             m_host.m_audio.SetVoiceSpatial(voice, v, pan);
         };
         if (state.autoplayVoice.valid()) {
-            const AudioSoundRef* slot = !def->sounds.empty() ? &def->sounds.front() : nullptr;
+            const ::tour::transformhierarchy::AudioSoundRef* slot = !def->sounds.empty() ? &def->sounds.front() : nullptr;
             apply(state.autoplayVoice, slot ? slot->gain : 1.0f);
             // Retire a finished one-shot autoplay (looping ones stay).
             if (!m_host.m_audio.IsVoicePlaying(state.autoplayVoice))

@@ -138,11 +138,11 @@ void TestUnloadAndDynamicCluster() {
 void TestAudioSourceEntities() {
     smvk::World w;
 
-    ::SceneAudioSource def{};
+    ::tour::transformhierarchy::SceneAudioSource def{};
     def.volume = 0.8f;
     def.minDistance = 2.0f;
     def.playOnLoad = true;
-    def.sounds.push_back(AudioSoundRef{"Bells", "content/audio/bells.wav", 0x4000, 1.0f, true});
+    def.sounds.push_back(::tour::transformhierarchy::AudioSoundRef{"Bells", "content/audio/bells.wav", 0x4000, 1.0f, true});
 
     const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 4.0f, 5.0f));
     smvk::AudioSourceHandle h = w.SpawnAudioSource(frame, UINT32_MAX, def);
@@ -1024,13 +1024,13 @@ void TestResolveCarriesInlineTables() {
         addNode(c->m_hierarchy, -1, 0);
         addNode(c->m_hierarchy, 0, 1);
     }
-    ::SceneGiVolume gv{};
+    ::tour::transformhierarchy::SceneGiVolume gv{};
     gv.priority = 7;
     SetGiVolume(c1->m_hierarchy, 1, gv);
-    ::SceneCubemap cb{};
+    ::tour::transformhierarchy::SceneCubemap cb{};
     cb.radius = 9.5f;
     SetCubemap(c2->m_hierarchy, 1, cb);
-    ::SceneExportSettings es{};
+    ::tour::transformhierarchy::SceneExportSettings es{};
     es.lodError = 0.25f;
     SetExport(c2->m_hierarchy, 1, es);
     SetNodeUuidRaw(c1->m_hierarchy, 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");

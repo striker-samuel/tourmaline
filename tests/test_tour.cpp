@@ -197,7 +197,7 @@ void TestRoundTrip() {
     // shared mapping (ExportSettingsFromDoc — the same ApplyExportAttr
     // the replay and Cook.exe run) reads them back exactly.
     {
-        SceneExportSettings es{};
+        ::tour::transformhierarchy::SceneExportSettings es{};
         std::string esWarn;
         Check(smvk::tour::ExportSettingsFromDoc(back, es, &esWarn), "tour exportSettings present");
         Check(es.lightmap && std::abs(es.lmMetersPerTexel - 0.125f) < 1e-6f,
@@ -2648,7 +2648,7 @@ void TestFileNodes() {
               "filenode linear mirrored linear");
     }
     {
-        SceneExportSettings es{};
+        ::tour::transformhierarchy::SceneExportSettings es{};
         Check(smvk::tour::ExportSettingsFromDoc(back, es, nullptr) && es.autoKtx == false,
               "filenode exportSettings autoktx");
     }
@@ -2792,7 +2792,7 @@ void TestAudioSource() {
         const AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
         Check(it != nullptr, "audio replay link");
         if (it != nullptr) {
-            const SceneAudioSource& def = it->source;
+            const ::tour::transformhierarchy::SceneAudioSource& def = it->source;
             Check(def.volume == 0.8f && def.minDistance == 2.0f && def.spatial &&
                       def.maxDistance == 30.0f,
                   "audio replay payload");

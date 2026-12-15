@@ -67,7 +67,7 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
     auto it = FindGiVolume(scene, node);
     if (!it)
         return;
-    ::SceneGiVolume& def = it->volume;
+    ::tour::transformhierarchy::SceneGiVolume& def = it->volume;
     if (attr::ComponentHeader("GI Volume",
                               "GI volume properties; the node transform defines its shape")) {
         EditCmd cmd{};

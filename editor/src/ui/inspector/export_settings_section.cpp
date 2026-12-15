@@ -133,7 +133,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
         endDrag(attr);
     };
 
-    const SceneExportSettings& es = it->settings;
+    const ::tour::transformhierarchy::SceneExportSettings& es = it->settings;
     setBool("MeshOpt (meshoptimizer)",
             "meshopt",
             es.meshopt,

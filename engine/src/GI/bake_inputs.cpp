@@ -346,7 +346,7 @@ std::string BakeRegionHash(const BakeCellGrid& grid, const glm::vec3& mn, const 
 
 std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
                                  const WorldPage& cluster,
-                                 const SceneGiVolume& def,
+                                 const ::tour::transformhierarchy::SceneGiVolume& def,
                                  const glm::mat4& nodeGlobal,
                                  const GiVolumeBakeConfigHashInputs& cfg) {
     // The volume's world AABB: the node global's basis lengths are the

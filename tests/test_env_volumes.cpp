@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// test_env_volumes: Unreal-style env volumes (EnvVolume over the
+// test_env_volumes: Unreal-style env volumes (::tour::transformhierarchy::EnvVolume over the
 // transform box). GPU-less: exact 3D coverage (::tour::transformhierarchy::ZoneCovers), priority
 // resolution (::tour::transformhierarchy::ZoneAtPosition/::tour::transformhierarchy::ZonePriority), and tour replay of the
 // envvol.n keys (parse + validate + look-defaulted priority).
@@ -53,7 +53,7 @@ uint32_t MakeZone(::tour::transformhierarchy::TransformHierarchy& s, const glm::
 // semantics: default-construct when absent, apply the field
 // write, store back through the table mutator).
 template <typename Fn> void MutateEnvVolume(::tour::transformhierarchy::TransformHierarchy& s, uint32_t node, Fn&& fn) {
-    EnvVolume v{};
+    ::tour::transformhierarchy::EnvVolume v{};
     if (const EnvVolumeRow* row = FindEnvVolume(s, node))
         v = row->volume;
     fn(v);
@@ -67,8 +67,8 @@ int main() {
     {
         ::tour::transformhierarchy::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 10, 10));
-        MutateEnvVolume(s, z, [](EnvVolume& v) {
-            v.infMask = kEnvInfNegY; // covers y <= +10
+        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
+            v.infMask = ::tour::transformhierarchy::kEnvInfNegY; // covers y <= +10
         });
         Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.neginf-covers-below");
         Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.neginf-clips-above");
@@ -78,8 +78,8 @@ int main() {
     {
         ::tour::transformhierarchy::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 2, 10));
-        MutateEnvVolume(s, z, [](EnvVolume& v) {
-            v.infMask = kEnvInfPosY; // covers y >= -2
+        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
+            v.infMask = ::tour::transformhierarchy::kEnvInfPosY; // covers y >= -2
         });
         Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.posinf-covers-above");
         Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.posinf-clips-below");
@@ -88,9 +88,9 @@ int main() {
     {
         ::tour::transformhierarchy::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 10, 10));
-        MutateEnvVolume(s, z, [](EnvVolume& v) { v.infMask = 63u; });
+        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.infMask = 63u; });
         Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(1e6f, -1e6f, 1e6f)), "envvol.allinf-covers");
-        MutateEnvVolume(s, z, [](EnvVolume& v) { v.enabled = false; });
+        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.enabled = false; });
         Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 0, 0)), "envvol.disabled-covers-nothing");
         Check(::tour::transformhierarchy::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == UINT32_MAX, "envvol.disabled-skipped");
     }
@@ -112,7 +112,7 @@ int main() {
             row->environment.zonePriority = 5.0f;
         if (EnvRow* row = FindEnv(s, b))
             row->environment.zonePriority = 1.0f;
-        MutateEnvVolume(s, b, [](EnvVolume& v) { v.priority = 9.0f; });
+        MutateEnvVolume(s, b, [](::tour::transformhierarchy::EnvVolume& v) { v.priority = 9.0f; });
         const EnvRow* rowA = FindEnv(s, a);
         const EnvRow* rowB = FindEnv(s, b);
         Check(rowA && ::tour::transformhierarchy::ZonePriority(s, a, rowA->environment) == 5.0f, "envvol.priority-fallback");
@@ -235,7 +235,7 @@ int main() {
         Check(smvk::envzones::EnvZoneFalloff(z, glm::vec3(9, 0, 0)) == 0.0f, "envzone.rot-outside");
 
         Check(smvk::envzones::MakeEnvZoneGpu(glm::scale(glm::mat4(1.0f), glm::vec3(10, 10, 10)),
-                                             kEnvInfNegY,
+                                             ::tour::transformhierarchy::kEnvInfNegY,
                                              look,
                                              0.0f,
                                              1.0f,
@@ -251,7 +251,7 @@ int main() {
                   glm::scale(glm::mat4(1.0f), glm::vec3(10, 0, 10)), 0u, look, 0.0f, 1.0f, 0.0f, z),
               "envzone.flat-empty");
         Check(smvk::envzones::MakeEnvZoneGpu(glm::scale(glm::mat4(1.0f), glm::vec3(10, 0, 10)),
-                                             kEnvInfNegY | kEnvInfPosY,
+                                             ::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY,
                                              look,
                                              0.0f,
                                              1.0f,
@@ -393,7 +393,7 @@ int main() {
             ::tour::transformhierarchy::TransformHierarchy s;
             const uint32_t node =
                 makeTileZone(s, glm::vec3(3, 3, 3), glm::vec3(8, 10, 8), glm::vec3(1, 0, 0), 5.0f);
-            MutateEnvVolume(s, node, [](EnvVolume& v) {
+            MutateEnvVolume(s, node, [](::tour::transformhierarchy::EnvVolume& v) {
                 v.blendRadius = 4.0f;
                 v.blendWeight = 0.8f;
             });
@@ -407,13 +407,13 @@ int main() {
         }
 
         // Preserved shapes: no-split outside every zone + the underwater
-        // half-space split (kEnvInfNegY: the zone wins below its top).
+        // half-space split (::tour::transformhierarchy::kEnvInfNegY: the zone wins below its top).
         {
             ::tour::transformhierarchy::TransformHierarchy s;
             const uint32_t z = makeTileZone(
                 s, glm::vec3(32, 8, 32), glm::vec3(32, 8, 32), glm::vec3(0.5f, 0.5f, 0.1f), 5.0f);
-            MutateEnvVolume(s, z, [](EnvVolume& v) {
-                v.infMask = kEnvInfNegY; // covers y <= 16
+            MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
+                v.infMask = ::tour::transformhierarchy::kEnvInfNegY; // covers y <= 16
             });
             WorldEnvTiles t;
             Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.halfspace-build");
@@ -520,7 +520,7 @@ int main() {
                 ::tour::transformhierarchy::TransformHierarchy s;
                 const uint32_t z =
                     makeTileZone(s, glm::vec3(1, 1, 1), glm::vec3(0.0f), glm::vec3(0, 1, 0), 5.0f);
-                MutateEnvVolume(s, z, [](EnvVolume& v) {
+                MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
                     v.infMask = 63u; // every face infinite
                 });
                 const auto e =
@@ -537,7 +537,7 @@ int main() {
                 ::tour::transformhierarchy::TransformHierarchy s;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 8, 32), glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0, 1, 0), 5.0f);
-                MutateEnvVolume(s, z, [](EnvVolume& v) { v.infMask = kEnvInfNegY; });
+                MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.infMask = ::tour::transformhierarchy::kEnvInfNegY; });
                 const auto e = ComputeEnvGridExtent(s,
                                                     EnvGridBounds{glm::vec3(-32.0f, -16.0f, -32.0f),
                                                                   glm::vec3(32.0f, 48.0f, 32.0f)});

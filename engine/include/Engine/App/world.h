@@ -770,7 +770,7 @@ struct World {
     // Spawns a runtime audio-source EMITTER: a transform node (the
     // durable home is the dynamic cluster's own scene, so the
     // entity survives pak-cluster unloads + resolves — the
-    // CreateDecalAt pattern) + the SceneAudioSource payload row +
+    // CreateDecalAt pattern) + the ::tour::transformhierarchy::SceneAudioSource payload row +
     // a registry slot keyed by the returned smvk::AudioSourceHandle. A
     // MIRROR row lands in the merged scene for immediate
     // visibility. Gameplay code holds the handle and destroys it
@@ -781,7 +781,7 @@ struct World {
     // GLOBAL transform at use, so parenting applies like meshes.
     smvk::AudioSourceHandle SpawnAudioSource(const glm::mat4& localFrame,
                                              ::tour::transformhierarchy::NodeId parent,
-                                             const SceneAudioSource& def);
+                                             const ::tour::transformhierarchy::SceneAudioSource& def);
     // Destroys the spawned emitter (its rows + nodes drop, its
     // registry generation advances — every stale copy of the
     // handle fails validation forever). False on a stale/unknown

@@ -3922,13 +3922,13 @@ void TestAudioSceneSection() {
         c->SetOfflineMode(true);
         addNode(c->m_hierarchy, -1, 0);                    // root (slot 0)
         const int emitter = addNode(c->m_hierarchy, 0, 1); // slot 1
-        SceneAudioSource src;
+        ::tour::transformhierarchy::SceneAudioSource src;
         src.volume = 0.8f;
         src.spatial = true;
         src.playOnLoad = true;
         src.minDistance = 2.0f;
         src.maxDistance = 30.0f;
-        AudioSoundRef bells;
+        ::tour::transformhierarchy::AudioSoundRef bells;
         bells.name = "Bells";
         bells.assetPath = "content/audio/bells.wav";
         bells.gain = 1.5f;

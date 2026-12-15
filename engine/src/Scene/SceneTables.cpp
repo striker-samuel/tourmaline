@@ -490,7 +490,7 @@ const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, ::tour::transfo
     return &scene.tables.giVolumes[rid];
 }
 
-bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneGiVolume& volume) {
+bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneGiVolume& volume) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -547,7 +547,7 @@ const CubemapRow* FindCubemap(const TransformHierarchy& scene, ::tour::transform
     return &scene.tables.cubemaps[rid];
 }
 
-bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneCubemap& cubemap) {
+bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneCubemap& cubemap) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -601,7 +601,7 @@ const ExportRow* FindExport(const TransformHierarchy& scene, ::tour::transformhi
     return &scene.tables.exports[rid];
 }
 
-bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneExportSettings& settings) {
+bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneExportSettings& settings) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -709,7 +709,7 @@ const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, ::tour::trans
     return &scene.tables.envVolumes[rid];
 }
 
-bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const EnvVolume& volume) {
+bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::EnvVolume& volume) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -765,7 +765,7 @@ const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, ::tour::t
     return &scene.tables.audioSources[rid];
 }
 
-bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioSource& source) {
+bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ::tour::transformhierarchy::SceneAudioSource& source) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);

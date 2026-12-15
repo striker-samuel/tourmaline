@@ -204,7 +204,7 @@ bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& 
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
                 continue;
-            // EnvVolume shape knobs (absent row = the legacy defaults).
+            // ::tour::transformhierarchy::EnvVolume shape knobs (absent row = the legacy defaults).
             uint32_t infMask = 0;
             float priority = env.zonePriority;
             float blendWeight = 1.0f;

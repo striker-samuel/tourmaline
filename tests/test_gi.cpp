@@ -3420,7 +3420,7 @@ void TestBakeInputHashFolds() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
-    SceneGiVolume def{};
+    ::tour::transformhierarchy::SceneGiVolume def{};
     def.spacing = 1.0f;
     smvk::gi::BakeCellGrid grid = smvk::gi::BuildBakeCellGrid(*cluster);
     const glm::mat4 nodeGlobal = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f));

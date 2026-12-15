@@ -725,7 +725,7 @@ static void WriteCommandLine(std::ostream& f, const Command& c, const char* inde
         // of the k-th exportSettings create, else -n cluster id).
         // Bools ride -type "bool" -v on|off; strings ride -type
         // "string" -v quoted; scalars ride -v (the field set is
-        // SceneExportSettings — the WorldSettings-style export config).
+        // ::tour::transformhierarchy::SceneExportSettings — the WorldSettings-style export config).
         f << "setExportAttr ";
         if ((c.node & kCreateExportRefBase) != 0)
             f << "-ref " << (c.node & ~kCreateExportRefBase);
@@ -796,7 +796,7 @@ bool OverrideAttrFromString(const std::string& s, OverrideAttr& out) {
     return false;
 }
 
-bool ApplyExportAttr(SceneExportSettings& es, const Command& c, std::string* warnOut) {
+bool ApplyExportAttr(::tour::transformhierarchy::SceneExportSettings& es, const Command& c, std::string* warnOut) {
     // The ONE attr -> field mapping (the replay's SetExportAttr case, the
     // editor live path, and ExportSettingsFromDoc's doc walk all run
     // this — identical results by construction). Value rides flag
@@ -872,7 +872,7 @@ bool ApplyExportAttr(SceneExportSettings& es, const Command& c, std::string* war
     return true;
 }
 
-bool ExportSettingsFromDoc(const Doc& doc, SceneExportSettings& out, std::string* warnOut) {
+bool ExportSettingsFromDoc(const Doc& doc, ::tour::transformhierarchy::SceneExportSettings& out, std::string* warnOut) {
     // Pre-replay read of the scene's exportSettings node (Cook.exe/
     // Pak.exe merge the tour defaults BEFORE the definition build
     // consumes the meshopt/LOD/meshlet configs — the replayed scene
@@ -3477,7 +3477,7 @@ bool LoadTourFromString(const std::string& text,
             }
         } else if (effVerb == "setExportAttr" && (fl.hasN || fl.hasRef) && fl.hasAt) {
             // The exportSettings node's payload lines (one per field —
-            // SceneExportSettings). Addressing: -ref k of the k-th
+            // ::tour::transformhierarchy::SceneExportSettings). Addressing: -ref k of the k-th
             // createNode -at exportSettings, or -n cluster id. Bools ride
             // -type "bool" -v on|off; strings ride -type "string" -v
             // quoted; scalars ride -v.
@@ -3819,7 +3819,7 @@ struct TourEnvBlocks {
     // priority key so replay can default to the look block.
     struct TourEnvVol {
         uint32_t node = UINT32_MAX;
-        EnvVolume vol{};
+        ::tour::transformhierarchy::EnvVolume vol{};
         bool sawPriority = false;
     };
     std::vector<TourEnvVol> nodeVols;
@@ -3906,8 +3906,8 @@ void TourEnvApplyField(tour::transformhierarchy::SceneEnv& e,
         e.skyboxUri = v;
 }
 // Env-volume field (envvol.<node>.<field> keys — the Unreal-style shape
-// knobs; see EnvVolume). Missing keys keep volume defaults.
-void TourEnvVolApplyField(EnvVolume& vol, const std::string& f, const std::string& v) {
+// knobs; see ::tour::transformhierarchy::EnvVolume). Missing keys keep volume defaults.
+void TourEnvVolApplyField(::tour::transformhierarchy::EnvVolume& vol, const std::string& f, const std::string& v) {
     if (f == "mask") {
         const int m = int(TourEnvFloat(v, float(vol.infMask)));
         vol.infMask = uint32_t(m < 0 ? 0 : (m > 63 ? 63 : m));
@@ -3990,7 +3990,7 @@ TourEnvBlocks ParseTourEnvBlocks(const Doc& doc) {
     tour::transformhierarchy::SceneEnv cur{};
     bool inVol = false;
     uint32_t volCluster = UINT32_MAX;
-    EnvVolume volCur{};
+    ::tour::transformhierarchy::EnvVolume volCur{};
     bool volSawPriority = false;
     for (const auto& [key, val] : doc.editorSettings) {
         const size_t dot = key.find_last_of('.');
@@ -4020,7 +4020,7 @@ TourEnvBlocks ParseTourEnvBlocks(const Doc& doc) {
             eb.zonesEnabled = TourEnvFloat(val, 1.0f) != 0.0f;
             eb.hasZonesEnabled = true;
         }
-        // Env-volume settings (envvol.n.<i>.<field>, see EnvVolume):
+        // Env-volume settings (envvol.n.<i>.<field>, see ::tour::transformhierarchy::EnvVolume):
         // grouped by the node field like env.n entries above.
         else if (key.rfind("envvol.n.", 0) == 0) {
             if (field == "node") {
@@ -4028,7 +4028,7 @@ TourEnvBlocks ParseTourEnvBlocks(const Doc& doc) {
                     eb.nodeVols.push_back({volCluster, volCur, volSawPriority});
                 inVol = true;
                 volCluster = uint32_t(TourEnvFloat(val, -1.0f));
-                volCur = EnvVolume{};
+                volCur = ::tour::transformhierarchy::EnvVolume{};
                 volSawPriority = false;
             } else if (inVol) {
                 eb.hasVols = true;
@@ -4511,7 +4511,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         case Verb::CreateGiVolume: {
             // Authored convex GI volume: append a node under the recorded
             // parent (TRS = translate + scale-as-size, axis-aligned) + a
-            // node-local SceneGiVolume definition. The shape resolves from
+            // node-local ::tour::transformhierarchy::SceneGiVolume definition. The shape resolves from
             // the node's transform at use; rotation is ignored by
             // design (gi_baker box-spec shape).
             uint32_t parent = 0;
@@ -4536,7 +4536,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                                      std::max(c.svec.y, 1e-3f),
                                      std::max(c.svec.z, 1e-3f)));
             scene.localTransform[size_t(newId)] = m;
-            SceneGiVolume def{};
+            ::tour::transformhierarchy::SceneGiVolume def{};
             def.priority = uint32_t(std::max(c.vec4.x, 0.0f));
             def.spacing = std::max(c.vec4.y, 1e-3f);
             def.insideFade = std::max(c.vec4.z, 0.0f);
@@ -4549,7 +4549,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         case Verb::CreateCubemap: {
             // Authored cubemap capture: append a node under the recorded
             // parent (translate = pinned probe position) + a node-local
-            // SceneCubemap definition (influence radius). The cook's
+            // ::tour::transformhierarchy::SceneCubemap definition (influence radius). The cook's
             // --cubemap stage harvests these as 'pin' rows.
             uint32_t parent = 0;
             if (!resolveParent(c, "createCubemap", c.node, parent)) {
@@ -4567,7 +4567,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
-            SceneCubemap def{};
+            ::tour::transformhierarchy::SceneCubemap def{};
             def.radius = std::max(float(c.number), 1e-2f);
             SetCubemap(scene, uint32_t(newId), def);
             ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
@@ -4620,7 +4620,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         case Verb::CreateAudioSource: {
             // Authored audio-source node (the emitter association): append
             // a node under the recorded parent (TRS = translate) + the
-            // DEFAULT SceneAudioSource payload — the properties + sound
+            // DEFAULT ::tour::transformhierarchy::SceneAudioSource payload — the properties + sound
             // slots ride setAudioAttr / addAudioSound lines. The emitter
             // POSE resolves from the node's global transform at use (the
             // audio manager reads it per frame), so moving the parent
@@ -4641,14 +4641,14 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
-            SetAudioSource(scene, uint32_t(newId), SceneAudioSource{});
+            SetAudioSource(scene, uint32_t(newId), ::tour::transformhierarchy::SceneAudioSource{});
             ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdAudioSources.push_back(uint32_t(newId));
             break;
         }
         case Verb::SetAudioAttr: {
             // The audio-source payload's property lines (one attr per
-            // line — SceneAudioSource). Addressing: -ref k of the k-th
+            // line — ::tour::transformhierarchy::SceneAudioSource). Addressing: -ref k of the k-th
             // createAudioSource, or -n cluster id.
             uint32_t target = 0;
             if ((c.node & kCreateAudioSourceRefBase) != 0) {
@@ -4674,7 +4674,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneAudioSource& def = row->source;
+            ::tour::transformhierarchy::SceneAudioSource& def = row->source;
             if (c.text == "name") {
                 // The NODE's name (the payload carries none): rename +
                 // re-index like the camera path.
@@ -4739,13 +4739,13 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            AudioSoundRef slot;
+            ::tour::transformhierarchy::AudioSoundRef slot;
             slot.name = c.text;
             slot.assetPath = c.name;
             slot.gain = float(std::clamp(c.number, 0.0, 16.0));
             slot.loop = c.flag;
             bool replaced = false;
-            for (AudioSoundRef& s : row->source.sounds)
+            for (::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds)
                 if (s.name == slot.name) {
                     s = slot;
                     replaced = true;
@@ -4889,7 +4889,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 else if (c.text == "sensor")
                     b.sensor = c.flag;
             } else if (c.verb == Verb::AttachGiVolume)
-                SetGiVolume(scene, target, SceneGiVolume{});
+                SetGiVolume(scene, target, ::tour::transformhierarchy::SceneGiVolume{});
             else if (c.verb == Verb::RemoveGiVolume)
                 RemoveGiVolume(scene, target);
             else if (c.verb == Verb::AttachTriggerVolume)
@@ -5349,7 +5349,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneGiVolume& def = cvit->volume;
+            ::tour::transformhierarchy::SceneGiVolume& def = cvit->volume;
             if (c.text == "priority") {
                 def.priority = uint32_t(std::max(c.number, 0.0));
             } else if (c.text == "spacing") {
@@ -5426,7 +5426,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneCubemap& def = cmit->cubemap;
+            ::tour::transformhierarchy::SceneCubemap& def = cmit->cubemap;
             if (c.text == "radius") {
                 def.radius = std::max(float(c.number), 1e-2f);
             } else if (c.text == "name") {
@@ -5525,7 +5525,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             break;
         }
         case Verb::SetExportAttr: {
-            // The exportSettings node's payload (SceneExportSettings — the
+            // The exportSettings node's payload (::tour::transformhierarchy::SceneExportSettings — the
             // cook block REPLACEMENT). One attr line per field; the singleton
             // semantic is authoring-side (the first create wins consumers),
             // so attrs apply to whichever node they address.
@@ -5554,7 +5554,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneExportSettings& es = eit->settings;
+            ::tour::transformhierarchy::SceneExportSettings& es = eit->settings;
             if (!ApplyExportAttr(es, c, nullptr)) {
                 warn("tour: unknown exportSettings attr '" + c.text + "' (skipped)");
             }
@@ -5589,7 +5589,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 scene.localTransform[size_t(newId)] = glm::mat4(1.0f);
                 // Identity transform (a config node — no shape), default
                 // payload (attrs below override field by field).
-                SetExport(scene, uint32_t(newId), SceneExportSettings{});
+                SetExport(scene, uint32_t(newId), ::tour::transformhierarchy::SceneExportSettings{});
                 ::tour::transformhierarchy::setNodeName(
                     scene, int(uint32_t(newId)), c.text.empty() ? "ExportSettings" : c.text);
                 createdExports.push_back(uint32_t(newId));
@@ -5652,7 +5652,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // done). Each doc.giAssets record (the bake owner's stamped HARD
     // identification of the scene's baked GI — see GiAssetCmd) resolves
     // onto the replayed scene: kind World -> ::tour::transformhierarchy::TransformHierarchy::giWorldSource/ Guid;
-    // kind GiVolume -> the addressed definition's SceneGiVolume::bakeSource/Guid.
+    // kind GiVolume -> the addressed definition's ::tour::transformhierarchy::SceneGiVolume::bakeSource/Guid.
     // Dangling family refs warn + drop (strict=false reference replay
     // semantics — a broken record must not take the scene down); a
     // duplicate World record takes the FIRST (the bake owner upserts, so
@@ -5995,7 +5995,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                          " out of range (dropped)");
                     continue;
                 }
-                EnvVolume vol = entry.vol;
+                ::tour::transformhierarchy::EnvVolume vol = entry.vol;
                 if (!entry.sawPriority) {
                     if (const EnvRow* lit = FindEnv(scene, n))
                         vol.priority = lit->environment.zonePriority;

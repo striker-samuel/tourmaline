@@ -184,7 +184,7 @@ struct GiVolumeBakeConfigHashInputs {
 };
 std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
                                  const WorldPage& cluster,
-                                 const SceneGiVolume& def,
+                                 const ::tour::transformhierarchy::SceneGiVolume& def,
                                  const glm::mat4& nodeGlobal,
                                  const GiVolumeBakeConfigHashInputs& cfg);
 
@@ -289,7 +289,7 @@ inline GiVolumeBakeConfigHashInputs CanonicalGiVolumeCfgHash(bool maskTransmissi
 // cubemapSize/cubemapRays are the authoring surface; the cook's capture
 // stage bakes with the merged node values). Bounces + albedo are the
 // capture-stage defaults (textured transport, --cubemap-bounces 5).
-inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const SceneExportSettings& es) {
+inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const ::tour::transformhierarchy::SceneExportSettings& es) {
     CubemapBakeConfigHashInputs c{};
     c.size = es.cubemapSize;
     c.rays = es.cubemapRays;

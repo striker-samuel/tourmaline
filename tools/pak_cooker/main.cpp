@@ -144,7 +144,7 @@ struct Args {
     // exportSettings node decides; 0/1 = CLI-pinned). On = the pak
     // embeds ONLY the scene's own content (meshes/materials/textures,
     // blobs by path) — no gi/ cubemap manifests + KTX rows, no .sggi,
-    // no .givolumemanifest + .givolume rows, no bindings (see SceneExportSettings).
+    // no .givolumemanifest + .givolume rows, no bindings (see ::tour::transformhierarchy::SceneExportSettings).
     int ignoreVfs = -1;
     // KTX auto-convert (on by default): non-KTX sources transcode
     // in-process (stb decode + libktx write, `.ktx2` sidecar cached next
@@ -1913,7 +1913,7 @@ int Run(const PakArgs& c) {
         // the results agree by construction. Only the pak-relevant
         // fields merge here (meshopt/autoKtx); CLI flags win.
         {
-            SceneExportSettings es{};
+            ::tour::transformhierarchy::SceneExportSettings es{};
             std::string esWarn;
             const bool haveEs = smvk::tour::ExportSettingsFromDoc(tour, es, &esWarn);
             if (haveEs) {
@@ -2479,7 +2479,7 @@ int Run(const PakArgs& c) {
         // authoring surface — the gate re-derives exactly what an
         // un-flagged bake derives; CLI-overridden bakes mismatch by
         // design).
-        ::SceneExportSettings esNode{};
+        ::tour::transformhierarchy::SceneExportSettings esNode{};
         smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
         // The FIRST scene cluster carries the replayed binding state
         // (multi-scene paks share the tour's records).
@@ -2554,7 +2554,7 @@ int Run(const PakArgs& c) {
             // ---- GI volumes (giAsset kind givolume) ----
             for (const GiVolumeRow& row : sn.tables.giVolumes) {
                 const ::tour::transformhierarchy::NodeId node = row.node;
-                const SceneGiVolume& def = row.volume;
+                const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
                 if (def.bakeSource.empty())
                     continue; // authored but never baked: embeds nothing
                 const std::string fresh =
@@ -3307,7 +3307,7 @@ int Run(const PakArgs& c) {
         std::vector<std::string> soundPaths;
         for (const auto& sc : scenePages)
             for (const AudioSourceRow& row : sc->m_hierarchy.tables.audioSources)
-                for (const AudioSoundRef& s : row.source.sounds)
+                for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
                     if (!s.assetPath.empty())
                         soundPaths.push_back(s.assetPath);
         std::sort(soundPaths.begin(), soundPaths.end());

@@ -2028,7 +2028,7 @@ void EditorApp::DrawMenuBar() {
             DraftCreateCamera();
         if (ImGui::MenuItem("Audio source", nullptr, false, canCreate)) {
             // An emitter association (the AudioSource node type): a
-            // plain transform + the node-local SceneAudioSource
+            // plain transform + the node-local ::tour::transformhierarchy::SceneAudioSource
             // payload (volume/spatial distances + sound slots —
             // asset refs, never playing voices). Persisted as
             // createAudioSource + tabulated setAudioAttr/

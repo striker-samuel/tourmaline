@@ -316,7 +316,7 @@ struct Args {
     // capture exactly at the chrome ball. Unlike --cubemap-pos these never
     // replace the automatic placement, they add to it.
     std::vector<std::string> cubemapExtraPos;
-    // Pinned-probe influence (fade = half). Matches the SceneCubemap
+    // Pinned-probe influence (fade = half). Matches the ::tour::transformhierarchy::SceneCubemap
     // authoring default (1.5m covered almost nothing - probes dropped
     // out of influence immediately); explicit --cubemap-extra-radius
     // still overrides per cook.
@@ -608,7 +608,7 @@ std::vector<std::string> BakeStems(const Args& args) {
 // the loose write funnel: one RANDOM-MINTED .givolume per volume (a fresh
 // guid — the binding record IS the identity, no stem-keyed name to
 // go stale) — and each baked volume BINDS to its definition on the
-// cluster scene (SceneGiVolume::bakeSource — the hard identification;
+// cluster scene (::tour::transformhierarchy::SceneGiVolume::bakeSource — the hard identification;
 // the caller stamps the tour's giAsset records from it). The
 // cvmanifest round-trip is retired with the stems. Returns false on
 // a bake failure — the cook fails loudly (a silently missing GI
@@ -681,7 +681,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             GiVolumeRow* cvRow = FindGiVolume(sc->m_hierarchy, node);
             if (!cvRow)
                 continue;
-            SceneGiVolume& cv = cvRow->volume;
+            ::tour::transformhierarchy::SceneGiVolume& cv = cvRow->volume;
             // World box decode (GiBaker parity): translation = center,
             // basis lengths = full extents, normalized basis = the box
             // axes (an OBB — six planes, GiVolumeBoxPlanesRotated).
@@ -3212,7 +3212,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
     // --cubemap-extra-pos pins, same manifest semantics.
     for (const CubemapRow& row : cluster.m_hierarchy.tables.cubemaps) {
         const ::tour::transformhierarchy::NodeId node = row.node;
-        const SceneCubemap& def = row.cubemap;
+        const ::tour::transformhierarchy::SceneCubemap& def = row.cubemap;
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
         const glm::vec3 p(cluster.m_hierarchy.globalTransform[node][3]);
@@ -4484,7 +4484,7 @@ int Run(const CookArgs& c) {
         // list (ExportSettingsFromDoc) — the replay consumes the SAME
         // lines through the SAME mapping, so the results agree by
         // construction. CLI flags still win (the explicitSet rule).
-        SceneExportSettings es{};
+        ::tour::transformhierarchy::SceneExportSettings es{};
         bool haveExportSettings = false;
         {
             std::string esWarn;
