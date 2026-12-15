@@ -168,6 +168,27 @@ int main() {
     UnsetVar("TOURMALINE_AUTO_EXPOSURE");
     UnsetVar("TOURMALINE_CUBEMAP");
 
+    // Local contact shadows are independent of the sun and opt-in.
+    UnsetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS");
+    Check(!engine::RunConfig::Parse().localContactShadows.has_value(),
+          "runconfig.default-local-contact-unset");
+    SetVar("TOURMALINE_CONTACT_SHADOWS", "0");
+    SetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS", "on");
+    {
+        const auto c = engine::RunConfig::Parse();
+        Check(c.localContactShadows == engine::OnOffPin::On &&
+                  c.contactShadows == engine::OnOffPin::Off,
+              "runconfig.local-contact-independent-of-sun");
+    }
+    SetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS", "0");
+    Check(engine::RunConfig::Parse().localContactShadows == engine::OnOffPin::Off,
+          "runconfig.local-contact-off");
+    SetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS", "maybe");
+    Check(!engine::RunConfig::Parse().localContactShadows.has_value(),
+          "runconfig.invalid-local-contact-unset");
+    UnsetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS");
+    UnsetVar("TOURMALINE_CONTACT_SHADOWS");
+
     // Contact-shadow pins: bad/out-of-range values warn and leave the
     // authored scene winning (RES only takes 1 full | 2 half).
     SetVar("TOURMALINE_CONTACT_SHADOWS", "maybe");

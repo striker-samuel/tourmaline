@@ -283,6 +283,7 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_CUBEMAP", m_cubemapEnabled);
     pin("TOURMALINE_LIGHTMAP", m_lmEnabled);
     pin("TOURMALINE_CONTACT_SHADOWS", m_contactShadowsEnabled);
+    pin("TOURMALINE_LOCAL_CONTACT_SHADOWS", m_headlessPins.localContactShadows == OnOffPin::On);
     s.environment["TOURMALINE_CONTACT_SHADOWS_STEPS"] = std::to_string(m_contactShadowSteps);
     s.environment["TOURMALINE_CONTACT_SHADOWS_DIST"] = scalar(m_contactShadowMaxDistance);
     s.environment["TOURMALINE_CONTACT_SHADOWS_THICKNESS"] = scalar(m_contactShadowThickness);

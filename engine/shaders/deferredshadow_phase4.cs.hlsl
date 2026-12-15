@@ -31,6 +31,7 @@
 #define DS_PASS
 #include "common.hlsli"
 #include "shadows.hlsli" // GetSpotShadowFactorTile (pc-free)
+#include "dof.hlsli" // reversed-Z sky/garbage rejection
 #include "gpu_platform.hlsli"
 
 GPU_PUSH(DsPhasePush, pcDS);
@@ -105,6 +106,55 @@ float DsComputeLightVisibility(ForwardPlusLight L, float3 worldPos, float3 faceN
         pcDS.pcssLightSize, pcDS.spotShadowNear, L.outerAngle);
 }
 
+// Short screen-space ray toward a local emitter, independent of atlas
+// selection. Match the sun contact-shadow defaults and linear depth test.
+// Stop before the emitter: geometry behind a nearby light cannot block it.
+float DsLocalContactVisibility(ForwardPlusLight L, float3 worldPos,
+    FrameUniforms frame, uint depthIdx, uint2 receiverPx, uint2 vp)
+{
+    if ((L.flags & kForwardPlusFlag_ContactShadow) == 0 ||
+        (L.type != 0 && L.type != 1) || !DsLightPixelTests(L, worldPos))
+        return 1.0f;
+
+    const float maxDistance = 0.35f;
+    const float thickness = 0.03f;
+    const float startBias = 0.01f;
+    const uint steps = 12u;
+    const float3 toLight = L.position - worldPos;
+    const float distanceToLight = length(toLight);
+    const float marchLength = min(maxDistance, distanceToLight - 2.0f * startBias);
+    if (!(marchLength > 0.0f))
+        return 1.0f;
+
+    const float3 direction = toLight / distanceToLight;
+    const float nearPlane = max(frame.nearPlane, 1e-4f);
+    Texture2D depthTex = textures[NonUniformResourceIndex(depthIdx)];
+    [loop]
+    for (uint i = 1u; i <= steps; ++i)
+    {
+        const float t = startBias + marchLength * (float(i) / float(steps));
+        const float4 clip = mul(frame.viewProj, float4(worldPos + direction * t, 1.0f));
+        if (!(clip.w > 0.0f))
+            break;
+        const float3 ndc = clip.xyz / clip.w;
+        const float2 uv = ndc.xy * 0.5f + 0.5f;
+        // Outside the current screen/depth range is untestable, not shadowed.
+        if (!all(uv >= 0.0f) || !all(uv < 1.0f) ||
+            DofIsBackgroundOrGarbage(ndc.z))
+            break;
+        const uint2 tapPx = min(uint2(uv * float2(vp)), vp - 1u);
+        if (all(tapPx == receiverPx))
+            continue; // the receiver's own depth cannot be a new occluder
+        const float tapD = depthTex.Load(int3(int2(tapPx), 0)).r;
+        if (DofIsBackgroundOrGarbage(tapD))
+            continue;
+        const float delta = nearPlane / ndc.z - nearPlane / tapD;
+        if (delta > startBias && delta < thickness)
+            return 0.0f;
+    }
+    return 1.0f;
+}
+
 // Geometric face normal from depth neighbors (same idea as the frag
 // path's ddx/ddy geometric normal; used for the receiver-side shadow
 // bias). Degenerate (silhouette/sky-adjacent) pixels fall back to the
@@ -162,8 +212,10 @@ void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID)
     bool validPixel = validTile && all(px < vp);
     float3 worldPos = float3(0.0f, 0.0f, 0.0f);
     float3 faceNormal = float3(0.0f, 1.0f, 0.0f);
+    bool contactReceiverValid = false;
     if (validPixel) {
         const float d = textures[depthIdx].Load(int3(int2(px), 0)).r;
+        contactReceiverValid = !DofIsBackgroundOrGarbage(d);
         if (d <= (float)DS_SKY_DEPTH_EPS) {
             validPixel = false; // sky / far
         } else {
@@ -195,8 +247,14 @@ void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 
         const ForwardPlusLight L = pcDS.lights.Get().lights[lightIdx];
         float viz = 1.0f;
-        if (validPixel)
+        if (validPixel) {
             viz = DsComputeLightVisibility(L, worldPos, faceNormal, float2(px));
+            // Union of two visibility estimates for the same light; do not
+            // multiply overlapping penumbrae. Also works with no atlas tile.
+            if (viz > 0.0f && contactReceiverValid &&
+                (L.flags & kForwardPlusFlag_ContactShadow) != 0)
+                viz = min(viz, DsLocalContactVisibility(L, worldPos, frame, depthIdx, px, vp));
+        }
         // Invalid (sky/outside) pixels count as lit: they never shade.
 
         // Tile-wide votes (per wave, ANDed through groupshared). Light e
