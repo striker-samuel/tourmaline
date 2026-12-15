@@ -98,6 +98,49 @@ def run(command, **kwargs):
     return completed.stdout
 
 
+def _find_vcvarsall():
+    """Locate vcvarsall.bat via vswhere (the official VS discovery tool)."""
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    vswhere = Path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.exists():
+        return None
+    try:
+        completed = subprocess.run(
+            [str(vswhere), "-latest", "-prerelease", "-products", "*",
+             "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+             "-property", "installationPath"],
+            text=True, capture_output=True, check=False)
+    except OSError:
+        return None
+    root = completed.stdout.strip()
+    if not root:
+        return None
+    vcvarsall = Path(root) / "VC" / "Auxiliary" / "Build" / "vcvarsall.bat"
+    return vcvarsall if vcvarsall.exists() else None
+
+
+def _load_msvc_env():
+    """Populate INCLUDE/LIB/etc from vcvarsall so a bare cl.exe subprocess can
+    find the C++ standard library when the invoking shell is not an
+    MSVC-initialized (Developer) prompt. Returns True on success."""
+    vcvarsall = _find_vcvarsall()
+    if vcvarsall is None:
+        return False
+    try:
+        completed = subprocess.run(
+            f'cmd /c ""{vcvarsall}" x64 >nul && set"',
+            shell=True, text=True, capture_output=True, check=False)
+    except OSError:
+        return False
+    if completed.returncode != 0:
+        return False
+    for line in completed.stdout.splitlines():
+        if "=" in line and not line.startswith("="):
+            key, _, value = line.partition("=")
+            os.environ[key] = value
+    return "INCLUDE" in os.environ
+
+
 def verify(cxx, dxc, spirv_dis, cpp_files, hlsl_files):
     cpu = {}
     gpu = {}
@@ -187,6 +230,13 @@ def main():
     parser.add_argument("--cpp", type=Path, nargs="+", default=CPP_FILES)
     parser.add_argument("--hlsl", type=Path, nargs="+", default=HLSL_FILES)
     args = parser.parse_args()
+    # A bare cl.exe needs the MSVC environment (INCLUDE/LIB) to compile the
+    # layout probe. When the invoking shell is not an MSVC-initialized
+    # (Developer) prompt, discover vcvarsall and load its environment so the
+    # probe finds the standard library regardless of how ctest was launched.
+    if (os.name == "nt" and Path(args.cxx).stem.lower() in ("cl", "cl.exe")
+            and "INCLUDE" not in os.environ):
+        _load_msvc_env()
     try:
         verify(args.cxx, args.dxc, args.spirv_dis, args.cpp, args.hlsl)
     except (ValueError, RuntimeError, OSError) as exc:

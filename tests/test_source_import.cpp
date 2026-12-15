@@ -37,6 +37,9 @@
 #include <source_import/asset_export.h>
 #include <source_import/gltf.h>
 #include <source_import/source_formats.h>
+#ifdef TOURMALINE_WITH_USD
+#include <source_import/usd_adapter.h>
+#endif
 
 namespace {
 
@@ -695,8 +698,20 @@ int main() {
     TestObj();
     TestObjMissingMtl();
 #ifdef TOURMALINE_WITH_USD
-    TestUsdNativeConversion();
-    TestUsdReimportIdentityAndPolygons();
+    // The USD fixtures are compiled in, but the adapter is a lazily-loaded
+    // DLL; on a machine without the OpenUSD runtime on PATH the feature is
+    // unavailable. Skip the USD assertions then, instead of failing them as
+    // if the enabled path were broken.
+    {
+        source_import::UsdAdapterApi usdApi{};
+        std::string usdLoadError;
+        if (source_import::LoadUsdAdapter(&usdApi, &usdLoadError)) {
+            TestUsdNativeConversion();
+            TestUsdReimportIdentityAndPolygons();
+        } else {
+            std::cout << "SKIP usd tests: " << usdLoadError << "\n";
+        }
+    }
 #endif
     std::cout << "checks=" << g_checks << " failures=" << g_failures << std::endl;
     return g_failures == 0 ? 0 : 1;

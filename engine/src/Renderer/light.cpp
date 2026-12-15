@@ -269,13 +269,23 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
         const float stableTexel =
             std::max(sphereRadius * 2.0f / static_cast<float>(shadowMapRes), 1e-6f);
 
-        // Grow the window by two stable texels per axis: the quantized view
-        // leaves the slice up to one stable texel off-center, so the tight
-        // fit alone could clip a texel-wide strip at the edge.
-        minX -= 2.0f * stableTexel;
-        maxX += 2.0f * stableTexel;
-        minY -= 2.0f * stableTexel;
-        maxY += 2.0f * stableTexel;
+        // Snap the light-space WINDOW to the stable-texel grid so the shadow
+        // map's texel boundaries are world-aligned. Size the window to the
+        // bounding sphere's diameter (res whole stable texels, which also
+        // covers the slice plus the quantized view's one-texel off-center
+        // slack) and snap its center to the grid. The receiver's shadow texel
+        // then moves in WHOLE texels as the camera translates — the view snap
+        // alone moved in stableTexel, which is not the ortho texel unless the
+        // window is res whole stable texels — while the texel size stays
+        // rotation-invariant (no swimming on rotation).
+        const float halfX = std::ceil(sphereRadius / stableTexel) * stableTexel;
+        const float halfY = std::ceil(sphereRadius / stableTexel) * stableTexel;
+        const float centerX = 0.5f * (minX + maxX);
+        const float centerY = 0.5f * (minY + maxY);
+        minX = std::round(centerX / stableTexel) * stableTexel - halfX;
+        maxX = minX + 2.0f * halfX;
+        minY = std::round(centerY / stableTexel) * stableTexel - halfY;
+        maxY = minY + 2.0f * halfY;
 
         const float snappedX = std::floor(outView[3][0] / stableTexel) * stableTexel;
         const float snappedY = std::floor(outView[3][1] / stableTexel) * stableTexel;
@@ -286,11 +296,6 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
         // Move the light-space coordinate system itself. Z is untouched
         // (delta.z = 0), so the depth fit below is unaffected.
         outView = glm::translate(glm::mat4(1.0f), glm::vec3(dx, dy, 0.0f)) * outView;
-
-        // Deliberately do NOT shift minX/maxX/minY/maxY along with the
-        // view: the ortho offset exactly cancels a matching view shift
-        // (ortho(l + d, r + d) = ortho(l, r) * T(-d)), which is what made
-        // the previous center-snapping implementation a no-op.
     }
 
     //

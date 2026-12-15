@@ -3272,8 +3272,9 @@ void TestClusterSerializeCook() {
     if (!meshes.empty()) {
         const std::span<const uint8_t> pay = reader->Payload(*meshes[0]);
         // Header: uri len+bytes, counts(3), surfaces(0 entries), aabb(24),
-        // sphere, topology, lod(7 fields), lmChunk, lmXformCount(0 here).
-        const size_t header = 4 + meshUri.size() + 12 + 24 + 4 + 4 + 28 + 8;
+        // sphere, topology, lod(8 fields incl. shadowOnly), lmChunk,
+        // lmXformCount(0 here).
+        const size_t header = 4 + meshUri.size() + 12 + 24 + 4 + 4 + 32 + 8;
         Check(pay.size() > header + 36, "cook.pak.mesh.v4.section");
         uint32_t marker = 0;
         memcpy(&marker, pay.data() + header, 4);
