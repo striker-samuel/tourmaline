@@ -1845,3 +1845,8 @@ target_include_directories(DynamicCubemapPolicyTests PRIVATE ${CMAKE_SOURCE_DIR}
 target_compile_features(DynamicCubemapPolicyTests PRIVATE cxx_std_20)
 set_target_properties(DynamicCubemapPolicyTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME dynamic_cubemap_policy_tests COMMAND DynamicCubemapPolicyTests)
+
+# CPU-only first slice of the game-facing custom render-target selection contract.
+add_executable(RenderTargetSelectionTests test_render_target_selection.cpp)
+target_include_directories(RenderTargetSelectionTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+add_test(NAME render_target_selection_tests COMMAND RenderTargetSelectionTests)
