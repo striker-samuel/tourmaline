@@ -3,7 +3,7 @@
 
 #include <Engine/GI/light_cookie_bake.h>
 
-#include <Engine/App/cluster.h>
+#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/GI/bake.h>

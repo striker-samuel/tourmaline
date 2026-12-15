@@ -7,7 +7,7 @@
 // selection + sparse cluster registration work offline. No Vulkan.
 #include <source_import/asset_export.h>
 
-#include <Engine/App/cluster.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Renderer/static_impostor_gpu.h>
 
 #include <cstdio>

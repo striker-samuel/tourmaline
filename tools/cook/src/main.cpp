@@ -99,7 +99,7 @@
 
 #include "ktx.h"
 
-#include <Engine/App/cluster.h>
+#include <Engine/App/world_page.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/Asset/bake_asset.h> // bake-asset identity (bake GUIDs)
 #include <Engine/Asset/cluster_serializer.h>
