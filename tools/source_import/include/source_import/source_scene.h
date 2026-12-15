@@ -148,6 +148,10 @@ struct AnimationTrack {
     AnimationChannel channel = AnimationChannel::Translation;
     Interpolation interpolation = Interpolation::Linear;
     std::vector<AnimationKey> keys;
+    // Weights tracks are scalar: one per mesh morph target. For cubic
+    // interpolation value.y/z carry in/out derivatives per second.
+    uint32_t morphTarget = InvalidIndex;
+    std::string morphName;
 };
 
 struct Animation {

@@ -17,6 +17,8 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace tour::asset {
@@ -99,6 +101,82 @@ glm::vec4 SampleTrack(const Track& track, double t) {
     }
 }
 
+float SampleBlendShape(const BlendShapeTrack& track, double t) {
+    const auto& keys = track.keys;
+    if (keys.empty())
+        return 0.0f;
+    if (!std::isfinite(t) || t <= keys.front().t)
+        return keys.front().weight;
+    if (t >= keys.back().t)
+        return keys.back().weight;
+    const auto upper = std::upper_bound(keys.begin(), keys.end(), t,
+        [](double time, const BlendShapeKey& key) { return time < key.t; });
+    const size_t i = size_t(upper - keys.begin() - 1);
+    const auto& a = keys[i];
+    const auto& b = keys[i + 1];
+    const double dt = b.t - a.t;
+    const float u = float((t - a.t) / dt);
+    switch (track.spline) {
+    case BlendShapeSpline::Step:
+        return a.weight;
+    case BlendShapeSpline::CatmullRom: {
+        const float p = i > 0 ? keys[i - 1].weight : a.weight;
+        const float q = i + 2 < keys.size() ? keys[i + 2].weight : b.weight;
+        return CatmullRom4(glm::vec4(p), glm::vec4(a.weight),
+                           glm::vec4(b.weight), glm::vec4(q), u).x;
+    }
+    case BlendShapeSpline::CubicSpline: {
+        const double u2 = double(u) * u;
+        const double u3 = u2 * u;
+        return float((2*u3 - 3*u2 + 1)*a.weight +
+                     (u3 - 2*u2 + u)*dt*a.outTangent +
+                     (-2*u3 + 3*u2)*b.weight +
+                     (u3 - u2)*dt*b.inTangent);
+    }
+    case BlendShapeSpline::Linear:
+    default:
+        return glm::mix(a.weight, b.weight, u);
+    }
+}
+
+bool SampleBlendShapePalette(const Clip& clip,
+                             uint32_t node,
+                             double t,
+                             std::span<float> weights) {
+    if (!std::isfinite(t))
+        return false;
+    for (const auto& track : clip.blendShapes)
+        if (track.node == node && !track.keys.empty() &&
+            (track.target >= weights.size() || !std::isfinite(SampleBlendShape(track, t))))
+            return false;
+    for (const auto& track : clip.blendShapes)
+        if (track.node == node && !track.keys.empty())
+            weights[track.target] = SampleBlendShape(track, t);
+    return true;
+}
+
+void WriteBlendShapeTracks(std::ostream& out, const Clip& clip) {
+    const auto precision = out.precision();
+    out << std::setprecision(std::numeric_limits<double>::max_digits10);
+    for (const auto& track : clip.blendShapes) {
+        const char* interp = track.spline == BlendShapeSpline::Step ? "step"
+                           : track.spline == BlendShapeSpline::CatmullRom ? "catmullrom"
+                           : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
+                           : "linear";
+        out << "blendshape -node " << track.node << " -target " << track.target;
+        if (!track.name.empty())
+            out << " -name " << std::quoted(track.name);
+        out << " -interp " << interp << ";\n";
+        for (const auto& key : track.keys) {
+            out << "  " << key.t << " " << key.weight;
+            if (track.spline == BlendShapeSpline::CubicSpline)
+                out << " " << key.inTangent << " " << key.outTangent;
+            out << ";\n";
+        }
+    }
+    out.precision(precision);
+}
+
 void BuildSkinPaletteInto(const TransformHierarchy& scene,
                           const Skeleton& skeleton,
                           std::span<glm::mat4> palette) {
@@ -151,6 +229,7 @@ bool SaveTourAnim(const std::string& path, const AnimDoc& doc, std::string& err)
                   << ";\n";
             }
         }
+        WriteBlendShapeTracks(o, clip);
     }
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) {
@@ -189,11 +268,25 @@ bool LoadTourAnimText(const std::string& text,
     doc = AnimDoc{};
     Clip* clip = nullptr;
     Track* track = nullptr;
+    BlendShapeTrack* blend = nullptr;
     uint32_t lineNo = 0;
     while (std::getline(in, line)) {
         ++lineNo;
         // Strip comments ("//" to EOL) + trim.
-        const size_t at = line.rfind("//");
+        size_t at = std::string::npos;
+        bool quoted = false;
+        for (size_t i = 0; i < line.size(); ++i) {
+            if (quoted && line[i] == '\\' && i + 1 < line.size()) {
+                ++i;
+                continue;
+            }
+            if (line[i] == '"')
+                quoted = !quoted;
+            if (!quoted && line[i] == '/' && i + 1 < line.size() && line[i + 1] == '/') {
+                at = i;
+                break;
+            }
+        }
         if (at != std::string::npos)
             line = line.substr(0, at);
         size_t b = line.find_first_not_of(" \t\r\n");
@@ -219,6 +312,7 @@ bool LoadTourAnimText(const std::string& text,
             if (q0 != std::string::npos && q1 != std::string::npos)
                 doc.source = line.substr(q0 + 1, q1 - q0 - 1);
             track = nullptr;
+            blend = nullptr;
             continue;
         }
         // clip -name "<name>" -duration <d> -fps <f>;
@@ -226,6 +320,7 @@ bool LoadTourAnimText(const std::string& text,
             doc.clips.emplace_back();
             clip = &doc.clips.back();
             track = nullptr;
+            blend = nullptr;
             std::istringstream ls(line);
             std::string verb, kv, val;
             while (ls >> kv) {
@@ -251,8 +346,62 @@ bool LoadTourAnimText(const std::string& text,
                 warn("clip '" + clip->name + "': non-positive duration");
             continue;
         }
+        // Independent scalar track: never let morph keys enter a joint track.
+        if (line.rfind("blendshape", 0) == 0) {
+            track = nullptr;
+            blend = nullptr;
+            BlendShapeTrack candidate{};
+            std::istringstream ls(line);
+            std::string verb, flag, value;
+            ls >> verb;
+            bool valid = clip && verb == "blendshape";
+            bool haveNode = false, haveTarget = false;
+            while (valid && ls >> flag) {
+                if (flag == "-node" || flag == "-target") {
+                    uint64_t id = 0;
+                    if (!(ls >> id) || id >= std::numeric_limits<uint32_t>::max()) {
+                        valid = false;
+                        break;
+                    }
+                    if (flag == "-node") {
+                        candidate.node = uint32_t(id);
+                        haveNode = true;
+                    } else {
+                        candidate.target = uint32_t(id);
+                        haveTarget = true;
+                    }
+                } else if (flag == "-name") {
+                    valid = bool(ls >> std::quoted(candidate.name));
+                } else if (flag == "-interp") {
+                    if (!(ls >> value)) {
+                        valid = false;
+                        break;
+                    }
+                    if (value == "step")
+                        candidate.spline = BlendShapeSpline::Step;
+                    else if (value == "linear")
+                        candidate.spline = BlendShapeSpline::Linear;
+                    else if (value == "catmullrom")
+                        candidate.spline = BlendShapeSpline::CatmullRom;
+                    else if (value == "cubicspline")
+                        candidate.spline = BlendShapeSpline::CubicSpline;
+                    else
+                        valid = false;
+                } else {
+                    valid = false;
+                }
+            }
+            if (!valid || !haveNode || !haveTarget) {
+                warn("malformed blendshape track at line " + std::to_string(lineNo));
+                continue;
+            }
+            clip->blendShapes.push_back(std::move(candidate));
+            blend = &clip->blendShapes.back();
+            continue;
+        }
         // track -joint <id> [-name "<n>"] -attr <a> -interp <i>;
         if (line.rfind("track", 0) == 0) {
+            blend = nullptr;
             if (!clip) {
                 warn("track before any clip (skipped)");
                 continue;
@@ -297,6 +446,24 @@ bool LoadTourAnimText(const std::string& text,
             }
             continue;
         }
+        if (blend) {
+            std::istringstream ls(line);
+            BlendShapeKey key{};
+            bool valid = bool(ls >> key.t >> key.weight);
+            if (valid && blend->spline == BlendShapeSpline::CubicSpline)
+                valid = bool(ls >> key.inTangent >> key.outTangent);
+            std::string extra;
+            if (!valid || (ls >> extra) || !std::isfinite(key.t) || key.t < 0 ||
+                !std::isfinite(key.weight) || !std::isfinite(key.inTangent) ||
+                !std::isfinite(key.outTangent) ||
+                (!blend->keys.empty() && key.t <= blend->keys.back().t)) {
+                warn("malformed or non-ascending blendshape key at line " +
+                     std::to_string(lineNo));
+                continue;
+            }
+            blend->keys.push_back(key);
+            continue;
+        }
         // Key line: "t v0 v1 v2 [v3];" - 4 values for rotate (unit quat
         // xyzw), 3 for translate/scale.
         if (track) {
@@ -331,6 +498,9 @@ bool LoadTourAnimText(const std::string& text,
     for (Clip& c : doc.clips) {
         double last = 0.0;
         for (const Track& t : c.tracks)
+            if (!t.keys.empty())
+                last = std::max(last, t.keys.back().t);
+        for (const auto& t : c.blendShapes)
             if (!t.keys.empty())
                 last = std::max(last, t.keys.back().t);
         if (c.duration < last) {

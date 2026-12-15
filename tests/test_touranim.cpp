@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,61 @@ void TestLoadText() {
 // ---------------------------------------------------------------------------
 // Sampler: clamps, linear/nlerp, step.
 // ---------------------------------------------------------------------------
+void TestBlendShapes() {
+    using namespace smvk::touranim;
+    const std::string text = R"ANIM(
+clip -name "face" -duration 0.5 -fps 30;
+track -joint 1 -attr translate -interp linear;
+  0 1 2 3;
+blendshape -node 12 -target 0 -name "jaw open" -interp linear;
+  0 -0.5;
+  2 1.5;
+blendshape -node 12 -target 2 -interp cubicspline;
+  0 0 0 2;
+  2 0 0 0;
+blendshape -node 15 -target 0 -interp step;
+  0 0.2;
+  2 0.8;
+blendshape -node 12 -interp linear;
+  0 100;
+track -joint 2 -attr scale -interp step;
+  0 1 1 1;
+)ANIM";
+    AnimDoc doc;
+    std::string err;
+    std::vector<std::string> warnings;
+    Check(LoadTourAnimText(text, doc, err, &warnings), "anim.morph.load");
+    if (doc.clips.empty())
+        return;
+    const auto& clip = doc.clips.front();
+    Check(clip.tracks.size() == 2, "anim.morph.separate");
+    Check(clip.blendShapes.size() == 3, "anim.morph.count");
+    Check(clip.duration == 2.0, "anim.morph.duration");
+    Check(!warnings.empty(), "anim.morph.invalid");
+    if (clip.blendShapes.size() != 3)
+        return;
+    Check(clip.blendShapes[0].name == "jaw open", "anim.morph.name");
+    Check(Near(SampleBlendShape(clip.blendShapes[0], -1), -0.5f), "anim.morph.clamp");
+    Check(Near(SampleBlendShape(clip.blendShapes[2], 1), 0.2f), "anim.morph.step");
+    float palette[] = {0, 0.7f, 0};
+    Check(SampleBlendShapePalette(clip, 12, 1, palette), "anim.morph.palette");
+    Check(Near(palette[0], 0.5f) && Near(palette[1], 0.7f) &&
+          Near(palette[2], 0.5f), "anim.morph.values");
+    float small[] = {0.25f};
+    Check(!SampleBlendShapePalette(clip, 12, 1, small) &&
+          Near(small[0], 0.25f), "anim.morph.atomic");
+    std::ostringstream out;
+    out << "clip -name \"face\" -duration 2;\n";
+    WriteBlendShapeTracks(out, clip);
+    AnimDoc roundtrip;
+    Check(LoadTourAnimText(out.str(), roundtrip, err), "anim.morph.roundtrip");
+    if (!roundtrip.clips.empty() && roundtrip.clips[0].blendShapes.size() == 3)
+        Check(Near(SampleBlendShape(roundtrip.clips[0].blendShapes[1], 1), 0.5f),
+              "anim.morph.cubic.roundtrip");
+    else
+        Check(false, "anim.morph.cubic.roundtrip");
+}
+
 void TestSampler() {
     using namespace smvk::touranim;
     Track rot{};
@@ -241,6 +297,7 @@ int main() {
     std::cerr << "[touranim-tests] begin\n";
     TestLoadText();
     std::cerr << "[touranim-tests] load ok\n";
+    TestBlendShapes();
     TestSampler();
     std::cerr << "[touranim-tests] sampler ok\n";
     TestPoseDriver();
