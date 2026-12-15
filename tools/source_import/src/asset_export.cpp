@@ -1749,7 +1749,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             // the (node, mesh) pair list is sorted by node before use.
             std::vector<std::pair<uint32_t, uint32_t>> meshPairs;
             meshPairs.reserve(scene.tables.meshes.size());
-            for (const MeshRow& r : scene.tables.meshes)
+            for (const ::tour::transformhierarchy::MeshRow& r : scene.tables.meshes)
                 meshPairs.emplace_back(r.node, r.mesh);
             std::sort(meshPairs.begin(), meshPairs.end());
             std::unordered_map<uint32_t, uint32_t> blobOf;
@@ -1895,7 +1895,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 inst.geometry = blob;
                 // Material GUID: the cluster material URI fragment
                 // "#mat.<gltf index>" -> the manifest entry.
-                const MaterialRow* mRow = FindMaterial(scene, node);
+                const ::tour::transformhierarchy::MaterialRow* mRow = FindMaterial(scene, node);
                 if (mRow) {
                     const smvk::StringViewT uri = partCluster->GetMaterialUri(
                         smvk::WorldPageMaterialHandle::Mint(mRow->material));
@@ -1941,7 +1941,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 bakedPartBlobCount.push_back(uint32_t(mesh.geometry.size()));
             }
             // Lights (the pool defs + node links).
-            for (const LightRow& _row : scene.tables.lights) {
+            for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
                 const ::tour::transformhierarchy::NodeId node = _row.node;
                 const auto& poolIdx = _row.light;
                 if (auto* l = partCluster->lights.get(smvk::WorldPageLightHandle::Mint(poolIdx))) {

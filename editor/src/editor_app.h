@@ -1625,7 +1625,7 @@ class EditorApp : public tour::App {
     // AudioSource property channels ("volume","spatial","playOnLoad",
     // "minDistance","maxDistance","name","position") — the inspector's
     // before-state + live-write path for SetAudioAttr. The payload is
-    // INLINE in the scene.tables.audioSources row (the EnvVolumeRow
+    // INLINE in the scene.tables.audioSources row (the ::tour::transformhierarchy::EnvVolumeRow
     // pattern — NO pool indirection, unlike the camera lens); "name"
     // renames the NODE (the payload carries none), "position" rebuilds
     // the local TRS translate. False when the node is not an audio

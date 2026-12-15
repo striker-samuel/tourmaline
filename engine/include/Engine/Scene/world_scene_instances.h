@@ -123,27 +123,27 @@ class WorldSceneInstances {
                 return remap && node < source.hierarchy.size() && ::tour::transformhierarchy::IsLiveSlot(source, node) &&
                        sourceIndex < remap->size() && (*remap)[sourceIndex] != UINT32_MAX;
             };
-        for (const MeshRow& row : t.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : t.meshes)
             if (!bindings || !validRow(row.node, row.mesh, &bindings->mesh)) {
                 err = "Scene mesh resource binding unresolved";
                 return 0;
             }
-        for (const MaterialRow& row : t.materials)
+        for (const ::tour::transformhierarchy::MaterialRow& row : t.materials)
             if (!bindings || !validRow(row.node, row.material, &bindings->material)) {
                 err = "Scene material resource binding unresolved";
                 return 0;
             }
-        for (const LightRow& row : t.lights)
+        for (const ::tour::transformhierarchy::LightRow& row : t.lights)
             if (!bindings || !validRow(row.node, row.light, &bindings->light)) {
                 err = "Scene light resource binding unresolved";
                 return 0;
             }
-        for (const CameraRow& row : t.cameras)
+        for (const ::tour::transformhierarchy::CameraRow& row : t.cameras)
             if (!bindings || !validRow(row.node, row.camera, &bindings->camera)) {
                 err = "Scene camera resource binding unresolved";
                 return 0;
             }
-        for (const DecalRow& row : t.decals)
+        for (const ::tour::transformhierarchy::DecalRow& row : t.decals)
             if (!bindings || !validRow(row.node, row.decal, &bindings->decal)) {
                 err = "Scene decal resource binding unresolved";
                 return 0;
@@ -279,23 +279,23 @@ class WorldSceneInstances {
                 target.castsVolumetricShadow[size_t(dst)] = source.castsVolumetricShadow[src];
         }
         if (bindings) {
-            for (const MeshRow& row : t.meshes)
+            for (const ::tour::transformhierarchy::MeshRow& row : t.meshes)
                 SetMesh(target,
                         ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                         bindings->mesh[row.mesh]);
-            for (const MaterialRow& row : t.materials)
+            for (const ::tour::transformhierarchy::MaterialRow& row : t.materials)
                 SetMaterial(target,
                             ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                             bindings->material[row.material]);
-            for (const LightRow& row : t.lights)
+            for (const ::tour::transformhierarchy::LightRow& row : t.lights)
                 SetLight(target,
                          ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->light[row.light]);
-            for (const CameraRow& row : t.cameras)
+            for (const ::tour::transformhierarchy::CameraRow& row : t.cameras)
                 SetCamera(target,
                           ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                           bindings->camera[row.camera]);
-            for (const DecalRow& row : t.decals)
+            for (const ::tour::transformhierarchy::DecalRow& row : t.decals)
                 SetDecal(target,
                          ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->decal[row.decal]);

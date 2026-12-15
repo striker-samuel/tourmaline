@@ -1054,7 +1054,7 @@ int Run(Args& args) {
     // probe lattice stays axis-aligned over the OBB's AABB (Bounds);
     // the plane weights carve the rotated hull.
     std::vector<GiVolumeSpecVolume> tourGiVolumes;
-    for (const GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
+    for (const ::tour::transformhierarchy::GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
         const ::tour::transformhierarchy::NodeId node = row.node;
         const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
         if (node >= cluster->m_hierarchy.globalTransform.size())
@@ -1776,14 +1776,14 @@ int Run(Args& args) {
         std::vector<SgLightmapXatlasMeshInput> xins;
         std::vector<uint32_t> keys;
         uint32_t count = 0;
-        for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
             const ::tour::transformhierarchy::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             if (count >= args.lmProbe)
                 break;
             if (!::tour::transformhierarchy::IsVisibleNode(cluster->m_hierarchy, int(node)))
                 continue; // hidden override: not charted
-            const MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
+            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow)
                 continue;
             const smvk::WorldPageMaterialHandle mh = cluster->materials.getHandle(matRow->material);

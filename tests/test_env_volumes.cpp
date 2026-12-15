@@ -54,7 +54,7 @@ uint32_t MakeZone(::tour::transformhierarchy::TransformHierarchy& s, const glm::
 // write, store back through the table mutator).
 template <typename Fn> void MutateEnvVolume(::tour::transformhierarchy::TransformHierarchy& s, uint32_t node, Fn&& fn) {
     ::tour::transformhierarchy::EnvVolume v{};
-    if (const EnvVolumeRow* row = FindEnvVolume(s, node))
+    if (const ::tour::transformhierarchy::EnvVolumeRow* row = FindEnvVolume(s, node))
         v = row->volume;
     fn(v);
     SetEnvVolume(s, node, v);
@@ -108,13 +108,13 @@ int main() {
         ::tour::transformhierarchy::TransformHierarchy s;
         const uint32_t a = MakeZone(s, glm::vec3(100, 100, 100));
         const uint32_t b = MakeZone(s, glm::vec3(10, 10, 10));
-        if (EnvRow* row = FindEnv(s, a))
+        if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, a))
             row->environment.zonePriority = 5.0f;
-        if (EnvRow* row = FindEnv(s, b))
+        if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, b))
             row->environment.zonePriority = 1.0f;
         MutateEnvVolume(s, b, [](::tour::transformhierarchy::EnvVolume& v) { v.priority = 9.0f; });
-        const EnvRow* rowA = FindEnv(s, a);
-        const EnvRow* rowB = FindEnv(s, b);
+        const ::tour::transformhierarchy::EnvRow* rowA = FindEnv(s, a);
+        const ::tour::transformhierarchy::EnvRow* rowB = FindEnv(s, b);
         Check(rowA && ::tour::transformhierarchy::ZonePriority(s, a, rowA->environment) == 5.0f, "envvol.priority-fallback");
         Check(rowB && ::tour::transformhierarchy::ZonePriority(s, b, rowB->environment) == 9.0f, "envvol.priority-volume-wins");
         Check(::tour::transformhierarchy::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == b, "envvol.resolve-volume-priority");
@@ -141,7 +141,7 @@ int main() {
         std::vector<std::string> warns;
         std::string err;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.replay-ok");
-        const EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
+        const ::tour::transformhierarchy::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr, "envvol.replay-stored");
         if (it != nullptr) {
             Check(it->volume.infMask == 12u, "envvol.replay-mask");
@@ -166,7 +166,7 @@ int main() {
         std::vector<std::string> warns;
         std::string err;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.volsonly-ok");
-        const EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
+        const ::tour::transformhierarchy::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr && it->volume.priority == 7.0f, "envvol.volsonly-explicit-priority");
         Check(!cluster->m_hierarchy.envAuthored, "envvol.volsonly-no-fake-author");
     }
@@ -452,7 +452,7 @@ int main() {
                 s.environment.volumetricDensity = 0.0f;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 5, 32), glm::vec3(32, 20, 32), glm::vec3(1, 0, 0), 5.0f);
-                if (EnvRow* row = FindEnv(s, z))
+                if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, z))
                     row->environment.volumetricDensity = 0.0f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-none-build");
@@ -467,7 +467,7 @@ int main() {
                 s.environment.volumetricDensity = 0.0f;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 5, 32), glm::vec3(32, 20, 32), glm::vec3(1, 0, 0), 5.0f);
-                if (EnvRow* row = FindEnv(s, z))
+                if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, z))
                     row->environment.volumetricDensity = 0.02f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-zone-build");

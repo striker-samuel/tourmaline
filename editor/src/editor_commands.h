@@ -18,7 +18,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-// ::tour::transformhierarchy::SceneAudioSource (the AudioSourceRow inline payload — the Delete
+// ::tour::transformhierarchy::SceneAudioSource (the ::tour::transformhierarchy::AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
 #include <Engine/Scene/scene_payloads.h>
 
@@ -129,7 +129,7 @@ enum class EditVerb : uint8_t {
                           // audio manager resolves the node's GLOBAL
                           // transform at use, so parenting applies like
                           // meshes) + a node-local ::tour::transformhierarchy::SceneAudioSource payload
-                          // in scene.tables.audioSources (the EnvVolumeRow
+                          // in scene.tables.audioSources (the ::tour::transformhierarchy::EnvVolumeRow
                           // inline-payload pattern — NO pool entry). c.node
                           // = CREATED world id once forward-executed
                           // (UINT32_MAX before); c.node2 = parent world id;

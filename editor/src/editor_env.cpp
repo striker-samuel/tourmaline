@@ -136,7 +136,7 @@ void EditorApp::DrawEnvPanel() {
     if (ImGui::BeginCombo("Source##env", curLabel.c_str())) {
         if (ImGui::Selectable("Editor default", m_envCurrent == UINT32_MAX))
             m_envCurrent = UINT32_MAX;
-        for (const EnvRow& _row : m_world->m_hierarchy.tables.envs) {
+        for (const ::tour::transformhierarchy::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& env = _row.environment;
             const std::string label = "Node " + std::to_string(node);
@@ -170,7 +170,7 @@ void EditorApp::DrawEnvPanel() {
         // (inheriting the look's priority, so legacy zones don't jump);
         // absent = legacy zone behavior.
         auto& scene = m_world->m_hierarchy;
-        const EnvVolumeRow* vit = FindEnvVolume(scene, m_envCurrent);
+        const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, m_envCurrent);
         const bool hasEntry = vit != nullptr;
         ::tour::transformhierarchy::EnvVolume tmp = hasEntry ? vit->volume : ::tour::transformhierarchy::EnvVolume{};
         bool volChanged = false;
@@ -1186,7 +1186,7 @@ void EditorApp::DrawWorldPanel() {
     {
         std::vector<uint32_t> cams;
         if (m_world) {
-            for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
+            for (const ::tour::transformhierarchy::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
                 const ::tour::transformhierarchy::NodeId n = _row.node;
                 cams.push_back(n);
             }
@@ -1305,7 +1305,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
     // Sort env nodes for deterministic files.
     std::vector<uint32_t> nodes;
     if (m_world) {
-        for (const EnvRow& _row : m_world->m_hierarchy.tables.envs) {
+        for (const ::tour::transformhierarchy::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
             const ::tour::transformhierarchy::NodeId n = _row.node;
             nodes.push_back(n);
         }
@@ -1322,7 +1322,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
     {
         std::vector<uint32_t> vnodes;
         if (m_world) {
-            for (const EnvVolumeRow& _row : m_world->m_hierarchy.tables.envVolumes) {
+            for (const ::tour::transformhierarchy::EnvVolumeRow& _row : m_world->m_hierarchy.tables.envVolumes) {
                 const ::tour::transformhierarchy::NodeId n = _row.node;
                 vnodes.push_back(n);
             }

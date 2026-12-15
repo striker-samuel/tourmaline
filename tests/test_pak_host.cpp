@@ -1661,7 +1661,7 @@ void TestAssetManager() {
                   world[gameNode].SetTriggerVolume({}),
               "am.world-node-inline-default-components");
         uint32_t gameMeshRows = 0;
-        for (const MeshRow& row : world.m_hierarchy.tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : world.m_hierarchy.tables.meshes)
             if (row.node == gameSlot)
                 ++gameMeshRows;
         Check(gameMeshRows == 1, "am.world-one-mesh-per-transform");

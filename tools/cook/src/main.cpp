@@ -670,7 +670,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
         // is not).
         std::vector<uint32_t> nodes;
         nodes.reserve(sc->m_hierarchy.tables.giVolumes.size());
-        for (const GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
+        for (const ::tour::transformhierarchy::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         for (uint32_t node : nodes) {
@@ -678,7 +678,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
                 continue;
             // The binding target (the row's payload, a reference not
             // a copy — the binding update below lands on the scene).
-            GiVolumeRow* cvRow = FindGiVolume(sc->m_hierarchy, node);
+            ::tour::transformhierarchy::GiVolumeRow* cvRow = FindGiVolume(sc->m_hierarchy, node);
             if (!cvRow)
                 continue;
             ::tour::transformhierarchy::SceneGiVolume& cv = cvRow->volume;
@@ -2206,7 +2206,7 @@ bool NodeChainMatchesKeywords(const ::tour::transformhierarchy::TransformHierarc
 // a failed clone keeps the shared mapping (bake skips it as before).
 uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
     std::map<uint32_t, std::vector<uint32_t>> refs;
-    for (const MeshRow& row : cluster.m_hierarchy.tables.meshes)
+    for (const ::tour::transformhierarchy::MeshRow& row : cluster.m_hierarchy.tables.meshes)
         refs[row.mesh].push_back(row.node);
     uint32_t clones = 0;
     for (auto& [meshIdx, nodes] : refs) {
@@ -2793,7 +2793,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // Diagnostic: the alphaMode histogram over the NODE-REFERENCED
         // cluster materials (what the trace soup can intern at all).
         uint32_t nOpaque = 0, nMask = 0, nBlend = 0, nNodes = 0;
-        for (const MaterialRow& row : cluster.m_hierarchy.tables.materials) {
+        for (const ::tour::transformhierarchy::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
             const smvk::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
             if (!mh.valid())
                 continue;
@@ -3937,7 +3937,7 @@ bool WriteCookedArtifactsBack(const Args& args,
     for (auto& sc : scenePages) {
         smvk::WorldPage& c = *sc;
         std::unordered_set<uint32_t> seen;
-        for (const MeshRow& row : c.m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue; // still-shared: one set per upload
             const smvk::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(row.mesh);
@@ -5032,7 +5032,7 @@ int Run(const CookArgs& c) {
             ::tour::transformhierarchy::MarkAllRootsChanged(scene);
             ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
             std::unordered_set<uint32_t> eligibleMeshes;
-            for (const MeshRow& row : scene.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
                 if (row.node >= scene.globalTransform.size())
                     continue;
                 const auto base = owner->staticMeshes.getHandle(row.mesh);
@@ -5100,7 +5100,7 @@ int Run(const CookArgs& c) {
                         const auto base = c.FindMeshByUri(uri);
                         if (base && c.staticMeshes.get(*base)) {
                             const auto* upload = c.GetRetainedUpload(*base);
-                            for (const MeshRow& row : c.m_hierarchy.tables.meshes) {
+                            for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
                                 if (row.mesh != base->index() ||
                                     row.node >= c.m_hierarchy.globalTransform.size() || !upload)
                                     continue;
@@ -5198,14 +5198,14 @@ int Run(const CookArgs& c) {
         // plain read as ResolveSceneLights / CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
-        for (const LightRow& row : scene.tables.lights)
+        for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
-            const LightRow* lit = FindLight(scene, node);
+            const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
             const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
@@ -5269,7 +5269,7 @@ int Run(const CookArgs& c) {
         for (const auto& sc : scenePages) {
             if (!sc)
                 continue;
-            for (const GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
+            for (const ::tour::transformhierarchy::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
                 if (!row.volume.bakeSource.empty()) {
                     anyBoundVolume = true;
                     break;
@@ -5554,7 +5554,7 @@ int Run(const CookArgs& c) {
         std::vector<LmWork> work;
         uint32_t skipBlend = 0, skipInstanced = 0, skipNoMat = 0, skipDecal = 0, skipExcluded = 0,
                  skipSmall = 0, skipNoLm = 0, skipHidden = 0;
-        for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
             const ::tour::transformhierarchy::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             // Visibility overrides: hidden subtrees are not rendered, so
@@ -5564,7 +5564,7 @@ int Run(const CookArgs& c) {
                 ++skipHidden;
                 continue;
             }
-            const MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
+            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow) {
                 ++skipNoMat;
                 continue;
@@ -5589,7 +5589,7 @@ int Run(const CookArgs& c) {
             // 1:1, but degenerate clones keep the shared mapping — one
             // lightmap position per instance is still unsupported, skip.
             uint32_t refs = 0;
-            for (const MeshRow& r2 : cluster->m_hierarchy.tables.meshes)
+            for (const ::tour::transformhierarchy::MeshRow& r2 : cluster->m_hierarchy.tables.meshes)
                 if (r2.mesh == meshIdx)
                     ++refs;
             if (refs != 1) {
@@ -7090,7 +7090,7 @@ int Run(const CookArgs& c) {
             smvk::WorldPage& c = *sc;
             std::unordered_set<uint32_t> seen;
             seen.reserve(c.m_hierarchy.tables.meshes.size() * 2);
-            for (const MeshRow& row : c.m_hierarchy.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
                 const uint32_t meshIdx = row.mesh;
                 if (!seen.insert(meshIdx).second)
                     continue; // still-shared mesh: one meshlet set per upload

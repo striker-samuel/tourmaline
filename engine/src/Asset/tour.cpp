@@ -4666,7 +4666,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            AudioSourceRow* row = FindAudioSource(scene, target);
+            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, target);
             if (!row) {
                 if (err)
                     *err = "tour: setAudioAttr on non-audio node " + std::to_string(target);
@@ -4731,7 +4731,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            AudioSourceRow* row = FindAudioSource(scene, target);
+            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, target);
             if (!row) {
                 if (err)
                     *err = "tour: addAudioSound on non-audio node " + std::to_string(target);
@@ -4772,7 +4772,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            AudioSourceRow* row = FindAudioSource(scene, target);
+            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, target);
             if (!row) {
                 if (err)
                     *err = "tour: removeAudioSound on non-audio node " + std::to_string(target);
@@ -5237,7 +5237,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 scene.metadata[target].lightLayerMask = uint32_t(c.number);
                 break;
             }
-            const LightRow* lit = FindLight(scene, target);
+            const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, target);
             if (!lit) {
                 if (err)
                     *err = "tour: setLightAttr on non-light node " + std::to_string(target);
@@ -5341,7 +5341,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            GiVolumeRow* cvit = FindGiVolume(scene, target);
+            ::tour::transformhierarchy::GiVolumeRow* cvit = FindGiVolume(scene, target);
             if (!cvit) {
                 if (err)
                     *err = "tour: setGiVolumeAttr on non-GI-volume node " + std::to_string(target);
@@ -5469,7 +5469,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            const CameraRow* lit = FindCamera(scene, target);
+            const ::tour::transformhierarchy::CameraRow* lit = FindCamera(scene, target);
             if (!lit) {
                 if (err)
                     *err = "tour: setCamAttr on non-camera node " + std::to_string(target);
@@ -5545,7 +5545,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            ExportRow* eit = FindExport(scene, target);
+            ::tour::transformhierarchy::ExportRow* eit = FindExport(scene, target);
             if (!eit) {
                 if (err)
                     *err =
@@ -5692,7 +5692,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                  ga.source + "')");
             continue;
         }
-        GiVolumeRow* it = FindGiVolume(scene, (*owners)[k]);
+        ::tour::transformhierarchy::GiVolumeRow* it = FindGiVolume(scene, (*owners)[k]);
         if (!it) {
             warn("tour: giAsset GI-volume target is not a GI volume (dropped — '" + ga.source +
                  "')");
@@ -5953,17 +5953,17 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // Bulk-load into the env table (rows directly — the
             // ParseSceneBlob discipline; the derived index rebuilds at
             // the replay's end).
-            std::vector<EnvRow> rows;
+            std::vector<::tour::transformhierarchy::EnvRow> rows;
             for (const auto& [n, e] : eb.nodeEnvs) {
                 if (n < scene.hierarchy.size())
-                    rows.push_back(EnvRow{n, e});
+                    rows.push_back(::tour::transformhierarchy::EnvRow{n, e});
                 else
                     warn("tour: env node block #" + std::to_string(n) + " out of range (dropped)");
             }
             tour::transformhierarchy::SceneEnv active = eb.def;
             uint32_t activeNode = UINT32_MAX;
             if (eb.haveCurrent) {
-                auto it = std::find_if(rows.begin(), rows.end(), [&](const EnvRow& r) {
+                auto it = std::find_if(rows.begin(), rows.end(), [&](const ::tour::transformhierarchy::EnvRow& r) {
                     return r.node == eb.currentCluster;
                 });
                 if (it != rows.end()) {
@@ -5980,7 +5980,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // SetEnv (not a bulk push): the envvol pass below resolves
             // each volume's default priority through FindEnv — the
             // derived index must be live by then.
-            for (EnvRow& row : rows)
+            for (::tour::transformhierarchy::EnvRow& row : rows)
                 SetEnv(scene, row.node, std::move(row.environment));
         }
         // Env-volume settings (envvol.n entries): independent of the
@@ -5997,7 +5997,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 }
                 ::tour::transformhierarchy::EnvVolume vol = entry.vol;
                 if (!entry.sawPriority) {
-                    if (const EnvRow* lit = FindEnv(scene, n))
+                    if (const ::tour::transformhierarchy::EnvRow* lit = FindEnv(scene, n))
                         vol.priority = lit->environment.zonePriority;
                 }
                 vol.blendWeight = std::clamp(vol.blendWeight, 0.0f, 1.0f);
@@ -6097,7 +6097,7 @@ bool StampGiAssets(Doc& doc,
     // says "no convex-volume binding" honestly.
     for (uint32_t k = 0; k < createdGiVolumes.size(); ++k) {
         const uint32_t node = createdGiVolumes[k];
-        const GiVolumeRow* it = FindGiVolume(scene, node);
+        const ::tour::transformhierarchy::GiVolumeRow* it = FindGiVolume(scene, node);
         if (!it || it->volume.bakeSource.empty())
             continue;
         doc.giAssets.push_back(GiAssetCmd{GiAssetCmd::Kind::GiVolume,
@@ -6128,7 +6128,7 @@ bool StampGiAssets(Doc& doc,
     // Hand-injected volumes (a binding on a node with no tour create —
     // impossible from the bake owners, possible from hand-edited
     // scenes): warn + skip (the record cannot address them).
-    for (const GiVolumeRow& row : scene.tables.giVolumes) {
+    for (const ::tour::transformhierarchy::GiVolumeRow& row : scene.tables.giVolumes) {
         if (!row.volume.bakeSource.empty() && !familyOf.count(row.node)) {
             std::cerr << "tour: StampGiAssets: GI-volume node " << row.node << " ('"
                       << row.volume.bakeSource

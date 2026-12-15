@@ -2543,7 +2543,7 @@ void TestLodSelection() {
         // the node: far eye (5000m) -> LOD1 in budget, near eye (100m)
         // -> LOD0 (err 1.5 projects ~19.5px).
         ::tour::transformhierarchy::NodeId rn = 0;
-        for (const MeshRow& row : world.m_hierarchy.tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : world.m_hierarchy.tables.meshes)
             rn = row.node; // the single renderable node
         LodFrameInputs in{};
         in.viewportHeight = h;

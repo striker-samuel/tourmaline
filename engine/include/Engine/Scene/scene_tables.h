@@ -358,14 +358,8 @@ bool RemoveNodeRows(TransformHierarchy& scene, ::tour::transformhierarchy::NodeI
 // sites; the boundary scanner guards against NEW globals, these are
 // the tracked pre-existing set).
 using RowId = tour::transformhierarchy::RowId;
-using tour::transformhierarchy::AudioSourceRow;
-using tour::transformhierarchy::CameraRow;
 using tour::transformhierarchy::CubemapRow;
-using tour::transformhierarchy::DecalRow;
 using tour::transformhierarchy::EnsureNodeMetadata;
-using tour::transformhierarchy::EnvRow;
-using tour::transformhierarchy::EnvVolumeRow;
-using tour::transformhierarchy::ExportRow;
 using tour::transformhierarchy::FindAudioSource;
 using tour::transformhierarchy::FindCamera;
 using tour::transformhierarchy::FindCubemap;
@@ -380,13 +374,8 @@ using tour::transformhierarchy::FindMesh;
 using tour::transformhierarchy::FindSchemaAssoc;
 using tour::transformhierarchy::GetNodeNameIndex;
 using tour::transformhierarchy::GetNodeUuid;
-using tour::transformhierarchy::GiVolumeRow;
 using tour::transformhierarchy::InvalidRow;
-using tour::transformhierarchy::LightRow;
-using tour::transformhierarchy::MaterialRow;
-using tour::transformhierarchy::MeshRow;
 using tour::transformhierarchy::NodeMetadata;
-using tour::transformhierarchy::NodeRows;
 using tour::transformhierarchy::RebuildNodeRows;
 using tour::transformhierarchy::RemoveAudioSource;
 using tour::transformhierarchy::RemoveCamera;
@@ -401,8 +390,6 @@ using tour::transformhierarchy::RemoveMaterial;
 using tour::transformhierarchy::RemoveMesh;
 using tour::transformhierarchy::RemoveNodeRows;
 using tour::transformhierarchy::RemoveSchemaAssoc;
-using tour::transformhierarchy::SceneTables;
-using tour::transformhierarchy::SchemaAssocRow;
 using tour::transformhierarchy::SetAudioSource;
 using tour::transformhierarchy::SetCamera;
 using tour::transformhierarchy::SetCubemap;

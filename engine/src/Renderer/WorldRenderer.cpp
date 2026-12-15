@@ -2829,7 +2829,7 @@ bool WorldRenderer::onAttach() {
                 if (fs->defaultCameraNode < fs->hierarchy.size()) {
                     // The camera table row on the default-camera
                     // node (a missing row = no authored lens).
-                    const CameraRow* camRow = FindCamera(*fs, fs->defaultCameraNode);
+                    const ::tour::transformhierarchy::CameraRow* camRow = FindCamera(*fs, fs->defaultCameraNode);
                     if (camRow && camRow->camera < m_world->cameraLocations.size()) {
                         const auto& loc = m_world->cameraLocations[camRow->camera];
                         if (loc.cluster && loc.handle.valid())
@@ -8901,7 +8901,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
     // seeded the env underground).
     const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
     for (uint32_t node : nodes) {
-        const LightRow* lit = FindLight(scene, node);
+        const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
         if (!lit)
             continue;
         if (lit->light >= lightLocs.size() || node >= scene.globalTransform.size())
@@ -9690,11 +9690,11 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
     // The scene table's storage order is not node order. Sort an arena
     // copy, preserving the deterministic FP_MAX_DECALS selection.
     auto* decalRows =
-        static_cast<DecalRow*>(scratch.Allocate(sizeof(DecalRow) * rowCount, alignof(DecalRow)));
+        static_cast<::tour::transformhierarchy::DecalRow*>(scratch.Allocate(sizeof(::tour::transformhierarchy::DecalRow) * rowCount, alignof(::tour::transformhierarchy::DecalRow)));
     std::uninitialized_copy(m_world->m_hierarchy.tables.decals.begin(),
                             m_world->m_hierarchy.tables.decals.end(),
                             decalRows);
-    std::sort(decalRows, decalRows + rowCount, [](const DecalRow& a, const DecalRow& b) {
+    std::sort(decalRows, decalRows + rowCount, [](const ::tour::transformhierarchy::DecalRow& a, const ::tour::transformhierarchy::DecalRow& b) {
         return a.node < b.node;
     });
 
@@ -9745,7 +9745,7 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
         sizeof(smvk::ForwardPlusDecal) * gpuCapacity, alignof(smvk::ForwardPlusDecal)));
     size_t gpuCount = 0;
     for (size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
-        const DecalRow& row = decalRows[rowIndex];
+        const ::tour::transformhierarchy::DecalRow& row = decalRows[rowIndex];
         const ::tour::transformhierarchy::NodeId node = row.node;
         const uint32_t worldIdx = row.decal;
         if (gpuCount >= FP_MAX_DECALS)
@@ -15453,7 +15453,7 @@ void WorldRenderer::UpdateEnvTiles(uint32_t currentFrame) {
         mixEnv(scene.environment);
         mixEnv(scene.defaultEnvironment);
         mixU32(scene.envAuthored ? 1u : 0u);
-        for (const EnvRow& envRow : scene.tables.envs) {
+        for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
             const ::tour::transformhierarchy::NodeId node = envRow.node;
             mixU32(node);
             mixEnv(envRow.environment);
@@ -15463,7 +15463,7 @@ void WorldRenderer::UpdateEnvTiles(uint32_t currentFrame) {
                 for (int c = 0; c < 4; ++c)
                     for (int r = 0; r < 4; ++r)
                         mixF(scene.globalTransform[node][c][r]);
-            if (const EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+            if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
                 mixU32(vit->volume.infMask);
                 mixF(vit->volume.priority);
                 mixF(vit->volume.blendWeight);
@@ -24788,7 +24788,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 tour::mem::FrameVector<uint32_t> nodes{
                     tour::mem::LinearAllocatorSTL<uint32_t>{&tour::mem::FrameAllocator()}};
                 nodes.reserve(m_world->m_hierarchy.tables.giVolumes.size());
-                for (const GiVolumeRow& row : m_world->m_hierarchy.tables.giVolumes)
+                for (const ::tour::transformhierarchy::GiVolumeRow& row : m_world->m_hierarchy.tables.giVolumes)
                     nodes.push_back(row.node);
                 std::sort(nodes.begin(), nodes.end());
                 tour::mem::FrameVector<smvk::giprobe::GiProbeInstance> rows{
@@ -24812,7 +24812,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     }
                     // The volume's authored def (the giVolume
                     // table row on this node).
-                    const GiVolumeRow* cvRow = FindGiVolume(m_world->m_hierarchy, node);
+                    const ::tour::transformhierarchy::GiVolumeRow* cvRow = FindGiVolume(m_world->m_hierarchy, node);
                     if (!cvRow)
                         continue;
                     const ::tour::transformhierarchy::SceneGiVolume& cvg = cvRow->volume;

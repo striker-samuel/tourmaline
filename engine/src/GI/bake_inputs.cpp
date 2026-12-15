@@ -121,14 +121,14 @@ std::string BakeLightsHash(const WorldPage& cluster) {
         return BakeInputHash(std::string("lights-none"));
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
-    for (const LightRow& row : scene.tables.lights)
+    for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
         nodes.push_back(row.node);
     std::sort(nodes.begin(), nodes.end());
     Hasher hs;
     hs.feed("lights");
     size_t count = 0;
     for (uint32_t node : nodes) {
-        const LightRow* it = FindLight(scene, node);
+        const ::tour::transformhierarchy::LightRow* it = FindLight(scene, node);
         if (!it)
             continue;
         const WorldPageLightHandle handle = cluster.lights.getHandle(it->light);
@@ -221,7 +221,7 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
     // fold stable across cluster sets).
     std::map<CellId, std::vector<std::string>> members;
     grid.meshCount = 0;
-    for (const MeshRow& row : scene.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
         const ::tour::transformhierarchy::NodeId node = row.node;
         const WorldPageStaticMeshHandle meshHandle = cluster.staticMeshes.getHandle(row.mesh);
         if (!meshHandle.valid())
@@ -229,7 +229,7 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
         const MeshData* upload = cluster.GetRetainedUpload(meshHandle);
         if (!upload || upload->vertices.empty() || upload->indices.empty())
             continue;
-        const MaterialRow* matRow = FindMaterial(scene, node);
+        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
         if (!matRow)
             continue;
         const WorldPageMaterialHandle matHandle = cluster.materials.getHandle(matRow->material);

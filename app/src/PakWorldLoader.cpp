@@ -197,7 +197,7 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
     }
     if (std::getenv("TOURMALINE_KD")) {
         int n = 0;
-        for (const MeshRow& row : world.m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : world.m_hierarchy.tables.meshes) {
             const uint32_t node = row.node;
             const uint32_t meshIdx = row.mesh;
             if (meshIdx >= world.meshLocations.size())

@@ -441,7 +441,7 @@ void EditorApp::SelectWorldNode() {
 uint32_t EditorApp::FindSunNode() const {
     if (!m_world)
         return UINT32_MAX;
-    for (const LightRow& _row : m_world->m_hierarchy.tables.lights) {
+    for (const ::tour::transformhierarchy::LightRow& _row : m_world->m_hierarchy.tables.lights) {
         const ::tour::transformhierarchy::NodeId node = _row.node;
         const auto& li = _row.light;
         (void)li;
@@ -762,7 +762,7 @@ void EditorApp::DrawViewportChrome() {
     //			if (m_world && !m_world->scene.tables.cameras.empty()) {
     //				ImGui::Separator();
     //				std::vector<uint32_t> camNodes;
-    //				for (const CameraRow& _row : m_world->scene.tables.cameras) {
+    //				for (const ::tour::transformhierarchy::CameraRow& _row : m_world->scene.tables.cameras) {
     //				const ::tour::transformhierarchy::NodeId n = _row.node; (void)ci;
     //					(void)ci;
     //					if (n < m_world->scene.hierarchy.size()
@@ -1001,7 +1001,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
             // overlay contributes the name/priority tag at the box
             // center (same priority hue both places).
             const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-            for (const GiVolumeRow& _row : scene.tables.giVolumes) {
+            for (const ::tour::transformhierarchy::GiVolumeRow& _row : scene.tables.giVolumes) {
                 const ::tour::transformhierarchy::NodeId node = _row.node;
                 const auto& def = _row.volume;
                 glm::vec3 mn, mx;
@@ -1055,7 +1055,7 @@ void EditorApp::UpdateOctreePreview() {
             any = true;
         }
     }
-    for (const GiVolumeRow& _row : scene.tables.giVolumes) {
+    for (const ::tour::transformhierarchy::GiVolumeRow& _row : scene.tables.giVolumes) {
         const ::tour::transformhierarchy::NodeId node = _row.node;
         const auto& def = _row.volume;
         glm::vec3 bmn, bmx;

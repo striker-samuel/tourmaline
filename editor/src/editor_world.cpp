@@ -58,7 +58,7 @@ void EditorApp::RefreshNodeDrawState(uint32_t node) {
                                                 smvk::IteratorFlagBit_StaticVertexFmt);
     if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(node)))
         f |= smvk::IteratorFlags(smvk::IteratorFlagBit_CastVolumetricShadow);
-    const MaterialRow* matRow = FindMaterial(scene, node);
+    const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
     uint32_t matIdx = tour::World::kInvalidIndex;
     if (matRow && matRow->material < m_world->materialLocations.size()) {
         matIdx = matRow->material;
@@ -165,7 +165,7 @@ uint32_t EditorApp::FindCameraNode() const {
     if (!m_world)
         return UINT32_MAX;
     uint32_t best = UINT32_MAX;
-    for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
+    for (const ::tour::transformhierarchy::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
         const ::tour::transformhierarchy::NodeId node = _row.node;
         const auto& ci = _row.camera;
         (void)ci;
@@ -194,7 +194,7 @@ void EditorApp::RebuildCookedLights() {
     }
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
-    for (const LightRow& _row : scene.tables.lights) {
+    for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
         const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& li = _row.light;
         nodes.push_back(n);

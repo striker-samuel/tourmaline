@@ -868,12 +868,12 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy
     // Deterministic node order (the table's row storage order is not).
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
-    for (const LightRow& row : scene.tables.lights)
+    for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
         nodes.push_back(row.node);
     std::sort(nodes.begin(), nodes.end());
 
     for (uint32_t node : nodes) {
-        const LightRow* lit = FindLight(scene, node);
+        const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
         if (!lit)
             continue;
         if (node >= scene.globalTransform.size())
@@ -1137,7 +1137,7 @@ void AssembleTraceScene(const ::tour::transformhierarchy::TransformHierarchy& sc
     };
     std::vector<NodeGeo> geos;
 
-    for (const MeshRow& row : scene.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
         const ::tour::transformhierarchy::NodeId node = row.node;
         bool stale = false;
         const MeshData* upload = meshAt(node, row.mesh, stale);
@@ -1148,7 +1148,7 @@ void AssembleTraceScene(const ::tour::transformhierarchy::TransformHierarchy& sc
         if (!upload || upload->vertices.empty() || upload->indices.empty())
             continue;
 
-        const MaterialRow* matRow = FindMaterial(scene, node);
+        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
         if (!matRow)
             continue;
         const Material* mat = matAt(node, matRow->material);

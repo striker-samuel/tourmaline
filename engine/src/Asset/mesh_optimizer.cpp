@@ -953,7 +953,7 @@ bool CookLodSiblings(WorldPage& cluster,
     // entry; the chain is per MESH — node transforms only matter for the
     // audit). Sorted for deterministic registration/pool order.
     std::unordered_map<uint32_t, uint32_t> nodeOfMesh;
-    for (const MeshRow& row : scene.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
         if (!nodeOfMesh.count(row.mesh))
             nodeOfMesh[row.mesh] = row.node;
     }
@@ -978,7 +978,7 @@ bool CookLodSiblings(WorldPage& cluster,
             continue;
         // Consider every world-space instance of this shared mesh.
         bool largeInstance = false;
-        for (const MeshRow& instance : scene.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& instance : scene.tables.meshes) {
             if (instance.mesh == meshIdx && instance.node < scene.globalTransform.size() &&
                 EligibleForSpatialDerivatives(upload->aabbMin,
                                               upload->aabbMax,
@@ -1024,7 +1024,7 @@ bool CookLodSiblings(WorldPage& cluster,
         // lightmapped, so the two paths never mix).
         bool preserveCoverage = false;
         {
-            if (const MaterialRow* matRow = FindMaterial(scene, node)) {
+            if (const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node)) {
                 const WorldPageMaterialHandle mh = cluster.materials.getHandle(matRow->material);
                 if (mh.valid()) {
                     if (const Material* mat = cluster.materials.get(mh))

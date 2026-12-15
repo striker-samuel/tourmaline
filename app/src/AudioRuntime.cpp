@@ -156,7 +156,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const auto& merged = ci < world->pageMergedNodes.size() ? world->pageMergedNodes[ci]
                                                                     : std::vector<uint32_t>{};
-            for (const AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
+            for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const EmitterKey key{cluster, row.node};
                 liveEmitters.insert(key);
                 const uint32_t mergedNode =
@@ -170,7 +170,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const EmitterKey key{e.owner, e.clusterNode};
             liveEmitters.insert(key);
-            const AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+            const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
             if (row)
                 UpdateEmitter(*world, key, &row->source, e.mergedNode, listener);
         }
@@ -210,7 +210,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 tour::WorldPage* cluster = world->pages[ci].get();
                 if (!cluster)
                     continue;
-                for (const AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources)
+                for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources)
                     for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
@@ -218,7 +218,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
             for (const tour::World::AudioSourceEntity& e : world->audioEntities) {
                 if (!e.alive || !e.owner)
                     continue;
-                const AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+                const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
                 if (row)
                     for (const ::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds)
                         if (s.soundId != 0)
@@ -273,7 +273,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 *err = "node " + std::to_string(mergedNode) + " carries no live audio source";
             return {};
         }
-        const AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
+        const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
         if (!row) {
             if (err)
                 *err = "the emitter's durable row vanished (a rebuild"
@@ -316,7 +316,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     bool SetVolume(tour::World& world, uint32_t mergedNode, float vol) {
         bool wrote = false;
         if (mergedNode < world.m_hierarchy.hierarchy.size()) {
-            AudioSourceRow* row = FindAudioSource(world.m_hierarchy, mergedNode);
+            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(world.m_hierarchy, mergedNode);
             if (row) {
                 row->source.volume = std::max(vol, 0.0f);
                 wrote = true;
@@ -326,7 +326,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         // across resolves.
         const EmitterKey key = FindEmitterByMergedNode(world, mergedNode);
         if (key.cluster) {
-            AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
+            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
             if (row) {
                 row->source.volume = std::max(vol, 0.0f);
                 wrote = true;
@@ -395,7 +395,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const auto& merged = ci < world.pageMergedNodes.size() ? world.pageMergedNodes[ci]
                                                                    : std::vector<uint32_t>{};
-            for (const AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
+            for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const uint32_t m = row.node < merged.size() ? merged[row.node] : UINT32_MAX;
                 if (m == mergedNode)
                     return EmitterKey{cluster, row.node};

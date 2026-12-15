@@ -86,7 +86,7 @@ bool BakeSpotLightCookie(World& world,
         err = "light cookie bake: light uuid '" + recipe.lightUuid + "' not found";
         return false;
     }
-    const LightRow* lrow = FindLight(scene, lightNode);
+    const ::tour::transformhierarchy::LightRow* lrow = FindLight(scene, lightNode);
     if (!lrow || lrow->light >= world.lightLocations.size()) {
         err = "light cookie bake: light node carries no cooked light";
         return false;
@@ -133,7 +133,7 @@ bool BakeSpotLightCookie(World& world,
             continue;
         matched[size_t(std::distance(recipe.occluderUuids.begin(), it))] = true;
 
-        const MeshRow* mrow = FindMesh(scene, i);
+        const ::tour::transformhierarchy::MeshRow* mrow = FindMesh(scene, i);
         if (!mrow || mrow->mesh >= world.meshLocations.size())
             continue;
         const World::MeshLocation& ml = world.meshLocations[mrow->mesh];

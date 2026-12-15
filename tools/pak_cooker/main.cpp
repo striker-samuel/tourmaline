@@ -2249,7 +2249,7 @@ int Run(const PakArgs& c) {
     if (!args.tour.empty()) {
         std::unordered_set<std::string> files;
         for (auto& sc : scenePages) {
-            for (const MeshRow& row : sc->m_hierarchy.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : sc->m_hierarchy.tables.meshes) {
                 const auto h = sc->staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
@@ -2304,7 +2304,7 @@ int Run(const PakArgs& c) {
         std::map<std::string, std::vector<smvk::WorldPage*>> byArtifact;
         for (auto& sc : scenePages) {
             std::unordered_set<std::string> files;
-            for (const MeshRow& row : sc->m_hierarchy.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : sc->m_hierarchy.tables.meshes) {
                 const auto h = sc->staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
@@ -2552,7 +2552,7 @@ int Run(const PakArgs& c) {
                                " runtime — not embedded, not freshness-gated)\n";
             }
             // ---- GI volumes (giAsset kind givolume) ----
-            for (const GiVolumeRow& row : sn.tables.giVolumes) {
+            for (const ::tour::transformhierarchy::GiVolumeRow& row : sn.tables.giVolumes) {
                 const ::tour::transformhierarchy::NodeId node = row.node;
                 const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
                 if (def.bakeSource.empty())
@@ -2770,14 +2770,14 @@ int Run(const PakArgs& c) {
         // plain read as ResolveSceneLights / CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
-        for (const LightRow& row : scene.tables.lights)
+        for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
-            const LightRow* lit = FindLight(scene, node);
+            const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
             const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
@@ -3306,7 +3306,7 @@ int Run(const PakArgs& c) {
     {
         std::vector<std::string> soundPaths;
         for (const auto& sc : scenePages)
-            for (const AudioSourceRow& row : sc->m_hierarchy.tables.audioSources)
+            for (const ::tour::transformhierarchy::AudioSourceRow& row : sc->m_hierarchy.tables.audioSources)
                 for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
                     if (!s.assetPath.empty())
                         soundPaths.push_back(s.assetPath);

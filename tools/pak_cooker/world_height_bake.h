@@ -37,7 +37,7 @@ inline uint64_t RasterPlacedHeight(const smvk::terrain::TerrainMeta& meta,
         if (!cluster)
             continue;
         const auto& scene = cluster->m_hierarchy;
-        for (const MeshRow& row : scene.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
             if (size_t(row.node) >= scene.globalTransform.size())
                 continue;
             const auto handle = cluster->staticMeshes.getHandle(row.mesh);

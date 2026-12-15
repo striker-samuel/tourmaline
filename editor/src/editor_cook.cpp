@@ -807,7 +807,7 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
     }
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    const GiVolumeRow* it = FindGiVolume(m_world->m_hierarchy, node);
+    const ::tour::transformhierarchy::GiVolumeRow* it = FindGiVolume(m_world->m_hierarchy, node);
     if (!it)
         return;
     const ::tour::transformhierarchy::SceneGiVolume cv = it->volume;

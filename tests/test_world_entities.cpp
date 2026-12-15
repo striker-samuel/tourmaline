@@ -107,7 +107,7 @@ void TestUnloadAndDynamicCluster() {
     // The merged scene no longer links any node to a light of the unloaded
     // cluster: every light-table row resolves into the surviving table.
     bool linksOk = true;
-    for (const LightRow& row : w.m_hierarchy.tables.lights)
+    for (const ::tour::transformhierarchy::LightRow& row : w.m_hierarchy.tables.lights)
         linksOk = linksOk && row.light < w.lightLocations.size();
     Check(linksOk, "unload.links.remap");
 
@@ -170,7 +170,7 @@ void TestAudioSourceEntities() {
     {
         const uint32_t remapped = w.AudioSourceNode(h);
         Check(remapped != UINT32_MAX, "audio.resolve-node-remaps");
-        const AudioSourceRow* row = FindAudioSource(w.m_hierarchy, remapped);
+        const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(w.m_hierarchy, remapped);
         Check(row && row->source.playOnLoad && row->source.sounds.size() == 1 &&
                   row->source.sounds[0].soundId == 0x4000,
               "audio.resolve-row-payload");
@@ -236,7 +236,7 @@ void TestMeshEntitiesAndAnimators() {
     // The source node (the merged-scene node carrying the mesh).
     uint32_t sourceNode = UINT32_MAX;
     uint32_t sourceMeshIdx = UINT32_MAX;
-    for (const MeshRow& row : w.m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : w.m_hierarchy.tables.meshes) {
         if (row.mesh < w.meshLocations.size() && w.meshLocations[row.mesh].cluster == ap) {
             sourceNode = row.node;
             sourceMeshIdx = row.mesh;
@@ -410,7 +410,7 @@ void TestMeshEntitiesAndAnimators() {
         w2.RegisterPage(std::move(s));
         w2.ResolveAndFixup_pages();
         uint32_t src = UINT32_MAX;
-        for (const MeshRow& row : w2.m_hierarchy.tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : w2.m_hierarchy.tables.meshes)
             src = row.node;
         MeshEntityHandle sh = w2.SpawnMeshFromNode(src, glm::mat4(1.0f), UINT32_MAX);
         Check(bool(sh), "anim.static-spawn");
@@ -532,9 +532,9 @@ void TestMaterialInstances() {
 
     uint32_t sourceNode = UINT32_MAX;
     uint32_t materialIdx = UINT32_MAX;
-    for (const MeshRow& row : w.m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : w.m_hierarchy.tables.meshes) {
         sourceNode = row.node;
-        const MaterialRow* mr = FindMaterial(w.m_hierarchy, row.node);
+        const ::tour::transformhierarchy::MaterialRow* mr = FindMaterial(w.m_hierarchy, row.node);
         if (mr)
             materialIdx = mr->material;
     }
@@ -675,8 +675,8 @@ void TestMaterialShaderFamily() {
     w.ResolveAndFixup_pages();
 
     uint32_t materialIdx = UINT32_MAX;
-    for (const MeshRow& row : w.m_hierarchy.tables.meshes) {
-        const MaterialRow* mr = FindMaterial(w.m_hierarchy, row.node);
+    for (const ::tour::transformhierarchy::MeshRow& row : w.m_hierarchy.tables.meshes) {
+        const ::tour::transformhierarchy::MaterialRow* mr = FindMaterial(w.m_hierarchy, row.node);
         if (mr)
             materialIdx = mr->material;
     }
@@ -752,7 +752,7 @@ void TestDecalEntities() {
     const ::tour::transformhierarchy::NodeId node = w.CreateDecalAt(frame, std::move(rt));
     Check(node != UINT32_MAX, "decal.create.node");
     Check(w.decalLocations.size() == 2, "decal.create.count");
-    const DecalRow* drow = FindDecal(w.m_hierarchy, node);
+    const ::tour::transformhierarchy::DecalRow* drow = FindDecal(w.m_hierarchy, node);
     Check(drow != nullptr, "decal.create.link");
     Check(drow != nullptr && w.decalLocations[drow->decal].cluster != nullptr &&
               w.decalLocations[drow->decal].cluster->isDynamic,
@@ -777,12 +777,12 @@ void TestDecalEntities() {
     Check(w.decalLocations.size() == 1, "decal.unload.count");
     Check(w.decalLocations[0].cluster->isDynamic, "decal.unload.survivor");
     bool foldedLink = false;
-    for (const DecalRow& row : w.m_hierarchy.tables.decals)
+    for (const ::tour::transformhierarchy::DecalRow& row : w.m_hierarchy.tables.decals)
         foldedLink = foldedLink || row.decal < w.decalLocations.size();
     Check(foldedLink, "decal.unload.folded.link");
     // The folded node carries the same placement frame (cluster-scene
     // original, not the merged-scene mirror).
-    for (const DecalRow& row : w.m_hierarchy.tables.decals) {
+    for (const ::tour::transformhierarchy::DecalRow& row : w.m_hierarchy.tables.decals) {
         const glm::mat4& fg = w.m_hierarchy.globalTransform[row.node];
         Check(glm::length(glm::vec3(fg[3]) - glm::vec3(1.0f, 0.5f, 2.0f)) < 1e-5f,
               "decal.unload.folded.frame");
@@ -970,7 +970,7 @@ void TestActiveEnvironmentFirstWins() {
         w.RegisterPage(std::move(b));
         w.ResolveAndFixup_pages();
         Check(w.m_hierarchy.activeEnvironment != UINT32_MAX, "actenv.kept");
-        const EnvRow* it = FindEnv(w.m_hierarchy, w.m_hierarchy.activeEnvironment);
+        const ::tour::transformhierarchy::EnvRow* it = FindEnv(w.m_hierarchy, w.m_hierarchy.activeEnvironment);
         Check(it != nullptr, "actenv.in-table");
         Check(it != nullptr && it->environment.sunElevation == 20.0f, "actenv.first-wins");
         Check(w.m_hierarchy.environment.sunElevation == 20.0f, "actenv.resolved-over-stale");
@@ -1040,7 +1040,7 @@ void TestResolveCarriesInlineTables() {
     w.ResolveAndFixup_pages();
     const ::tour::transformhierarchy::TransformHierarchy& s = w.m_hierarchy;
     size_t gi = 0, cbm = 0, ex = 0;
-    for (const GiVolumeRow& r : s.tables.giVolumes) {
+    for (const ::tour::transformhierarchy::GiVolumeRow& r : s.tables.giVolumes) {
         ++gi;
         Check(r.volume.priority == 7, "resolve.givolume-carried");
     }
@@ -1048,7 +1048,7 @@ void TestResolveCarriesInlineTables() {
         ++cbm;
         Check(r.cubemap.radius == 9.5f, "resolve.cubemap-carried");
     }
-    for (const ExportRow& r : s.tables.exports) {
+    for (const ::tour::transformhierarchy::ExportRow& r : s.tables.exports) {
         ++ex;
         Check(r.settings.lodError == 0.25f, "resolve.export-carried");
     }
@@ -1060,8 +1060,8 @@ void TestResolveCarriesInlineTables() {
     // entries beyond read as unnamed).
     Check(s.metadata.size() <= s.hierarchy.size(), "resolve.metadata-bounded");
     // Overlap remapped apart: both rows live at distinct world nodes.
-    const GiVolumeRow* g1 = nullptr;
-    for (const GiVolumeRow& r : s.tables.giVolumes)
+    const ::tour::transformhierarchy::GiVolumeRow* g1 = nullptr;
+    for (const ::tour::transformhierarchy::GiVolumeRow& r : s.tables.giVolumes)
         if (r.volume.priority == 7)
             g1 = &r;
     const CubemapRow* k2 = nullptr;
@@ -1117,9 +1117,9 @@ void TestSchemaAssocFold() {
     w.ResolveAndFixup_pages();
     const ::tour::transformhierarchy::TransformHierarchy& s = w.m_hierarchy;
     Check(s.tables.schemaAssocs.size() == 2, "schemafold.both-carried");
-    const SchemaAssocRow* a = nullptr;
-    const SchemaAssocRow* b = nullptr;
-    for (const SchemaAssocRow& r : s.tables.schemaAssocs) {
+    const ::tour::transformhierarchy::SchemaAssocRow* a = nullptr;
+    const ::tour::transformhierarchy::SchemaAssocRow* b = nullptr;
+    for (const ::tour::transformhierarchy::SchemaAssocRow& r : s.tables.schemaAssocs) {
         if (r.schemaId == 3001)
             a = &r;
         if (r.schemaId == 3002)
@@ -1429,7 +1429,7 @@ void TestStaticBvhAdoptionGuard() {
         std::vector<::tour::Partition> prims;
         std::vector<::tour::StaticCullRow> rows;
         for (uint32_t n : meshNodes) {
-            const MeshRow* row = FindMesh(c->m_hierarchy, ::tour::transformhierarchy::NodeId(n));
+            const ::tour::transformhierarchy::MeshRow* row = FindMesh(c->m_hierarchy, ::tour::transformhierarchy::NodeId(n));
             const StaticMesh* mesh =
                 row ? c->staticMeshes.get(c->staticMeshes.getHandle(row->mesh)) : nullptr;
             if (!row || !mesh)
@@ -1638,8 +1638,8 @@ void TestIncrementalMergeUnmerge() {
     Check(w.meshLocations.size() == 3 && w.materialLocations.size() == 3,
           "incr.remerge-location-tables");
     // A's node still resolves its own (surviving) mesh index 0.
-    const MeshRow* aRow = nullptr;
-    for (const MeshRow& row : w.m_hierarchy.tables.meshes)
+    const ::tour::transformhierarchy::MeshRow* aRow = nullptr;
+    for (const ::tour::transformhierarchy::MeshRow& row : w.m_hierarchy.tables.meshes)
         if (row.mesh == 0)
             aRow = &row;
     Check(aRow != nullptr && w.meshLocations[aRow->mesh].cluster == aPtr,

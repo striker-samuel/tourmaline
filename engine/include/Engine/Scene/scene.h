@@ -294,11 +294,11 @@ struct TransformHierarchy {
     // (meshes/materials/lights/cameras/decals/giVolumes/cubemaps/
     // exports/envs/envVolumes/audioSources/audioRooms/triggerVolumes/
     // physicsBodies/schemaAssocs) through scene_tables.h.
-    SceneTables tables;
+    ::tour::transformhierarchy::SceneTables tables;
     // Derived per-node index over `tables` — maintained by the
     // scene_tables.h mutators, rebuilt by RebuildNodeRows, never
     // serialized, never a second source of truth.
-    std::vector<NodeRows> rowsForNode;
+    std::vector<::tour::transformhierarchy::NodeRows> rowsForNode;
     // Dense per-node identity metadata (name index + uuid; replaced
     // nameForNode + uuidForNode — see NodeMetadata in scene_tables.h).
     std::vector<NodeMetadata> metadata;

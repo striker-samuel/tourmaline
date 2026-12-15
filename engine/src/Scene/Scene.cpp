@@ -208,7 +208,7 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName) {
         if (scene.metadata.size() > size_t(node))
             scene.metadata[size_t(node)] = NodeMetadata{};
         if (scene.rowsForNode.size() > size_t(node))
-            scene.rowsForNode[size_t(node)] = NodeRows{};
+            scene.rowsForNode[size_t(node)] = ::tour::transformhierarchy::NodeRows{};
         // The generation survived retirement (bumped there) — re-mark alive.
         scene.nodeGeneration[size_t(node)] |= kNodeSlotAliveBit;
     } else {
@@ -339,7 +339,7 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::transformhierarchy::NodeI
     if (scene.metadata.size() > size_t(node))
         scene.metadata[size_t(node)] = NodeMetadata{};
     if (scene.rowsForNode.size() > size_t(node))
-        scene.rowsForNode[size_t(node)] = NodeRows{};
+        scene.rowsForNode[size_t(node)] = ::tour::transformhierarchy::NodeRows{};
     if (scene.staticRoot.size() > size_t(node))
         scene.staticRoot[size_t(node)] = 0;
     if (scene.staticNode.size() > size_t(node))
@@ -1122,11 +1122,11 @@ void saveMeshRows(FILE* f,
                   const TransformHierarchy& scene,
                   const std::vector<uint32_t>& slotToDense) {
     uint32_t count = 0;
-    for (const MeshRow& row : scene.tables.meshes)
+    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes)
         if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
             ++count;
     fwrite(&count, sizeof(count), 1, f);
-    for (const MeshRow& row : scene.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
         if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
             continue;
         const uint32_t node = slotToDense[row.node];
@@ -1139,11 +1139,11 @@ void saveMaterialRows(FILE* f,
                       const TransformHierarchy& scene,
                       const std::vector<uint32_t>& slotToDense) {
     uint32_t count = 0;
-    for (const MaterialRow& row : scene.tables.materials)
+    for (const ::tour::transformhierarchy::MaterialRow& row : scene.tables.materials)
         if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
             ++count;
     fwrite(&count, sizeof(count), 1, f);
-    for (const MaterialRow& row : scene.tables.materials) {
+    for (const ::tour::transformhierarchy::MaterialRow& row : scene.tables.materials) {
         if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
             continue;
         const uint32_t node = slotToDense[row.node];
@@ -1289,9 +1289,9 @@ void saveScene(const char* fileName, const TransformHierarchy& scene) {
         saveEnvFloats(f, scene.defaultEnvironment);
         // Node-ordered (byte-stable) through the compaction map; rows of
         // retired slots drop (cannot exist through the mutators).
-        std::vector<std::pair<uint32_t, const EnvRow*>> rows;
+        std::vector<std::pair<uint32_t, const ::tour::transformhierarchy::EnvRow*>> rows;
         rows.reserve(scene.tables.envs.size());
-        for (const EnvRow& row : scene.tables.envs)
+        for (const ::tour::transformhierarchy::EnvRow& row : scene.tables.envs)
             if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
                 rows.emplace_back(slotToDense[row.node], &row);
         std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
@@ -1358,7 +1358,7 @@ bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::Nod
     if (zone >= scene.globalTransform.size())
         return false;
     // Disabled volumes cover nothing (Unreal bEnabled).
-    const EnvVolumeRow* volRow = FindEnvVolume(scene, zone);
+    const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, zone);
     const bool hasVol = volRow != nullptr;
     if (hasVol && !volRow->volume.enabled)
         return false;
@@ -1413,7 +1413,7 @@ bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::Nod
 }
 
 float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, const SceneEnv& env) {
-    if (const EnvVolumeRow* volRow = FindEnvVolume(scene, zone))
+    if (const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, zone))
         return volRow->volume.priority;
     return env.zonePriority;
 }
@@ -1422,7 +1422,7 @@ float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::
     ::tour::transformhierarchy::NodeId best = UINT32_MAX;
     float bestPriority = 0.0f;
     double bestVolume = 0.0;
-    for (const EnvRow& row : scene.tables.envs) {
+    for (const ::tour::transformhierarchy::EnvRow& row : scene.tables.envs) {
         const ::tour::transformhierarchy::NodeId node = row.node;
         const SceneEnv& env = row.environment;
         if (!ZoneCovers(scene, node, p))
@@ -1434,7 +1434,7 @@ float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::
         float half[3];
         ZoneHalfExtents(scene, node, half);
         uint32_t infMask = 0u;
-        if (const EnvVolumeRow* volRow = FindEnvVolume(scene, node))
+        if (const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, node))
             infMask = volRow->volume.infMask;
         const uint32_t faceBits[3] = {
             ::tour::transformhierarchy::kEnvInfNegX | ::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY, ::tour::transformhierarchy::kEnvInfNegZ | ::tour::transformhierarchy::kEnvInfPosZ};
@@ -1653,11 +1653,11 @@ void mergeScenes(TransformHierarchy& scene,
         // the derived index correct as we go).
         // Dead rows (a hole where a row still points — a tampered scene)
         // drop silently like every other row validator.
-        for (const MeshRow& row : s->tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : s->tables.meshes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetMesh(
                     scene, nodeMap[row.node], row.mesh + (mergeMeshes ? uint32_t(meshOffs) : 0u));
-        for (const MaterialRow& row : s->tables.materials)
+        for (const ::tour::transformhierarchy::MaterialRow& row : s->tables.materials)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetMaterial(scene,
                             nodeMap[row.node],
@@ -1675,10 +1675,10 @@ void mergeScenes(TransformHierarchy& scene,
         }
         // Per-node authored env blocks: node keys map like the tables;
         // values are inline structs (no pool indirection, no value offset).
-        for (const EnvRow& row : s->tables.envs)
+        for (const ::tour::transformhierarchy::EnvRow& row : s->tables.envs)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnv(scene, nodeMap[row.node], row.environment);
-        for (const EnvVolumeRow& row : s->tables.envVolumes)
+        for (const ::tour::transformhierarchy::EnvVolumeRow& row : s->tables.envVolumes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnvVolume(scene, nodeMap[row.node], row.volume);
         if (!envTaken && s->envAuthored) {

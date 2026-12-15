@@ -68,7 +68,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
     ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    AudioSourceRow* it = FindAudioSource(scene, node);
+    ::tour::transformhierarchy::AudioSourceRow* it = FindAudioSource(scene, node);
     if (!it)
         return;
     ::tour::transformhierarchy::SceneAudioSource& def = it->source;

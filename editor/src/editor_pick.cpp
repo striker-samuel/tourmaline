@@ -89,7 +89,7 @@ const smvk::MeshData* EditorApp::MeshUploadOf(uint32_t worldMeshIdx) const {
 const smvk::MeshData* EditorApp::NodeMeshUpload(uint32_t node) const {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return nullptr;
-    const MeshRow* row = FindMesh(m_world->m_hierarchy, node);
+    const ::tour::transformhierarchy::MeshRow* row = FindMesh(m_world->m_hierarchy, node);
     if (!row)
         return nullptr;
     return MeshUploadOf(row->mesh);
@@ -357,7 +357,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         found = true;
     };
     if (m_showLightGizmos) {
-        for (const LightRow& _row : scene.tables.lights) {
+        for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& li = _row.light;
             (void)li;
@@ -367,7 +367,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         }
     }
     if (m_showGiVolumeGizmos) {
-        for (const GiVolumeRow& _row : scene.tables.giVolumes) {
+        for (const ::tour::transformhierarchy::GiVolumeRow& _row : scene.tables.giVolumes) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.volume;
             (void)def;
@@ -530,7 +530,7 @@ std::optional<EditorApp::SubHit> EditorApp::PickFlatUvWindow(float mouseX,
 		const float v = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / d;
 		return u >= -1e-4f && v >= -1e-4f && (u + v) <= 1.0f + 1e-4f;
 	};
-	for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+	for (const ::tour::transformhierarchy::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
 		const uint32_t node = row.node;
 		const uint32_t meshIdx = row.mesh;
 		if (useSubtree && !subtree.contains(node))

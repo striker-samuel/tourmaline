@@ -349,10 +349,10 @@ int main() {
         ::tour::transformhierarchy::TransformHierarchy s = MakeScene(4);
         Check(SetMesh(s, 1, 10), "SetMesh valid node returns true");
         Check(SetMaterial(s, 1, 20), "SetMaterial valid node returns true");
-        const MeshRow* mr = FindMesh(s, 1);
+        const ::tour::transformhierarchy::MeshRow* mr = FindMesh(s, 1);
         Check(mr != nullptr, "FindMesh finds the row");
         Check(mr && mr->node == 1 && mr->mesh == 10, "mesh row payload round-trips");
-        const MaterialRow* matr = FindMaterial(s, 1);
+        const ::tour::transformhierarchy::MaterialRow* matr = FindMaterial(s, 1);
         Check(matr && matr->material == 20, "material row payload round-trips");
         // The two rows are INDEPENDENT (tour assignMaterial pins
         // material-without-mesh; gltf instancing pins mesh-without-
@@ -389,7 +389,7 @@ int main() {
         Check(s.tables.lights.size() == 2, "swap-and-pop keeps the table dense");
         // Row 0 was freed; the LAST row (node 3) moved into it — its
         // lookup must still resolve with the ORIGINAL payload.
-        const LightRow* lr = FindLight(s, 3);
+        const ::tour::transformhierarchy::LightRow* lr = FindLight(s, 3);
         Check(lr != nullptr, "the moved row stays findable");
         Check(lr && lr->light == 103, "the moved row keeps its payload");
         Check(FindLight(s, 0) == nullptr, "the removed node finds null");
@@ -452,7 +452,7 @@ int main() {
             tour::transformhierarchy::RemoveAudioRoom(s, 3);
         }
         {
-            const AudioSourceRow* ar = FindAudioSource(s, 2);
+            const ::tour::transformhierarchy::AudioSourceRow* ar = FindAudioSource(s, 2);
             Check(ar && ar->source.volume == 0.8f && ar->source.sounds.size() == 1 &&
                       ar->source.sounds[0].name == "Bells",
                   "audio row payload round-trips");
@@ -516,7 +516,7 @@ int main() {
     }
 
     {
-        // ---- NodeRows defaults + the derived-index contract ----
+        // ---- ::tour::transformhierarchy::NodeRows defaults + the derived-index contract ----
         ::tour::transformhierarchy::TransformHierarchy s = MakeScene(1);
         Check(s.rowsForNode.empty(), "a fresh scene carries no derived index (lazy growth)");
         RebuildNodeRows(s);
@@ -524,7 +524,7 @@ int main() {
                   s.rowsForNode[0].material == InvalidRow && s.rowsForNode[0].light == InvalidRow &&
                   s.rowsForNode[0].camera == InvalidRow && s.rowsForNode[0].decal == InvalidRow &&
                   s.rowsForNode[0].body == InvalidRow,
-              "NodeRows defaults are all InvalidRow (body reserved for Epoch 10)");
+              "::tour::transformhierarchy::NodeRows defaults are all InvalidRow (body reserved for Epoch 10)");
     }
 
     {
@@ -587,10 +587,10 @@ int main() {
 
         // ---- RebuildNodeRows drops rows still pointing at dead slots ----
         // (the discipline backstop — a hand-pushed stale row compacts out.)
-        s.tables.meshes.push_back(MeshRow{(uint32_t)e, 99});
+        s.tables.meshes.push_back(::tour::transformhierarchy::MeshRow{(uint32_t)e, 99});
         RebuildNodeRows(s);
         bool staleRow = false;
-        for (const MeshRow& row : s.tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : s.tables.meshes)
             if (row.node == (uint32_t)e)
                 staleRow = true;
         Check(!staleRow, "rebuild compacts rows of retired slots");
@@ -629,7 +629,7 @@ int main() {
         Check(SetMesh(s, 0, 12), "mesh-slot: initial assignment");
         Check(SetMesh(s, 0, 23), "mesh-slot: replacement succeeds");
         uint32_t associations = 0;
-        for (const MeshRow& row : s.tables.meshes)
+        for (const ::tour::transformhierarchy::MeshRow& row : s.tables.meshes)
             if (row.node == 0) {
                 ++associations;
                 Check(row.mesh == 23, "mesh-slot: replacement stores only new mesh");

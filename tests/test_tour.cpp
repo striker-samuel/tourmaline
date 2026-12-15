@@ -905,7 +905,7 @@ void TestNestedModernTourRoot() {
     {
         size_t withUri = 0, total = 0;
         std::unordered_set<uint32_t> seen;
-        for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue;
             const smvk::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(row.mesh);
@@ -1232,7 +1232,7 @@ void TestTourReferences() {
     Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "sub:Sub Spot") == 4,
           "tourref created light with offset parent");
     const uint32_t lightNode = 4;
-    const LightRow* lit = FindLight(cluster->m_hierarchy, lightNode);
+    const ::tour::transformhierarchy::LightRow* lit = FindLight(cluster->m_hierarchy, lightNode);
     Check(lit != nullptr, "tourref light link");
     if (lit != nullptr) {
         const ::tour::transformhierarchy::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
@@ -1400,7 +1400,7 @@ void TestLightVerbs() {
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "light replay parent");
     Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(newNode)) == "Key Spot", "light replay name");
-    const LightRow* lit = FindLight(cluster->m_hierarchy, newNode);
+    const ::tour::transformhierarchy::LightRow* lit = FindLight(cluster->m_hierarchy, newNode);
     Check(lit != nullptr, "light replay link");
     const ::tour::transformhierarchy::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
     bool params = L && L->type == ::tour::transformhierarchy::SceneLight::Type::Spot && L->intensity == 2000.0f &&
@@ -1554,7 +1554,7 @@ void TestGiVolumeVerbs() {
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "GI volume replay parent");
     Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1", "GI volume replay name");
-    const GiVolumeRow* cvit = FindGiVolume(cluster->m_hierarchy, newNode);
+    const ::tour::transformhierarchy::GiVolumeRow* cvit = FindGiVolume(cluster->m_hierarchy, newNode);
     Check(cvit != nullptr, "GI volume replay link");
     Check(cvit != nullptr && cvit->volume.priority == 2u && cvit->volume.spacing == 0.25f &&
               cvit->volume.insideFade == 0.1f && cvit->volume.outsideFade == 0.2f,
@@ -1686,7 +1686,7 @@ void TestGiVolumeVerbs() {
         addNode(cluster2->m_hierarchy, -1, 0);
         Check(smvk::tour::ApplyTourToCluster(*cluster2, rd, &warns, &err),
               "GI volume seed replay ok");
-        const GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
+        const ::tour::transformhierarchy::GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
         Check(seedRow != nullptr && seedRow->volume.optSpacing == 1.30313f &&
                   seedRow->volume.optPhase[0] == 0.25f && seedRow->volume.optPhase[2] == 0.75f,
               "GI volume seed replay params");
@@ -2040,7 +2040,7 @@ void TestTerrainVerbs() {
     Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(group)) == "Terrain_1",
           "terrain replay group name");
     uint32_t tileMeshes = 0;
-    for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
         const uint32_t n = row.node;
         if (n == group)
             continue; // the group node carries no mesh
@@ -2050,8 +2050,8 @@ void TestTerrainVerbs() {
     Check(tileMeshes == 4, "terrain replay 4 tile meshes");
     // Default material minted: group tiles reference a valid pool id.
     bool matOk = true;
-    for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-        const MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, row.node);
+    for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, row.node);
         if (!matRow || !cluster->materials.get(cluster->materials.getHandle(matRow->material)))
             matOk = false;
     }
@@ -2789,7 +2789,7 @@ void TestAudioSource() {
         back.commands.push_back(up);
         Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "audio replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "audio replay node");
-        const AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
+        const ::tour::transformhierarchy::AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
         Check(it != nullptr, "audio replay link");
         if (it != nullptr) {
             const ::tour::transformhierarchy::SceneAudioSource& def = it->source;
@@ -3082,7 +3082,7 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::string rerr;
         Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "camera replay node");
-        const CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
+        const ::tour::transformhierarchy::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
         Check(it != nullptr, "camera replay link");
         if (it != nullptr) {
             const smvk::WorldPageCameraHandle h = cluster->cameras.getHandle(it->camera);

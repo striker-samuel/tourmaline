@@ -265,7 +265,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             break;
         }
         case smvk::tour::OverrideAttr::Material: {
-            const MaterialRow* row = FindMaterial(scene, n);
+            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, n);
             a.beforeMaterial = row ? row->material : UINT32_MAX;
             if (a.beforeMaterial == r.materialWorld)
                 break;
@@ -396,7 +396,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             break;
         }
         case smvk::tour::OverrideAttr::Material: {
-            const MaterialRow* row = FindMaterial(scene, n);
+            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, n);
             const uint32_t cur = row ? row->material : UINT32_MAX;
             if (cur != r.materialWorld)
                 continue; // overwritten since: keep
@@ -763,7 +763,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (r.materialWorld == UINT32_MAX ||
                 r.materialWorld >= m_world->materialLocations.size())
                 break;
-            const MaterialRow* row = FindMaterial(scene, node);
+            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, node);
             a.beforeMaterial = row ? row->material : UINT32_MAX;
             if (a.beforeMaterial == r.materialWorld)
                 break;
@@ -981,7 +981,7 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     };
     {
         char buf[64];
-        if (const MaterialRow* row = FindMaterial(scene, node))
+        if (const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, node))
             std::snprintf(buf, sizeof(buf), "mat.%u", row->material);
         else
             std::snprintf(buf, sizeof(buf), "(none)");

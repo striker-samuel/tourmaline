@@ -363,7 +363,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // with the window's zoom/pan) — never in viewport gizmo batches.
     if (lightSetVisible && m_showLightGizmos && !m_world->m_hierarchy.tables.lights.empty()) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
-        for (const LightRow& _row : m_world->m_hierarchy.tables.lights) {
+        for (const ::tour::transformhierarchy::LightRow& _row : m_world->m_hierarchy.tables.lights) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& li = _row.light;
             if (node >= m_world->m_hierarchy.hierarchy.size() ||
@@ -511,7 +511,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             }
             return glm::vec3(r + m, g + m, b + m);
         };
-        for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
+        for (const ::tour::transformhierarchy::GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.volume;
             glm::vec3 corners[8];
@@ -672,7 +672,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
         const glm::vec3 eye = EditorCamEye(ActiveCam());
         const ViewportRect& ar = m_viewports[m_activeVp].rect;
         const float aspect = ar.h > 0.0f ? ar.w / ar.h : 16.0f / 9.0f;
-        for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
+        for (const ::tour::transformhierarchy::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& ci = _row.camera;
             const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(node);

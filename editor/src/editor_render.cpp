@@ -1212,7 +1212,7 @@ void EditorApp::BuildFlatUvWires(std::vector<smvk::DebugLineVertex>& outLines,
     size_t tris = 0;
     // Whole-scene export uses identity (pane nav never affects PNGs).
     const bool applyNav = !wholeScene;
-    for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
         const uint32_t node = row.node;
         const uint32_t meshIdx = row.mesh;
         if (!wholeScene && !subtree.contains(node))
@@ -1503,7 +1503,7 @@ void EditorApp::RecordGiProbeLatticePass(int vpIdx) {
     {
         std::vector<uint32_t> nodes;
         nodes.reserve(m_world->m_hierarchy.tables.giVolumes.size());
-        for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
+        for (const ::tour::transformhierarchy::GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             nodes.push_back(node);
         }

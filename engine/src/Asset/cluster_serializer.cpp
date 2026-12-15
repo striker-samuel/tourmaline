@@ -1282,20 +1282,20 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // on a retired slot cannot exist through the mutators — fail
             // loudly if one does (this is a validated format).
             {
-                std::vector<const MeshRow*> meshRows;
+                std::vector<const ::tour::transformhierarchy::MeshRow*> meshRows;
                 meshRows.reserve(scene.tables.meshes.size());
-                for (const MeshRow& row : scene.tables.meshes) {
+                for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene mesh row references retired node slot " +
                                     std::to_string(row.node));
                     meshRows.push_back(&row);
                 }
                 std::sort(
-                    meshRows.begin(), meshRows.end(), [&](const MeshRow* a, const MeshRow* b) {
+                    meshRows.begin(), meshRows.end(), [&](const ::tour::transformhierarchy::MeshRow* a, const ::tour::transformhierarchy::MeshRow* b) {
                         return slotToDense[a->node] < slotToDense[b->node];
                     });
                 PutU32(blob, static_cast<uint32_t>(meshRows.size()));
-                for (const MeshRow* row : meshRows) {
+                for (const ::tour::transformhierarchy::MeshRow* row : meshRows) {
                     const auto it = local.mesh.find(row->mesh);
                     if (it == local.mesh.end())
                         return fail("scene references unknown mesh pool index " +
@@ -1309,7 +1309,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // AABB (base-mesh local AABB x the node's global transform),
             // not just the static-cull subset.
             ::tour::Aabb sceneBounds = ::tour::Aabb::empty();
-            for (const MeshRow& row : scene.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
                 if (row.node >= scene.globalTransform.size())
                     continue;
                 const auto uriIt = bvhUriByPoolIndex[ci].find(row.mesh);
@@ -1335,9 +1335,9 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     sceneBounds.expand(glm::vec3(model * glm::vec4(c, 1.0f)));
             }
             {
-                std::vector<const MaterialRow*> matRows;
+                std::vector<const ::tour::transformhierarchy::MaterialRow*> matRows;
                 matRows.reserve(scene.tables.materials.size());
-                for (const MaterialRow& row : scene.tables.materials) {
+                for (const ::tour::transformhierarchy::MaterialRow& row : scene.tables.materials) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene material row references retired node slot " +
                                     std::to_string(row.node));
@@ -1345,11 +1345,11 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 }
                 std::sort(matRows.begin(),
                           matRows.end(),
-                          [&](const MaterialRow* a, const MaterialRow* b) {
+                          [&](const ::tour::transformhierarchy::MaterialRow* a, const ::tour::transformhierarchy::MaterialRow* b) {
                               return slotToDense[a->node] < slotToDense[b->node];
                           });
                 PutU32(blob, static_cast<uint32_t>(matRows.size()));
-                for (const MaterialRow* row : matRows) {
+                for (const ::tour::transformhierarchy::MaterialRow* row : matRows) {
                     const auto it = local.mat.find(row->material);
                     if (it == local.mat.end())
                         return fail("scene references unknown material pool index " +
@@ -1412,20 +1412,20 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // written (possibly empty) so the layout is uniform; v3 paks end
             // after the lightmap section (no lights).
             {
-                std::vector<const LightRow*> lightRows;
+                std::vector<const ::tour::transformhierarchy::LightRow*> lightRows;
                 lightRows.reserve(scene.tables.lights.size());
-                for (const LightRow& row : scene.tables.lights) {
+                for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene light row references retired node slot " +
                                     std::to_string(row.node));
                     lightRows.push_back(&row);
                 }
                 std::sort(
-                    lightRows.begin(), lightRows.end(), [&](const LightRow* a, const LightRow* b) {
+                    lightRows.begin(), lightRows.end(), [&](const ::tour::transformhierarchy::LightRow* a, const ::tour::transformhierarchy::LightRow* b) {
                         return slotToDense[a->node] < slotToDense[b->node];
                     });
                 PutU32(blob, static_cast<uint32_t>(lightRows.size()));
-                for (const LightRow* row : lightRows) {
+                for (const ::tour::transformhierarchy::LightRow* row : lightRows) {
                     const auto it = local.light.find(row->light);
                     if (it == local.light.end())
                         return fail("scene references unknown light pool index " +
@@ -1456,20 +1456,20 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // order — the same pak-id indirection the lights section uses.
             // Always written (possibly empty) so the layout is uniform.
             {
-                std::vector<const CameraRow*> camRows;
+                std::vector<const ::tour::transformhierarchy::CameraRow*> camRows;
                 camRows.reserve(scene.tables.cameras.size());
-                for (const CameraRow& row : scene.tables.cameras) {
+                for (const ::tour::transformhierarchy::CameraRow& row : scene.tables.cameras) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene camera row references retired node slot " +
                                     std::to_string(row.node));
                     camRows.push_back(&row);
                 }
                 std::sort(
-                    camRows.begin(), camRows.end(), [&](const CameraRow* a, const CameraRow* b) {
+                    camRows.begin(), camRows.end(), [&](const ::tour::transformhierarchy::CameraRow* a, const ::tour::transformhierarchy::CameraRow* b) {
                         return slotToDense[a->node] < slotToDense[b->node];
                     });
                 PutU32(blob, static_cast<uint32_t>(camRows.size()));
-                for (const CameraRow* row : camRows) {
+                for (const ::tour::transformhierarchy::CameraRow* row : camRows) {
                     const auto it = local.camera.find(row->camera);
                     if (it == local.camera.end())
                         return fail("scene references unknown camera pool index " +
@@ -1488,9 +1488,9 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 PutU32(blob, scene.envAuthored ? 1u : 0u);
                 PutSceneEnv(blob, scene.environment);
                 PutSceneEnv(blob, scene.defaultEnvironment);
-                std::vector<std::pair<uint32_t, const EnvRow*>> envRows;
+                std::vector<std::pair<uint32_t, const ::tour::transformhierarchy::EnvRow*>> envRows;
                 envRows.reserve(scene.tables.envs.size());
-                for (const EnvRow& row : scene.tables.envs) {
+                for (const ::tour::transformhierarchy::EnvRow& row : scene.tables.envs) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene env row references retired node slot " +
                                     std::to_string(row.node));
@@ -1533,20 +1533,20 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // cameras sections use. Always written (possibly empty) so the
             // layout is uniform.
             {
-                std::vector<const DecalRow*> decalRows;
+                std::vector<const ::tour::transformhierarchy::DecalRow*> decalRows;
                 decalRows.reserve(scene.tables.decals.size());
-                for (const DecalRow& row : scene.tables.decals) {
+                for (const ::tour::transformhierarchy::DecalRow& row : scene.tables.decals) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene decal row references retired node slot " +
                                     std::to_string(row.node));
                     decalRows.push_back(&row);
                 }
                 std::sort(
-                    decalRows.begin(), decalRows.end(), [&](const DecalRow* a, const DecalRow* b) {
+                    decalRows.begin(), decalRows.end(), [&](const ::tour::transformhierarchy::DecalRow* a, const ::tour::transformhierarchy::DecalRow* b) {
                         return slotToDense[a->node] < slotToDense[b->node];
                     });
                 PutU32(blob, static_cast<uint32_t>(decalRows.size()));
-                for (const DecalRow* row : decalRows) {
+                for (const ::tour::transformhierarchy::DecalRow* row : decalRows) {
                     const auto it = local.decal.find(row->decal);
                     if (it == local.decal.end())
                         return fail("scene references unknown decal pool index " +
@@ -1573,9 +1573,9 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // so the layout is uniform; old readers fail the trailing-bytes
             // check on v13 blobs (the sanctioned break - no conversions).
             {
-                std::vector<std::pair<uint32_t, const EnvVolumeRow*>> volRows;
+                std::vector<std::pair<uint32_t, const ::tour::transformhierarchy::EnvVolumeRow*>> volRows;
                 volRows.reserve(scene.tables.envVolumes.size());
-                for (const EnvVolumeRow& row : scene.tables.envVolumes) {
+                for (const ::tour::transformhierarchy::EnvVolumeRow& row : scene.tables.envVolumes) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene env-volume row references retired node slot " +
                                     std::to_string(row.node));
@@ -1668,9 +1668,9 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // old readers fail the trailing-bytes check on v18 blobs (the
             // sanctioned break - no conversions).
             {
-                std::vector<const AudioSourceRow*> audioRows;
+                std::vector<const ::tour::transformhierarchy::AudioSourceRow*> audioRows;
                 audioRows.reserve(scene.tables.audioSources.size());
-                for (const AudioSourceRow& row : scene.tables.audioSources) {
+                for (const ::tour::transformhierarchy::AudioSourceRow& row : scene.tables.audioSources) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene audio-source row references"
                                     " retired node slot " +
@@ -1679,11 +1679,11 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 }
                 std::sort(audioRows.begin(),
                           audioRows.end(),
-                          [&](const AudioSourceRow* a, const AudioSourceRow* b) {
+                          [&](const ::tour::transformhierarchy::AudioSourceRow* a, const ::tour::transformhierarchy::AudioSourceRow* b) {
                               return slotToDense[a->node] < slotToDense[b->node];
                           });
                 PutU32(blob, static_cast<uint32_t>(audioRows.size()));
-                for (const AudioSourceRow* row : audioRows) {
+                for (const ::tour::transformhierarchy::AudioSourceRow* row : audioRows) {
                     PutU32(blob, slotToDense[row->node]);
                     PutF32(blob, row->source.volume);
                     PutU32(blob,
@@ -1720,8 +1720,8 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // check (the sanctioned break). The schema LAYOUTS ride the
             // pak-level "#schemas" registry blob below.
             {
-                std::vector<const SchemaAssocRow*> assocRows;
-                for (const SchemaAssocRow& r : cluster.m_hierarchy.tables.schemaAssocs) {
+                std::vector<const ::tour::transformhierarchy::SchemaAssocRow*> assocRows;
+                for (const ::tour::transformhierarchy::SchemaAssocRow& r : cluster.m_hierarchy.tables.schemaAssocs) {
                     if (r.node >= slotToDense.size() || slotToDense[r.node] == UINT32_MAX)
                         return fail("scene schema-assoc row references"
                                     " retired node slot " +
@@ -1730,11 +1730,11 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 }
                 std::sort(assocRows.begin(),
                           assocRows.end(),
-                          [&slotToDense](const SchemaAssocRow* a, const SchemaAssocRow* b) {
+                          [&slotToDense](const ::tour::transformhierarchy::SchemaAssocRow* a, const ::tour::transformhierarchy::SchemaAssocRow* b) {
                               return slotToDense[a->node] < slotToDense[b->node];
                           });
                 PutU32(blob, static_cast<uint32_t>(assocRows.size()));
-                for (const SchemaAssocRow* r : assocRows) {
+                for (const ::tour::transformhierarchy::SchemaAssocRow* r : assocRows) {
                     PutU32(blob, slotToDense[r->node]);
                     PutU32(blob, r->schemaId);
                     PutU32(blob, static_cast<uint32_t>(r->values.size()));
@@ -1879,7 +1879,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     }
                     familyBounds.emplace(family, std::make_pair(mn, mx));
                 }
-                for (const MeshRow& row : scene.tables.meshes) {
+                for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         continue; // the pair table above already failed loudly on these
                     if (!tour::transformhierarchy::IsStaticNode(scene, int(row.node)))
@@ -2022,7 +2022,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // static monoblocks exactly (the old per-mesh-average estimate
             // under-counted the terrain pages and oversubscribed the heaps).
             uint64_t vertexCount = 0, indexBytes = 0;
-            for (const MeshRow& row : scene.tables.meshes) {
+            for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
                 const auto h = cluster.staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
@@ -2219,7 +2219,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             const auto h = (*maps->meshes)[pakId];
             if (!h.valid())
                 return fail("scene references invalid mesh pak id");
-            scene.tables.meshes.push_back(MeshRow{node, h.index()});
+            scene.tables.meshes.push_back(::tour::transformhierarchy::MeshRow{node, h.index()});
         }
     }
     const uint32_t matPairCount = c.u32();
@@ -2231,7 +2231,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
         if (maps && maps->materials) {
             if (pakId >= maps->materials->size())
                 return fail("bad scene material mapping");
-            scene.tables.materials.push_back(MaterialRow{node, (*maps->materials)[pakId].index()});
+            scene.tables.materials.push_back(::tour::transformhierarchy::MaterialRow{node, (*maps->materials)[pakId].index()});
         }
     }
     const uint32_t namePairCount = c.u32();
@@ -2330,7 +2330,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 const WorldPageLightHandle h = (*maps->lights)[pakId];
                 if (!h.valid())
                     return fail("scene references invalid light pak id");
-                scene.tables.lights.push_back(LightRow{node, h.index()});
+                scene.tables.lights.push_back(::tour::transformhierarchy::LightRow{node, h.index()});
             }
         }
         if (!c.ok)
@@ -2389,7 +2389,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     const WorldPageCameraHandle h = (*maps->cameras)[pakId];
                     if (!h.valid())
                         return fail("scene references invalid camera pak id");
-                    scene.tables.cameras.push_back(CameraRow{node, h.index()});
+                    scene.tables.cameras.push_back(::tour::transformhierarchy::CameraRow{node, h.index()});
                 }
             }
             if (!c.ok)
@@ -2406,21 +2406,21 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             const uint32_t envPairCount = c.u32();
             if (!c.ok || envPairCount > 1024 * 1024)
                 return fail("bad scene environment section");
-            std::vector<EnvRow> rows;
+            std::vector<::tour::transformhierarchy::EnvRow> rows;
             rows.reserve(envPairCount);
             for (uint32_t i = 0; i < envPairCount; ++i) {
                 const uint32_t node = c.u32();
                 ::tour::transformhierarchy::SceneEnv block = c.sceneEnv();
                 if (!c.ok || node >= nodeCount)
                     return fail("bad scene environment section");
-                rows.push_back(EnvRow{node, std::move(block)});
+                rows.push_back(::tour::transformhierarchy::EnvRow{node, std::move(block)});
             }
             if (!c.ok)
                 return fail("truncated scene environment section");
             scene.environment = resolved;
             scene.envAuthored = envFlag != 0;
             scene.defaultEnvironment = def;
-            for (EnvRow& row : rows)
+            for (::tour::transformhierarchy::EnvRow& row : rows)
                 scene.tables.envs.push_back(std::move(row));
         }
         // Render settings (the postfx look): u32 authored flag + ONE
@@ -2465,7 +2465,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     const WorldPageDecalHandle h = (*maps->decals)[pakId];
                     if (!h.valid())
                         return fail("scene references invalid decal pak id");
-                    scene.tables.decals.push_back(DecalRow{node, h.index()});
+                    scene.tables.decals.push_back(::tour::transformhierarchy::DecalRow{node, h.index()});
                 }
             }
             if (!c.ok)
@@ -2503,7 +2503,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 vol.blendWeight = std::clamp(weight, 0.0f, 1.0f);
                 vol.blendRadius = (radius >= 0.0f && std::isfinite(radius)) ? radius : 0.0f;
                 vol.enabled = enabled != 0u;
-                scene.tables.envVolumes.push_back(EnvVolumeRow{node, vol});
+                scene.tables.envVolumes.push_back(::tour::transformhierarchy::EnvVolumeRow{node, vol});
             }
             if (!c.ok)
                 return fail("truncated scene env-volume section");
@@ -2654,7 +2654,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     s.gain = std::clamp(gain, 0.0f, 16.0f);
                     s.loop = loop != 0u;
                 }
-                scene.tables.audioSources.push_back(AudioSourceRow{node, std::move(src)});
+                scene.tables.audioSources.push_back(::tour::transformhierarchy::AudioSourceRow{node, std::move(src)});
             }
             if (!c.ok)
                 return fail("truncated scene audio-source section");
@@ -2679,7 +2679,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 if (!c.ok || node >= nodeCount || valueBytes > 16ull * 1024ull * 1024ull ||
                     valueBytes > c.img.size() - c.off)
                     return fail("bad scene schema-assoc section");
-                SchemaAssocRow row{};
+                ::tour::transformhierarchy::SchemaAssocRow row{};
                 row.node = node;
                 row.schemaId = schemaId;
                 row.values.assign(c.img.data() + c.off, c.img.data() + c.off + valueBytes);

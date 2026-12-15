@@ -46,7 +46,7 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
         liveScene.giCapturesSource.clear();
         liveScene.giCapturesGuid.clear();
         liveScene.giCapturesHash.clear();
-        for (GiVolumeRow& _row : liveScene.tables.giVolumes) {
+        for (::tour::transformhierarchy::GiVolumeRow& _row : liveScene.tables.giVolumes) {
             ::tour::transformhierarchy::NodeId node = _row.node;
             auto& def = _row.volume;
             def.bakeSource.clear();
@@ -90,7 +90,7 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
                 Log("tour: giAsset GI ref out of range (dropped — '" + ga.source + "')");
                 continue;
             }
-            GiVolumeRow* it = FindGiVolume(liveScene, (*nodes)[k]);
+            ::tour::transformhierarchy::GiVolumeRow* it = FindGiVolume(liveScene, (*nodes)[k]);
             if (!it)
                 continue;
             it->volume.bakeSource = ga.source;
@@ -665,7 +665,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
             // keeps its captured value for the exact undo, a CREATED
             // slot marks absent so undo REMOVES it.
             c.audioSlotHad = false;
-            if (const AudioSourceRow* arow = FindAudioSource(scene, c.node))
+            if (const ::tour::transformhierarchy::AudioSourceRow* arow = FindAudioSource(scene, c.node))
                 for (const ::tour::transformhierarchy::AudioSoundRef& s : arow->source.sounds)
                     if (s.name == c.afterText) {
                         c.audioSlotHad = true;
@@ -807,7 +807,7 @@ std::string EditorApp::UniqueLightName(bool spot) const {
     const char* base = spot ? "Spot" : "Point";
     int n = 1;
     if (m_world)
-        for (const LightRow& row : m_world->m_hierarchy.tables.lights) {
+        for (const ::tour::transformhierarchy::LightRow& row : m_world->m_hierarchy.tables.lights) {
             const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(row.node, nullptr);
             if (L && (L->type == ::tour::transformhierarchy::SceneLight::Type::Spot) == spot)
                 ++n;
@@ -1600,7 +1600,7 @@ void EditorApp::ExecUncreateLight(EditCmd& c) {
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
     const bool childless = scene.hierarchy[n].firstChild < 0;
-    const LightRow* lit = FindLight(scene, n);
+    const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, n);
     const bool lightTail = lit != nullptr && lit->light + 1 == m_world->lightLocations.size();
     if (childless) {
         // Epoch 6b: physical RETIREMENT anywhere in the graph (the old
@@ -1703,7 +1703,7 @@ void EditorApp::ExecUncreateCamera(EditCmd& c) {
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
     const bool childless = scene.hierarchy[n].firstChild < 0;
-    const CameraRow* cit = FindCamera(scene, n);
+    const ::tour::transformhierarchy::CameraRow* cit = FindCamera(scene, n);
     const bool camTail = cit != nullptr && cit->camera + 1 == m_world->cameraLocations.size();
     if (childless) {
         // Epoch 6b retirement (see ExecUncreateLight): the slot frees
@@ -1735,7 +1735,7 @@ void EditorApp::ExecUncreateCamera(EditCmd& c) {
 // A created audio source is a WORLD transform node (translate = the
 // emitter pose; the audio manager resolves the node's GLOBAL transform
 // at use, so parenting applies like meshes) plus a node-local
-// ::tour::transformhierarchy::SceneAudioSource row in scene.tables.audioSources — the EnvVolumeRow
+// ::tour::transformhierarchy::SceneAudioSource row in scene.tables.audioSources — the ::tour::transformhierarchy::EnvVolumeRow
 // inline-payload pattern, so the inspector (FindAudioSource), the
 // outliner tags and the tour all pick it up with no special cases. NO
 // pool entry (unlike cameras): the payload IS the row. Undo removes
@@ -1775,7 +1775,7 @@ void EditorApp::ExecCreateAudioSource(EditCmd& c) {
     // payload is inline, so the copy IS the whole state).
     ::tour::transformhierarchy::SceneAudioSource payload{};
     if (c.audioDupFrom != UINT32_MAX && c.audioDupFrom < scene.hierarchy.size()) {
-        if (const AudioSourceRow* src = FindAudioSource(scene, c.audioDupFrom))
+        if (const ::tour::transformhierarchy::AudioSourceRow* src = FindAudioSource(scene, c.audioDupFrom))
             payload = src->source;
     }
     SetAudioSource(scene, uint32_t(created), payload);
@@ -2039,7 +2039,7 @@ uint32_t EditorApp::FindExportSettingsNode() const {
     // auto-seed keeps it at exactly one — duplicates only via hand
     // edits or referenced scenes, first wins like every consumer).
     uint32_t best = UINT32_MAX;
-    for (const ExportRow& _row : scene.tables.exports) {
+    for (const ::tour::transformhierarchy::ExportRow& _row : scene.tables.exports) {
         const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& def = _row.settings;
         (void)def;
@@ -2407,11 +2407,11 @@ void EditorApp::ExecDelete(EditCmd& c) {
     if (c.delNodeMaps.empty()) {
         auto captureMaps = [&](uint32_t id) {
             uint32_t hasMesh = 0, mesh = 0, hasMat = 0, mat = 0;
-            if (const MeshRow* m = FindMesh(scene, id)) {
+            if (const ::tour::transformhierarchy::MeshRow* m = FindMesh(scene, id)) {
                 hasMesh = 1;
                 mesh = m->mesh;
             }
-            if (const MaterialRow* a = FindMaterial(scene, id)) {
+            if (const ::tour::transformhierarchy::MaterialRow* a = FindMaterial(scene, id)) {
                 hasMat = 1;
                 mat = a->material;
             }
@@ -2826,7 +2826,7 @@ void EditorApp::DuplicateSelection() {
             c.afterText = name;
             c.afterVec = tr;
             c.cubemapRadius = cmit->cubemap.radius;
-        } else if (const GiVolumeRow* cvit = FindGiVolume(m_world->m_hierarchy, t)) {
+        } else if (const ::tour::transformhierarchy::GiVolumeRow* cvit = FindGiVolume(m_world->m_hierarchy, t)) {
             c.verb = EditVerb::CreateGiVolume;
             c.node2 = parent < 0 ? UINT32_MAX : uint32_t(parent);
             c.afterText = name;
@@ -3509,7 +3509,7 @@ bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
                                         std::string& text) const {
     // The audio-source payload's property channels — the camera-attr
     // shape plus the bool channels (spatial/playOnLoad). The payload
-    // is INLINE in the audioSources row (the EnvVolumeRow pattern): no
+    // is INLINE in the audioSources row (the ::tour::transformhierarchy::EnvVolumeRow pattern): no
     // pool indirection, FindAudioSource IS the whole resolution.
     v4 = glm::vec4(0.0f);
     num = 0.0;
@@ -3518,7 +3518,7 @@ bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
     const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    const AudioSourceRow* row = FindAudioSource(scene, node);
+    const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
     const ::tour::transformhierarchy::SceneAudioSource& def = row->source;
@@ -3555,7 +3555,7 @@ bool EditorApp::WriteNodeAudioSourceAttr(uint32_t node,
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
     ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    AudioSourceRow* row = FindAudioSource(scene, node);
+    ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
     ::tour::transformhierarchy::SceneAudioSource& def = row->source;
@@ -3714,7 +3714,7 @@ void EditorApp::AddNodeAudioSound(uint32_t node,
     if (!m_world)
         return;
     ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    AudioSourceRow* row = FindAudioSource(scene, node);
+    ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return;
     ::tour::transformhierarchy::AudioSoundRef slot;
@@ -3739,7 +3739,7 @@ bool EditorApp::RemoveNodeAudioSound(uint32_t node,
     if (!m_world)
         return false;
     ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    AudioSourceRow* row = FindAudioSource(scene, node);
+    ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
     auto& slots = row->source.sounds;
@@ -5203,7 +5203,7 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
         return;
     }
     const smvk::StaticMesh* mesh = nullptr;
-    for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
         if (row.node == c.node) {
             mesh = m_world->GetMesh(row.mesh);
             break;
@@ -5285,7 +5285,7 @@ void EditorApp::RecordSceneChange(const EditCmd& c) {
     if (change.kind == SceneChangeKind::Transform && m_world &&
         c.node < m_world->m_hierarchy.globalTransform.size()) {
         const smvk::StaticMesh* mesh = nullptr;
-        for (const MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
             if (row.node == c.node) {
                 mesh = m_world->GetMesh(row.mesh);
                 break;
@@ -5937,7 +5937,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
             return false;
         out.verb = EditVerb::AssignMaterial;
         out.material = tc.material == UINT32_MAX ? UINT32_MAX : uint32_t(wm);
-        const MaterialRow* row = FindMaterial(app.m_world->m_hierarchy, node);
+        const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(app.m_world->m_hierarchy, node);
         out.beforeMaterial = row ? row->material : UINT32_MAX;
         return true;
     }
@@ -7191,7 +7191,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
         const uint32_t tx = packed & 0xFFFFu;
         const uint32_t tz = packed >> 16;
         const uint32_t tileNode = g.tileNodes[size_t(tz) * g.data.tilesX + tx];
-        const MeshRow* meshRow = FindMesh(scene, tileNode);
+        const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(scene, tileNode);
         if (!meshRow)
             continue;
         const uint32_t worldMeshIdx = meshRow->mesh;
@@ -7620,7 +7620,7 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
     c.node = m_selected;
     c.material = worldIdx;
     uint32_t before = UINT32_MAX;
-    if (const MaterialRow* row = FindMaterial(m_world->m_hierarchy, m_selected))
+    if (const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(m_world->m_hierarchy, m_selected))
         before = row->material;
     if (before == UINT32_MAX) {
         // No material on the node: seed a default first so the assign

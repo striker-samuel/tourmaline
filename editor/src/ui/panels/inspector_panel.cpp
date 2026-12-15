@@ -831,7 +831,7 @@ void EditorApp::DrawInspector() {
     DrawReferenceSection(node);
     // A material is an optional node component. Without one the
     // renderer uses its editor-default material, not a scene binding.
-    const MaterialRow* matRow = FindMaterial(scene, node);
+    const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
     if (matRow) {
         const uint32_t curMat = matRow->material;
         if (attr::ComponentHeader("Material")) {

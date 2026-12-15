@@ -93,7 +93,7 @@ void EditorApp::RefreshCubemapDensity() {
         if (!clusterPtr)
             continue;
         const ::tour::transformhierarchy::TransformHierarchy& scene = clusterPtr->m_hierarchy;
-        for (const MeshRow& row : scene.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
             const uint32_t node = row.node;
             const uint32_t meshIdx = row.mesh;
             if (node >= scene.globalTransform.size())

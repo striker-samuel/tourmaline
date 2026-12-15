@@ -362,7 +362,7 @@ enum class Verb : uint8_t {
                               // the properties ride setAudioRoomAttr lines
                               // tabulated under the create. The room SHAPE is the
                               // node's transform (spatial_volume.h decodes it at
-                              // the listener); a node may ALSO carry a GiVolumeRow
+                              // the listener); a node may ALSO carry a ::tour::transformhierarchy::GiVolumeRow
                               // (one placement, two associations).
     AttachAudioRoom,          // Attaches an AudioRoomRow to an EXISTING node (the
                               // GI-inspector "Enable" path): node = the target
@@ -372,7 +372,7 @@ enum class Verb : uint8_t {
                               // lines carry the properties. Idempotent by node (a
                               // re-attach replaces the row).
     RemoveAudioRoom,          // Drops the AudioRoomRow from the target node (the
-                              // "Disable" path - the NODE + any GiVolumeRow stay).
+                              // "Disable" path - the NODE + any ::tour::transformhierarchy::GiVolumeRow stay).
     SetAudioRoomAttr,         // node = target cluster id, or a created-room ref
                               // (kCreateAudioRoomRefBase | k); text = attr
                               // ("enabled","priority","insideFade","outsideFade",

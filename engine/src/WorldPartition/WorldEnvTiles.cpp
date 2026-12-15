@@ -34,14 +34,14 @@ EnvGridExtent ComputeEnvGridExtent(const ::tour::transformhierarchy::TransformHi
     const float infExtent = 0.5f * float(kEnvTileMaxDim) * kEnvTileSize;
     // The env rows' LOOK blocks are irrelevant to the extent - only
     // each node's zone shape (transform + volume knobs) is.
-    for (const EnvRow& envRow : scene.tables.envs) {
+    for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
         const ::tour::transformhierarchy::NodeId node = envRow.node;
         if (node >= scene.globalTransform.size())
             continue;
         uint32_t infMask = 0;
         float blendWeight = 1.0f;
         bool enabled = true;
-        if (const EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+        if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
             infMask = vit->volume.infMask;
             blendWeight = vit->volume.blendWeight;
             enabled = vit->volume.enabled;
@@ -199,7 +199,7 @@ bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& 
         };
         std::vector<NodeZone> nodeZones;
         nodeZones.reserve(scene.tables.envs.size());
-        for (const EnvRow& envRow : scene.tables.envs) {
+        for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
             const ::tour::transformhierarchy::NodeId node = envRow.node;
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
@@ -210,7 +210,7 @@ bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& 
             float blendWeight = 1.0f;
             float blendRadius = 0.0f;
             bool enabled = true;
-            if (const EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+            if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
                 infMask = vit->volume.infMask;
                 priority = vit->volume.priority; // volume row wins
                 blendWeight = vit->volume.blendWeight;

@@ -118,14 +118,14 @@ void EditorApp::DisplaceCreatedUnderRef(size_t refIdx) {
     // subtree. (Displacement placeholders themselves always live at
     // root, so they never qualify.)
     std::vector<uint32_t> displaced;
-    for (const LightRow& _row : m_world->m_hierarchy.tables.lights) {
+    for (const ::tour::transformhierarchy::LightRow& _row : m_world->m_hierarchy.tables.lights) {
         const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& li = _row.light;
         (void)li;
         if (CreatedLightIndex(n) >= 0 && underRef(n))
             displaced.push_back(n);
     }
-    for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
+    for (const ::tour::transformhierarchy::GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
         const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& cv = _row.volume;
         (void)cv;

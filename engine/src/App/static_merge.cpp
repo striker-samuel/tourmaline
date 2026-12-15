@@ -45,7 +45,7 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
     std::map<uint32_t, std::vector<uint32_t>> groups;
     for (uint32_t n : nodes) {
         uint32_t matKey = UINT32_MAX;
-        if (const MaterialRow* matRow = FindMaterial(scene, n))
+        if (const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, n))
             matKey = matRow->material;
         groups[matKey].push_back(n);
     }
@@ -69,7 +69,7 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
         glm::vec3 mx(-std::numeric_limits<float>::infinity());
 
         for (uint32_t n : members) {
-            const MeshRow* meshRow = FindMesh(scene, n);
+            const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(scene, n);
             if (!meshRow)
                 continue;
             const WorldPageStaticMeshHandle h = cluster.staticMeshes.getHandle(meshRow->mesh);

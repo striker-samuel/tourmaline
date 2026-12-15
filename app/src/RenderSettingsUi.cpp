@@ -2988,7 +2988,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     // ---- Env volumes: OBB XZ footprints + inf-face arrows ---------
     if (m_worldMapEnvVolumes && m_world) {
         const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-        for (const EnvRow& envRow : scene.tables.envs) {
+        for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
             const ::tour::transformhierarchy::NodeId node = envRow.node;
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
@@ -3000,7 +3000,7 @@ void WorldRenderer::DrawWorldMapWindow() {
             const glm::vec2 az(g[2].x, g[2].z);
             uint32_t infMask = 0u;
             bool volDisabled = false;
-            if (const EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+            if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
                 infMask = vit->volume.infMask;
                 volDisabled = !vit->volume.enabled;
             }
@@ -3063,7 +3063,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     // ---- GI volumes -----------------------------------------------
     if (m_worldMapGiVolumes && m_world) {
         const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-        for (const GiVolumeRow& giRow : scene.tables.giVolumes) {
+        for (const ::tour::transformhierarchy::GiVolumeRow& giRow : scene.tables.giVolumes) {
             const ::tour::transformhierarchy::NodeId node = giRow.node;
             if (node >= scene.globalTransform.size())
                 continue;
@@ -3261,7 +3261,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         }
         if (m_world) {
             uint32_t dd = 0;
-            for (const DecalRow& decalRow : m_world->m_hierarchy.tables.decals) {
+            for (const ::tour::transformhierarchy::DecalRow& decalRow : m_world->m_hierarchy.tables.decals) {
                 const ::tour::transformhierarchy::NodeId node = decalRow.node;
                 if (++dd > 256)
                     break;

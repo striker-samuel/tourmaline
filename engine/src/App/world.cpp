@@ -428,10 +428,10 @@ MeshEntityHandle World::SpawnMeshFromNode(::tour::transformhierarchy::NodeId sou
     (void)parent;
     if (sourceNode >= m_hierarchy.hierarchy.size())
         return {};
-    const MeshRow* srcMesh = FindMesh(m_hierarchy, sourceNode);
+    const ::tour::transformhierarchy::MeshRow* srcMesh = FindMesh(m_hierarchy, sourceNode);
     if (!srcMesh || srcMesh->mesh >= meshLocations.size())
         return {};
-    const MaterialRow* srcMat = FindMaterial(m_hierarchy, sourceNode);
+    const ::tour::transformhierarchy::MaterialRow* srcMat = FindMaterial(m_hierarchy, sourceNode);
     const MaterialLocation* matLoc = nullptr;
     if (srcMat && srcMat->material < materialLocations.size())
         // (the material may belong to another cluster — the ENTITY
@@ -1048,20 +1048,20 @@ uint64_t World::InstantiateSceneHierarchy(
     // The future page-backed AssetStore will populate these stable
     // locations without requiring a WorldPage carrier.
     if (bindings) {
-        for (const MeshRow& row : source.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : source.tables.meshes) {
             if (row.mesh >= bindings->mesh.size() || !GetMesh(bindings->mesh[row.mesh])) {
                 err = "local mesh has no resident World resource";
                 return 0;
             }
         }
-        for (const MaterialRow& row : source.tables.materials) {
+        for (const ::tour::transformhierarchy::MaterialRow& row : source.tables.materials) {
             if (row.material >= bindings->material.size() ||
                 !GetMaterial(bindings->material[row.material])) {
                 err = "local material has no resident World resource";
                 return 0;
             }
         }
-        for (const LightRow& row : source.tables.lights) {
+        for (const ::tour::transformhierarchy::LightRow& row : source.tables.lights) {
             if (row.light >= bindings->light.size() ||
                 bindings->light[row.light] >= lightLocations.size() ||
                 !lightLocations[bindings->light[row.light]].cluster) {
@@ -1069,7 +1069,7 @@ uint64_t World::InstantiateSceneHierarchy(
                 return 0;
             }
         }
-        for (const CameraRow& row : source.tables.cameras) {
+        for (const ::tour::transformhierarchy::CameraRow& row : source.tables.cameras) {
             if (row.camera >= bindings->camera.size() ||
                 bindings->camera[row.camera] >= cameraLocations.size() ||
                 !cameraLocations[bindings->camera[row.camera]].cluster) {
@@ -1077,7 +1077,7 @@ uint64_t World::InstantiateSceneHierarchy(
                 return 0;
             }
         }
-        for (const DecalRow& row : source.tables.decals) {
+        for (const ::tour::transformhierarchy::DecalRow& row : source.tables.decals) {
             if (row.decal >= bindings->decal.size() ||
                 bindings->decal[row.decal] >= decalLocations.size() ||
                 !decalLocations[bindings->decal[row.decal]].cluster) {
@@ -1094,7 +1094,7 @@ uint64_t World::InstantiateSceneHierarchy(
     const auto* inst = worldSceneInstances.Find(instance);
     if (bindings) {
         const size_t oldDrawCount = drawItems.size();
-        for (const MeshRow& sourceMesh : source.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& sourceMesh : source.tables.meshes) {
             const ::tour::transformhierarchy::NodeHandle nodeHandle = inst->sourceNodes[sourceMesh.node];
             const ::tour::transformhierarchy::NodeId node = ::tour::transformhierarchy::NodeHandleSlot(nodeHandle);
             if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(node)))
@@ -1105,7 +1105,7 @@ uint64_t World::InstantiateSceneHierarchy(
                 f |= static_cast<IteratorFlags>(IteratorFlagBit_Static);
             if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(m_hierarchy, int(node)))
                 f |= static_cast<IteratorFlags>(IteratorFlagBit_CastVolumetricShadow);
-            const MaterialRow* matRow = FindMaterial(m_hierarchy, node);
+            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(m_hierarchy, node);
             if (matRow) {
                 const Material* mat = GetMaterial(matRow->material);
                 if (mat && mat->isTransparent())
@@ -1611,7 +1611,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // mesh index (one location slot per row — mesh slots stay
         // per-node, CPU-side only). Rows of retired slots cannot
         // exist through the mutators; the map guard is the backstop.
-        for (const MeshRow& row : cs.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : cs.tables.meshes) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
@@ -1643,7 +1643,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // OOB past it (GPU fault / device loss on heavy views).
         // Material slots are GPU-indexed by materialId, so they
         // must stay addressable.
-        for (const MaterialRow& row : cs.tables.materials) {
+        for (const ::tour::transformhierarchy::MaterialRow& row : cs.tables.materials) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
@@ -1668,7 +1668,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // world light index. lightLocations resolves back to WorldPage +
         // handle exactly like meshLocations (cooked lights are pool
         // assets).
-        for (const LightRow& row : cs.tables.lights) {
+        for (const ::tour::transformhierarchy::LightRow& row : cs.tables.lights) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
@@ -1684,7 +1684,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // world camera index. cameraLocations resolves back to WorldPage
         // + handle exactly like lightLocations (authored cameras are
         // pool assets).
-        for (const CameraRow& row : cs.tables.cameras) {
+        for (const ::tour::transformhierarchy::CameraRow& row : cs.tables.cameras) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
@@ -1700,7 +1700,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // world decal index. decalLocations resolves back to WorldPage +
         // handle exactly like lightLocations (authored/runtime decals
         // are pool assets; the shape rides the node transform).
-        for (const DecalRow& row : cs.tables.decals) {
+        for (const ::tour::transformhierarchy::DecalRow& row : cs.tables.decals) {
             if (row.node >= nodeMap.size() || nodeMap[row.node] == UINT32_MAX)
                 continue;
             const uint32_t worldNode = nodeMap[row.node];
@@ -1717,12 +1717,12 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // the resolved look + default block ride first-wins across
         // pages (registration order: the owning scene first), so an
         // unauthored default never shadows another scene's authored look.
-        for (const EnvRow& row : cs.tables.envs)
+        for (const ::tour::transformhierarchy::EnvRow& row : cs.tables.envs)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnv(m_hierarchy, nodeMap[row.node], row.environment);
         // Volume settings ride the same remap (every block coexists;
         // no first-wins — coverage/priority resolve at use).
-        for (const EnvVolumeRow& row : cs.tables.envVolumes)
+        for (const ::tour::transformhierarchy::EnvVolumeRow& row : cs.tables.envVolumes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnvVolume(m_hierarchy, nodeMap[row.node], row.volume);
         // GI volumes / cubemap pins / export settings ride the
@@ -1734,13 +1734,13 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // packed into runtime content — the resolve carries them
         // for the editor's live view, the pak writer still skips
         // them).
-        for (const GiVolumeRow& row : cs.tables.giVolumes)
+        for (const ::tour::transformhierarchy::GiVolumeRow& row : cs.tables.giVolumes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetGiVolume(m_hierarchy, nodeMap[row.node], row.volume);
         for (const CubemapRow& row : cs.tables.cubemaps)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetCubemap(m_hierarchy, nodeMap[row.node], row.cubemap);
-        for (const ExportRow& row : cs.tables.exports)
+        for (const ::tour::transformhierarchy::ExportRow& row : cs.tables.exports)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetExport(m_hierarchy, nodeMap[row.node], row.settings);
         // Audio sources (the emitter association) ride the same
@@ -1748,7 +1748,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // references), nodes through the map — the audio manager
         // reads the merged table and resolves each sound id/asset
         // path through the project layer at use.
-        for (const AudioSourceRow& row : cs.tables.audioSources)
+        for (const ::tour::transformhierarchy::AudioSourceRow& row : cs.tables.audioSources)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetAudioSource(m_hierarchy, nodeMap[row.node], row.source);
         // Audio rooms (the environmental-reverb volume): payloads
@@ -1772,7 +1772,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // through the map. Game code iterates the merged table +
         // reads each row's node transform from the merged scene
         // (the instance-qualified identity).
-        for (const SchemaAssocRow& row : cs.tables.schemaAssocs)
+        for (const ::tour::transformhierarchy::SchemaAssocRow& row : cs.tables.schemaAssocs)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetSchemaAssoc(m_hierarchy, nodeMap[row.node], row.schemaId, row.values);
         if (!envTaken_ && cs.envAuthored) {
@@ -1909,7 +1909,7 @@ void World::RebuildDerivedCaches(bool incremental) {
     // Falls back to the first-wins authored/default copy above when
     // no scene selected a block (or the target went stale).
     if (m_hierarchy.activeEnvironment != UINT32_MAX) {
-        if (const EnvRow* row = FindEnv(m_hierarchy, m_hierarchy.activeEnvironment)) {
+        if (const ::tour::transformhierarchy::EnvRow* row = FindEnv(m_hierarchy, m_hierarchy.activeEnvironment)) {
             m_hierarchy.environment = row->environment;
             m_hierarchy.envAuthored = true;
         } else
@@ -2244,7 +2244,7 @@ void World::RefreshRuntimeSceneCaches() {
         return e && std::atoi(e) != 0;
     }();
     flags.assign(m_hierarchy.hierarchy.size(), IteratorFlagBit_None);
-    for (const MeshRow& row : m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : m_hierarchy.tables.meshes) {
         const ::tour::transformhierarchy::NodeId node = row.node;
         if (node >= flags.size())
             continue;
@@ -2269,7 +2269,7 @@ void World::RefreshRuntimeSceneCaches() {
 
         // Material-driven classification. Falls back to Opaque if node has
         // no material (e.g. default).
-        if (const MaterialRow* matRow = FindMaterial(m_hierarchy, node)) {
+        if (const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(m_hierarchy, node)) {
             uint32_t matIdx = matRow->material;
             if (matIdx < materialLocations.size()) {
                 const MaterialLocation& loc = materialLocations[matIdx];
@@ -2346,10 +2346,10 @@ void World::RefreshRuntimeSceneCaches() {
         const ::tour::transformhierarchy::NodeId node = ::tour::transformhierarchy::NodeHandleSlot(handle);
         if (node >= flags.size() || !(flags[node] & IteratorFlagBit_Renderable))
             continue;
-        const MeshRow* wrow = FindMesh(m_hierarchy, node);
+        const ::tour::transformhierarchy::MeshRow* wrow = FindMesh(m_hierarchy, node);
         if (!wrow)
             continue;
-        const MaterialRow* matRow = FindMaterial(m_hierarchy, node);
+        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(m_hierarchy, node);
         uint64_t instanceLink = 0;
         if (const auto it = entityInstanceByNode.find(node); it != entityInstanceByNode.end())
             instanceLink = it->second;
@@ -2413,7 +2413,7 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
         chunk.reserve(meshEntities.size() + page.m_hierarchy.tables.meshes.size());
     else
         chunk.reserve(page.m_hierarchy.tables.meshes.size());
-    for (const MeshRow& crow : page.m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& crow : page.m_hierarchy.tables.meshes) {
         if (crow.node >= nodeMap.size() || nodeMap[crow.node] == UINT32_MAX)
             continue;
         const ::tour::transformhierarchy::NodeId node = nodeMap[crow.node];
@@ -2421,10 +2421,10 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
             continue;
         if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(node)))
             continue; // hidden override: not drawn, not picked, not baked-listed
-        const MeshRow* wrow = FindMesh(m_hierarchy, node);
+        const ::tour::transformhierarchy::MeshRow* wrow = FindMesh(m_hierarchy, node);
         if (!wrow)
             continue;
-        const MaterialRow* matRow = FindMaterial(m_hierarchy, node);
+        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(m_hierarchy, node);
         uint64_t instanceLink = 0;
         if (const auto it = entityInstanceByNode.find(node); it != entityInstanceByNode.end())
             instanceLink = it->second;
@@ -2442,10 +2442,10 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
                 continue;
             if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(e.mergedNode)))
                 continue;
-            const MeshRow* wrow = FindMesh(m_hierarchy, e.mergedNode);
+            const ::tour::transformhierarchy::MeshRow* wrow = FindMesh(m_hierarchy, e.mergedNode);
             if (!wrow)
                 continue;
-            const MaterialRow* matRow = FindMaterial(m_hierarchy, e.mergedNode);
+            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(m_hierarchy, e.mergedNode);
             uint64_t instanceLink = 0;
             if (const auto it = entityInstanceByNode.find(e.mergedNode);
                 it != entityInstanceByNode.end())
@@ -3274,7 +3274,7 @@ void World::RebuildStaticBvh() {
     if (pages.empty()) {
         std::vector<Partition> prims;
         prims.reserve(m_hierarchy.tables.meshes.size());
-        for (const MeshRow& row : m_hierarchy.tables.meshes) {
+        for (const ::tour::transformhierarchy::MeshRow& row : m_hierarchy.tables.meshes) {
             const ::tour::transformhierarchy::NodeId node = row.node;
             if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)node))
                 continue;
@@ -3347,13 +3347,13 @@ uint32_t World::BuildPageStaticBvhSubtree(WorldPage& page) {
 
     std::vector<Partition> prims;
     prims.reserve(page.m_hierarchy.tables.meshes.size());
-    for (const MeshRow& crow : page.m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& crow : page.m_hierarchy.tables.meshes) {
         if (crow.node >= nodeMap.size() || nodeMap[crow.node] == UINT32_MAX)
             continue;
         const ::tour::transformhierarchy::NodeId worldNode = nodeMap[crow.node];
         if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)worldNode))
             continue;
-        const MeshRow* wrow = FindMesh(m_hierarchy, worldNode);
+        const ::tour::transformhierarchy::MeshRow* wrow = FindMesh(m_hierarchy, worldNode);
         if (!wrow || wrow->mesh >= meshLocations.size())
             continue;
         StaticMesh* base = GetMesh(wrow->mesh);
@@ -3445,7 +3445,7 @@ bool World::AdoptCookedStaticBvh() {
         parents.push_back(h.parent);
     std::vector<::tour::StaticCullRow> rows;
     rows.reserve(m_hierarchy.tables.meshes.size());
-    for (const MeshRow& row : m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : m_hierarchy.tables.meshes) {
         if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, int(row.node)))
             continue;
         const StaticMesh* mesh = GetMesh(row.mesh);
@@ -3504,7 +3504,7 @@ bool World::AdoptCookedStaticBvh() {
     if (sceneBoundsCacheValid_ && sceneBoundsRevision_ == gpuSceneTopologyRevision)
         return sceneBoundsCache_;
     ::tour::Aabb out = ::tour::Aabb::empty();
-    for (const MeshRow& row : m_hierarchy.tables.meshes) {
+    for (const ::tour::transformhierarchy::MeshRow& row : m_hierarchy.tables.meshes) {
         if (row.mesh >= meshLocations.size())
             continue;
         const MeshLocation& loc = meshLocations[row.mesh];
