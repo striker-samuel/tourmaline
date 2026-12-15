@@ -103,7 +103,7 @@ std::future<PakPreload> KickPakPreload(const std::string& pakPath,
             // backs the direct-addressed mesh upload (ImageData).
             SMVK_PROFILE_IO("PakPreload_Map");
             std::string mapErr;
-            p.image = tour::asset::PakImage::MapFile(p.openPath, mapErr);
+            p.image = tour::PakImage::MapFile(p.openPath, mapErr);
             if (!p.image) {
                 p.error = mapErr;
                 return p;

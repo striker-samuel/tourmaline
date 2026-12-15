@@ -571,9 +571,9 @@ bool GenerateProjectCatalog(const Project& project,
                     err = "spriteset read failed: " + asset.path;
                     return false;
                 }
-                ::tour::asset::SpriteSet sheet;
+                ::tour::SpriteSet sheet;
                 std::string why;
-                if (!::tour::asset::ParseSpriteSetText(text, sheet, why)) {
+                if (!::tour::ParseSpriteSetText(text, sheet, why)) {
                     err = "spriteset " + asset.path + ": " + why;
                     return false;
                 }
@@ -603,9 +603,9 @@ bool GenerateProjectCatalog(const Project& project,
                     err = "shape source read failed: " + asset.path;
                     return false;
                 }
-                ::tour::asset::ShapeAsset shape;
+                ::tour::ShapeAsset shape;
                 std::string why;
-                if (!::tour::asset::ParseShapeAsset(text, shape, why)) {
+                if (!::tour::ParseShapeAsset(text, shape, why)) {
                     err = "shape " + asset.path + ": " + why;
                     return false;
                 }
@@ -628,14 +628,14 @@ bool GenerateProjectCatalog(const Project& project,
                 }
                 std::string parseErr;
                 if (isState) {
-                    ::tour::asset::StateMachineAsset graph;
-                    if (!::tour::asset::ParseStateMachineText(text, graph, parseErr)) {
+                    ::tour::StateMachineAsset graph;
+                    if (!::tour::ParseStateMachineText(text, graph, parseErr)) {
                         err = asset.path + ": " + parseErr;
                         return false;
                     }
                 } else {
-                    ::tour::asset::NavMeshAsset nav;
-                    if (!::tour::asset::ParseNavMeshText(text, nav, parseErr)) {
+                    ::tour::NavMeshAsset nav;
+                    if (!::tour::ParseNavMeshText(text, nav, parseErr)) {
                         err = asset.path + ": " + parseErr;
                         return false;
                     }
@@ -661,16 +661,16 @@ bool GenerateProjectCatalog(const Project& project,
                     err = "audiograph read failed for '" + asset.path + "'";
                     return false;
                 }
-                ::tour::asset::AudioGraphDoc doc;
+                ::tour::AudioGraphDoc doc;
                 std::string parseErr;
-                if (!::tour::asset::ParseAudioGraphText(text, doc, parseErr)) {
+                if (!::tour::ParseAudioGraphText(text, doc, parseErr)) {
                     err = "audiograph '" + asset.path + "' failed to parse: " + parseErr;
                     return false;
                 }
                 ProjectCatalog::AudioGraphCueTable table;
                 table.id = out.audiographs.back().id;
                 table.symbol = out.audiographs.back().symbol;
-                for (const ::tour::asset::AudioCue& cue : doc.cues)
+                for (const ::tour::AudioCue& cue : doc.cues)
                     table.cues.push_back(cue.name);
                 out.audiographCues.push_back(std::move(table));
             }
@@ -1766,18 +1766,18 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
                 ::smvk::PakPager pager(pakPath);
                 if (!pager.Valid())
                     continue; // corrupt/foreign: names nothing
-                const ::tour::asset::PakTocEntry* entry = pager.Reader().Find(
-                    ::tour::asset::PakAssetKind::Identity, ::tour::asset::kPakAssetIdsPath);
+                const ::tour::PakTocEntry* entry = pager.Reader().Find(
+                    ::tour::PakAssetKind::Identity, ::tour::kPakAssetIdsPath);
                 if (!entry)
                     continue; // a legacy/asset-only pak: no rows
                 std::string perr;
                 ::smvk::PakPager::PinnedPage page = pager.Read(*entry, perr);
                 if (!page)
                     continue;
-                std::vector<::tour::asset::PakAssetIdRow> rows;
-                if (!::tour::asset::ParseAssetIdsBlob(page.bytes(), rows, perr))
+                std::vector<::tour::PakAssetIdRow> rows;
+                if (!::tour::ParseAssetIdsBlob(page.bytes(), rows, perr))
                     continue;
-                for (const ::tour::asset::PakAssetIdRow& row : rows)
+                for (const ::tour::PakAssetIdRow& row : rows)
                     pakFileByAssetId[row.id] = e.path().filename().generic_string();
             }
         }

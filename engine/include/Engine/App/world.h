@@ -163,7 +163,7 @@ struct World {
     // clouds). The world loader calls LoadBakedPlacements once; the renderer
     // auto-loads each cooked cloud and drives its PR03 chain — no per-app
     // runtime wiring.
-    void LoadBakedPlacements(const asset::PakReader& reader);
+    void LoadBakedPlacements(const tour::PakReader& reader);
     [[nodiscard]] const std::vector<tour::placement::BakedPlacementRef>& BakedPlacementRefs()
         const noexcept {
         return bakedPlacementRefs;
@@ -342,7 +342,7 @@ struct World {
         const ::tour::TransformHierarchy& source,
         uint64_t sceneAssetId,
         const glm::dmat4& placement,
-        std::vector<tour::asset::AssetLease> assets,
+        std::vector<tour::AssetLease> assets,
         std::string& err,
         const tour::WorldSceneResourceMap* bindings = nullptr);
     bool RetireSceneHierarchy(uint64_t instanceId);
@@ -719,10 +719,10 @@ struct World {
     // and register for demand upgrades — imagePin (the loaded pak
     // image) must then be given to pin the borrowed payloads.
     WorldPage& LoadPageFromPak(smvk::ResourceManager& ctx,
-                               const asset::PakReader& reader,
+                               const tour::PakReader& reader,
                                uint32_t sceneIndex = 0,
                                TextureStreamer* streamer = nullptr,
-                               std::shared_ptr<const asset::PakImage> imagePin = {},
+                               std::shared_ptr<const tour::PakImage> imagePin = {},
                                const smvk::ExternalTextureResolver* externalTexture = nullptr);
     // The camera-driven page streamer (null until the host loader installs
     // one; see scene_page_streamer.h). The renderer ticks it once per frame.
@@ -740,7 +740,7 @@ struct World {
     // into terrainSource (byte copies; the reader may die after). Also
     // called by LoadPageFromPak (non-fatal: scene loads even when
     // terrain is broken). False with err set on malformed terrain.
-    bool LoadTerrainFromPak(const asset::PakReader& reader, std::string& err);
+    bool LoadTerrainFromPak(const tour::PakReader& reader, std::string& err);
     // The world's DYNAMIC cluster (see WorldPage::isDynamic): the
     // dedicated home for runtime-created entities (editor-created
     // lights/cameras, app demo content, later decals/particles).
@@ -916,7 +916,7 @@ struct World {
     // forwards to World-owned state; clips pass BY VALUE (the
     // animator owns its copy — shared clip caches are the asset
     // manager's business).
-    [[nodiscard]] Animator AddAnimator(smvk::MeshEntityHandle mesh, asset::Clip initialClip);
+    [[nodiscard]] Animator AddAnimator(smvk::MeshEntityHandle mesh, tour::Clip initialClip);
     // Destroys the animator (independent ownership — gameplay code
     // that holds animators NOT attached through DestroyMesh's
     // cleanup destroys them explicitly; see the Kill() pattern).

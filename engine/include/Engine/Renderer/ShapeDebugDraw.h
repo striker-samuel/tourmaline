@@ -13,35 +13,35 @@
 
 namespace tour::renderer {
 
-inline bool AppendShapeDebug(const asset::ShapeAsset& shape,
+inline bool AppendShapeDebug(const tour::ShapeAsset& shape,
                              const glm::mat4& worldFromLocal,
                              const glm::vec3& color,
                              tour::DebugDrawList& draw,
                              std::string& error,
                              tour::DebugDepthMode depth = tour::DebugDepthMode::Tested) {
-    asset::ShapeGeometry geometry;
-    if (!asset::TessellateShape(shape, geometry, error))
+    tour::ShapeGeometry geometry;
+    if (!tour::TessellateShape(shape, geometry, error))
         return false;
-    if (geometry.topology == asset::ShapeGeometry::Topology::Triangles) {
+    if (geometry.topology == tour::ShapeGeometry::Topology::Triangles) {
         error = "triangle shapes require the mesh renderer (or OBJ export)";
         return false;
     }
     // Do not partially append huge datasets when the debug stream budget
     // cannot accommodate them.
-    const size_t count = geometry.topology == asset::ShapeGeometry::Topology::Points
+    const size_t count = geometry.topology == tour::ShapeGeometry::Topology::Points
                              ? geometry.vertices.size()
                              : geometry.indices.size() / 2;
-    const size_t available = geometry.topology == asset::ShapeGeometry::Topology::Points
+    const size_t available = geometry.topology == tour::ShapeGeometry::Topology::Points
                                  ? tour::DebugDrawList::MaxPoints - draw.PointCount()
                                  : tour::DebugDrawList::MaxLines - draw.Size();
     if (count > available) {
         error = "shape exceeds available debug drawing capacity";
         return false;
     }
-    auto transform = [&](const asset::ShapePoint& p) {
+    auto transform = [&](const tour::ShapePoint& p) {
         return glm::vec3(worldFromLocal * glm::vec4(p.x, p.y, p.z, 1.0f));
     };
-    if (geometry.topology == asset::ShapeGeometry::Topology::Points) {
+    if (geometry.topology == tour::ShapeGeometry::Topology::Points) {
         for (const auto& vertex : geometry.vertices)
             draw.Point(transform(vertex), color, depth);
     } else {

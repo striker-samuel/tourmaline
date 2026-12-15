@@ -2459,7 +2459,7 @@ class EditorApp : public tour::App {
     // moved world timing out of WorldRenderer::Tick; the preview now owns
     // its clock and publishes it via SetNextRenderTiming).
     float m_prefabShaderTime = 0.0f;
-    tour::asset::Clip m_prefabAnimationClip;
+    tour::Clip m_prefabAnimationClip;
     std::string m_prefabAnimationSource;
     size_t m_prefabAnimationClusterIndex = 0;
     std::vector<glm::mat4> m_prefabAnimationRest;
@@ -2689,7 +2689,7 @@ class EditorApp : public tour::App {
     std::string m_assetGenericPath;
     BrowserFilePreview m_assetGenericPreview;
     // .tourAnim documents may exceed the generic 64 KiB text-preview cap.
-    std::optional<tour::asset::AnimDoc> m_animationInspectDoc;
+    std::optional<tour::AnimDoc> m_animationInspectDoc;
     std::string m_animationInspectError;
     std::vector<std::string> m_animationInspectWarnings;
     int m_animationInspectClip = 0;

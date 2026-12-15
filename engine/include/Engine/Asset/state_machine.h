@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 enum class StateParamKind : uint8_t { Bool, Integer, Float, Trigger };
 enum class StateCompare : uint8_t {
@@ -367,4 +367,4 @@ class StateMachineInstance {
     std::vector<double> values_;
 };
 
-} // namespace tour::asset
+} // namespace tour

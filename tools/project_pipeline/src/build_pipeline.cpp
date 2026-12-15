@@ -959,12 +959,12 @@ bool ExecuteBuildPlan(const Project& project,
             // bytes: the content-addressed name covers the identity
             // table too.
             {
-                std::vector<::tour::asset::PakAssetIdRow> rows;
+                std::vector<::tour::PakAssetIdRow> rows;
                 const auto addRows = [&](const std::vector<CatalogEntry>& entries) -> bool {
                     for (const CatalogEntry& e : entries) {
                         if (e.pak != pak.id)
                             continue;
-                        ::tour::asset::PakAssetIdRow row;
+                        ::tour::PakAssetIdRow row;
                         row.id = e.id;
                         row.path = e.path;
                         if (!smvk::CatalogKindFromString(e.kind, row.kind)) {
@@ -990,9 +990,9 @@ bool ExecuteBuildPlan(const Project& project,
                     !addRows(catalog.audiographs) || !addRows(catalog.spritesets) ||
                     !addRows(catalog.statemachines) || !addRows(catalog.navmeshes))
                     return false;
-                const std::vector<uint8_t> blob = ::tour::asset::WriteAssetIdsBlob(rows);
+                const std::vector<uint8_t> blob = ::tour::WriteAssetIdsBlob(rows);
                 std::vector<std::pair<std::string, std::span<const uint8_t>>> append = {
-                    {::tour::asset::kPakAssetIdsPath, std::span<const uint8_t>(blob)},
+                    {::tour::kPakAssetIdsPath, std::span<const uint8_t>(blob)},
                 };
                 std::vector<smvk::PakAppendInfo> appended;
                 std::string aerr;

@@ -78,7 +78,7 @@ struct World;
 struct WorldPage;
 class TextureStreamer;
 } // namespace tour
-namespace tour::asset {
+namespace tour {
 class PakReader;
 }
 namespace smvk {
@@ -134,10 +134,10 @@ class ProjectScenes {
     using PageLoader =
         std::function<tour::WorldPage*(tour::World& world,
                                        smvk::ResourceManager* ctx,
-                                       const tour::asset::PakReader& reader,
+                                       const tour::PakReader& reader,
                                        uint32_t sceneIndex,
                                        tour::TextureStreamer* streamer,
-                                       std::shared_ptr<const tour::asset::PakImage> imagePin,
+                                       std::shared_ptr<const tour::PakImage> imagePin,
                                        const smvk::ExternalTextureResolver* externalTexture,
                                        std::string& err)>;
 

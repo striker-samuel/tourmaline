@@ -104,7 +104,7 @@ void EditorApp::DrawAssetGenericPage() {
         if (ext == ".tourAnim" || ext == ".touranim") {
             if (!m_animationInspectDoc && m_animationInspectError.empty()) {
                 m_animationInspectDoc.emplace();
-                if (!tour::asset::LoadTourAnim(path.string(),
+                if (!tour::LoadTourAnim(path.string(),
                                                *m_animationInspectDoc,
                                                m_animationInspectError,
                                                &m_animationInspectWarnings))
@@ -234,15 +234,15 @@ void EditorApp::DrawAssetGenericPage() {
                 ImGui::TableNextColumn();
                 ImGui::Text("%u %s", track.joint, track.name.c_str());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.channel == tour::asset::Channel::Rotate ? "Rotate"
-                                       : track.channel == tour::asset::Channel::Scale
+                ImGui::TextUnformatted(track.channel == tour::Channel::Rotate ? "Rotate"
+                                       : track.channel == tour::Channel::Scale
                                            ? "Scale"
                                            : "Translate");
                 ImGui::TableNextColumn();
                 ImGui::Text("%zu", track.keys.size());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.spline == tour::asset::Spline::Step ? "Step"
-                                       : track.spline == tour::asset::Spline::Linear
+                ImGui::TextUnformatted(track.spline == tour::Spline::Step ? "Step"
+                                       : track.spline == tour::Spline::Linear
                                            ? "Linear"
                                            : "Catmull-Rom");
             }
@@ -261,14 +261,14 @@ void EditorApp::DrawAssetGenericPage() {
         // Per-selection editing state: changes are only persisted on Save.
         // A truncated preview cannot safely round-trip the source.
         static std::string shapePath;
-        static tour::asset::ShapeAsset shape;
+        static tour::ShapeAsset shape;
         static std::string shapeError;
         static bool shapeLoaded = false;
         static bool shapeDirty = false;
         if (shapePath != m_assetsSel) {
             shapePath = m_assetsSel;
             shapeLoaded =
-                !preview.truncated && tour::asset::ParseShapeAsset(preview.text, shape, shapeError);
+                !preview.truncated && tour::ParseShapeAsset(preview.text, shape, shapeError);
             shapeDirty = false;
             if (preview.truncated)
                 shapeError = "Shape file exceeds the 64 KiB inspector limit.";
@@ -278,14 +278,14 @@ void EditorApp::DrawAssetGenericPage() {
             return;
         }
         ImGui::Text(
-            "Shape: %s%s", tour::asset::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
+            "Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
         // Lightweight CPU preview, intentionally independent of the
         // Vulkan scene: usable before line/point draw pipelines exist.
         // Project onto a fixed oblique view (X + 0.4 Z, Y - 0.3 Z).
         {
-            tour::asset::ShapeGeometry geometry;
+            tour::ShapeGeometry geometry;
             std::string tessError;
-            if (tour::asset::TessellateShape(shape, geometry, tessError) &&
+            if (tour::TessellateShape(shape, geometry, tessError) &&
                 !geometry.vertices.empty()) {
                 const float width =
                     std::max(80.0f, std::min(ImGui::GetContentRegionAvail().x, 440.0f));
@@ -293,7 +293,7 @@ void EditorApp::DrawAssetGenericPage() {
                 const ImVec2 origin = ImGui::GetCursorScreenPos();
                 const size_t maxScan = std::min(geometry.vertices.size(), size_t(200000));
                 float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
-                auto project = [](const tour::asset::ShapePoint& p) {
+                auto project = [](const tour::ShapePoint& p) {
                     return ImVec2(p.x + 0.4f * p.z, p.y - 0.3f * p.z);
                 };
                 for (size_t i = 0; i < maxScan; ++i) {
@@ -316,10 +316,10 @@ void EditorApp::DrawAssetGenericPage() {
                                     IM_COL32(25, 28, 34, 255),
                                     5.0f);
                 const ImU32 tint = IM_COL32(110, 205, 220, 255);
-                if (geometry.topology == tour::asset::ShapeGeometry::Topology::Points) {
+                if (geometry.topology == tour::ShapeGeometry::Topology::Points) {
                     for (size_t i = 0; i < std::min(geometry.vertices.size(), size_t(2048)); ++i)
                         draw->AddCircleFilled(screen(static_cast<uint32_t>(i)), 2.0f, tint);
-                } else if (geometry.topology == tour::asset::ShapeGeometry::Topology::Lines) {
+                } else if (geometry.topology == tour::ShapeGeometry::Topology::Lines) {
                     for (size_t i = 0; i + 1 < geometry.indices.size() && i < 8192; i += 2)
                         draw->AddLine(screen(geometry.indices[i]),
                                       screen(geometry.indices[i + 1]),
@@ -339,25 +339,25 @@ void EditorApp::DrawAssetGenericPage() {
             } else if (!tessError.empty())
                 ImGui::TextDisabled("Preview: %s", tessError.c_str());
         }
-        if (shape.kind == tour::asset::ShapeKind::Spline)
+        if (shape.kind == tour::ShapeKind::Spline)
             shapeDirty |= ImGui::Checkbox("Closed", &shape.closed);
         int segments = static_cast<int>(shape.segments);
         if (ImGui::SliderInt("Segments", &segments, 1, 256)) {
             shape.segments = static_cast<uint32_t>(segments);
             shapeDirty = true;
         }
-        if (shape.kind == tour::asset::ShapeKind::Sphere ||
-            shape.kind == tour::asset::ShapeKind::Cylinder ||
-            shape.kind == tour::asset::ShapeKind::Cone) {
+        if (shape.kind == tour::ShapeKind::Sphere ||
+            shape.kind == tour::ShapeKind::Cylinder ||
+            shape.kind == tour::ShapeKind::Cone) {
             shapeDirty |= ImGui::DragFloat("Radius", &shape.radius, 0.02f, 0.01f, 10000.0f);
-            if (shape.kind != tour::asset::ShapeKind::Sphere)
+            if (shape.kind != tour::ShapeKind::Sphere)
                 shapeDirty |= ImGui::DragFloat("Height", &shape.height, 0.02f, 0.01f, 10000.0f);
         }
-        if (shape.kind == tour::asset::ShapeKind::Spline ||
-            shape.kind == tour::asset::ShapeKind::PointCloud) {
+        if (shape.kind == tour::ShapeKind::Spline ||
+            shape.kind == tour::ShapeKind::PointCloud) {
             ImGui::Text("Control points: %zu", shape.points.size());
             if (ImGui::Button("Add point") && shape.points.size() < 100000) {
-                shape.points.push_back(shape.points.empty() ? tour::asset::ShapePoint{}
+                shape.points.push_back(shape.points.empty() ? tour::ShapePoint{}
                                                             : shape.points.back());
                 shapeDirty = true;
             }
@@ -374,7 +374,7 @@ void EditorApp::DrawAssetGenericPage() {
                 }
                 ImGui::SameLine();
                 const bool canRemove =
-                    shape.points.size() > (shape.kind == tour::asset::ShapeKind::PointCloud
+                    shape.points.size() > (shape.kind == tour::ShapeKind::PointCloud
                                                ? 1u
                                                : (shape.closed ? 3u : 2u));
                 ImGui::BeginDisabled(!canRemove);
@@ -391,7 +391,7 @@ void EditorApp::DrawAssetGenericPage() {
             ImGui::EndChild();
         }
         std::string validation;
-        const bool valid = tour::asset::ValidShape(shape, validation);
+        const bool valid = tour::ValidShape(shape, validation);
         if (!valid)
             ImGui::TextWrapped("Invalid shape: %s", validation.c_str());
         ImGui::BeginDisabled(!shapeDirty || !valid);
@@ -399,7 +399,7 @@ void EditorApp::DrawAssetGenericPage() {
             // Only this authored source file is written; no cooked
             // geometry or GPU resource is modified by the inspector.
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
-            file << tour::asset::SerializeShapeAsset(shape);
+            file << tour::SerializeShapeAsset(shape);
             file.close();
             if (file) {
                 shapeDirty = false;
@@ -410,15 +410,15 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
         ImGui::EndDisabled();
-        if (shape.kind != tour::asset::ShapeKind::Spline &&
-            shape.kind != tour::asset::ShapeKind::PointCloud) {
+        if (shape.kind != tour::ShapeKind::Spline &&
+            shape.kind != tour::ShapeKind::PointCloud) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!valid || shapeDirty);
             if (ImGui::Button("Export OBJ...")) {
                 std::string obj, exportError;
                 const fs::path destination =
                     UniqueAssetCreatePath(path.parent_path(), path.stem().string(), ".obj");
-                if (tour::asset::ShapeToObj(shape, obj, exportError) && !destination.empty()) {
+                if (tour::ShapeToObj(shape, obj, exportError) && !destination.empty()) {
                     std::ofstream file(destination, std::ios::binary);
                     file << obj;
                     file.close();
@@ -434,15 +434,15 @@ void EditorApp::DrawAssetGenericPage() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Revert")) {
-            shapeLoaded = tour::asset::ParseShapeAsset(preview.text, shape, shapeError);
+            shapeLoaded = tour::ParseShapeAsset(preview.text, shape, shapeError);
             shapeDirty = false;
         }
         return;
     }
     if (ClassifyBrowserInspector(path) == BrowserInspectorKind::SpriteSet) {
-        ::tour::asset::SpriteSet sheet;
+        ::tour::SpriteSet sheet;
         std::string parseError;
-        if (!::tour::asset::ParseSpriteSetText(preview.text, sheet, parseError)) {
+        if (!::tour::ParseSpriteSetText(preview.text, sheet, parseError)) {
             ImGui::TextWrapped("SpriteSet error: %s", parseError.c_str());
         } else {
             ImGui::Text("Texture: %s (%u x %u)", sheet.texture.c_str(), sheet.width, sheet.height);

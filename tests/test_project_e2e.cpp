@@ -337,7 +337,7 @@ int main(int argc, char** argv) {
     // same at boot).
     {
         std::vector<app::ProjectRuntime::CompiledAssetDesc> descs;
-        for (const tour::asset::ContentRecord& rec : rt.Registry().Records())
+        for (const tour::ContentRecord& rec : rt.Registry().Records())
             descs.push_back({rec.id, rec.kind, rec.path, rec.sceneName});
         Check(!descs.empty(), "e2e.catalog-rows-present");
         const uint64_t fold = rt.Registry().RecordFingerprint();
@@ -358,7 +358,7 @@ int main(int argc, char** argv) {
         const std::vector<uint8_t> source = ReadFileBytes(proj / "content/audio/bells.wav");
         bool readAll = true, sawSound = false, sawTexture = false;
         bool soundMatches = false;
-        for (const tour::asset::ContentRecord& row : rt.Registry().Records()) {
+        for (const tour::ContentRecord& row : rt.Registry().Records()) {
             if (row.kind != smvk::kCatalogKindTexture && row.kind != smvk::kCatalogKindSound &&
                 row.kind != smvk::kCatalogKindShader && row.kind != smvk::kCatalogKindGi) {
                 continue; // scenes/meshes load by identity, not ReadAsset
@@ -392,7 +392,7 @@ int main(int argc, char** argv) {
     // discovered providers (the pager lane — no backends adopted)
     // matches the session's.
     {
-        tour::asset::ContentRegistry disc;
+        tour::ContentRegistry disc;
         bool allDiscovered = true;
         for (const fs::path& p : paks) {
             std::string dErr;
@@ -408,8 +408,8 @@ int main(int argc, char** argv) {
             // release-pointer lane and the no-manifest lane are ONE
             // architecture).
             bool allMatch = true;
-            for (const tour::asset::ContentRecord& row : rt.Registry().Records()) {
-                const tour::asset::ContentRecord* rec = disc.Find(row.id);
+            for (const tour::ContentRecord& row : rt.Registry().Records()) {
+                const tour::ContentRecord* rec = disc.Find(row.id);
                 if (!rec || rec->kind != row.kind || rec->path != row.path ||
                     rec->sceneName != row.sceneName) {
                     allMatch = false;
@@ -423,7 +423,7 @@ int main(int argc, char** argv) {
         {
             uint64_t textureId = 0;
             std::string texturePath;
-            for (const tour::asset::ContentRecord& row : rt.Registry().Records())
+            for (const tour::ContentRecord& row : rt.Registry().Records())
                 if (row.kind == smvk::kCatalogKindTexture) {
                     textureId = row.id;
                     texturePath = row.path;
@@ -455,7 +455,7 @@ int main(int argc, char** argv) {
         // The scene record (the recipe's entry: content/scenes/game.tour).
         uint64_t sceneId = 0;
         bool sawScene = false;
-        for (const tour::asset::ContentRecord& row : rt.Registry().Records()) {
+        for (const tour::ContentRecord& row : rt.Registry().Records()) {
             if (row.kind == smvk::kCatalogKindScene) {
                 sceneId = row.id;
                 sawScene = true;
@@ -478,7 +478,7 @@ int main(int argc, char** argv) {
                                   const smvk::PakReader& reader,
                                   uint32_t sceneIndex,
                                   smvk::TextureStreamer* streamer,
-                                  std::shared_ptr<const tour::asset::PakImage> imagePin,
+                                  std::shared_ptr<const tour::PakImage> imagePin,
                                   const smvk::ExternalTextureResolver* externalTexture,
                                   std::string& loadErr) -> smvk::WorldPage* {
             (void)ctx;

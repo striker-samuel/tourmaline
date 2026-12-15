@@ -42,7 +42,7 @@ void Check(bool cond, const char* name) {
 }
 
 namespace fs = std::filesystem;
-namespace ta = tour::asset;
+namespace ta = tour;
 
 // The one ktx payload per provider (distinguished by a trailing tag
 // byte — the envelope carries whatever we hand it, the comparisons
@@ -93,15 +93,15 @@ int main() {
         // THE PER-PAK IDENTITY TABLE (the "#ids" registry blob): the
         // record source — the paks are the authority (the manifest's
         // [ids] mirror died with appmanifest 2).
-        const std::vector<tour::asset::PakAssetIdRow> idRows = {
+        const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1000, smvk::kCatalogKindScene, "content/scenes/church.tour", "Church"},
             {0x2000, smvk::kCatalogKindTexture, kStone, ""},
             {0x3000, smvk::kCatalogKindMesh, "content/models/tree.geometry", ""},
             {0x4000, smvk::kCatalogKindSound, kBell, ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(idRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(idRows));
         WritePak(tmp / "base.pak", w.Finalize());
     }
     {
@@ -123,12 +123,12 @@ int main() {
         // discovery refuses it at the light mount, and the ghost
         // texture's resolution reports the pak's own failure.
         smvk::PakWriter w;
-        const std::vector<tour::asset::PakAssetIdRow> ghostRows = {
+        const std::vector<tour::PakAssetIdRow> ghostRows = {
             {0x2500, smvk::kCatalogKindTexture, "content/models/ghost.png", ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(ghostRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(ghostRows));
         WritePak(tmp / "brokenids.pak", w.Finalize());
         const std::vector<uint8_t> garbage(16, 0xEEu);
         WriteFile(tmp / "broken.pak", garbage.data(), garbage.size());
@@ -137,13 +137,13 @@ int main() {
     // A zero-initialized kind must never be accepted as a scene.
     // This is a new on-disk kind ABI: stale tables fail validation.
     {
-        const std::vector<tour::asset::PakAssetIdRow> nilRows = {
+        const std::vector<tour::PakAssetIdRow> nilRows = {
             {0x1000, smvk::kCatalogKindNil, "content/scenes/church.tour", ""},
         };
-        const std::vector<uint8_t> blob = tour::asset::WriteAssetIdsBlob(nilRows);
-        std::vector<tour::asset::PakAssetIdRow> parsed;
+        const std::vector<uint8_t> blob = tour::WriteAssetIdsBlob(nilRows);
+        std::vector<tour::PakAssetIdRow> parsed;
         std::string parseErr;
-        Check(!tour::asset::ParseAssetIdsBlob(blob, parsed, parseErr) &&
+        Check(!tour::ParseAssetIdsBlob(blob, parsed, parseErr) &&
                   parseErr.find("kind byte") != std::string::npos,
               "cr.identity-nil-kind-rejected");
     }
@@ -380,7 +380,7 @@ int main() {
         const fs::path plainPak = tmp / "plain.pak";
         const fs::path clashPak = tmp / "clash.pak";
         const fs::path badPak = tmp / "badids.pak";
-        const std::vector<tour::asset::PakAssetIdRow> discRows = {
+        const std::vector<tour::PakAssetIdRow> discRows = {
             {0x1000, smvk::kCatalogKindScene, "content/scenes/d.tour", ""},
             {0x2000, smvk::kCatalogKindTexture, kStone, ""},
             {0x4000, smvk::kCatalogKindSound, kBell, ""},
@@ -393,8 +393,8 @@ int main() {
                           kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxDisc)));
             w.AddBlob(smvk::PakAssetKind::Sound, kBell, wav);
             w.AddBlob(smvk::PakAssetKind::Identity,
-                      tour::asset::kPakAssetIdsPath,
-                      tour::asset::WriteAssetIdsBlob(discRows));
+                      tour::kPakAssetIdsPath,
+                      tour::WriteAssetIdsBlob(discRows));
             WritePak(discPak, w.Finalize());
         }
         {
@@ -411,7 +411,7 @@ int main() {
             // A pak whose identity blob claims disc.pak's texture id
             // (the deployment-conflict case).
             smvk::PakWriter w;
-            const std::vector<tour::asset::PakAssetIdRow> clashRows = {
+            const std::vector<tour::PakAssetIdRow> clashRows = {
                 {0x2000, smvk::kCatalogKindTexture, "content/models/s/other.png", ""},
             };
             w.AddBlob(smvk::PakAssetKind::Texture,
@@ -423,8 +423,8 @@ int main() {
                                                 -1,
                                                 std::span<const uint8_t>(ktxDisc)));
             w.AddBlob(smvk::PakAssetKind::Identity,
-                      tour::asset::kPakAssetIdsPath,
-                      tour::asset::WriteAssetIdsBlob(clashRows));
+                      tour::kPakAssetIdsPath,
+                      tour::WriteAssetIdsBlob(clashRows));
             WritePak(clashPak, w.Finalize());
         }
         {
@@ -432,7 +432,7 @@ int main() {
             // malformed-table refusal).
             smvk::PakWriter w;
             const std::vector<uint8_t> garbage = {1, 2, 3, 4, 5, 6};
-            w.AddBlob(smvk::PakAssetKind::Identity, tour::asset::kPakAssetIdsPath, garbage);
+            w.AddBlob(smvk::PakAssetKind::Identity, tour::kPakAssetIdsPath, garbage);
             WritePak(badPak, w.Finalize());
         }
         ta::ContentRegistry reg2;

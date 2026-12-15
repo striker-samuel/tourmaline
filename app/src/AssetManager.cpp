@@ -198,7 +198,7 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
     }
     // The canonical record (the registry's identity table — the
     // manifest [ids] join's successor surface).
-    const tour::asset::ContentRecord* record = m_impl->runtime.Asset(key);
+    const tour::ContentRecord* record = m_impl->runtime.Asset(key);
     if (!record) {
         err = "unknown content id " + HexId(key) +
               " (a version skew between the compiled project.h and the"
@@ -567,7 +567,7 @@ GiHandle AssetManager::LoadGI(uint64_t key, std::string& err) {
             return hit->second;
         m_impl->giByKey.erase(hit);
     }
-    const tour::asset::ContentRecord* record = m_impl->runtime.Asset(key);
+    const tour::ContentRecord* record = m_impl->runtime.Asset(key);
     if (!record) {
         err = "unknown content id " + HexId(key) +
               " (a version skew between the compiled project.h and the"

@@ -35,7 +35,7 @@
 // it OFF before any load because the runtime render lanes consume zero
 // node names. Written once at startup, read on every scene-blob parse -
 // no locking by contract.
-namespace tour::asset {
+namespace tour {
 namespace {
 bool g_sceneNodeNamesWanted = true;
 }
@@ -45,7 +45,7 @@ void SetSceneNodeNamesWanted(bool wanted) {
 bool SceneNodeNamesWanted() {
     return g_sceneNodeNamesWanted;
 }
-} // namespace tour::asset
+} // namespace tour
 
 namespace smvk {
 namespace {
@@ -681,7 +681,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // indexes by slot, addressing each brick by its content hash — never a
     // TOC search. Accumulated as the scenes serialize, emitted after the
     // per-cluster loop as the reserved "#world" blob.
-    std::vector<tour::asset::WorldManifestRow> worldManifest;
+    std::vector<tour::WorldManifestRow> worldManifest;
     worldManifest.reserve(clusters.size());
 
     // COOKED STATIC-CULL BVH pre-pass (WorldPage::cookedStaticBvh): every
@@ -2011,7 +2011,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // sceneNames may be SHORT (the single-scene SerializeCluster
             // passes {}), so index it defensively.
             const std::string sceneName = ci < sceneNames.size() ? sceneNames[ci] : std::string();
-            tour::asset::WorldManifestRow ms;
+            tour::WorldManifestRow ms;
             ms.contentHash = PakHashPath(sceneName);
             ms.aabbMin = sceneBounds.mn;
             ms.aabbMax = sceneBounds.mx;
@@ -2044,8 +2044,8 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     if (!worldManifest.empty()) {
         if (!writer.AddBlob(
                 PakAssetKind::WorldManifest,
-                tour::asset::kPakWorldManifestPath,
-                tour::asset::WriteWorldManifestBlob(worldManifest.data(), worldManifest.size())))
+                tour::kPakWorldManifestPath,
+                tour::WriteWorldManifestBlob(worldManifest.data(), worldManifest.size())))
             return fail("world manifest blob rejected");
     }
 
@@ -2985,7 +2985,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     std::string* err,
     uint32_t sceneIndex,
     TextureStreamer* streamer,
-    std::shared_ptr<const tour::asset::PakImage> imagePin,
+    std::shared_ptr<const tour::PakImage> imagePin,
     const ExternalTextureResolver* externalTexture,
     size_t sceneNodeBudget,
     size_t textureMaxThreads,
@@ -3932,7 +3932,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         std::string sceneName, perr;
         // The process default (RunPakApp flips it OFF: the runtime render
         // lanes consume zero node names; editors/tools keep it ON).
-        const bool wantNodeNames = tour::asset::SceneNodeNamesWanted();
+        const bool wantNodeNames = tour::SceneNodeNamesWanted();
         CookedStaticBvhOut cookedBvh;
         if (!ParseSceneBlob(reader.Payload(*sceneEntries[sceneIndex]),
                             cluster->m_hierarchy,

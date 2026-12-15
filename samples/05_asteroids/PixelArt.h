@@ -47,8 +47,8 @@ class PixelArt {
               bool center = false) const;
 
   private:
-    tour::asset::SpriteSet m_spriteSet;
-    tour::asset::SpriteSet m_fontSet;
+    tour::SpriteSet m_spriteSet;
+    tour::SpriteSet m_fontSet;
     smvk::Holder<smvk::TextureHandle> m_sprites{};
     smvk::Holder<smvk::TextureHandle> m_font{};
 };

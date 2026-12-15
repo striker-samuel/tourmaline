@@ -117,9 +117,9 @@ int main() {
 
     // Authored SpriteSets reuse their host-owned atlas; named UVs are
     // converted without packing pixels or allocating a second atlas.
-    asset::SpriteSet atlas;
+    tour::SpriteSet atlas;
     std::string err;
-    CHECK(asset::ParseSpriteSetText(R"(spriteset 1
+    CHECK(tour::ParseSpriteSetText(R"(spriteset 1
 texture content/ui/panels.png
 size 128 64
 sprite panel 16 8 40 30 border 6 5 10 7

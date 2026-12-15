@@ -8,14 +8,14 @@
 #include <string>
 #include <string_view>
 
-static bool Read(const std::string& path, tour::asset::SpriteSet& sprites) {
+static bool Read(const std::string& path, tour::SpriteSet& sprites) {
     std::ifstream file(path);
     if (!file)
         return false;
     const std::string content((std::istreambuf_iterator<char>(file)),
                               std::istreambuf_iterator<char>());
     std::string err;
-    if (!tour::asset::ParseSpriteSetText(content, sprites, err)) {
+    if (!tour::ParseSpriteSetText(content, sprites, err)) {
         std::cerr << path << ": " << err << "\n";
         return false;
     }
@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
     if (argc != 2)
         return 1;
     const std::string dir = argv[1];
-    tour::asset::SpriteSet sprites, font;
+    tour::SpriteSet sprites, font;
     if (!Read(dir + "/sprites.spriteset", sprites) || !Read(dir + "/font.spriteset", font))
         return 2;
     const auto* ship = sprites.Find("ship_31");

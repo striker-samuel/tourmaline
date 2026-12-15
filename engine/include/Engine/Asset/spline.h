@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 // Uniform Catmull-Rom spline. Points are in caller-defined local/world space.
 // Open curves clamp their end control points; closed curves wrap around.
@@ -123,4 +123,4 @@ struct CatmullRomWeights {
     return length;
 }
 
-} // namespace tour::asset
+} // namespace tour

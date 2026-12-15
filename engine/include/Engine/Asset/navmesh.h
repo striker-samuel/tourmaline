@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 struct NavPoint {
     double x = 0.0, y = 0.0, z = 0.0;
@@ -258,4 +258,4 @@ inline bool FindNavPath(const NavMeshAsset& mesh,
     return true;
 }
 
-} // namespace tour::asset
+} // namespace tour

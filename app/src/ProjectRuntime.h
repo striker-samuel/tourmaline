@@ -8,7 +8,7 @@
 // the paks' own "#ids" identity tables mirror them at run time. This
 // class bridges the two: it OWNS the manifest (the pure release
 // pointer) and ONE
-// tour::asset::ContentRegistry — the single content-resolution
+// tour::ContentRegistry — the single content-resolution
 // authority where BOTH the stable-id form and the logical-path form
 // converge on the same effective provider (ReadAsset(id) and
 // ReadAssetByPath(kind, path) agree; an override serving a path wins
@@ -87,17 +87,17 @@ class ProjectRuntime {
     // convergent byte lanes. The public seam for layers that resolve
     // by PATH (the cross-pak texture resolver, the scene-aware audio)
     // — everything the id form sees, the path form sees too.
-    [[nodiscard]] tour::asset::ContentRegistry& Registry() {
+    [[nodiscard]] tour::ContentRegistry& Registry() {
         return m_registry;
     }
-    [[nodiscard]] const tour::asset::ContentRegistry& Registry() const {
+    [[nodiscard]] const tour::ContentRegistry& Registry() const {
         return m_registry;
     }
     // The canonical record for a stable id (nullptr = the id is not
     // in this build — a version skew between the compiled header and
     // the packaged content; fail loudly, never guess). The RECORD is
     // identity; provider selection answers "who supplies it NOW".
-    [[nodiscard]] const tour::asset::ContentRecord* Asset(uint64_t id) const {
+    [[nodiscard]] const tour::ContentRecord* Asset(uint64_t id) const {
         return m_registry.Find(id);
     }
 
@@ -238,7 +238,7 @@ class ProjectRuntime {
     // pager lane).
     // The per-pak backend/pager caches the façade used to own live
     // HERE now (one image + one pager per archive, on the provider).
-    tour::asset::ContentRegistry m_registry;
+    tour::ContentRegistry m_registry;
     bool m_compiledCatalogAttached = false;
 };
 

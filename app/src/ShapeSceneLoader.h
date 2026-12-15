@@ -21,8 +21,8 @@ inline bool LoadPackedShapePlacements(const std::string& placementText,
                                       tour::renderer::ShapeScene& shapes,
                                       std::string& error,
                                       const glm::mat4& sceneFrame = glm::mat4(1.0f)) {
-    tour::asset::Doc doc;
-    if (!tour::asset::LoadTourFromString(placementText, doc, error)) {
+    tour::Doc doc;
+    if (!tour::LoadTourFromString(placementText, doc, error)) {
         error = "invalid packed shape placements: " + error;
         return false;
     }

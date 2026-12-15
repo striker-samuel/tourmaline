@@ -198,7 +198,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     std::string* err = nullptr,
     uint32_t sceneIndex = 0,
     TextureStreamer* streamer = nullptr,
-    std::shared_ptr<const tour::asset::PakImage> imagePin = {},
+    std::shared_ptr<const tour::PakImage> imagePin = {},
     const ExternalTextureResolver* externalTexture = nullptr,
     size_t sceneNodeBudget = 0,
     size_t textureMaxThreads = 0,
@@ -257,7 +257,7 @@ bool ParseSceneBlob(
 // name) calls the setter before loading. Set once at startup, before
 // the first load - no locking by contract (same shape as
 // smvk::StrictResources).
-namespace tour::asset {
+namespace tour {
 void SetSceneNodeNamesWanted(bool wanted);
 bool SceneNodeNamesWanted();
-} // namespace tour::asset
+} // namespace tour

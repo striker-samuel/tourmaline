@@ -4,7 +4,7 @@
 #include <cassert>
 #include <limits>
 #include <string>
-using namespace tour::asset;
+using namespace tour;
 int main() {
     std::string error;
     for (ShapeKind kind : {ShapeKind::Spline,

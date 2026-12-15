@@ -35,7 +35,7 @@ class StateMachineGraphEditor {
 
   private:
     struct Snapshot {
-        tour::asset::StateMachineAsset doc;
+        tour::StateMachineAsset doc;
         graphui::CanvasState canvas;
     };
     void PushUndo();
@@ -46,7 +46,7 @@ class StateMachineGraphEditor {
     void RemoveParameter(uint32_t index);
     void DrawParams();
     void DrawSelection();
-    tour::asset::StateMachineAsset m_doc;
+    tour::StateMachineAsset m_doc;
     graphui::CanvasState m_canvas;
     std::string m_path, m_error;
     std::array<char, 1024> m_pathField{};

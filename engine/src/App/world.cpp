@@ -67,7 +67,7 @@ WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
                                   const PakReader& reader,
                                   uint32_t sceneIndex,
                                   ::smvk::TextureStreamer* streamer,
-                                  std::shared_ptr<const asset::PakImage> imagePin,
+                                  std::shared_ptr<const tour::PakImage> imagePin,
                                   const ExternalTextureResolver* externalTexture) {
     std::string err;
     auto cluster = DeserializeCluster(ctx,
@@ -1039,7 +1039,7 @@ uint64_t World::InstantiateSceneHierarchy(
     const ::tour::TransformHierarchy& source,
     uint64_t sceneAssetId,
     const glm::dmat4& placement,
-    std::vector<tour::asset::AssetLease> assets,
+    std::vector<tour::AssetLease> assets,
     std::string& err,
     const tour::WorldSceneResourceMap* bindings) {
     err.clear();

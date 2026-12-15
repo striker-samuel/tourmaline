@@ -370,7 +370,7 @@ void WorldPage::ReleaseTextureSources() {
     textureSources_.Clear();
 }
 
-void WorldPage::PinPakImage(std::shared_ptr<const tour::asset::PakImage> image) {
+void WorldPage::PinPakImage(std::shared_ptr<const tour::PakImage> image) {
     pakImagePin_ = std::move(image);
 }
 

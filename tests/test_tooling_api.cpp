@@ -83,15 +83,15 @@ int main() {
 
     // Real file-backed SMP8 reader smoke test: this checks the shared
     // engine's TOC parsing and the #ids parser, not a duplicate reader.
-    tour::asset::PakWriter writer;
-    const std::vector<tour::asset::PakAssetIdRow> ids = {
-        {0x1001, static_cast<uint8_t>(tour::asset::PakAssetKind::Scene),
+    tour::PakWriter writer;
+    const std::vector<tour::PakAssetIdRow> ids = {
+        {0x1001, static_cast<uint8_t>(tour::PakAssetKind::Scene),
          "content/scenes/main.tour", "main"}};
     Check(writer.AddBlob(
-              tour::asset::PakAssetKind::Identity, "#ids", tour::asset::WriteAssetIdsBlob(ids)),
+              tour::PakAssetKind::Identity, "#ids", tour::WriteAssetIdsBlob(ids)),
           "identity page added to synthetic SMP8 pak");
     Check(writer.AddBlob(
-              tour::asset::PakAssetKind::Sound, "content/audio/tone.wav", {82, 73, 70, 70}),
+              tour::PakAssetKind::Sound, "content/audio/tone.wav", {82, 73, 70, 70}),
           "sound page added to synthetic SMP8 pak");
     const fs::path pakPath = root / "world-1234.pak";
     const auto bytes = writer.Finalize();

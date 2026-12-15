@@ -21,7 +21,7 @@
 #include <limits>
 #include <sstream>
 
-namespace tour::asset {
+namespace tour {
 
 namespace {
 
@@ -61,7 +61,7 @@ glm::vec4 CatmullRom4(const glm::vec4& p0,
 } // namespace
 
 glm::vec4 SampleTrack(const Track& track, double t) {
-    const std::vector<Key>& keys = track.keys;
+    const std::vector<AnimKey>& keys = track.keys;
     if (keys.empty())
         return glm::vec4(0.0f);
     if (keys.size() == 1 || t <= keys.front().t)
@@ -77,8 +77,8 @@ glm::vec4 SampleTrack(const Track& track, double t) {
         else
             hi = mid;
     }
-    const Key& k0 = keys[lo];
-    const Key& k1 = keys[hi];
+    const AnimKey& k0 = keys[lo];
+    const AnimKey& k1 = keys[hi];
     const float span = float(k1.t - k0.t);
     const float f = span > 1e-12f ? float(t - k0.t) / span : 0.0f;
     switch (track.spline) {
@@ -86,8 +86,8 @@ glm::vec4 SampleTrack(const Track& track, double t) {
         return k0.v;
     case Spline::CatmullRom: {
         // First/last duplicated at the ends (the uniform CR contract).
-        const Key& km1 = lo > 0 ? keys[lo - 1] : k0;
-        const Key& k2 = hi + 1 < keys.size() ? keys[hi + 1] : k1;
+        const AnimKey& km1 = lo > 0 ? keys[lo - 1] : k0;
+        const AnimKey& k2 = hi + 1 < keys.size() ? keys[hi + 1] : k1;
         glm::vec4 v = CatmullRom4(km1.v, k0.v, k1.v, k2.v, f);
         if (track.channel == Channel::Rotate)
             v = QuatNormalize(v);
@@ -224,7 +224,7 @@ bool SaveTourAnim(const std::string& path, const AnimDoc& doc, std::string& err)
             if (!t.name.empty())
                 o << " -name \"" << t.name << "\"";
             o << " -attr " << attr << " -interp " << interp << ";\n";
-            for (const Key& k : t.keys) {
+            for (const AnimKey& k : t.keys) {
                 o << "  " << k.t << "  " << k.v.x << " " << k.v.y << " " << k.v.z << " " << k.v.w
                   << ";\n";
             }
@@ -464,7 +464,7 @@ bool LoadTourAnimText(const std::string& text,
             blend->keys.push_back(key);
             continue;
         }
-        // Key line: "t v0 v1 v2 [v3];" - 4 values for rotate (unit quat
+        // AnimKey line: "t v0 v1 v2 [v3];" - 4 values for rotate (unit quat
         // xyzw), 3 for translate/scale.
         if (track) {
             std::istringstream ls(line);
@@ -475,7 +475,7 @@ bool LoadTourAnimText(const std::string& text,
                 continue;
             }
             (ls >> v.w); // optional 4th (rotate); keep w=1 default for T/S
-            Key k{};
+            AnimKey k{};
             k.t = t;
             k.v = v;
             if (track->channel == Channel::Rotate) {
@@ -516,4 +516,4 @@ bool LoadTourAnimText(const std::string& text,
     return true;
 }
 
-} // namespace tour::asset
+} // namespace tour

@@ -97,7 +97,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 enum class AudioNodeType : uint32_t {
     Source = 1,
@@ -233,4 +233,4 @@ bool ParseAudioGraphText(const std::string& text,
 // The reserved edge target naming the graph exit (not a node).
 inline constexpr const char* kAudioGraphOutput = "output";
 
-} // namespace tour::asset
+} // namespace tour

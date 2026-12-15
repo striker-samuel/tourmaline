@@ -19,7 +19,7 @@ struct AudioGraphs::Lane {
     tour::audio::AudioEngine* engine = nullptr;
     app::ProjectRuntime* session = nullptr;
     // The parsed doc per graph id (immutable + shared once parsed).
-    std::map<uint64_t, std::shared_ptr<const tour::asset::AudioGraphDoc>> docs;
+    std::map<uint64_t, std::shared_ptr<const tour::AudioGraphDoc>> docs;
     // The decoded clip per sound VFS path (shared across instances).
     std::map<std::string, tour::audio::ClipHandle> clips;
 };
@@ -77,14 +77,14 @@ tour::audio::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* er
     // The record gate: the id must name an AudioGraph-kind asset (a
     // wrong-kind id fails loudly instead of parsing some other kind's
     // bytes).
-    const tour::asset::ContentRecord* record = m_session.Asset(graphId);
+    const tour::ContentRecord* record = m_session.Asset(graphId);
     if (!record)
         return fail("no asset record for id " + idHex(graphId));
     if (record->kind != smvk::kCatalogKindAudioGraph)
         return fail("asset " + idHex(graphId) + " is not an audiograph (kind " +
                     std::string(smvk::CatalogKindToString(record->kind)) + ")");
     // The parsed doc (cached — one parse serves every instance).
-    std::shared_ptr<const tour::asset::AudioGraphDoc> doc;
+    std::shared_ptr<const tour::AudioGraphDoc> doc;
     if (const auto it = m_lane->docs.find(graphId); it != m_lane->docs.end()) {
         doc = it->second;
     } else {
@@ -93,9 +93,9 @@ tour::audio::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* er
         if (!bytes || bytes->empty())
             return fail("the audiograph bytes are unserved: " + rerr);
         const std::string text(bytes->begin(), bytes->end());
-        auto parsed = std::make_shared<tour::asset::AudioGraphDoc>();
+        auto parsed = std::make_shared<tour::AudioGraphDoc>();
         std::string perr;
-        if (!tour::asset::ParseAudioGraphText(text, *parsed, perr))
+        if (!tour::ParseAudioGraphText(text, *parsed, perr))
             return fail("the audiograph failed to parse (" + perr +
                         " — a cook-time gate should have caught this)");
         doc = parsed;

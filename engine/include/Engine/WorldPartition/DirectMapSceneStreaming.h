@@ -35,7 +35,7 @@ namespace engine::worldpartition {
 
 struct DirectScenePayload {
     std::shared_ptr<const ::tour::TransformHierarchy> scene;
-    std::vector<tour::asset::AssetLease> assets;
+    std::vector<tour::AssetLease> assets;
     tour::WorldSceneResourceMap resources;
 };
 

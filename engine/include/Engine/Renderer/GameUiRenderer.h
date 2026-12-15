@@ -101,7 +101,7 @@ class GameUiRenderer final : public engine::IRenderer {
     // Draw an authored sprite region from an already loaded host-owned atlas.
     // Returns false for an unknown sprite, invalid geometry, or insufficient
     // rectangle capacity. Trimmed regions draw their visible crop into bounds.
-    [[nodiscard]] bool DrawSprite(const asset::SpriteSet& set,
+    [[nodiscard]] bool DrawSprite(const tour::SpriteSet& set,
                                   std::string_view name,
                                   UiRect2D bounds,
                                   smvk::TextureHandle texture,
@@ -112,7 +112,7 @@ class GameUiRenderer final : public engine::IRenderer {
     // corners and stretched edges/center. Tiny targets proportionally shrink
     // the destination borders; the source UV borders remain unchanged.
     // With zero borders this is equivalent to DrawSprite.
-    [[nodiscard]] bool DrawNineSlice(const asset::SpriteSet& set,
+    [[nodiscard]] bool DrawNineSlice(const tour::SpriteSet& set,
                                      std::string_view name,
                                      UiRect2D bounds,
                                      smvk::TextureHandle texture,

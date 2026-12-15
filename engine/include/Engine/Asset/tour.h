@@ -90,7 +90,7 @@ using ::tour::WorldPage;
 // GONE: it declared a ::Scene distinct from tour::Scene and
 // relied on elaborated-lookup merging with scene.h's global compat
 // alias (included above). The signatures below say tour::Scene.
-namespace tour::asset {
+namespace tour {
 
 inline constexpr int kTourVersion = 1;
 
@@ -844,7 +844,7 @@ bool ExportSettingsFromDoc(const Doc& doc,
                            ::tour::SceneExportSettings& out,
                            std::string* warnOut = nullptr);
 
-} // namespace tour::asset
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the .tour
 // document model is ENGINE-OWNED and lives in tour::asset. The
@@ -853,5 +853,5 @@ bool ExportSettingsFromDoc(const Doc& doc,
 // sites move. THE NAME COLLISION DISSOLVES: unqualified tour:: inside
 // namespace smvk no longer finds a sibling tour namespace here.
 namespace smvk {
-namespace tour = ::tour::asset;
+namespace tour = ::tour;
 }

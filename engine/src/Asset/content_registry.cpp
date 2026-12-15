@@ -14,7 +14,7 @@
 #include <filesystem>
 #include <sstream>
 
-namespace tour::asset {
+namespace tour {
 
 namespace {
 
@@ -804,4 +804,4 @@ uint64_t ContentRegistry::RecordFingerprint() const {
     return smvk::ComputeCatalogFingerprint(ids.data(), kinds.data(), paths.data(), ids.size());
 }
 
-} // namespace tour::asset
+} // namespace tour

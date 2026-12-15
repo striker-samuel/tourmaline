@@ -88,7 +88,7 @@ namespace tour {
 struct TransformHierarchy;
 }
 
-namespace tour::asset {
+namespace tour {
 
 inline constexpr int kTourAnimVersion = 1;
 
@@ -110,7 +110,7 @@ enum class Channel : uint8_t {
 // One spline key: t seconds from clip start; v = the channel value
 // (xyz for Translate/Scale, unit quaternion xyzw for Rotate —
 // normalized at load, sign-fixed to its predecessor for shortest path).
-struct Key {
+struct AnimKey {
     double t = 0.0;
     glm::vec4 v{0.0f};
 };
@@ -120,7 +120,7 @@ struct Track {
     uint32_t joint = 0; // cluster-space joint (glTF node) id
     Channel channel = Channel::Translate;
     Spline spline = Spline::Linear;
-    std::vector<Key> keys;
+    std::vector<AnimKey> keys;
     std::string name; // recorded joint name (verify-only, like .tour)
 };
 
@@ -236,12 +236,12 @@ void BuildSkinPalette(const tour::TransformHierarchy& scene,
     BuildSkinPaletteInto(scene, skeleton, palette);
 }
 
-} // namespace tour::asset
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit): the .tourAnim model is
 // ENGINE-OWNED and lives in tour::asset (with the .tour model). The
 // namespace alias keeps every existing smvk::touranim:: spelling
 // resolving.
 namespace smvk {
-namespace touranim = ::tour::asset;
+namespace touranim = ::tour;
 }

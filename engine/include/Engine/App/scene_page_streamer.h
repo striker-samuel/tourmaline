@@ -66,9 +66,9 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
                       std::shared_ptr<const smvk::PakBackend> backend,
                       smvk::ResourceManager& ctx,
                       smvk::TextureStreamer* sceneStreamer,
-                      std::shared_ptr<const asset::PakImage> imagePin,
+                      std::shared_ptr<const tour::PakImage> imagePin,
                       const smvk::ExternalTextureResolver* externalTexture,
-                      asset::WorldManifestView manifest,
+                      tour::WorldManifestView manifest,
                       uint32_t entryScene,
                       glm::vec3 cameraPos = {},
                       glm::vec3 viewDir = {})
@@ -604,9 +604,9 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
     std::shared_ptr<const smvk::PakBackend> backend_;
     smvk::ResourceManager& ctx_;
     smvk::TextureStreamer* sceneStreamer_;
-    std::shared_ptr<const asset::PakImage> imagePin_;
+    std::shared_ptr<const tour::PakImage> imagePin_;
     const smvk::ExternalTextureResolver* externalTexture_;
-    asset::WorldManifestView manifest_; // fixed-size, offset-indexed (no copy)
+    tour::WorldManifestView manifest_; // fixed-size, offset-indexed (no copy)
     std::vector<WorldPage*> loaded_;    // sceneIndex -> registered page (flat index)
     std::vector<bool> dispatched_;      // sceneIndex -> queued/in-flight on a bin
     uint32_t entryScene_ = 0;

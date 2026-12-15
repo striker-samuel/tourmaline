@@ -32,9 +32,7 @@ namespace tour {
 
 struct World;
 
-namespace asset {
 class PakImage; // pak.h (forward: PinPakImage / pakImagePin_ need only the pointer)
-} // namespace asset
 
 template <typename HandleT> struct AssetRef;
 
@@ -274,7 +272,7 @@ struct WorldPage {
     // need a table keyed by mesh, deliberately deferred). The
     // per-mesh PackedSkinInfluences streams (mesh.h, binding 2) index the
     // Skeleton's joint table; the palette build
-    // (asset::BuildSkinPalette) evaluates it per frame.
+    // (tour::BuildSkinPalette) evaluates it per frame.
     //
     // The importer records (mesh, glTF skin) pairs during the node
     // walk, then patches the retained uploads' skin streams in a POST
@@ -284,7 +282,7 @@ struct WorldPage {
     // both (the mesh blob's trailing skin-stream section + the scene
     // blob's trailing skeleton section).
     // ------------------------------------------------------------------
-    asset::Skeleton skeleton;
+    tour::Skeleton skeleton;
     bool hasSkeleton = false;
     // Patches a retained upload's PackedSkinInfluences stream (the import post
     // pass; also the deserializer on load). No-op when uploads are
@@ -400,7 +398,7 @@ struct WorldPage {
     // Untracked joints/channels keep the loaded (bind-pose) locals.
     // Returns false (no palette) when no clip or no skeleton.
     // ------------------------------------------------------------------
-    void SetAnimClip(asset::Clip clip);
+    void SetAnimClip(tour::Clip clip);
     [[nodiscard]] bool HasAnimClip() const {
         return animClip_.has_value();
     }
@@ -573,7 +571,7 @@ struct WorldPage {
     // keeps the payloads alive as long as the cluster — the streamer
     // contract for RegisterExisting (payload must outlive the
     // registration) is satisfied while the cluster lives.
-    void PinPakImage(std::shared_ptr<const tour::asset::PakImage> image);
+    void PinPakImage(std::shared_ptr<const tour::PakImage> image);
 
     // ---- Geometry LOD streaming (Renderer/geometry_streamer.h) ----------
     // A DEFERRED LOD sibling: cooked, metadata-registered (GetMeshLod
@@ -698,7 +696,7 @@ struct WorldPage {
     // offsets, see RegisterImpostorProxy). Load-time only.
     std::unordered_map<uint32_t, smvk::ImpostorProxy> impostorProxies_;
     // Pak-image pin for borrowed texture payloads (see PinPakImage).
-    std::shared_ptr<const tour::asset::PakImage> pakImagePin_;
+    std::shared_ptr<const tour::PakImage> pakImagePin_;
     // Bake payloads by VFS path (see the public block): borrowed spans
     // point into pakImagePin_, owned vectors cover LZ4 entries +
     // runtime injections.
@@ -729,7 +727,7 @@ struct WorldPage {
     bool skinnedGpuValid_ = false;
     // The animation driver state: the attached clip + the time
     // cursor (seconds, looping the clip duration).
-    std::optional<asset::Clip> animClip_;
+    std::optional<tour::Clip> animClip_;
     double animTime_ = 0.0;
     bool offlineMode_ = false;
     uint32_t offlineNextTextureId_ = 0;

@@ -30,7 +30,7 @@
 // independent RENDERING is the v1 limit (one pose per cluster — the
 // per-draw palette table is the documented renderer follow-up).
 //
-// CLIPS are asset::Clip values (loaded through the .tourAnim
+// CLIPS are tour::Clip values (loaded through the .tourAnim
 // channel — LoadTourAnimText; the AnimationClipKey catalog bucket +
 // the LoadAnimation asset surface are the follow-up that makes
 // `anim.Play(project::animations::Idle)` resolve bytes by id). Clips
@@ -60,7 +60,7 @@ struct World;
 // + the crossfade target). `cursor` advances by dt*speed (looping
 // wraps at the clip duration; one-shots clamp and retire).
 struct AnimatorLayer {
-    asset::Clip clip;
+    tour::Clip clip;
     double cursor = 0.0;
     float weight = 1.0f; // the blend weight (crossfade ramps it)
     bool loop = true;
@@ -101,11 +101,11 @@ void AdvanceAnimator(AnimatorState& state, float dt);
 
 // Starts/restarts a clip (loop = wrap at duration). A running clip is
 // replaced (the classic Play semantics — no fade).
-void AnimatorPlay(AnimatorState& state, asset::Clip clip, bool loop);
+void AnimatorPlay(AnimatorState& state, tour::Clip clip, bool loop);
 // Cross-fades to a clip over fadeSeconds (the running clip's weight
 // ramps down as the target's ramps up; the fade completes by
 // replacement). fadeSeconds <= 0 = an immediate Play.
-void AnimatorCrossFade(AnimatorState& state, asset::Clip clip, float fadeSeconds);
+void AnimatorCrossFade(AnimatorState& state, tour::Clip clip, float fadeSeconds);
 
 // The lightweight FACADE over World-owned state (the public API the
 // gameplay examples drive — every operation validates the handle and
@@ -117,8 +117,8 @@ class Animator {
     Animator(World& world, smvk::AnimatorHandle handle) : m_world(&world), m_handle(handle) {}
 
     [[nodiscard]] explicit operator bool() const;
-    void Play(asset::Clip clip, bool loop = true);
-    void CrossFade(asset::Clip clip, float fadeSeconds);
+    void Play(tour::Clip clip, bool loop = true);
+    void CrossFade(tour::Clip clip, float fadeSeconds);
     void SetSpeed(float speed);
     void Pause();
     void Resume();

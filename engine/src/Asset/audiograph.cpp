@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace tour::asset {
+namespace tour {
 
 namespace {
 
@@ -870,4 +870,4 @@ bool ParseAudioGraphText(const std::string& text,
     return true;
 }
 
-} // namespace tour::asset
+} // namespace tour

@@ -12,7 +12,7 @@
 #include <span>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 // Decoded RGBA8 texel data (uint8, row-major, 4 channels). RGB is the RAW
 // decoded byte stream (post-Basis-transcode; the KTX2 transfer function is
@@ -31,4 +31,4 @@ struct DecodedRgba8 {
 // components (the same acceptance rules as GiAverageKtxTexel).
 std::optional<DecodedRgba8> DecodeKtx2ToRgba8(std::span<const uint8_t> ktxBytes, uint32_t maxDim);
 
-} // namespace tour::asset
+} // namespace tour

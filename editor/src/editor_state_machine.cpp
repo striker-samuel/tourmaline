@@ -25,7 +25,7 @@
 #endif
 
 namespace editor {
-using namespace tour::asset;
+using namespace tour;
 namespace {
 namespace fs = std::filesystem;
 

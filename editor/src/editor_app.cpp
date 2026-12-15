@@ -1292,7 +1292,7 @@ bool EditorApp::TryLoadGiVolumes() {
     // The project is a loose content provider. Discover and read through
     // ContentRegistry, the same resolver used by the deployed runtime:
     // no stem-based guesses or second filesystem/manifest scanner.
-    tour::asset::ContentRegistry content;
+    tour::ContentRegistry content;
     std::string discoveryError;
     if (m_projectRoot.empty() ||
         !content.AddLooseOverride("editor-project", m_projectRoot, discoveryError)) {

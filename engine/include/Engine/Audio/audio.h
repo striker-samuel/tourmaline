@@ -43,7 +43,7 @@
 //   inst.set("wind", 0.75f);                  // an exposed parameter
 //   inst.crossFade(stormOrdinal, 2.0f);       // an authored cue
 //   inst.stop();
-// The DOC is an immutable authored asset (tour::asset::AudioGraphDoc,
+// The DOC is an immutable authored asset (tour::AudioGraphDoc,
 // engine/Engine/Asset/audiograph.h); the instance owns its copy. Clip
 // resolution (sound VFS path -> ClipHandle) runs on the CALLER thread
 // BEFORE the create command — pak reads + WAV decode never touch the
@@ -204,7 +204,7 @@ class AudioEngine {
     // next chunk boundary. The instance OWNS its doc copy.
     // `doc` must have passed ParseAudioGraphText (the parser's
     // structural guarantees are the build's preconditions).
-    smvk::AudioInstanceHandle CreateInstance(const asset::AudioGraphDoc& doc,
+    smvk::AudioInstanceHandle CreateInstance(const tour::AudioGraphDoc& doc,
                                              AudioClipResolver resolver,
                                              void* resolverUser,
                                              std::string* err = nullptr);
@@ -252,7 +252,7 @@ class AudioEngine {
         bool alive = false;
         // The control-side doc mirror (name -> ordinal lookups for the
         // facade). The mixer-side state owns its own reference.
-        std::shared_ptr<const asset::AudioGraphDoc> doc;
+        std::shared_ptr<const tour::AudioGraphDoc> doc;
     };
     // Legacy command queue shape (POD-ish; instance commands carry
     // indices into the registries).

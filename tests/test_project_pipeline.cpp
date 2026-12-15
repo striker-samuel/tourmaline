@@ -2861,7 +2861,7 @@ void TestBuildPlanExecutor() {
                 // in the SHARED pak, ids from the kind ranges, owners
                 // named by their published (content-addressed) files.
                 // The same discovery the runtime's session runs.
-                tour::asset::ContentRegistry disc;
+                tour::ContentRegistry disc;
                 bool discOk = true;
                 for (const std::string& pak : manifest.paks) {
                     std::string dErr;
@@ -2875,9 +2875,9 @@ void TestBuildPlanExecutor() {
                     }
                 }
                 {
-                    const tour::asset::ContentRecord* scene = disc.Find(0x1000);
-                    const tour::asset::ContentRecord* tex = disc.Find(0x2000);
-                    const tour::asset::ContentRecord* mesh = disc.Find(0x3000);
+                    const tour::ContentRecord* scene = disc.Find(0x1000);
+                    const tour::ContentRecord* tex = disc.Find(0x2000);
+                    const tour::ContentRecord* mesh = disc.Find(0x3000);
                     Check(
                         discOk && disc.RecordCount() == 3 && scene &&
                             scene->kind == smvk::kCatalogKindScene &&
@@ -4211,12 +4211,12 @@ void TestProjectHeaderStamp() {
         const std::string pakName = "thing-0123456789abcdef.pak";
         {
             smvk::PakWriter w;
-            const std::vector<::tour::asset::PakAssetIdRow> idRows = {
+            const std::vector<::tour::PakAssetIdRow> idRows = {
                 {0x1000, smvk::kCatalogKindScene, "content/scenes/thing.tour", "thing"},
             };
             w.AddBlob(smvk::PakAssetKind::Identity,
-                      ::tour::asset::kPakAssetIdsPath,
-                      ::tour::asset::WriteAssetIdsBlob(idRows));
+                      ::tour::kPakAssetIdsPath,
+                      ::tour::WriteAssetIdsBlob(idRows));
             const std::vector<uint8_t> image = w.Finalize();
             // (Close BEFORE the backdate — see the source above.)
             std::ofstream f(dir / pakName, std::ios::binary | std::ios::trunc);

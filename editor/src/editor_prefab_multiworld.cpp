@@ -936,7 +936,7 @@ void EditorApp::DrawPrefabWindow() {
                         cluster.m_hierarchy.localTransform = m_prefabAnimationRest;
                         ::tour::recalculateGlobalTransforms(cluster.m_hierarchy);
                     }
-                    cluster.SetAnimClip(tour::asset::Clip{});
+                    cluster.SetAnimClip(tour::Clip{});
                 }
                 m_prefabAnimationPreview = false;
                 m_prefabAnimationPlaying = false;

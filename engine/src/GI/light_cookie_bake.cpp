@@ -41,7 +41,7 @@ inline glm::vec3 EmitterJitter(const glm::vec3& origin,
 } // namespace
 
 bool BakeSpotLightCookie(World& world,
-                         const tour::asset::LightCookieBake& recipe,
+                         const tour::LightCookieBake& recipe,
                          LightCookieBakeResult& out,
                          std::string& err) {
     out = LightCookieBakeResult{};

@@ -25,7 +25,7 @@ namespace tour::mem {
 class LinearAllocator; // the streaming staging buffer's reserved-memory allocator
 } // namespace tour::mem
 
-namespace tour::asset {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -873,40 +873,40 @@ class PakBackend final : public smvk::IVfsBackend {
     std::string name_;
 };
 
-} // namespace tour::asset
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the pak
 // format is ENGINE-OWNED and lives in tour::asset; the smvk aliases
 // keep the existing call sites compiling through the consumer
 // migration.
 namespace smvk {
-using ::tour::asset::AppendPakBlobs;
-using ::tour::asset::BuildTextureDigest;
-using ::tour::asset::BuildTexturePayload;
-using ::tour::asset::BuildTexturePayloadV4;
-using ::tour::asset::kPakFooterMagic;
-using ::tour::asset::kPakMagic;
-using ::tour::asset::kPakMeshPlanPath;
-using ::tour::asset::PakAppendInfo;
-using ::tour::asset::PakAssetKind;
-using ::tour::asset::PakBackend;
-using ::tour::asset::PakCrc32;
-using ::tour::asset::PakCrc32Combine;
-using ::tour::asset::PakCrc32Parallel;
-using ::tour::asset::PakEntryFlag_Lz4;
-using ::tour::asset::PakEntryFlag_None;
-using ::tour::asset::PakEntryFlags;
-using ::tour::asset::PakHashPath;
-using ::tour::asset::PakMeshPlanFamily;
-using ::tour::asset::PakMeshPlanMember;
-using ::tour::asset::PakReader;
-using ::tour::asset::PakServeVfsBytes;
-using ::tour::asset::PakTexturePayload;
-using ::tour::asset::PakTocEntry;
-using ::tour::asset::PakWriter;
-using ::tour::asset::ParseMeshPlanBlob;
-using ::tour::asset::ParseTextureDigest;
-using ::tour::asset::ParseTexturePayload;
-using ::tour::asset::ParseTexturePayloadV4;
-using ::tour::asset::WriteMeshPlanBlob;
+using ::tour::AppendPakBlobs;
+using ::tour::BuildTextureDigest;
+using ::tour::BuildTexturePayload;
+using ::tour::BuildTexturePayloadV4;
+using ::tour::kPakFooterMagic;
+using ::tour::kPakMagic;
+using ::tour::kPakMeshPlanPath;
+using ::tour::PakAppendInfo;
+using ::tour::PakAssetKind;
+using ::tour::PakBackend;
+using ::tour::PakCrc32;
+using ::tour::PakCrc32Combine;
+using ::tour::PakCrc32Parallel;
+using ::tour::PakEntryFlag_Lz4;
+using ::tour::PakEntryFlag_None;
+using ::tour::PakEntryFlags;
+using ::tour::PakHashPath;
+using ::tour::PakMeshPlanFamily;
+using ::tour::PakMeshPlanMember;
+using ::tour::PakReader;
+using ::tour::PakServeVfsBytes;
+using ::tour::PakTexturePayload;
+using ::tour::PakTocEntry;
+using ::tour::PakWriter;
+using ::tour::ParseMeshPlanBlob;
+using ::tour::ParseTextureDigest;
+using ::tour::ParseTexturePayload;
+using ::tour::ParseTexturePayloadV4;
+using ::tour::WriteMeshPlanBlob;
 } // namespace smvk

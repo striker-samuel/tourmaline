@@ -350,7 +350,7 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
             if (!t.name.empty())
                 o << " -name \"" << t.name << "\"";
             o << " -attr " << attr << " -interp " << interp << ";\n";
-            for (const smvk::touranim::Key& k : t.keys)
+            for (const smvk::touranim::AnimKey& k : t.keys)
                 o << "  " << k.t << "  " << k.v.x << " " << k.v.y << " " << k.v.z
                   << ((t.channel == smvk::touranim::Channel::Rotate)
                           ? std::string(" ") + std::to_string(k.v.w)
@@ -2067,7 +2067,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 for (int c : native.nodes[n].children)
                     if (c >= 0 && c < int(parentOf.size()) && parentOf[size_t(c)] < 0)
                         parentOf[size_t(c)] = int(n);
-            std::map<int, std::map<int, std::vector<smvk::touranim::Key>>> rawByNode;
+            std::map<int, std::map<int, std::vector<smvk::touranim::AnimKey>>> rawByNode;
             for (const smvk::source::AnimationTrack& track : ga.tracks) {
                 if (track.node >= native.nodes.size() ||
                     track.channel == smvk::source::AnimationChannel::Weights)
@@ -2077,13 +2077,13 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                                                                                            : 0;
                 auto& dst = rawByNode[int(track.node)][chan];
                 for (const auto& value : track.keys) {
-                    smvk::touranim::Key key{};
+                    smvk::touranim::AnimKey key{};
                     key.t = value.time;
                     key.v = value.value;
                     dst.push_back(key);
                 }
             }
-            auto rawTrackAt = [](const std::vector<smvk::touranim::Key>& ks,
+            auto rawTrackAt = [](const std::vector<smvk::touranim::AnimKey>& ks,
                                  double t) -> glm::vec4 {
                 if (ks.empty())
                     return glm::vec4(0.0f);
@@ -2260,7 +2260,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                     }
                 }
                 for (const smvk::source::AnimationKey& srcKey : ch.keys) {
-                    smvk::touranim::Key key{};
+                    smvk::touranim::AnimKey key{};
                     key.t = srcKey.time;
                     lastT = std::max(lastT, key.t);
                     if (t.channel == smvk::touranim::Channel::Rotate) {

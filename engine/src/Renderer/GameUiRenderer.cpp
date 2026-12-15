@@ -73,7 +73,7 @@ std::vector<GameUiPreparedRect> PrepareGameUiRects(std::span<const UiDrawRect2D>
 
 // SpriteSet is metadata only: callers keep owning/loading the atlas texture.
 // No repacking or extra descriptor is required for atlas-backed GameUI rects.
-bool GameUiRenderer::DrawSprite(const asset::SpriteSet& set,
+bool GameUiRenderer::DrawSprite(const tour::SpriteSet& set,
                                 std::string_view name,
                                 UiRect2D bounds,
                                 smvk::TextureHandle texture,
@@ -105,7 +105,7 @@ bool GameUiRenderer::DrawSprite(const asset::SpriteSet& set,
     return true;
 }
 
-bool GameUiRenderer::DrawNineSlice(const asset::SpriteSet& set,
+bool GameUiRenderer::DrawNineSlice(const tour::SpriteSet& set,
                                    std::string_view name,
                                    UiRect2D bounds,
                                    smvk::TextureHandle texture,

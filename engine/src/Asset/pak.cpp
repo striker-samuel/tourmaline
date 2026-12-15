@@ -33,7 +33,7 @@
 #include <unistd.h>
 #endif
 
-namespace tour::asset {
+namespace tour {
 // (namespace/RHI boundary audit) TU-LOCAL escape hatch: this impl TU
 // still spells the smvk names unqualified (ThreadPool,
 // TextureStreamMeta, VfsStat...); the header-level broad import is
@@ -2151,4 +2151,4 @@ std::string FoldPakLayouts(const std::string* pakNames,
     return Fnva64Hex(c);
 }
 
-} // namespace tour::asset
+} // namespace tour

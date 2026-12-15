@@ -27,7 +27,7 @@ struct ShapeInstanceHandle {
 };
 
 struct ShapeInstance {
-    asset::ShapeGeometry geometry;
+    tour::ShapeGeometry geometry;
     glm::mat4 worldFromLocal{1.0f};
     glm::vec3 color{1.0f};
     DebugDepthMode depth = DebugDepthMode::Tested;
@@ -39,15 +39,15 @@ class ShapeScene {
   public:
     static constexpr size_t MaxInstances = 4096;
 
-    [[nodiscard]] ShapeInstanceHandle Add(const asset::ShapeAsset& asset,
+    [[nodiscard]] ShapeInstanceHandle Add(const tour::ShapeAsset& asset,
                                           const glm::mat4& transform,
                                           const glm::vec3& color,
                                           std::string& error,
                                           DebugDepthMode depth = DebugDepthMode::Tested) {
-        asset::ShapeGeometry geometry;
-        if (!asset::TessellateShape(asset, geometry, error))
+        tour::ShapeGeometry geometry;
+        if (!tour::TessellateShape(asset, geometry, error))
             return {};
-        if (geometry.topology == asset::ShapeGeometry::Topology::Triangles) {
+        if (geometry.topology == tour::ShapeGeometry::Topology::Triangles) {
             error = "persistent ShapeScene supports splines and point clouds only";
             return {};
         }
@@ -79,8 +79,8 @@ class ShapeScene {
                                                const glm::vec3& color,
                                                std::string& error,
                                                DebugDepthMode depth = DebugDepthMode::Tested) {
-        asset::ShapeAsset shape;
-        if (!asset::ParseShapeAsset(text, shape, error))
+        tour::ShapeAsset shape;
+        if (!tour::ParseShapeAsset(text, shape, error))
             return {};
         return Add(shape, transform, color, error, depth);
     }
@@ -188,13 +188,13 @@ class ShapeScene {
                 continue;
             const ShapeInstance& instance = slot.instance;
             const auto& mesh = instance.geometry;
-            const bool points = mesh.topology == asset::ShapeGeometry::Topology::Points;
+            const bool points = mesh.topology == tour::ShapeGeometry::Topology::Points;
             const size_t required = points ? mesh.vertices.size() : mesh.indices.size() / 2;
             const size_t remaining = points ? DebugDrawList::MaxPoints - draw.PointCount()
                                             : DebugDrawList::MaxLines - draw.Size();
             if (required > remaining)
                 continue;
-            auto transform = [&](const asset::ShapePoint& p) {
+            auto transform = [&](const tour::ShapePoint& p) {
                 return glm::vec3(instance.worldFromLocal * glm::vec4(p.x, p.y, p.z, 1.0f));
             };
             if (points) {

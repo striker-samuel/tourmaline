@@ -829,7 +829,7 @@ std::optional<GiTraceTexelData> GiDecodeKtxTexelData(std::span<const uint8_t> kt
     // consumer's linear-float conversion: RGB sRGB->linear, alpha RAW (the
     // MASK-cutout transmission test). The trace scene's per-hit textured-
     // albedo path (AlbedoAt) samples these at the interpolated hit UV.
-    const auto decoded = ::tour::asset::DecodeKtx2ToRgba8(ktxBytes, maxDim);
+    const auto decoded = ::tour::DecodeKtx2ToRgba8(ktxBytes, maxDim);
     if (!decoded)
         return std::nullopt;
     GiTraceTexelData out;

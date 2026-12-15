@@ -6,7 +6,7 @@
 #include <limits>
 #include <string>
 
-using namespace tour::asset;
+using namespace tour;
 
 // Hand-rolled runner (runs in every build config — plain `assert` is compiled
 // out under NDEBUG, which is exactly how the Release test tree is built).

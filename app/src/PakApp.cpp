@@ -210,7 +210,7 @@ int RunPakApp(PakAppConfig cfg) {
     // older paks the load cursor-skips them with no allocations. The
     // EDITOR never runs through RunPakApp - its own main keeps the
     // process default (names on, from the .tour replay).
-    tour::asset::SetSceneNodeNamesWanted(false);
+    tour::SetSceneNodeNamesWanted(false);
 
     // Early gate: an unknown --present value fails fast, BEFORE any
     // window/context/element work (nothing to shut down but the memory
@@ -610,7 +610,7 @@ int RunPakApp(PakAppConfig cfg) {
                 if (!preload.backend)
                     return true; // loader reports this failure
                 const auto* e = preload.backend->Reader().Find(
-                    smvk::PakAssetKind::ShapePlacements, tour::asset::kShapePlacementsPakPath);
+                    smvk::PakAssetKind::ShapePlacements, tour::kShapePlacementsPakPath);
                 if (!e)
                     return true; // legacy scene without shape instances
                 try {

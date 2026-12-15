@@ -28,7 +28,7 @@ static int checks = 0, failures = 0;
 int main() {
     int loads = 0;
     int unloads = 0;
-    tour::asset::AssetResidency store([&](uint64_t id) -> std::shared_ptr<void> {
+    tour::AssetResidency store([&](uint64_t id) -> std::shared_ptr<void> {
         if (id == 999)
             return {};
         ++loads;
@@ -37,13 +37,13 @@ int main() {
             delete static_cast<uint64_t*>(p);
         });
     });
-    std::vector<tour::asset::AssetLease> leaseA, leaseB;
+    std::vector<tour::AssetLease> leaseA, leaseB;
     const std::vector<uint64_t> deps{1234, 5678};
     CHECK(store.AcquireAll(deps, leaseA));
     CHECK(store.AcquireAll(deps, leaseB));
     CHECK(loads == 2 && store.IsHeld(1234) && store.IsHeld(5678));
     CHECK(leaseA[0] == leaseB[0]);
-    std::vector<tour::asset::AssetLease> unchanged = leaseB;
+    std::vector<tour::AssetLease> unchanged = leaseB;
     CHECK(!store.AcquireAll(std::vector<uint64_t>{5, 999}, unchanged));
     CHECK(unchanged.size() == 2 && !store.IsHeld(5));
     CHECK(loads == 3 && unloads == 1);

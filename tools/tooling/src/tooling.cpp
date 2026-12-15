@@ -94,13 +94,13 @@ bool ReadPackageSnapshot(const fs::path& source,
         const fs::path path = pakPaths[mount];
         result.pakFiles.push_back(path.filename().generic_string());
         std::string openError;
-        auto reader = tour::asset::PakReader::OpenFile(path.generic_string(), openError);
+        auto reader = tour::PakReader::OpenFile(path.generic_string(), openError);
         if (!reader) {
             error = path.generic_string() + ": " + openError;
             return false;
         }
 
-        for (const tour::asset::PakTocEntry& entry : reader->Entries()) {
+        for (const tour::PakTocEntry& entry : reader->Entries()) {
             result.pages.push_back(PageRecord{mount,
                                               static_cast<uint32_t>(entry.kind),
                                               entry.path,
@@ -111,7 +111,7 @@ bool ReadPackageSnapshot(const fs::path& source,
         }
 
         const auto* ids =
-            reader->Find(tour::asset::PakAssetKind::Identity, tour::asset::kPakAssetIdsPath);
+            reader->Find(tour::PakAssetKind::Identity, tour::kPakAssetIdsPath);
         if (ids) {
             std::span<const uint8_t> blob;
             try {
@@ -124,8 +124,8 @@ bool ReadPackageSnapshot(const fs::path& source,
                 error = path.generic_string() + ": cannot read or verify #ids page";
                 return false;
             }
-            std::vector<tour::asset::PakAssetIdRow> parsed;
-            if (!tour::asset::ParseAssetIdsBlob(blob, parsed, error)) {
+            std::vector<tour::PakAssetIdRow> parsed;
+            if (!tour::ParseAssetIdsBlob(blob, parsed, error)) {
                 error = path.generic_string() + ": invalid #ids: " + error;
                 return false;
             }

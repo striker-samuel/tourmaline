@@ -37,7 +37,7 @@
 
 #include <Engine/Asset/pak.h>
 
-namespace tour::asset {
+namespace tour {
 
 // One compiled mesh plan (the generated constants' type): the
 // slot-keyed physical identity of one mesh asset family. `pakIndex`
@@ -69,10 +69,10 @@ struct MeshPlanRef {
                                          const std::string* pakFingerprints,
                                          size_t pakCount);
 
-} // namespace tour::asset
+} // namespace tour
 
 namespace smvk {
-using ::tour::asset::FoldPakLayouts;
-using ::tour::asset::MeshPlanRef;
-using ::tour::asset::PakLayoutFingerprint;
+using ::tour::FoldPakLayouts;
+using ::tour::MeshPlanRef;
+using ::tour::PakLayoutFingerprint;
 } // namespace smvk

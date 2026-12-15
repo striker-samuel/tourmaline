@@ -238,14 +238,14 @@ void EditorApp::DrawAssetsPanel() {
         // Authoring-only .shape documents. The importer/runtime draw
         // paths are intentionally separate from this source creation.
         if (ImGui::BeginMenu("New Procedural Shape")) {
-            for (tour::asset::ShapeKind kind : {tour::asset::ShapeKind::Spline,
-                                                tour::asset::ShapeKind::PointCloud,
-                                                tour::asset::ShapeKind::Plane,
-                                                tour::asset::ShapeKind::Box,
-                                                tour::asset::ShapeKind::Sphere,
-                                                tour::asset::ShapeKind::Cylinder,
-                                                tour::asset::ShapeKind::Cone}) {
-                const char* name = tour::asset::ShapeKindName(kind);
+            for (tour::ShapeKind kind : {tour::ShapeKind::Spline,
+                                                tour::ShapeKind::PointCloud,
+                                                tour::ShapeKind::Plane,
+                                                tour::ShapeKind::Box,
+                                                tour::ShapeKind::Sphere,
+                                                tour::ShapeKind::Cylinder,
+                                                tour::ShapeKind::Cone}) {
+                const char* name = tour::ShapeKindName(kind);
                 if (!ImGui::MenuItem(name))
                     continue;
                 const fs::path dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "shapes");
@@ -257,7 +257,7 @@ void EditorApp::DrawAssetsPanel() {
                     continue;
                 }
                 std::ofstream output(target, std::ios::binary);
-                output << tour::asset::SerializeShapeAsset(tour::asset::DefaultShapeAsset(kind));
+                output << tour::SerializeShapeAsset(tour::DefaultShapeAsset(kind));
                 output.close();
                 if (!output) {
                     Log("Could not write shape asset: " + target.generic_string());

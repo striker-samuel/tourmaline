@@ -112,7 +112,7 @@ struct Voice {
 // `type` is initialized (a fat struct on purpose — graphs are small;
 // one row per authored node keeps the build + teardown trivial).
 struct InstanceNode {
-    asset::AudioNodeType type = asset::AudioNodeType::Gain;
+    tour::AudioNodeType type = tour::AudioNodeType::Gain;
     bool built = false;
     ma_sound_group group{}; // Gain (a submix bus)
     ma_lpf_node lpf{};
@@ -171,7 +171,7 @@ struct InstanceVoice {
 // fadeDuration; each layer keeps its own cursor, fired-event index
 // and automation baseline.
 struct GraphInstanceState {
-    std::shared_ptr<const asset::AudioGraphDoc> doc;
+    std::shared_ptr<const tour::AudioGraphDoc> doc;
     uint32_t slot = UINT32_MAX;
     uint32_t generation = 0;
     bool built = false;
@@ -215,7 +215,7 @@ struct GraphInstanceState {
 // takes ownership at the drain. The clip table is resolved on the
 // CALLER thread (pak reads + WAV decode never touch the mixer).
 struct AudioEngine::CreatePayload {
-    std::shared_ptr<const asset::AudioGraphDoc> doc;
+    std::shared_ptr<const tour::AudioGraphDoc> doc;
     std::vector<ClipHandle> clips; // by authored NODE ordinal (sources only)
     uint32_t slot = UINT32_MAX;
     uint32_t generation = 0;
@@ -400,27 +400,27 @@ AudioEngine::Core::~Core() {
 
 static ma_node* NodeOf(InstanceNode& n) {
     switch (n.type) {
-    case asset::AudioNodeType::Gain:
+    case tour::AudioNodeType::Gain:
         return (ma_node*)&n.group;
-    case asset::AudioNodeType::LowPass:
+    case tour::AudioNodeType::LowPass:
         return &n.lpf.baseNode;
-    case asset::AudioNodeType::HighPass:
+    case tour::AudioNodeType::HighPass:
         return &n.hpf.baseNode;
-    case asset::AudioNodeType::BandPass:
+    case tour::AudioNodeType::BandPass:
         return &n.bpf.baseNode;
-    case asset::AudioNodeType::Notch:
+    case tour::AudioNodeType::Notch:
         return &n.notch.baseNode;
-    case asset::AudioNodeType::Peak:
+    case tour::AudioNodeType::Peak:
         return &n.peak.baseNode;
-    case asset::AudioNodeType::LowShelf:
+    case tour::AudioNodeType::LowShelf:
         return &n.loshelf.baseNode;
-    case asset::AudioNodeType::HighShelf:
+    case tour::AudioNodeType::HighShelf:
         return &n.hishelf.baseNode;
-    case asset::AudioNodeType::Delay:
+    case tour::AudioNodeType::Delay:
         return &n.delay.baseNode;
-    case asset::AudioNodeType::Reverb:
+    case tour::AudioNodeType::Reverb:
         return &n.reverb.base;
-    case asset::AudioNodeType::Source:
+    case tour::AudioNodeType::Source:
         return nullptr; // sources are per-(source,cue) voices, not nodes
     }
     return nullptr;
@@ -430,37 +430,37 @@ static void UninitInstanceNode(InstanceNode& n) {
     if (!n.built)
         return;
     switch (n.type) {
-    case asset::AudioNodeType::Gain:
+    case tour::AudioNodeType::Gain:
         ma_sound_group_uninit(&n.group);
         break;
-    case asset::AudioNodeType::LowPass:
+    case tour::AudioNodeType::LowPass:
         ma_lpf_node_uninit(&n.lpf, nullptr);
         break;
-    case asset::AudioNodeType::HighPass:
+    case tour::AudioNodeType::HighPass:
         ma_hpf_node_uninit(&n.hpf, nullptr);
         break;
-    case asset::AudioNodeType::BandPass:
+    case tour::AudioNodeType::BandPass:
         ma_bpf_node_uninit(&n.bpf, nullptr);
         break;
-    case asset::AudioNodeType::Notch:
+    case tour::AudioNodeType::Notch:
         ma_notch_node_uninit(&n.notch, nullptr);
         break;
-    case asset::AudioNodeType::Peak:
+    case tour::AudioNodeType::Peak:
         ma_peak_node_uninit(&n.peak, nullptr);
         break;
-    case asset::AudioNodeType::LowShelf:
+    case tour::AudioNodeType::LowShelf:
         ma_loshelf_node_uninit(&n.loshelf, nullptr);
         break;
-    case asset::AudioNodeType::HighShelf:
+    case tour::AudioNodeType::HighShelf:
         ma_hishelf_node_uninit(&n.hishelf, nullptr);
         break;
-    case asset::AudioNodeType::Delay:
+    case tour::AudioNodeType::Delay:
         ma_delay_node_uninit(&n.delay, nullptr);
         break;
-    case asset::AudioNodeType::Reverb:
+    case tour::AudioNodeType::Reverb:
         SchroederReverbUninit(&n.reverb);
         break;
-    case asset::AudioNodeType::Source:
+    case tour::AudioNodeType::Source:
         break;
     }
     if (n.hasSplit) {
@@ -505,7 +505,7 @@ void AudioEngine::Core::UninitInstance(GraphInstanceState* st) {
 // validated by the parser + the caller-thread clip resolution; ma
 // init failures are the remaining, unlikely ones).
 GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload* payload) {
-    const asset::AudioGraphDoc& doc = *payload->doc;
+    const tour::AudioGraphDoc& doc = *payload->doc;
     const ma_uint32 channels = ma_engine_get_channels(&engine);
     const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
     ma_node_graph* graph = ma_engine_get_node_graph(&engine);
@@ -535,7 +535,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
     // edge targets always exist).
     int sourceCount = 0;
     for (size_t i = 0; i < doc.nodes.size(); ++i) {
-        const asset::AudioGraphNode& a = doc.nodes[i];
+        const tour::AudioGraphNode& a = doc.nodes[i];
         InstanceNode& n = st->nodes[i];
         n.type = a.type;
         n.cutoff = a.cutoff;
@@ -544,7 +544,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
         n.gainDb = a.gainDb;
         n.order = a.order;
         switch (a.type) {
-        case asset::AudioNodeType::Gain: {
+        case tour::AudioNodeType::Gain: {
             // Authored gain nodes are submix buses, created detached
             // (NO_DEFAULT_ATTACHMENT) and wired like any other node.
             ma_sound_group_config cfg = ma_sound_group_config_init_2(&engine);
@@ -557,7 +557,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::LowPass: {
+        case tour::AudioNodeType::LowPass: {
             ma_lpf_node_config cfg = ma_lpf_node_config_init(channels, rate, a.cutoff, a.order);
             if (ma_lpf_node_init(graph, &cfg, nullptr, &n.lpf) != MA_SUCCESS) {
                 std::cerr << "[Audio] instance create: lpf node '" << a.name << "' init failed\n";
@@ -566,7 +566,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::HighPass: {
+        case tour::AudioNodeType::HighPass: {
             ma_hpf_node_config cfg = ma_hpf_node_config_init(channels, rate, a.cutoff, a.order);
             if (ma_hpf_node_init(graph, &cfg, nullptr, &n.hpf) != MA_SUCCESS) {
                 std::cerr << "[Audio] instance create: hpf node '" << a.name << "' init failed\n";
@@ -575,7 +575,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::BandPass: {
+        case tour::AudioNodeType::BandPass: {
             ma_bpf_node_config cfg = ma_bpf_node_config_init(channels, rate, a.cutoff, a.order);
             if (ma_bpf_node_init(graph, &cfg, nullptr, &n.bpf) != MA_SUCCESS) {
                 std::cerr << "[Audio] instance create: bpf node '" << a.name << "' init failed\n";
@@ -584,7 +584,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::Notch: {
+        case tour::AudioNodeType::Notch: {
             ma_notch_node_config cfg = ma_notch_node_config_init(channels, rate, a.q, a.frequency);
             if (ma_notch_node_init(graph, &cfg, nullptr, &n.notch) != MA_SUCCESS) {
                 std::cerr << "[Audio] instance create: notch node '" << a.name << "' init failed\n";
@@ -593,7 +593,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::Peak: {
+        case tour::AudioNodeType::Peak: {
             ma_peak_node_config cfg =
                 ma_peak_node_config_init(channels, rate, a.gainDb, a.q, a.frequency);
             if (ma_peak_node_init(graph, &cfg, nullptr, &n.peak) != MA_SUCCESS) {
@@ -603,7 +603,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::LowShelf: {
+        case tour::AudioNodeType::LowShelf: {
             ma_loshelf_node_config cfg =
                 ma_loshelf_node_config_init(channels, rate, a.gainDb, a.q, a.frequency);
             if (ma_loshelf_node_init(graph, &cfg, nullptr, &n.loshelf) != MA_SUCCESS) {
@@ -614,7 +614,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::HighShelf: {
+        case tour::AudioNodeType::HighShelf: {
             ma_hishelf_node_config cfg =
                 ma_hishelf_node_config_init(channels, rate, a.gainDb, a.q, a.frequency);
             if (ma_hishelf_node_init(graph, &cfg, nullptr, &n.hishelf) != MA_SUCCESS) {
@@ -625,7 +625,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::Delay: {
+        case tour::AudioNodeType::Delay: {
             ma_uint32 frames = static_cast<ma_uint32>(a.delaySeconds * static_cast<float>(rate));
             if (frames < 1)
                 frames = 1;
@@ -637,7 +637,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::Reverb: {
+        case tour::AudioNodeType::Reverb: {
             // The INLINE form: dry/wet mixed inside the node by the
             // authored -wet (the send form — the world bus — runs the
             // same DSP wet-only; see Core's environmental lane).
@@ -656,7 +656,7 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
             n.built = true;
             break;
         }
-        case asset::AudioNodeType::Source: {
+        case tour::AudioNodeType::Source: {
             // No node object — the per-(source,cue) voices are created
             // in pass 3. Register the source joins.
             st->sourceOrdinalOfNode[i] = sourceCount;
@@ -670,14 +670,14 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
     // Pass 2: wire the edges. Node fan-out inserts a splitter (an
     // output bus feeds ONE input).
     std::vector<std::vector<ma_node*>> targets(doc.nodes.size());
-    for (const asset::AudioGraphEdge& e : doc.edges) {
-        const int from = asset::AudioGraphFindNode(doc, e.from);
-        const int to = e.to == asset::kAudioGraphOutput ? -1 : asset::AudioGraphFindNode(doc, e.to);
+    for (const tour::AudioGraphEdge& e : doc.edges) {
+        const int from = tour::AudioGraphFindNode(doc, e.from);
+        const int to = e.to == tour::kAudioGraphOutput ? -1 : tour::AudioGraphFindNode(doc, e.to);
         ma_node* dst = (to < 0) ? (ma_node*)&st->bus : NodeOf(st->nodes[to]);
         targets[from].push_back(dst);
     }
     for (size_t i = 0; i < doc.nodes.size(); ++i) {
-        if (doc.nodes[i].type == asset::AudioNodeType::Source)
+        if (doc.nodes[i].type == tour::AudioNodeType::Source)
             continue; // wired per-voice in pass 3
         if (targets[i].empty())
             continue; // the parser guarantees reachability
@@ -708,20 +708,20 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
     st->voices.resize(sourceCount * cueCount);
     // The per-cue param-track join.
     for (size_t ci = 0; ci < doc.cues.size(); ++ci) {
-        const asset::AudioCue& cue = doc.cues[ci];
+        const tour::AudioCue& cue = doc.cues[ci];
         for (size_t ti = 0; ti < cue.tracks.size(); ++ti) {
-            const int pi = asset::AudioGraphFindParam(doc, cue.tracks[ti].param);
+            const int pi = tour::AudioGraphFindParam(doc, cue.tracks[ti].param);
             if (pi >= 0)
                 st->trackOfParam[ci][pi] = static_cast<int>(ti);
         }
     }
     // The param -> node join.
     for (size_t pi = 0; pi < doc.params.size(); ++pi)
-        st->nodeOfParam[pi] = asset::AudioGraphFindNode(doc, doc.params[pi].node);
+        st->nodeOfParam[pi] = tour::AudioGraphFindNode(doc, doc.params[pi].node);
 
     for (int s = 0; s < sourceCount; ++s) {
         const int nodeOrdinal = st->nodeOfSource[s];
-        const asset::AudioGraphNode& a = doc.nodes[nodeOrdinal];
+        const tour::AudioGraphNode& a = doc.nodes[nodeOrdinal];
         const ClipHandle clip = payload->clips[nodeOrdinal];
         if (!clip.valid()) {
             std::cerr << "[Audio] instance create: source '" << a.name
@@ -799,33 +799,33 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
         const int ni = st->nodeOfParam[pi];
         float value = 0.0f;
         if (ni >= 0) {
-            const asset::AudioGraphNode& a = doc.nodes[ni];
+            const tour::AudioGraphNode& a = doc.nodes[ni];
             switch (doc.params[pi].field) {
-            case asset::AudioParamField::Gain:
+            case tour::AudioParamField::Gain:
                 value = a.gain;
                 break;
-            case asset::AudioParamField::Cutoff:
+            case tour::AudioParamField::Cutoff:
                 value = a.cutoff;
                 break;
-            case asset::AudioParamField::Frequency:
+            case tour::AudioParamField::Frequency:
                 value = a.frequency;
                 break;
-            case asset::AudioParamField::Q:
+            case tour::AudioParamField::Q:
                 value = a.q;
                 break;
-            case asset::AudioParamField::GainDb:
+            case tour::AudioParamField::GainDb:
                 value = a.gainDb;
                 break;
-            case asset::AudioParamField::Decay:
+            case tour::AudioParamField::Decay:
                 value = a.decay;
                 break;
-            case asset::AudioParamField::Wet:
+            case tour::AudioParamField::Wet:
                 value = a.reverbWet;
                 break;
-            case asset::AudioParamField::Rt60:
+            case tour::AudioParamField::Rt60:
                 value = a.reverbRt60;
                 break;
-            case asset::AudioParamField::Damping:
+            case tour::AudioParamField::Damping:
                 value = a.reverbDamping;
                 break;
             }
@@ -848,8 +848,8 @@ GraphInstanceState* AudioEngine::Core::BuildInstance(AudioEngine::CreatePayload*
 void AudioEngine::Core::ApplyInstanceParam(GraphInstanceState& st,
                                            uint32_t paramOrdinal,
                                            float value) {
-    const asset::AudioGraphDoc& doc = *st.doc;
-    const asset::AudioGraphParam& p = doc.params[paramOrdinal];
+    const tour::AudioGraphDoc& doc = *st.doc;
+    const tour::AudioGraphParam& p = doc.params[paramOrdinal];
     const int ni = st.nodeOfParam[paramOrdinal];
     if (ni < 0)
         return;
@@ -857,10 +857,10 @@ void AudioEngine::Core::ApplyInstanceParam(GraphInstanceState& st,
     const ma_uint32 channels = ma_engine_get_channels(&engine);
     const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
     switch (p.field) {
-    case asset::AudioParamField::Gain:
-        if (n.type == asset::AudioNodeType::Gain) {
+    case tour::AudioParamField::Gain:
+        if (n.type == tour::AudioNodeType::Gain) {
             ma_sound_group_set_volume(&n.group, value);
-        } else if (n.type == asset::AudioNodeType::Source) {
+        } else if (n.type == tour::AudioNodeType::Source) {
             // The source's authored level scales every (source, cue)
             // voice — folded into the per-boundary volume pass.
             const int s = st.sourceOrdinalOfNode[ni];
@@ -871,88 +871,88 @@ void AudioEngine::Core::ApplyInstanceParam(GraphInstanceState& st,
             }
         }
         break;
-    case asset::AudioParamField::Cutoff:
+    case tour::AudioParamField::Cutoff:
         n.cutoff = value;
-        if (n.type == asset::AudioNodeType::LowPass) {
+        if (n.type == tour::AudioNodeType::LowPass) {
             ma_lpf_config cfg = ma_lpf_config_init(ma_format_f32, channels, rate, value, n.order);
             ma_lpf_node_reinit(&cfg, &n.lpf);
-        } else if (n.type == asset::AudioNodeType::HighPass) {
+        } else if (n.type == tour::AudioNodeType::HighPass) {
             ma_hpf_config cfg = ma_hpf_config_init(ma_format_f32, channels, rate, value, n.order);
             ma_hpf_node_reinit(&cfg, &n.hpf);
-        } else if (n.type == asset::AudioNodeType::BandPass) {
+        } else if (n.type == tour::AudioNodeType::BandPass) {
             ma_bpf_config cfg = ma_bpf_config_init(ma_format_f32, channels, rate, value, n.order);
             ma_bpf_node_reinit(&cfg, &n.bpf);
         }
         break;
-    case asset::AudioParamField::Frequency:
+    case tour::AudioParamField::Frequency:
         n.frequency = value;
-        if (n.type == asset::AudioNodeType::Notch) {
+        if (n.type == tour::AudioNodeType::Notch) {
             ma_notch_config cfg = ma_notch2_config_init(ma_format_f32, channels, rate, n.q, value);
             ma_notch_node_reinit(&cfg, &n.notch);
-        } else if (n.type == asset::AudioNodeType::Peak) {
+        } else if (n.type == tour::AudioNodeType::Peak) {
             ma_peak_config cfg =
                 ma_peak2_config_init(ma_format_f32, channels, rate, n.gainDb, n.q, value);
             ma_peak_node_reinit(&cfg, &n.peak);
-        } else if (n.type == asset::AudioNodeType::LowShelf) {
+        } else if (n.type == tour::AudioNodeType::LowShelf) {
             ma_loshelf_config cfg =
                 ma_loshelf2_config_init(ma_format_f32, channels, rate, n.gainDb, n.q, value);
             ma_loshelf_node_reinit(&cfg, &n.loshelf);
-        } else if (n.type == asset::AudioNodeType::HighShelf) {
+        } else if (n.type == tour::AudioNodeType::HighShelf) {
             ma_hishelf_config cfg =
                 ma_hishelf2_config_init(ma_format_f32, channels, rate, n.gainDb, n.q, value);
             ma_hishelf_node_reinit(&cfg, &n.hishelf);
         }
         break;
-    case asset::AudioParamField::Q:
+    case tour::AudioParamField::Q:
         n.q = value;
-        if (n.type == asset::AudioNodeType::Notch) {
+        if (n.type == tour::AudioNodeType::Notch) {
             ma_notch_config cfg =
                 ma_notch2_config_init(ma_format_f32, channels, rate, value, n.frequency);
             ma_notch_node_reinit(&cfg, &n.notch);
-        } else if (n.type == asset::AudioNodeType::Peak) {
+        } else if (n.type == tour::AudioNodeType::Peak) {
             ma_peak_config cfg =
                 ma_peak2_config_init(ma_format_f32, channels, rate, n.gainDb, value, n.frequency);
             ma_peak_node_reinit(&cfg, &n.peak);
-        } else if (n.type == asset::AudioNodeType::LowShelf) {
+        } else if (n.type == tour::AudioNodeType::LowShelf) {
             ma_loshelf_config cfg = ma_loshelf2_config_init(
                 ma_format_f32, channels, rate, n.gainDb, value, n.frequency);
             ma_loshelf_node_reinit(&cfg, &n.loshelf);
-        } else if (n.type == asset::AudioNodeType::HighShelf) {
+        } else if (n.type == tour::AudioNodeType::HighShelf) {
             ma_hishelf_config cfg = ma_hishelf2_config_init(
                 ma_format_f32, channels, rate, n.gainDb, value, n.frequency);
             ma_hishelf_node_reinit(&cfg, &n.hishelf);
         }
         break;
-    case asset::AudioParamField::GainDb:
+    case tour::AudioParamField::GainDb:
         n.gainDb = value;
-        if (n.type == asset::AudioNodeType::Peak) {
+        if (n.type == tour::AudioNodeType::Peak) {
             ma_peak_config cfg =
                 ma_peak2_config_init(ma_format_f32, channels, rate, value, n.q, n.frequency);
             ma_peak_node_reinit(&cfg, &n.peak);
-        } else if (n.type == asset::AudioNodeType::LowShelf) {
+        } else if (n.type == tour::AudioNodeType::LowShelf) {
             ma_loshelf_config cfg =
                 ma_loshelf2_config_init(ma_format_f32, channels, rate, value, n.q, n.frequency);
             ma_loshelf_node_reinit(&cfg, &n.loshelf);
-        } else if (n.type == asset::AudioNodeType::HighShelf) {
+        } else if (n.type == tour::AudioNodeType::HighShelf) {
             ma_hishelf_config cfg =
                 ma_hishelf2_config_init(ma_format_f32, channels, rate, value, n.q, n.frequency);
             ma_hishelf_node_reinit(&cfg, &n.hishelf);
         }
         break;
-    case asset::AudioParamField::Decay:
-        if (n.type == asset::AudioNodeType::Delay)
+    case tour::AudioParamField::Decay:
+        if (n.type == tour::AudioNodeType::Delay)
             ma_delay_node_set_decay(&n.delay, value);
         break;
-    case asset::AudioParamField::Wet:
-        if (n.type == asset::AudioNodeType::Reverb)
+    case tour::AudioParamField::Wet:
+        if (n.type == tour::AudioNodeType::Reverb)
             SchroederReverbSetWet(&n.reverb, value);
         break;
-    case asset::AudioParamField::Rt60:
-        if (n.type == asset::AudioNodeType::Reverb)
+    case tour::AudioParamField::Rt60:
+        if (n.type == tour::AudioNodeType::Reverb)
             SchroederReverbSetRt60(&n.reverb, value);
         break;
-    case asset::AudioParamField::Damping:
-        if (n.type == asset::AudioNodeType::Reverb)
+    case tour::AudioParamField::Damping:
+        if (n.type == tour::AudioNodeType::Reverb)
             SchroederReverbSetDamping(&n.reverb, value);
         break;
     }
@@ -964,7 +964,7 @@ void AudioEngine::Core::ApplyInstanceParam(GraphInstanceState& st,
 // PAST the last key the track RELEASES the param to manual control
 // (cues sustain indefinitely — a forever-hold would starve gameplay
 // set; the last automated value simply stays applied).
-static bool TrackOpinion(const std::vector<asset::AudioCueKeyframe>& keys,
+static bool TrackOpinion(const std::vector<tour::AudioCueKeyframe>& keys,
                          double t,
                          float baseline,
                          float& out) {
@@ -1038,17 +1038,17 @@ static void AdvanceLayer(GraphInstanceState& st,
                          double dt) {
     if (cueOrdinal < 0)
         return;
-    const asset::AudioCue& cue = st.doc->cues[cueOrdinal];
+    const tour::AudioCue& cue = st.doc->cues[cueOrdinal];
     const double newT = cursor + dt;
     const size_t cueCount = st.doc->cues.size();
     while (eventIdx < cue.events.size() && cue.events[eventIdx].t <= newT) {
-        const asset::AudioCueEvent& ev = cue.events[eventIdx];
-        const int nodeOrdinal = asset::AudioGraphFindNode(*st.doc, ev.node);
+        const tour::AudioCueEvent& ev = cue.events[eventIdx];
+        const int nodeOrdinal = tour::AudioGraphFindNode(*st.doc, ev.node);
         const int s = nodeOrdinal >= 0 ? st.sourceOrdinalOfNode[nodeOrdinal] : -1;
         if (s >= 0) {
             InstanceVoice& v = st.voices[s * cueCount + cueOrdinal];
             if (v.built) {
-                if (ev.type == asset::AudioCueEvent::Type::StartSource) {
+                if (ev.type == tour::AudioCueEvent::Type::StartSource) {
                     ma_sound_seek_to_pcm_frame(&v.sound, 0);
                     ma_sound_start(&v.sound);
                     v.started = true;
@@ -1083,8 +1083,8 @@ void AudioEngine::Core::AdvanceInstance(GraphInstanceState& st, double dt) {
     // past that the param releases to manual control.
     const size_t paramCount = st.doc->params.size();
     for (size_t pi = 0; pi < paramCount; ++pi) {
-        const asset::AudioCue* curCue = st.currentCue >= 0 ? &st.doc->cues[st.currentCue] : nullptr;
-        const asset::AudioCue* fadeCue =
+        const tour::AudioCue* curCue = st.currentCue >= 0 ? &st.doc->cues[st.currentCue] : nullptr;
+        const tour::AudioCue* fadeCue =
             st.fading && st.fadeCue >= 0 ? &st.doc->cues[st.fadeCue] : nullptr;
         const int tiCur = curCue ? st.trackOfParam[st.currentCue][pi] : -1;
         const int tiFade = fadeCue ? st.trackOfParam[st.fadeCue][pi] : -1;
@@ -1680,7 +1680,7 @@ bool AudioEngine::ValidateInstance(smvk::AudioInstanceHandle handle) const {
     return s.alive && s.generation == handle.Generation();
 }
 
-smvk::AudioInstanceHandle AudioEngine::CreateInstance(const asset::AudioGraphDoc& doc,
+smvk::AudioInstanceHandle AudioEngine::CreateInstance(const tour::AudioGraphDoc& doc,
                                                       AudioClipResolver resolver,
                                                       void* resolverUser,
                                                       std::string* err) {
@@ -1700,7 +1700,7 @@ smvk::AudioInstanceHandle AudioEngine::CreateInstance(const asset::AudioGraphDoc
     // fails the create loudly with the named path.
     std::vector<ClipHandle> clips(doc.nodes.size());
     for (size_t i = 0; i < doc.nodes.size(); ++i) {
-        if (doc.nodes[i].type != asset::AudioNodeType::Source)
+        if (doc.nodes[i].type != tour::AudioNodeType::Source)
             continue;
         if (!resolver)
             return fail("no clip resolver supplied");
@@ -1729,7 +1729,7 @@ smvk::AudioInstanceHandle AudioEngine::CreateInstance(const asset::AudioGraphDoc
     if (s.generation == 0)
         s.generation = 1;
     s.alive = true;
-    s.doc = std::make_shared<const asset::AudioGraphDoc>(doc);
+    s.doc = std::make_shared<const tour::AudioGraphDoc>(doc);
 
     auto* payload = new CreatePayload();
     payload->doc = s.doc;
@@ -2147,7 +2147,7 @@ void AudioInstance::playCue(const char* cueName) {
     const auto& doc = m_engine->instanceSlots_[m_handle.Index()].doc;
     if (!doc)
         return;
-    const int ordinal = asset::AudioGraphFindCue(*doc, cueName);
+    const int ordinal = tour::AudioGraphFindCue(*doc, cueName);
     if (ordinal < 0)
         return;
     playCue(static_cast<uint32_t>(ordinal));
@@ -2174,7 +2174,7 @@ void AudioInstance::crossFade(const char* cueName, float fadeSeconds) {
     const auto& doc = m_engine->instanceSlots_[m_handle.Index()].doc;
     if (!doc)
         return;
-    const int ordinal = asset::AudioGraphFindCue(*doc, cueName);
+    const int ordinal = tour::AudioGraphFindCue(*doc, cueName);
     if (ordinal < 0)
         return;
     crossFade(static_cast<uint32_t>(ordinal), fadeSeconds);
@@ -2211,7 +2211,7 @@ void AudioInstance::set(const char* paramName, float value) {
     const auto& doc = m_engine->instanceSlots_[m_handle.Index()].doc;
     if (!doc)
         return;
-    const int ordinal = asset::AudioGraphFindParam(*doc, paramName);
+    const int ordinal = tour::AudioGraphFindParam(*doc, paramName);
     if (ordinal < 0)
         return;
     set(static_cast<uint32_t>(ordinal), value);

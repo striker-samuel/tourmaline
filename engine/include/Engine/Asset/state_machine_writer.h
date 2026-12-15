@@ -12,7 +12,7 @@
 #include <sstream>
 #include <string>
 
-namespace tour::asset {
+namespace tour {
 
 inline std::string SerializeStateMachineText(const StateMachineAsset& doc) {
     if (doc.entry >= doc.states.size())
@@ -88,4 +88,4 @@ inline std::string SerializeStateMachineText(const StateMachineAsset& doc) {
     return out.str();
 }
 
-} // namespace tour::asset
+} // namespace tour

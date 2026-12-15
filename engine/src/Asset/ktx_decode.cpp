@@ -7,7 +7,7 @@
 
 #include "ktx.h"
 
-namespace tour::asset {
+namespace tour {
 
 std::optional<DecodedRgba8> DecodeKtx2ToRgba8(std::span<const uint8_t> ktxBytes, uint32_t maxDim) {
     // Shared acceptance + decode + mip-selection rules (extracted from
@@ -70,4 +70,4 @@ std::optional<DecodedRgba8> DecodeKtx2ToRgba8(std::span<const uint8_t> ktxBytes,
     return out;
 }
 
-} // namespace tour::asset
+} // namespace tour

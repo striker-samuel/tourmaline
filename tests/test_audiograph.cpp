@@ -78,7 +78,7 @@ const char* kGoodGraph =
     "set -param \"tone\" -t 0 -value 2000\n";
 
 void TestParse() {
-    using namespace tour::asset;
+    using namespace tour;
     AudioGraphDoc doc;
     std::string err;
     std::vector<std::string> warnings;
@@ -300,15 +300,15 @@ void TestInstances() {
     resolver.engine = &audio;
     resolver.table.push_back({"audio/wind.wav", windClip});
 
-    tour::asset::AudioGraphDoc doc;
+    tour::AudioGraphDoc doc;
     std::string err;
     std::vector<std::string> warnings;
-    Check(tour::asset::ParseAudioGraphText(kGoodGraph, doc, err, &warnings), "ag.inst.doc-parses");
+    Check(tour::ParseAudioGraphText(kGoodGraph, doc, err, &warnings), "ag.inst.doc-parses");
 
     // A graph referencing an unknown sound fails the create LOUDLY with
     // the named path (clip resolution is caller-side).
     {
-        tour::asset::AudioGraphDoc bad = doc;
+        tour::AudioGraphDoc bad = doc;
         bad.nodes[0].sound = "audio/missing.wav";
         std::string e2;
         const auto h = audio.CreateInstance(bad, ResolveClip, &resolver, &e2);
@@ -418,7 +418,7 @@ void TestReverb() {
     // The grammar: the node flags + the bounded shape + the param
     // vocabulary.
     {
-        tour::asset::AudioGraphDoc doc;
+        tour::AudioGraphDoc doc;
         std::string err;
         const std::string text = "version 1\n"
                                  "node -name \"air\" -type source"
@@ -431,16 +431,16 @@ void TestReverb() {
                                  "param -name \"hallTail\" -node \"hall\" -field rt60\n"
                                  "cue -name \"go\"\n"
                                  "start -node \"air\" -t 0\n";
-        Check(tour::asset::ParseAudioGraphText(text, doc, err), "ag.reverb.parse");
+        Check(tour::ParseAudioGraphText(text, doc, err), "ag.reverb.parse");
         if (!err.empty())
             std::cout << "  (err: " << err << ")\n";
-        Check(doc.nodes[1].type == tour::asset::AudioNodeType::Reverb &&
+        Check(doc.nodes[1].type == tour::AudioNodeType::Reverb &&
                   doc.nodes[1].reverbWet == 0.28f && doc.nodes[1].reverbRt60 == 1.8f &&
                   doc.nodes[1].reverbDamping == 0.6f,
               "ag.reverb.fields");
         // The bounded shape rejects.
         auto rejects = [&](const std::string& nodeLine, const char* name) {
-            tour::asset::AudioGraphDoc d;
+            tour::AudioGraphDoc d;
             std::string e;
             const std::string t = "version 1\n"
                                   "node -name \"air\" -type source"
@@ -449,14 +449,14 @@ void TestReverb() {
                                   "\nconnect -from \"air\" -to \"hall\"\n"
                                   "connect -from \"hall\" -to \"output\"\n"
                                   "cue -name \"go\"\n";
-            Check(!tour::asset::ParseAudioGraphText(t, d, e), name);
+            Check(!tour::ParseAudioGraphText(t, d, e), name);
         };
         rejects("node -name \"hall\" -type reverb -rt60 12", "ag.reverb.rt60-bounded");
         rejects("node -name \"hall\" -type reverb -wet 1.5", "ag.reverb.wet-bounded");
         rejects("node -name \"hall\" -type reverb -damping -1", "ag.reverb.damping-bounded");
         // The field vocabulary: wet is reverb-only.
         {
-            tour::asset::AudioGraphDoc d;
+            tour::AudioGraphDoc d;
             std::string e;
             const std::string t = "version 1\n"
                                   "node -name \"air\" -type source"
@@ -466,7 +466,7 @@ void TestReverb() {
                                   "connect -from \"g\" -to \"output\"\n"
                                   "param -name \"p\" -node \"g\" -field wet\n"
                                   "cue -name \"go\"\n";
-            Check(!tour::asset::ParseAudioGraphText(t, d, e), "ag.reverb.field-type-gate");
+            Check(!tour::ParseAudioGraphText(t, d, e), "ag.reverb.field-type-gate");
         }
     }
 
@@ -504,10 +504,10 @@ void TestReverb() {
                                  middle +
                                  "cue -name \"go\"\n"
                                  "start -node \"air\" -t 0\n";
-        tour::asset::AudioGraphDoc doc;
+        tour::AudioGraphDoc doc;
         std::string err;
         Run out;
-        if (!tour::asset::ParseAudioGraphText(text, doc, err))
+        if (!tour::ParseAudioGraphText(text, doc, err))
             return out;
         const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
         if (!h)
@@ -577,9 +577,9 @@ void TestReverb() {
                                  "connect -from \"hall\" -to \"output\"\n"
                                  "cue -name \"go\"\n"
                                  "start -node \"air\" -t 0\n";
-        tour::asset::AudioGraphDoc doc;
+        tour::AudioGraphDoc doc;
         std::string err;
-        Check(tour::asset::ParseAudioGraphText(text, doc, err), "ag.reverb.stereo-doc");
+        Check(tour::ParseAudioGraphText(text, doc, err), "ag.reverb.stereo-doc");
         const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
         Check(h && err.empty(), "ag.reverb.stereo-create");
         AudioInstance inst(audio, h);
@@ -620,9 +620,9 @@ void TestReverb() {
                                  "param -name \"tail\" -node \"hall\" -field rt60\n"
                                  "cue -name \"go\"\n"
                                  "start -node \"air\" -t 0\n";
-        tour::asset::AudioGraphDoc doc;
+        tour::AudioGraphDoc doc;
         std::string err;
-        Check(tour::asset::ParseAudioGraphText(text, doc, err), "ag.reverb.param-doc");
+        Check(tour::ParseAudioGraphText(text, doc, err), "ag.reverb.param-doc");
         const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
         Check(h && err.empty(), "ag.reverb.param-create");
         AudioInstance inst(audio, h);

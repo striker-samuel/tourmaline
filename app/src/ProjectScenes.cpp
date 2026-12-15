@@ -71,7 +71,7 @@ tour::WorldPage* DefaultPageLoader(tour::World& world,
                                    const smvk::PakReader& reader,
                                    uint32_t sceneIndex,
                                    tour::TextureStreamer* streamer,
-                                   std::shared_ptr<const tour::asset::PakImage> imagePin,
+                                   std::shared_ptr<const tour::PakImage> imagePin,
                                    const smvk::ExternalTextureResolver* externalTexture,
                                    std::string& err) {
     if (!ctx) {
@@ -173,7 +173,7 @@ std::optional<ProjectScenes::SceneTarget> ProjectScenes::ResolveSceneTarget(uint
         return cached->second;
     // The id->scene join runs through the registry's canonical record
     // (identity: kind byte + owner pak + the cooked scene name).
-    const tour::asset::ContentRecord* record = m_runtime.Asset(sceneId);
+    const tour::ContentRecord* record = m_runtime.Asset(sceneId);
     if (!record) {
         err = "unknown content id " + HexId(sceneId) +
               " (a version skew between the compiled project.h and the"
@@ -353,13 +353,13 @@ SceneHandle ProjectScenes::LoadInternal(tour::World& world,
     }
     // Load authored placements from the scene pak's non-VFS sidecar.
     // A malformed record fails the scene load before allocating a handle.
-    std::vector<tour::asset::ShapePlacement> placements;
+    std::vector<tour::ShapePlacement> placements;
     if (const auto* entry = backend->Reader().Find(smvk::PakAssetKind::ShapePlacements,
-                                                   tour::asset::kShapePlacementsPakPath)) {
+                                                   tour::kShapePlacementsPakPath)) {
         try {
             const auto payload = backend->Reader().Payload(*entry);
-            tour::asset::Doc placementDoc;
-            if (!tour::asset::LoadTourFromString(
+            tour::Doc placementDoc;
+            if (!tour::LoadTourFromString(
                     std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
                     placementDoc,
                     err)) {
@@ -581,7 +581,7 @@ bool ProjectScenes::Prefetch(uint64_t assetId, std::string& err) {
         err = "the project's paks did not all open: " + m_openError;
         return false;
     }
-    const tour::asset::ContentRecord* record = m_runtime.Asset(assetId);
+    const tour::ContentRecord* record = m_runtime.Asset(assetId);
     if (!record) {
         err = "unknown content id " + HexId(assetId);
         return false;

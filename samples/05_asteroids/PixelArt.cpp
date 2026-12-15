@@ -18,7 +18,7 @@ bool ReadSheet(const std::filesystem::path& path,
                uint32_t w,
                uint32_t h,
                size_t requiredCells,
-               tour::asset::SpriteSet& out) {
+               tour::SpriteSet& out) {
     std::ifstream file(path);
     if (!file) {
         std::fprintf(stderr, "[Asteroids] missing SpriteSet: %s\n", path.string().c_str());
@@ -27,7 +27,7 @@ bool ReadSheet(const std::filesystem::path& path,
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
     std::string error;
-    if (!tour::asset::ParseSpriteSetText(text, out, error)) {
+    if (!tour::ParseSpriteSetText(text, out, error)) {
         std::fprintf(stderr, "[Asteroids] SpriteSet: %s\n", error.c_str());
         return false;
     }

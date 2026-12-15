@@ -15,7 +15,7 @@ int main() {
     renderer::ShapeScene scene;
     std::string error;
     const auto emptyRevision = scene.Revision();
-    auto spline = asset::DefaultShapeAsset(asset::ShapeKind::Spline);
+    auto spline = tour::DefaultShapeAsset(tour::ShapeKind::Spline);
     spline.segments = 4;
     const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3));
     const auto first = scene.Add(spline, transform, {1, 0, 0}, error);
@@ -23,7 +23,7 @@ int main() {
     assert(scene.Revision() != emptyRevision);
     const auto firstRevision = scene.Revision();
     assert(scene.Get(first));
-    assert(scene.Get(first)->geometry.topology == asset::ShapeGeometry::Topology::Lines);
+    assert(scene.Get(first)->geometry.topology == tour::ShapeGeometry::Topology::Lines);
     DebugDrawList draw;
     assert(scene.AppendDraws(draw) == 1);
     assert(draw.Size() == 8 && draw.PointCount() == 0);
@@ -39,7 +39,7 @@ int main() {
     assert(scene.AppendDraws(draw) == 1);
     assert(draw.Lines().front().color == glm::vec3(0, 1, 0));
 
-    const auto pointCloud = asset::DefaultShapeAsset(asset::ShapeKind::PointCloud);
+    const auto pointCloud = tour::DefaultShapeAsset(tour::ShapeKind::PointCloud);
     auto second = scene.Add(pointCloud, transform, {0, 0, 1}, error, DebugDepthMode::Always);
     assert(second && scene.Size() == 2);
     draw.Clear();
@@ -49,7 +49,7 @@ int main() {
     assert(draw.Points().front().depth == DebugDepthMode::Always);
 
     const auto rejected =
-        scene.Add(asset::DefaultShapeAsset(asset::ShapeKind::Box), transform, {1, 1, 1}, error);
+        scene.Add(tour::DefaultShapeAsset(tour::ShapeKind::Box), transform, {1, 1, 1}, error);
     assert(!rejected && scene.Size() == 2);
     assert(!error.empty());
     const auto beforeRemove = scene.Revision();
@@ -73,7 +73,7 @@ int main() {
     const auto temp = std::filesystem::temp_directory_path() / "tourmaline_shape_scene_test.shape";
     {
         std::ofstream file(temp, std::ios::binary);
-        file << asset::SerializeShapeAsset(asset::DefaultShapeAsset(asset::ShapeKind::PointCloud));
+        file << tour::SerializeShapeAsset(tour::DefaultShapeAsset(tour::ShapeKind::PointCloud));
         assert(file.good());
     }
     const auto loaded = scene.LoadFile(temp, glm::mat4(1.0f), {0, 1, 1}, error);
@@ -82,7 +82,7 @@ int main() {
     std::filesystem::remove(temp);
     assert(scene.Get(loaded)); // source is owned after load
     const auto textLoaded = scene.LoadText(
-        asset::SerializeShapeAsset(asset::DefaultShapeAsset(asset::ShapeKind::Spline)),
+        tour::SerializeShapeAsset(tour::DefaultShapeAsset(tour::ShapeKind::Spline)),
         transform,
         {1, 1, 1},
         error);
@@ -97,7 +97,7 @@ int main() {
 
     // Admission is not partial: a dataset that exceeds the per-pass budget
     // is retained as an instance but skipped by this bounded draw stream.
-    auto cloud = asset::DefaultShapeAsset(asset::ShapeKind::PointCloud);
+    auto cloud = tour::DefaultShapeAsset(tour::ShapeKind::PointCloud);
     cloud.points.resize(DebugDrawList::MaxPoints + 1);
     const auto large = scene.Add(cloud, transform, {1, 1, 1}, error);
     assert(large && scene.Size() == 1);

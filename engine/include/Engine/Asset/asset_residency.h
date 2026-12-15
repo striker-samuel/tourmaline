@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 struct SharedAssetRecord {
     uint64_t contentId = 0;
@@ -81,4 +81,4 @@ class AssetResidency {
     std::map<uint64_t, std::weak_ptr<const SharedAssetRecord>> entries_;
 };
 
-} // namespace tour::asset
+} // namespace tour

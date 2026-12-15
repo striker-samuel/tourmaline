@@ -17,7 +17,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 struct SpriteRect {
     uint32_t x = 0, y = 0, width = 0, height = 0;
@@ -298,4 +298,4 @@ inline bool ParseSpriteSetText(std::string_view text, SpriteSet& out, std::strin
     return true;
 }
 
-} // namespace tour::asset
+} // namespace tour

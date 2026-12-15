@@ -84,7 +84,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 // One canonical CONTENT RECORD: the asset's STABLE IDENTITY. Built
 // from the identity source (each pak's "#ids" identity rows);
@@ -350,4 +350,4 @@ class ContentRegistry {
     [[nodiscard]] uint64_t PathKey(uint8_t kind, const std::string& norm) const;
 };
 
-} // namespace tour::asset
+} // namespace tour

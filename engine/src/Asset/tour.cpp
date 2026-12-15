@@ -35,7 +35,7 @@
 
 #include <ktx.h>
 
-namespace tour::asset {
+namespace tour {
 namespace {
 
 std::string Quote(const std::string& s) {
@@ -6628,4 +6628,4 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
     return false;
 }
 
-} // namespace tour::asset
+} // namespace tour

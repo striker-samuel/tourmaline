@@ -12,7 +12,7 @@
 // Lives in tour::shaders (ENGINE-OWNED; the header carries the
 // smvk::shaders compat alias). The VFS + pak types it builds on are
 // still spelled through their own namespaces — smvk::OverlayVfs
-// (Vfs/vfs.h, not yet migrated) and tour::asset::PakBackend (the
+// (Vfs/vfs.h, not yet migrated) and tour::PakBackend (the
 // pak family's canonical home) — deliberately QUALIFIED: the old
 // enclosing-namespace smvk:: lookup does not exist from inside
 // tour::shaders, and the broad using-directive shortcut is banned
@@ -223,8 +223,8 @@ bool MountPakUnlocked(const std::string& pakFilePath, std::string& err) {
         return false;
     }
     std::string openErr;
-    std::shared_ptr<tour::asset::PakBackend> backend =
-        tour::asset::PakBackend::Open(image, pakFilePath, openErr);
+    std::shared_ptr<tour::PakBackend> backend =
+        tour::PakBackend::Open(image, pakFilePath, openErr);
     if (!backend) {
         err = "shader package failed to open: " + pakFilePath + " (" + openErr + ")";
         return false;

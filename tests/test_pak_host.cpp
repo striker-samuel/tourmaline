@@ -649,14 +649,14 @@ void TestProjectRuntime() {
         // runtime reads the records from THE PAK (the discovery lane —
         // the manifest's [ids] mirror is a vestigial compatibility
         // field the runtime ignores).
-        const std::vector<tour::asset::PakAssetIdRow> idRows = {
+        const std::vector<tour::PakAssetIdRow> idRows = {
             {0x2000, smvk::kCatalogKindTexture, vfsPath, ""},
             {0x3000, smvk::kCatalogKindMesh, "content/models/s/rock.geometry", ""},
             {0x1000, smvk::kCatalogKindScene, "content/scenes/s.tour", ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(idRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "shared.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -679,7 +679,7 @@ void TestProjectRuntime() {
     if (rt) {
         Check(rt->Manifest().paks.size() == 1 && rt->Registry().RecordCount() == 3,
               "prt.manifest-parsed");
-        const tour::asset::ContentRecord* record = rt->Asset(0x2000);
+        const tour::ContentRecord* record = rt->Asset(0x2000);
         Check(record && record->kind == smvk::kCatalogKindTexture && record->pak == "shared.pak" &&
                   record->path == vfsPath,
               "prt.asset-row");
@@ -894,15 +894,15 @@ void TestProjectScenes() {
         // THE PER-PAK IDENTITY TABLE (the records the runtime reads —
         // the manifest's [ids] mirror is vestigial): the scene row
         // carries the cooked NAME (the id->scene join).
-        const std::vector<tour::asset::PakAssetIdRow> idRows = {
+        const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1000, smvk::kCatalogKindScene, "content/scenes/church.tour", "Church"},
             {0x2000, smvk::kCatalogKindTexture, texPath, ""},
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, wavPath, ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(idRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "one.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -914,12 +914,12 @@ void TestProjectScenes() {
         // The scene row WITHOUT a name: the multi-scene pak refuses
         // loudly at load time (the single-scene inference has no
         // ground here — the exact refusal the battery pins).
-        const std::vector<tour::asset::PakAssetIdRow> idRows = {
+        const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1001, smvk::kCatalogKindScene, "content/scenes/two.tour", ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(idRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "two.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -1086,7 +1086,7 @@ void TestProjectScenes() {
                               const smvk::PakReader& reader,
                               uint32_t sceneIndex,
                               smvk::TextureStreamer* streamer,
-                              std::shared_ptr<const tour::asset::PakImage> imagePin,
+                              std::shared_ptr<const tour::PakImage> imagePin,
                               const smvk::ExternalTextureResolver* externalTexture,
                               std::string& loadErr) -> smvk::WorldPage* {
         (void)ctx;
@@ -1269,7 +1269,7 @@ void TestProjectScenes() {
                                   const smvk::PakReader&,
                                   uint32_t,
                                   smvk::TextureStreamer*,
-                                  std::shared_ptr<const tour::asset::PakImage>,
+                                  std::shared_ptr<const tour::PakImage>,
                                   const smvk::ExternalTextureResolver*,
                                   std::string& loadErr) -> smvk::WorldPage* {
             loadErr = "injected loader failure";
@@ -1452,7 +1452,7 @@ void TestAssetManager() {
         // the manifest's [ids] mirror is vestigial): the scene row
         // carries the cooked NAME, the ghost family carries an
         // identity but NO plan entry (the join's loud refusal).
-        const std::vector<tour::asset::PakAssetIdRow> idRows = {
+        const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1001, smvk::kCatalogKindScene, "content/scenes/meshes.tour", "Meshes"},
             {0x2000, smvk::kCatalogKindTexture, texPath, ""},
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
@@ -1462,8 +1462,8 @@ void TestAssetManager() {
             {0x6000, smvk::kCatalogKindGi, "content/gi/day.givolumemanifest", ""},
         };
         w.AddBlob(smvk::PakAssetKind::Identity,
-                  tour::asset::kPakAssetIdsPath,
-                  tour::asset::WriteAssetIdsBlob(idRows));
+                  tour::kPakAssetIdsPath,
+                  tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "one.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -1593,7 +1593,7 @@ void TestAssetManager() {
                                   const smvk::PakReader& reader,
                                   uint32_t sceneIndex,
                                   smvk::TextureStreamer* streamer,
-                                  std::shared_ptr<const tour::asset::PakImage> imagePin,
+                                  std::shared_ptr<const tour::PakImage> imagePin,
                                   const smvk::ExternalTextureResolver* externalTexture,
                                   std::string& loadErr) -> smvk::WorldPage* {
             (void)ctx;

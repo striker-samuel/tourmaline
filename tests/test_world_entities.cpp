@@ -305,8 +305,8 @@ void TestMeshEntitiesAndAnimators() {
     track.joint = uint32_t(jointChild);
     track.channel = touranim::Channel::Translate;
     track.spline = touranim::Spline::Linear;
-    track.keys = {touranim::Key{0.0, glm::vec4(0, 0, 0, 0)},
-                  touranim::Key{1.0, glm::vec4(0, 2, 0, 0)}};
+    track.keys = {touranim::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
+                  touranim::AnimKey{1.0, glm::vec4(0, 2, 0, 0)}};
     clip.tracks.push_back(track);
     Animator anim = w.AddAnimator(h, clip);
     Check(bool(anim) && anim.Playing(), "anim.add-ok");
@@ -377,8 +377,8 @@ void TestMeshEntitiesAndAnimators() {
     sinkTrack.joint = uint32_t(jointChild);
     sinkTrack.channel = touranim::Channel::Translate;
     sinkTrack.spline = touranim::Spline::Linear;
-    sinkTrack.keys = {touranim::Key{0.0, glm::vec4(0, 0, 0, 0)},
-                      touranim::Key{1.0, glm::vec4(0, -2, 0, 0)}};
+    sinkTrack.keys = {touranim::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
+                      touranim::AnimKey{1.0, glm::vec4(0, -2, 0, 0)}};
     sink.tracks.push_back(sinkTrack);
     anim.CrossFade(sink, 1.0f);
     w.Update(0.5f);

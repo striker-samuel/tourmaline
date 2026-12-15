@@ -50,7 +50,7 @@ struct WorldSceneInstance {
     ::tour::NodeHandle root = ::tour::kNodeInvalidHandle;
     // Dense source slots to live runtime handles; dead source slots = invalid.
     std::vector<::tour::NodeHandle> sourceNodes;
-    std::vector<asset::AssetLease> assets;
+    std::vector<tour::AssetLease> assets;
 };
 
 class WorldSceneInstances {
@@ -83,7 +83,7 @@ class WorldSceneInstances {
                          const ::tour::TransformHierarchy& source,
                          uint64_t sceneAssetId,
                          const glm::dmat4& frame,
-                         std::vector<asset::AssetLease> assets,
+                         std::vector<tour::AssetLease> assets,
                          std::string& err,
                          const WorldSceneResourceMap* bindings = nullptr) {
         err.clear();

@@ -22,9 +22,7 @@
 
 namespace tour {
 struct World;
-namespace asset {
 struct LightCookieBake;
-} // namespace asset
 } // namespace tour
 
 namespace tour::gi {
@@ -50,7 +48,7 @@ struct LightCookieBakeResult {
 // directional/other are rejected. Returns false + err on failure (a missing
 // light/occluder, a non-spot light, or an empty occluder set).
 bool BakeSpotLightCookie(World& world,
-                         const tour::asset::LightCookieBake& recipe,
+                         const tour::LightCookieBake& recipe,
                          LightCookieBakeResult& out,
                          std::string& err);
 

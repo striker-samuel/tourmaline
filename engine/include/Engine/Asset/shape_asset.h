@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::asset {
+namespace tour {
 
 struct ShapePoint {
     float x = 0, y = 0, z = 0;
@@ -384,4 +384,4 @@ inline bool ShapeToObj(const ShapeAsset& shape, std::string& output, std::string
     return true;
 }
 
-} // namespace tour::asset
+} // namespace tour

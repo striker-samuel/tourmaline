@@ -4,7 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
-using namespace tour::asset;
+using namespace tour;
 int main() {
     const char* valid = R"(spriteset 1
 texture content/ui/characters.png

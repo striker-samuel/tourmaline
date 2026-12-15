@@ -3008,18 +3008,18 @@ int Run(const PakArgs& c) {
                 return 1;
             }
             auto shapeBytes = vfs.TryRead(placement.source);
-            tour::asset::ShapeAsset parsedShape;
+            tour::ShapeAsset parsedShape;
             std::string shapeErr;
             if (!shapeBytes ||
-                !tour::asset::ParseShapeAsset(
+                !tour::ParseShapeAsset(
                     std::string(shapeBytes->begin(), shapeBytes->end()), parsedShape, shapeErr)) {
                 tool::err() << "shapeInstance '" << placement.name
                             << "' failed to resolve .shape: " << placement.source << " ("
                             << shapeErr << ")" << std::endl;
                 return 1;
             }
-            if (parsedShape.kind != tour::asset::ShapeKind::Spline &&
-                parsedShape.kind != tour::asset::ShapeKind::PointCloud) {
+            if (parsedShape.kind != tour::ShapeKind::Spline &&
+                parsedShape.kind != tour::ShapeKind::PointCloud) {
                 tool::err() << "shapeInstance '" << placement.name
                             << "' requires spline or point_cloud .shape "
                             << "(triangle primitives use OBJ/mesh): " << placement.source
@@ -3167,9 +3167,9 @@ int Run(const PakArgs& c) {
         if (ext == ".shape") {
             // First-class .shape content: validate source before storing
             // verbatim, so corrupt assets never reach packaged games.
-            tour::asset::ShapeAsset shape;
+            tour::ShapeAsset shape;
             std::string reason;
-            if (!tour::asset::ParseShapeAsset(
+            if (!tour::ParseShapeAsset(
                     std::string(bytes->begin(), bytes->end()), shape, reason)) {
                 tool::err() << "Content-set shape invalid: " << reason << " (" << vfsPath << ")"
                             << std::endl;
@@ -3185,15 +3185,15 @@ int Run(const PakArgs& c) {
             std::string reason;
             const std::string text(bytes->begin(), bytes->end());
             if (ext == ".statemachine") {
-                tour::asset::StateMachineAsset graph;
-                if (!tour::asset::ParseStateMachineText(text, graph, reason)) {
+                tour::StateMachineAsset graph;
+                if (!tour::ParseStateMachineText(text, graph, reason)) {
                     tool::err() << "Content-set statemachine invalid: " << reason << " (" << vfsPath
                                 << ")" << std::endl;
                     return 1;
                 }
             } else {
-                tour::asset::NavMeshAsset nav;
-                if (!tour::asset::ParseNavMeshText(text, nav, reason)) {
+                tour::NavMeshAsset nav;
+                if (!tour::ParseNavMeshText(text, nav, reason)) {
                     tool::err() << "Content-set navmesh invalid: " << reason << " (" << vfsPath
                                 << ")" << std::endl;
                     return 1;
@@ -3209,9 +3209,9 @@ int Run(const PakArgs& c) {
             continue;
         }
         if (ext == ".spriteset") {
-            tour::asset::SpriteSet sheet;
+            tour::SpriteSet sheet;
             std::string reason;
-            if (!tour::asset::ParseSpriteSetText(
+            if (!tour::ParseSpriteSetText(
                     std::string(bytes->begin(), bytes->end()), sheet, reason)) {
                 tool::err() << "Content-set spriteset invalid: " << reason << ": " << vfsPath
                             << std::endl;
@@ -3236,11 +3236,11 @@ int Run(const PakArgs& c) {
             // never ships (the corrupt-refused discipline, same as the
             // shader magic gate above; the catalog's ids pass is the
             // first gate).
-            tour::asset::AudioGraphDoc doc;
+            tour::AudioGraphDoc doc;
             std::string perr, pwarn;
             std::vector<std::string> pwarnings;
             std::string text(bytes->begin(), bytes->end());
-            if (!tour::asset::ParseAudioGraphText(text, doc, perr, &pwarnings)) {
+            if (!tour::ParseAudioGraphText(text, doc, perr, &pwarnings)) {
                 tool::err() << "Content-set audiograph failed to parse (" << perr
                             << "): " << vfsPath << std::endl;
                 return 1;

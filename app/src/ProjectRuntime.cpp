@@ -85,7 +85,7 @@ std::vector<std::string> ProjectRuntime::PakNames() const {
     // ONE authority: whatever iterated the manifest's pak list
     // iterates this (the manifest itself is a pure release pointer).
     std::vector<std::string> names;
-    for (const tour::asset::ContentRegistry::ProviderInfo& p : m_registry.ProviderInfos())
+    for (const tour::ContentRegistry::ProviderInfo& p : m_registry.ProviderInfos())
         if (p.base)
             names.push_back(p.name);
     return names;
@@ -96,8 +96,8 @@ std::string ProjectRuntime::PakPath(const std::string& pakFile) const {
     // manifest-relative resolution AND the discovery lane's given
     // pak path both land on the provider at adoption/discovery time —
     // one answer whatever lane built the session.
-    for (const tour::asset::ContentRegistry::ProviderInfo& p : m_registry.ProviderInfos())
-        if (p.base && p.name == pakFile && p.type == tour::asset::ContentProvider::Type::Pak)
+    for (const tour::ContentRegistry::ProviderInfo& p : m_registry.ProviderInfos())
+        if (p.base && p.name == pakFile && p.type == tour::ContentProvider::Type::Pak)
             return p.source;
     // The manifest-relative fallback (a pak the manifest names but
     // the registry does not carry — possible only mid-adoption
@@ -234,7 +234,7 @@ bool ProjectRuntime::AttachCompiledCatalog(const CompiledAssetDesc* assets,
     // the catalog's contract).
     for (size_t i = 0; i < assetCount; ++i) {
         const CompiledAssetDesc& a = assets[i];
-        const tour::asset::ContentRecord* record = m_registry.Find(a.id);
+        const tour::ContentRecord* record = m_registry.Find(a.id);
         if (!record) {
             err = "the compiled catalog carries id 0x" + std::to_string(a.id) +
                   " but the deployed content does not (a version"
