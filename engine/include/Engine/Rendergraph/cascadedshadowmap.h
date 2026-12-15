@@ -717,7 +717,7 @@ struct CascadedShadowAtlas {
     RenderPass& AddCascadePass(RenderGraph& rg,
                                uint32_t cascadeIndex,
                                const char* name = nullptr,
-                               bool preserve = false) const {
+                               bool clearTile = true) const {
         assert(Valid());
         assert(cascadeIndex < cascadeCount);
         int32_t offX = 0, offY = 0;
@@ -726,7 +726,7 @@ struct CascadedShadowAtlas {
         pass.SetOffset(offX, offY)
             .SetExtent(tileExtent)
             .SetDepth(logicalView,
-                      preserve ? AttachmentLoadOp::Load : AttachmentLoadOp::Clear,
+                      clearTile ? AttachmentLoadOp::Clear : AttachmentLoadOp::Load,
                       AttachmentStoreOp::Store,
                       ClearDepthStencil(1.0f, 0));
         return pass;
