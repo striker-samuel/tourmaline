@@ -9,7 +9,7 @@ int main() {
     using namespace tour::transformhierarchy;
     using namespace tour::transformhierarchy::memory;
 
-    TransformHierarchy scene;
+    ::tour::transformhierarchy::TransformHierarchy scene;
     auto empty = GetView(scene, Semantic::NodeLinks);
     assert(empty.Empty());
     assert(empty.data == nullptr);
@@ -68,7 +68,7 @@ int main() {
     assert(matrixLayout.format == ScalarFormat::Mat4x4Float32);
 
     // Bind real caller-owned memory to all three authoritative streams.
-    TransformHierarchy bound;
+    ::tour::transformhierarchy::TransformHierarchy bound;
     const int root = addNode(bound, -1, 0);
     const int child = addNode(bound, root, 1);
     alignas(16) glm::mat4 externalLocal[8]{};
@@ -89,12 +89,12 @@ int main() {
     assert(GetView(bound, Semantic::NodeLinks).ownership == Ownership::External);
     assert(GetView(bound, Semantic::LocalTransform).capacity == 8);
 
-    const ::tour::transformhierarchy::NodeHandle childHandle = MakeNodeHandle(bound, child);
+    const ::tour::transformhierarchy::NodeHandle childHandle = ::tour::transformhierarchy::MakeNodeHandle(bound, child);
     glm::mat4 translated(1.0f);
     translated[3].x = 7.0f;
     assert(SetLocalTransform(bound, childHandle, translated));
     assert(externalLocal[child][3].x == 7.0f);
-    assert(recalculateGlobalTransformsDynamic(bound));
+    assert(::tour::transformhierarchy::recalculateGlobalTransformsDynamic(bound));
     assert(externalGlobal[child][3].x == 7.0f);
 
     // Rejected bindings must not modify the currently active buffers.
@@ -120,7 +120,7 @@ int main() {
 
     // Copying a bound scene must NOT carry another owner's borrowed memory.
     assert(BindExternal(bound, localBind));
-    TransformHierarchy copied(bound);
+    ::tour::transformhierarchy::TransformHierarchy copied(bound);
     assert(copied.localTransform.data() != externalLocal);
     assert(copied.localTransform[child][3].x == 7.0f);
     assert(DetachExternal(bound, Semantic::LocalTransform));

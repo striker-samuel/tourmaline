@@ -15,7 +15,7 @@
 
 namespace smvk {
 
-std::vector<uint32_t> CollectStaticRenderNodes(const ::TransformHierarchy& scene) {
+std::vector<uint32_t> CollectStaticRenderNodes(const ::tour::transformhierarchy::TransformHierarchy& scene) {
     std::vector<uint32_t> out;
     for (uint32_t i = 0; i < (uint32_t)scene.hierarchy.size(); ++i) {
         if (i >= scene.staticNode.size() || scene.staticNode[i] == 0)
@@ -29,10 +29,10 @@ std::vector<uint32_t> CollectStaticRenderNodes(const ::TransformHierarchy& scene
 
 StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOptions& opts) {
     StaticMergeResult result;
-    ::TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
 
     if (scene.staticRoot.size() != scene.hierarchy.size())
-        RebuildStaticCache(scene);
+        ::tour::transformhierarchy::RebuildStaticCache(scene);
 
     const std::vector<uint32_t> nodes = CollectStaticRenderNodes(scene);
     if (nodes.empty()) {
@@ -173,23 +173,23 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
         ++groupIdx;
     }
 
-    RebuildStaticCache(scene);
+    ::tour::transformhierarchy::RebuildStaticCache(scene);
 
     if (opts.deleteSources) {
         // Delete *after* all uploads: new block nodes sort after every
         // source (addNode appends), so they are never in the delete set.
         std::vector<uint32_t> doomed = nodes;
         std::sort(doomed.begin(), doomed.end());
-        deleteSceneNodes(scene, doomed);
+        ::tour::transformhierarchy::deleteSceneNodes(scene, doomed);
         // Epoch 6b: the retired source slots leave every surviving id
         // put — the block nodes' ids in `result.blocks` are still valid
         // (the old URI-lookup repair existed because the compaction
         // renumbered everything under the delete; retirement doesn't).
-        RebuildStaticCache(scene);
+        ::tour::transformhierarchy::RebuildStaticCache(scene);
     }
 
-    MarkAllRootsChanged(scene);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::MarkAllRootsChanged(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
 
     result.ok = true;
     return result;

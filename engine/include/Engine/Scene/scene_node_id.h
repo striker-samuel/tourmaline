@@ -17,7 +17,7 @@
 // cooked format stays dense by the locked decision).
 //
 // GENERATIONS guard against slot reuse (the ABA problem): every slot
-// carries a 12-bit generation in TransformHierarchy::nodeGeneration, bumped on
+// carries a 12-bit generation in ::tour::transformhierarchy::TransformHierarchy::nodeGeneration, bumped on
 // retirement. A NodeId alone is an INDEX (fine for internal plumbing
 // — hierarchy links, rows, per-frame dirty lists — where the
 // deletion discipline drops dangling references at retirement time).

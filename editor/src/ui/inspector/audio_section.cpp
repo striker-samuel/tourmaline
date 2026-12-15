@@ -67,13 +67,13 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     // persisted as the tabulated tour verbs (cooks replay them).
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     AudioSourceRow* it = FindAudioSource(scene, node);
     if (!it)
         return;
     ::SceneAudioSource& def = it->source;
     ImGui::Separator();
-    ImGui::Text("Audio source: '%s'", getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Audio source: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("emitter — pose = node transform (gizmo);"
                         "\nsounds are asset references, not playing voices");
     // The drag pattern (one coalesced SetAudioAttr per drag).

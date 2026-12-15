@@ -32,13 +32,13 @@ class RegionRegistry {
     // Register an existing node as an ownership boundary. Returns 0 for an
     // invalid node or a root already registered with a live generation.
     // No scene topology is modified by this operation.
-    uint64_t Register(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle root, RegionKind kind) {
-        if (!NodeHandleValid(scene, root))
+    uint64_t Register(const ::tour::transformhierarchy::TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle root, RegionKind kind) {
+        if (!::tour::transformhierarchy::NodeHandleValid(scene, root))
             return 0;
         const ::tour::transformhierarchy::NodeId slot = ::tour::transformhierarchy::NodeHandleSlot(root);
         auto it = byRoot_.find(slot);
         if (it != byRoot_.end()) {
-            if (NodeHandleValid(scene, regions_[it->second].root))
+            if (::tour::transformhierarchy::NodeHandleValid(scene, regions_[it->second].root))
                 return 0;
             EraseAt(it->second); // stale registration from a retired slot
         }
@@ -61,15 +61,15 @@ class RegionRegistry {
 
     // Find the closest live region ancestor. Safe with retired slots:
     // a stale registered root is never reported for a reused node slot.
-    const SceneRegion* RegionOf(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) const {
-        if (!IsNodeAlive(scene, node))
+    const SceneRegion* RegionOf(const ::tour::transformhierarchy::TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) const {
+        if (!::tour::transformhierarchy::IsNodeAlive(scene, node))
             return nullptr;
         size_t guard = 0;
-        while (IsNodeAlive(scene, node) && guard++ < scene.hierarchy.size()) {
+        while (::tour::transformhierarchy::IsNodeAlive(scene, node) && guard++ < scene.hierarchy.size()) {
             const auto it = byRoot_.find(node);
             if (it != byRoot_.end()) {
                 const SceneRegion& region = regions_[it->second];
-                if (NodeHandleValid(scene, region.root))
+                if (::tour::transformhierarchy::NodeHandleValid(scene, region.root))
                     return &region;
             }
             const int parent = scene.hierarchy[node].parent;
@@ -80,9 +80,9 @@ class RegionRegistry {
         return nullptr; // also handles malformed cyclic hierarchy
     }
 
-    const SceneRegion* Find(uint64_t id, const TransformHierarchy& scene) const {
+    const SceneRegion* Find(uint64_t id, const ::tour::transformhierarchy::TransformHierarchy& scene) const {
         for (const SceneRegion& region : regions_) {
-            if (region.id == id && NodeHandleValid(scene, region.root))
+            if (region.id == id && ::tour::transformhierarchy::NodeHandleValid(scene, region.root))
                 return &region;
         }
         return nullptr;
@@ -91,12 +91,12 @@ class RegionRegistry {
     // The editor may freely reorganize a subtree INSIDE one region.
     // Moving a registered root, or moving a subtree across ownership
     // boundaries, requires an explicit content transfer instead.
-    bool CanReparent(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, ::tour::transformhierarchy::NodeId newParent) const {
-        if (!IsNodeAlive(scene, node) || !IsNodeAlive(scene, newParent))
+    bool CanReparent(const ::tour::transformhierarchy::TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, ::tour::transformhierarchy::NodeId newParent) const {
+        if (!::tour::transformhierarchy::IsNodeAlive(scene, node) || !::tour::transformhierarchy::IsNodeAlive(scene, newParent))
             return false;
         if (byRoot_.contains(node)) {
             const auto& root = regions_[byRoot_.at(node)];
-            if (NodeHandleValid(scene, root.root))
+            if (::tour::transformhierarchy::NodeHandleValid(scene, root.root))
                 return false;
         }
         const SceneRegion* source = RegionOf(scene, node);
@@ -104,9 +104,9 @@ class RegionRegistry {
         return (source ? source->id : 0) == (target ? target->id : 0);
     }
 
-    void PruneRetired(const TransformHierarchy& scene) {
+    void PruneRetired(const ::tour::transformhierarchy::TransformHierarchy& scene) {
         for (size_t i = 0; i < regions_.size();) {
-            if (!NodeHandleValid(scene, regions_[i].root))
+            if (!::tour::transformhierarchy::NodeHandleValid(scene, regions_[i].root))
                 EraseAt(i);
             else
                 ++i;

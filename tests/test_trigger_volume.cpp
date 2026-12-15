@@ -15,7 +15,7 @@ int main() {
         if (!ok)
             ++failed;
     };
-    TransformHierarchy scene;
+    ::tour::transformhierarchy::TransformHierarchy scene;
     const int node = addNode(scene, -1, 0);
     scene.globalTransform[size_t(node)] = glm::translate(glm::mat4(1.0f), glm::vec3(10, 0, 0)) *
                                           glm::scale(glm::mat4(1.0f), glm::vec3(8, 4, 8));

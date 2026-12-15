@@ -53,10 +53,10 @@ struct Fixture {
     std::string occluderUuid = "0000000000000000000000000000dead";
 };
 
-void BuildFixture(Fixture& f, SceneLight::Type lightType = SceneLight::Type::Spot) {
+void BuildFixture(Fixture& f, ::tour::transformhierarchy::SceneLight::Type lightType = ::tour::transformhierarchy::SceneLight::Type::Spot) {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
-    ::TransformHierarchy& cs = cluster->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& cs = cluster->m_hierarchy;
     const int root = addNode(cs, -1, 0);
 
     // Occluder quad (two triangles) at z=-2.
@@ -84,7 +84,7 @@ void BuildFixture(Fixture& f, SceneLight::Type lightType = SceneLight::Type::Spo
     cs.localTransform[ocNode] = glm::mat4(1.0f);
 
     // Spot at the origin, aim -Z.
-    SceneLight light;
+    ::tour::transformhierarchy::SceneLight light;
     light.type = lightType;
     light.color = glm::vec3(1.0f);
     light.intensity = 100.0f;
@@ -97,8 +97,8 @@ void BuildFixture(Fixture& f, SceneLight::Type lightType = SceneLight::Type::Spo
     SetNodeUuidRaw(cs, uint32_t(lNode), f.lightUuid);
     cs.localTransform[lNode] = glm::mat4(1.0f);
 
-    markAsChanged(cs, root);
-    recalculateGlobalTransforms(cs);
+    ::tour::transformhierarchy::markAsChanged(cs, root);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(cs);
 
     f.world.RegisterPage(std::move(cluster));
     f.world.ResolveAndFixup_pages();
@@ -212,7 +212,7 @@ void TestCookieRejects() {
     // A point light is rejected (spot cookies only).
     {
         Fixture f;
-        BuildFixture(f, SceneLight::Type::Point);
+        BuildFixture(f, ::tour::transformhierarchy::SceneLight::Type::Point);
         smvk::tour::LightCookieBake recipe;
         recipe.lightUuid = f.lightUuid;
         recipe.occluderUuids = {f.occluderUuid};

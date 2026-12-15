@@ -36,7 +36,7 @@ enum class EditVerb : uint8_t {
     SetDitherCloseup,         // subtree dither on camera closeup
     SetVisibility,            // Clarisse-style self hidden flag (hierarchical effect)
     SetCastsVolumetricShadow, // the coarse fog-tile caster mark (self
-                              // flag, see TransformHierarchy::castsVolumetricShadow)
+                              // flag, see ::tour::transformhierarchy::TransformHierarchy::castsVolumetricShadow)
     SetIgnoreSdfBake,         // SELF flag (per mesh node): exclude the node's mesh
                               // from the static-SDF sidecar bake
     SetStatic,                // static-subtree ROOT mark (frozen transforms,

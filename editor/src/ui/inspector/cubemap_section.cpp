@@ -63,13 +63,13 @@ void EditorApp::DrawCubemapSection(uint32_t node) {
     // as a 'pin' row (wins weight ties at load).
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindCubemap(scene, node);
     if (!it)
         return;
     ::SceneCubemap& def = it->cubemap;
     ImGui::Separator();
-    ImGui::Text("Cubemap capture: '%s'", getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Cubemap capture: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("pinned probe — wins weight ties at load");
     auto beginCubeDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetCubemapAttr ||

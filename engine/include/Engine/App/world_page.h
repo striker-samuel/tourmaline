@@ -44,9 +44,9 @@ template <typename HandleT> struct AssetRef;
 using WorldPageStaticMeshHandle = smvk::Handle<StaticMesh>;
 using WorldPageMaterialHandle = smvk::Handle<Material>;
 using WorldPageTextureHandle = smvk::Handle<struct Texture>;
-using WorldPageLightHandle = smvk::Handle<SceneLight>;
-using WorldPageCameraHandle = smvk::Handle<SceneCamera>;
-using WorldPageDecalHandle = smvk::Handle<SceneDecal>;
+using WorldPageLightHandle = smvk::Handle<::tour::transformhierarchy::SceneLight>;
+using WorldPageCameraHandle = smvk::Handle<::tour::transformhierarchy::SceneCamera>;
+using WorldPageDecalHandle = smvk::Handle<::tour::transformhierarchy::SceneDecal>;
 
 // Cooked GI binding (named bake payload): the GI payloads themselves
 // (probe volumes, lightmap atlases, manifests, cubemap captures) live
@@ -88,7 +88,7 @@ struct WorldPage {
     WorldPage& operator=(const WorldPage&) = delete;
 
     smvk::ResourceManager* ctx_ = nullptr;
-    TransformHierarchy m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy m_hierarchy;
     World* world = nullptr;
     WorldPage* sibling = nullptr;
     // linked list for import chain if multiple clusters belong to one input file.
@@ -126,9 +126,9 @@ struct WorldPage {
     // smvk::Pool<SkinnedMesh, SkinnedMesh> skinnedMesh;
     smvk::Pool<Material, Material> materials;
     smvk::Pool<Texture, smvk::Holder<smvk::TextureHandle>> textures;
-    smvk::Pool<SceneLight, SceneLight> lights;
-    smvk::Pool<SceneCamera, SceneCamera> cameras;
-    smvk::Pool<SceneDecal, SceneDecal> decals;
+    smvk::Pool<::tour::transformhierarchy::SceneLight, ::tour::transformhierarchy::SceneLight> lights;
+    smvk::Pool<::tour::transformhierarchy::SceneCamera, ::tour::transformhierarchy::SceneCamera> cameras;
+    smvk::Pool<::tour::transformhierarchy::SceneDecal, ::tour::transformhierarchy::SceneDecal> decals;
 
     // ---- Hierarchical (sub-hierarchy) instancing (`reference -instance`) ---
     // DISTINCT from the PLACEMENT instancer (Engine/Placement). A `-instance`
@@ -198,17 +198,17 @@ struct WorldPage {
 
     // Cooked punctual light (KHR_lights_punctual): pure value asset,
     // no GPU side. World position/direction resolve from the light
-    // node's global transform at use time (see TransformHierarchy::lightForNode).
-    WorldPageLightHandle CreateLight(SceneLight def);
-    // Authored camera lens (see TransformHierarchy::cameraForNode): pure value
+    // node's global transform at use time (see ::tour::transformhierarchy::TransformHierarchy::lightForNode).
+    WorldPageLightHandle CreateLight(::tour::transformhierarchy::SceneLight def);
+    // Authored camera lens (see ::tour::transformhierarchy::TransformHierarchy::cameraForNode): pure value
     // asset, no GPU side. The pose resolves from the camera node's
     // global transform at use time.
-    WorldPageCameraHandle CreateCamera(SceneCamera def);
-    // Authored/runtime decal look (see TransformHierarchy::decalForNode + SceneDecal):
+    WorldPageCameraHandle CreateCamera(::tour::transformhierarchy::SceneCamera def);
+    // Authored/runtime decal look (see ::tour::transformhierarchy::TransformHierarchy::decalForNode + ::tour::transformhierarchy::SceneDecal):
     // pure value asset, no GPU side (the textures resolve through the
     // cluster pool at use). The shape resolves from the decal node's
     // global transform at use time.
-    WorldPageDecalHandle CreateDecal(SceneDecal def);
+    WorldPageDecalHandle CreateDecal(::tour::transformhierarchy::SceneDecal def);
 
     // Cooked GI bindings (named bake payloads): probe volumes
     // (.sggi) and lightmap atlases (.sglm) live OUTSIDE the pak under

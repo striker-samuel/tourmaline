@@ -991,10 +991,12 @@ int main() {
         };
         static const ReexportBaseline kBaseline[] = {
             {"App/input.h", 120, 0},
-            {"Scene/scene.h", 69, 0}, // +3: the SDF-bake exclusion trio
-                                      // (Clear/Mark/IsIgnoreSdfBake) added to
-                                      // the global transformhierarchy compat
-                                      // bridge (per-node "ignore SDF bake").
+            // scene.h: 67 of 69 global transformhierarchy re-exports retired
+            // (call sites write ::tour::transformhierarchy::*). addNode and
+            // NodeLinks stay for a compiler-aware migration: addNode collides
+            // with NodeGraph::addNode and local lambdas, NodeLinks with the
+            // Semantic::NodeLinks enum value - a regex cannot disambiguate.
+            {"Scene/scene.h", 2, 0},
             {"Scene/scene_tables.h", 60, 0},
             {"Scene/scene_payloads.h", 13, 0},
             // scene_node_id.h: the global NodeId/NodeHandle/PackNodeHandle

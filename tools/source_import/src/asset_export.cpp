@@ -1114,7 +1114,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
     out.lights.resize(r.U32());
     for (MeshAsset::LightDef& l : out.lights) {
         l.node = r.U32();
-        l.def.type = SceneLight::Type(r.U32());
+        l.def.type = ::tour::transformhierarchy::SceneLight::Type(r.U32());
         l.def.color = r.Vec3();
         l.def.intensity = r.F32();
         l.def.range = r.F32();
@@ -1126,7 +1126,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
     out.cameras.resize(r.U32());
     for (MeshAsset::CameraDef& c : out.cameras) {
         c.node = r.U32();
-        c.def.projection = SceneCamera::Projection(r.U32());
+        c.def.projection = ::tour::transformhierarchy::SceneCamera::Projection(r.U32());
         c.def.fovYDeg = r.F32();
         c.def.orthoHalfH = r.F32();
         c.def.nearClip = r.F32();
@@ -1702,10 +1702,10 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             importer.BuildSkinData();
             fprintf(stderr, "[import] skin done\n");
             fflush(stderr);
-            RebuildStaticCache(partCluster->m_hierarchy);
+            ::tour::transformhierarchy::RebuildStaticCache(partCluster->m_hierarchy);
             fprintf(stderr, "[import] static-cache done\n");
             fflush(stderr);
-            recalculateGlobalTransforms(partCluster->m_hierarchy);
+            ::tour::transformhierarchy::recalculateGlobalTransforms(partCluster->m_hierarchy);
             fprintf(stderr, "[import] transforms done\n");
             fflush(stderr);
             gltfNodeMap = importer.gltfNodeMap();
@@ -1716,7 +1716,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         // cluster material URIs carry "<...>#mat.<gltf index>").
         MeshAsset mesh;
         {
-            const TransformHierarchy& scene = partCluster->m_hierarchy;
+            const ::tour::transformhierarchy::TransformHierarchy& scene = partCluster->m_hierarchy;
             const size_t nodeCount = scene.hierarchy.size();
             mesh.nodes.resize(nodeCount);
             for (size_t i = 0; i < nodeCount; ++i) {

@@ -115,7 +115,7 @@ inline bool ValidValue(std::string_view path, const Value& v) {
     const Descriptor* d = Find(path);
     return d && d->kind == v.kind && (v.kind != Kind::Number || std::isfinite(v.number));
 }
-inline bool Read(const TransformHierarchy& scene, uint32_t node, std::string_view key, Value& out) {
+inline bool Read(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, std::string_view key, Value& out) {
     if (node >= scene.hierarchy.size() || !Find(key))
         return false;
     auto boolean = [&](bool v) {
@@ -137,9 +137,9 @@ inline bool Read(const TransformHierarchy& scene, uint32_t node, std::string_vie
     if (key == "node.ditherCloseup")
         return boolean(node < scene.ditherCloseup.size() && scene.ditherCloseup[node] != 0);
     if (key == "node.volumetricShadow")
-        return boolean(IsCastsVolumetricShadowNode(scene, int(node)));
+        return boolean(::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(node)));
     if (key == "node.ignoreSdfBake")
-        return boolean(IsIgnoreSdfBakeNode(scene, int(node)));
+        return boolean(::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(node)));
     if (key == "node.material") {
         const auto* row = FindMaterial(scene, node);
         return number(row ? row->material : UINT32_MAX);
@@ -217,56 +217,56 @@ inline bool Read(const TransformHierarchy& scene, uint32_t node, std::string_vie
     }
     return false;
 }
-inline bool Write(TransformHierarchy& scene, uint32_t node, std::string_view key, const Value& v) {
+inline bool Write(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, std::string_view key, const Value& v) {
     if (node >= scene.hierarchy.size() || !ValidValue(key, v))
         return false;
     if (key == "node.visibility") {
         if (v.boolean)
-            ClearHidden(scene, int(node));
+            ::tour::transformhierarchy::ClearHidden(scene, int(node));
         else
-            MarkHidden(scene, int(node));
+            ::tour::transformhierarchy::MarkHidden(scene, int(node));
         return true;
     }
     if (key == "node.static") {
         if (v.boolean)
-            MarkSubtreeStatic(scene, int(node));
+            ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(node));
         else
-            ClearSubtreeStatic(scene, int(node));
+            ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(node));
         return true;
     }
     if (key == "node.lightmap") {
         if (v.boolean)
-            MarkLightmap(scene, int(node));
+            ::tour::transformhierarchy::MarkLightmap(scene, int(node));
         else
-            ClearLightmap(scene, int(node));
+            ::tour::transformhierarchy::ClearLightmap(scene, int(node));
         return true;
     }
     if (key == "node.noLightmap") {
         if (v.boolean)
-            MarkNoLightmap(scene, int(node));
+            ::tour::transformhierarchy::MarkNoLightmap(scene, int(node));
         else
-            ClearNoLightmap(scene, int(node));
+            ::tour::transformhierarchy::ClearNoLightmap(scene, int(node));
         return true;
     }
     if (key == "node.ditherCloseup") {
         if (v.boolean)
-            MarkDitherCloseup(scene, int(node));
+            ::tour::transformhierarchy::MarkDitherCloseup(scene, int(node));
         else
-            ClearDitherCloseup(scene, int(node));
+            ::tour::transformhierarchy::ClearDitherCloseup(scene, int(node));
         return true;
     }
     if (key == "node.volumetricShadow") {
         if (v.boolean)
-            MarkCastsVolumetricShadow(scene, int(node));
+            ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(node));
         else
-            ClearCastsVolumetricShadow(scene, int(node));
+            ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(node));
         return true;
     }
     if (key == "node.ignoreSdfBake") {
         if (v.boolean)
-            MarkIgnoreSdfBake(scene, int(node));
+            ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(node));
         else
-            ClearIgnoreSdfBake(scene, int(node));
+            ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(node));
         return true;
     }
     if (key == "node.material") {
@@ -440,7 +440,7 @@ class Graph {
                                     }),
                      edges_.end());
     }
-    bool Evaluate(TransformHierarchy& scene) const {
+    bool Evaluate(::tour::transformhierarchy::TransformHierarchy& scene) const {
         // Resolve edges by repeatedly consuming those with no pending
         // inbound dependency. Cycles cannot be added through Connect().
         std::vector<bool> done(edges_.size(), false);

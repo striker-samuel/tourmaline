@@ -9,7 +9,7 @@
 // A zone is an env ENTITY (scene.envForNode) whose transform defines an
 // OBB: translation + rotation = placement, column lengths = half extents,
 // an INFINITE column or an EnvVolume inf-mask face = an unbounded slab /
-// half-space (the exact contract lives in ZoneCovers). The look rides the
+// half-space (the exact contract lives in ::tour::transformhierarchy::ZoneCovers). The look rides the
 // node's SceneEnv block.
 //
 // RUNTIME (the world-tile rework): the OBB-volume walk is RETIRED from the
@@ -19,7 +19,7 @@
 // shaders resolve a zone by TILE ADDRESS, not per-pixel OBB intersection.
 // The packers below remain the BAKE's core: Build() turns the scene's
 // zone tables into sorted EnvZoneGpu candidates, evaluates coverage via
-// the same ZoneCovers-sanitized math, and rasterizes the winners. CPU
+// the same ::tour::transformhierarchy::ZoneCovers-sanitized math, and rasterizes the winners. CPU
 // helpers (EnvZoneFalloff/EnvZoneAt) stay the unit-testable mirror.
 //
 // Consumers: the terrain field (its ambient + fog blend per zone) and the
@@ -82,8 +82,8 @@ struct EnvZoneGpu {
 static_assert(sizeof(EnvZoneGpu) == 144, "EnvZoneGpu: HLSL mirror");
 
 // Packs one authored zone. Returns false for an EMPTY zone (a flat finite
-// axis without an inf face - the same rule as ZoneCovers). The frame is
-// sanitized exactly like ZoneCovers: fully unbounded axes get unit columns
+// axis without an inf face - the same rule as ::tour::transformhierarchy::ZoneCovers). The frame is
+// sanitized exactly like ::tour::transformhierarchy::ZoneCovers: fully unbounded axes get unit columns
 // before the inverse (INF entries would poison it). Called by the
 // renderer's per-frame zone upload; also the unit-testable core.
 bool MakeEnvZoneGpu(const glm::mat4& transform,

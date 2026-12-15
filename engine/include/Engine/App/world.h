@@ -94,7 +94,7 @@ typedef enum IteratorFlagBits {
     IteratorFlagBit_LightDirectional = 1u << 6,
     IteratorFlagBit_LightSpot = 1u << 7,
     IteratorFlagBit_LightPoint = 1u << 8,
-    // Set when the node sits inside a static subtree (see TransformHierarchy::
+    // Set when the node sits inside a static subtree (see ::tour::transformhierarchy::TransformHierarchy::
     // staticRoot/staticNode). Static nodes skip per-frame transform
     // updates and dynamic BVH rebuilds; collapsed mega-mesh nodes keep
     // this flag as well.
@@ -105,7 +105,7 @@ typedef enum IteratorFlagBits {
     // fetching the material per node per pass.
     IteratorFlagBit_Masked = 1u << 10,
     // Volumetric-shadow caster (the coarse fog tile's marked large
-    // occluders - see TransformHierarchy::castsVolumetricShadow): set alongside
+    // occluders - see ::tour::transformhierarchy::TransformHierarchy::castsVolumetricShadow): set alongside
     // Opaque/CastShadow for flagged nodes so the coarse fog-shadow
     // pass iterates a prefiltered list (forEachRenderItem's exact
     // flag-match walk). Material-independent - the SCENE owns the
@@ -218,7 +218,7 @@ struct World {
     bool SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm::vec3& scale);
 
     [[nodiscard]] bool IsGameNode(::tour::transformhierarchy::NodeHandle node) const {
-        return gameNodes_.contains(node) && NodeHandleValid(m_hierarchy, node);
+        return gameNodes_.contains(node) && ::tour::transformhierarchy::NodeHandleValid(m_hierarchy, node);
     }
     // Called by AssetManager for the duration of its attachment.
     // AssetManager must outlive its loaded mesh handles.
@@ -323,7 +323,7 @@ struct World {
 
     // Merged runtime scene graph. Imported WorldPage scenes are folded into
     // this via ResolveAndFixup_pages().
-    TransformHierarchy m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy m_hierarchy;
     // Registered streaming/ownership subtree roots in the authoritative
     // world hierarchy. Registration does not take ownership of assets:
     // cluster-backed resource pools remain the transitional asset layer.
@@ -339,7 +339,7 @@ struct World {
         return worldSceneInstances.ActiveMap();
     }
     uint64_t InstantiateSceneHierarchy(
-        const TransformHierarchy& source,
+        const ::tour::transformhierarchy::TransformHierarchy& source,
         uint64_t sceneAssetId,
         const glm::dmat4& placement,
         std::vector<tour::asset::AssetLease> assets,
@@ -582,7 +582,7 @@ struct World {
     // Authored/runtime decals: pool assets like lights — scene.decalForNode
     // stores world indices into this table, each entry resolving back to
     // the owning WorldPage + handle. The shape rides the node transform
-    // (see SceneDecal).
+    // (see ::tour::transformhierarchy::SceneDecal).
     struct DecalLocation {
         WorldPage* cluster;
         WorldPageDecalHandle handle;
@@ -754,8 +754,8 @@ struct World {
     // Runtime decal creation (app presets, the renderer's J crosshair
     // spawn): appends a node with `frame` as its local transform
     // (translation = projector center, local -Z into the surface, +Y
-    // texture V up, scale = half extents x/y/z — see SceneDecal) plus a
-    // SceneDecal look def in the DYNAMIC cluster. The durable home is
+    // texture V up, scale = half extents x/y/z — see ::tour::transformhierarchy::SceneDecal) plus a
+    // ::tour::transformhierarchy::SceneDecal look def in the DYNAMIC cluster. The durable home is
     // the dynamic cluster's OWN scene, so a later ResolveAndFixup
     // (e.g. a pak-cluster unload) folds the decal back in like cooked
     // content — runtime entities survive pak unloads. A MIRROR node +
@@ -763,7 +763,7 @@ struct World {
     // visibility (the mirror dies at the next resolve; the original
     // folds in). Returns the merged-scene node id (UINT32_MAX on
     // failure).
-    ::tour::transformhierarchy::NodeId CreateDecalAt(const glm::mat4& frame, SceneDecal def);
+    ::tour::transformhierarchy::NodeId CreateDecalAt(const glm::mat4& frame, ::tour::transformhierarchy::SceneDecal def);
 
     // ---- runtime audio-source entities (the gameplay-handle
     // surface — see Engine/Scene/entity_handle.h) ----
@@ -990,8 +990,8 @@ struct World {
     // of MergePage/UnmergePage deltas. This is the tail of a full resolve.
     // `incremental` (the streaming path) skips the global-transform
     // recomputation — MergePage copies each page's authored global (float +
-    // double) transforms verbatim, so MarkAllRootsChanged +
-    // recalculateGlobalTransforms would only recompute what is already
+    // double) transforms verbatim, so ::tour::transformhierarchy::MarkAllRootsChanged +
+    // ::tour::transformhierarchy::recalculateGlobalTransforms would only recompute what is already
     // correct. The full-resolve path (ResolveAndFixup_pages) passes false to
     // re-derive the whole scene from scratch.
     void RebuildDerivedCaches(bool incremental = false);
@@ -1302,23 +1302,23 @@ struct World {
     // quick-bake channel ReadBakeBytes reads FIRST). Replaces any same-path
     // payload. Returns false when no dynamic/registered page can carry it.
     bool InjectBakePayload(const std::string& vfsPath, std::vector<uint8_t> bytes);
-    // ---- Env zones (see ZoneAtPosition in Engine/Scene/scene.h) --------
+    // ---- Env zones (see ::tour::transformhierarchy::ZoneAtPosition in Engine/Scene/scene.h) --------
     // The zone covering a world-space point / a node's world ORIGIN:
     // priority descending, then innermost (smallest bounded volume),
     // INFINITE scale axes = unbounded slabs. UINT32_MAX = no zone — the
     // resolved default environment stands. The zone's look block:
     // scene.envForNode[zone].
     [[nodiscard]] ::tour::transformhierarchy::NodeId zoneAtPosition(const glm::vec3& p) const {
-        return ZoneAtPosition(m_hierarchy, p);
+        return ::tour::transformhierarchy::ZoneAtPosition(m_hierarchy, p);
     }
     [[nodiscard]] ::tour::transformhierarchy::NodeId zoneForNode(::tour::transformhierarchy::NodeId node) const {
         if (node >= m_hierarchy.globalTransform.size())
             return UINT32_MAX;
-        return ZoneAtPosition(m_hierarchy, glm::vec3(m_hierarchy.globalTransform[node][3]));
+        return ::tour::transformhierarchy::ZoneAtPosition(m_hierarchy, glm::vec3(m_hierarchy.globalTransform[node][3]));
     }
 
     // ---- Static BVH for CPU frustum culling ---------------------
-    // Built once from frozen static-subtree nodes (see TransformHierarchy::
+    // Built once from frozen static-subtree nodes (see ::tour::transformhierarchy::TransformHierarchy::
     // staticNode) at the end of ResolveAndFixup_pages(); static
     // globals never move per frame so the tree stays valid until the
     // next resolve. Bounds are the LOD-chain union per instance so any
@@ -1420,7 +1420,7 @@ struct World {
         for (uint32_t i = 0; i < m_hierarchy.hierarchy.size(); ++i) {
             // Epoch 6b: retired slots are holes — the flags vector
             // may still carry a pre-retirement entry for them.
-            if (!IsLiveSlot(m_hierarchy, i))
+            if (!::tour::transformhierarchy::IsLiveSlot(m_hierarchy, i))
                 continue;
             const IteratorFlags nf =
                 (i < flags.size()) ? flags[i] : static_cast<IteratorFlags>(IteratorFlagBit_None);

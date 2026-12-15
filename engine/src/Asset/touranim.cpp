@@ -177,7 +177,7 @@ void WriteBlendShapeTracks(std::ostream& out, const Clip& clip) {
     out.precision(precision);
 }
 
-void BuildSkinPaletteInto(const TransformHierarchy& scene,
+void BuildSkinPaletteInto(const ::tour::transformhierarchy::TransformHierarchy& scene,
                           const Skeleton& skeleton,
                           std::span<glm::mat4> palette) {
     assert(palette.size() >= skeleton.Count());
@@ -189,13 +189,13 @@ void BuildSkinPaletteInto(const TransformHierarchy& scene,
     }
 }
 
-void BuildSkinPalette(const TransformHierarchy& scene,
+void BuildSkinPalette(const ::tour::transformhierarchy::TransformHierarchy& scene,
                       const Skeleton& skeleton,
                       std::span<glm::mat4> palette) {
     BuildSkinPaletteInto(scene, skeleton, palette);
 }
 
-void BuildSkinPalette(const TransformHierarchy& scene,
+void BuildSkinPalette(const ::tour::transformhierarchy::TransformHierarchy& scene,
                       const Skeleton& skeleton,
                       std::vector<glm::mat4>& palette) {
     palette.resize(skeleton.Count());

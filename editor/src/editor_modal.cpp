@@ -500,7 +500,7 @@ void EditorApp::ModalIsolateSelect() {
         Log("Isolate Select: off (original visibility restored).");
         return;
     }
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     std::vector<int> parents;
     parents.reserve(scene.hierarchy.size());
     for (const auto& node : scene.hierarchy)
@@ -536,7 +536,7 @@ void EditorApp::ModalToggleVisibility() {
     bool hide = false;
     const uint32_t primary = m_selected != UINT32_MAX ? m_selected : targets[0];
     if (primary < m_world->m_hierarchy.hierarchy.size())
-        hide = IsVisibleNode(m_world->m_hierarchy, int(primary));
+        hide = ::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(primary));
     int n = 0;
     int skippedRef = 0;
     for (uint32_t t : targets) {
@@ -552,7 +552,7 @@ void EditorApp::ModalToggleVisibility() {
         EditCmd c{};
         c.verb = EditVerb::SetVisibility;
         c.node = t;
-        const bool hidden = IsHiddenNode(m_world->m_hierarchy, int(t));
+        const bool hidden = ::tour::transformhierarchy::IsHiddenNode(m_world->m_hierarchy, int(t));
         c.afterFlag = hide;
         c.beforeFlag = hidden;
         Do(c);
@@ -621,7 +621,7 @@ void EditorApp::ModalWireframeToggle() {
 void EditorApp::ModalGroupSelection() {
     if (!m_world || m_selection.empty() || m_imguiFocusInPlacementGraph)
         return;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     // Keep selected roots only: nesting a selected parent and child in
     // the group must not flatten the child's original hierarchy.
     std::vector<uint32_t> roots;
@@ -655,7 +655,7 @@ void EditorApp::ModalGroupSelection() {
         name = "group" + std::to_string(suffix);
         bool taken = false;
         for (size_t i = 0; i < scene.hierarchy.size(); ++i)
-            if (getNodeName(scene, int(i)) == name) {
+            if (::tour::transformhierarchy::getNodeName(scene, int(i)) == name) {
                 taken = true;
                 break;
             }
@@ -709,12 +709,12 @@ void EditorApp::ModalParentSelection() {
         c.node = n;
         c.node2 = target;
         c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        c.afterText = getNodeName(m_world->m_hierarchy, int(target));
+        c.afterText = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(target));
         Do(c);
         ++moved;
     }
     Log("Parent: " + std::to_string(moved) + " node(s) under '" +
-        getNodeName(m_world->m_hierarchy, int(target)) + "'.");
+        ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(target)) + "'.");
 }
 
 void EditorApp::ModalUnparentSelection() {

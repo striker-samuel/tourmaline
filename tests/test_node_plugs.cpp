@@ -9,7 +9,7 @@ using namespace tour::transformhierarchy;
 namespace plugs = tour::transformhierarchy::plugs;
 
 int main() {
-    TransformHierarchy scene;
+    ::tour::transformhierarchy::TransformHierarchy scene;
     const uint32_t a = uint32_t(addNode(scene, -1, 0));
     const uint32_t b = uint32_t(addNode(scene, -1, 0));
     const uint32_t c = uint32_t(addNode(scene, -1, 0));

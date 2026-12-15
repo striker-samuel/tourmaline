@@ -445,8 +445,8 @@ uint32_t EditorApp::FindSunNode() const {
         const ::tour::transformhierarchy::NodeId node = _row.node;
         const auto& li = _row.light;
         (void)li;
-        if (const ::SceneLight* L = FindNodeLight(node))
-            if (L->type == ::SceneLight::Type::Directional)
+        if (const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(node))
+            if (L->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
                 return node;
     }
     return UINT32_MAX;
@@ -466,7 +466,7 @@ void EditorApp::FinishBoxSelect() {
     const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                         smvk::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
@@ -746,7 +746,7 @@ void EditorApp::DrawViewportChrome() {
     //			bound = true;
     //			boundNode = uint32_t(vp.boundNode);
     //			bindLabel = "Cam: "
-    //				+ getNodeName(m_world->scene, int(boundNode));
+    //				+ ::tour::transformhierarchy::getNodeName(m_world->scene, int(boundNode));
     //		}
     //		else {
     //			bindLabel = m_editorCams[vp.camIdx].name;
@@ -772,13 +772,13 @@ void EditorApp::DrawViewportChrome() {
     //				std::sort(camNodes.begin(), camNodes.end());
     //				for (uint32_t n : camNodes) {
     //					const std::string item = "Cam: "
-    //						+ getNodeName(m_world->scene, int(n));
+    //						+ ::tour::transformhierarchy::getNodeName(m_world->scene, int(n));
     //					if (ImGui::Selectable(item.c_str(),
     //							bound && boundNode == n)) {
     //						vp.boundNode = int(n);
     //						Log("Viewport " + std::to_string(i)
     //							+ " look-through: '"
-    //							+ getNodeName(m_world->scene, int(n))
+    //							+ ::tour::transformhierarchy::getNodeName(m_world->scene, int(n))
     //							+ "' (#" + std::to_string(n) + ").");
     //					}
     //				}
@@ -1000,7 +1000,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
             // Authored boxes already draw as 3D gizmo wires; the
             // overlay contributes the name/priority tag at the box
             // center (same priority hue both places).
-            const TransformHierarchy& scene = m_world->m_hierarchy;
+            const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
             for (const GiVolumeRow& _row : scene.tables.giVolumes) {
                 const ::tour::transformhierarchy::NodeId node = _row.node;
                 const auto& def = _row.volume;
@@ -1013,7 +1013,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                     std::snprintf(label,
                                   sizeof(label),
                                   "%s  p%u",
-                                  getNodeName(scene, int(node)).c_str(),
+                                  ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str(),
                                   def.priority);
                     dl->AddText(
                         ImVec2(c.x + 4.0f, c.y - 8.0f), priorityColor(def.priority, 220), label);
@@ -1044,7 +1044,7 @@ void EditorApp::UpdateOctreePreview() {
     // scenes still frame their volumes).
     glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
     bool any = false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     if (scene.globalTransform.size() == scene.hierarchy.size()) {
         for (size_t n = 0; n < scene.globalTransform.size(); ++n) {
             const glm::vec3 p(scene.globalTransform[n][3]);
@@ -1353,7 +1353,7 @@ void EditorApp::DrawCaptureBallOverlay() {
         return false;
     };
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const float maxDist = std::max(m_probeOverlayMaxDist, 1.0f);
     const float maxDist2 = maxDist * maxDist;
     // In-view witness (the viz window's legend): the busiest viewport's

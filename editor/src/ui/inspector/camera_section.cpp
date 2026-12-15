@@ -63,13 +63,13 @@ void EditorApp::DrawCamSection(uint32_t node) {
     // verbs so cooks replay them.
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     if (!(FindCamera(scene, node) != nullptr))
         return;
     ImGui::Separator();
-    ImGui::Text("Camera: '%s'", getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Camera: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("pose = node transform (gizmo), forward = -Z");
-    const ::SceneCamera* C = FindNodeCamera(node);
+    const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(node);
     if (!C)
         return;
     auto beginCamDrag = [&](const char* attr) {
@@ -95,7 +95,7 @@ void EditorApp::DrawCamSection(uint32_t node) {
             m_pending.cmd.camAttr == attr)
             FinishDrag();
     };
-    int proj = (C->projection == ::SceneCamera::Projection::Orthographic) ? 1 : 0;
+    int proj = (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic) ? 1 : 0;
     if (attr::Enum("Projection", &proj, "Perspective\0Orthographic\0", "The lens projection")) {
         EditCmd c{};
         c.verb = EditVerb::SetCamAttr;

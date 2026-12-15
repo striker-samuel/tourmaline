@@ -328,7 +328,7 @@ static_assert(CappedEvsmTileResolution(256, 512) == 256);
 // so the session's choices beat the loaders' on-when-baked defaults),
 // the App's panels/keys drive the same members per session, headless
 // runs pin them via TOURMALINE_* (RunConfig). Nothing here rides tours/
-// paks — the scene's SceneRenderSettings owns the LOOK (bloom/tonemap/
+// paks — the scene's ::tour::transformhierarchy::SceneRenderSettings owns the LOOK (bloom/tonemap/
 // exposure/AO/SSR enable+intensity/AA/enables) only. Defaults mirror
 // the engine's unauthored state FIELD FOR FIELD (a session that never
 // touches the panel must render the unauthored default).
@@ -358,7 +358,7 @@ struct RenderQualityConfig {
     // must render exactly the unauthored engine default (an off-default
     // default here would silently change the look on every push). The
     // look halves (SSR enable/intensity, motion-blur/DOF/cubemap
-    // enables, AA) stay in SceneRenderSettings and are deliberately
+    // enables, AA) stay in ::tour::transformhierarchy::SceneRenderSettings and are deliberately
     // absent below.
     // Display.
     float renderScale = 1.0f; // 0.25..2 (RENDER_SCALE_MIN/MAX)
@@ -2231,7 +2231,7 @@ class WorldRenderer : public IRenderer {
     // panel stays live afterwards.
     void ApplyHeadlessVolumetricOverrides();
     // Postfx look seed from the RENDER SETTINGS (the split look — see
-    // SceneRenderSettings). The env block still contributes its
+    // ::tour::transformhierarchy::SceneRenderSettings). The env block still contributes its
     // "exposure" row (the editor VIEWPORT brightness multiplier — an
     // environment-authored value, folded as EV below); everything else
     // look-related reads the render settings. Runs once per scene
@@ -2242,7 +2242,7 @@ class WorldRenderer : public IRenderer {
     // probe pre-mix, EVSM) are HOST-OWNED session state — the editor's
     // PushRenderQuality prefs, the App's panels/keys, the TOURMALINE_*
     // pins — and never scene content (see RenderQualityConfig).
-    void PushPostfxEnv(const SceneRenderSettings& r,
+    void PushPostfxEnv(const ::tour::transformhierarchy::SceneRenderSettings& r,
                        const tour::transformhierarchy::SceneEnv& env) {
         m_bloomEnabled = r.bloomEnabled;
         m_bloomIntensity = std::clamp(r.bloomIntensity, 0.0f, 2.0f);
@@ -3396,7 +3396,7 @@ class WorldRenderer : public IRenderer {
     uint32_t UpdateForwardPlusLights(uint32_t currentFrame, const FrameUniforms& frame);
 
     // ---- Forward+ decals (tiled projected splats; world entities, see
-    // SceneDecal + scene.decalForNode + smvk::ForwardPlusDecal) ----
+    // ::tour::transformhierarchy::SceneDecal + scene.decalForNode + smvk::ForwardPlusDecal) ----
     // Single gate for every consumer (FrameUniforms decalCount/BDAs, the
     // decal leg of the forward+ tile cull, Main read hints) so the shader
     // flag and the GPU lists can never disagree. Requires the forward+
@@ -6028,7 +6028,7 @@ class WorldRenderer : public IRenderer {
     // by TILE ADDRESS. ALWAYS ON: the base record ([0], the scene's DEFAULT
     // environment, the old zone-zero) is the weight-1 fallback everywhere
     // (out-of-grid included). The old runtime toggle (m_envZonesEnabled)
-    // and the authored TransformHierarchy::envZonesEnabled master switch are retired —
+    // and the authored ::tour::transformhierarchy::TransformHierarchy::envZonesEnabled master switch are retired —
     // the field stays on the tour/pak wire (forced true at every read) for
     // format compatibility.
     engine::worldpartition::WorldEnvTiles m_envTiles;

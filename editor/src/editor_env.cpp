@@ -151,7 +151,7 @@ void EditorApp::DrawEnvPanel() {
     // unbounded) and the node zones override it by priority/innermost.
     // The env.zonesEnabled tour/pak key stays on the wire, forced true.)
     // ZONE controls (node sources only — the node IS the zone: coverage
-    // from its transform, see ZoneCovers; the default block's zone is the
+    // from its transform, see ::tour::transformhierarchy::ZoneCovers; the default block's zone is the
     // built-in infinite one).
     if (m_envCurrent != UINT32_MAX) {
         EditorEnv& e = CurrentEnv();
@@ -321,7 +321,7 @@ void EditorApp::DrawEnvPanel() {
         // authored sun, no duplicates.
         ImGui::Text("No scene directional - the environment sun below "
                     "is THE sun (drives the pak, every bake and the App).");
-    } else if (glm::vec3 aimWs(0.0f); const ::SceneLight* li = FindNodeLight(sun, &aimWs)) {
+    } else if (glm::vec3 aimWs(0.0f); const ::tour::transformhierarchy::SceneLight* li = FindNodeLight(sun, &aimWs)) {
         ImGui::Text("'%s' (#%u)", li->name.c_str(), sun);
         ImGui::SameLine();
         if (ImGui::Button("Select node##sun"))
@@ -339,7 +339,7 @@ void EditorApp::DrawEnvPanel() {
                               : "");
             attr::Readonly("toSun", toSun);
         }
-        if ((li->flags & ::SceneLight::kSceneLightFlag_Static) != 0)
+        if ((li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0)
             attr::Readonly("Bake light", "STATIC - bake-only (excluded from runtime)");
         // Same coalesced-drag SetLightAttr pattern as the node inspector
         // (lux units for directionals), so cooks replay the edits.
@@ -394,7 +394,7 @@ void EditorApp::DrawEnvPanel() {
             m_pending.cmd.number = sint;
         }
         endSunDrag("intensity");
-        bool sstatic = (li->flags & ::SceneLight::kSceneLightFlag_Static) != 0;
+        bool sstatic = (li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
         // The checkbox edits the proposed new value; persist it as an
         // undoable light command rather than mutating the scene light
         // directly.
@@ -581,7 +581,7 @@ void EditorApp::DrawRenderSettingsPanel() {
     // session-owned surface: the ambient/GI block + the App Quality
     // tab parity rows, live on the WYSIWYG view per edit, session-
     // only, never tour/pak content) + the postfx look
-    // (SceneRenderSettings — the scene-global grade the tour/pak/
+    // (::tour::transformhierarchy::SceneRenderSettings — the scene-global grade the tour/pak/
     // App carry; edits autosave once per finished edit). Numeric/
     // enum rows use the attribute stubs; switches use native ImGui
     // checkboxes so changes write the backing bool exactly once.
@@ -996,7 +996,7 @@ void EditorApp::DrawRenderSettingsPanel() {
         ImGui::Text("No scene - open a scene to author the look.");
         return;
     }
-    SceneRenderSettings& r = m_world->m_hierarchy.defaultRenderSettings;
+    ::tour::transformhierarchy::SceneRenderSettings& r = m_world->m_hierarchy.defaultRenderSettings;
     // PERSISTENCE PARITY with every other authored value: the look
     // is SCENE state (render.* keys ride the tour), so edits must
     // mark the doc dirty like a transform edit does — the old panel
@@ -1005,7 +1005,7 @@ void EditorApp::DrawRenderSettingsPanel() {
     // camera's pattern): a drag stays "editing" until the values
     // settle, a toggle flips for one frame, and the frame the soup
     // stops changing is the edit's end -> ONE AutosaveTour.
-    const SceneRenderSettings lookBefore = r;
+    const ::tour::transformhierarchy::SceneRenderSettings lookBefore = r;
     // Keep Render controls independent from same-named widgets in other tabs.
     ImGui::PushID("render_settings_panel");
     {
@@ -1200,7 +1200,7 @@ void EditorApp::DrawWorldPanel() {
         const std::string none = "None (generic framing)";
         std::string cur = (m_defaultCameraNode == UINT32_MAX)
                               ? none
-                              : getNodeName(m_world->m_hierarchy, int(m_defaultCameraNode));
+                              : ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(m_defaultCameraNode));
         if (cur.empty())
             cur = "Camera #" + std::to_string(m_defaultCameraNode);
         ImGui::SetNextItemWidth(-60.0f);
@@ -1211,7 +1211,7 @@ void EditorApp::DrawWorldPanel() {
             }
             for (uint32_t n : cams) {
                 const bool sel = n == m_defaultCameraNode;
-                std::string label = getNodeName(m_world->m_hierarchy, int(n));
+                std::string label = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n));
                 if (label.empty())
                     label = "Camera #" + std::to_string(n);
                 // Multiple camera nodes may share a display name.
@@ -1341,12 +1341,12 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
             }
         }
     }
-    // RENDER SETTINGS (the split postfx look — SceneRenderSettings):
+    // RENDER SETTINGS (the split postfx look — ::tour::transformhierarchy::SceneRenderSettings):
     // ONE scene-level block (render.* keys, never per-node). The look
     // publishes with the env (ResolveSceneEnv resolves both).
     {
-        const SceneRenderSettings sceneRenderDefault{};
-        const SceneRenderSettings& r =
+        const ::tour::transformhierarchy::SceneRenderSettings sceneRenderDefault{};
+        const ::tour::transformhierarchy::SceneRenderSettings& r =
             m_world ? m_world->m_hierarchy.defaultRenderSettings : sceneRenderDefault;
         put("render.bloomEnabled", r.bloomEnabled ? "1" : "0");
         put("render.bloomIntensity", std::to_string(r.bloomIntensity));
@@ -1410,10 +1410,10 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
     m_dayNight = daynight::Settings{}; // avoid carrying settings into another scene
                                        // Editor default for new/unauthored scene looks. Authored
     // render.autoExposure from the tour is parsed below and wins.
-    // Do not change SceneRenderSettings' runtime/App default.
+    // Do not change ::tour::transformhierarchy::SceneRenderSettings' runtime/App default.
     scene.defaultRenderSettings.autoExposure = false;
     scene.tables.envs.clear();
-    scene.envZonesEnabled = true; // absent key = auto-on (TransformHierarchy default)
+    scene.envZonesEnabled = true; // absent key = auto-on (::tour::transformhierarchy::TransformHierarchy default)
     m_envCurrent = UINT32_MAX;
     EditorEnv def = scene.defaultEnvironment;
     std::vector<std::pair<uint32_t, EditorEnv>> nodeEnvs;
@@ -1492,7 +1492,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
             e.skyboxUri = v;
     };
     // Render-settings keys (render.* — scene-level, the postfx look).
-    auto renderField = [](SceneRenderSettings& r, const std::string& f, const std::string& v) {
+    auto renderField = [](::tour::transformhierarchy::SceneRenderSettings& r, const std::string& f, const std::string& v) {
         if (f == "bloomEnabled")
             r.bloomEnabled = StrFloat(v, r.bloomEnabled ? 1.0f : 0.0f) != 0.0f;
         else if (f == "bloomIntensity")
@@ -1550,7 +1550,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
         // (The renderer QUALITY knobs are session-only state — never
         // render.* keys; unknown fields fall through ignored.)
     };
-    SceneRenderSettings render = scene.defaultRenderSettings;
+    ::tour::transformhierarchy::SceneRenderSettings render = scene.defaultRenderSettings;
     bool haveRender = false;
 
     for (const auto& [key, val] : doc.editorSettings) {
@@ -1700,7 +1700,7 @@ void EditorApp::LoadDefaultCameraFromDoc(const smvk::tour::Doc& doc) {
     m_defaultCameraNode = UINT32_MAX;
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     for (const auto& [key, val] : doc.editorSettings) {
         if (key != "camera.default" || val.empty())
             continue;

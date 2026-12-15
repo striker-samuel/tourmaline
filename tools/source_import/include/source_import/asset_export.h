@@ -254,12 +254,12 @@ struct MeshAsset {
     std::vector<Instance> instances;
     struct LightDef {
         uint32_t node = 0;
-        SceneLight def{};
+        ::tour::transformhierarchy::SceneLight def{};
     };
     std::vector<LightDef> lights;
     struct CameraDef {
         uint32_t node = 0;
-        SceneCamera def{};
+        ::tour::transformhierarchy::SceneCamera def{};
     };
     std::vector<CameraDef> cameras;
     struct Geometry {

@@ -108,7 +108,7 @@ void EditorApp::DrawComponentTable() {
         ImGui::End();
         return;
     }
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     // A scene-relative component type determines the column schema,
     // just like choosing point/primitive/detail attributes in Houdini.
     static int kind = 0;
@@ -177,7 +177,7 @@ void EditorApp::DrawComponentTable() {
             return ReadNodeCubemapAttr(node, attr, vec, num, name);
         default: {
             if (std::string(attr) == "name") {
-                name = getNodeName(scene, int(node));
+                name = ::tour::transformhierarchy::getNodeName(scene, int(node));
                 return true;
             }
             glm::vec3 t, rot, scale;
@@ -213,7 +213,7 @@ void EditorApp::DrawComponentTable() {
         case 6:
             return FindCubemap(scene, node) != nullptr;
         default:
-            return IsNodeAlive(scene, node);
+            return ::tour::transformhierarchy::IsNodeAlive(scene, node);
         }
     };
     std::vector<uint32_t> nodes;
@@ -221,7 +221,7 @@ void EditorApp::DrawComponentTable() {
     for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
         if (m_deletedNodes.contains(node) || !hasComponent(node))
             continue;
-        const std::string name = getNodeName(scene, int(node));
+        const std::string name = ::tour::transformhierarchy::getNodeName(scene, int(node));
         if (!filter.empty() && Lower(name).find(filter) == std::string::npos &&
             std::to_string(node).find(filter) == std::string::npos)
             continue;
@@ -254,8 +254,8 @@ void EditorApp::DrawComponentTable() {
                         less = a < b;
                         greater = a > b;
                     } else if (by == 1) {
-                        const std::string aa = getNodeName(scene, int(a));
-                        const std::string bb = getNodeName(scene, int(b));
+                        const std::string aa = ::tour::transformhierarchy::getNodeName(scene, int(a));
+                        const std::string bb = ::tour::transformhierarchy::getNodeName(scene, int(b));
                         less = aa < bb;
                         greater = aa > bb;
                     } else if (by >= 2 && size_t(by - 2) < count) {
@@ -302,7 +302,7 @@ void EditorApp::DrawComponentTable() {
                     m_selection.push_back(node);
                 }
                 ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(getNodeName(scene, int(node)).c_str());
+                ImGui::TextUnformatted(::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
                 for (size_t index = 0; index < count; ++index) {
                     const Column& col = columns[index];
                     glm::vec4 oldVec(0);

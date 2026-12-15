@@ -236,7 +236,7 @@ WorldPage& World::EnsureDynamicPage(ResourceManager* ctx) {
     return ref;
 }
 
-::tour::transformhierarchy::NodeId World::CreateDecalAt(const glm::mat4& frame, SceneDecal def) {
+::tour::transformhierarchy::NodeId World::CreateDecalAt(const glm::mat4& frame, ::tour::transformhierarchy::SceneDecal def) {
     WorldPage& dyn = EnsureDynamicPage(nullptr);
 
     // Durable home: a root node in the DYNAMIC CLUSTER's own scene.
@@ -248,7 +248,7 @@ WorldPage& World::EnsureDynamicPage(ResourceManager* ctx) {
     if (cnode < 0)
         return UINT32_MAX;
     (void)tour::transformhierarchy::SetLocalTransform(
-        dyn.m_hierarchy, MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), frame);
+        dyn.m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), frame);
     dyn.m_hierarchy.globalTransform[size_t(cnode)] = frame;
     if (!def.name.empty()) {
         const uint32_t cnameId = uint32_t(dyn.m_hierarchy.nodeNames.size());
@@ -270,7 +270,7 @@ WorldPage& World::EnsureDynamicPage(ResourceManager* ctx) {
     if (mnode < 0)
         return UINT32_MAX;
     (void)tour::transformhierarchy::SetLocalTransform(
-        m_hierarchy, MakeNodeHandle(m_hierarchy, uint32_t(mnode)), frame);
+        m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, uint32_t(mnode)), frame);
     m_hierarchy.globalTransform[size_t(mnode)] = frame;
     {
         const uint32_t cnameIdx = GetNodeNameIndex(dyn.m_hierarchy, uint32_t(cnode));
@@ -283,7 +283,7 @@ WorldPage& World::EnsureDynamicPage(ResourceManager* ctx) {
     const uint32_t worldDecalIdx = uint32_t(decalLocations.size());
     decalLocations.push_back({&dyn, handle});
     SetDecal(m_hierarchy, uint32_t(mnode), worldDecalIdx);
-    markAsChanged(m_hierarchy, mnode);
+    ::tour::transformhierarchy::markAsChanged(m_hierarchy, mnode);
     return uint32_t(mnode);
 }
 
@@ -304,7 +304,7 @@ AudioSourceHandle World::SpawnAudioSource(const glm::mat4& localFrame,
     if (cnode < 0)
         return {};
     (void)tour::transformhierarchy::SetLocalTransform(
-        dyn.m_hierarchy, MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), localFrame);
+        dyn.m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), localFrame);
     dyn.m_hierarchy.globalTransform[size_t(cnode)] = localFrame;
     SetAudioSource(dyn.m_hierarchy, ::tour::transformhierarchy::NodeId(cnode), def);
     // Merged-scene mirror for immediate visibility (dies at the
@@ -313,10 +313,10 @@ AudioSourceHandle World::SpawnAudioSource(const glm::mat4& localFrame,
     ::tour::transformhierarchy::NodeId merged = UINT32_MAX;
     if (mnode >= 0) {
         (void)tour::transformhierarchy::SetLocalTransform(
-            m_hierarchy, MakeNodeHandle(m_hierarchy, uint32_t(mnode)), localFrame);
+            m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, uint32_t(mnode)), localFrame);
         m_hierarchy.globalTransform[size_t(mnode)] = localFrame;
         SetAudioSource(m_hierarchy, ::tour::transformhierarchy::NodeId(mnode), def);
-        markAsChanged(m_hierarchy, mnode);
+        ::tour::transformhierarchy::markAsChanged(m_hierarchy, mnode);
         merged = ::tour::transformhierarchy::NodeId(mnode);
     }
     // The registry slot (generation 1 on a fresh slot; a reused
@@ -355,11 +355,11 @@ bool World::DestroyAudioSource(AudioSourceHandle handle) {
     // (IsAudioSourceAlive fails); nothing here reaches the mixer.
     if (e.owner) {
         RemoveAudioSource(e.owner->m_hierarchy, e.clusterNode);
-        RetireNodeSlot(e.owner->m_hierarchy, e.clusterNode);
+        ::tour::transformhierarchy::RetireNodeSlot(e.owner->m_hierarchy, e.clusterNode);
     }
     if (e.mergedNode != UINT32_MAX && e.mergedNode < m_hierarchy.hierarchy.size()) {
         RemoveAudioSource(m_hierarchy, e.mergedNode);
-        RetireNodeSlot(m_hierarchy, e.mergedNode);
+        ::tour::transformhierarchy::RetireNodeSlot(m_hierarchy, e.mergedNode);
     }
     // The generation bump: every stale copy of this handle fails
     // validation forever; a wrapped generation retires the slot.
@@ -474,7 +474,7 @@ MeshEntityHandle World::SpawnMeshEntityInternal(const MeshLocation& meshLoc,
     if (cnode < 0)
         return {};
     (void)tour::transformhierarchy::SetLocalTransform(
-        dyn.m_hierarchy, MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), frame);
+        dyn.m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(dyn.m_hierarchy, uint32_t(cnode)), frame);
     dyn.m_hierarchy.globalTransform[size_t(cnode)] = frame;
     // (the durable node roots at the cluster root; the resolved
     // hierarchy owns the merge — same as the audio entities)
@@ -485,7 +485,7 @@ MeshEntityHandle World::SpawnMeshEntityInternal(const MeshLocation& meshLoc,
     const int mnode = addNode(m_hierarchy, -1, 0);
     if (mnode >= 0 && worldMeshIdx != UINT32_MAX) {
         (void)tour::transformhierarchy::SetLocalTransform(
-            m_hierarchy, MakeNodeHandle(m_hierarchy, uint32_t(mnode)), frame);
+            m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, uint32_t(mnode)), frame);
         m_hierarchy.globalTransform[size_t(mnode)] = frame;
         SetMesh(m_hierarchy, ::tour::transformhierarchy::NodeId(mnode), worldMeshIdx);
         if (matLoc) {
@@ -494,7 +494,7 @@ MeshEntityHandle World::SpawnMeshEntityInternal(const MeshLocation& meshLoc,
             if (worldMatIdx != UINT32_MAX)
                 SetMaterial(m_hierarchy, ::tour::transformhierarchy::NodeId(mnode), worldMatIdx);
         }
-        markAsChanged(m_hierarchy, mnode);
+        ::tour::transformhierarchy::markAsChanged(m_hierarchy, mnode);
         merged = ::tour::transformhierarchy::NodeId(mnode);
     }
     // The registry slot.
@@ -551,11 +551,11 @@ bool World::DestroyMesh(MeshEntityHandle handle) {
     if (e.mergedNode != UINT32_MAX && e.mergedNode < m_hierarchy.hierarchy.size()) {
         RemoveMesh(m_hierarchy, e.mergedNode);
         RemoveMaterial(m_hierarchy, e.mergedNode);
-        RetireNodeSlot(m_hierarchy, e.mergedNode);
+        ::tour::transformhierarchy::RetireNodeSlot(m_hierarchy, e.mergedNode);
     }
     if (e.transformOwner) {
         RemoveMesh(e.transformOwner->m_hierarchy, e.clusterNode);
-        RetireNodeSlot(e.transformOwner->m_hierarchy, e.clusterNode);
+        ::tour::transformhierarchy::RetireNodeSlot(e.transformOwner->m_hierarchy, e.clusterNode);
     }
     e.alive = false;
     if (e.generation != UINT32_MAX) {
@@ -907,9 +907,9 @@ void World::Update(float dt) {
             if (sk.joints[j] >= c.m_hierarchy.localTransform.size())
                 continue;
             c.m_hierarchy.localTransform[sk.joints[j]] = a.state.jointLocals[j];
-            markAsChanged(c.m_hierarchy, int(sk.joints[j]));
+            ::tour::transformhierarchy::markAsChanged(c.m_hierarchy, int(sk.joints[j]));
         }
-        recalculateGlobalTransforms(c.m_hierarchy);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(c.m_hierarchy);
         c.poseExternallyDriven = true;
     }
 }
@@ -1036,7 +1036,7 @@ bool World::ReleasePage(WorldPage& cluster) {
 }
 
 uint64_t World::InstantiateSceneHierarchy(
-    const TransformHierarchy& source,
+    const ::tour::transformhierarchy::TransformHierarchy& source,
     uint64_t sceneAssetId,
     const glm::dmat4& placement,
     std::vector<tour::asset::AssetLease> assets,
@@ -1097,13 +1097,13 @@ uint64_t World::InstantiateSceneHierarchy(
         for (const MeshRow& sourceMesh : source.tables.meshes) {
             const ::tour::transformhierarchy::NodeHandle nodeHandle = inst->sourceNodes[sourceMesh.node];
             const ::tour::transformhierarchy::NodeId node = ::tour::transformhierarchy::NodeHandleSlot(nodeHandle);
-            if (!IsVisibleNode(m_hierarchy, int(node)))
+            if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(node)))
                 continue;
             IteratorFlags f = static_cast<IteratorFlags>(IteratorFlagBit_Renderable) |
                               static_cast<IteratorFlags>(IteratorFlagBit_StaticVertexFmt);
-            if (IsStaticNode(m_hierarchy, int(node)))
+            if (::tour::transformhierarchy::IsStaticNode(m_hierarchy, int(node)))
                 f |= static_cast<IteratorFlags>(IteratorFlagBit_Static);
-            if (IsCastsVolumetricShadowNode(m_hierarchy, int(node)))
+            if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(m_hierarchy, int(node)))
                 f |= static_cast<IteratorFlags>(IteratorFlagBit_CastVolumetricShadow);
             const MaterialRow* matRow = FindMaterial(m_hierarchy, node);
             if (matRow) {
@@ -1415,7 +1415,7 @@ void World::ResolveAndFixup_pages() {
     } else if (m_hierarchy.nodeSlotBudget)
         m_hierarchy.ResetForResolve();
     else
-        m_hierarchy = TransformHierarchy{};
+        m_hierarchy = ::tour::transformhierarchy::TransformHierarchy{};
     meshLocations.clear();
     materialLocations.clear();
     ++materialTopologyRevision;
@@ -1459,7 +1459,7 @@ void World::ResolveAndFixup_pages() {
 
 void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdentityPrimary) {
     {
-        TransformHierarchy& cs = cluster.m_hierarchy;
+        ::tour::transformhierarchy::TransformHierarchy& cs = cluster.m_hierarchy;
 
         // Slot-association map (Epoch 6b): cluster slot -> world
         // ::tour::transformhierarchy::NodeId, UINT32_MAX for holes. The dense-era +nodeOffset
@@ -1476,7 +1476,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // path - folds through the legacy append below.
         if (isIdentityPrimary) {
             for (uint32_t s = 0; s < clusterSlotCount; ++s)
-                if (IsLiveSlot(cs, s))
+                if (::tour::transformhierarchy::IsLiveSlot(cs, s))
                     nodeMap[s] = s;
         }
 
@@ -1487,7 +1487,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // exactly until the world scene itself grows holes.
         if (!isIdentityPrimary)
             for (uint32_t s = 0; s < clusterSlotCount; ++s) {
-                if (!IsLiveSlot(cs, s))
+                if (!::tour::transformhierarchy::IsLiveSlot(cs, s))
                     continue;
                 const int dst = addNode(m_hierarchy, -1, cs.hierarchy[s].level);
                 assert(dst >= 0);
@@ -1503,7 +1503,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
                     m_hierarchy.localTransform[size_t(dst)];
                 // Flag tables: per-slot guarded copies (missing table ==
                 // defaults; addNode already pushed zeros). staticNode is
-                // rebuilt wholesale by RebuildStaticCache below.
+                // rebuilt wholesale by ::tour::transformhierarchy::RebuildStaticCache below.
                 if (cs.staticRoot.size() > s)
                     m_hierarchy.staticRoot[size_t(dst)] = cs.staticRoot[s];
                 if (cs.noLightmap.size() > s)
@@ -1581,7 +1581,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             if (nodeMap[s] == UINT32_MAX || cs.hierarchy[s].parent >= 0)
                 continue;
             regions.Register(m_hierarchy,
-                             MakeNodeHandle(m_hierarchy, nodeMap[s]),
+                             ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, nodeMap[s]),
                              cluster.isDynamic ? RegionKind::Runtime : RegionKind::Scene);
         }
 
@@ -1782,7 +1782,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
             envTaken_ = true;
         }
         // Render settings (the postfx LOOK — see
-        // SceneRenderSettings): first-wins like the resolved env
+        // ::tour::transformhierarchy::SceneRenderSettings): first-wins like the resolved env
         // above. Without this the world scene kept struct defaults
         // and the renderer's PushPostfxEnv seed never saw an
         // authored look at all (pak-hosted worlds lost the block;
@@ -1817,7 +1817,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         }
 
         // (Per-cluster merge-dirty marking is gone with the synthetic
-        // root: the resolve tail's MarkAllRootsChanged marks EVERY merged
+        // root: the resolve tail's ::tour::transformhierarchy::MarkAllRootsChanged marks EVERY merged
         // root, which is exactly the merge boundary now.)
     }
 }
@@ -1849,9 +1849,9 @@ void World::UnmergePage(WorldPage& page) {
         dropOwned(cameraLocations);
         dropOwned(decalLocations);
 
-        // 2. Retire the page's merged nodes. deleteSceneNodes does the
+        // 2. Retire the page's merged nodes. ::tour::transformhierarchy::deleteSceneNodes does the
         //    full discipline: collect the page's subtrees, unlink doomed
-        //    nodes from any SURVIVING parent (a bare RetireNodeSlot leaves
+        //    nodes from any SURVIVING parent (a bare ::tour::transformhierarchy::RetireNodeSlot leaves
         //    the parent's child/sibling chains pointing at dead slots),
         //    retire each slot, then rebuild the node->rows index + static
         //    cache. Survivors' node ids do not move.
@@ -2068,7 +2068,7 @@ void World::RebuildDerivedCaches(bool incremental) {
     // their rest poses + cursors stand; the next Update re-flushes
     // the pose onto the rebuilt cluster scene.)
 
-    RebuildStaticCache(m_hierarchy);
+    ::tour::transformhierarchy::RebuildStaticCache(m_hierarchy);
     // Full-recalc marking at the merge boundary: EVERY root participates
     // (a flat world carries one root per merged cluster-scene root —
     // multi-root cooks, the deliberate WorldSun) so all merged globals
@@ -2078,8 +2078,8 @@ void World::RebuildDerivedCaches(bool incremental) {
     // is pure O(total) waste — the new page's globals are exact, and
     // UnmergePage only removes subtrees (never invalidates survivors).
     if (!incremental) {
-        MarkAllRootsChanged(m_hierarchy);
-        recalculateGlobalTransforms(m_hierarchy);
+        ::tour::transformhierarchy::MarkAllRootsChanged(m_hierarchy);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(m_hierarchy);
     }
 
     RefreshRuntimeSceneCaches();
@@ -2123,7 +2123,7 @@ bool FiniteVec3(const glm::vec3& v) {
 } // namespace
 
 bool World::SetNodePosition(::tour::transformhierarchy::NodeHandle node, const glm::vec3& position) {
-    if (!NodeHandleValid(m_hierarchy, node) || !FiniteVec3(position))
+    if (!::tour::transformhierarchy::NodeHandleValid(m_hierarchy, node) || !FiniteVec3(position))
         return false;
     glm::mat4 frame = m_hierarchy.localTransform[::tour::transformhierarchy::NodeHandleSlot(node)];
     frame[3] = glm::vec4(position, 1.0f);
@@ -2132,7 +2132,7 @@ bool World::SetNodePosition(::tour::transformhierarchy::NodeHandle node, const g
 
 bool World::SetNodeRotation(::tour::transformhierarchy::NodeHandle node, const glm::quat& rotation) {
     const float lengthSq = glm::dot(rotation, rotation);
-    if (!NodeHandleValid(m_hierarchy, node) || !std::isfinite(lengthSq) || lengthSq < 1e-12f)
+    if (!::tour::transformhierarchy::NodeHandleValid(m_hierarchy, node) || !std::isfinite(lengthSq) || lengthSq < 1e-12f)
         return false;
     glm::vec3 position{}, scale{};
     glm::quat previous{};
@@ -2146,7 +2146,7 @@ bool World::SetNodeRotation(::tour::transformhierarchy::NodeHandle node, const g
 }
 
 bool World::SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm::vec3& scale) {
-    if (!NodeHandleValid(m_hierarchy, node) || !FiniteVec3(scale))
+    if (!::tour::transformhierarchy::NodeHandleValid(m_hierarchy, node) || !FiniteVec3(scale))
         return false;
     glm::vec3 position{}, previousScale{};
     glm::quat rotation{};
@@ -2166,7 +2166,7 @@ bool World::SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm:
     // a generation-checked refusal, never a silent root spawn.
     int parentSlot = -1;
     if (parent != ::tour::transformhierarchy::kNodeInvalidHandle) {
-        if (!NodeHandleValid(m_hierarchy, parent))
+        if (!::tour::transformhierarchy::NodeHandleValid(m_hierarchy, parent))
             return ::tour::transformhierarchy::kNodeInvalidHandle;
         parentSlot = int(::tour::transformhierarchy::NodeHandleSlot(parent));
     }
@@ -2177,16 +2177,16 @@ bool World::SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm:
     // Preserve the ABA guarantee even across the legacy full-scene
     // resolve: its replacement Scene may reuse the same slot number.
     uint32_t& highWater = gameSlotGeneration_[::tour::transformhierarchy::NodeId(node)];
-    const uint32_t sceneGeneration = NodeGenerationOf(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
+    const uint32_t sceneGeneration = ::tour::transformhierarchy::NodeGenerationOf(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
     const uint32_t generation = std::max(highWater + 1u, sceneGeneration);
     if (generation >= tour::transformhierarchy::kNodeGenMask) {
-        RetireNodeSlot(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
+        ::tour::transformhierarchy::RetireNodeSlot(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
         return ::tour::transformhierarchy::kNodeInvalidHandle;
     }
     highWater = generation;
     m_hierarchy.nodeGeneration[size_t(node)] =
         tour::transformhierarchy::kNodeSlotAliveBit | generation;
-    const ::tour::transformhierarchy::NodeHandle handle = MakeNodeHandle(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
+    const ::tour::transformhierarchy::NodeHandle handle = ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, ::tour::transformhierarchy::NodeId(node));
     gameNodes_.insert(handle);
     if (!gpuSceneGameNodeRegistration)
         gpuSceneGameNodeRegistration = nextGpuScenePageId++;
@@ -2195,9 +2195,9 @@ bool World::SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm:
     // parented node recomposes through the ordinary recalc below.
     if (parentSlot < 0) {
         m_hierarchy.globalTransform[size_t(node)] = localFrame;
-        markAsChanged(m_hierarchy, node);
+        ::tour::transformhierarchy::markAsChanged(m_hierarchy, node);
     } else {
-        markAsChanged(m_hierarchy, node); // recompose under the parent chain
+        ::tour::transformhierarchy::markAsChanged(m_hierarchy, node); // recompose under the parent chain
     }
     RefreshRuntimeSceneCaches();
     return handle;
@@ -2219,7 +2219,7 @@ bool World::RemoveNode(::tour::transformhierarchy::NodeHandle handle) {
     for (const AudioSourceEntity& entity : audioEntities)
         if (entity.alive && entity.mergedNode == node)
             return false;
-    deleteSceneNodes(m_hierarchy, {node});
+    ::tour::transformhierarchy::deleteSceneNodes(m_hierarchy, {node});
     gameNodes_.erase(handle);
     gameMeshBindings_.erase(handle);
     RefreshRuntimeSceneCaches();
@@ -2248,12 +2248,12 @@ void World::RefreshRuntimeSceneCaches() {
         const ::tour::transformhierarchy::NodeId node = row.node;
         if (node >= flags.size())
             continue;
-        if (!IsVisibleNode(m_hierarchy, int(node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(node)))
             continue;
 
         IteratorFlags f = static_cast<IteratorFlags>(IteratorFlagBit_Renderable) |
                           static_cast<IteratorFlags>(IteratorFlagBit_StaticVertexFmt);
-        if (IsStaticNode(m_hierarchy, (int)node))
+        if (::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)node))
             f |= static_cast<IteratorFlags>(IteratorFlagBit_Static);
         // The coarse fog-tile caster mark (scene-owned, material-
         // independent - see the bit's note): large occluders the
@@ -2263,7 +2263,7 @@ void World::RefreshRuntimeSceneCaches() {
         // authoring surface, this only exists so the tile machinery
         // is validatable without authored content): mark EVERY
         // opaque surface caster as a volumetric caster too.
-        if (IsCastsVolumetricShadowNode(m_hierarchy, int(node)) ||
+        if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(m_hierarchy, int(node)) ||
             (sFogShadowMarkAllTestRig && FindMaterial(m_hierarchy, node) != nullptr))
             f |= static_cast<IteratorFlags>(IteratorFlagBit_CastVolumetricShadow);
 
@@ -2419,7 +2419,7 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
         const ::tour::transformhierarchy::NodeId node = nodeMap[crow.node];
         if (node >= flags.size())
             continue;
-        if (!IsVisibleNode(m_hierarchy, int(node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(node)))
             continue; // hidden override: not drawn, not picked, not baked-listed
         const MeshRow* wrow = FindMesh(m_hierarchy, node);
         if (!wrow)
@@ -2440,7 +2440,7 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
         for (const MeshEntity& e : meshEntities) {
             if (!e.alive || e.mergedNode == UINT32_MAX || e.mergedNode >= flags.size())
                 continue;
-            if (!IsVisibleNode(m_hierarchy, int(e.mergedNode)))
+            if (!::tour::transformhierarchy::IsVisibleNode(m_hierarchy, int(e.mergedNode)))
                 continue;
             const MeshRow* wrow = FindMesh(m_hierarchy, e.mergedNode);
             if (!wrow)
@@ -3276,7 +3276,7 @@ void World::RebuildStaticBvh() {
         prims.reserve(m_hierarchy.tables.meshes.size());
         for (const MeshRow& row : m_hierarchy.tables.meshes) {
             const ::tour::transformhierarchy::NodeId node = row.node;
-            if (!IsStaticNode(m_hierarchy, (int)node))
+            if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)node))
                 continue;
             if (row.mesh >= meshLocations.size())
                 continue;
@@ -3351,7 +3351,7 @@ uint32_t World::BuildPageStaticBvhSubtree(WorldPage& page) {
         if (crow.node >= nodeMap.size() || nodeMap[crow.node] == UINT32_MAX)
             continue;
         const ::tour::transformhierarchy::NodeId worldNode = nodeMap[crow.node];
-        if (!IsStaticNode(m_hierarchy, (int)worldNode))
+        if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)worldNode))
             continue;
         const MeshRow* wrow = FindMesh(m_hierarchy, worldNode);
         if (!wrow || wrow->mesh >= meshLocations.size())
@@ -3446,7 +3446,7 @@ bool World::AdoptCookedStaticBvh() {
     std::vector<::tour::StaticCullRow> rows;
     rows.reserve(m_hierarchy.tables.meshes.size());
     for (const MeshRow& row : m_hierarchy.tables.meshes) {
-        if (!IsStaticNode(m_hierarchy, int(row.node)))
+        if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, int(row.node)))
             continue;
         const StaticMesh* mesh = GetMesh(row.mesh);
         if (!mesh)
@@ -3550,7 +3550,7 @@ std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes, int pl
     // them per item. Static nodes default to culled; visible ones are
     // stamped below.
     for (size_t i = 0; i < mask.size(); ++i) {
-        if (!IsStaticNode(m_hierarchy, (int)i))
+        if (!::tour::transformhierarchy::IsStaticNode(m_hierarchy, (int)i))
             mask[i] = 1;
     }
     for (int slot : slots) {

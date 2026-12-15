@@ -23,7 +23,7 @@
 // rides the node's transform (translate = box center, scale = full
 // extents, ROTATION = the box axes — an OBB: the bake rotates the six
 // box planes, CvBoxPlanesRotated); this carries the bake params.
-// Node-local like SceneLight (no pool); resolved against
+// Node-local like ::tour::transformhierarchy::SceneLight (no pool); resolved against
 // globalTransform[node] at use so parenting applies like meshes.
 
 namespace tour::transformhierarchy {
@@ -203,8 +203,8 @@ struct AudioSoundRef {
 
 // Authored audio source (the AudioSource node — the emitter
 // association). The EMITTER POSE rides the node's transform (position
-// + orientation from globalTransform[node], exactly like SceneLight/
-// SceneCamera); this carries the emitter's properties + its sound
+// + orientation from globalTransform[node], exactly like ::tour::transformhierarchy::SceneLight/
+// ::tour::transformhierarchy::SceneCamera); this carries the emitter's properties + its sound
 // slots. Node-local like SceneGiVolume (an inline-payload row, no
 // pool): sources are per-node definitions, and the SAME clip can back
 // many sources (the sharing lives in the sound assets, not here).
@@ -275,9 +275,9 @@ struct SceneTriggerVolume {
 // switch carry scene-unit values that read dark — re-author them.
 // Exposure 0.1..4, fog 0..1. Scene-attached like the other authored
 // node data below (givolume/cubemap): the resolved ACTIVE look lives in
-// TransformHierarchy::environment; the default block + per-node alternatives live
+// ::tour::transformhierarchy::TransformHierarchy::environment; the default block + per-node alternatives live
 // beside it; the "which block renders" selection stays editor view
-// state (like the active camera) and is resolved into TransformHierarchy::environment.
+// state (like the active camera) and is resolved into ::tour::transformhierarchy::TransformHierarchy::environment.
 struct SceneEnv {
     glm::vec3 skyColor{0.35f, 0.5f, 0.7f};
     float skyIntensity = 600.0f; // lux-scale (the runtime sky default)
@@ -315,7 +315,7 @@ struct SceneEnv {
     float volumetricJitter = 1.0f;        // IGN dither 0..1 (banding guard)
     float volumetricHeightFalloff = 0.0f; // height falloff (1/m, 0 = off)
     float volumetricHeightBase = 0.0f;    // reference height (m)
-    // Postfx look: SPLIT OUT — see SceneRenderSettings (the render-grade
+    // Postfx look: SPLIT OUT — see ::tour::transformhierarchy::SceneRenderSettings (the render-grade
     // knobs are a global scene look, never zoned; env blocks own
     // sky/sun/fog/volumetrics only).
     // ZONE priority (only meaningful on per-node env blocks): when several
@@ -327,7 +327,7 @@ struct SceneEnv {
 
 // Authored-environment binary record (see saveEnvFloats/loadEnvFloats
 // in Scene.cpp): 16 base floats + zonePriority, fixed order. Shrunk when
-// the postfx block split into SceneRenderSettings (old files fail the
+// the postfx block split into ::tour::transformhierarchy::SceneRenderSettings (old files fail the
 // read loudly — the sanctioned no-conversions break, AGENTS.md).
 // Booleans are stored as 0/1 floats; enum values are stored numerically.
 inline constexpr int kSceneEnvFloatCount = 17;

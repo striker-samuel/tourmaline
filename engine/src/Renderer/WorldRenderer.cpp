@@ -2824,8 +2824,8 @@ bool WorldRenderer::onAttach() {
                 // ORTHO lens keeps the App's perspective defaults
                 // (the FPS camera has no ortho path - the pose still
                 // applies).
-                const ::TransformHierarchy* fs = &m_world->m_hierarchy;
-                const ::SceneCamera* defCam = nullptr;
+                const ::tour::transformhierarchy::TransformHierarchy* fs = &m_world->m_hierarchy;
+                const ::tour::transformhierarchy::SceneCamera* defCam = nullptr;
                 if (fs->defaultCameraNode < fs->hierarchy.size()) {
                     // The camera table row on the default-camera
                     // node (a missing row = no authored lens).
@@ -2847,7 +2847,7 @@ bool WorldRenderer::onAttach() {
                             eye, eye + fwd, tour::ResolveLookAtUp(eye, eye + fwd));
                         m_sceneNearClip = std::max(defCam->nearClip, 1e-4f);
                         m_sceneFovYDeg =
-                            (defCam->projection == ::SceneCamera::Projection::Perspective)
+                            (defCam->projection == ::tour::transformhierarchy::SceneCamera::Projection::Perspective)
                                 ? std::clamp(defCam->fovYDeg, 1.0f, 179.0f)
                                 : kCameraFovYDegrees;
                         // Far: the authored clip, but never shorter
@@ -8800,7 +8800,7 @@ void WorldRenderer::ResolveSceneLights() {
         PushVolumetricEnv(se);
         // Postfx look seed (bloom/tonemap/exposure/AO/SSR/motion
         // blur/DOF/AA/cubemap - the App panels' settings): from the
-        // RENDER SETTINGS (the split look - TransformHierarchy::renderSettings;
+        // RENDER SETTINGS (the split look - ::tour::transformhierarchy::TransformHierarchy::renderSettings;
         // the env contributes only its viewport exposure fold).
         // Once per scene load/rebind, panels/keys live on.
         PushPostfxEnv(m_world->m_hierarchy.renderSettings, se);
@@ -8861,7 +8861,7 @@ void WorldRenderer::ResolveSceneLights() {
 // (bind time only); the values are never retained in m_sceneLights.
 void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
     m_sceneLights.clear();
-    const ::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const auto& lightLocs = m_world->lightLocations;
     if (lightLocs.empty() || scene.tables.lights.empty()) {
         if (log)
@@ -8909,10 +8909,10 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
         const auto& loc = lightLocs[lit->light];
         if (!loc.cluster || !loc.handle.valid())
             continue;
-        const ::SceneLight* Lp = loc.cluster->lights.get(loc.handle);
+        const ::tour::transformhierarchy::SceneLight* Lp = loc.cluster->lights.get(loc.handle);
         if (!Lp)
             continue;
-        const ::SceneLight& L = *Lp;
+        const ::tour::transformhierarchy::SceneLight& L = *Lp;
         const glm::mat4& G = scene.globalTransform[node];
         // Static-flagged punctual lights are bake-only: their direct +
         // bounced term is carried by the lightmap/probe sources for
@@ -8920,12 +8920,12 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
         // them as forward+ lights too would double the direct
         // contribution. Directionals are exempt: the sun stays a
         // runtime CSM light (the bake transports only its bounce).
-        if (L.type != ::SceneLight::Type::Directional &&
-            (L.flags & ::SceneLight::kSceneLightFlag_Static) != 0) {
+        if (L.type != ::tour::transformhierarchy::SceneLight::Type::Directional &&
+            (L.flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0) {
             ++staticBakeOnly;
             continue;
         }
-        if (L.type == ::SceneLight::Type::Directional) {
+        if (L.type == ::tour::transformhierarchy::SceneLight::Type::Directional) {
             if (sunTaken)
                 continue; // single-sun renderer: first directional wins
             glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
@@ -8937,7 +8937,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             electedSunIntensity = L.intensity;
             m_sceneLights.directionalMask = L.layerMask;
             sunTaken = true;
-        } else if (L.type == ::SceneLight::Type::Point) {
+        } else if (L.type == ::tour::transformhierarchy::SceneLight::Type::Point) {
             smvk::ForwardPlusLight pl{};
             pl.color = glm::vec4(L.color, 1.0f);
             pl.position = glm::vec3(G[3]);
@@ -8947,9 +8947,9 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             pl.type = (int32_t)smvk::kForwardPlusPoint;
             // Authored cast-shadow request (the same flag spots use; the
             // frame's point selection honors it - six cube-face tiles).
-            if ((L.flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0)
+            if ((L.flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0)
                 pl.flags |= smvk::kForwardPlusFlag_CastShadow;
-            if ((L.flags & ::SceneLight::kSceneLightFlag_ContactShadow) != 0)
+            if ((L.flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_ContactShadow) != 0)
                 pl.flags |= smvk::kForwardPlusFlag_ContactShadow;
             pl.shadowTile = -1;
             pl.shadowMapIndex = -1;
@@ -8960,7 +8960,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             pl.functionSpeed = L.functionSpeed;
             pl.functionScale = L.functionScale;
             points[pointCount++] = pl;
-        } else if (L.type == ::SceneLight::Type::Spot) {
+        } else if (L.type == ::tour::transformhierarchy::SceneLight::Type::Spot) {
             glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
             if (glm::length(emis) < 1e-6f)
                 continue;
@@ -8975,12 +8975,12 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             sl.innerAngle = L.innerConeAngle;
             sl.outerAngle = L.outerConeAngle;
             sl.type = (int32_t)smvk::kForwardPlusSpot;
-            // Editor-authored shadow request (SceneLight cast-shadow
+            // Editor-authored shadow request (::tour::transformhierarchy::SceneLight cast-shadow
             // flag; points ignore shadow fields): the frame's spot
             // tile selection honors the request.
-            if ((L.flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0)
+            if ((L.flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0)
                 sl.flags |= smvk::kForwardPlusFlag_CastShadow;
-            if ((L.flags & ::SceneLight::kSceneLightFlag_ContactShadow) != 0)
+            if ((L.flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_ContactShadow) != 0)
                 sl.flags |= smvk::kForwardPlusFlag_ContactShadow;
             sl.shadowTile = -1;
             sl.shadowMapIndex = -1;
@@ -9666,7 +9666,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
 // ---------------------------------------------------------------------
 // Forward+ decals (tiled projected splats, see smvk::ForwardPlusDecal +
 // forwardplus.cs.hlsl / default_lit_body.hlsli). The WORLD carries the
-// content (SceneDecal pool entities; the shape rides the node
+// content (::tour::transformhierarchy::SceneDecal pool entities; the shape rides the node
 // transform); this re-derives the GPU list every frame, so
 // dynamically-created decals appear the same frame.
 // ---------------------------------------------------------------------
@@ -9756,14 +9756,14 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
         const auto& loc = m_world->decalLocations[worldIdx];
         if (!loc.cluster)
             continue;
-        const ::SceneDecal* d = loc.cluster->decals.get(loc.handle);
+        const ::tour::transformhierarchy::SceneDecal* d = loc.cluster->decals.get(loc.handle);
         if (!d)
             continue;
 
         // Shape from the node transform: translation = projector
         // center; rotation columns = the projection frame (local -Z
         // INTO the surface, +Y texture V up); scale = half extents
-        // (x, y in-plane, z depth reach) - see SceneDecal.
+        // (x, y in-plane, z depth reach) - see ::tour::transformhierarchy::SceneDecal.
         const glm::mat4& g = m_world->m_hierarchy.globalTransform[node];
         const glm::vec3 center = glm::vec3(g[3]);
         const glm::vec3 colX(g[0]), colY(g[1]), colZ(g[2]);
@@ -10184,16 +10184,16 @@ void WorldRenderer::SpawnDecalAtCrosshair() {
     constexpr float kSpawnSizeMax = 0.55f;
     const float half = kSpawnSizeMin + (kSpawnSizeMax - kSpawnSizeMin) * t;
 
-    // Entity frame (see SceneDecal + DecalNodeFrame): local -Z is
+    // Entity frame (see ::tour::transformhierarchy::SceneDecal + ::tour::transformhierarchy::DecalNodeFrame): local -Z is
     // the projection axis INTO the surface, +Y the texture V hint,
     // scale the half extents; the box hovers 0.3 m off the wall so
     // the depth reach straddles it.
     const glm::vec3 center = hitPos + n * 0.30f;
-    const glm::mat4 frame = ::DecalNodeFrame(center, -n, up, glm::vec3(half, half, 0.85f));
+    const glm::mat4 frame = ::tour::transformhierarchy::DecalNodeFrame(center, -n, up, glm::vec3(half, half, 0.85f));
 
-    ::SceneDecal def{};
-    def.albedoUri = std::string(::kDecalBloodAlbedoUri);
-    def.normalUri = std::string(::kDecalBloodNormalUri);
+    ::tour::transformhierarchy::SceneDecal def{};
+    def.albedoUri = std::string(::tour::transformhierarchy::kDecalBloodAlbedoUri);
+    def.normalUri = std::string(::tour::transformhierarchy::kDecalBloodNormalUri);
     def.opacity = 0.75f + 0.25f * rng.Float();
     def.seed = m_decalSpawnSeed++;
     def.name = "blood_splat_" + std::to_string(def.seed);
@@ -11678,8 +11678,8 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                 static_cast<const smvk::World&>(*self->m_world).GetMaterial(item.material);
             if (!mat)
                 return;
-            if (DitherCloseupStateFor(self->m_world->m_hierarchy, int(item.node), f.eye) ==
-                DitherCloseupState::Hidden)
+            if (::tour::transformhierarchy::DitherCloseupStateFor(self->m_world->m_hierarchy, int(item.node), f.eye) ==
+                ::tour::transformhierarchy::DitherCloseupState::Hidden)
                 return;
             smvk::RasterSettings raster = mat->pipeline.raster;
             if (raster.cullMode == smvk::CullMode::Back)
@@ -11774,9 +11774,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         IRenderer::PushConstants pc{};
         pc.materialId = materialId;
         pc.padEnd_[0] =
-            (DitherCloseupStateFor(
+            (::tour::transformhierarchy::DitherCloseupStateFor(
                  self->m_world->m_hierarchy, int(node), self->m_cameraPositioner.cameraPosition_) ==
-             DitherCloseupState::Fade)
+             ::tour::transformhierarchy::DitherCloseupState::Fade)
                 ? 1u
                 : 0u;
         pc.padEnd_[1] = userData;
@@ -12377,10 +12377,10 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     if (!visible)
                         return;
                 }
-                if (DitherCloseupStateFor(self->m_world->m_hierarchy,
+                if (::tour::transformhierarchy::DitherCloseupStateFor(self->m_world->m_hierarchy,
                                           int(item.node),
                                           self->m_cameraPositioner.cameraPosition_) ==
-                    DitherCloseupState::Hidden)
+                    ::tour::transformhierarchy::DitherCloseupState::Hidden)
                     return;
                 const smvk::World::FarShading farShading =
                     shaderLodOn ? self->FarShadingForNode(item.node, item.mesh, item.material)
@@ -13283,18 +13283,18 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
                                      item.mesh,
                                      LodIndexForNode(item.node, item.mesh)) != UINT32_MAX)
             return;
-        // Dither-on-closeup (TransformHierarchy::ditherCloseup; per frame, per draw -
+        // Dither-on-closeup (::tour::transformhierarchy::TransformHierarchy::ditherCloseup; per frame, per draw -
         // the MAIN camera is the anchor eye even in light-view passes,
         // the fade follows what the camera sees): Hidden casters drop
         // out (a fully faded subtree casts nothing); Fade casters join
         // the MASKED phase so the alpha-tested shadow FS screen-doors
         // the shadow with the lit view's fade (the per-draw flag rides
         // PushConstants::padEnd_[0] -> shadow.vert forwards it flat).
-        const DitherCloseupState ditherState = DitherCloseupStateFor(
+        const ::tour::transformhierarchy::DitherCloseupState ditherState = ::tour::transformhierarchy::DitherCloseupStateFor(
             m_world->m_hierarchy, int(item.node), m_cameraPositioner.cameraPosition_);
-        if (ditherState == DitherCloseupState::Hidden)
+        if (ditherState == ::tour::transformhierarchy::DitherCloseupState::Hidden)
             return;
-        const bool ditherFade = ditherState == DitherCloseupState::Fade;
+        const bool ditherFade = ditherState == ::tour::transformhierarchy::DitherCloseupState::Fade;
         // Masked (cutout) flag replaces the per-node material fetch the
         // phase split used to pay.
         if (((item.flags & smvk::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
@@ -15417,7 +15417,7 @@ void WorldRenderer::UpdateEnvTiles(uint32_t currentFrame) {
         m_envTilesPublished = false;
         return;
     }
-    const ::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
 
     // ---- The dirty fingerprint: everything Build() reads. ----
     uint64_t hash = 2166136261u;
@@ -17321,7 +17321,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     // Closeup dither is inherited from ancestors and
                     // changes with camera distance; never GPU-own it
                     // without the matching masked/depth shader variants.
-                    !IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)) && mesh &&
+                    !::tour::transformhierarchy::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)) && mesh &&
                     // Packed vertex lightmaps use a different shader path;
                     // leave those objects with the legacy filtered/direct
                     // raster until the GPU-scene lit variant is implemented.
@@ -17468,7 +17468,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             fail = GpuSceneAdmissionFailure::ProjectLitNotReady;
                         else if (item.node >= m_world->m_hierarchy.globalTransform.size())
                             fail = GpuSceneAdmissionFailure::NodeInvalid;
-                        else if (IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)))
+                        else if (::tour::transformhierarchy::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)))
                             fail = GpuSceneAdmissionFailure::DitherCloseup;
                         else if (!mesh)
                             fail = GpuSceneAdmissionFailure::MissingMesh;

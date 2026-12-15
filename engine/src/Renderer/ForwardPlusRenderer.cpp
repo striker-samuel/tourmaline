@@ -99,11 +99,11 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
     auto drawPrepassNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
         if (gpuRasterOwnsNode && gpuRasterOwnsNode(item.node))
             return; // depth/G-buffer already written by GPU scene
-        const DitherCloseupState ditherState =
-            DitherCloseupStateFor(world->m_hierarchy, int(item.node), ditherEye);
-        if (ditherState == DitherCloseupState::Hidden)
+        const ::tour::transformhierarchy::DitherCloseupState ditherState =
+            ::tour::transformhierarchy::DitherCloseupStateFor(world->m_hierarchy, int(item.node), ditherEye);
+        if (ditherState == ::tour::transformhierarchy::DitherCloseupState::Hidden)
             return;
-        const bool ditherFade = ditherState == DitherCloseupState::Fade;
+        const bool ditherFade = ditherState == ::tour::transformhierarchy::DitherCloseupState::Fade;
         if (((item.flags & smvk::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
             return;
         if (fallbackOnly && lodFilterable && item.material != smvk::World::kInvalidIndex) {

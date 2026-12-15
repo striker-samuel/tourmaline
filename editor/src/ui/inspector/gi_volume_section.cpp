@@ -63,7 +63,7 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
     // as setGiVolumeAttr tour verbs so cooks replay them.
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindGiVolume(scene, node);
     if (!it)
         return;

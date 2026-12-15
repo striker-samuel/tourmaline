@@ -46,17 +46,17 @@ void Check(bool cond, const char* name) {
     }
 }
 
-std::string NodeName(const TransformHierarchy& s, int n) {
-    return (n >= 0 && n < int(s.hierarchy.size())) ? getNodeName(s, n) : "<none>";
+std::string NodeName(const ::tour::transformhierarchy::TransformHierarchy& s, int n) {
+    return (n >= 0 && n < int(s.hierarchy.size())) ? ::tour::transformhierarchy::getNodeName(s, n) : "<none>";
 }
 
 // Walks n's ancestor chain (nearest first), "id:name" pairs.
-std::string ParentChain(const TransformHierarchy& s, int n) {
+std::string ParentChain(const ::tour::transformhierarchy::TransformHierarchy& s, int n) {
     std::ostringstream o;
     int cur = (n >= 0 && n < int(s.hierarchy.size())) ? s.hierarchy[size_t(n)].parent : -1;
     int guard = 0;
     while (cur >= 0 && guard++ < 64) {
-        o << cur << ":" << getNodeName(s, cur);
+        o << cur << ":" << ::tour::transformhierarchy::getNodeName(s, cur);
         if (cur < int(s.hierarchy.size()))
             cur = s.hierarchy[size_t(cur)].parent;
         else
@@ -111,12 +111,12 @@ int main() {
     // Units sanity: the Body blob's bind AABB + the root local's scale
     // (the glTF is centimeter-authored; the heap must read METERS).
     {
-        const TransformHierarchy& sc = c->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& sc = c->m_hierarchy;
         const auto& g = asset.geometry[0];
         std::cout << "[knight] Body blob aabb min=(" << g.aabbMin.x << "," << g.aabbMin.y << ","
                   << g.aabbMin.z << ") max=(" << g.aabbMax.x << "," << g.aabbMax.y << ","
                   << g.aabbMax.z << ") verts=" << g.positions.size() << "\n";
-        const int rootNode = findNodeByName(sc, "knight_rig:root");
+        const int rootNode = ::tour::transformhierarchy::findNodeByName(sc, "knight_rig:root");
         const glm::mat4& L = sc.localTransform[size_t(rootNode)];
         std::cout << "[knight] root local: col0=(" << L[0].x << "," << L[0].y << "," << L[0].z
                   << ") col1=(" << L[1].x << "," << L[1].y << "," << L[1].z << ") col2=(" << L[2].x
@@ -124,9 +124,9 @@ int main() {
                   << L[3].z << ")\n";
     }
 
-    const TransformHierarchy& scene = c->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = c->m_hierarchy;
 
-    // ---- 2) The id contract: .anim -joint ids vs findNodeByName -------
+    // ---- 2) The id contract: .anim -joint ids vs ::tour::transformhierarchy::findNodeByName -------
     // The .anim records (from the export run): pelvis 8, spine_01 9,
     // hipSwinger 79, flaps 80..85, root 1.
     struct NamedId {
@@ -142,7 +142,7 @@ int main() {
         {"knight_rig:unrealbackFlap_02_R", 82},
     };
     for (const NamedId& ni : ids) {
-        const int found = findNodeByName(scene, ni.name);
+        const int found = ::tour::transformhierarchy::findNodeByName(scene, ni.name);
         std::cout << "[knight] '" << ni.name << "' -> runtime node " << found << " (anim says "
                   << ni.expect << ")"
                   << " parent-chain: " << ParentChain(scene, found) << "\n";
@@ -150,8 +150,8 @@ int main() {
     }
     // The hipSwinger chain must run through the pelvis.
     {
-        const int hip = findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
-        const int pelvis = findNodeByName(scene, "knight_rig:pelvis");
+        const int hip = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
+        const int pelvis = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:pelvis");
         int cur = (hip >= 0) ? scene.hierarchy[size_t(hip)].parent : -1;
         bool viaPelvis = false;
         int guard = 0;
@@ -190,7 +190,7 @@ int main() {
     // Joints of interest, resolved by name -> runtime id -> palette index
     // (palette[i] parallels skeleton.joints[i]).
     auto jointSlot = [&](const char* name) -> int {
-        const int node = findNodeByName(scene, name);
+        const int node = ::tour::transformhierarchy::findNodeByName(scene, name);
         for (size_t i = 0; i < c->skeleton.joints.size(); ++i)
             if (int(c->skeleton.joints[i]) == node)
                 return int(i);
@@ -217,8 +217,8 @@ int main() {
     float bindDist = -1.0f;
     {
         c->SampleAnimation(0.0f, pal); // t=0 (first keys)
-        const int pelvisNode = findNodeByName(scene, "knight_rig:pelvis");
-        const int hipNode = findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
+        const int pelvisNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:pelvis");
+        const int hipNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
         bindDist = glm::distance(glm::vec3(scene.globalTransform[size_t(pelvisNode)][3]),
                                  glm::vec3(scene.globalTransform[size_t(hipNode)][3]));
         std::cout << "[knight] bind: pelvis<->hipSwinger world dist " << bindDist << "\n";
@@ -243,7 +243,7 @@ int main() {
     // conjugated -180 rotation (the whole deformed body flips while
     // the mesh node's world - the draw frame - stays put).
     {
-        const int rootNode = findNodeByName(scene, "knight_rig:root");
+        const int rootNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:root");
         const glm::mat4& L = scene.localTransform[size_t(rootNode)];
         // Yaw from the rotY basis: col0=(c,0,-s)*k, col2=(s,0,c)*k.
         const float yawNow = std::atan2(L[2].x, L[0].x) * 57.2957795f;
@@ -273,9 +273,9 @@ int main() {
     // <->hip distance stays the bind offset (the piece is attached),
     // NOT the bind-location distance (the piece stayed behind).
     {
-        const int pelvisNode = findNodeByName(scene, "knight_rig:pelvis");
-        const int hipNode = findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
-        const int flapNode = findNodeByName(scene, "knight_rig:unrealfrontFlap_01_R");
+        const int pelvisNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:pelvis");
+        const int hipNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:unrealhipSwinger_M");
+        const int flapNode = ::tour::transformhierarchy::findNodeByName(scene, "knight_rig:unrealfrontFlap_01_R");
         const glm::vec3 pelvis(scene.globalTransform[size_t(pelvisNode)][3]);
         const glm::vec3 hip(scene.globalTransform[size_t(hipNode)][3]);
         const glm::vec3 flap(scene.globalTransform[size_t(flapNode)][3]);

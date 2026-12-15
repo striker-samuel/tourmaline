@@ -97,7 +97,7 @@ void EditorApp::DrawInspector() {
             "top of the outliner.");
         return;
     }
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t node = m_selected;
     const attr::ScopedID nodeId{int(node)};
     // Highlight properties at their edit sites (local overrides win
@@ -167,7 +167,7 @@ void EditorApp::DrawInspector() {
             break;
         }
     }
-    const std::string nodeName = getNodeName(scene, int(node));
+    const std::string nodeName = ::tour::transformhierarchy::getNodeName(scene, int(node));
     for (const auto& entry : {std::pair{smvk::tour::OverrideAttr::Visibility, "Visibility"},
                               {smvk::tour::OverrideAttr::Material, "Material"},
                               {smvk::tour::OverrideAttr::Lightmap, "Bake lightmaps"},
@@ -200,7 +200,7 @@ void EditorApp::DrawInspector() {
         // Breadcrumbs show the authored scene name, not the internal
         // world-node index (which may differ after imports/creates).
         // Keep the index in the hover tooltip for diagnostics.
-        const std::string ancestorName = getNodeName(scene, int(ancestry[i]));
+        const std::string ancestorName = ::tour::transformhierarchy::getNodeName(scene, int(ancestry[i]));
         ImGui::TextUnformatted(ancestorName.empty()
                                    ? ("Node #" + std::to_string(ancestry[i])).c_str()
                                    : ancestorName.c_str());
@@ -229,7 +229,7 @@ void EditorApp::DrawInspector() {
     // Name.
     {
         char buf[256];
-        const std::string cur = getNodeName(scene, int(node));
+        const std::string cur = ::tour::transformhierarchy::getNodeName(scene, int(node));
         std::snprintf(buf, sizeof(buf), "%s", cur.c_str());
         if (attr::Text("Name",
                        buf,
@@ -314,11 +314,11 @@ void EditorApp::DrawInspector() {
     }
 
     // Cooked light on this node (KHR punctual, import or pak).
-    if (glm::vec3 aimWs(0.0f); const ::SceneLight* li = FindNodeLight(node, &aimWs)) {
+    if (glm::vec3 aimWs(0.0f); const ::tour::transformhierarchy::SceneLight* li = FindNodeLight(node, &aimWs)) {
         const attr::ScopedID lightId("light");
         ImGui::Separator();
-        const char* tname = li->type == ::SceneLight::Type::Directional ? "Directional (sun)"
-                            : li->type == ::SceneLight::Type::Spot      ? "Spot"
+        const char* tname = li->type == ::tour::transformhierarchy::SceneLight::Type::Directional ? "Directional (sun)"
+                            : li->type == ::tour::transformhierarchy::SceneLight::Type::Spot      ? "Spot"
                                                                         : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
         {
@@ -350,9 +350,9 @@ void EditorApp::DrawInspector() {
         // world position, the cone angles — ride the ATTRIBUTE rows'
         // hover hints now; the info text rows below the attrs are the
         // killed presentation.)
-        if ((li->flags & ::SceneLight::kSceneLightFlag_Static) != 0 && ImGui::IsItemHovered())
+        if ((li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0 && ImGui::IsItemHovered())
             ImGui::SetTooltip("STATIC: bake-only (excluded from runtime)");
-        if (li->type == ::SceneLight::Type::Spot) {
+        if (li->type == ::tour::transformhierarchy::SceneLight::Type::Spot) {
             const bool lookingThrough = m_viewports[m_activeVp].boundNode == int(node);
             if (ImGui::Button(lookingThrough ? "Return to editor camera"
                                              : "Look through spotlight")) {
@@ -370,8 +370,8 @@ void EditorApp::DrawInspector() {
         // undoable, persisted as setLightAttr tour verbs so cooks replay
         // them. Sliders coalesce one command per drag (mattr pattern);
         // chips commit immediately. Every row rides the attr stubs. ----
-        if (li->type != ::SceneLight::Type::Directional) {
-            const bool isSpot = li->type == ::SceneLight::Type::Spot;
+        if (li->type != ::tour::transformhierarchy::SceneLight::Type::Directional) {
+            const bool isSpot = li->type == ::tour::transformhierarchy::SceneLight::Type::Spot;
             auto beginLightDrag = [&](const char* attr) {
                 if (m_pending.active &&
                     (m_pending.cmd.verb != EditVerb::SetLightAttr || m_pending.cmd.node != node ||
@@ -468,7 +468,7 @@ void EditorApp::DrawInspector() {
                 }
                 endLightDrag("outer");
             }
-            bool lstatic = (li->flags & ::SceneLight::kSceneLightFlag_Static) != 0;
+            bool lstatic = (li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
             if (attr::Bool("Static",
                            lstatic,
                            "STATIC — bake-only (excluded from the runtime "
@@ -485,8 +485,8 @@ void EditorApp::DrawInspector() {
             // Cast-shadow participation: spots get one perspective tile,
             // points get six cube-face tiles - both ride the local-light
             // shadow atlas (spotshadow.h).
-            if (isSpot || li->type == ::SceneLight::Type::Point) {
-                bool lshadow = (li->flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0;
+            if (isSpot || li->type == ::tour::transformhierarchy::SceneLight::Type::Point) {
+                bool lshadow = (li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0;
                 if (attr::Bool("Shadows",
                                lshadow,
                                isSpot ? "Spot shadow map participation"
@@ -623,7 +623,7 @@ void EditorApp::DrawInspector() {
 
     ImGui::SeparatorText("Node flags");
     // Static subtree (transform freeze): the root mark affects the WHOLE
-    // tree (TransformHierarchy::staticRoot) — frozen transforms after the initial
+    // tree (::tour::transformhierarchy::TransformHierarchy::staticRoot) — frozen transforms after the initial
     // build (skip per-frame updates + BVH rebuilds) + mega-mesh collapse
     // eligibility at cook.
     {
@@ -696,7 +696,7 @@ void EditorApp::DrawInspector() {
     // (large occluders). Live per frame (the renderer re-resolves the
     // flag each frame via the CastVolumetricShadow iterator bit).
     {
-        bool self = IsCastsVolumetricShadowNode(scene, int(node));
+        bool self = ::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(node));
         if (attr::Check("Volumetric shadow",
                         &self,
                         "Large occluders only (buildings, roofs, walls, "
@@ -717,7 +717,7 @@ void EditorApp::DrawInspector() {
     // time only (takes effect on the next cook), thin features that smear
     // into voxel columns.
     {
-        bool self = IsIgnoreSdfBakeNode(scene, int(node));
+        bool self = ::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(node));
         if (attr::Check("Ignore SDF bake",
                         &self,
                         "Exclude this mesh from the static-SDF sidecar bake "
@@ -735,7 +735,7 @@ void EditorApp::DrawInspector() {
     // Visibility is an ordinary editable property, not a separate
     // override-summary subsection.
     {
-        bool visible = !IsHiddenNode(scene, int(node));
+        bool visible = !::tour::transformhierarchy::IsHiddenNode(scene, int(node));
         if (attr::Check("Visibility",
                         &visible,
                         "Effective visibility is inherited from ancestors; "
@@ -781,7 +781,7 @@ void EditorApp::DrawInspector() {
         auto it = m_terrainGroups.find(group);
         if (it != m_terrainGroups.end()) {
             ImGui::Text("Terrain '%s'  (%ux%u tiles)",
-                        getNodeName(scene, int(group)).c_str(),
+                        ::tour::transformhierarchy::getNodeName(scene, int(group)).c_str(),
                         it->second.data.tilesX,
                         it->second.data.tilesZ);
             {

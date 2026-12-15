@@ -95,7 +95,7 @@ std::string BakeInputHash(const void* data, size_t size) {
 // The env + static-lights hashes (GLOBAL inputs — fold into every unit)
 // ---------------------------------------------------------------------------
 
-std::string BakeEnvHash(const TransformHierarchy& scene) {
+std::string BakeEnvHash(const ::tour::transformhierarchy::TransformHierarchy& scene) {
     // The bake env inputs (EnvForBake's set): the resolved ACTIVE block's
     // sun (az/el/I + color) + sky (I + color), raw float BITS. Exposure
     // is a view setting, not a bake input; fog is not traced by bakes.
@@ -116,7 +116,7 @@ std::string BakeLightsHash(const WorldPage& cluster) {
     // the light's own fields + the node's global transform bits (the
     // position/direction ride the transform) + the cookie uri. Non-static
     // lights are runtime-only — never bake inputs.
-    const ::TransformHierarchy& scene = cluster.m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
     if (scene.tables.lights.empty())
         return BakeInputHash(std::string("lights-none"));
     std::vector<uint32_t> nodes;
@@ -134,8 +134,8 @@ std::string BakeLightsHash(const WorldPage& cluster) {
         const WorldPageLightHandle handle = cluster.lights.getHandle(it->light);
         if (!handle.valid())
             continue;
-        const SceneLight* L = cluster.lights.get(handle);
-        if (!L || !(L->flags & SceneLight::kSceneLightFlag_Static))
+        const ::tour::transformhierarchy::SceneLight* L = cluster.lights.get(handle);
+        if (!L || !(L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static))
             continue;
         // The tool-synthesized WorldSun is NOT authored content: the
         // cook and the pak add it (EnsureWorldSun, uri "sun/world") so a
@@ -183,8 +183,8 @@ std::string BakeLightsHash(const WorldPage& cluster) {
 
 BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
     BakeCellGrid grid;
-    ::TransformHierarchy& scene = cluster.m_hierarchy;
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
 
     // Membership mirrors BuildTraceSceneFromCluster's SUPerset (masked
     // cutouts + decal overlays included — some bake opts trace them):

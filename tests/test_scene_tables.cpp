@@ -51,8 +51,8 @@ bool Near(float a, float b, float eps = 1e-4f) {
 // A fresh scene with `count` root-level nodes (addNode grows
 // hierarchy/transforms + the seven flag tables; rowsForNode is
 // DELIBERATELY not grown by addNode — the mutators grow it lazily).
-TransformHierarchy MakeScene(uint32_t count) {
-    TransformHierarchy scene;
+::tour::transformhierarchy::TransformHierarchy MakeScene(uint32_t count) {
+    ::tour::transformhierarchy::TransformHierarchy scene;
     for (uint32_t i = 0; i < count; ++i)
         addNode(scene, -1, 0);
     return scene;
@@ -64,39 +64,39 @@ int main() {
     {
         // Offline builds must retain stable ids/transforms without allocating
         // transient names or GPU publication events.
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         s.namesStripped = true;
         s.skipGpuSceneChangeJournal = true;
         const int root = addNode(s, -1, 0);
         const int child = addNode(s, root, 1);
-        setNodeName(s, child, "author-only");
+        ::tour::transformhierarchy::setNodeName(s, child, "author-only");
         Check(s.nodeNames.empty(), "offline scene omits auto and explicit names");
-        Check(getNodeName(s, child).empty() && findNodeByName(s, "author-only") == -1,
+        Check(::tour::transformhierarchy::getNodeName(s, child).empty() && ::tour::transformhierarchy::findNodeByName(s, "author-only") == -1,
               "offline name lookup fails closed");
         s.localTransform[child] = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 2.0f, 1.0f));
-        markAsChanged(s, root);
-        markAsChanged(s, child);
-        recalculateGlobalTransforms(s);
+        ::tour::transformhierarchy::markAsChanged(s, root);
+        ::tour::transformhierarchy::markAsChanged(s, child);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(s);
         Check(Near(s.globalTransform[child][3].x, 3.0f), "offline transforms still finalized");
         Check(s.gpuSceneGlobalChanges.empty() && s.gpuSceneGlobalQueued.empty(),
               "offline scene omits GPU change journal");
-        TransformHierarchy editor;
+        ::tour::transformhierarchy::TransformHierarchy editor;
         const int authored = addNode(editor, -1, 0);
-        setNodeName(editor, authored, "author-only");
-        Check(getNodeName(editor, authored) == "author-only" &&
-                  findNodeByName(editor, "author-only") == authored,
+        ::tour::transformhierarchy::setNodeName(editor, authored, "author-only");
+        Check(::tour::transformhierarchy::getNodeName(editor, authored) == "author-only" &&
+                  ::tour::transformhierarchy::findNodeByName(editor, "author-only") == authored,
               "default editor naming remains active");
     }
     {
-        const SceneRenderSettings defaults{};
+        const ::tour::transformhierarchy::SceneRenderSettings defaults{};
         Check(!defaults.autoExposure, "render-settings.auto-exposure-default-off");
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         Check(!s.renderSettings.autoExposure, "scene.auto-exposure-default-off");
         Check(!s.defaultRenderSettings.autoExposure,
               "scene.default-render-settings.auto-exposure-default-off");
     }
     {
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         const int root = addNode(s, -1, 0);
         const int child = addNode(s, root, 1);
         const int leaf = addNode(s, child, 2);
@@ -104,10 +104,10 @@ int main() {
         r[3] = glm::dvec4(1.0e12 + 0.125, -1.0e12 - 0.25, 1.0e12, 1.0);
         c[3] = glm::dvec4(0.375, 0.5, -0.125, 1.0);
         l[3] = glm::dvec4(-0.25, -0.125, 0.625, 1.0);
-        Check(SetLocalTransform(s, MakeNodeHandle(s, root), r), "double root");
-        Check(SetLocalTransform(s, MakeNodeHandle(s, child), c), "double child");
-        Check(SetLocalTransform(s, MakeNodeHandle(s, leaf), l), "double leaf");
-        Check(recalculateGlobalTransforms(s), "double recalc");
+        Check(SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, root), r), "double root");
+        Check(SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, child), c), "double child");
+        Check(SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, leaf), l), "double leaf");
+        Check(::tour::transformhierarchy::recalculateGlobalTransforms(s), "double recalc");
         const glm::mat4 floatExpected = glm::mat4(r) * glm::mat4(c) * glm::mat4(l);
         Check(glm::length(glm::vec3(s.globalTransform[leaf][3]) - glm::vec3(floatExpected[3])) <
                   0.0001f,
@@ -116,35 +116,35 @@ int main() {
               "double global mirror reflects float32 CPU result");
         glm::dmat4 bad(1.0);
         bad[3].x = std::numeric_limits<double>::quiet_NaN();
-        Check(!SetLocalTransform(s, MakeNodeHandle(s, leaf), bad), "double reject NaN");
-        const auto stale = MakeNodeHandle(s, leaf);
-        UnlinkNodeFromParent(s, leaf);
-        RetireNodeSlot(s, leaf);
+        Check(!SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, leaf), bad), "double reject NaN");
+        const auto stale = ::tour::transformhierarchy::MakeNodeHandle(s, leaf);
+        ::tour::transformhierarchy::UnlinkNodeFromParent(s, leaf);
+        ::tour::transformhierarchy::RetireNodeSlot(s, leaf);
         Check(!SetLocalTransform(s, stale, l), "double stale handle");
         s.localTransform[root][3].x = 12.0f;
-        MarkAllRootsChanged(s);
-        Check(recalculateGlobalTransforms(s), "legacy direct float recalc");
+        ::tour::transformhierarchy::MarkAllRootsChanged(s);
+        Check(::tour::transformhierarchy::recalculateGlobalTransforms(s), "legacy direct float recalc");
         Check(GlobalTransformDouble(s, root)[3].x == 12.0, "legacy float imported");
     }
 
     {
         // Versioned disk persistence must retain fractional positions
         // far beyond float32's world-space precision budget.
-        TransformHierarchy source;
+        ::tour::transformhierarchy::TransformHierarchy source;
         const int root = addNode(source, -1, 0);
         const int child = addNode(source, root, 1);
         glm::dmat4 a(1.0), b(1.0);
         a[3] = glm::dvec4(-1.0e12 - 0.125, 1.0e12 + 0.25, -1.0e12, 1.0);
         b[3] = glm::dvec4(0.375, -0.5, 0.625, 1.0);
-        Check(SetLocalTransform(source, MakeNodeHandle(source, root), a) &&
-                  SetLocalTransform(source, MakeNodeHandle(source, child), b),
+        Check(SetLocalTransform(source, ::tour::transformhierarchy::MakeNodeHandle(source, root), a) &&
+                  SetLocalTransform(source, ::tour::transformhierarchy::MakeNodeHandle(source, child), b),
               "scene v1: author double hierarchy");
-        MarkAllRootsChanged(source);
-        recalculateGlobalTransforms(source);
+        ::tour::transformhierarchy::MarkAllRootsChanged(source);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(source);
         const char* path = "audit03_scene_double_roundtrip.bin";
-        saveScene(path, source);
-        TransformHierarchy loaded;
-        loadScene(path, loaded);
+        ::tour::transformhierarchy::saveScene(path, source);
+        ::tour::transformhierarchy::TransformHierarchy loaded;
+        ::tour::transformhierarchy::loadScene(path, loaded);
         Check(loaded.hierarchy.size() == 2, "scene v1: node count");
         Check(loaded.localTransformDouble.size() == 2 &&
                   loaded.localTransformDouble[0][3].x == a[3].x &&
@@ -161,14 +161,14 @@ int main() {
     {
         // Versioned files fail closed for unsupported versions. The
         // loader must not erase the existing scene on a bad header.
-        TransformHierarchy retained = MakeScene(1);
+        ::tour::transformhierarchy::TransformHierarchy retained = MakeScene(1);
         const char* path = "audit03_scene_unsupported.bin";
         FILE* f = std::fopen(path, "wb");
         if (f) {
             const uint32_t header[] = {0x54444D53u, 999u, 1u};
             std::fwrite(header, sizeof(uint32_t), 3, f);
             std::fclose(f);
-            loadScene(path, retained);
+            ::tour::transformhierarchy::loadScene(path, retained);
         }
         Check(f != nullptr && retained.hierarchy.size() == 1,
               "scene v1: unsupported version leaves scene untouched");
@@ -194,8 +194,8 @@ int main() {
             std::fwrite(&emptyRows, sizeof(emptyRows), 1, f); // materials
             std::fwrite(&emptyRows, sizeof(emptyRows), 1, f); // meshes
             std::fclose(f);
-            TransformHierarchy legacy;
-            loadScene(path, legacy);
+            ::tour::transformhierarchy::TransformHierarchy legacy;
+            ::tour::transformhierarchy::loadScene(path, legacy);
             Check(legacy.hierarchy.size() == 1 && legacy.globalTransformDouble.size() == 1 &&
                       legacy.globalTransformDouble[0][3].x == 128.5 &&
                       legacy.globalTransformDouble[0][3].y == -64.25,
@@ -210,19 +210,19 @@ int main() {
         // A legacy bulk import may resize the float arrays after a precise
         // setter has run. Repair must initialize only the missing double
         // entries, not overwrite an existing sub-float translation.
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         const int root = addNode(s, -1, 0);
         glm::dmat4 precise(1.0);
         precise[3].x = 1.0e12 + 0.125;
-        Check(SetLocalTransform(s, MakeNodeHandle(s, root), precise),
+        Check(SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, root), precise),
               "double repair: precise root");
         const int child = addNode(s, root, 1);
         s.localTransform[child][3].y = 7.0f;
         s.localTransformDouble.resize(1);
         s.globalTransformDouble.resize(1);
         s.localTransformFloatShadow.resize(1);
-        MarkAllRootsChanged(s);
-        Check(recalculateGlobalTransforms(s), "double repair: recalculate");
+        ::tour::transformhierarchy::MarkAllRootsChanged(s);
+        Check(::tour::transformhierarchy::recalculateGlobalTransforms(s), "double repair: recalculate");
         const double roundedX = double(float(precise[3].x));
         Check(GlobalTransformDouble(s, root)[3].x == roundedX,
               "float CPU root intentionally loses fractional precision");
@@ -231,9 +231,9 @@ int main() {
               "float CPU child inherits rounded parent");
         glm::dmat4 next = precise;
         next[3].x += 0.25;
-        Check(SetLocalTransform(s, MakeNodeHandle(s, root), next),
+        Check(SetLocalTransform(s, ::tour::transformhierarchy::MakeNodeHandle(s, root), next),
               "double repair: setter after resized arrays");
-        Check(recalculateGlobalTransforms(s), "double repair: updated");
+        Check(::tour::transformhierarchy::recalculateGlobalTransforms(s), "double repair: updated");
         Check(GlobalTransformDouble(s, child)[3].x == roundedX,
               "float CPU descendant loses sub-ULP delta");
     }
@@ -242,7 +242,7 @@ int main() {
         // Export detaches static descendants, folding every ancestor's
         // transform into each independent cooked static root. Editor state
         // and dynamic hierarchy remain unchanged.
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         const int root = addNode(s, -1, 0);
         const int staticParent = addNode(s, root, 1);
         const int staticChild = addNode(s, staticParent, 2);
@@ -252,7 +252,7 @@ int main() {
         s.localTransform[staticParent][3].x = 3.0f;
         s.localTransform[staticChild][3].y = 4.0f;
         s.localTransform[dynamicSibling][3].z = 6.0f;
-        MarkSubtreeStatic(s, staticParent);
+        ::tour::transformhierarchy::MarkSubtreeStatic(s, staticParent);
         const auto cooked = tour::transformhierarchy::BuildStaticExportHierarchy(s);
         Check(cooked.hierarchy[staticParent].parent == -1 &&
                   cooked.hierarchy[staticChild].parent == -1 &&
@@ -281,7 +281,7 @@ int main() {
               "static-export: authored scene is not mutated");
     }
     {
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         const int root = addNode(s, -1, 0);
         const int child = addNode(s, root, 1);
         const auto cooked = tour::transformhierarchy::BuildStaticExportHierarchy(s);
@@ -291,10 +291,10 @@ int main() {
     }
     {
         // Mutation boundary + dynamic multiple roots (with static siblings).
-        TransformHierarchy s = MakeScene(3);
-        MarkSubtreeStatic(s, 1);
-        const ::tour::transformhierarchy::NodeHandle root0 = MakeNodeHandle(s, 0);
-        const ::tour::transformhierarchy::NodeHandle root2 = MakeNodeHandle(s, 2);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(3);
+        ::tour::transformhierarchy::MarkSubtreeStatic(s, 1);
+        const ::tour::transformhierarchy::NodeHandle root0 = ::tour::transformhierarchy::MakeNodeHandle(s, 0);
+        const ::tour::transformhierarchy::NodeHandle root2 = ::tour::transformhierarchy::MakeNodeHandle(s, 2);
         glm::mat4 moved0(1.0f), moved2(1.0f);
         moved0[3].x = 3.0f;
         moved2[3].x = 7.0f;
@@ -302,7 +302,7 @@ int main() {
               "mutation: set root zero");
         Check(tour::transformhierarchy::SetLocalTransform(s, root2, moved2),
               "mutation: set other root");
-        Check(recalculateGlobalTransformsDynamic(s), "mutation: dynamic recalc");
+        Check(::tour::transformhierarchy::recalculateGlobalTransformsDynamic(s), "mutation: dynamic recalc");
         Check(Near(s.globalTransform[0][3].x, 3.0f) && Near(s.globalTransform[2][3].x, 7.0f),
               "mutation: both dynamic roots updated");
         Check(s.gpuSceneGlobalChanges.size() == 2, "mutation: GPU journal contains both roots");
@@ -311,13 +311,13 @@ int main() {
         Check(!tour::transformhierarchy::SetLocalTransform(s, root0, invalid) &&
                   Near(s.localTransform[0][3].x, 3.0f),
               "mutation: nonfinite input fails without side effects");
-        RetireNodeSlot(s, 2);
+        ::tour::transformhierarchy::RetireNodeSlot(s, 2);
         const int reused = addNode(s, -1, 0);
         Check(reused == 2 && !tour::transformhierarchy::SetLocalTransform(s, root2, moved2),
               "mutation: stale generation cannot update reused slot");
     }
     {
-        TransformHierarchy s = MakeScene(4);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(4);
         tour::transformhierarchy::ScenePhysicsBody dynamic{};
         dynamic.motion = 1;
         dynamic.shape = 2;
@@ -346,7 +346,7 @@ int main() {
     }
     {
         // ---- insertion + lookup ----
-        TransformHierarchy s = MakeScene(4);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(4);
         Check(SetMesh(s, 1, 10), "SetMesh valid node returns true");
         Check(SetMaterial(s, 1, 20), "SetMaterial valid node returns true");
         const MeshRow* mr = FindMesh(s, 1);
@@ -357,7 +357,7 @@ int main() {
         // The two rows are INDEPENDENT (tour assignMaterial pins
         // material-without-mesh; gltf instancing pins mesh-without-
         // material — one owner per fact).
-        TransformHierarchy s2 = MakeScene(2);
+        ::tour::transformhierarchy::TransformHierarchy s2 = MakeScene(2);
         SetMaterial(s2, 0, 7);
         Check(FindMaterial(s2, 0) && !FindMesh(s2, 0), "material row exists without a mesh row");
         SetMesh(s2, 1, 8);
@@ -499,7 +499,7 @@ int main() {
         // Rows outliving the node count (a compacting deletion shrank
         // the scene) are unreachable and get compacted out by the
         // rebuild — "a table guarantees valid nodes".
-        TransformHierarchy s = MakeScene(4);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(4);
         SetMesh(s, 0, 1);
         SetMesh(s, 3, 3);
         SetDecal(s, 3, 9);
@@ -517,7 +517,7 @@ int main() {
 
     {
         // ---- NodeRows defaults + the derived-index contract ----
-        TransformHierarchy s = MakeScene(1);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(1);
         Check(s.rowsForNode.empty(), "a fresh scene carries no derived index (lazy growth)");
         RebuildNodeRows(s);
         Check(s.rowsForNode.size() == 1 && s.rowsForNode[0].mesh == InvalidRow &&
@@ -533,7 +533,7 @@ int main() {
         // without renumbering; rows only address LIVE slots; reuse
         // starts clean; the generational ::tour::transformhierarchy::NodeHandle guards the ABA case
         // (a stale handle must NOT resurrect across slot reuse).
-        TransformHierarchy s;
+        ::tour::transformhierarchy::TransformHierarchy s;
         const int root = addNode(s, -1, 0);
         const int a = addNode(s, root, 1);
         const int b = addNode(s, root, 1);
@@ -542,16 +542,16 @@ int main() {
         SetLight(s, (uint32_t)b, 6);
         SetDecal(s, (uint32_t)aChild, 7);
         SetNodeUuidRaw(s, (uint32_t)a, "aabbccdd00112233");
-        const ::tour::transformhierarchy::NodeHandle ha = MakeNodeHandle(s, (uint32_t)a);
-        Check(NodeHandleValid(s, ha), "handle valid at mint");
+        const ::tour::transformhierarchy::NodeHandle ha = ::tour::transformhierarchy::MakeNodeHandle(s, (uint32_t)a);
+        Check(::tour::transformhierarchy::NodeHandleValid(s, ha), "handle valid at mint");
 
         // ---- delete a subtree: retire, NO renumber ----
-        deleteSceneNodes(s, {(uint32_t)a});
+        ::tour::transformhierarchy::deleteSceneNodes(s, {(uint32_t)a});
         Check(s.hierarchy.size() == 4, "retirement keeps the slot count");
-        Check(LiveNodeCount(s) == 2, "live count drops by the subtree");
-        Check(!IsNodeAlive(s, (uint32_t)a) && !IsNodeAlive(s, (uint32_t)aChild),
+        Check(::tour::transformhierarchy::LiveNodeCount(s) == 2, "live count drops by the subtree");
+        Check(!::tour::transformhierarchy::IsNodeAlive(s, (uint32_t)a) && !::tour::transformhierarchy::IsNodeAlive(s, (uint32_t)aChild),
               "the whole subtree retired");
-        Check(IsNodeAlive(s, (uint32_t)root) && IsNodeAlive(s, (uint32_t)b),
+        Check(::tour::transformhierarchy::IsNodeAlive(s, (uint32_t)root) && ::tour::transformhierarchy::IsNodeAlive(s, (uint32_t)b),
               "survivors stay alive at their ids");
         Check(FindMesh(s, (uint32_t)a) == nullptr && FindDecal(s, (uint32_t)aChild) == nullptr,
               "rows of retired nodes dropped");
@@ -559,8 +559,8 @@ int main() {
               "survivor's row keeps its node id verbatim");
         Check(s.hierarchy[size_t(root)].firstChild == b && s.hierarchy[size_t(b)].nextSibling == -1,
               "survivor's sibling links repaired");
-        Check(!NodeHandleValid(s, ha), "handle invalid after retirement");
-        Check(MakeNodeHandle(s, (uint32_t)a) == ::tour::transformhierarchy::kNodeInvalidHandle,
+        Check(!::tour::transformhierarchy::NodeHandleValid(s, ha), "handle invalid after retirement");
+        Check(::tour::transformhierarchy::MakeNodeHandle(s, (uint32_t)a) == ::tour::transformhierarchy::kNodeInvalidHandle,
               "no handle mints for a dead slot");
 
         // ---- reuse: the freed slots return with bumped generations ----
@@ -569,9 +569,9 @@ int main() {
         Check(d1 == aChild, "addNode reuses freed slots (LIFO free list)");
         const int d = addNode(s, root, 1);
         Check(d == a, "the subtree root's slot returns next");
-        Check(NodeHandleValid(s, MakeNodeHandle(s, (uint32_t)d)),
+        Check(::tour::transformhierarchy::NodeHandleValid(s, ::tour::transformhierarchy::MakeNodeHandle(s, (uint32_t)d)),
               "the reused slot mints a fresh handle");
-        Check(!NodeHandleValid(s, ha), "the OLD handle stays invalid across reuse (ABA guard)");
+        Check(!::tour::transformhierarchy::NodeHandleValid(s, ha), "the OLD handle stays invalid across reuse (ABA guard)");
         Check(FindMesh(s, (uint32_t)d) == nullptr, "reuse starts row-clean");
         Check(SetMesh(s, (uint32_t)d, 8) && FindMesh(s, (uint32_t)d)->mesh == 8,
               "the reused slot carries new rows");
@@ -579,9 +579,9 @@ int main() {
 
         // ---- mutators reject retired slots ----
         const int e = addNode(s, root, 1);
-        UnlinkNodeFromParent(s, e);
-        RetireNodeSlot(s, (uint32_t)e);
-        Check(!IsNodeAlive(s, (uint32_t)e), "explicit retire marks dead");
+        ::tour::transformhierarchy::UnlinkNodeFromParent(s, e);
+        ::tour::transformhierarchy::RetireNodeSlot(s, (uint32_t)e);
+        Check(!::tour::transformhierarchy::IsNodeAlive(s, (uint32_t)e), "explicit retire marks dead");
         Check(!SetMesh(s, (uint32_t)e, 9) && !SetLight(s, (uint32_t)e, 9),
               "SetX on a retired slot is rejected");
 
@@ -600,7 +600,7 @@ int main() {
         // The value-component lane accepts default braced values without
         // a catalog key. The concrete payload type is supplied by the
         // mutator signature (a generic template cannot deduce from {}).
-        TransformHierarchy s = MakeScene(1);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(1);
         Check(tour::transformhierarchy::SetPhysicsBody(s, 0, {}),
               "value component: default-braced physics body");
         Check(tour::transformhierarchy::SetAudioRoom(s, 0, {}),
@@ -622,8 +622,8 @@ int main() {
         // Catalog-first node binding invariant: the scene holds exactly
         // ONE mesh association per node; rebinding the mesh replaces
         // its row, retaining the node's generation and transform.
-        TransformHierarchy s = MakeScene(2);
-        const ::tour::transformhierarchy::NodeHandle node = MakeNodeHandle(s, 0);
+        ::tour::transformhierarchy::TransformHierarchy s = MakeScene(2);
+        const ::tour::transformhierarchy::NodeHandle node = ::tour::transformhierarchy::MakeNodeHandle(s, 0);
         const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(7.0f, 8.0f, 9.0f));
         Check(SetLocalTransform(s, node, frame), "mesh-slot: set node-local transform");
         Check(SetMesh(s, 0, 12), "mesh-slot: initial assignment");
@@ -635,11 +635,11 @@ int main() {
                 Check(row.mesh == 23, "mesh-slot: replacement stores only new mesh");
             }
         Check(associations == 1, "mesh-slot: rebind cannot append a second mesh");
-        Check(NodeHandleValid(s, node) && s.localTransform[0][3].x == 7.0f &&
+        Check(::tour::transformhierarchy::NodeHandleValid(s, node) && s.localTransform[0][3].x == 7.0f &&
                   s.localTransform[0][3].y == 8.0f && s.localTransform[0][3].z == 9.0f,
               "mesh-slot: rebind preserves node identity and transform");
         Check(FindMesh(s, 1) == nullptr, "mesh-slot: another node remains meshless");
-        Check(RemoveMesh(s, 0) && FindMesh(s, 0) == nullptr && NodeHandleValid(s, node),
+        Check(RemoveMesh(s, 0) && FindMesh(s, 0) == nullptr && ::tour::transformhierarchy::NodeHandleValid(s, node),
               "mesh-slot: detach preserves the node");
     }
 

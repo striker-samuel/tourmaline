@@ -528,7 +528,7 @@ int main() {
         const SourceKey authoredKey = sync.SourceForNode(uint32_t(authored));
         CHECK(key1.registration != 0 && key1.registration != authoredKey.registration);
         CHECK(key1.registration == key2.registration && key1.slot != key2.slot);
-        CHECK(key1.generation == NodeGenerationOf(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(first)));
+        CHECK(key1.generation == ::tour::transformhierarchy::NodeGenerationOf(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(first)));
         CHECK(sync.Find(key1) && sync.Find(key2));
         const auto steady = sync.Synchronize(world, snapshot);
         CHECK(!steady.topologyReconciled && steady.created == 0);
@@ -852,12 +852,12 @@ int main() {
 
     // Recalculation clears the existing dirty-at-level queues, but the
     // GPU scene journal keeps the successfully recomputed parent + child.
-    TransformHierarchy scene{};
+    ::tour::transformhierarchy::TransformHierarchy scene{};
     int parent = addNode(scene, -1, 0);
     int child = addNode(scene, parent, 1);
     scene.localTransform[parent][3] = glm::vec4(1, 2, 3, 1);
-    markAsChanged(scene, parent);
-    CHECK(recalculateGlobalTransforms(scene));
+    ::tour::transformhierarchy::markAsChanged(scene, parent);
+    CHECK(::tour::transformhierarchy::recalculateGlobalTransforms(scene));
     bool sawParent = false, sawChild = false;
     for (::tour::transformhierarchy::NodeId n : scene.gpuSceneGlobalChanges) {
         if (n == uint32_t(parent))
@@ -867,8 +867,8 @@ int main() {
     }
     CHECK(sawParent && sawChild);
     const size_t pendingBefore = scene.gpuSceneGlobalChanges.size();
-    markAsChanged(scene, parent);
-    CHECK(recalculateGlobalTransforms(scene));
+    ::tour::transformhierarchy::markAsChanged(scene, parent);
+    CHECK(::tour::transformhierarchy::recalculateGlobalTransforms(scene));
     CHECK(scene.gpuSceneGlobalChanges.size() == pendingBefore);
     // Mutable material access is conservatively journaled; duplicate
     // marks coalesce and the renderer consumes the list only once.

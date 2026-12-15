@@ -667,7 +667,7 @@ void EditorApp::DrawCookPanel() {
         const uint32_t esNode = FindExportSettingsNode();
         if (esNode != UINT32_MAX) {
             ImGui::Text("Export settings: node '%s' (#%u)",
-                        getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
+                        ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
                         esNode);
             if (ImGui::Button("Select ExportSettings node")) {
                 SetSelection(esNode);
@@ -793,7 +793,7 @@ void EditorApp::DrawCookPanel() {
             std::snprintf(btn,
                           sizeof(btn),
                           "%s (#%u)##cube%u",
-                          getNodeName(m_world->m_hierarchy, int(node)).c_str(),
+                          ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(node)).c_str(),
                           node,
                           node);
             if (ImGui::SmallButton(btn)) {

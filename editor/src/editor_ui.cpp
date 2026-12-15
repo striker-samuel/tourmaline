@@ -2050,7 +2050,7 @@ void EditorApp::DrawMenuBar() {
             // A named bare transform (no mesh/light/pool) — a game
             // code anchor: spawn points, trigger zones, patrol
             // markers. Tour: createNode -at transform; the runtime
-            // finds it by NAME (findNodeByName).
+            // finds it by NAME (::tour::transformhierarchy::findNodeByName).
             DraftCreateLocator();
         }
         if (ImGui::MenuItem("Terrain...", nullptr, false, canCreate)) {

@@ -52,8 +52,8 @@ void Check(bool cond, const char* name) {
 // world — the cluster-scene light table stores the CLUSTER-LOCAL pool
 // index, the resolve remap rewrites it to the world lightLocations index).
 smvk::WorldPageLightHandle AddLight(smvk::WorldPage& cl, const char* name, float intensity) {
-    ::SceneLight def{};
-    def.type = ::SceneLight::Type::Point;
+    ::tour::transformhierarchy::SceneLight def{};
+    def.type = ::tour::transformhierarchy::SceneLight::Type::Point;
     def.intensity = intensity;
     def.name = name;
     auto handle = cl.CreateLight(def);
@@ -429,10 +429,10 @@ void TestSingleClusterBulkResolve() {
     const int root = addNode(c->m_hierarchy, -1, 0);
     const int child = addNode(c->m_hierarchy, root, 1);
     const int retired = addNode(c->m_hierarchy, root, 1);
-    const auto light = c->CreateLight(SceneLight{});
+    const auto light = c->CreateLight(::tour::transformhierarchy::SceneLight{});
     SetLight(c->m_hierarchy, ::tour::transformhierarchy::NodeId(child), light.index());
-    UnlinkNodeFromParent(c->m_hierarchy, retired);
-    RetireNodeSlot(c->m_hierarchy, ::tour::transformhierarchy::NodeId(retired));
+    ::tour::transformhierarchy::UnlinkNodeFromParent(c->m_hierarchy, retired);
+    ::tour::transformhierarchy::RetireNodeSlot(c->m_hierarchy, ::tour::transformhierarchy::NodeId(retired));
     const size_t sourceSlots = c->m_hierarchy.hierarchy.size();
     WorldPage* ptr = c.get();
     w.RegisterPage(std::move(c));
@@ -461,7 +461,7 @@ void TestSingleClusterBulkResolve() {
 
 void TestSceneNodeBudget() {
     using namespace smvk;
-    TransformHierarchy slots;
+    ::tour::transformhierarchy::TransformHierarchy slots;
     slots.ReserveNodeSlots(3);
     Check(slots.hierarchy.capacity() >= 3 && slots.localTransform.capacity() >= 3 &&
               slots.localTransformDouble.capacity() >= 3 && slots.nodeGeneration.capacity() >= 3,
@@ -491,7 +491,7 @@ void TestSceneNodeBudget() {
     // invisible growth, or silent clamp).
     const pid_t pid = fork();
     if (pid == 0) {
-        TransformHierarchy overflow;
+        ::tour::transformhierarchy::TransformHierarchy overflow;
         overflow.ReserveNodeSlots(1);
         addNode(overflow, -1, 0, false);
         addNode(overflow, -1, 0, false); // must abort
@@ -723,7 +723,7 @@ void TestDecalEntities() {
     auto a = std::make_unique<smvk::WorldPage>(nullptr);
     smvk::WorldPage* ap = a.get();
     {
-        ::SceneDecal def{};
+        ::tour::transformhierarchy::SceneDecal def{};
         def.albedoUri = "decals/blood_albedo";
         def.normalUri = "decals/blood_normal";
         def.opacity = 0.9f;
@@ -741,11 +741,11 @@ void TestDecalEntities() {
 
     // Runtime creation (the app-preset / J-spawn route): node + def land
     // in the DYNAMIC cluster, linked incrementally (no resolve).
-    const glm::mat4 frame = ::DecalNodeFrame(glm::vec3(1.0f, 0.5f, 2.0f),
+    const glm::mat4 frame = ::tour::transformhierarchy::DecalNodeFrame(glm::vec3(1.0f, 0.5f, 2.0f),
                                              glm::vec3(0, -1, 0),
                                              glm::vec3(0, 1, 0),
                                              glm::vec3(0.5f, 0.5f, 0.75f));
-    ::SceneDecal rt{};
+    ::tour::transformhierarchy::SceneDecal rt{};
     rt.albedoUri = "decals/blood_albedo";
     rt.seed = 23u;
     rt.name = "runtime_splat";
@@ -824,12 +824,12 @@ void TestBakePayloadChannel() {
     Check(w.ReadBakeBytes("gi/scene_0.sgrv").empty(), "bake.unload.pak.dropped");
 }
 
-// Env-zone entities (see ZoneCovers/ZoneAtPosition): coverage from the
+// Env-zone entities (see ::tour::transformhierarchy::ZoneCovers/::tour::transformhierarchy::ZoneAtPosition): coverage from the
 // node transform (scale = half extents, INFINITE components = unbounded
 // slabs), resolution by priority descending then innermost, zoneForNode
 // resolving a node's world origin.
 void TestEnvZones() {
-    ::TransformHierarchy scene;
+    ::tour::transformhierarchy::TransformHierarchy scene;
     // Zone A: a big box at the origin, half extents (10, 10, 10).
     ::tour::transformhierarchy::NodeId zoneA = UINT32_MAX;
     {
@@ -842,11 +842,11 @@ void TestEnvZones() {
         tour::transformhierarchy::SceneEnv envA{};
         SetEnv(scene, uint32_t(n), envA);
         zoneA = uint32_t(n);
-        markAsChanged(scene, n);
+        ::tour::transformhierarchy::markAsChanged(scene, n);
     }
-    recalculateGlobalTransforms(scene);
-    Check(::ZoneCovers(scene, zoneA, glm::vec3(5.0f, 5.0f, 5.0f)), "zone.cover.inside");
-    Check(!::ZoneCovers(scene, zoneA, glm::vec3(10.5f, 0.0f, 0.0f)), "zone.cover.outside");
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+    Check(::tour::transformhierarchy::ZoneCovers(scene, zoneA, glm::vec3(5.0f, 5.0f, 5.0f)), "zone.cover.inside");
+    Check(!::tour::transformhierarchy::ZoneCovers(scene, zoneA, glm::vec3(10.5f, 0.0f, 0.0f)), "zone.cover.outside");
 
     // Zone B: a SMALL box at the origin, inside A (same priority ->
     // innermost wins at the shared region; C never covers it).
@@ -862,9 +862,9 @@ void TestEnvZones() {
         tour::transformhierarchy::SceneEnv envB{};
         SetEnv(scene, uint32_t(n), envB);
         zoneB = uint32_t(n);
-        markAsChanged(scene, n);
+        ::tour::transformhierarchy::markAsChanged(scene, n);
     }
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
 
     // Zone C: overlaps A but NOT B (center (5,0,0), half 2), PRIORITY 5
     // -> wins wherever it covers.
@@ -881,14 +881,14 @@ void TestEnvZones() {
         envC.zonePriority = 5.0f;
         SetEnv(scene, uint32_t(n), envC);
         zoneC = uint32_t(n);
-        markAsChanged(scene, n);
+        ::tour::transformhierarchy::markAsChanged(scene, n);
     }
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
 
-    Check(::ZoneAtPosition(scene, glm::vec3(0.5f)) == zoneB, "zone.resolve.innermost");
-    Check(::ZoneAtPosition(scene, glm::vec3(5.0f, 0.0f, 0.0f)) == zoneC, "zone.resolve.priority");
-    Check(::ZoneAtPosition(scene, glm::vec3(9.0f, 0.0f, 0.0f)) == zoneA, "zone.resolve.outer");
-    Check(::ZoneAtPosition(scene, glm::vec3(50.0f)) == UINT32_MAX, "zone.resolve.none");
+    Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(0.5f)) == zoneB, "zone.resolve.innermost");
+    Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(5.0f, 0.0f, 0.0f)) == zoneC, "zone.resolve.priority");
+    Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(9.0f, 0.0f, 0.0f)) == zoneA, "zone.resolve.outer");
+    Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(50.0f)) == UINT32_MAX, "zone.resolve.none");
 
     // Zone D: an INFINITE slab (unbounded X, bounded Y/Z) — covers any X
     // inside its Y/Z band; loses ties against bounded zones.
@@ -905,14 +905,14 @@ void TestEnvZones() {
         tour::transformhierarchy::SceneEnv envD{};
         SetEnv(scene, uint32_t(n), envD);
         zoneD = uint32_t(n);
-        markAsChanged(scene, n);
+        ::tour::transformhierarchy::markAsChanged(scene, n);
     }
-    recalculateGlobalTransforms(scene);
-    Check(::ZoneCovers(scene, zoneD, glm::vec3(1e6f, 5.0f, 0.0f)), "zone.infinity.cover");
-    Check(!::ZoneCovers(scene, zoneD, glm::vec3(0.0f, 33.0f, 0.0f)), "zone.infinity.boundedY");
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+    Check(::tour::transformhierarchy::ZoneCovers(scene, zoneD, glm::vec3(1e6f, 5.0f, 0.0f)), "zone.infinity.cover");
+    Check(!::tour::transformhierarchy::ZoneCovers(scene, zoneD, glm::vec3(0.0f, 33.0f, 0.0f)), "zone.infinity.boundedY");
     // Inside D's band AND inside A (both priority 0): A is bounded
     // (volume 1000) vs D unbounded -> A wins the tie (innermost).
-    Check(::ZoneAtPosition(scene, glm::vec3(1.0f, 5.0f, 0.0f)) != zoneD,
+    Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(1.0f, 5.0f, 0.0f)) != zoneD,
           "zone.infinity.loses.ties");
 
     // zoneForNode: a node's world origin resolves its zone.
@@ -921,9 +921,9 @@ void TestEnvZones() {
         glm::mat4 m(1.0f);
         m[3] = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f); // inside zone B
         scene.localTransform[size_t(n)] = m;
-        markAsChanged(scene, n);
-        recalculateGlobalTransforms(scene);
-        Check(::ZoneAtPosition(scene, glm::vec3(scene.globalTransform[size_t(n)][3])) == zoneB,
+        ::tour::transformhierarchy::markAsChanged(scene, n);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+        Check(::tour::transformhierarchy::ZoneAtPosition(scene, glm::vec3(scene.globalTransform[size_t(n)][3])) == zoneB,
               "zone.fornode.origin");
     }
     // World-level wrapper (the merged-scene API the hosts use).
@@ -1034,11 +1034,11 @@ void TestResolveCarriesInlineTables() {
     es.lodError = 0.25f;
     SetExport(c2->m_hierarchy, 1, es);
     SetNodeUuidRaw(c1->m_hierarchy, 1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    setNodeName(c1->m_hierarchy, 1, "GIV_a");
+    ::tour::transformhierarchy::setNodeName(c1->m_hierarchy, 1, "GIV_a");
     w.RegisterPage(std::move(c1));
     w.RegisterPage(std::move(c2));
     w.ResolveAndFixup_pages();
-    const ::TransformHierarchy& s = w.m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& s = w.m_hierarchy;
     size_t gi = 0, cbm = 0, ex = 0;
     for (const GiVolumeRow& r : s.tables.giVolumes) {
         ++gi;
@@ -1073,14 +1073,14 @@ void TestResolveCarriesInlineTables() {
     // Identity AT THE ROW'S OWN NODE (the whole-array uuid search this
     // test used before masked a real indexing bug: the pre-6b resolve
     // wrote names/uuids past the appended nodes, so the uuid existed
-    // SOMEWHERE and the weak check passed while getNodeName/GetNodeUuid
+    // SOMEWHERE and the weak check passed while ::tour::transformhierarchy::getNodeName/GetNodeUuid
     // answered empty at the actual node). Name AND uuid must land on
     // the exact node that carries the row.
     if (g1 && k2) {
         Check(g1->node != k2->node, "resolve.overlap-remapped-apart");
         Check(GetNodeUuid(s, g1->node) == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "resolve.uuid-at-row-node");
-        Check(getNodeName(s, int(g1->node)) == "GIV_a", "resolve.name-at-row-node");
+        Check(::tour::transformhierarchy::getNodeName(s, int(g1->node)) == "GIV_a", "resolve.name-at-row-node");
     }
     // Rebuild the derived index from scratch: identical answers.
     RebuildNodeRows(w.m_hierarchy);
@@ -1110,12 +1110,12 @@ void TestSchemaAssocFold() {
     const std::vector<uint8_t> valsB = {0xAA, 0xBB};
     Check(SetSchemaAssoc(c1->m_hierarchy, 1, 3001, valsA), "schemafold.set-a");
     Check(SetSchemaAssoc(c2->m_hierarchy, 1, 3002, valsB), "schemafold.set-b");
-    setNodeName(c1->m_hierarchy, 1, "SpawnerA");
-    setNodeName(c2->m_hierarchy, 1, "SpawnerB");
+    ::tour::transformhierarchy::setNodeName(c1->m_hierarchy, 1, "SpawnerA");
+    ::tour::transformhierarchy::setNodeName(c2->m_hierarchy, 1, "SpawnerB");
     w.RegisterPage(std::move(c1));
     w.RegisterPage(std::move(c2));
     w.ResolveAndFixup_pages();
-    const ::TransformHierarchy& s = w.m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& s = w.m_hierarchy;
     Check(s.tables.schemaAssocs.size() == 2, "schemafold.both-carried");
     const SchemaAssocRow* a = nullptr;
     const SchemaAssocRow* b = nullptr;
@@ -1134,8 +1134,8 @@ void TestSchemaAssocFold() {
         Check(a->node != b->node, "schemafold.nodes-remapped-apart");
         Check(a->node < s.hierarchy.size() && b->node < s.hierarchy.size(),
               "schemafold.nodes-in-range");
-        Check(getNodeName(s, int(a->node)) == "SpawnerA" &&
-                  getNodeName(s, int(b->node)) == "SpawnerB",
+        Check(::tour::transformhierarchy::getNodeName(s, int(a->node)) == "SpawnerA" &&
+                  ::tour::transformhierarchy::getNodeName(s, int(b->node)) == "SpawnerB",
               "schemafold.identity-at-row-node");
         Check(s.globalTransform.size() > a->node, "schemafold.transform-readable");
         // The derived index resolves both.
@@ -1161,24 +1161,24 @@ void TestResolveHoledCluster() {
     smvk::World w;
     auto c = std::make_unique<smvk::WorldPage>(nullptr);
     c->SetOfflineMode(true);
-    ::TransformHierarchy& cs = c->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& cs = c->m_hierarchy;
     const int root = addNode(cs, -1, 0);
     const int a = addNode(cs, root, 1);
     const int b = addNode(cs, root, 1);
     SetNodeUuidRaw(cs, uint32_t(b), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     // The cook-time static-merge shape: retire a MIDDLE subtree.
-    deleteSceneNodes(cs, {(uint32_t)a});
-    Check(LiveNodeCount(cs) == 2 && cs.hierarchy.size() == 3, "holedresolve.cluster-hole");
+    ::tour::transformhierarchy::deleteSceneNodes(cs, {(uint32_t)a});
+    Check(::tour::transformhierarchy::LiveNodeCount(cs) == 2 && cs.hierarchy.size() == 3, "holedresolve.cluster-hole");
     cs.defaultCameraNode = uint32_t(b);
     w.RegisterPage(std::move(c));
     w.ResolveAndFixup_pages();
-    const ::TransformHierarchy& s = w.m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& s = w.m_hierarchy;
     // The single-content-cluster identity copy (#228): source slots stay
     // 1:1 - the world scene carries the cluster's slots INCLUDING the
     // retired hole (kept retired, never recycled). FLAT WORLD: no
     // synthetic root, so the scene IS the cluster's slot layout.
     // Slot map: 0 = cluster root, 1 = the hole, 2 = b.
-    Check(s.hierarchy.size() == 3 && LiveNodeCount(s) == 2, "holedresolve.world-dense");
+    Check(s.hierarchy.size() == 3 && ::tour::transformhierarchy::LiveNodeCount(s) == 2, "holedresolve.world-dense");
     // The cluster root keeps its source id (0) and STAYS a root (no
     // synthetic reparenting).
     Check(s.hierarchy[0].parent == -1 && s.hierarchy[0].firstChild == 2,
@@ -1243,7 +1243,7 @@ void TestGameOwnedNodes() {
     Check(w.IsGameNode(childNode) && w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeHandleSlot(childNode)].parent ==
                                          int(::tour::transformhierarchy::NodeHandleSlot(parentNode)),
           "game-node: explicit parent links");
-    recalculateGlobalTransforms(w.m_hierarchy);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(w.m_hierarchy);
     const glm::vec3 childPos = glm::vec3(w.m_hierarchy.globalTransform[::tour::transformhierarchy::NodeHandleSlot(childNode)][3]);
     Check(childPos.x == 1.0f && childPos.y == 2.0f && childPos.z == 0.0f,
           "game-node: parent-relative frame composes");
@@ -1294,7 +1294,7 @@ void TestFlatWorldResolve() {
         const int r = addNode(c->m_hierarchy, -1, 0);
         const int m1 = addNode(c->m_hierarchy, r, 1);
         const int m2 = addNode(c->m_hierarchy, r, 1);
-        MarkSubtreeStatic(c->m_hierarchy, r);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, r);
         w.RegisterPage(std::move(c));
         w.ResolveAndFixup_pages();
         Check(w.m_hierarchy.hierarchy.size() == 3, "flatworld.single.no-synthetic-root");
@@ -1385,7 +1385,7 @@ void TestFlatWorldResolve() {
         for (size_t n = 0; n < w.m_hierarchy.hierarchy.size(); ++n)
             parentsBefore[n] = w.m_hierarchy.hierarchy[n].parent;
         const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f));
-        const ::tour::transformhierarchy::NodeId decalNode = w.CreateDecalAt(frame, SceneDecal{});
+        const ::tour::transformhierarchy::NodeId decalNode = w.CreateDecalAt(frame, ::tour::transformhierarchy::SceneDecal{});
         Check(decalNode != UINT32_MAX && w.m_hierarchy.hierarchy[size_t(decalNode)].parent == -1,
               "flatworld.spawn-root-level");
         for (size_t n = 0; n < parentsBefore.size(); ++n)
@@ -1422,8 +1422,8 @@ void TestStaticBvhAdoptionGuard() {
             SetMesh(c->m_hierarchy, ::tour::transformhierarchy::NodeId(n), mh.index());
             meshNodes.push_back(uint32_t(n));
         }
-        MarkSubtreeStatic(c->m_hierarchy, r);
-        recalculateGlobalTransforms(c->m_hierarchy);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, r);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(c->m_hierarchy);
         // Forge the cooked section by hand (the serializer lane has its
         // own round-trip tests; this pins the WORLD-side guard).
         std::vector<::tour::Partition> prims;
@@ -1494,7 +1494,7 @@ void TestStaticBvhAdoptionGuard() {
         // the rebuild — culling stays CORRECT (the flat-world prefix
         // contract: appended nodes never invalidate the baked asset).
         const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
-        (void)w.CreateDecalAt(frame, SceneDecal{});
+        (void)w.CreateDecalAt(frame, ::tour::transformhierarchy::SceneDecal{});
         w.ResolveAndFixup_pages();
         Check(w.HasStaticBvh(), "bvhguard.append-still-culls");
     }
@@ -1566,7 +1566,7 @@ void TestIncrementalMergeUnmerge() {
             matDef.rebuildPipeline();
             const auto math = p->materials.create(std::move(matDef));
             SetMaterial(p->m_hierarchy, ::tour::transformhierarchy::NodeId(root), math.index());
-            MarkSubtreeStatic(p->m_hierarchy, root);
+            ::tour::transformhierarchy::MarkSubtreeStatic(p->m_hierarchy, root);
         }
         return p;
     };

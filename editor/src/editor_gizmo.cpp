@@ -176,7 +176,7 @@ static void AddGrid(LineBatch& minor, LineBatch& major, const EditorAppViewGizmo
     }
 }
 
-glm::vec3 GizmoOrigin(const TransformHierarchy& scene, uint32_t node) {
+glm::vec3 GizmoOrigin(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node) {
     return glm::vec3(scene.globalTransform[node][3]);
 }
 
@@ -370,7 +370,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
                 node >= m_world->m_hierarchy.globalTransform.size())
                 continue;
             glm::vec3 aimWs(0.0f);
-            const ::SceneLight* l = FindNodeLight(node, &aimWs);
+            const ::tour::transformhierarchy::SceneLight* l = FindNodeLight(node, &aimWs);
             if (!l)
                 continue;
             const glm::vec3 p = glm::vec3(m_world->m_hierarchy.globalTransform[node][3]);
@@ -380,7 +380,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             if (node == m_selected)
                 s *= 1.6f; // selected marker reads bigger
             LineBatch b;
-            if (l->type == ::SceneLight::Type::Directional) {
+            if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional) {
                 b.color = glm::vec4(1.0f, 0.85f, 0.3f, 1.0f);
                 AddDiamond(b, p, s);
                 if (glm::length(aimWs) > 1e-6f) {
@@ -389,7 +389,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
                     b.verts.push_back({tip - aimWs * s * 0.66f});
                     AddArrowHead(b, tip, aimWs, s * 0.66f, s * 0.18f);
                 }
-            } else if (l->type == ::SceneLight::Type::Spot) {
+            } else if (l->type == ::tour::transformhierarchy::SceneLight::Type::Spot) {
                 b.color = glm::vec4(0.3f, 0.85f, 1.0f, 1.0f);
                 AddDiamond(b, p, s);
                 glm::vec3 ax = glm::length(aimWs) > 1e-6f ? aimWs : glm::vec3(0, -1, 0);
@@ -427,7 +427,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
                 b.color = glm::vec4(1.0f, 0.55f, 0.2f, 1.0f);
                 AddDiamond(b, p, s);
             }
-            if (node == m_selected && l->range > 0.0f && l->type != ::SceneLight::Type::Directional)
+            if (node == m_selected && l->range > 0.0f && l->type != ::tour::transformhierarchy::SceneLight::Type::Directional)
                 AddCircle(b, p, glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), l->range, 48);
             if (!b.verts.empty())
                 batches.push_back(std::move(b));
@@ -441,15 +441,15 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // LIGHTING mode only — locators carry no mesh to raycast.
     if (lightSetVisible && m_world && m_world->m_hierarchy.hierarchy.size() > 0) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
-        const TransformHierarchy& scene = m_world->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
         for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
-            if (!IsNodeAlive(scene, node))
+            if (!::tour::transformhierarchy::IsNodeAlive(scene, node))
                 continue; // retired slot (Epoch 6b): a hole, not a locator
             if (!IsLocatorNode(scene, node))
                 continue;
             if (node >= scene.globalTransform.size())
                 continue;
-            if (!IsVisibleNode(scene, int(node)))
+            if (!::tour::transformhierarchy::IsVisibleNode(scene, int(node)))
                 continue;
             const glm::vec3 p = glm::vec3(scene.globalTransform[node][3]);
             float s = glm::distance(eye, p) * 0.03f;
@@ -590,14 +590,14 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // without an existing GI/Audio gizmo. Shares spatial_volume.h's
     // OBB convention and avoids superimposed duplicate boxes.
     if (lightSetVisible && m_showGiVolumeGizmos) {
-        const TransformHierarchy& scene = m_world->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
         for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
             if (m_deletedNodes.contains(node) || node >= scene.globalTransform.size() ||
                 FindGiVolume(scene, node) || tour::transformhierarchy::FindAudioRoom(scene, node))
                 continue;
             const bool hasTrigger =
                 tour::transformhierarchy::FindTriggerVolume(scene, node) != nullptr;
-            const std::string name = getNodeName(scene, int(node));
+            const std::string name = ::tour::transformhierarchy::getNodeName(scene, int(node));
             const bool authoredSpatial = name.rfind("SpatialVolume", 0) == 0;
             if (!hasTrigger && !authoredSpatial)
                 continue;
@@ -675,7 +675,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
         for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
             const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& ci = _row.camera;
-            const ::SceneCamera* C = FindNodeCamera(node);
+            const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(node);
             if (!C || node >= m_world->m_hierarchy.hierarchy.size() ||
                 node >= m_world->m_hierarchy.globalTransform.size())
                 continue;
@@ -702,7 +702,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // the marker size (depthTest off, so absolute depth is free).
             const float depth = std::max(s * 12.0f, 0.5f);
             float hh = 0.0f;
-            if (C->projection == ::SceneCamera::Projection::Orthographic) {
+            if (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic) {
                 hh = std::max(C->orthoHalfH, 0.01f);
             } else {
                 hh = std::tan(glm::radians(std::clamp(C->fovYDeg, 1.0f, 179.0f)) * 0.5f) * depth;

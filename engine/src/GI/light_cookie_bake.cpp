@@ -66,15 +66,15 @@ bool BakeSpotLightCookie(World& world,
         return false;
     }
 
-    ::TransformHierarchy& scene = world.m_hierarchy;
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::TransformHierarchy& scene = world.m_hierarchy;
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
 
     // Resolve the light node by stable uuid (node reorder-safe).
     const uint32_t nodeCount = uint32_t(scene.hierarchy.size());
     uint32_t lightNode = 0;
     bool foundLight = false;
     for (uint32_t i = 0; i < nodeCount; ++i) {
-        if (!IsNodeAlive(scene, i))
+        if (!::tour::transformhierarchy::IsNodeAlive(scene, i))
             continue;
         if (GetNodeUuid(scene, i) == recipe.lightUuid) {
             lightNode = i;
@@ -92,12 +92,12 @@ bool BakeSpotLightCookie(World& world,
         return false;
     }
     const World::LightLocation& ll = world.lightLocations[lrow->light];
-    const SceneLight* light = ll.cluster ? ll.cluster->lights.get(ll.handle) : nullptr;
+    const ::tour::transformhierarchy::SceneLight* light = ll.cluster ? ll.cluster->lights.get(ll.handle) : nullptr;
     if (!light) {
         err = "light cookie bake: light handle invalid";
         return false;
     }
-    if (light->type != SceneLight::Type::Spot) {
+    if (light->type != ::tour::transformhierarchy::SceneLight::Type::Spot) {
         err = "light cookie bake: light is not a spot (point/directional unsupported)";
         return false;
     }
@@ -123,7 +123,7 @@ bool BakeSpotLightCookie(World& world,
     std::vector<uint32_t> indices;
     std::vector<bool> matched(recipe.occluderUuids.size(), false);
     for (uint32_t i = 0; i < nodeCount; ++i) {
-        if (!IsNodeAlive(scene, i))
+        if (!::tour::transformhierarchy::IsNodeAlive(scene, i))
             continue;
         const std::string& uuid = GetNodeUuid(scene, i);
         if (uuid.empty())

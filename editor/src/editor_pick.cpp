@@ -159,7 +159,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                         smvk::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return; // hidden subtrees are not pickable
         smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
@@ -329,7 +329,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     const glm::mat4 viewProj = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)].viewProj;
     glm::vec3 origin;
     const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, viewProj, origin);
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     PickHit best{};
     best.t = FLT_MAX;
     bool found = false;
@@ -337,7 +337,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     auto consider = [&](uint32_t node, const glm::vec3& center) {
         if (node >= scene.hierarchy.size() || node >= scene.globalTransform.size())
             return;
-        if (!IsVisibleNode(scene, int(node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(scene, int(node)))
             return; // hidden subtrees are not pickable
         const float t = glm::dot(center - origin, dir);
         if (!(t > 0.0f) || t >= best.t)
@@ -405,7 +405,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     // pass — see IsLocatorNode). Click-to-select like the light
     // markers; the 14 px threshold matches.
     for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
-        if (!IsNodeAlive(scene, node))
+        if (!::tour::transformhierarchy::IsNodeAlive(scene, node))
             continue; // retired slot (Epoch 6b): a hole, not a locator
         if (!IsLocatorNode(scene, node))
             continue;
@@ -435,7 +435,7 @@ std::optional<EditorApp::SubHit> EditorApp::PickSubObject(int vpIdx,
     const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                         smvk::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)

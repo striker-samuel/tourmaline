@@ -487,7 +487,7 @@ class WorldSynchronizer {
                 if (slot < nodeKeyCount_ && !nodeKeys_[slot].registration)
                     nodeKeys_[slot] = {world.gpuSceneGameNodeRegistration,
                                        slot,
-                                       NodeGenerationOf(world.m_hierarchy, slot)};
+                                       ::tour::transformhierarchy::NodeGenerationOf(world.m_hierarchy, slot)};
             }
             // The source-record list is only consumed by Reconcile below.
             // Allocate it from the current FrameArena; no persistent heap vector.

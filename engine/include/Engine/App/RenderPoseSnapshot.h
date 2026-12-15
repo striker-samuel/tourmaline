@@ -56,7 +56,7 @@ class RenderPoseSnapshot {
 
   public:
     [[nodiscard]] static std::optional<RenderPoseSnapshot> Capture(
-        const TransformHierarchy& source, std::span<const ::tour::transformhierarchy::NodeHandle> nodes,
+        const ::tour::transformhierarchy::TransformHierarchy& source, std::span<const ::tour::transformhierarchy::NodeHandle> nodes,
         uint64_t tick) {
         RenderPoseSnapshot result;
         result.tick_ = tick;
@@ -64,7 +64,7 @@ class RenderPoseSnapshot {
         result.poses_.reserve(nodes.size());
         std::unordered_set<::tour::transformhierarchy::NodeHandle> unique;
         for (::tour::transformhierarchy::NodeHandle handle : nodes) {
-            if (!NodeHandleValid(source, handle) || !unique.insert(handle).second)
+            if (!::tour::transformhierarchy::NodeHandleValid(source, handle) || !unique.insert(handle).second)
                 return std::nullopt;
             const auto slot = ::tour::transformhierarchy::NodeHandleSlot(handle);
             glm::dmat4 m(source.localTransform[slot]);
@@ -91,7 +91,7 @@ class RenderPoseSnapshot {
     // The source simulation hierarchy is not touched. Reparenting, births,
     // deaths and topology reconciliation are application responsibilities.
     [[nodiscard]] static bool PublishInterpolated(
-        TransformHierarchy& target, std::span<const ::tour::transformhierarchy::NodeHandle> targetNodes,
+        ::tour::transformhierarchy::TransformHierarchy& target, std::span<const ::tour::transformhierarchy::NodeHandle> targetNodes,
         const RenderPoseSnapshot& previous, const RenderPoseSnapshot& current,
         double alpha) {
         if (!std::isfinite(alpha) || alpha < 0.0 || alpha > 1.0 ||
@@ -100,7 +100,7 @@ class RenderPoseSnapshot {
             return false;
         std::unordered_set<::tour::transformhierarchy::NodeHandle> unique;
         for (::tour::transformhierarchy::NodeHandle h : targetNodes)
-            if (!NodeHandleValid(target, h) || !unique.insert(h).second)
+            if (!::tour::transformhierarchy::NodeHandleValid(target, h) || !unique.insert(h).second)
                 return false;
         // Build all values before publishing; bad input is rejected before
         // any target node is written.
@@ -124,7 +124,7 @@ class RenderPoseSnapshot {
         for (size_t i = 0; i < targetNodes.size(); ++i)
             if (!tour::transformhierarchy::SetLocalTransform(target, targetNodes[i], matrices[i]))
                 return false;
-        recalculateGlobalTransforms(target);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(target);
         return true;
     }
 

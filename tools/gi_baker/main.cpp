@@ -1069,7 +1069,7 @@ int Run(Args& args) {
             half[i] = 0.5f * len;
             axes[i] = (len > 1e-6f) ? glm::vec3(g[i]) / len : glm::vec3(0.0f);
         }
-        v.def.name = getNodeName(cluster->m_hierarchy, int(node));
+        v.def.name = ::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(node));
         if (v.def.name.empty())
             v.def.name = "givolume" + std::to_string(node);
         v.def.priority = def.priority;
@@ -1762,7 +1762,7 @@ int Run(Args& args) {
     // Reproduces cook-side lightmap faults without a pak cook.
     if (args.lmProbe > 0) {
         using namespace smvk::gi;
-        ::recalculateGlobalTransforms(cluster->m_hierarchy);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
         SgLightmapXatlasOptions xopts{};
         xopts.metersPerTexel = 1.0f / 5.66f; // converged night cook density (world)
         xopts.gutterTexels = 1;
@@ -1781,7 +1781,7 @@ int Run(Args& args) {
             const uint32_t meshIdx = row.mesh;
             if (count >= args.lmProbe)
                 break;
-            if (!IsVisibleNode(cluster->m_hierarchy, int(node)))
+            if (!::tour::transformhierarchy::IsVisibleNode(cluster->m_hierarchy, int(node)))
                 continue; // hidden override: not charted
             const MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow)
@@ -1803,7 +1803,7 @@ int Run(Args& args) {
                                        glm::length(glm::vec3(g[1])),
                                        glm::length(glm::vec3(g[2]))});
             LmWork w{};
-            w.name = getNodeName(cluster->m_hierarchy, int(node));
+            w.name = ::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(node));
             w.up = up;
             w.g = g;
             works.push_back(std::move(w));

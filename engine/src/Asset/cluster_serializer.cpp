@@ -358,9 +358,9 @@ void PutSceneEnv(std::vector<uint8_t>& out, const ::tour::transformhierarchy::Sc
     PutF32(out, e.zonePriority);
 }
 
-// Render-settings record (see SceneRenderSettings): the global postfx
+// Render-settings record (see ::tour::transformhierarchy::SceneRenderSettings): the global postfx
 // look — 28 words, written ONCE per scene (never per env block).
-void PutSceneRenderSettings(std::vector<uint8_t>& out, const SceneRenderSettings& r) {
+void PutSceneRenderSettings(std::vector<uint8_t>& out, const ::tour::transformhierarchy::SceneRenderSettings& r) {
     PutU32(out, r.bloomEnabled ? 1u : 0u);
     PutF32(out, r.bloomIntensity);
     PutF32(out, r.bloomThreshold);
@@ -499,8 +499,8 @@ struct Cursor {
     }
     // Render-settings record (mirrors PutSceneRenderSettings): the
     // global postfx look. Truncation keeps defaults (ok=false).
-    SceneRenderSettings sceneRenderSettings() {
-        SceneRenderSettings r{};
+    ::tour::transformhierarchy::SceneRenderSettings sceneRenderSettings() {
+        ::tour::transformhierarchy::SceneRenderSettings r{};
         r.bloomEnabled = u32() != 0;
         r.bloomIntensity = f32();
         r.bloomThreshold = f32();
@@ -1120,7 +1120,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             lightIdByUri[uri] = pakId;
             local.light[h.index()] = pakId;
 
-            const SceneLight* l = const_cast<WorldPage&>(cluster).lights.get(h);
+            const ::tour::transformhierarchy::SceneLight* l = const_cast<WorldPage&>(cluster).lights.get(h);
             if (!l)
                 return fail("stale light handle in pool");
 
@@ -1172,7 +1172,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             camIdByUri[uri] = pakId;
             local.camera[h.index()] = pakId;
 
-            const SceneCamera* c = const_cast<WorldPage&>(cluster).cameras.get(h);
+            const ::tour::transformhierarchy::SceneCamera* c = const_cast<WorldPage&>(cluster).cameras.get(h);
             if (!c)
                 return fail("stale camera handle in pool");
 
@@ -1211,7 +1211,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 decalIdByUri[uri] = pakId;
                 local.decal[h.index()] = pakId;
 
-                const SceneDecal* d = const_cast<WorldPage&>(cluster).decals.get(h);
+                const ::tour::transformhierarchy::SceneDecal* d = const_cast<WorldPage&>(cluster).decals.get(h);
                 if (!d)
                     return fail("stale decal handle in pool");
 
@@ -1235,13 +1235,13 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
 
         // --- Scene ---------------------------------------------------------------
         {
-            const TransformHierarchy& scene = cluster.m_hierarchy;
+            const ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
             const auto exportView = tour::transformhierarchy::BuildStaticExportHierarchy(scene);
             std::vector<uint8_t> blob;
             // NodeLinks (20 B) + local matrix (64 B) are mandatory for every
             // live node. Reserve the known lower bound before any PutU32
             // writes, avoiding repeated large-vector reallocations.
-            const size_t expectedNodes = size_t(LiveNodeCount(scene));
+            const size_t expectedNodes = size_t(::tour::transformhierarchy::LiveNodeCount(scene));
             if (expectedNodes <= (std::numeric_limits<size_t>::max() - 4) / 84)
                 blob.reserve(4 + expectedNodes * 84);
             // Epoch 6b: the cooked scene stays DENSE (the locked decision —
@@ -1250,8 +1250,8 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // writer for a never-deleted scene (and for the cook paths that
             // DO delete — static-merge source retirement — ascending-slot
             // compacts exactly like the old stable_partition erase did).
-            const std::vector<uint32_t> slotToDense = BuildSlotToDenseMap(scene);
-            const uint32_t nodeCount = LiveNodeCount(scene);
+            const std::vector<uint32_t> slotToDense = ::tour::transformhierarchy::BuildSlotToDenseMap(scene);
+            const uint32_t nodeCount = ::tour::transformhierarchy::LiveNodeCount(scene);
             const auto denseLink = [&slotToDense](int link) -> int32_t {
                 if (link < 0 || size_t(link) >= slotToDense.size())
                     return -1;
@@ -1505,7 +1505,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutSceneEnv(blob, row->environment);
                 }
             }
-            // Render settings (the postfx look — see SceneRenderSettings):
+            // Render settings (the postfx look — see ::tour::transformhierarchy::SceneRenderSettings):
             // u32 authored flag + ONE record (the look is scene-global,
             // never per-node). Always written so the layout is uniform; old
             // readers fail the trailing-bytes check (the sanctioned break).
@@ -1515,7 +1515,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             }
             // Default camera (v10; v9 blobs end after the env section): the
             // authored camera node the runtime App spawns at (world settings'
-            // typed camera.default field — see TransformHierarchy::defaultCameraNode).
+            // typed camera.default field — see ::tour::transformhierarchy::TransformHierarchy::defaultCameraNode).
             // One u32 node id, cluster-DENSE through the map (UINT32_MAX =
             // none). Always written so the layout is uniform; old readers
             // fail the trailing-bytes check on v10 blobs (the sanctioned
@@ -1556,7 +1556,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 }
             }
             // Active environment (v12; v11 blobs end after the decal links):
-            // the selected env block node (see TransformHierarchy::activeEnvironment). One
+            // the selected env block node (see ::tour::transformhierarchy::TransformHierarchy::activeEnvironment). One
             // u32 node id, cluster-DENSE through the map (UINT32_MAX = none,
             // the default block renders). Always written so the layout is
             // uniform; old readers fail the trailing-bytes check on v12 blobs
@@ -1637,7 +1637,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             }
             // Explicit animation references (v16; v15 blobs end after the
             // env-zone flag): the scene's recorded .tourAnim clip VFS paths
-            // (TransformHierarchy::animClipRefs — the self-contained anim pipeline; the
+            // (::tour::transformhierarchy::TransformHierarchy::animClipRefs — the self-contained anim pipeline; the
             // pak cooker stamps them + embeds the clip blobs at the same
             // paths). u32 count + PutStr each, always written (possibly
             // empty) so the layout is uniform; the LOAD side treats an
@@ -1650,7 +1650,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // Per-node volumetric-shadow caster section (v17; v16 blobs end
             // after the anim refs): u32 count + count bytes (the
             // castsVolumetricShadow self flags - the coarse fog tile's caster
-            // marks, see TransformHierarchy::castsVolumetricShadow). All-zero when unused;
+            // marks, see ::tour::transformhierarchy::TransformHierarchy::castsVolumetricShadow). All-zero when unused;
             // missing == off on read (pre-v17 paks).
             {
                 putFlagBytes(scene.castsVolumetricShadow);
@@ -2136,7 +2136,7 @@ bool SerializeCluster(const WorldPage& cluster,
 // GPU-less structure-only lane: ListPakScenes, tools, tests). The
 // definition below matches - external linkage, no defaults repeated.
 bool ParseSceneBlob(std::span<const uint8_t> payload,
-                    TransformHierarchy& scene,
+                    ::tour::transformhierarchy::TransformHierarchy& scene,
                     std::string& nameOut,
                     const SceneLinkMaps* maps,
                     std::string& err,
@@ -2283,7 +2283,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
     // is recorded on the scene (staticRootsSerialized): an all-zero array
     // from a v2+ blob is AUTHORED all-dynamic data, not a missing record —
     // consumers distinguishing cooked from legacy test the flag, never
-    // the array's contents (see TransformHierarchy::staticRootsSerialized).
+    // the array's contents (see ::tour::transformhierarchy::TransformHierarchy::staticRootsSerialized).
     if (c.off < c.img.size()) {
         const uint32_t staticCount = c.u32();
         if (!c.ok || staticCount != nodeCount)
@@ -2428,7 +2428,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
         // the struct defaults stand (the sanctioned break).
         if (c.off < c.img.size()) {
             const uint32_t renderFlag = c.u32();
-            SceneRenderSettings rs = c.sceneRenderSettings();
+            ::tour::transformhierarchy::SceneRenderSettings rs = c.sceneRenderSettings();
             if (!c.ok)
                 return fail("truncated scene render settings section");
             scene.renderSettings = rs;
@@ -2875,12 +2875,12 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
         scene.hidden.assign(nodeCount, 0);
     if (scene.castsVolumetricShadow.empty())
         scene.castsVolumetricShadow.assign(nodeCount, 0);
-    RebuildStaticCache(scene);
+    ::tour::transformhierarchy::RebuildStaticCache(scene);
     // The blob parse pushed table rows directly (bulk load) — build
     // the derived per-node index once here.
     RebuildNodeRows(scene);
-    MarkAllRootsChanged(scene);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::MarkAllRootsChanged(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     return true;
 }
 
@@ -2933,7 +2933,7 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
 std::vector<PakSceneInfo> ListPakScenes(const PakReader& reader, std::string* err) {
     std::vector<PakSceneInfo> out;
     for (const PakTocEntry* e : OrderedSceneEntries(reader)) {
-        TransformHierarchy tmp;
+        ::tour::transformhierarchy::TransformHierarchy tmp;
         std::string name, perr;
         // Structure-only listing: the skeleton out-params stay null, so a
         // v14 scene blob with a skeleton must not hard-fail here - the
@@ -3810,8 +3810,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         }
         if (!c.ok)
             return fail("truncated light gobo section: " + e->path);
-        SceneLight l;
-        l.type = static_cast<SceneLight::Type>(type);
+        ::tour::transformhierarchy::SceneLight l;
+        l.type = static_cast<::tour::transformhierarchy::SceneLight::Type>(type);
         l.color = color;
         l.intensity = intensity;
         l.range = range;
@@ -3856,9 +3856,9 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             return fail("bad camera projection in: " + e->path);
         if (c.off != c.img.size())
             return fail("trailing bytes in camera blob: " + e->path);
-        SceneCamera cam;
-        cam.projection = (proj == 1) ? SceneCamera::Projection::Orthographic
-                                     : SceneCamera::Projection::Perspective;
+        ::tour::transformhierarchy::SceneCamera cam;
+        cam.projection = (proj == 1) ? ::tour::transformhierarchy::SceneCamera::Projection::Orthographic
+                                     : ::tour::transformhierarchy::SceneCamera::Projection::Perspective;
         cam.fovYDeg = fovY;
         cam.orthoHalfH = halfH;
         cam.nearClip = nearClip;
@@ -3895,7 +3895,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             return fail("truncated decal blob: " + e->path);
         if (c.off != c.img.size())
             return fail("trailing bytes in decal blob: " + e->path);
-        SceneDecal d;
+        ::tour::transformhierarchy::SceneDecal d;
         d.albedoUri = std::move(albedoUri);
         d.normalUri = std::move(normalUri);
         d.tint = tint;

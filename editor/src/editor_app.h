@@ -13,7 +13,7 @@
 //   - move/rotate/scale them with a selection gizmo (highlight drawn as a
 //     wireframe overlay + AABB lines),
 //   - reassign materials per node (combo over all imported materials),
-//   - flag subtrees to skip lightmap baking (TransformHierarchy::noLightmap),
+//   - flag subtrees to skip lightmap baking (::tour::transformhierarchy::TransformHierarchy::noLightmap),
 //   - reparent nodes (drag&drop / detach),
 //   - undo/redo everything (CRUD command stack),
 //   - save it all to an ASCII .tour file (Maya-style, no blobs) and cook
@@ -1721,7 +1721,7 @@ class EditorApp : public tour::App {
     // no pool entry — a game-code anchor; spawn points, trigger zones,
     // patrol markers, music regions). The tour verb is CreateTransform
     // (createNode -at transform); the runtime finds them by NAME
-    // (findNodeByName — the name IS the locator's identity).
+    // (::tour::transformhierarchy::findNodeByName — the name IS the locator's identity).
     void DraftCreateLocator();
     void DraftCreateSpatialVolume(); // generic transform with full box extents
     // SketchUp-style spatial-volume box brush: X width, Z depth, Y height.
@@ -1744,7 +1744,7 @@ class EditorApp : public tour::App {
     // by the outliner tag, the gizmo marker, and the click pick. NOTE:
     // imported empty group nodes ALSO match; they are the same concept
     // (a named anchor with no payload — the tag is honest for both).
-    static bool IsLocatorNode(const TransformHierarchy& scene, uint32_t node);
+    static bool IsLocatorNode(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
     // First camera node in the live world, or UINT32_MAX (World panel,
     // viewport camera bindings).
     uint32_t FindCameraNode() const;
@@ -2306,7 +2306,7 @@ class EditorApp : public tour::App {
     const EditorEnv& CurrentEnv() const;
     // The scene's render look (the split postfx settings): the resolved
     // block when a scene stands, defaults otherwise (sceneless-safe).
-    const SceneRenderSettings& RenderLook() const;
+    const ::tour::transformhierarchy::SceneRenderSettings& RenderLook() const;
     bool IsEnvNode(uint32_t node) const {
         return m_world && FindEnv(m_world->m_hierarchy, node) != nullptr;
     }
@@ -2323,7 +2323,7 @@ class EditorApp : public tour::App {
     // editor when one exists — plus sky/fog/exposure and the Cook now
     // button (the full cook flow from the section that owns its inputs).
     void DrawEnvPanel();
-    // RENDER SETTINGS (the split postfx look — SceneRenderSettings):
+    // RENDER SETTINGS (the split postfx look — ::tour::transformhierarchy::SceneRenderSettings):
     // its own section on the World page, editing the scene-global look
     // (no per-node blocks by design: a grade is never zoned).
     void DrawRenderSettingsPanel();
@@ -3191,12 +3191,12 @@ class EditorApp : public tour::App {
     uint32_t m_cookedDirs = 0, m_cookedPoints = 0, m_cookedSpots = 0;
     uint32_t m_cookedStaticSkipped = 0;
     void RebuildCookedLights(); // + seeds the scene default's sun from the sun
-    const ::SceneLight* FindNodeLight(
+    const ::tour::transformhierarchy::SceneLight* FindNodeLight(
         uint32_t node,
         glm::vec3* outAimWs = nullptr) const; // + world aim for dir/spot
     // Definition for a camera node (null when the node has none).
     // Resolves through world cameraLocations -> cluster cameras pool.
-    const ::SceneCamera* FindNodeCamera(uint32_t node) const;
+    const ::tour::transformhierarchy::SceneCamera* FindNodeCamera(uint32_t node) const;
 
     // ---- shading resources ----
     // Frame ring holds one slice PER (flight, viewport): frameUniforms is

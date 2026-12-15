@@ -220,7 +220,7 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
 // STATIC-FLAG APPLICATION (public seam: PakHostTests drives it on
 // hand-built value worlds — the loader's decision logic without the
 // pak/GPU plumbing). Cooked detection is SECTION PRESENCE
-// (TransformHierarchy::staticRootsSerialized — set by the cluster deserializer when
+// (::tour::transformhierarchy::TransformHierarchy::staticRootsSerialized — set by the cluster deserializer when
 // the scene blob carried the trailing static section), NEVER
 // any_of(staticRoot): a serialized ALL-ZERO array is authored
 // all-dynamic data and must be honored — the any_of form misread
@@ -247,7 +247,7 @@ void ApplyCookedStaticFlags(tour::World& world, const std::string& pakName) {
             std::cerr << "[App] cluster '" << pakName
                       << "' (legacyStaticFallback) freezing its roots viewer-side"
                          " to engage the GPU-scene path\n";
-            MarkSubtreeStatic(c->m_hierarchy, 0);
+            ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, 0);
             continue;
         }
         // STRICT COOKED-BVH GATE (fail on open): a non-skinned pak WITHOUT
@@ -273,7 +273,7 @@ void ApplyCookedStaticFlags(tour::World& world, const std::string& pakName) {
                   << "' carries no serialized static section (a legacy pak);"
                      " freezing its roots viewer-side — recook for authored"
                      " static flags\n";
-        MarkSubtreeStatic(c->m_hierarchy, 0);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, 0);
     }
 }
 

@@ -130,7 +130,7 @@ inline constexpr uint32_t InvalidHierarchyLink = 0xFFFFFFFFu;
 
 // Descriptors remain useful even when a stream is empty. The caller must
 // re-query after array growth, scene merging, node retirement, or reload.
-[[nodiscard]] inline View GetView(const TransformHierarchy& scene, Semantic semantic) noexcept {
+[[nodiscard]] inline View GetView(const ::tour::transformhierarchy::TransformHierarchy& scene, Semantic semantic) noexcept {
     switch (semantic) {
     case Semantic::LocalTransform:
         return MakeView(semantic, scene.localTransform, ScalarFormat::Mat4x4Float32);
@@ -218,7 +218,7 @@ struct Layout {
     bool externalBindingSupported = false;
 };
 
-[[nodiscard]] inline Layout Describe(const TransformHierarchy& scene, Semantic semantic) noexcept {
+[[nodiscard]] inline Layout Describe(const ::tour::transformhierarchy::TransformHierarchy& scene, Semantic semantic) noexcept {
     const View view = GetView(scene, semantic);
     Layout info{semantic, view.stride, view.alignment, view.format};
     switch (semantic) {
@@ -287,7 +287,7 @@ inline constexpr auto AllSemantics = std::to_array<Semantic>({Semantic::LocalTra
                                                               Semantic::SchemaAssocRows});
 
 template <typename Visitor>
-inline void ForEachView(const TransformHierarchy& scene, Visitor&& visit) {
+inline void ForEachView(const ::tour::transformhierarchy::TransformHierarchy& scene, Visitor&& visit) {
     for (Semantic semantic : AllSemantics)
         visit(GetView(scene, semantic), Describe(scene, semantic));
 }
@@ -324,7 +324,7 @@ struct ExternalBinding {
 // Bind exact-layout, writable caller storage. Existing scene values are
 // copied into the supplied memory. The caller retains ownership and MUST
 // detach before freeing it. Growth beyond its capacity aborts (OOM policy).
-[[nodiscard]] inline bool BindExternal(TransformHierarchy& scene, const ExternalBinding& b) {
+[[nodiscard]] inline bool BindExternal(::tour::transformhierarchy::TransformHierarchy& scene, const ExternalBinding& b) {
     if (!Validate(b) || b.access != Access::ReadWrite || !b.capacity ||
         b.count != GetView(scene, b.semantic).count)
         return false;
@@ -343,7 +343,7 @@ struct ExternalBinding {
     }
 }
 
-[[nodiscard]] inline bool DetachExternal(TransformHierarchy& scene, Semantic semantic) {
+[[nodiscard]] inline bool DetachExternal(::tour::transformhierarchy::TransformHierarchy& scene, Semantic semantic) {
     switch (semantic) {
     case Semantic::LocalTransform:
         scene.localTransform.DetachExternal();

@@ -96,7 +96,7 @@ inline constexpr int kTourVersion = 1;
 
 // Cook settings interchange is GONE: the export settings are a SCENE
 // NODE now (createNode -at exportSettings + setExportAttr verbs, the
-// payload in TransformHierarchy::exportForNode / SceneExportSettings — the WorldSettings
+// payload in ::tour::transformhierarchy::TransformHierarchy::exportForNode / SceneExportSettings — the WorldSettings
 // pattern). The old `cook` block + TourCook struct died with it: Cook.exe
 // reads the settings off the replayed scene (CLI flags still win); the
 // editor authors them on the auto-seeded singleton node.
@@ -187,15 +187,15 @@ enum class Verb : uint8_t {
     AssignMaterial,   // material = cluster material POOL index
     SetMatAttr,       // text = attr name; vec/vec4/number by attr
     SetNoLightmap,    // flag
-    SetLightmap,      // flag (bake opt-in; default off, see TransformHierarchy::lightmap)
+    SetLightmap,      // flag (bake opt-in; default off, see ::tour::transformhierarchy::TransformHierarchy::lightmap)
     SetDitherCloseup, // flag (subtree dither on camera closeup)
-    SetVisibility,    // flag: hidden self state (hierarchical, see TransformHierarchy::hidden)
+    SetVisibility,    // flag: hidden self state (hierarchical, see ::tour::transformhierarchy::TransformHierarchy::hidden)
     SetCastsVolumetricShadow, // flag: the coarse fog-tile caster mark
-                              // (self flag, see TransformHierarchy::castsVolumetricShadow)
+                              // (self flag, see ::tour::transformhierarchy::TransformHierarchy::castsVolumetricShadow)
     SetIgnoreSdfBake,         // flag: SELF mark (per mesh node) excluding the node's
                               // mesh from the static-SDF sidecar bake (see
-                              // TransformHierarchy::ignoreSdfBake)
-    SetStatic,                // flag: static-subtree ROOT mark (TransformHierarchy::staticRoot —
+                              // ::tour::transformhierarchy::TransformHierarchy::ignoreSdfBake)
+    SetStatic,                // flag: static-subtree ROOT mark (::tour::transformhierarchy::TransformHierarchy::staticRoot —
                               // frozen transforms after the initial build, mega-mesh
                               // collapse eligibility; see Scene/static_merge.h)
     Parent,                   // node2 = new parent (cluster node id)
@@ -233,7 +233,7 @@ enum class Verb : uint8_t {
                               // deletes. Ids are never renumbered; pool resources
                               // are never reclaimed — only the LINKS drop.
     SetUuid,                  // node = cluster node id; uuid = 32-hex file-stable
-                              // identity recorded on it (TransformHierarchy::uuidForNode). The
+                              // identity recorded on it (::tour::transformhierarchy::TransformHierarchy::uuidForNode). The
                               // editor assigns these for every node a Delete line
                               // addresses and emits them BEFORE the delete lines;
                               // replay/cook record them back onto the nodes.
@@ -659,7 +659,7 @@ struct Doc {
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification — the world field + one record per authored convex
     // volume. Resolved onto the replayed scene by ApplyTourToCluster
-    // (TransformHierarchy::giWorld* + SceneGiVolume::bake*), read by the pak cooker / the
+    // (::tour::transformhierarchy::TransformHierarchy::giWorld* + SceneGiVolume::bake*), read by the pak cooker / the
     // editor loaders. The bake owner upserts these after every bake.
     std::vector<GiAssetCmd> giAssets;
     // fileInfo constants (Maya fileInfo block): fixed format metadata
@@ -681,14 +681,14 @@ struct Doc {
     // field: "ref <k>" (the k-th CreateCamera in the doc — the same
     // family ref space setCamAttr -ref uses) or "node <clusterId>" (a
     // cluster-backed camera, e.g. an imported glTF camera). Resolved at
-    // cook (ApplyTourToCluster -> TransformHierarchy::defaultCameraNode, validated
+    // cook (ApplyTourToCluster -> ::tour::transformhierarchy::TransformHierarchy::defaultCameraNode, validated
     // against the replayed scene, dangling refs warn + drop like env
     // blocks) and at editor replay (the live world node id). Future
     // typed fields (light.default, ...) reuse this grammar.
     std::vector<std::pair<std::string, std::string>> editorSettings;
     // NOTE: no cook block anymore — the export settings are a SCENE NODE
     // (createNode -at exportSettings + setExportAttr, payload in
-    // TransformHierarchy::exportForNode); see SceneExportSettings. The old `cook`
+    // ::tour::transformhierarchy::TransformHierarchy::exportForNode); see SceneExportSettings. The old `cook`
     // verb + TourCook struct are gone (old files: the verb warns + skips;
     // settings default until re-authored on the node).
 };
@@ -735,7 +735,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 
 // The bake owner's STAMP: mirror a replayed scene's GI bindings onto the
 // doc's giAsset records. The SCENE is the authority — the bake updates
-// TransformHierarchy::giWorldSource + SceneGiVolume::bakeSource in place (unbaked volumes
+// ::tour::transformhierarchy::TransformHierarchy::giWorldSource + SceneGiVolume::bakeSource in place (unbaked volumes
 // keep their old bindings; deleted volumes drop), then this regenerates
 // doc.giAssets to match (World record when the scene carries one, one
 // GiVolume record per bound volume, family-ref addressed over createdGiVolumes).
@@ -749,7 +749,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 // record set-difference is the exact list). Returns false only on a
 // structural error (err out).
 bool StampGiAssets(Doc& doc,
-                   const TransformHierarchy& scene,
+                   const ::tour::transformhierarchy::TransformHierarchy& scene,
                    const std::vector<uint32_t>& createdGiVolumes,
                    std::string* err = nullptr,
                    std::vector<std::string>* superseded = nullptr,
@@ -758,8 +758,8 @@ bool StampGiAssets(Doc& doc,
 // Structural reparent on any Scene (shared by the editor live path and the
 // cook replay path). Index-preserving: no nodes are added/removed, only
 // parent/child/sibling links + subtree levels. Silently ignores cycles,
-// the root, and depth overflow past MAX_NODE_LEVEL.
-void TourReparent(TransformHierarchy& scene, uint32_t node, uint32_t newParent);
+// the root, and depth overflow past ::tour::transformhierarchy::MAX_NODE_LEVEL.
+void TourReparent(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, uint32_t newParent);
 
 // Human-readable one-liner per command (console/log use).
 std::string Describe(const Command& c);
@@ -775,7 +775,7 @@ std::string GenerateUuid();
 // Symbolic parent resolution (the -p quoted form): a uuid hex, a node
 // name, or a '/'-separated ancestor path — resolved against the CURRENT
 // scene, so parents survive numeric id shifts. False = nothing matched.
-bool ResolveParentTarget(const TransformHierarchy& scene, const std::string& ref, uint32_t& out);
+bool ResolveParentTarget(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& ref, uint32_t& out);
 
 // Maya's identity layers, mapped onto this codebase (setUuid parity):
 //
@@ -789,20 +789,20 @@ bool ResolveParentTarget(const TransformHierarchy& scene, const std::string& ref
 //                           full and shortest-unique '/'-paths (Maya's
 //                           fullPathName/partialPathName). The ONLY way
 //                           to name a specific occurrence.
-//   name+namespace (human)  getNodeName (namespaced for references).
+//   name+namespace (human)  ::tour::transformhierarchy::getNodeName (namespaced for references).
 //
 // Record a uuid on a node (Maya setUuid): false when another live node
 // already holds it (nothing assigned); true + assigned otherwise.
 // Re-assigning the SAME uuid to its current holder is a no-op true.
-bool SetNodeUuid(TransformHierarchy& scene, uint32_t node, const std::string& uuid);
+bool SetNodeUuid(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, const std::string& uuid);
 // Full '/'-path from the hierarchy root ("grp/mesh"; the unnamed root
 // contributes nothing). Shortest path that still names the node
 // uniquely, or empty when even the full path is ambiguous.
-std::string DagFullPath(const TransformHierarchy& scene, uint32_t node);
-std::string DagShortestUniquePath(const TransformHierarchy& scene, uint32_t node);
+std::string DagFullPath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
+std::string DagShortestUniquePath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
 // Resolve a full path or a '/'-separated suffix from any depth (the
 // bare-name unique match lives in ResolveDeleteTarget, not here).
-bool ResolveDagPath(const TransformHierarchy& scene, const std::string& path, uint32_t& out);
+bool ResolveDagPath(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& path, uint32_t& out);
 
 // Delete addressing shared by the cook replay and the editor live
 // replay: uuid exact match wins; else a unique full-name match; else a
@@ -811,7 +811,7 @@ bool ResolveDagPath(const TransformHierarchy& scene, const std::string& path, ui
 // the scene, and (for named deletes) names the same node — the
 // disambiguator for duplicated names and the legacy path for nameless
 // deletes. False = nothing resolved (warn-and-skip).
-bool ResolveDeleteTarget(const TransformHierarchy& scene,
+bool ResolveDeleteTarget(const ::tour::transformhierarchy::TransformHierarchy& scene,
                          const std::string& uuid,
                          const std::string& name,
                          uint32_t idFallback,

@@ -2987,7 +2987,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     uint32_t nZones = 0, nZonesOff = 0, nGiVolumes = 0, nProbes = 0, nLights = 0, nDecals = 0;
     // ---- Env volumes: OBB XZ footprints + inf-face arrows ---------
     if (m_worldMapEnvVolumes && m_world) {
-        const ::TransformHierarchy& scene = m_world->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
         for (const EnvRow& envRow : scene.tables.envs) {
             const ::tour::transformhierarchy::NodeId node = envRow.node;
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
@@ -3006,7 +3006,7 @@ void WorldRenderer::DrawWorldMapWindow() {
             }
             if (volDisabled)
                 ++nZonesOff;
-            const float pri = ::ZonePriority(scene, node, env);
+            const float pri = ::tour::transformhierarchy::ZonePriority(scene, node, env);
             ImU32 col = pri < 1.0f    ? IM_COL32(110, 190, 110, 230)
                         : pri < 10.0f ? IM_COL32(230, 210, 90, 230)
                                       : IM_COL32(235, 130, 60, 230);
@@ -3062,7 +3062,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     }
     // ---- GI volumes -----------------------------------------------
     if (m_worldMapGiVolumes && m_world) {
-        const ::TransformHierarchy& scene = m_world->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
         for (const GiVolumeRow& giRow : scene.tables.giVolumes) {
             const ::tour::transformhierarchy::NodeId node = giRow.node;
             if (node >= scene.globalTransform.size())

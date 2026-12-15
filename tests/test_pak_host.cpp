@@ -461,7 +461,7 @@ std::unique_ptr<smvk::World> WorldWithOneCluster(bool staticsSerialized, bool sk
 }
 
 bool AllNodesDynamic(const smvk::World& world) {
-    const ::TransformHierarchy& s = world.pages.front()->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& s = world.pages.front()->m_hierarchy;
     return s.staticRoot.size() == s.hierarchy.size() &&
            std::all_of(s.staticRoot.begin(), s.staticRoot.end(), [](uint8_t v) { return v == 0; });
 }
@@ -570,8 +570,8 @@ void TestStaticFlagApplication() {
     // the marks are the cooked data).
     {
         auto world = WorldWithOneCluster(true, false);
-        ::TransformHierarchy& s = world->pages.front()->m_hierarchy;
-        MarkSubtreeStatic(s, 0);
+        ::tour::transformhierarchy::TransformHierarchy& s = world->pages.front()->m_hierarchy;
+        ::tour::transformhierarchy::MarkSubtreeStatic(s, 0);
         app::ApplyCookedStaticFlags(*world, "marked.pak");
         Check(s.staticRoot[0] == 1, "pakhost.staticflags.cooked-marks-preserved");
     }
@@ -1101,8 +1101,8 @@ void TestProjectScenes() {
         // resolve folds it into the merged scene and the light table
         // proves the fold happened.
         auto c = std::make_unique<smvk::WorldPage>(nullptr);
-        ::SceneLight def{};
-        def.type = ::SceneLight::Type::Point;
+        ::tour::transformhierarchy::SceneLight def{};
+        def.type = ::tour::transformhierarchy::SceneLight::Type::Point;
         def.intensity = 100.0f;
         def.name = "test_light";
         auto handle = c->CreateLight(def);
@@ -1122,7 +1122,7 @@ void TestProjectScenes() {
     // An imported/additive scene node is also a World node. The runtime
     // TRS API must not depend on World::AddNode game-node registration.
     {
-        const ::tour::transformhierarchy::NodeHandle imported = MakeNodeHandle(world.m_hierarchy, ::tour::transformhierarchy::NodeId(0));
+        const ::tour::transformhierarchy::NodeHandle imported = ::tour::transformhierarchy::MakeNodeHandle(world.m_hierarchy, ::tour::transformhierarchy::NodeId(0));
         const glm::vec3 moved(7.f, 8.f, 9.f);
         Check(imported != ::tour::transformhierarchy::kNodeInvalidHandle && world[imported].SetPosition(moved) &&
                   glm::distance(glm::vec3(world.m_hierarchy.localTransform[0][3]), moved) < 1e-4f,
@@ -1898,8 +1898,8 @@ void TestWorldRetention() {
     smvk::World world;
     const auto mkCluster = [] {
         auto c = std::make_unique<smvk::WorldPage>(nullptr);
-        ::SceneLight def{};
-        def.type = ::SceneLight::Type::Point;
+        ::tour::transformhierarchy::SceneLight def{};
+        def.type = ::tour::transformhierarchy::SceneLight::Type::Point;
         def.intensity = 100.0f;
         def.name = "test_light";
         const auto h = c->CreateLight(def);

@@ -12,7 +12,7 @@
 
 namespace engine::worldpartition {
 
-EnvGridExtent ComputeEnvGridExtent(const TransformHierarchy& scene,
+EnvGridExtent ComputeEnvGridExtent(const ::tour::transformhierarchy::TransformHierarchy& scene,
                                    const EnvGridBounds& sceneBounds) {
     // ---- The seed: the mesh scene bounds (degenerate/no bounds — a flat
     // or mesh-less scene — falls to the 1 km default window around the
@@ -138,7 +138,7 @@ bool WorldEnvTiles::LoadCooked(glm::vec2 min,
     return true;
 }
 
-bool WorldEnvTiles::Build(const TransformHierarchy& scene,
+bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& scene,
                           glm::vec2 gridMin,
                           uint32_t dimX,
                           uint32_t dimZ,

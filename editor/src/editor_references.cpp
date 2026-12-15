@@ -26,7 +26,7 @@ namespace editor {
 namespace {
 
 // Subtree node count below root (excluding the placeholder itself).
-int RefSubtreeSize(const TransformHierarchy& scene, uint32_t root) {
+int RefSubtreeSize(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t root) {
     if (root >= scene.hierarchy.size())
         return 0;
     int n = 0;
@@ -191,7 +191,7 @@ void EditorApp::RestoreRefPlaceholders(size_t refIdx) {
     bool any = false;
     for (uint32_t n = 0; n < uint32_t(m_world->m_hierarchy.hierarchy.size()); ++n) {
         uint32_t origParent = UINT32_MAX;
-        if (!ParseRefPlaceholder(refName, getNodeName(m_world->m_hierarchy, int(n)), origParent))
+        if (!ParseRefPlaceholder(refName, ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n)), origParent))
             continue;
         if (origParent >= m_world->m_hierarchy.hierarchy.size()) {
             Log("Reference '" + refName + "': placeholder #" + std::to_string(n) +
@@ -246,10 +246,10 @@ void EditorApp::RebuildDisabledRefHides() {
         // tree; the runtime draw-list build is untouched). Enabled:
         // clear any inherited hidden state.
         if (m_references[i].enabled) {
-            ClearHidden(m_world->m_hierarchy, int(ph));
+            ::tour::transformhierarchy::ClearHidden(m_world->m_hierarchy, int(ph));
             continue;
         }
-        MarkHidden(m_world->m_hierarchy, int(ph));
+        ::tour::transformhierarchy::MarkHidden(m_world->m_hierarchy, int(ph));
         m_disabledRefRoots.insert(ph);
     }
 }
@@ -573,9 +573,9 @@ bool EditorApp::SetSceneReferenceEnabled(size_t idx, bool enabled) {
         // would fight the flag on every toggle/reload). Apply the
         // hide/show straight onto the scene instead.
         if (enabled)
-            ClearHidden(m_world->m_hierarchy, int(ph));
+            ::tour::transformhierarchy::ClearHidden(m_world->m_hierarchy, int(ph));
         else
-            MarkHidden(m_world->m_hierarchy, int(ph));
+            ::tour::transformhierarchy::MarkHidden(m_world->m_hierarchy, int(ph));
         AutosaveTour(); // the flag rides the same doc
         Log(std::string("Reference ") + (enabled ? "shown" : "hidden") + ": '" +
             m_references[idx].source + "' (placeholder #" + std::to_string(ph) +
@@ -601,7 +601,7 @@ uint32_t EditorApp::RefPlaceholderNode(size_t idx) const {
     // index assumption), index fallback second.
     const std::string want = "REF " + m_references[idx].name;
     for (uint32_t ph : m_refPlaceholders)
-        if (ph != UINT32_MAX && getNodeName(m_world->m_hierarchy, int(ph)) == want)
+        if (ph != UINT32_MAX && ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(ph)) == want)
             return ph;
     if (idx < m_refPlaceholders.size())
         return m_refPlaceholders[idx];

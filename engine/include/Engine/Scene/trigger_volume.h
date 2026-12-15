@@ -37,7 +37,7 @@ struct TriggerEvent {
 class TriggerVolumeTracker {
   public:
     template <typename Callback>
-    void Update(const TransformHierarchy& scene,
+    void Update(const ::tour::transformhierarchy::TransformHierarchy& scene,
                 uint64_t actorId,
                 const glm::vec3& worldPosition,
                 Callback&& onEvent) {

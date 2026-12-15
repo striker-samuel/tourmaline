@@ -64,12 +64,12 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
     // stay session-only in the Cook panel (never scene state).
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindExport(scene, node);
     if (!it)
         return;
     ImGui::Separator();
-    ImGui::Text("Export settings: '%s'", getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Export settings: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("cook/export knobs (createNode -at "
                         "exportSettings + setExportAttr; CLI flags still win)");
 

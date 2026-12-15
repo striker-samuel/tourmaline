@@ -275,8 +275,8 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
 bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     bool hasDir = false;
     cluster.lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-        if (const SceneLight* l = cluster.lights.get(h))
-            if (l->type == SceneLight::Type::Directional)
+        if (const ::tour::transformhierarchy::SceneLight* l = cluster.lights.get(h))
+            if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
                 hasDir = true;
     });
     if (hasDir || cluster.m_hierarchy.hierarchy.empty())
@@ -310,13 +310,13 @@ bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     cluster.m_hierarchy.localTransform[size_t(node)] = m;
     if (size_t(node) < cluster.m_hierarchy.globalTransform.size())
         cluster.m_hierarchy.globalTransform[size_t(node)] = m; // scene-root child: global == local
-    setNodeName(cluster.m_hierarchy, node, "WorldSun");
-    SceneLight sun{};
-    sun.type = SceneLight::Type::Directional;
+    ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy, node, "WorldSun");
+    ::tour::transformhierarchy::SceneLight sun{};
+    sun.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
     sun.color = be.sunColor;
     sun.intensity = be.sunIntensity;
     sun.name = "WorldSun";
-    sun.flags |= SceneLight::kSceneLightFlag_Static;
+    sun.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
     const auto h = cluster.CreateLight(std::move(sun));
     if (!h.valid())
         return false;
@@ -2222,12 +2222,12 @@ int Run(const PakArgs& c) {
             {
                 size_t nDir = 0, nPoint = 0, nSpot = 0;
                 cluster->lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-                    const SceneLight* l = cluster->lights.get(h);
+                    const ::tour::transformhierarchy::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
-                    if (l->type == SceneLight::Type::Directional)
+                    if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
                         ++nDir;
-                    else if (l->type == SceneLight::Type::Spot)
+                    else if (l->type == ::tour::transformhierarchy::SceneLight::Type::Spot)
                         ++nSpot;
                     else
                         ++nPoint;
@@ -2415,7 +2415,7 @@ int Run(const PakArgs& c) {
     // carries staticRoots and the runtime honors them instead of
     // inventing the marks viewer-side). Skeleton clusters and clusters
     // with anim refs stay dynamic (the animation driver owns their
-    // transforms); AUTHORED static marks (editor/tour MarkSubtreeStatic —
+    // transforms); AUTHORED static marks (editor/tour ::tour::transformhierarchy::MarkSubtreeStatic —
     // the derivation's staticRoot bits already replayed into these
     // scenes) are preserved verbatim — the stamp only fills the
     // no-marks-at-all case, never overrides an authored mark.
@@ -2434,7 +2434,7 @@ int Run(const PakArgs& c) {
             continue; // authored: preserve verbatim
         if (c.hasSkeleton || !c.m_hierarchy.animClipRefs.empty())
             continue; // animated content: stays dynamic
-        MarkSubtreeStatic(c.m_hierarchy, 0);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c.m_hierarchy, 0);
         ++staticMarked;
     }
     if (staticMarked)
@@ -2760,7 +2760,7 @@ int Run(const PakArgs& c) {
     for (auto& sc : scenePages) {
         if (!sc->m_hierarchy.envAuthored)
             continue; // runtime seeds from the light at load
-        const ::TransformHierarchy& scene = sc->m_hierarchy;
+        const ::tour::transformhierarchy::TransformHierarchy& scene = sc->m_hierarchy;
         glm::vec3 toSun(0.0f);
         glm::vec3 sunColor(0.0f);
         float sunLux = 0.0f;
@@ -2783,8 +2783,8 @@ int Run(const PakArgs& c) {
             const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
             if (!handle.valid())
                 continue;
-            const SceneLight* L = sc->lights.get(handle);
-            if (!L || L->type != SceneLight::Type::Directional)
+            const ::tour::transformhierarchy::SceneLight* L = sc->lights.get(handle);
+            if (!L || L->type != ::tour::transformhierarchy::SceneLight::Type::Directional)
                 continue;
             // The synthesized WorldSun mirrors the env block's sun
             // (EnsureWorldSun seeds it FROM EnvForBake), and the

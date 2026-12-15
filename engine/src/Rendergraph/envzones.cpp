@@ -44,7 +44,7 @@ bool MakeEnvZoneGpu(const glm::mat4& transform,
         glm::length(glm::vec3(g[0])), glm::length(glm::vec3(g[1])), glm::length(glm::vec3(g[2]))};
     infMask &= 63u;
 
-    // Empty zone: a flat finite axis without any inf face (ZoneCovers).
+    // Empty zone: a flat finite axis without any inf face (::tour::transformhierarchy::ZoneCovers).
     for (int a = 0; a < 3; ++a) {
         const bool flat = std::isfinite(half[a]) && !(half[a] > 0.0f);
         const bool faceInf = (infMask & (NegBit(a) | PosBit(a))) != 0;

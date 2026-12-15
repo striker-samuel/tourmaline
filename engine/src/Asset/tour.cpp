@@ -2195,7 +2195,7 @@ bool LoadTourFromString(const std::string& text,
             // REMOVED verb: the cook block is gone — the export settings
             // are the scene's exportSettings NODE now (createNode -at
             // exportSettings + setExportAttr; payload in
-            // TransformHierarchy::exportForNode). Old tours: warn + skip (the settings
+            // ::tour::transformhierarchy::TransformHierarchy::exportForNode). Old tours: warn + skip (the settings
             // default until re-authored on the node; the sanctioned
             // no-conversions break).
             warn("tour:" + std::to_string(lineNo) +
@@ -3589,7 +3589,7 @@ bool LoadTourFromString(const std::string& text,
     return true;
 }
 
-void TourReparent(TransformHierarchy& scene, uint32_t node, uint32_t newParent) {
+void TourReparent(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, uint32_t newParent) {
     if (node >= scene.hierarchy.size() || newParent >= scene.hierarchy.size() ||
         node == newParent || node == 0)
         return;
@@ -3602,7 +3602,7 @@ void TourReparent(TransformHierarchy& scene, uint32_t node, uint32_t newParent) 
     const int oldParent = scene.hierarchy[node].parent;
     if (oldParent == int(newParent))
         return;
-    // Depth guard (changedAtThisFrame has MAX_NODE_LEVEL levels).
+    // Depth guard (changedAtThisFrame has ::tour::transformhierarchy::MAX_NODE_LEVEL levels).
     const int newLevel = scene.hierarchy[newParent].level + 1;
     {
         int maxDepth = 0;
@@ -3614,7 +3614,7 @@ void TourReparent(TransformHierarchy& scene, uint32_t node, uint32_t newParent) 
             for (int c = scene.hierarchy[n].firstChild; c != -1; c = scene.hierarchy[c].nextSibling)
                 stack.emplace_back(uint32_t(c), d + 1);
         }
-        if (newLevel + maxDepth >= MAX_NODE_LEVEL)
+        if (newLevel + maxDepth >= ::tour::transformhierarchy::MAX_NODE_LEVEL)
             return;
     }
     // Unlink.
@@ -3654,10 +3654,10 @@ void TourReparent(TransformHierarchy& scene, uint32_t node, uint32_t newParent) 
     scene.hierarchy[node].lastSibling = int(node);
     // Maya DAG sibling-name rule after a move. This only renames on
     // collision; descendants retain local names and inherit the new path.
-    const std::string oldName = getNodeName(scene, int(node));
+    const std::string oldName = ::tour::transformhierarchy::getNodeName(scene, int(node));
     const std::string uniqueName = UniqueSiblingNodeName(scene, int(node), oldName);
     if (uniqueName != oldName)
-        setNodeName(scene, int(node), uniqueName);
+        ::tour::transformhierarchy::setNodeName(scene, int(node), uniqueName);
     // Levels.
     {
         std::vector<uint32_t> stack{node};
@@ -3826,7 +3826,7 @@ struct TourEnvBlocks {
     bool hasVols = false;
     // Scene-level render settings (render.* keys — the postfx look,
     // never per-node). haveRender gates the loader's apply.
-    SceneRenderSettings render{};
+    ::tour::transformhierarchy::SceneRenderSettings render{};
     bool haveRender = false;
 };
 float TourEnvFloat(const std::string& s, float fallback) {
@@ -3922,7 +3922,7 @@ void TourEnvVolApplyField(EnvVolume& vol, const std::string& f, const std::strin
 }
 // Render-settings block (render.* keys — scene-level, never per-node):
 // the postfx look. Missing keys keep struct defaults.
-void TourRenderApplyField(SceneRenderSettings& r, const std::string& f, const std::string& v) {
+void TourRenderApplyField(::tour::transformhierarchy::SceneRenderSettings& r, const std::string& f, const std::string& v) {
     if (f == "bloomEnabled")
         r.bloomEnabled = TourEnvFloat(v, r.bloomEnabled ? 1.0f : 0.0f) != 0.0f;
     else if (f == "bloomIntensity")
@@ -4075,7 +4075,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             err->clear();
         return true;
     };
-    TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
     // LOGICAL TARGET RESOLUTION (the Item-6 layer): a command carrying
     // uuid/name keys resolves through the Delete chain — uuid exact ->
     // unique full name -> DAG path suffix -> the numeric id as the
@@ -4105,8 +4105,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 *err = "tour: node id out of range: " + std::to_string(n);
             return false;
         }
-        if (!c.name.empty() && getNodeName(scene, int(n)) != c.name)
-            warn("tour: node " + std::to_string(n) + " name is '" + getNodeName(scene, int(n)) +
+        if (!c.name.empty() && ::tour::transformhierarchy::getNodeName(scene, int(n)) != c.name)
+            warn("tour: node " + std::to_string(n) + " name is '" + ::tour::transformhierarchy::getNodeName(scene, int(n)) +
                  "', tour recorded '" + c.name + "'");
         return true;
     };
@@ -4224,7 +4224,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            setNodeName(scene, int(target), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(target), c.text);
             break;
         }
         case Verb::SetTranslate:
@@ -4350,14 +4350,14 @@ bool ApplyTourToCluster(WorldPage& cluster,
             roots.erase(std::remove_if(roots.begin(), roots.end(), [&](const auto& row) {
                 return row.node == target;
             }), roots.end());
-            roots.push_back({target, NodeGenerationOf(scene, target), recipe});
+            roots.push_back({target, ::tour::transformhierarchy::NodeGenerationOf(scene, target), recipe});
             break;
         }
         case Verb::SetStatic: {
-            // Static-subtree ROOT mark (TransformHierarchy::staticRoot): the subtree's
+            // Static-subtree ROOT mark (::tour::transformhierarchy::TransformHierarchy::staticRoot): the subtree's
             // transforms freeze after the initial build (skip per-frame
             // updates + BVH rebuilds, mega-mesh collapse eligibility).
-            // MarkSubtreeStatic/Clear rebuild the staticNode cache.
+            // ::tour::transformhierarchy::MarkSubtreeStatic/Clear rebuild the staticNode cache.
             uint32_t target = 0;
             if (!resolveNode(c.node, c, target)) {
                 if (!failCmd(c))
@@ -4365,9 +4365,9 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             if (c.flag)
-                MarkSubtreeStatic(scene, int(target));
+                ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(target));
             else
-                ClearSubtreeStatic(scene, int(target));
+                ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(target));
             break;
         }
         case Verb::SetVisibility: {
@@ -4465,7 +4465,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             m = glm::rotate(m, glm::radians(c.vec4.x), glm::vec3(1, 0, 0));
             m = glm::scale(m, c.svec);
             scene.localTransform[size_t(newId)] = m;
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdTransforms.push_back(uint32_t(newId));
             break;
         }
@@ -4489,21 +4489,21 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
-            SceneLight def{};
-            def.type = c.vec4.x >= 1.5f ? SceneLight::Type::Spot : SceneLight::Type::Point;
+            ::tour::transformhierarchy::SceneLight def{};
+            def.type = c.vec4.x >= 1.5f ? ::tour::transformhierarchy::SceneLight::Type::Spot : ::tour::transformhierarchy::SceneLight::Type::Point;
             def.intensity = std::max(c.vec4.y, 0.0f);
             def.range = std::max(c.vec4.z, 0.0f);
             def.innerConeAngle = glm::radians(std::clamp(c.vec4.w, 0.0f, 89.0f));
             def.outerConeAngle = glm::radians(std::clamp(float(c.number), 0.0f, 89.0f));
             if (c.flag)
-                def.flags |= SceneLight::kSceneLightFlag_Static;
+                def.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
             if (c.node2 != 0)
-                def.flags |= SceneLight::kSceneLightFlag_CastShadow;
+                def.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
             def.name = c.text;
             const uint32_t poolIdx = cluster.lights.create(std::move(def)).index();
-            setNodeName(scene, newId, c.text);
-            if (SceneLight* liveDef = cluster.lights.get(cluster.lights.getHandle(poolIdx)))
-                liveDef->name = getNodeName(scene, newId);
+            ::tour::transformhierarchy::setNodeName(scene, newId, c.text);
+            if (::tour::transformhierarchy::SceneLight* liveDef = cluster.lights.get(cluster.lights.getHandle(poolIdx)))
+                liveDef->name = ::tour::transformhierarchy::getNodeName(scene, newId);
             SetLight(scene, uint32_t(newId), poolIdx);
             createdLights.push_back(uint32_t(newId));
             break;
@@ -4542,7 +4542,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             def.insideFade = std::max(c.vec4.z, 0.0f);
             def.outsideFade = std::max(c.vec4.w, 0.0f);
             SetGiVolume(scene, uint32_t(newId), def);
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdGiVolumes.push_back(uint32_t(newId));
             break;
         }
@@ -4570,7 +4570,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             SceneCubemap def{};
             def.radius = std::max(float(c.number), 1e-2f);
             SetCubemap(scene, uint32_t(newId), def);
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdCubemaps.push_back(uint32_t(newId));
             break;
         }
@@ -4601,18 +4601,18 @@ bool ApplyTourToCluster(WorldPage& cluster,
             m = glm::rotate(m, glm::radians(c.svec.y), glm::vec3(0, 1, 0));
             m = glm::rotate(m, glm::radians(c.svec.x), glm::vec3(1, 0, 0));
             scene.localTransform[size_t(newId)] = m;
-            SceneCamera def{};
-            def.projection = (c.vec4.x >= 0.5f) ? SceneCamera::Projection::Orthographic
-                                                : SceneCamera::Projection::Perspective;
+            ::tour::transformhierarchy::SceneCamera def{};
+            def.projection = (c.vec4.x >= 0.5f) ? ::tour::transformhierarchy::SceneCamera::Projection::Orthographic
+                                                : ::tour::transformhierarchy::SceneCamera::Projection::Perspective;
             def.fovYDeg = std::clamp(c.vec4.y, 1.0f, 179.0f);
             def.nearClip = std::max(c.vec4.z, 1e-4f);
             def.farClip = std::max(c.vec4.w, def.nearClip * 1.1f + 1e-3f);
             def.orthoHalfH = std::clamp(float(c.number), 1e-2f, 1e5f);
             def.name = c.text;
             const uint32_t poolIdx = cluster.cameras.create(std::move(def)).index();
-            setNodeName(scene, newId, c.text);
-            if (SceneCamera* liveDef = cluster.cameras.get(cluster.cameras.getHandle(poolIdx)))
-                liveDef->name = getNodeName(scene, newId);
+            ::tour::transformhierarchy::setNodeName(scene, newId, c.text);
+            if (::tour::transformhierarchy::SceneCamera* liveDef = cluster.cameras.get(cluster.cameras.getHandle(poolIdx)))
+                liveDef->name = ::tour::transformhierarchy::getNodeName(scene, newId);
             SetCamera(scene, uint32_t(newId), poolIdx);
             createdCameras.push_back(uint32_t(newId));
             break;
@@ -4642,7 +4642,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
             SetAudioSource(scene, uint32_t(newId), SceneAudioSource{});
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdAudioSources.push_back(uint32_t(newId));
             break;
         }
@@ -4678,7 +4678,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             if (c.text == "name") {
                 // The NODE's name (the payload carries none): rename +
                 // re-index like the camera path.
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "position") {
                 // Rebuild the node's local TRS with the translate replaced
                 // (editor TRS convention; mirrors the camera/cubemap path).
@@ -4818,7 +4818,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             scene.localTransform[size_t(newId)] = m;
             tour::transformhierarchy::SetAudioRoom(
                 scene, uint32_t(newId), tour::transformhierarchy::SceneAudioRoom{});
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdAudioRooms.push_back(uint32_t(newId));
             break;
         }
@@ -5030,7 +5030,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             }
             tour::transformhierarchy::SceneAudioRoom& def = row->room;
             if (c.text == "name") {
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "position" || c.text == "rotation" || c.text == "size") {
                 glm::vec3 skew, t, s;
                 glm::vec4 persp;
@@ -5123,7 +5123,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
-            setNodeName(scene, int(uint32_t(newId)), c.text);
+            ::tour::transformhierarchy::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdTerrains.push_back(uint32_t(newId));
             // Tile child nodes (positioned by their grid offset).
             TourTerrainGroup& state = terrainGroups.emplace_back();
@@ -5157,7 +5157,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                         smvk::placement::TerrainTileOrigin(state.data, tx, tz);
                     scene.localTransform[size_t(tileId)] = glm::translate(
                         glm::mat4(1.0f), glm::vec3(tileOrigin.x, 0.0f, tileOrigin.y));
-                    setNodeName(scene,
+                    ::tour::transformhierarchy::setNodeName(scene,
                                 int(uint32_t(tileId)),
                                 c.text + "_" + std::to_string(tx) + "_" + std::to_string(tz));
                     state.tileNodes[size_t(tz) * state.data.tilesX + tx] = uint32_t(tileId);
@@ -5245,7 +5245,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneLight* def = cluster.lights.get(cluster.lights.getHandle(lit->light));
+            ::tour::transformhierarchy::SceneLight* def = cluster.lights.get(cluster.lights.getHandle(lit->light));
             if (!def) {
                 if (err)
                     *err = "tour: setLightAttr bad light pool index";
@@ -5265,17 +5265,17 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 def->outerConeAngle = glm::radians(std::clamp(float(c.number), 0.0f, 89.0f));
             } else if (c.text == "static") {
                 if (c.flag)
-                    def->flags |= SceneLight::kSceneLightFlag_Static;
+                    def->flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
                 else
-                    def->flags &= ~SceneLight::kSceneLightFlag_Static;
+                    def->flags &= ~::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
             } else if (c.text == "shadow") {
                 if (c.flag)
-                    def->flags |= SceneLight::kSceneLightFlag_CastShadow;
+                    def->flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
                 else
-                    def->flags &= ~SceneLight::kSceneLightFlag_CastShadow;
+                    def->flags &= ~::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
             } else if (c.text == "name") {
                 def->name = c.name;
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "cookie") {
                 // Spot gobo ref (a .texture path or image URI; the light
                 // build resolves it to the bindless index). Empty clears it.
@@ -5371,7 +5371,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             } else if (c.text == "outside") {
                 def.outsideFade = std::max(float(c.number), 0.0f);
             } else if (c.text == "name") {
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "position" || c.text == "rotation" || c.text == "size") {
                 // Rebuild the node's local TRS with one channel
                 // replaced (editor TRS convention: Rz*Ry*Rx, degrees;
@@ -5430,7 +5430,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             if (c.text == "radius") {
                 def.radius = std::max(float(c.number), 1e-2f);
             } else if (c.text == "name") {
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "position") {
                 // Rebuild the node's local TRS with the translate channel
                 // replaced (editor TRS convention).
@@ -5477,7 +5477,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
-            SceneCamera* def = cluster.cameras.get(cluster.cameras.getHandle(lit->camera));
+            ::tour::transformhierarchy::SceneCamera* def = cluster.cameras.get(cluster.cameras.getHandle(lit->camera));
             if (!def) {
                 if (err)
                     *err = "tour: setCamAttr bad camera pool index";
@@ -5487,7 +5487,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             }
             if (c.text == "name") {
                 def->name = c.name;
-                setNodeName(scene, int(target), c.name);
+                ::tour::transformhierarchy::setNodeName(scene, int(target), c.name);
             } else if (c.text == "position" || c.text == "rotation") {
                 // Rebuild the node's local TRS with one channel replaced
                 // (editor TRS convention; mirrors the cubemap/GI-volume path).
@@ -5508,8 +5508,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 m = glm::scale(m, s);
                 scene.localTransform[target] = m;
             } else if (c.text == "projection") {
-                def->projection = (c.number >= 0.5) ? SceneCamera::Projection::Orthographic
-                                                    : SceneCamera::Projection::Perspective;
+                def->projection = (c.number >= 0.5) ? ::tour::transformhierarchy::SceneCamera::Projection::Orthographic
+                                                    : ::tour::transformhierarchy::SceneCamera::Projection::Perspective;
             } else if (c.text == "fovY") {
                 def->fovYDeg = std::clamp(float(c.number), 1.0f, 179.0f);
             } else if (c.text == "orthoHalfH") {
@@ -5590,11 +5590,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 // Identity transform (a config node — no shape), default
                 // payload (attrs below override field by field).
                 SetExport(scene, uint32_t(newId), SceneExportSettings{});
-                setNodeName(
+                ::tour::transformhierarchy::setNodeName(
                     scene, int(uint32_t(newId)), c.text.empty() ? "ExportSettings" : c.text);
                 createdExports.push_back(uint32_t(newId));
                 if (createdExports.size() > 1)
-                    warn("tour: duplicate exportSettings node '" + getNodeName(scene, int(newId)) +
+                    warn("tour: duplicate exportSettings node '" + ::tour::transformhierarchy::getNodeName(scene, int(newId)) +
                          "' (the FIRST one wins the cook; remove the "
                          "duplicates)");
                 break;
@@ -5651,7 +5651,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // address created GI-volume nodes, so the command walk above must be
     // done). Each doc.giAssets record (the bake owner's stamped HARD
     // identification of the scene's baked GI — see GiAssetCmd) resolves
-    // onto the replayed scene: kind World -> TransformHierarchy::giWorldSource/ Guid;
+    // onto the replayed scene: kind World -> ::tour::transformhierarchy::TransformHierarchy::giWorldSource/ Guid;
     // kind GiVolume -> the addressed definition's SceneGiVolume::bakeSource/Guid.
     // Dangling family refs warn + drop (strict=false reference replay
     // semantics — a broken record must not take the scene down); a
@@ -5735,7 +5735,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 t.hasS = true;
                 t.s = c.vec;
             }
-            if (!c.name.empty() && getNodeName(scene, int(target)) != c.name)
+            if (!c.name.empty() && ::tour::transformhierarchy::getNodeName(scene, int(target)) != c.name)
                 warn("tour: node " + std::to_string(target) + " name mismatch");
         }
         for (auto& [node, t] : triples) {
@@ -5760,11 +5760,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
             }
             m = glm::scale(m, curS);
             scene.localTransform[node] = m;
-            markAsChanged(scene, int(node));
+            ::tour::transformhierarchy::markAsChanged(scene, int(node));
         }
     }
-    MarkAllRootsChanged(scene);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::MarkAllRootsChanged(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     // Wide override pass (Clarisse-style): regex rules in order, later
     // wins. Per-node local commands are MORE specific and win over any
     // wide rule touching the same node+attr (local wins).
@@ -5816,7 +5816,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 continue;
             }
             for (uint32_t n = 0; n < uint32_t(scene.hierarchy.size()); ++n) {
-                const std::string nm = getNodeName(scene, int(n));
+                const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(n));
                 if (nm.empty())
                     continue;
                 bool hit = false;
@@ -5896,25 +5896,25 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     if (localStatic.contains(n))
                         continue;
                     if (r.flag)
-                        MarkSubtreeStatic(scene, int(n));
+                        ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(n));
                     else
-                        ClearSubtreeStatic(scene, int(n));
+                        ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(n));
                     break;
                 case OverrideAttr::VolumetricShadow:
                     if (localVolumetric.contains(n))
                         continue;
                     if (r.flag)
-                        MarkCastsVolumetricShadow(scene, int(n));
+                        ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(n));
                     else
-                        ClearCastsVolumetricShadow(scene, int(n));
+                        ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(n));
                     break;
                 case OverrideAttr::IgnoreSdfBake:
                     if (localIgnoreSdf.contains(n))
                         continue;
                     if (r.flag)
-                        MarkIgnoreSdfBake(scene, int(n));
+                        ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(n));
                     else
-                        ClearIgnoreSdfBake(scene, int(n));
+                        ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(n));
                     break;
                 }
             }
@@ -6007,7 +6007,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             }
         }
         // Render settings (render.* keys — the scene-level postfx look,
-        // see SceneRenderSettings). No blocks: one global record.
+        // see ::tour::transformhierarchy::SceneRenderSettings). No blocks: one global record.
         if (eb.haveRender) {
             scene.renderSettings = eb.render;
             scene.defaultRenderSettings = eb.render;
@@ -6018,7 +6018,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // scene-object reference field (see tour.h's editorSettings note).
     // Resolves AFTER command replay (a "ref k" points into the replayed
     // createdCameras set) + env blocks, into the pak's
-    // TransformHierarchy::defaultCameraNode for the runtime App's spawn framing.
+    // ::tour::transformhierarchy::TransformHierarchy::defaultCameraNode for the runtime App's spawn framing.
     // Dangling refs warn + drop (never fatal — the same discipline as the
     // env blocks); a target that lost its camera link warns + drops too.
     {
@@ -6059,7 +6059,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 }
 
 bool StampGiAssets(Doc& doc,
-                   const TransformHierarchy& scene,
+                   const ::tour::transformhierarchy::TransformHierarchy& scene,
                    const std::vector<uint32_t>& createdGiVolumes,
                    std::string* err,
                    std::vector<std::string>* superseded,
@@ -6418,7 +6418,7 @@ std::string GenerateUuid() {
     return std::string(buf, 32);
 }
 
-bool SetNodeUuid(TransformHierarchy& scene, uint32_t node, const std::string& uuid) {
+bool SetNodeUuid(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, const std::string& uuid) {
     if (node >= scene.hierarchy.size() || uuid.empty())
         return false;
     // Maya setUuid parity: reject a uuid already held by ANOTHER live
@@ -6451,14 +6451,14 @@ static std::vector<std::string> SplitDagPath(const std::string& path) {
     return comps;
 }
 
-std::string DagFullPath(const TransformHierarchy& scene, uint32_t node) {
+std::string DagFullPath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node) {
     if (node >= scene.hierarchy.size())
         return {};
     // Root-to-node components (the unnamed root contributes nothing).
     std::vector<std::string> comps;
     for (int cur = int(node); cur >= 0 && size_t(cur) < scene.hierarchy.size();
          cur = scene.hierarchy[size_t(cur)].parent) {
-        const std::string nm = getNodeName(scene, cur);
+        const std::string nm = ::tour::transformhierarchy::getNodeName(scene, cur);
         if (!nm.empty() || comps.empty() || cur == 0)
             comps.push_back(nm);
     }
@@ -6471,37 +6471,37 @@ std::string DagFullPath(const TransformHierarchy& scene, uint32_t node) {
     return path;
 }
 
-static bool NodeMatchesSuffix(const TransformHierarchy& scene,
+static bool NodeMatchesSuffix(const ::tour::transformhierarchy::TransformHierarchy& scene,
                               uint32_t node,
                               const std::vector<std::string>& comps) {
     if (comps.empty())
         return false;
-    if (getNodeName(scene, int(node)) != comps.back())
+    if (::tour::transformhierarchy::getNodeName(scene, int(node)) != comps.back())
         return false;
     int cur = int(node);
     for (int k = int(comps.size()) - 2; k >= 0; --k) {
         const int p = (cur >= 0 && size_t(cur) < scene.hierarchy.size())
                           ? scene.hierarchy[size_t(cur)].parent
                           : -1;
-        if (p < 0 || getNodeName(scene, p) != comps[size_t(k)])
+        if (p < 0 || ::tour::transformhierarchy::getNodeName(scene, p) != comps[size_t(k)])
             return false;
         cur = p;
     }
     return true;
 }
 
-std::string DagShortestUniquePath(const TransformHierarchy& scene, uint32_t node) {
+std::string DagShortestUniquePath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node) {
     // Maya partialPathName: shortest suffix that still names the node
     // uniquely; the bare name when it already does; empty when even the
     // full path is ambiguous.
     if (node >= scene.hierarchy.size())
         return {};
-    const std::string leaf = getNodeName(scene, int(node));
+    const std::string leaf = ::tour::transformhierarchy::getNodeName(scene, int(node));
     if (leaf.empty())
         return {};
     size_t unique = 0;
     for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-        if (IsLiveSlot(scene, n) && getNodeName(scene, int(n)) == leaf && ++unique > 1)
+        if (::tour::transformhierarchy::IsLiveSlot(scene, n) && ::tour::transformhierarchy::getNodeName(scene, int(n)) == leaf && ++unique > 1)
             break;
     if (unique == 1)
         return leaf;
@@ -6510,7 +6510,7 @@ std::string DagShortestUniquePath(const TransformHierarchy& scene, uint32_t node
         std::vector<std::string> suffix(comps.end() - len, comps.end());
         size_t count = 0;
         for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-            if (IsLiveSlot(scene, n) && NodeMatchesSuffix(scene, n, suffix) && ++count > 1)
+            if (::tour::transformhierarchy::IsLiveSlot(scene, n) && NodeMatchesSuffix(scene, n, suffix) && ++count > 1)
                 break;
         if (count == 1) {
             std::string out;
@@ -6525,7 +6525,7 @@ std::string DagShortestUniquePath(const TransformHierarchy& scene, uint32_t node
     return {};
 }
 
-static bool MatchDagPathSuffix(const TransformHierarchy& scene,
+static bool MatchDagPathSuffix(const ::tour::transformhierarchy::TransformHierarchy& scene,
                                const std::string& path,
                                uint32_t& out) {
     const std::vector<std::string> comps = SplitDagPath(path);
@@ -6533,7 +6533,7 @@ static bool MatchDagPathSuffix(const TransformHierarchy& scene,
         return false;
     bool found = false;
     for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
-        if (!IsLiveSlot(scene, n) || !NodeMatchesSuffix(scene, n, comps))
+        if (!::tour::transformhierarchy::IsLiveSlot(scene, n) || !NodeMatchesSuffix(scene, n, comps))
             continue;
         if (found)
             return false; // ambiguous suffix, never choose first
@@ -6543,13 +6543,13 @@ static bool MatchDagPathSuffix(const TransformHierarchy& scene,
     return found;
 }
 
-bool ResolveDagPath(const TransformHierarchy& scene, const std::string& path, uint32_t& out) {
+bool ResolveDagPath(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& path, uint32_t& out) {
     if (path.empty() || path.find('/') == std::string::npos)
         return false;
     return MatchDagPathSuffix(scene, path, out);
 }
 
-bool ResolveParentTarget(const TransformHierarchy& scene, const std::string& ref, uint32_t& out) {
+bool ResolveParentTarget(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& ref, uint32_t& out) {
     if (ref.empty())
         return false;
     // 32-hex reads as a uuid first (writer prefers it for unnamed
@@ -6578,7 +6578,7 @@ bool ResolveParentTarget(const TransformHierarchy& scene, const std::string& ref
     return ResolveDeleteTarget(scene, {}, ref, UINT32_MAX, out);
 }
 
-bool ResolveDeleteTarget(const TransformHierarchy& scene,
+bool ResolveDeleteTarget(const ::tour::transformhierarchy::TransformHierarchy& scene,
                          const std::string& uuid,
                          const std::string& name,
                          uint32_t idFallback,
@@ -6597,7 +6597,7 @@ bool ResolveDeleteTarget(const TransformHierarchy& scene,
     if (!name.empty()) {
         std::vector<uint32_t> hits;
         for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-            if (IsLiveSlot(scene, n) && getNodeName(scene, int(n)) == name)
+            if (::tour::transformhierarchy::IsLiveSlot(scene, n) && ::tour::transformhierarchy::getNodeName(scene, int(n)) == name)
                 hits.push_back(n);
         if (hits.size() == 1) {
             out = hits[0];
@@ -6609,7 +6609,7 @@ bool ResolveDeleteTarget(const TransformHierarchy& scene,
             return true;
         // 3. id as disambiguator: valid and still naming this node.
         if (idFallback != UINT32_MAX && idFallback < scene.hierarchy.size() &&
-            getNodeName(scene, int(idFallback)) == name) {
+            ::tour::transformhierarchy::getNodeName(scene, int(idFallback)) == name) {
             out = idFallback;
             return true;
         }

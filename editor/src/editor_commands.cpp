@@ -39,7 +39,7 @@ namespace editor {
 // preview and the borrowed renderer must see the same current paths.
 void EditorApp::ApplyGiAssetBindingsToScene() {
     if (m_world) {
-        TransformHierarchy& liveScene = m_world->m_hierarchy;
+        ::tour::transformhierarchy::TransformHierarchy& liveScene = m_world->m_hierarchy;
         liveScene.giWorldSource.clear();
         liveScene.giWorldGuid.clear();
         liveScene.giWorldInputHash.clear();
@@ -114,8 +114,8 @@ void EditorApp::WriteLocalTRS(uint32_t node,
     if (!transform::Finite(candidate))
         return;
     m_world->m_hierarchy.localTransform[node] = candidate;
-    markAsChanged(m_world->m_hierarchy, int(node));
-    recalculateGlobalTransforms(m_world->m_hierarchy);
+    ::tour::transformhierarchy::markAsChanged(m_world->m_hierarchy, int(node));
+    ::tour::transformhierarchy::recalculateGlobalTransforms(m_world->m_hierarchy);
 }
 
 // Current shared-material attr value (matches tour ApplyMatAttr fields).
@@ -334,7 +334,7 @@ int EditorApp::PageMatToWorld(uint32_t poolIdx) const {
 void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     switch (c.verb) {
     case EditVerb::Rename: {
         const std::string& name = forward ? c.afterText : c.beforeText;
@@ -366,8 +366,8 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 break;
             scene.localTransform[c.node] = c.beforeMat;
         }
-        markAsChanged(scene, int(c.node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(c.node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
         break;
     }
     case EditVerb::AssignMaterial: {
@@ -389,33 +389,33 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     case EditVerb::SetNoLightmap: {
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkNoLightmap(scene, int(c.node));
+            ::tour::transformhierarchy::MarkNoLightmap(scene, int(c.node));
         else
-            ClearNoLightmap(scene, int(c.node));
+            ::tour::transformhierarchy::ClearNoLightmap(scene, int(c.node));
         break;
     }
     case EditVerb::SetLightmap: {
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkLightmap(scene, int(c.node));
+            ::tour::transformhierarchy::MarkLightmap(scene, int(c.node));
         else
-            ClearLightmap(scene, int(c.node));
+            ::tour::transformhierarchy::ClearLightmap(scene, int(c.node));
         break;
     }
     case EditVerb::SetDitherCloseup: {
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkDitherCloseup(scene, int(c.node));
+            ::tour::transformhierarchy::MarkDitherCloseup(scene, int(c.node));
         else
-            ClearDitherCloseup(scene, int(c.node));
+            ::tour::transformhierarchy::ClearDitherCloseup(scene, int(c.node));
         break;
     }
     case EditVerb::SetCastsVolumetricShadow: {
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkCastsVolumetricShadow(scene, int(c.node));
+            ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(c.node));
         else
-            ClearCastsVolumetricShadow(scene, int(c.node));
+            ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(c.node));
         // The flag feeds the world's item-flag classification (the
         // CastVolumetricShadow iterator bit) - refresh the draw state
         // so the live renderer's caster walk sees the flip.
@@ -425,9 +425,9 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     case EditVerb::SetIgnoreSdfBake: {
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkIgnoreSdfBake(scene, int(c.node));
+            ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(c.node));
         else
-            ClearIgnoreSdfBake(scene, int(c.node));
+            ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(c.node));
         break;
     }
     case EditVerb::SetVisibility: {
@@ -436,20 +436,20 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
         RestoreIsolation();
         const bool hidden = forward ? c.afterFlag : c.beforeFlag;
         if (hidden)
-            MarkHidden(scene, int(c.node));
+            ::tour::transformhierarchy::MarkHidden(scene, int(c.node));
         else
-            ClearHidden(scene, int(c.node));
+            ::tour::transformhierarchy::ClearHidden(scene, int(c.node));
         break;
     }
     case EditVerb::SetStatic: {
-        // Whole-tree static mark (TransformHierarchy::staticRoot): frozen transforms
+        // Whole-tree static mark (::tour::transformhierarchy::TransformHierarchy::staticRoot): frozen transforms
         // after the initial build + mega-mesh collapse eligibility.
         // Mark/Clear rebuild the derived staticNode cache.
         const bool v = forward ? c.afterFlag : c.beforeFlag;
         if (v)
-            MarkSubtreeStatic(scene, int(c.node));
+            ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(c.node));
         else
-            ClearSubtreeStatic(scene, int(c.node));
+            ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(c.node));
         break;
     }
     case EditVerb::Parent: {
@@ -783,7 +783,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
 // Created lights (point/spot).
 //
 // A created light is a WORLD node appended to the live scene plus a
-// SceneLight definition in the primary cluster's lights pool, linked
+// ::tour::transformhierarchy::SceneLight definition in the primary cluster's lights pool, linked
 // through world lightLocations — so gizmos (RecordGizmoPass), the
 // inspector (FindNodeLight), the outliner tags and the cooked-lights
 // census all pick it up with no special cases. Undo removes the node
@@ -808,8 +808,8 @@ std::string EditorApp::UniqueLightName(bool spot) const {
     int n = 1;
     if (m_world)
         for (const LightRow& row : m_world->m_hierarchy.tables.lights) {
-            const ::SceneLight* L = FindNodeLight(row.node, nullptr);
-            if (L && (L->type == ::SceneLight::Type::Spot) == spot)
+            const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(row.node, nullptr);
+            if (L && (L->type == ::tour::transformhierarchy::SceneLight::Type::Spot) == spot)
                 ++n;
         }
     return std::string(base) + "_" + std::to_string(n);
@@ -883,7 +883,7 @@ std::string EditorApp::UniqueGiVolumeName() const {
             const std::string want = "GIVolume_" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 break;
             ++n;
@@ -919,7 +919,7 @@ std::string EditorApp::UniqueCubemapName() const {
             const std::string want = "Cube_" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 break;
             ++n;
@@ -957,7 +957,7 @@ std::string EditorApp::UniqueCameraName() const {
             const std::string want = "Camera_" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 break;
             ++n;
@@ -999,7 +999,7 @@ std::string EditorApp::UniqueAudioSourceName() const {
                 n == 1 ? std::string("AudioSource") : "AudioSource" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 return want;
             ++n;
@@ -1040,7 +1040,7 @@ std::string EditorApp::UniqueAudioRoomName() const {
                 n == 1 ? std::string("AudioRoom") : "AudioRoom" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 return want;
             ++n;
@@ -1057,7 +1057,7 @@ std::string EditorApp::UniqueLocatorName() const {
             const std::string want = "Locator_" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 break;
             ++n;
@@ -1074,7 +1074,7 @@ std::string EditorApp::UniqueTerrainName() const {
             const std::string want = "Terrain_" + std::to_string(n);
             bool taken = false;
             for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+                taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
             if (!taken)
                 break;
             ++n;
@@ -1107,7 +1107,7 @@ std::string EditorApp::UniqueCopyName(const std::string& base) const {
         const std::string want = prefix + "_" + std::to_string(n);
         bool taken = false;
         for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-            taken = getNodeName(m_world->m_hierarchy, int(i)) == want;
+            taken = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == want;
         if (!taken)
             return want;
     }
@@ -1145,7 +1145,7 @@ bool EditorApp::CreateCmdEmitsInTour(const EditorApp& app, const EditCmd& h) {
     // recorded creation-time parent.
     if (!app.m_world)
         return false;
-    const TransformHierarchy& scene = app.m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = app.m_world->m_hierarchy;
     const uint32_t created = h.node;
     if (created == UINT32_MAX || created >= scene.hierarchy.size())
         return false;
@@ -1205,7 +1205,7 @@ uint32_t EditorApp::CreateEmitParent(const EditorApp& app, const EditCmd& h) {
     // own no cluster id — their Parent lines could never persist).
     if (!app.m_world)
         return UINT32_MAX;
-    const TransformHierarchy& scene = app.m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = app.m_world->m_hierarchy;
     if (h.node == UINT32_MAX || h.node >= scene.hierarchy.size())
         return UINT32_MAX;
     const int p = scene.hierarchy[h.node].parent;
@@ -1232,7 +1232,7 @@ bool EditorApp::IsCreatedChild(const EditorApp& app, uint32_t childNode) {
 bool EditorApp::ParentResolvesInTour(const EditorApp& app, uint32_t parentSlot) {
     if (!app.m_world)
         return false;
-    const TransformHierarchy& scene = app.m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = app.m_world->m_hierarchy;
     if (parentSlot == UINT32_MAX || parentSlot >= scene.hierarchy.size())
         return false;
     if (parentSlot == 0)
@@ -1371,7 +1371,7 @@ void EditorApp::DraftCreateAudioSource() {
     Do(c);
 }
 
-bool EditorApp::IsLocatorNode(const TransformHierarchy& scene, uint32_t node) {
+bool EditorApp::IsLocatorNode(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node) {
     // The "locator" definition: a bare transform — no type link of any
     // kind. This is the INVERSE of the contains-chain the outliner uses
     // for tags; it catches editor-created locators, imported glTF empty
@@ -1417,7 +1417,7 @@ void EditorApp::DraftCreateSpatialVolume() {
     for (uint32_t suffix = 2;; ++suffix) {
         bool taken = false;
         for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size(); ++i)
-            if (getNodeName(m_world->m_hierarchy, int(i)) == name) {
+            if (::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == name) {
                 taken = true;
                 break;
             }
@@ -1454,7 +1454,7 @@ void EditorApp::FinishSpatialVolumeBrush() {
     for (uint32_t suffix = 2;; ++suffix) {
         bool taken = false;
         for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size(); ++i)
-            if (getNodeName(m_world->m_hierarchy, int(i)) == name) {
+            if (::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(i)) == name) {
                 taken = true;
                 break;
             }
@@ -1478,7 +1478,7 @@ void EditorApp::DraftCreateLocator() {
         return;
     }
     // A locator is a Create Transform with a meaningful default name —
-    // the NAME is the identity game code will look up (findNodeByName).
+    // the NAME is the identity game code will look up (::tour::transformhierarchy::findNodeByName).
     // The tour verb is createNode -at transform; the pak scene blob
     // serializes the node's hierarchy row + transform + name with ZERO
     // payload, so it round-trips with no format change.
@@ -1502,7 +1502,7 @@ void EditorApp::DraftCreateLocator() {
 void EditorApp::ExecCreateLight(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -1523,17 +1523,17 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
     // pak unloads leave them alone and the scene cluster stays pure cooked
     // content. FindNodeLight resolves world lights through lightLocations
     // -> cluster + handle, so nothing downstream changes.
-    ::SceneLight def{};
-    def.type = c.lightType == 2u ? ::SceneLight::Type::Spot : ::SceneLight::Type::Point;
+    ::tour::transformhierarchy::SceneLight def{};
+    def.type = c.lightType == 2u ? ::tour::transformhierarchy::SceneLight::Type::Spot : ::tour::transformhierarchy::SceneLight::Type::Point;
     def.color = c.lightColor;
     def.intensity = std::max(c.lightIntensity, 0.0f);
     def.range = std::max(c.lightRange, 0.0f);
     def.innerConeAngle = glm::radians(std::clamp(c.lightInnerDeg, 0.0f, 89.0f));
     def.outerConeAngle = glm::radians(std::clamp(c.lightOuterDeg, 0.0f, 89.0f));
     if (c.lightStatic)
-        def.flags |= ::SceneLight::kSceneLightFlag_Static;
-    if (c.lightShadow && def.type != ::SceneLight::Type::Directional)
-        def.flags |= ::SceneLight::kSceneLightFlag_CastShadow;
+        def.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    if (c.lightShadow && def.type != ::tour::transformhierarchy::SceneLight::Type::Directional)
+        def.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
     def.name = c.afterText;
     tour::WorldPage* cl = &m_world->EnsureDynamicPage(m_context.get());
     auto handle = cl->lights.create(std::move(def));
@@ -1542,8 +1542,8 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
     SetLight(scene, uint32_t(created), worldLightIdx);
     if (m_replayingTour)
         m_tourCreatedNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(buf,
@@ -1564,12 +1564,12 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
 void EditorApp::RetireCreatedNode(uint32_t n) {
     if (!m_world || n == UINT32_MAX || n >= m_world->m_hierarchy.hierarchy.size())
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
-    if (!IsNodeAlive(scene, n))
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    if (!::tour::transformhierarchy::IsNodeAlive(scene, n))
         return; // already retired (double undo): no-op
     const int p = scene.hierarchy[n].parent;
-    UnlinkNodeFromParent(scene, int(n));
-    RetireNodeSlot(scene, n);
+    ::tour::transformhierarchy::UnlinkNodeFromParent(scene, int(n));
+    ::tour::transformhierarchy::RetireNodeSlot(scene, n);
     // World draw caches (the ExecDelete discipline): the retired slot
     // keeps its flags[]/drawItems entries otherwise — flat iteration
     // must never see it again.
@@ -1581,13 +1581,13 @@ void EditorApp::RetireCreatedNode(uint32_t n) {
             m_world->itemFlags.erase(m_world->itemFlags.begin() + ptrdiff_t(i));
         }
     m_world->RebuildDrawOrder();
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     // Selection scrub: a retired id must not stay selected.
     for (size_t i = m_selection.size(); i-- > 0;)
         if (m_selection[i] == n)
             m_selection.erase(m_selection.begin() + ptrdiff_t(i));
     if (m_selected == n)
-        m_selected = (p >= 0 && IsNodeAlive(scene, uint32_t(p)))
+        m_selected = (p >= 0 && ::tour::transformhierarchy::IsNodeAlive(scene, uint32_t(p)))
                          ? uint32_t(p)
                          : (m_selection.empty() ? UINT32_MAX : m_selection.back());
 }
@@ -1595,7 +1595,7 @@ void EditorApp::RetireCreatedNode(uint32_t n) {
 void EditorApp::ExecUncreateLight(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -1621,7 +1621,7 @@ void EditorApp::ExecUncreateLight(EditCmd& c) {
     } else {
         // Children live under the node: the slot must stay alive for
         // them — tombstone (hide + detach) as before.
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveLight(scene, n);
         Log("Undid light creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (pool entry retained).");
@@ -1632,7 +1632,7 @@ void EditorApp::ExecUncreateLight(EditCmd& c) {
 // Created cameras.
 //
 // A created camera is a WORLD node appended to the live scene plus a
-// SceneCamera lens definition in the primary cluster's cameras pool,
+// ::tour::transformhierarchy::SceneCamera lens definition in the primary cluster's cameras pool,
 // linked through world cameraLocations — so gizmos, the inspector, the
 // outliner tags and the look-through path all pick it up with no special
 // cases. Undo removes the node when it is still the childless tail (ids
@@ -1645,7 +1645,7 @@ void EditorApp::ExecUncreateLight(EditCmd& c) {
 void EditorApp::ExecCreateCamera(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -1667,9 +1667,9 @@ void EditorApp::ExecCreateCamera(EditCmd& c) {
     // runtime-created entities live there — see ExecCreateLight).
     // FindNodeCamera resolves world cameras through cameraLocations ->
     // cluster + handle.
-    ::SceneCamera def{};
-    def.projection = (c.camProjection != 0) ? ::SceneCamera::Projection::Orthographic
-                                            : ::SceneCamera::Projection::Perspective;
+    ::tour::transformhierarchy::SceneCamera def{};
+    def.projection = (c.camProjection != 0) ? ::tour::transformhierarchy::SceneCamera::Projection::Orthographic
+                                            : ::tour::transformhierarchy::SceneCamera::Projection::Perspective;
     def.fovYDeg = std::clamp(c.camFovY, 1.0f, 179.0f);
     def.nearClip = std::max(c.camNear, 1e-4f);
     def.farClip = std::max(c.camFar, def.nearClip * 1.1f + 1e-3f);
@@ -1682,8 +1682,8 @@ void EditorApp::ExecCreateCamera(EditCmd& c) {
     SetCamera(scene, uint32_t(created), worldCamIdx);
     if (m_replayingTour)
         m_tourCreatedCameraNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(buf,
@@ -1698,7 +1698,7 @@ void EditorApp::ExecCreateCamera(EditCmd& c) {
 void EditorApp::ExecUncreateCamera(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -1722,7 +1722,7 @@ void EditorApp::ExecUncreateCamera(EditCmd& c) {
         Log("Undid camera creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
         // Children live under the node: tombstone (hide + detach).
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveCamera(scene, n);
         Log("Undid camera creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (pool entry retained).");
@@ -1751,7 +1751,7 @@ void EditorApp::ExecUncreateCamera(EditCmd& c) {
 void EditorApp::ExecCreateAudioSource(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -1781,8 +1781,8 @@ void EditorApp::ExecCreateAudioSource(EditCmd& c) {
     SetAudioSource(scene, uint32_t(created), payload);
     if (m_replayingTour)
         m_tourCreatedAudioNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(buf,
@@ -1796,7 +1796,7 @@ void EditorApp::ExecCreateAudioSource(EditCmd& c) {
 void EditorApp::ExecUncreateAudioSource(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -1811,7 +1811,7 @@ void EditorApp::ExecUncreateAudioSource(EditCmd& c) {
         Log("Undid audio source creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
         // Children live under the node: tombstone (hide + detach).
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveAudioSource(scene, n);
         Log("Undid audio source creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (payload retained in the command).");
@@ -1852,7 +1852,7 @@ void EditorApp::DraftCreateAudioRoom() {
 void EditorApp::ExecCreateAudioRoom(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -1883,8 +1883,8 @@ void EditorApp::ExecCreateAudioRoom(EditCmd& c) {
     tour::transformhierarchy::SetAudioRoom(scene, uint32_t(created), payload);
     if (m_replayingTour)
         m_tourCreatedAudioRoomNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(
@@ -1895,7 +1895,7 @@ void EditorApp::ExecCreateAudioRoom(EditCmd& c) {
 void EditorApp::ExecUncreateAudioRoom(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -1905,7 +1905,7 @@ void EditorApp::ExecUncreateAudioRoom(EditCmd& c) {
         RetireCreatedNode(n);
         Log("Undid audio room creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         tour::transformhierarchy::RemoveAudioRoom(scene, n);
         Log("Undid audio room creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (payload retained in the command).");
@@ -1954,7 +1954,7 @@ void EditorApp::DraftCreateGiVolume() {
 void EditorApp::ExecCreateGiVolume(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -1986,8 +1986,8 @@ void EditorApp::ExecCreateGiVolume(EditCmd& c) {
     SetGiVolume(scene, uint32_t(created), def);
     if (m_replayingTour)
         m_tourCreatedGiVolumeNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(
@@ -1998,7 +1998,7 @@ void EditorApp::ExecCreateGiVolume(EditCmd& c) {
 void EditorApp::ExecUncreateGiVolume(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -2011,7 +2011,7 @@ void EditorApp::ExecUncreateGiVolume(EditCmd& c) {
         Log("Undid GI volume creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
         // Children live under the node: tombstone (hide + detach).
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveGiVolume(scene, n);
         Log("Undid GI volume creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (def retained in the command).");
@@ -2034,7 +2034,7 @@ void EditorApp::ExecUncreateGiVolume(EditCmd& c) {
 uint32_t EditorApp::FindExportSettingsNode() const {
     if (!m_world)
         return UINT32_MAX;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     // The FIRST in node id order = THE one (the singleton rule; the
     // auto-seed keeps it at exactly one — duplicates only via hand
     // edits or referenced scenes, first wins like every consumer).
@@ -2056,7 +2056,7 @@ const SceneExportSettings& EditorApp::ExportCfg() const {
     static const SceneExportSettings kDefaults{};
     if (!m_world)
         return kDefaults;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = FindExportSettingsNode();
     if (n == UINT32_MAX)
         return kDefaults;
@@ -2092,7 +2092,7 @@ void EditorApp::DraftCreateExportSettings() {
 void EditorApp::ExecCreateExportSettings(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -2110,8 +2110,8 @@ void EditorApp::ExecCreateExportSettings(EditCmd& c) {
     SetExport(scene, uint32_t(created), SceneExportSettings{});
     if (m_replayingTour)
         m_tourCreatedExportNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     char buf[160];
     std::snprintf(buf,
                   sizeof(buf),
@@ -2124,7 +2124,7 @@ void EditorApp::ExecCreateExportSettings(EditCmd& c) {
 void EditorApp::ExecUncreateExportSettings(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -2138,7 +2138,7 @@ void EditorApp::ExecUncreateExportSettings(EditCmd& c) {
             "; slot retired, ids stable).");
     } else {
         // Children live under the node: tombstone (hide + detach).
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveExport(scene, n);
         Log("Undid exportSettings creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (payload retained in the command).");
@@ -2155,7 +2155,7 @@ bool EditorApp::ReadNodeExportAttr(uint32_t node,
     text.clear();
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindExport(scene, node);
     if (!it)
         return false;
@@ -2229,7 +2229,7 @@ bool EditorApp::WriteNodeExportAttr(uint32_t node,
                                     const std::string& text) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindExport(scene, node);
     if (!it)
         return false;
@@ -2315,7 +2315,7 @@ void EditorApp::DraftCreateCubemap() {
 void EditorApp::ExecCreateCubemap(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -2337,8 +2337,8 @@ void EditorApp::ExecCreateCubemap(EditCmd& c) {
     SetCubemap(scene, uint32_t(created), def);
     if (m_replayingTour)
         m_tourCreatedCubemapNodes.push_back(uint32_t(created));
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     char buf[160];
     std::snprintf(buf,
@@ -2352,7 +2352,7 @@ void EditorApp::ExecCreateCubemap(EditCmd& c) {
 void EditorApp::ExecUncreateCubemap(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -2365,7 +2365,7 @@ void EditorApp::ExecUncreateCubemap(EditCmd& c) {
         Log("Undid cubemap creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
         // Children live under the node: tombstone (hide + detach).
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         RemoveCubemap(scene, n);
         Log("Undid cubemap creation (#" + std::to_string(n) +
             "): hidden, ids kept stable (def retained in the command).");
@@ -2388,7 +2388,7 @@ void EditorApp::ExecUncreateCubemap(EditCmd& c) {
 void EditorApp::ExecDelete(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n == 0 || n >= scene.hierarchy.size())
         return; // 0 = scene root: never a delete target
@@ -2514,14 +2514,14 @@ void EditorApp::ExecDelete(EditCmd& c) {
     }
     RemoveLight(scene, n);
     m_world->RebuildDrawOrder();
-    Log("Deleted '" + getNodeName(scene, int(n)) + "' (#" + std::to_string(n) +
+    Log("Deleted '" + ::tour::transformhierarchy::getNodeName(scene, int(n)) + "' (#" + std::to_string(n) +
         ") — Ctrl+Z restores it.");
 }
 
 void EditorApp::ExecUndelete(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -2589,7 +2589,7 @@ void EditorApp::ExecUndelete(EditCmd& c) {
     if (git != m_terrainGroups.end())
         git->second.deleted = false; // restored: paints/rebuilds live again
     m_selected = n;                  // like creates: restored content selects
-    Log("Undid delete: '" + getNodeName(scene, int(n)) + "' (#" + std::to_string(n) +
+    Log("Undid delete: '" + ::tour::transformhierarchy::getNodeName(scene, int(n)) + "' (#" + std::to_string(n) +
         ") restored.");
 }
 
@@ -2669,7 +2669,7 @@ void EditorApp::DeleteSelection() {
             // ordinary deletes so one rebind covers everything.
             auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), n);
             if (it == m_refPlaceholders.end()) {
-                Log("Delete: '" + getNodeName(m_world->m_hierarchy, int(n)) +
+                Log("Delete: '" + ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n)) +
                     "' is a reference placeholder — remove the reference "
                     "itself (References panel).");
                 continue;
@@ -2683,7 +2683,7 @@ void EditorApp::DeleteSelection() {
         // removed vanishes with the reference — a per-node delete
         // on top would only leave an orphan command behind.
         if (underRefRemoval(n)) {
-            Log("Delete: '" + getNodeName(m_world->m_hierarchy, int(n)) +
+            Log("Delete: '" + ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n)) +
                 "' goes away with its reference (skipped).");
             continue;
         }
@@ -2772,30 +2772,30 @@ void EditorApp::DuplicateSelection() {
         }
         // Same parent, live transform, unique copy name.
         const int parent = m_world->m_hierarchy.hierarchy[t].parent;
-        const std::string name = UniqueCopyName(getNodeName(m_world->m_hierarchy, int(t)));
+        const std::string name = UniqueCopyName(::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(t)));
         glm::vec3 tr, rot, sc;
         ReadLocalTRS(t, tr, rot, sc);
         EditCmd c{};
-        if (const ::SceneLight* L = FindNodeLight(t, nullptr)) {
+        if (const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(t, nullptr)) {
             c.verb = EditVerb::CreateLight;
             c.node2 = parent < 0 ? UINT32_MAX : uint32_t(parent);
             c.afterText = name;
             c.afterVec = tr;
-            c.lightType = (L->type == ::SceneLight::Type::Spot) ? 2u : 1u;
+            c.lightType = (L->type == ::tour::transformhierarchy::SceneLight::Type::Spot) ? 2u : 1u;
             c.lightColor = L->color;
             c.lightIntensity = L->intensity;
             c.lightRange = L->range;
             c.lightInnerDeg = glm::degrees(L->innerConeAngle);
             c.lightOuterDeg = glm::degrees(L->outerConeAngle);
-            c.lightStatic = (L->flags & ::SceneLight::kSceneLightFlag_Static) != 0;
-            c.lightShadow = (L->flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0;
-        } else if (const ::SceneCamera* C = FindNodeCamera(t)) {
+            c.lightStatic = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
+            c.lightShadow = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0;
+        } else if (const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(t)) {
             c.verb = EditVerb::CreateCamera;
             c.node2 = parent < 0 ? UINT32_MAX : uint32_t(parent);
             c.afterText = name;
             c.afterVec = tr;
             c.camRot = rot;
-            c.camProjection = (C->projection == ::SceneCamera::Projection::Orthographic) ? 1u : 0u;
+            c.camProjection = (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic) ? 1u : 0u;
             c.camFovY = C->fovYDeg;
             c.camNear = C->nearClip;
             c.camFar = C->farClip;
@@ -2892,7 +2892,7 @@ void EditorApp::DuplicateSelection() {
 void EditorApp::ExecCreateTransform(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     uint32_t parent = c.node2;
     if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
         parent = DefaultCreateParent();
@@ -2914,8 +2914,8 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
     const uint32_t nameId = uint32_t(scene.nodeNames.size());
     scene.nodeNames.push_back(c.afterText);
     SetNodeNameIndex(scene, uint32_t(created), nameId);
-    markAsChanged(scene, created);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, created);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(created);
     if (m_replayingTour)
         m_tourCreatedTransformNodes.push_back(uint32_t(created));
@@ -2925,7 +2925,7 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
 void EditorApp::ExecUncreateTransform(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
@@ -2938,7 +2938,7 @@ void EditorApp::ExecUncreateTransform(EditCmd& c) {
         RetireCreatedNode(n);
         Log("Undid transform creation (#" + std::to_string(n) + "; slot retired, ids stable).");
     } else {
-        MarkHidden(scene, int(n));
+        ::tour::transformhierarchy::MarkHidden(scene, int(n));
         Log("Undid transform creation (#" + std::to_string(n) + "): hidden, ids kept stable.");
     }
 }
@@ -2961,7 +2961,7 @@ bool EditorApp::ReadNodeLightAttr(uint32_t node,
                   : 4294967295.0;
         return true;
     }
-    const ::SceneLight* L = FindNodeLight(node, nullptr);
+    const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(node, nullptr);
     if (!L)
         return false;
     if (attr == "color") {
@@ -2975,9 +2975,9 @@ bool EditorApp::ReadNodeLightAttr(uint32_t node,
     } else if (attr == "outer") {
         num = double(glm::degrees(L->outerConeAngle));
     } else if (attr == "static") {
-        flag = (L->flags & ::SceneLight::kSceneLightFlag_Static) != 0;
+        flag = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
     } else if (attr == "shadow") {
-        flag = (L->flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0;
+        flag = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0;
     } else if (attr == "name") {
         text = L->name;
     } else if (attr == "cookie") {
@@ -3011,7 +3011,7 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
                                    const std::string& text) {
     if (!m_world)
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     if (attr == "receiverMask") {
         if (node >= scene.hierarchy.size())
             return false;
@@ -3025,7 +3025,7 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
     const auto& loc = m_world->lightLocations[lit->light];
     if (!loc.cluster)
         return false;
-    ::SceneLight* L = loc.cluster->lights.get(loc.handle);
+    ::tour::transformhierarchy::SceneLight* L = loc.cluster->lights.get(loc.handle);
     if (!L)
         return false;
     if (attr == "color") {
@@ -3040,14 +3040,14 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
         L->outerConeAngle = glm::radians(std::clamp(float(num), 0.0f, 89.0f));
     } else if (attr == "static") {
         if (flag)
-            L->flags |= ::SceneLight::kSceneLightFlag_Static;
+            L->flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
         else
-            L->flags &= ~::SceneLight::kSceneLightFlag_Static;
+            L->flags &= ~::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
     } else if (attr == "shadow") {
         if (flag)
-            L->flags |= ::SceneLight::kSceneLightFlag_CastShadow;
+            L->flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
         else
-            L->flags &= ~::SceneLight::kSceneLightFlag_CastShadow;
+            L->flags &= ~::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
     } else if (attr == "name") {
         L->name = text;
         const uint32_t id = uint32_t(scene.nodeNames.size());
@@ -3076,8 +3076,8 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
         else
             r = glm::vec3(v4.x, v4.y, v4.z);
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3213,7 +3213,7 @@ bool EditorApp::ReadNodeGiVolumeAttr(uint32_t node,
     text.clear();
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindGiVolume(scene, node);
     if (!it)
         return false;
@@ -3235,7 +3235,7 @@ bool EditorApp::ReadNodeGiVolumeAttr(uint32_t node,
     } else if (attr == "outside") {
         num = double(def.outsideFade);
     } else if (attr == "name") {
-        text = getNodeName(scene, int(node));
+        text = ::tour::transformhierarchy::getNodeName(scene, int(node));
     } else if (attr == "position" || attr == "rotation" || attr == "size") {
         glm::vec3 t, r, s;
         ReadLocalTRS(node, t, r, s);
@@ -3253,7 +3253,7 @@ bool EditorApp::WriteNodeGiVolumeAttr(uint32_t node,
                                       const std::string& text) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindGiVolume(scene, node);
     if (!it)
         return false;
@@ -3291,8 +3291,8 @@ bool EditorApp::WriteNodeGiVolumeAttr(uint32_t node,
         else
             s = glm::vec3(std::max(v4.x, 1e-3f), std::max(v4.y, 1e-3f), std::max(v4.z, 1e-3f));
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3305,7 +3305,7 @@ bool EditorApp::GiVolumeOBB(uint32_t node,
                             glm::vec3& half) const {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     if (!FindGiVolume(scene, node))
         return false;
     if (node >= scene.globalTransform.size())
@@ -3364,7 +3364,7 @@ bool EditorApp::ReadNodeCubemapAttr(uint32_t node,
     text.clear();
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindCubemap(scene, node);
     if (!it)
         return false;
@@ -3372,7 +3372,7 @@ bool EditorApp::ReadNodeCubemapAttr(uint32_t node,
     if (attr == "radius") {
         num = double(def.radius);
     } else if (attr == "name") {
-        text = getNodeName(scene, int(node));
+        text = ::tour::transformhierarchy::getNodeName(scene, int(node));
     } else if (attr == "position") {
         glm::vec3 t, r, s;
         ReadLocalTRS(node, t, r, s);
@@ -3390,7 +3390,7 @@ bool EditorApp::WriteNodeCubemapAttr(uint32_t node,
                                      const std::string& text) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto it = FindCubemap(scene, node);
     if (!it)
         return false;
@@ -3406,8 +3406,8 @@ bool EditorApp::WriteNodeCubemapAttr(uint32_t node,
         ReadLocalTRS(node, t, r, s);
         t = glm::vec3(v4.x, v4.y, v4.z);
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3422,11 +3422,11 @@ bool EditorApp::ReadNodeCameraAttr(uint32_t node,
     v4 = glm::vec4(0.0f);
     num = 0.0;
     text.clear();
-    const ::SceneCamera* C = FindNodeCamera(node);
+    const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(node);
     if (!C)
         return false;
     if (attr == "projection") {
-        num = (C->projection == ::SceneCamera::Projection::Orthographic) ? 1.0 : 0.0;
+        num = (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic) ? 1.0 : 0.0;
     } else if (attr == "fovY") {
         num = double(C->fovYDeg);
     } else if (attr == "orthoHalfH") {
@@ -3456,19 +3456,19 @@ bool EditorApp::WriteNodeCameraAttr(uint32_t node,
                                     const std::string& text) {
     if (!m_world)
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto cit = FindCamera(scene, node);
     if (!cit || cit->camera >= m_world->cameraLocations.size())
         return false;
     const auto& loc = m_world->cameraLocations[cit->camera];
     if (!loc.cluster)
         return false;
-    ::SceneCamera* C = loc.cluster->cameras.get(loc.handle);
+    ::tour::transformhierarchy::SceneCamera* C = loc.cluster->cameras.get(loc.handle);
     if (!C)
         return false;
     if (attr == "projection") {
-        C->projection = (num >= 0.5) ? ::SceneCamera::Projection::Orthographic
-                                     : ::SceneCamera::Projection::Perspective;
+        C->projection = (num >= 0.5) ? ::tour::transformhierarchy::SceneCamera::Projection::Orthographic
+                                     : ::tour::transformhierarchy::SceneCamera::Projection::Perspective;
     } else if (attr == "fovY") {
         C->fovYDeg = std::clamp(float(num), 1.0f, 179.0f);
     } else if (attr == "orthoHalfH") {
@@ -3493,8 +3493,8 @@ bool EditorApp::WriteNodeCameraAttr(uint32_t node,
         else
             r = glm::vec3(v4.x, v4.y, v4.z);
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3517,7 +3517,7 @@ bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
     text.clear();
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
@@ -3535,7 +3535,7 @@ bool EditorApp::ReadNodeAudioSourceAttr(uint32_t node,
     } else if (attr == "name") {
         // The NODE's name (the payload carries none) — the camera
         // pattern: the rename re-indexes nodeNames on write.
-        text = getNodeName(scene, int(node));
+        text = ::tour::transformhierarchy::getNodeName(scene, int(node));
     } else if (attr == "position") {
         glm::vec3 t, r, s;
         ReadLocalTRS(node, t, r, s);
@@ -3554,7 +3554,7 @@ bool EditorApp::WriteNodeAudioSourceAttr(uint32_t node,
                                          const std::string& text) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
@@ -3583,8 +3583,8 @@ bool EditorApp::WriteNodeAudioSourceAttr(uint32_t node,
         ReadLocalTRS(node, t, r, s);
         t = glm::vec3(v4.x, v4.y, v4.z);
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3607,7 +3607,7 @@ bool EditorApp::ReadNodeAudioRoomAttr(uint32_t node,
     text.clear();
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const tour::transformhierarchy::AudioRoomRow* row =
         tour::transformhierarchy::FindAudioRoom(scene, node);
     if (!row)
@@ -3630,7 +3630,7 @@ bool EditorApp::ReadNodeAudioRoomAttr(uint32_t node,
     } else if (attr == "transitionSeconds") {
         num = double(def.transitionSeconds);
     } else if (attr == "name") {
-        text = getNodeName(scene, int(node));
+        text = ::tour::transformhierarchy::getNodeName(scene, int(node));
     } else if (attr == "position" || attr == "rotation" || attr == "size") {
         glm::vec3 t, r, s;
         ReadLocalTRS(node, t, r, s);
@@ -3654,7 +3654,7 @@ bool EditorApp::WriteNodeAudioRoomAttr(uint32_t node,
                                        const std::string& text) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     tour::transformhierarchy::AudioRoomRow* row =
         tour::transformhierarchy::FindAudioRoom(scene, node);
     if (!row)
@@ -3694,8 +3694,8 @@ bool EditorApp::WriteNodeAudioRoomAttr(uint32_t node,
         else
             s = glm::max(glm::vec3(v4.x, v4.y, v4.z), glm::vec3(1e-3f));
         scene.localTransform[node] = LocalMatrixFromTRS(t, r, s);
-        markAsChanged(scene, int(node));
-        recalculateGlobalTransforms(scene);
+        ::tour::transformhierarchy::markAsChanged(scene, int(node));
+        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     } else {
         return false;
     }
@@ -3713,7 +3713,7 @@ void EditorApp::AddNodeAudioSound(uint32_t node,
     // window (the tour parser enforces the same).
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return;
@@ -3738,7 +3738,7 @@ bool EditorApp::RemoveNodeAudioSound(uint32_t node,
     // False when no such slot existed (a no-op remove).
     if (!m_world)
         return false;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     AudioSourceRow* row = FindAudioSource(scene, node);
     if (!row)
         return false;
@@ -4197,7 +4197,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         if (cn < 0)
             return false;
         out.node = uint32_t(cn);
-        out.name = getNodeName(app.m_world->m_hierarchy, int(c.node));
+        out.name = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(c.node));
         // The LOGICAL TARGET KEY (Item 6): record the node's uuid when
         // it holds one (the save-time pre-pass mints them for
         // ambiguous/unnamed targets; the identity map emits the uuid
@@ -4212,8 +4212,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     auto parentRefFor = [&](uint32_t worldParent) {
         if (!app.m_world || worldParent >= app.m_world->m_hierarchy.hierarchy.size())
             return std::string();
-        const TransformHierarchy& scene = app.m_world->m_hierarchy;
-        const std::string nm = getNodeName(scene, int(worldParent));
+        const ::tour::transformhierarchy::TransformHierarchy& scene = app.m_world->m_hierarchy;
+        const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(worldParent));
         if (!nm.empty()) {
             const std::string p = smvk::tour::DagShortestUniquePath(scene, worldParent);
             if (!p.empty())
@@ -4465,7 +4465,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.verb = smvk::tour::Verb::Parent;
         out.node2 = uint32_t(pn);
         out.parentRef = parentRefFor(c.node2);
-        out.name = getNodeName(app.m_world->m_hierarchy, int(c.node));
+        out.name = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(c.node));
         return true;
     }
     case EditVerb::CreateLight: {
@@ -4475,7 +4475,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const uint32_t created = c.node;
         if (created == UINT32_MAX || created >= app.m_world->m_hierarchy.hierarchy.size())
             return false;
-        const ::SceneLight* L = app.FindNodeLight(created, nullptr);
+        const ::tour::transformhierarchy::SceneLight* L = app.FindNodeLight(created, nullptr);
         if (!L)
             return false; // detached (tombstoned): nothing to persist
         // Parent = the LIVE parent (reparents ride the create line
@@ -4497,18 +4497,18 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         const glm::vec3 t = glm::vec3(app.m_world->m_hierarchy.localTransform[created][3]);
         out.verb = smvk::tour::Verb::CreateNode;
-        out.nodeType = (L->type == ::SceneLight::Type::Spot) ? "spotLight" : "pointLight";
+        out.nodeType = (L->type == ::tour::transformhierarchy::SceneLight::Type::Spot) ? "spotLight" : "pointLight";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
         out.text = L->name;
         out.vec = t;
-        out.vec4 = glm::vec4(L->type == ::SceneLight::Type::Spot ? 2.0f : 1.0f,
+        out.vec4 = glm::vec4(L->type == ::tour::transformhierarchy::SceneLight::Type::Spot ? 2.0f : 1.0f,
                              L->intensity,
                              L->range,
                              glm::degrees(L->innerConeAngle));
         out.number = double(glm::degrees(L->outerConeAngle));
-        out.flag = (L->flags & ::SceneLight::kSceneLightFlag_Static) != 0;
-        out.node2 = (L->flags & ::SceneLight::kSceneLightFlag_CastShadow) != 0 ? 1u : 0u;
+        out.flag = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
+        out.node2 = (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0 ? 1u : 0u;
         return true;
     }
     case EditVerb::CreateTerrain: {
@@ -4584,7 +4584,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.nodeType = "transform";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.vec4 = glm::vec4(r, 0.0f);
         out.svec = s;
@@ -4657,7 +4657,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.nodeType = "givolume";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.svec = glm::vec3(std::max(s.x, 1e-3f), std::max(s.y, 1e-3f), std::max(s.z, 1e-3f));
         out.vec4 = glm::vec4(float(cvit->volume.priority),
@@ -4727,7 +4727,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.nodeType = "cubemap";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.number = double(cmit->cubemap.radius);
         return true;
@@ -4757,7 +4757,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const uint32_t created = c.node;
         if (created == UINT32_MAX || created >= app.m_world->m_hierarchy.hierarchy.size())
             return false;
-        const ::SceneCamera* C = app.FindNodeCamera(created);
+        const ::tour::transformhierarchy::SceneCamera* C = app.FindNodeCamera(created);
         if (!C)
             return false; // detached (tombstoned): nothing to persist
         if (app.m_deletedNodes.contains(created))
@@ -4780,10 +4780,10 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.nodeType = "camera";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.svec = r;
-        out.vec4 = glm::vec4(C->projection == ::SceneCamera::Projection::Orthographic ? 1.0f : 0.0f,
+        out.vec4 = glm::vec4(C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic ? 1.0f : 0.0f,
                              C->fovYDeg,
                              C->nearClip,
                              C->farClip);
@@ -4839,7 +4839,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.verb = smvk::tour::Verb::CreateAudioSource;
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         return true;
     }
@@ -4916,7 +4916,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         out.verb = smvk::tour::Verb::CreateAudioRoom;
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.svec = s; // FULL extents (the scale channel)
         return true;
@@ -5041,7 +5041,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // The main scene root is addressed by numeric parent 0; a
         // symbolic root path is not replayable in a standalone .tour.
         out.parentRef = liveParent == 0 ? std::string{} : parentRefFor(liveParent);
-        out.text = getNodeName(app.m_world->m_hierarchy, int(created));
+        out.text = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         return true;
     }
@@ -5530,7 +5530,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // kept). Covers Delete targets AND symbolic parent targets (a
     // parent addressed by uuid must exist in the file) — named parents
     // resolve by name and need nothing.
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     auto held = [&](const std::string& hex, uint32_t except) {
         for (uint32_t n = 0; n < scene.metadata.size(); ++n) {
             const std::string& u = scene.metadata[n].uuid;
@@ -5544,7 +5544,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             return;
         // Named nodes ride names/paths in the symbolic -p slot — only
         // UNNAMED targets need a recorded uuid to stay addressable.
-        if (!getNodeName(scene, int(wnode)).empty())
+        if (!::tour::transformhierarchy::getNodeName(scene, int(wnode)).empty())
             return;
         if ((!GetNodeUuid(scene, wnode).empty()))
             return;
@@ -5572,11 +5572,11 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             return; // already keyed
         if (WorldToCluster(wnode) < 0)
             return; // editor-created: nothing to address
-        const std::string nm = getNodeName(scene, int(wnode));
+        const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(wnode));
         if (!nm.empty()) {
             size_t hits = 0;
             for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-                if (getNodeName(scene, int(n)) == nm)
+                if (::tour::transformhierarchy::getNodeName(scene, int(n)) == nm)
                     ++hits;
             if (hits <= 1)
                 return; // unique name: the -name key resolves it
@@ -5651,7 +5651,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         u.verb = smvk::tour::Verb::SetUuid;
         u.node = uint32_t(WorldToCluster(wnode));
         u.uuid = GetNodeUuid(scene, wnode);
-        u.name = getNodeName(scene, int(wnode));
+        u.name = ::tour::transformhierarchy::getNodeName(scene, int(wnode));
         doc.commands.push_back(std::move(u));
     }
     // Save-time coalescing: only the surviving state per class lands
@@ -5880,7 +5880,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
     // lane is tc.parentRef).
     auto resolveTarget = [&](const smvk::tour::Command& tc, uint32_t& worldNode) -> bool {
         if (!tc.uuid.empty()) {
-            const TransformHierarchy& ws = app.m_world->m_hierarchy;
+            const ::tour::transformhierarchy::TransformHierarchy& ws = app.m_world->m_hierarchy;
             for (uint32_t n = 0; n < ws.metadata.size(); ++n)
                 if (n < ws.hierarchy.size() && ws.metadata[n].uuid == tc.uuid) {
                     worldNode = n;
@@ -5906,7 +5906,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
             return false;
         out.verb = EditVerb::Rename;
         out.afterText = tc.text;
-        out.beforeText = getNodeName(app.m_world->m_hierarchy, int(node));
+        out.beforeText = ::tour::transformhierarchy::getNodeName(app.m_world->m_hierarchy, int(node));
         return true;
     case smvk::tour::Verb::SetTranslate:
         if (!needNode())
@@ -5994,14 +5994,14 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
             return false;
         out.verb = EditVerb::SetCastsVolumetricShadow;
         out.afterFlag = tc.flag;
-        out.beforeFlag = IsCastsVolumetricShadowNode(app.m_world->m_hierarchy, int(node));
+        out.beforeFlag = ::tour::transformhierarchy::IsCastsVolumetricShadowNode(app.m_world->m_hierarchy, int(node));
         return true;
     case smvk::tour::Verb::SetIgnoreSdfBake:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetIgnoreSdfBake;
         out.afterFlag = tc.flag;
-        out.beforeFlag = IsIgnoreSdfBakeNode(app.m_world->m_hierarchy, int(node));
+        out.beforeFlag = ::tour::transformhierarchy::IsIgnoreSdfBakeNode(app.m_world->m_hierarchy, int(node));
         return true;
     case smvk::tour::Verb::SetVisibility:
         if (!needNode())
@@ -7152,7 +7152,7 @@ bool EditorApp::OpenTourFile(const std::string& path) {
 // the PAINTED surface.
 //
 // Undo tombstones the GROUP (hidden + tile draw entries removed — the
-// subtree stays hidden through IsVisibleNode's hierarchical walk);
+// subtree stays hidden through ::tour::transformhierarchy::IsVisibleNode's hierarchical walk);
 // ids stay stable, matching the created-light precedent.
 // Tour persistence: CreateTerrain carries the creation (CmdToTour emits
 // the LIVE params); TerrainPaint carries every brush stamp (determinis-
@@ -7182,7 +7182,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
     if (it == m_terrainGroups.end() || !m_world)
         return false;
     TerrainGroup& g = it->second;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     std::vector<uint32_t> touched;
     smvk::placement::TerrainBrushTouchedTiles(
         x0, x1, z0, z1, g.data.heights.width, g.data.tilesX, g.data.tilesZ, touched);
@@ -7225,7 +7225,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
 void EditorApp::ExecCreateTerrain(EditCmd& c) {
     if (!m_world || m_world->pages.empty() || !m_world->pages[0])
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     // Parent rides beforeParent (node2 packs the tile split). The draft
     // resolves it pre-execution; undo/replay read it back untouched.
     uint32_t parentNode = c.beforeParent;
@@ -7323,8 +7323,8 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
         RefreshNodeDrawState(t);
     if (m_replayingTour)
         m_tourCreatedTerrainNodes.push_back(uint32_t(group));
-    markAsChanged(scene, group);
-    recalculateGlobalTransforms(scene);
+    ::tour::transformhierarchy::markAsChanged(scene, group);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
     m_selected = uint32_t(group);
     Log("Created terrain '" + c.afterText + "' (#" + std::to_string(group) + ", " +
         std::to_string(g.data.tilesX) + "x" + std::to_string(g.data.tilesZ) + " tiles).");
@@ -7333,17 +7333,17 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
 void EditorApp::ExecUncreateTerrain(EditCmd& c) {
     if (!m_world)
         return;
-    TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
     const uint32_t n = c.node;
     if (n == UINT32_MAX || n >= scene.hierarchy.size())
         return;
     auto it = m_terrainGroups.find(n);
     if (it == m_terrainGroups.end())
         return;
-    // Tombstone the GROUP: hidden hides the subtree (IsVisibleNode walks
+    // Tombstone the GROUP: hidden hides the subtree (::tour::transformhierarchy::IsVisibleNode walks
     // ancestors), and removing the tile draw entries stops draws/picks.
     // Ids stay stable (created-light precedent).
-    MarkHidden(scene, int(n));
+    ::tour::transformhierarchy::MarkHidden(scene, int(n));
     for (uint32_t t : it->second.tileNodes) {
         RemoveMesh(scene, t);
         RemoveMaterial(scene, t);

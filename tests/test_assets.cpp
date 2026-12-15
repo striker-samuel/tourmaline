@@ -604,8 +604,8 @@ void TestWorldManifestBlob() {
         const int root = addNode(c->m_hierarchy, -1, 0);
         const int n = addNode(c->m_hierarchy, root, 1);
         SetMesh(c->m_hierarchy, uint32_t(n), mh.index());
-        MarkSubtreeStatic(c->m_hierarchy, n);
-        setNodeName(c->m_hierarchy, n, nodeName);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, n);
+        ::tour::transformhierarchy::setNodeName(c->m_hierarchy, n, nodeName);
         return c;
     };
     auto a = makeScene("m#a", "A");
@@ -1709,7 +1709,7 @@ void TestNodeSchemas() {
         if (r) {
             const auto* e = r->Find(smvk::PakAssetKind::Scene, "<cluster-local>#scene");
             Check(e != nullptr, "schema.scene-find");
-            TransformHierarchy scene;
+            ::tour::transformhierarchy::TransformHierarchy scene;
             std::string name;
             std::string perr;
             Check(e && smvk::ParseSceneBlob(r->Payload(*e), scene, name, nullptr, perr),
@@ -1740,7 +1740,7 @@ void TestNodeSchemas() {
             Check(r2.has_value(), "schema.bare-pak-open");
             if (r2) {
                 const auto* e = r2->Find(smvk::PakAssetKind::Scene, "<cluster-local>#scene");
-                TransformHierarchy scene;
+                ::tour::transformhierarchy::TransformHierarchy scene;
                 std::string name;
                 std::string perr;
                 Check(e && smvk::ParseSceneBlob(r2->Payload(*e), scene, name, nullptr, perr) &&
@@ -2441,8 +2441,8 @@ void TestLodSelection() {
         const auto shaderLodMatH = cluster->CreateMaterial(shaderLodCi);
         SetMaterial(cluster->m_hierarchy, uint32_t(n1), shaderLodMatH.index());
         cluster->m_hierarchy.localTransform[n1] = glm::scale(glm::mat4(1.0f), glm::vec3(3.0f));
-        markAsChanged(cluster->m_hierarchy, root);
-        recalculateGlobalTransforms(cluster->m_hierarchy);
+        ::tour::transformhierarchy::markAsChanged(cluster->m_hierarchy, root);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
         // (No finalize: the sibling error stays MESH-LOCAL. The node's
         // world scale (3x) turns it into the 1.5 world error AT THE PICK -
         // SelectLodIndex's instanceWorldScale, exactly like
@@ -2644,8 +2644,8 @@ void TestLodSelection() {
             c.RegisterMeshUri(uri2, h2);
             const int n2 = addNode(c.m_hierarchy, 0, 2);
             SetMesh(c.m_hierarchy, uint32_t(n2), h2.index());
-            markAsChanged(c.m_hierarchy, 0);
-            recalculateGlobalTransforms(c.m_hierarchy);
+            ::tour::transformhierarchy::markAsChanged(c.m_hierarchy, 0);
+            ::tour::transformhierarchy::recalculateGlobalTransforms(c.m_hierarchy);
             world.ResolveAndFixup_pages();
             Check(world.meshLocations.size() == 2, "lod.shader.meshes2");
             uint32_t cookedMesh = UINT32_MAX, uncookedMesh = UINT32_MAX;
@@ -2784,8 +2784,8 @@ void TestCookLodSiblingsLightmap() {
     const int n1 = addNode(cluster->m_hierarchy, root, 1);
     SetMesh(cluster->m_hierarchy, uint32_t(n1), mh.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(n1), matH.index());
-    markAsChanged(cluster->m_hierarchy, root);
-    recalculateGlobalTransforms(cluster->m_hierarchy);
+    ::tour::transformhierarchy::markAsChanged(cluster->m_hierarchy, root);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
 
     std::unordered_map<uint32_t, std::vector<uint32_t>> charts;
     charts.emplace(mh.index(), chartOf);
@@ -2866,8 +2866,8 @@ void TestCookLodSiblingsLightmap() {
     const int n2 = addNode(cluster->m_hierarchy, root, 1);
     SetMesh(cluster->m_hierarchy, uint32_t(n2), mh2.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(n2), matH.index());
-    markAsChanged(cluster->m_hierarchy, root);
-    recalculateGlobalTransforms(cluster->m_hierarchy);
+    ::tour::transformhierarchy::markAsChanged(cluster->m_hierarchy, root);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
     Check(CookLodSiblings(*cluster, cfg, mcfg, so), "lmlod.cook2.ok");
     auto sib2H = cluster->FindMeshByUri(uri2 + "/lod1");
     Check(sib2H && sib2H->valid(), "lmlod.unlit.sib");
@@ -2912,8 +2912,8 @@ void TestLightmapChartTable() {
     SetMaterial(cluster->m_hierarchy, uint32_t(nA), matH.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(nB), matH.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(nC), matH.index());
-    markAsChanged(cluster->m_hierarchy, root);
-    recalculateGlobalTransforms(cluster->m_hierarchy);
+    ::tour::transformhierarchy::markAsChanged(cluster->m_hierarchy, root);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
 
     World world;
     world.RegisterPage(std::move(cluster));
@@ -2977,7 +2977,7 @@ void TestLightmapChartTable() {
 bool SceneTailMatchesWithBvhSection(std::span<const uint8_t> p,
                                     const std::vector<uint8_t>& expect,
                                     std::string& diag) {
-    TransformHierarchy probe;
+    ::tour::transformhierarchy::TransformHierarchy probe;
     std::string nameOut, perr;
     smvk::CookedStaticBvhOut cooked;
     if (!smvk::ParseSceneBlob(p, probe, nameOut, nullptr, perr, nullptr, nullptr, true, &cooked) ||
@@ -3076,7 +3076,7 @@ void TestClusterSerializeCook() {
     const int child = addNode(cluster->m_hierarchy, root, 1);
     SetMesh(cluster->m_hierarchy, uint32_t(child), mh.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(child), math.index());
-    setNodeName(cluster->m_hierarchy, child, "QuadNode");
+    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, child, "QuadNode");
     // Explicit animation references (the scene blob's trailing v16
     // section — the self-contained anim pipeline): the cooked asset
     // records its .tourAnim clip paths; the tail-layout assertions below
@@ -3087,27 +3087,27 @@ void TestClusterSerializeCook() {
     };
     // A cooked static mark alongside (the trailing v2 section): authored
     // marks serialize verbatim for the runtime to honor.
-    MarkSubtreeStatic(cluster->m_hierarchy, root);
+    ::tour::transformhierarchy::MarkSubtreeStatic(cluster->m_hierarchy, root);
 
     // Cooked punctual light carrying the static flag (bake source —
     // lightmap/probe harvest + runtime forward+ exclusion; see
-    // SceneLight::kSceneLightFlag_Static). Links from its own node like
+    // ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static). Links from its own node like
     // the glTF importer's group nodes.
-    SceneLight lightDef;
-    lightDef.type = SceneLight::Type::Spot;
+    ::tour::transformhierarchy::SceneLight lightDef;
+    lightDef.type = ::tour::transformhierarchy::SceneLight::Type::Spot;
     lightDef.color = glm::vec3(1.0f, 0.5f, 0.25f);
     lightDef.intensity = 64.0f;
     lightDef.range = 12.0f;
     lightDef.innerConeAngle = glm::radians(15.0f);
     lightDef.outerConeAngle = glm::radians(30.0f);
-    lightDef.flags = SceneLight::kSceneLightFlag_Static;
+    lightDef.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
     lightDef.name = "STATIC_LampA";
     const WorldPageLightHandle lh = cluster->CreateLight(lightDef);
     Check(lh.valid(), "cook.light.handle");
     Check(cluster->RegisterLightUri("models/q.gltf#light.0", lh), "cook.light.uri");
     const int lightNode = addNode(cluster->m_hierarchy, root, 1);
     SetLight(cluster->m_hierarchy, ::tour::transformhierarchy::NodeId(lightNode), lh.index());
-    setNodeName(cluster->m_hierarchy, lightNode, "LampNode");
+    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, lightNode, "LampNode");
 
     PakWriter writer;
     WorldPageSerializeStats stats;
@@ -3286,7 +3286,7 @@ void TestClusterSerializeCook() {
                       std::abs(outer - glm::radians(30.0f)) < 1e-6f,
                   "cook.pak.light.cones");
             Check(name == "STATIC_LampA", "cook.pak.light.name");
-            Check(flags == SceneLight::kSceneLightFlag_Static, "cook.pak.light.flags.static");
+            Check(flags == ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static, "cook.pak.light.flags.static");
             // v6 gobo/function section (the test light carries no cookie:
             // empty URI + the function defaults).
             const std::string cookie = str();
@@ -3383,33 +3383,33 @@ void TestClusterSerializeCook() {
 }
 
 void TestStaticSubtrees() {
-    TransformHierarchy scene;
+    ::tour::transformhierarchy::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int a = addNode(scene, root, 1);
     const int b = addNode(scene, a, 2);
     const int c = addNode(scene, root, 1);
-    Check(!IsStaticNode(scene, a), "static.init.dynamic");
-    MarkSubtreeStatic(scene, a);
-    Check(IsStaticSubtreeRoot(scene, a), "static.root");
-    Check(IsStaticNode(scene, a) && IsStaticNode(scene, b), "static.cache.desc");
-    Check(!IsStaticNode(scene, root) && !IsStaticNode(scene, c), "static.cache.sibling");
+    Check(!::tour::transformhierarchy::IsStaticNode(scene, a), "static.init.dynamic");
+    ::tour::transformhierarchy::MarkSubtreeStatic(scene, a);
+    Check(::tour::transformhierarchy::IsStaticSubtreeRoot(scene, a), "static.root");
+    Check(::tour::transformhierarchy::IsStaticNode(scene, a) && ::tour::transformhierarchy::IsStaticNode(scene, b), "static.cache.desc");
+    Check(!::tour::transformhierarchy::IsStaticNode(scene, root) && !::tour::transformhierarchy::IsStaticNode(scene, c), "static.cache.sibling");
     // Dynamic dirty path skips frozen nodes.
-    markAsChangedDynamic(scene, root);
+    ::tour::transformhierarchy::markAsChangedDynamic(scene, root);
     bool sawStatic = false;
-    for (int l = 0; l < MAX_NODE_LEVEL; ++l)
+    for (int l = 0; l < ::tour::transformhierarchy::MAX_NODE_LEVEL; ++l)
         for (int n : scene.changedAtThisFrame[l])
             if (n == a || n == b)
                 sawStatic = true;
     Check(!sawStatic, "static.dirty.skip");
-    for (int l = 0; l < MAX_NODE_LEVEL; ++l)
+    for (int l = 0; l < ::tour::transformhierarchy::MAX_NODE_LEVEL; ++l)
         scene.changedAtThisFrame[l].clear();
     // Dynamic recalc leaves baked globals alone.
     scene.globalTransform[b] = glm::mat4(2.0f);
-    markAsChanged(scene, root);
-    Check(recalculateGlobalTransformsDynamic(scene), "static.recalc.dynamic");
+    ::tour::transformhierarchy::markAsChanged(scene, root);
+    Check(::tour::transformhierarchy::recalculateGlobalTransformsDynamic(scene), "static.recalc.dynamic");
     Check(scene.globalTransform[b] == glm::mat4(2.0f), "static.recalc.baked");
-    ClearSubtreeStatic(scene, a);
-    Check(!IsStaticNode(scene, a) && !IsStaticNode(scene, b), "static.clear");
+    ::tour::transformhierarchy::ClearSubtreeStatic(scene, a);
+    Check(!::tour::transformhierarchy::IsStaticNode(scene, a) && !::tour::transformhierarchy::IsStaticNode(scene, b), "static.clear");
 }
 
 void TestMeshlets() {
@@ -3773,10 +3773,10 @@ void TestStaticCollapse() {
     SetMaterial(cluster->m_hierarchy, uint32_t(n2), matIdx);
     cluster->m_hierarchy.localTransform[n2] =
         glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-    MarkSubtreeStatic(cluster->m_hierarchy, n1);
-    MarkSubtreeStatic(cluster->m_hierarchy, n2);
-    markAsChanged(cluster->m_hierarchy, root);
-    recalculateGlobalTransforms(cluster->m_hierarchy);
+    ::tour::transformhierarchy::MarkSubtreeStatic(cluster->m_hierarchy, n1);
+    ::tour::transformhierarchy::MarkSubtreeStatic(cluster->m_hierarchy, n2);
+    ::tour::transformhierarchy::markAsChanged(cluster->m_hierarchy, root);
+    ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
 
     StaticMergeOptions opts;
     opts.deleteSources = true;
@@ -3798,7 +3798,7 @@ void TestStaticCollapse() {
             }
             Check(minAll == 0.0f && maxAll == 2.0f, "collapse.baked.transform");
         }
-        Check(IsStaticNode(cluster->m_hierarchy, mr.blocks[0].node), "collapse.block.static");
+        Check(::tour::transformhierarchy::IsStaticNode(cluster->m_hierarchy, mr.blocks[0].node), "collapse.block.static");
     }
 }
 
@@ -3819,7 +3819,7 @@ void TestMultiSceneSerialize() {
         const int n = addNode(cluster->m_hierarchy, root, 1);
         SetMesh(cluster->m_hierarchy, uint32_t(n), mh.index());
         SetMaterial(cluster->m_hierarchy, uint32_t(n), math.index());
-        setNodeName(cluster->m_hierarchy, n, nodeName);
+        ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, n, nodeName);
         return cluster;
     };
     auto a = makeScene("m#shared", "m#matA", "NodeA");
@@ -3860,7 +3860,7 @@ void TestMultiSceneSerialize() {
     a->RegisterGiBinding(GiBinding::Kind::RegManifest, "0123456789abcdef0123456789abcdef");
     b->RegisterGiBinding(GiBinding::Kind::GiVolumeManifest, "fedcba9876543210fedcba9876543210");
     a->RegisterGiBinding(GiBinding::Kind::Cubemap, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    MarkDitherCloseup(a->m_hierarchy, 1);
+    ::tour::transformhierarchy::MarkDitherCloseup(a->m_hierarchy, 1);
     PakWriter writerGi;
     Check(SerializeClusters(clusters, {"Alpha", "Beta"}, writerGi, nullptr, &err),
           "multiscene.gi.serialize.ok");
@@ -4151,7 +4151,7 @@ void TestAudioRoomSection() {
                       "room.pak.scene.list-parses");
                 // The FULL payload round-trip: every authored field
                 // survives the cook + the reader's sanitize gates.
-                TransformHierarchy scene;
+                ::tour::transformhierarchy::TransformHierarchy scene;
                 std::string nameOut, perr;
                 Check(ParseSceneBlob(p, scene, nameOut, nullptr, perr) && perr.empty(),
                       "room.parse.round-trips");
@@ -4204,8 +4204,8 @@ void TestStaticBvhSection() {
         const int root = addNode(c->m_hierarchy, -1, 0);
         const int child = addNode(c->m_hierarchy, root, 1);
         SetMesh(c->m_hierarchy, uint32_t(child), mh.index());
-        MarkSubtreeStatic(c->m_hierarchy, root);
-        recalculateGlobalTransforms(c->m_hierarchy);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, root);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(c->m_hierarchy);
         return c;
     };
     auto cook = [](WorldPage& c, std::vector<uint8_t>& img, WorldPageSerializeStats& stats) {
@@ -4217,7 +4217,7 @@ void TestStaticBvhSection() {
         img = w.Finalize();
     };
     auto parse = [](const std::vector<uint8_t>& img,
-                    TransformHierarchy& scene,
+                    ::tour::transformhierarchy::TransformHierarchy& scene,
                     CookedStaticBvhOut& out,
                     const char* tag) {
         std::string err;
@@ -4250,7 +4250,7 @@ void TestStaticBvhSection() {
         WorldPageSerializeStats stats;
         cook(*c, img, stats);
         Check(stats.staticBvhPrims == 1, "bvh.serialize.stats-prim");
-        TransformHierarchy scene;
+        ::tour::transformhierarchy::TransformHierarchy scene;
         CookedStaticBvhOut cooked;
         if (parse(img, scene, cooked, "bvh.pak")) {
             Check(cooked.present, "bvh.parse.present");
@@ -4288,7 +4288,7 @@ void TestStaticBvhSection() {
                     Check(p.size() > sectionTotal, "bvh.strip.payload-size");
                     if (p.size() > sectionTotal) {
                         std::vector<uint8_t> oldGrammar(p.begin(), p.end() - sectionTotal);
-                        TransformHierarchy scene2;
+                        ::tour::transformhierarchy::TransformHierarchy scene2;
                         CookedStaticBvhOut none;
                         std::string nameOut, perr;
                         Check(ParseSceneBlob(std::span<const uint8_t>(oldGrammar),
@@ -4315,11 +4315,11 @@ void TestStaticBvhSection() {
         glm::mat4 moved(1.0f);
         moved[3] = glm::vec4(2.0f, 0.0f, 0.0f, 1.0f); // translate x+2 (column-major)
         c->m_hierarchy.localTransform[1] = moved;
-        recalculateGlobalTransforms(c->m_hierarchy);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(c->m_hierarchy);
         std::vector<uint8_t> img;
         WorldPageSerializeStats stats;
         cook(*c, img, stats);
-        TransformHierarchy scene;
+        ::tour::transformhierarchy::TransformHierarchy scene;
         CookedStaticBvhOut cooked;
         if (parse(img, scene, cooked, "bvh.edit.pak")) {
             Check(cooked.present && cooked.stateHash != 0, "bvh.edit.present");
@@ -4328,7 +4328,7 @@ void TestStaticBvhSection() {
             std::vector<uint8_t> img0;
             WorldPageSerializeStats stats0;
             cook(*c0, img0, stats0);
-            TransformHierarchy scene0;
+            ::tour::transformhierarchy::TransformHierarchy scene0;
             CookedStaticBvhOut cooked0;
             if (parse(img0, scene0, cooked0, "bvh.orig.pak"))
                 Check(cooked.stateHash != cooked0.stateHash, "bvh.hash-edit-flips");
@@ -4350,7 +4350,7 @@ void TestNodeNameStripping() {
         c->SetOfflineMode(true);
         addNode(c->m_hierarchy, -1, 0);
         const int child = addNode(c->m_hierarchy, 0, 1);
-        setNodeName(c->m_hierarchy, child, "QuadNode");
+        ::tour::transformhierarchy::setNodeName(c->m_hierarchy, child, "QuadNode");
         PakWriter w;
         std::string err;
         Check(SerializeClusters(
@@ -4364,7 +4364,7 @@ void TestNodeNameStripping() {
             const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
             Check(scenes.size() == 1, "names.pak.scene1");
             if (scenes.size() == 1) {
-                TransformHierarchy scene;
+                ::tour::transformhierarchy::TransformHierarchy scene;
                 std::string nameOut, perr;
                 Check(ParseSceneBlob(reader->Payload(*scenes[0]), scene, nameOut, nullptr, perr) &&
                           perr.empty(),
@@ -4416,12 +4416,12 @@ void TestNodeNameStripping() {
         p.insert(p.end(), {'Q', 'u', 'a', 'd', 'N', 'o', 'd', 'e'});
         putU32(0); // matNameCount
         {
-            TransformHierarchy on, off;
+            ::tour::transformhierarchy::TransformHierarchy on, off;
             std::string nameOn, nameOff, errOn, errOff;
             Check(ParseSceneBlob(
                       p, on, nameOn, nullptr, errOn, nullptr, nullptr, /*wantNodeNames=*/true) &&
                       errOn.empty() && on.nodeNames.size() == 1 && on.nodeNames[0] == "QuadNode" &&
-                      getNodeName(on, 1) == "QuadNode",
+                      ::tour::transformhierarchy::getNodeName(on, 1) == "QuadNode",
                   "names.default-still-loads");
             Check(
                 ParseSceneBlob(
@@ -4451,8 +4451,8 @@ void TestHierarchyInstanceSection() {
         const int ph = addNode(c->m_hierarchy, root, 1);  // 1 placeholder
         const int child = addNode(c->m_hierarchy, ph, 2); // 2
         SetMesh(c->m_hierarchy, uint32_t(child), mh.index());
-        MarkSubtreeStatic(c->m_hierarchy, root);
-        recalculateGlobalTransforms(c->m_hierarchy);
+        ::tour::transformhierarchy::MarkSubtreeStatic(c->m_hierarchy, root);
+        ::tour::transformhierarchy::recalculateGlobalTransforms(c->m_hierarchy);
         return c;
     };
     auto cook = [](WorldPage& c, std::vector<uint8_t>& img) {
@@ -4473,7 +4473,7 @@ void TestHierarchyInstanceSection() {
         const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
         if (scenes.size() != 1)
             return false;
-        TransformHierarchy scene;
+        ::tour::transformhierarchy::TransformHierarchy scene;
         std::string nameOut, perr;
         return ParseSceneBlob(reader->Payload(*scenes[0]),
                               scene,
