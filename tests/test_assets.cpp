@@ -3124,8 +3124,10 @@ void TestClusterSerializeCook() {
     Check(reader->BlobsOfKind(PakAssetKind::Scene).size() == 1, "cook.pak.scene1");
     // SMP8: the cook emits the MESH PLAN (the family -> member join)
     // alongside the mesh blobs — the runtime join reads it, never a
-    // TOC string scan.
-    Check(reader->BlobsOfKind(PakAssetKind::Plan).size() == 1, "cook.pak.plan1");
+    // TOC string scan. A static scene also carries the per-scene
+    // leaf-bake Plan (gpu_scene_leaf_bake.h), so the kind holds >= 1 blob;
+    // the MeshPlanFamily check below verifies the mesh plan specifically.
+    Check(reader->BlobsOfKind(PakAssetKind::Plan).size() >= 1, "cook.pak.plan1");
     {
         std::vector<PakMeshPlanMember> planMembers;
         std::string planErr;
