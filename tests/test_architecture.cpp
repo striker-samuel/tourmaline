@@ -990,7 +990,11 @@ int main() {
             int decls;
         };
         static const ReexportBaseline kBaseline[] = {
-            {"App/input.h", 120, 0},
+            // App/input.h: 119 of 120 global tour::input re-exports retired
+            // (TOUR_KEY_* + TOUR_MOUSE_BUTTON_* -> ::tour::input::*). Input the
+            // type stays: it collides with local struct Input (tools/shader_header)
+            // and Optick::Category::Input, which a regex cannot disambiguate.
+            {"App/input.h", 1, 0},
             // scene.h: 67 of 69 global transformhierarchy re-exports retired
             // (call sites write ::tour::transformhierarchy::*). addNode and
             // NodeLinks stay for a compiler-aware migration: addNode collides

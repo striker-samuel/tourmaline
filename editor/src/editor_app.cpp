@@ -1762,15 +1762,15 @@ void EditorApp::UpdateCamera(float dt) {
     const bool imguiEats =
         !sceneHovered || (m_imgui && m_imgui->WantsCaptureMouse() &&
                           !(m_uiMode && m_dockViewportHovered && m_viewports[m_activeVp].hovered));
-    const bool alt = m_input.isKeyHeld(TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(TOUR_KEY_RIGHT_ALT);
+    const bool alt = m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_ALT);
     if (!imguiEats && !m_gizmoDragging) {
         if (alt) {
-            if (m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT) && !isOrtho) {
+            if (m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT) && !isOrtho) {
                 cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;
                 cam.pitch -= float(m_input.getMouseDeltaY()) * 0.005f;
                 cam.pitch = std::clamp(cam.pitch, -1.55f, 1.55f);
             }
-            if (m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_MIDDLE)) {
+            if (m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_MIDDLE)) {
                 glm::vec3 right = glm::cross(fwd, glm::vec3(0, 1, 0));
                 if (glm::length(right) < 1e-6f)
                     right = glm::vec3(1, 0, 0);
@@ -1784,7 +1784,7 @@ void EditorApp::UpdateCamera(float dt) {
                 cam.target += right * float(m_input.getMouseDeltaX()) * k;
                 cam.target += camUp * float(m_input.getMouseDeltaY()) * k;
             }
-            if (m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_RIGHT)) {
+            if (m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_RIGHT)) {
                 const float dy = float(m_input.getMouseDeltaY());
                 if (isOrtho)
                     cam.orthoHalfH =
@@ -1793,8 +1793,8 @@ void EditorApp::UpdateCamera(float dt) {
                     cam.dist = std::clamp(cam.dist * (1.0f + dy * 0.005f), 0.2f, 500.0f);
             }
         } else {
-            const bool orbitBtn = m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_RIGHT) ||
-                                  (m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT) &&
+            const bool orbitBtn = m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_RIGHT) ||
+                                  (m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT) &&
                                    m_selected == UINT32_MAX && !m_vpBoxDragging);
             if (orbitBtn && !isOrtho) {
                 cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;

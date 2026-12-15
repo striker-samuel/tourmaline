@@ -2257,7 +2257,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const bool inVp = (!m_uiMode || m_dockViewportVisible) && lmx >= 0.0f && lmy >= 0.0f &&
                       lmx < vp.w && lmy < vp.h;
     const bool altNav =
-        m_input.isKeyHeld(TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(TOUR_KEY_RIGHT_ALT);
+        m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_ALT);
     // An earlier viewport drag must not globally bypass ImGui mouse
     // capture: menus, popups and floating panels can overlap the stage.
     // Only the currently exposed/hovered viewport may accept scene
@@ -2265,7 +2265,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const bool uiEats =
         m_imgui && m_imgui->WantsCaptureMouse() && !(m_uiMode && m_dockViewportHovered && inVp);
     const bool shiftHeld =
-        m_input.isKeyHeld(TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(TOUR_KEY_RIGHT_SHIFT);
+        m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_SHIFT);
     uint32_t insetXAbs = 0;
     const bool insetActive = SecondViewActive() && m_vpLayout == 0 &&
                              InsetStrip(m_viewports[0].rect, insetXAbs).width != 0;
@@ -2319,8 +2319,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_volumeBrushDragging = false;
             m_volumeBrushStage = 0;
         } else {
-            const bool pressed = m_input.isMouseButtonPressed(TOUR_MOUSE_BUTTON_LEFT);
-            const bool held = m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT);
+            const bool pressed = m_input.isMouseButtonPressed(::tour::input::TOUR_MOUSE_BUTTON_LEFT);
+            const bool held = m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT);
             if (!m_volumeBrushDragging && pressed && inVp && !inInset && !uiEats && !altNav) {
                 m_volumeBrushVp = m_activeVp;
                 m_volumeBrushDragging = true;
@@ -2484,7 +2484,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // projected AABB intersects. Shift adds to the current selection.
     // Box select stays Mesh-mode (face/vertex use click picking).
     else if (m_world && !m_gizmoDragging && !m_transposeDrag && !altNav && !inInset && inVp &&
-             m_input.isMouseButtonPressed(TOUR_MOUSE_BUTTON_LEFT) && !uiEats) {
+             m_input.isMouseButtonPressed(::tour::input::TOUR_MOUSE_BUTTON_LEFT) && !uiEats) {
         if (m_selMode == SelMode::Mesh) {
             if (!(m_transposeEnabled ? TransposeHandleInput() : GizmoHandleInput())) {
                 m_vpBoxDragging = true;
@@ -2506,7 +2506,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         }
     }
     if (!m_volumeBrushArmed && m_vpBoxDragging) {
-        if (m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT)) {
+        if (m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT)) {
             m_vpBoxX1 = std::clamp(float(m_input.getMouseX()) - vp.x, 0.0f, vp.w);
             m_vpBoxY1 = std::clamp(float(m_input.getMouseY()) - vp.y, 0.0f, vp.h);
             // Moved past the dead-zone: it is a box, not a click.
@@ -2549,7 +2549,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         }
     } else if (!m_volumeBrushArmed &&
                (m_gizmoDragging || m_transposeDrag ||
-                (inVp && !altNav && m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT) &&
+                (inVp && !altNav && m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT) &&
                  !uiEats))) {
         if (m_transposeEnabled)
             TransposeHandleInput();
