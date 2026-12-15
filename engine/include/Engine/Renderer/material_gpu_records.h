@@ -6,7 +6,7 @@
 #include <Engine/RHI/FrameConfig.h>
 #include <Engine/Renderer/mesh.h>
 
-namespace tour::gpu_records {
+namespace tour {
 // Authored material identity remains engine-owned; raw GPU ABI is unchanged.
 // Stable external indices match MaterialsBuffer.mats[worldMaterialId].
 // CPU material pools remain the host source; this publishes resolved GPU rows.

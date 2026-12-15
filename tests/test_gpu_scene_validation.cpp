@@ -57,7 +57,7 @@ void CheckDoubleView() {
     InstanceCullGpuView packed{};
     CHECK(PackInstanceCullView(frustum, packed));
     CHECK(sizeof(packed) == 128);
-    const glm::dvec3 rejoined = tour::math::JoinDoubleFloat(packed.origin);
+    const glm::dvec3 rejoined = tour::JoinDoubleFloat(packed.origin);
     CHECK(glm::length(rejoined - eye) < 0.01);
     for (int i = 0; i < 6; ++i)
         CHECK(std::isfinite(double(packed.inwardPlanes[i].w)));
@@ -66,13 +66,13 @@ void CheckDoubleView() {
     const auto mesh = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
     CHECK(mesh);
     Instance near{};
-    near.worldPosition = tour::math::SplitDoubleFloat(eye + glm::dvec3(0.25, 0.0, 0.5));
+    near.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(0.25, 0.0, 0.5));
     near.localSphere = glm::vec4(0, 0, 0, 0.01f);
     near.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
     const auto id = db.instances.Insert(near);
     CHECK(id);
     CHECK(ReferenceInstanceVisible(db, id, frustum));
-    near.worldPosition = tour::math::SplitDoubleFloat(eye + glm::dvec3(10.0, 0.0, 0.5));
+    near.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(10.0, 0.0, 0.5));
     CHECK(db.instances.Update(id, near));
     CHECK(!ReferenceInstanceVisible(db, id, frustum));
 
@@ -140,7 +140,7 @@ void CheckIndirectAndAuthoritativeView() {
     CHECK(frustum.Valid());
     InstanceCullGpuView packed{};
     CHECK(PackInstanceCullView(frustum, packed));
-    CHECK(glm::length(tour::math::JoinDoubleFloat(packed.origin) - origin) < 0.01);
+    CHECK(glm::length(tour::JoinDoubleFloat(packed.origin) - origin) < 0.01);
     CHECK(std::abs(frustum.planes[0].w - 1.0) < 1e-12);
 
     RenderDatabase db{};
@@ -148,11 +148,11 @@ void CheckIndirectAndAuthoritativeView() {
     CHECK(mesh);
     Instance instance{};
     instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
-    instance.worldPosition = tour::math::SplitDoubleFloat(origin + glm::dvec3(0.25, 0.0, 0.5));
+    instance.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0.25, 0.0, 0.5));
     instance.localSphere = glm::vec4(0, 0, 0, 0.01f);
     auto handle = db.instances.Insert(instance);
     CHECK(ReferenceInstanceVisible(db, handle, frustum));
-    instance.worldPosition = tour::math::SplitDoubleFloat(origin + glm::dvec3(10.0, 0.0, 0.5));
+    instance.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(10.0, 0.0, 0.5));
     CHECK(db.instances.Update(handle, instance));
     CHECK(!ReferenceInstanceVisible(db, handle, frustum));
 }
@@ -326,7 +326,7 @@ void CheckProjectedErrorWorkSelection() {
     CHECK(lodIds.size() == 3);
     auto mesh = db.meshes.Insert(Mesh{lodIds[0].slot, 3u, 7u, MeshFlagCompleteBounds});
     Instance instance{};
-    instance.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(0, 0, 100));
+    instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(0, 0, 100));
     instance.localSphere = glm::vec4(0, 0, 0, 1);
     instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
     auto id = db.instances.Insert(instance);
@@ -388,7 +388,7 @@ void CheckLegacyRebasing() {
     RenderDatabase db{};
     auto m = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
     Instance a{};
-    a.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(101, 0, 0));
+    a.worldPosition = tour::SplitDoubleFloat(glm::dvec3(101, 0, 0));
     a.localSphere = glm::vec4(0, 0, 0, 0.25f);
     a.refs = glm::uvec4(m.slot, m.generation, 0u, 0u);
     auto id = db.instances.Insert(a);
@@ -396,7 +396,7 @@ void CheckLegacyRebasing() {
     CHECK(ReferenceInstanceVisible(db, id, frustum));
     auto verdict = ReferenceCandidate(db, member.slot, frustum);
     CHECK(verdict.value.x == id.slot && verdict.value.z == 1 && verdict.value.w == 0);
-    a.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(1000, 0, 0));
+    a.worldPosition = tour::SplitDoubleFloat(glm::dvec3(1000, 0, 0));
     CHECK(db.instances.Update(id, a));
     verdict = ReferenceCandidate(db, member.slot, frustum);
     CHECK(verdict.value.z == 0 && verdict.value.w == 0);
@@ -444,7 +444,7 @@ void CheckGpuSceneRenderViews() {
     CHECK(bridge.views[3].flags == smvk::RenderViewFlagBit_PointShadow);
     CHECK(std::abs(bridge.views[1].cull.inwardPlanes[0].w - 3.0f) < 1e-5f);
     CHECK(std::abs(bridge.views[1].raster.relativeViewProjection[3][0] - 2.0f) < 1e-5f);
-    CHECK(glm::length(tour::math::JoinDoubleFloat(bridge.views[1].raster.origin) -
+    CHECK(glm::length(tour::JoinDoubleFloat(bridge.views[1].raster.origin) -
                       glm::dvec3(2.0, 0.0, 0.0)) < 1e-5);
 
     // A disabled swept-contribution plane must stay fail-open when rebased.

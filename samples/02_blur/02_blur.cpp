@@ -219,10 +219,10 @@ class BlurApp : public smvk::App {
             return false;
 
         // Fullscreen blur pipeline (one VS + one separable-blur/copy PS).
-        auto vertCode = tour::dxc::CompileHLSLToSPIRV(
-            kBlurVertShader, tour::dxc::DxcShaderStage::Vertex, L"mainVS");
-        auto fragCode = tour::dxc::CompileHLSLToSPIRV(
-            kBlurFragShader, tour::dxc::DxcShaderStage::Fragment, L"mainPS");
+        auto vertCode = tour::CompileHLSLToSPIRV(
+            kBlurVertShader, tour::DxcShaderStage::Vertex, L"mainVS");
+        auto fragCode = tour::CompileHLSLToSPIRV(
+            kBlurFragShader, tour::DxcShaderStage::Fragment, L"mainPS");
         m_vert = m_context->CreateShaderModule(vertCode, "blurVert");
         m_frag = m_context->CreateShaderModule(fragCode, "blurFrag");
         smvk::Shader vs{
@@ -613,7 +613,7 @@ class BlurApp : public smvk::App {
                            const smvk::PassData& pd) {
         const BlurFrame& f = fc.rg->FrameData().Get<BlurFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                smvk::DepthSettings::Disabled(),
                                smvk::StencilSettings::DefaultDisabled(),
                                smvk::BlendSettings::Opaque(),

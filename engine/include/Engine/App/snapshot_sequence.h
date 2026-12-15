@@ -21,7 +21,7 @@
 #include <string_view>
 #include <vector>
 
-namespace tour::snapshot {
+namespace tour {
 
 using Json = nlohmann::json;
 
@@ -338,4 +338,4 @@ class SequenceWriter {
     bool pending_ = false;
 };
 
-} // namespace tour::snapshot
+} // namespace tour

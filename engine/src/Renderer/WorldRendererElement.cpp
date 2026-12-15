@@ -36,7 +36,7 @@ bool WorldRendererElement::onAttach() {
             m_imgui.reset();
         } else {
             m_renderer.m_uiDpiScale = m_imgui->AppliedDpiScale();
-            tour::branding::ApplyCrystalFusionImGuiStyle();
+            tour::ApplyCrystalFusionImGuiStyle();
             m_host.SetImGuiEventHook(&smvk::ImGuiOverlay::ProcessEvent);
             m_renderer.SetUiTextureService(
                 {[this](smvk::TextureHandle texture, uint32_t sampler) -> uint64_t {

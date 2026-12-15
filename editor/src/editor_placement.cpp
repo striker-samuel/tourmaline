@@ -611,21 +611,21 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     // Reuse the engine's shared structural graph validation. Placement
     // supplies its pin schemas and its own instruction compiler below;
     // other graph consumers can choose different schemas/evaluators.
-    ::tour::graph::Document topology;
+    ::tour::Document topology;
     for (const auto& [id, node] : doc.nodes) {
-        ::tour::graph::Node n;
+        ::tour::Node n;
         n.id = id;
         n.type = NodeKindName(node.kind);
         for (const PinDef& p : NodeInputs(node.kind))
-            n.ports.push_back({p.name, PinTypeName(p.type), ::tour::graph::PortDirection::Input});
+            n.ports.push_back({p.name, PinTypeName(p.type), ::tour::PortDirection::Input});
         for (const PinDef& p : NodeOutputs(node.kind))
-            n.ports.push_back({p.name, PinTypeName(p.type), ::tour::graph::PortDirection::Output});
+            n.ports.push_back({p.name, PinTypeName(p.type), ::tour::PortDirection::Output});
         topology.nodes.emplace(id, std::move(n));
     }
     for (const auto& [id, link] : doc.links)
         topology.links.emplace(
-            id, ::tour::graph::Link{id, link.from, link.to, link.fromPin, link.toPin});
-    const auto validated = ::tour::graph::Validate(topology);
+            id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
+    const auto validated = ::tour::Validate(topology);
     if (!validated.ok) {
         r.error = "placement graph: " + validated.error;
         return r;

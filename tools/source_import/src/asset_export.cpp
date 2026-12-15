@@ -1816,8 +1816,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                             const float extent = glm::length(g.aabbMax - g.aabbMin);
                             const float maxJump =
                                 extent > 0.0f ? std::max(extent * 0.02f, 1e-4f) : 1e-3f;
-                            const ::tour::impostor::TriangleProxy proxy =
-                                ::tour::impostor::BakeImpostorProxy(
+                            const ::tour::TriangleProxy proxy =
+                                ::tour::BakeImpostorProxy(
                                     proxyPos,
                                     g.indices,
                                     std::min(std::max(config.impostorResolution, 2u), 512u),

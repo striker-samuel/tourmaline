@@ -1743,7 +1743,7 @@ int Run(const PakArgs& c) {
                                  std::istreambuf_iterator<char>());
         tour::Map map;
         std::string error;
-        if (!tour::mapcook::ParseMap(source, map, error)) {
+        if (!tour::ParseMap(source, map, error)) {
             tool::err() << "Map parse failed: " << error << std::endl;
             return 1;
         }
@@ -1755,7 +1755,7 @@ int Run(const PakArgs& c) {
         smvk::PakWriter writer;
         writer.SetCompression(
             args.compress ? smvk::PakCompression::Lz4 : smvk::PakCompression::None, args.lz4Accel);
-        if (!tour::mapcook::AddMapTiles(writer, compiled)) {
+        if (!tour::AddMapTiles(writer, compiled)) {
             tool::err() << "Map tile packing failed" << std::endl;
             return 1;
         }
@@ -1780,7 +1780,7 @@ int Run(const PakArgs& c) {
             }
             for (const auto& [cell, placements] : compiled.tiles) {
                 std::vector<tour::CookedMapPlacement> decoded;
-                if (!tour::mapcook::ReadMapTile(*reader, {map.id, cell}, decoded) ||
+                if (!tour::ReadMapTile(*reader, {map.id, cell}, decoded) ||
                     decoded.size() != placements.size()) {
                     tool::err() << "Map tile verify failed at " << cell.x << "," << cell.z
                                 << std::endl;
@@ -2952,8 +2952,8 @@ int Run(const PakArgs& c) {
         engine::worldpartition::WorldEnvTiles baked;
         if (!baked.Build(
                 scene, extent.gridMin, extent.dimX, extent.dimZ, extent.yMin, extent.yMax) ||
-            !tour::envcook::AddEnvTiles(
-                writer, tour::envcook::SceneWorldId(sceneNames[i]), baked)) {
+            !tour::AddEnvTiles(
+                writer, tour::SceneWorldId(sceneNames[i]), baked)) {
             tool::err() << "Environment page cook failed for scene '" << sceneNames[i] << "'"
                         << std::endl;
             return 1;
@@ -2976,9 +2976,9 @@ int Run(const PakArgs& c) {
         tour::Map map;
         std::string mapError;
         tour::CompiledMapTiles compiled;
-        if (!tour::mapcook::ParseMap(source, map, mapError) ||
+        if (!tour::ParseMap(source, map, mapError) ||
             !tour::CompileMapTilePlacements(map, compiled) ||
-            !tour::mapcook::AddMapTiles(writer, compiled)) {
+            !tour::AddMapTiles(writer, compiled)) {
             tool::err() << "Map tile cook failed: " << mapError << std::endl;
             return 1;
         }

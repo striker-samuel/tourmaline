@@ -15949,12 +15949,12 @@ void smvk::CommandBuffer::BindRenderPipeline(ShaderProgram& shaderProgram,
         shaderProgram == boundProgram_) {
         currentPipeline_ = graphicsPipeline_;
         currentLayout_ = graphicsLayout_;
-        if (&vertexFormat == &::tour::vertex_layouts::Static)
+        if (&vertexFormat == &::tour::Static)
             BindStaticVertexFmt();
         return;
     }
 
-    if (&vertexFormat == &::tour::vertex_layouts::Static)
+    if (&vertexFormat == &::tour::Static)
         BindStaticVertexFmt();
 
     // Attachment formats feed the pipeline cache key. Small fixed

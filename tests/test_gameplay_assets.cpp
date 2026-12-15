@@ -90,7 +90,7 @@ param die trigger
     reject("statemachine 1\nstate idle\nentry idle\nparam t trigger\ntransition idle idle t > 1\n");
 }
 static void GraphTests() {
-    using namespace tour::graph;
+    using namespace tour;
     Document graph;
     Node a;
     a.id = 1;

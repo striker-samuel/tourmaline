@@ -226,7 +226,7 @@ void RecordDraw(smvk::CommandBuffer& cmd,
     const DrawFrame& f = fc.rg->FrameData().Get<DrawFrame>(pd.frameSlot);
     cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
                                                .writeEnable = false,
                                                .depthTestEnable = false},

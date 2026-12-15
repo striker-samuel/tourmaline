@@ -67,7 +67,7 @@ template <typename T> void TestRaw() {
     }
 }
 void CheckTextureRecords() {
-    tour::gpu_records::TextureMetadata rows;
+    tour::TextureMetadata rows;
     tour::gfx::TextureMeta m{}; m.longSide=1024; m.fullMips=11;
     const auto id=rows.Insert(m);
     CHECK(rows.Contains(id));
@@ -80,7 +80,7 @@ void CheckTextureRecords() {
 }
 
 void CheckLightRecords() {
-    tour::gpu_records::Lights rows;
+    tour::Lights rows;
     smvk::ForwardPlusLight light{}; light.intensity=15.0f;
     const auto id=rows.Insert(light);
     CHECK(rows.Get(id)->intensity==15.0f);
@@ -91,7 +91,7 @@ void CheckLightRecords() {
 }
 
 void CheckDecalRecords() {
-    tour::gpu_records::Decals rows;
+    tour::Decals rows;
     smvk::ForwardPlusDecal decal{}; decal.bounds.w=4.0f;
     auto id=rows.Insert(decal);
     CHECK(rows.Get(id)->bounds.w==4.0f);
@@ -102,11 +102,11 @@ void CheckDecalRecords() {
 }
 
 void CheckProbeRecords() {
-    tour::gpu_records::Probes rows;
-    tour::gpu_records::ProbePayload probe{}; probe.packed.type=smvk::kForwardPlusProbe;
+    tour::Probes rows;
+    tour::ProbePayload probe{}; probe.packed.type=smvk::kForwardPlusProbe;
     probe.packed.range=12.0f;
     auto id=rows.Insert(probe);
-    CHECK(tour::gpu_records::IsProbe(*rows.Get(id)));
+    CHECK(tour::IsProbe(*rows.Get(id)));
     CHECK(rows.Get(id)->packed.range==12.0f);
     CHECK(rows.Erase(id));
     CHECK(!rows.Contains(id));

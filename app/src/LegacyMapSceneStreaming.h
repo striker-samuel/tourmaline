@@ -63,12 +63,12 @@ class LegacyMapSceneStreaming {
             return false;
         }
         std::vector<engine::worldpartition::SceneTileDescriptor> descriptors;
-        if (!tour::mapcook::DiscoverMapTiles(reader, worldId, descriptors)) {
+        if (!tour::DiscoverMapTiles(reader, worldId, descriptors)) {
             error_ = "invalid MapTile manifest";
             return false;
         }
         std::vector<tour::CookedMapPlacement> global;
-        if (!tour::mapcook::ReadPersistentPlacements(reader, worldId, global)) {
+        if (!tour::ReadPersistentPlacements(reader, worldId, global)) {
             error_ = "Map persistent placement page missing or corrupt";
             return false;
         }
@@ -121,7 +121,7 @@ class LegacyMapSceneStreaming {
             return;
         }
         std::vector<tour::CookedMapPlacement> records;
-        if (!tour::mapcook::ReadMapTile(*reader_, descriptor.tile, records)) {
+        if (!tour::ReadMapTile(*reader_, descriptor.tile, records)) {
             error_ = "MapTile missing or corrupt";
             provider_.ResetPending(descriptor.tile, ticket);
             return;

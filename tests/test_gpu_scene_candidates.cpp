@@ -46,7 +46,7 @@ Handle<Instance> Add(RenderDatabase& db,
                      glm::dvec3 where,
                      float localRadius = 0.5f) {
     Instance value{};
-    value.worldPosition = tour::math::SplitDoubleFloat(where);
+    value.worldPosition = tour::SplitDoubleFloat(where);
     value.localSphere = glm::vec4(0, 0, 0, localRadius);
     value.refs = glm::uvec4(mesh.slot, mesh.generation, 0, 0);
     const auto id = db.instances.Insert(value);
@@ -172,7 +172,7 @@ void CheckCoarse() {
     // dirty the persistent scene registry.
     const auto before = leaves.Tickets(db);
     auto changed = *db.instances.Get(near);
-    changed.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(3, 0, 0));
+    changed.worldPosition = tour::SplitDoubleFloat(glm::dvec3(3, 0, 0));
     Check(db.instances.Update(near, changed), "cand.instance-update");
     leaves.Upsert(near, db);
     Check(leaves.Flush(db), "cand.reflush");
@@ -209,7 +209,7 @@ void CheckLargeWorld() {
     Check(out.Valid() && out.candidateCount == 1, "cand.large-one-candidate");
     Check(out.rejectedLeaves == 1, "cand.large-one-rejected");
     Check(ReferenceInstanceVisible(db, visible, view), "cand.large-visible");
-    Check(tour::math::JoinDoubleFloat(db.instances.Get(visible)->worldPosition).x > 9.0e11,
+    Check(tour::JoinDoubleFloat(db.instances.Get(visible)->worldPosition).x > 9.0e11,
           "cand.large-precision-kept");
 }
 } // namespace

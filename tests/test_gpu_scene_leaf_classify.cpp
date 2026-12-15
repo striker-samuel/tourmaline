@@ -62,7 +62,7 @@ Handle<Instance> Add(RenderDatabase& db,
                      glm::dvec3 where,
                      float localRadius = 0.5f) {
     Instance value{};
-    value.worldPosition = tour::math::SplitDoubleFloat(where);
+    value.worldPosition = tour::SplitDoubleFloat(where);
     value.localSphere = glm::vec4(0, 0, 0, localRadius);
     value.refs = glm::uvec4(mesh.slot, mesh.generation, 0, 0);
     const auto id = db.instances.Insert(value);

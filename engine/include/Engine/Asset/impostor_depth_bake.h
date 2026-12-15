@@ -13,7 +13,7 @@
 
 #include <glm/glm.hpp>
 
-namespace tour::impostor {
+namespace tour {
 
 // Orthographic, object-local depth image. Depth increases towards the
 // camera. A zero coverage sample has no surface; depth alone is not a mask.
@@ -286,4 +286,4 @@ inline bool ParseImpostorProxy(const uint8_t* bytes, size_t size, TriangleProxy&
     return at == size;
 }
 
-} // namespace tour::impostor
+} // namespace tour

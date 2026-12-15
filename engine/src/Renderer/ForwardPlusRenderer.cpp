@@ -68,7 +68,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         if (cull == boundMaskedCull)
             return;
         cmd.BindRenderPipeline(gbufferOn ? self->gbufferMaskedProgram : self->prepassMaskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -84,7 +84,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         if (cull == boundSolidCull)
             return;
         cmd.BindRenderPipeline(gbufferOn ? self->gbufferProgram : self->fp->depthProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -247,7 +247,7 @@ void RecordGpuScenePrepass(smvk::CommandBuffer& cmd,
         return; // the pass still clears depth for empty views
     cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(rasterDepth,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = true,
                                                .depthTestEnable = true},
@@ -278,7 +278,7 @@ void RecordGpuScenePrepass(smvk::CommandBuffer& cmd,
         drawBin(4u);
     if (f.hasDoubleSided) {
         cmd.BindRenderPipeline(rasterDepth,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -293,7 +293,7 @@ void RecordGpuScenePrepass(smvk::CommandBuffer& cmd,
     smvk::ShaderProgram maskedProgram = f.gbufferOn ? maskedGbuffer : maskedDepth;
     if (f.hasMasked) {
         cmd.BindRenderPipeline(maskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -307,7 +307,7 @@ void RecordGpuScenePrepass(smvk::CommandBuffer& cmd,
     }
     if (f.hasMaskedDoubleSided) {
         cmd.BindRenderPipeline(maskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -330,7 +330,7 @@ void RecordGpuSceneCompactPrepass(smvk::CommandBuffer& cmd,
     smvk::ShaderProgram& maskedGbuffer = *const_cast<smvk::ShaderProgram*>(f.maskedGbuffer);
     cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(rasterDepth,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = true,
                                                .depthTestEnable = true},
@@ -355,7 +355,7 @@ void RecordGpuSceneCompactPrepass(smvk::CommandBuffer& cmd,
     drawBin(0u);
     if (f.hasDoubleSided) {
         cmd.BindRenderPipeline(rasterDepth,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -368,7 +368,7 @@ void RecordGpuSceneCompactPrepass(smvk::CommandBuffer& cmd,
     smvk::ShaderProgram maskedProgram = f.gbufferOn ? maskedGbuffer : maskedDepth;
     if (f.hasMasked) {
         cmd.BindRenderPipeline(maskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -380,7 +380,7 @@ void RecordGpuSceneCompactPrepass(smvk::CommandBuffer& cmd,
     }
     if (f.hasMaskedDoubleSided) {
         cmd.BindRenderPipeline(maskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},
@@ -421,7 +421,7 @@ void RecordGpuSceneTask(smvk::CommandBuffer& cmd,
         .depthFunc = smvk::CompareOp::GreaterEqual, .writeEnable = true, .depthTestEnable = true};
     const auto drawBin = [&](uint32_t cls, smvk::ShaderProgram& program, smvk::CullMode cull) {
         cmd.BindRenderPipeline(program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                depth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings{},
@@ -544,7 +544,7 @@ void RecordOccluder(smvk::CommandBuffer& cmd,
         };
     };
     cmd.BindRenderPipeline(self->fp->depthProgram,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = true,
                                                .depthTestEnable = true},

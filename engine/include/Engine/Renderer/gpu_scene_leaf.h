@@ -175,7 +175,7 @@ class LeafRegistry {
     }
 
     [[nodiscard]] static LeafCell CellFor(const Instance& instance) {
-        const glm::dvec3 absolute = math::JoinDoubleFloat(instance.worldPosition);
+        const glm::dvec3 absolute = tour::JoinDoubleFloat(instance.worldPosition);
         const double x = std::floor(absolute.x / kLeafCellMeters);
         const double z = std::floor(absolute.z / kLeafCellMeters);
         // Never invoke undefined double->int64 conversion on NaNs, infinities
@@ -216,7 +216,7 @@ class LeafRegistry {
     // Conservative transform of a local sphere. Frobenius norm bounds
     // arbitrary shear as well as rotation/nonuniform scale.
     static bool WorldSphere(const Instance& instance, glm::dvec3& center, double& radius) {
-        const glm::dvec3 p = math::JoinDoubleFloat(instance.worldPosition);
+        const glm::dvec3 p = tour::JoinDoubleFloat(instance.worldPosition);
         const glm::dvec3 bx(instance.basisX), by(instance.basisY), bz(instance.basisZ);
         const glm::dvec3 local(instance.localSphere);
         center = p + bx * local.x + by * local.y + bz * local.z;
@@ -301,8 +301,8 @@ class LeafRegistry {
         if (haveBounds) {
             const glm::dvec3 center = mn + (mx - mn) * 0.5;
             const glm::dvec3 extents = mx - center;
-            record.worldCenter = math::SplitDoubleFloat(center);
-            const glm::dvec3 restored = math::JoinDoubleFloat(record.worldCenter);
+            record.worldCenter = tour::SplitDoubleFloat(center);
+            const glm::dvec3 restored = tour::JoinDoubleFloat(record.worldCenter);
             for (int axis = 0; axis < 3; ++axis) {
                 // Round up + compensate center splitting; do not quietly
                 // shrink a published bound at large absolute positions.
@@ -319,7 +319,7 @@ class LeafRegistry {
             }
         } else if (cell.x != INT64_MIN) {
             record.worldCenter =
-                math::SplitDoubleFloat(glm::dvec3((double(cell.x) + 0.5) * kLeafCellMeters,
+                tour::SplitDoubleFloat(glm::dvec3((double(cell.x) + 0.5) * kLeafCellMeters,
                                                   0.0,
                                                   (double(cell.z) + 0.5) * kLeafCellMeters));
         }

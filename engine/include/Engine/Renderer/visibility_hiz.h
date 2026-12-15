@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tour::visibility {
+namespace tour {
 inline constexpr uint32_t kHizMaxMips = 16u;
 inline constexpr uint32_t kHizSrcDepth = 0xffffffffu;
 inline constexpr uint32_t kHizSpdCounterSliceBytes = 16u;
@@ -256,4 +256,4 @@ inline smvk::RenderPass& AddHizSpdPass(
     return pass;
 }
 
-} // namespace tour::visibility
+} // namespace tour

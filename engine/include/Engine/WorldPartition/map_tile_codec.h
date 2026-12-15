@@ -14,7 +14,7 @@
 #include <span>
 #include <vector>
 
-namespace tour::mapcook {
+namespace tour {
 
 inline constexpr uint32_t kTileMagic = 0x324C544D; // "MTL2" LE: world-scoped
 inline constexpr uint32_t kMaxPlacementsPerTile = (1u << 20);
@@ -119,4 +119,4 @@ inline bool DecodeTile(std::span<const uint8_t> bytes,
     return true;
 }
 
-} // namespace tour::mapcook
+} // namespace tour

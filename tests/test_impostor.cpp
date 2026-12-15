@@ -21,7 +21,7 @@ void Check(bool ok, const char* label) {
 } // namespace
 
 int main() {
-    using namespace tour::impostor;
+    using namespace tour;
 
     // Outward-facing closed cube (same fixture as the SDF test).
     const std::vector<glm::vec3> p = {{-1, -1, -1},

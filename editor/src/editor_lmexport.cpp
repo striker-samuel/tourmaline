@@ -107,8 +107,8 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
     smvk::ShaderProgram& prog =
         self->m_lmExportUv ? self->FlatUvCoordProgram() : self->FlatUvProgram(ViewMode::FlatUv1);
     const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::vertex_layouts::Static : ::tour::vertex_layouts::Empty;
-    if (&fmt == &::tour::vertex_layouts::Static)
+        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(prog,
                            fmt,
@@ -141,7 +141,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
     if (!drawWires || self->m_lmExportLines.empty() || self->m_lmExportLinesCount == 0)
         return;
     cmd.BindRenderPipeline(self->m_lineProgram,
-                           ::tour::vertex_layouts::DebugLine,
+                           ::tour::DebugLine,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = false,
                                                .depthTestEnable = true},

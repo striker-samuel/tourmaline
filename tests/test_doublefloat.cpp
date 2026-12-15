@@ -28,13 +28,13 @@ int g_failures = 0;
 } // namespace
 
 namespace {
-using tour::math::DoubleFloat3;
-using tour::math::DoubleFloatRelative;
-using tour::math::JoinDoubleFloat;
-using tour::math::RelativeFloat;
-using tour::math::RelativeModel;
-using tour::math::SnapRenderOrigin;
-using tour::math::SplitDoubleFloat;
+using tour::DoubleFloat3;
+using tour::DoubleFloatRelative;
+using tour::JoinDoubleFloat;
+using tour::RelativeFloat;
+using tour::RelativeModel;
+using tour::SnapRenderOrigin;
+using tour::SplitDoubleFloat;
 
 void CheckNear(float actual, double expected, double tolerance) {
     if (std::abs(double(actual) - expected) > tolerance) {
@@ -113,7 +113,7 @@ int main() {
         const std::array<glm::dvec3, 2> offsets = {
             glm::dvec3(-0.032, 0.0, 0.0), glm::dvec3(0.032, 0.0, 0.0)};
         const std::array<glm::mat4, 2> projections = {glm::mat4(1.0f), glm::mat4(1.0f)};
-        const auto pair = tour::math::MakeStereoViewPair(
+        const auto pair = tour::MakeStereoViewPair(
             head, glm::dquat(1.0, 0.0, 0.0, 0.0), offsets, projections);
         CHECK(pair.eyes[0].origin.high == pair.eyes[1].origin.high);
         CHECK(pair.eyes[0].origin.low == pair.eyes[1].origin.low);
@@ -145,7 +145,7 @@ int main() {
             glm::dquat(1, 0, 0, 0),
             glm::angleAxis(glm::radians(5.0), glm::dvec3(0, 1, 0))};
         const std::array<glm::mat4, 2> projections = {glm::mat4(1), glm::mat4(1)};
-        const auto pair = tour::math::MakeStereoViewPair(
+        const auto pair = tour::MakeStereoViewPair(
             glm::dvec3(1.0e12, 0, 0), yaw, offsets, eyeRotations, projections);
         CHECK(std::abs(pair.eyes[1].worldPosition.z -
                        pair.eyes[0].worldPosition.z + 0.064) < 0.0002);

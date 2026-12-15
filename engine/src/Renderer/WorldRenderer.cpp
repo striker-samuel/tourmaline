@@ -6142,7 +6142,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         camTrans[3] = glm::dvec4(m_cameraPositioner.cameraPosition_, 1.0);
         data.relativeViewProj = glm::mat4(glm::dmat4(viewProj) * camTrans);
         const auto camOrigin =
-            tour::math::SplitDoubleFloat(glm::dvec3(m_cameraPositioner.cameraPosition_));
+            tour::SplitDoubleFloat(glm::dvec3(m_cameraPositioner.cameraPosition_));
         data.cameraOriginHigh = camOrigin.high;
         data.cameraOriginLow = camOrigin.low;
     }
@@ -7704,7 +7704,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                 const uint32_t mat = row.value.refs.z;
                 if (mat >= materialCount)
                     continue;
-                const glm::dvec3 p = tour::math::JoinDoubleFloat(row.value.worldPosition);
+                const glm::dvec3 p = tour::JoinDoubleFloat(row.value.worldPosition);
                 const float dist = static_cast<float>(glm::distance(eyeD, p));
                 const uint32_t* lane = &materialDense[size_t(mat) * 5u];
                 for (uint32_t t = 0; t < 5u; ++t) {
@@ -10999,7 +10999,7 @@ void RecordSsrDebugView(smvk::CommandBuffer& cmd,
                         const smvk::PassData& pd) {
     const SsrDebugViewFrame& f = fc.rg->FrameData().Get<SsrDebugViewFrame>(pd.frameSlot);
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings::Disabled(),
                            smvk::StencilSettings::DefaultDisabled(),
                            smvk::BlendSettings::Opaque(),
@@ -11095,7 +11095,7 @@ void WorldRenderer::RecordParticlesDraw(smvk::CommandBuffer& cmd,
     auto* self = const_cast<WorldRenderer*>(static_cast<const WorldRenderer*>(pd.config));
     const ParticlesDrawFrame& f = fc.rg->FrameData().Get<ParticlesDrawFrame>(pd.frameSlot);
     cmd.BindRenderPipeline(self->m_viewportResources.particles.drawProgram,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = false,
                                                .depthTestEnable = true},
@@ -11140,7 +11140,7 @@ void WorldRenderer::RecordGpuCascade(smvk::CommandBuffer& cmd,
     cmd.BindStaticVertexFmt();
     const auto bind = [&](smvk::ShaderProgram& program, smvk::CullMode cull) {
         cmd.BindRenderPipeline(program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                depth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings{},
@@ -11301,7 +11301,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     if (f.gpuSceneMotionActive) {
         const auto drawBin = [&](uint32_t cls, smvk::CullMode cull) {
             cmd.BindRenderPipeline(self->m_gpuSceneMotionMeshProgram,
-                                   ::tour::vertex_layouts::Empty,
+                                   ::tour::Empty,
                                    motionDepth,
                                    smvk::StencilSettings{},
                                    smvk::BlendSettings::Opaque(),
@@ -11345,7 +11345,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
             f.rasterMotionCommandCount / tour::gpu_scene::kRasterPipelineClassCount;
         const auto drawBin = [&](uint32_t bin, smvk::CullMode cull) {
             cmd.BindRenderPipeline(self->m_gpuSceneMotionProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    motionDepth,
                                    smvk::StencilSettings{},
                                    smvk::BlendSettings::Opaque(),
@@ -11387,7 +11387,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         if (cull == boundMotionMaskedCull)
             return;
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                motionDepth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings::Opaque(),
@@ -11401,7 +11401,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         if (cull == boundMotionSolidCull)
             return;
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                motionDepth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings::Opaque(),
@@ -11464,7 +11464,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         {
             const glm::dmat4 globalModel = tour::GlobalTransformDouble(
                 self->m_world->m_hierarchy, item.node);
-            const auto worldPos = tour::math::SplitDoubleFloat(glm::dvec3(globalModel[3]));
+            const auto worldPos = tour::SplitDoubleFloat(glm::dvec3(globalModel[3]));
             const glm::vec3 bx(globalModel[0]), by(globalModel[1]), bz(globalModel[2]);
             objectPC.model[0] = bx.x;
             objectPC.model[1] = bx.y;
@@ -11508,7 +11508,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     if ((!f.gpuSceneMotionActive && !f.rasterMotionActive) ||
         self->m_gpuSceneRasterLegacyCount != 0) {
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                motionDepth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings::Opaque(),
@@ -11563,7 +11563,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                 });
         };
         cmd.BindRenderPipeline(self->m_viewportResources.motionVectors.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                motionDepth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings::Opaque(),
@@ -11607,7 +11607,7 @@ void RecordMotionCamera(smvk::CommandBuffer& cmd,
     push.height = f.height;
     push.historyValid = f.historyValid;
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings::Disabled(),
                            smvk::StencilSettings::DefaultDisabled(),
                            smvk::BlendSettings::Opaque(),
@@ -11687,7 +11687,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             else if (raster.cullMode == smvk::CullMode::Front)
                 raster.cullMode = smvk::CullMode::Back;
             cmd.BindRenderPipeline(self->m_viewportResources.planarReflections.captureProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                        .writeEnable = true,
                                                        .depthTestEnable = true},
@@ -11827,7 +11827,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         smvk::ShaderProgram& bound = useA2c ? progA2c : prog;
         (void)writeStencilClass;
         cmd.BindRenderPipeline(wireTwinOf(bound),
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                depth,
                                noStencil,
                                blend,
@@ -11838,7 +11838,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
 
     if (self->m_passes.skydome && self->m_skyEnabled && self->m_skydome.ShadersValid()) {
         cmd.BindRenderPipeline(self->m_skydome.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                smvk::DepthSettings::Disabled(),
                                noStencil,
                                smvk::BlendSettings::Opaque(),
@@ -11868,7 +11868,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         auto& rt = *self->m_gpuPlacementRuntime;
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuPlacementDraw->program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                opaqueDepth,
                                noStencil,
                                smvk::BlendSettings::Opaque(),
@@ -11899,7 +11899,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     if (self->m_bakedPlacementReady && self->m_gpuPlacementDraw) {
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuPlacementDraw->program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                opaqueDepth,
                                noStencil,
                                smvk::BlendSettings::Opaque(),
@@ -11938,7 +11938,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         auto& mp = self->m_viewportResources.meshParticles;
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_meshParticleDraw.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                opaqueDepth,
                                noStencil,
                                smvk::BlendSettings::Opaque(),
@@ -11960,7 +11960,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
 
     cmd.BindRenderPipeline(wireTwinOf(self->m_resources.mainProgram),
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            opaqueDepth,
                            noStencil,
                            smvk::BlendSettings::Opaque(),
@@ -11977,7 +11977,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      smvk::CullMode cull,
                                      const smvk::MSAASettings& msaa) {
             cmd.BindRenderPipeline(program,
-                                   ::tour::vertex_layouts::Empty,
+                                   ::tour::Empty,
                                    opaqueDepth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
@@ -12050,7 +12050,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                           : self->m_gpuSceneRasterGiPrograms[f.sceneGiVariant]);
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(sceneIndexedLit,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                opaqueDepth,
                                noStencil,
                                smvk::BlendSettings::Opaque(),
@@ -12092,7 +12092,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         drawBin(0u);
         if (f.sceneRasterTwoSided) {
             cmd.BindRenderPipeline(sceneIndexedLit,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    opaqueDepth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
@@ -12114,7 +12114,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             sceneMaskedA2c ? smvk::MSAASettings::Count2A2C() : msaaSettings;
         if (f.sceneRasterMasked) {
             cmd.BindRenderPipeline(sceneMaskedProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    opaqueDepth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
@@ -12124,7 +12124,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
         if (f.sceneRasterMaskedTwoSided) {
             cmd.BindRenderPipeline(sceneMaskedProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    opaqueDepth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
@@ -12134,7 +12134,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
         if (f.sceneRasterProjectLit) {
             cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    opaqueDepth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
@@ -12143,7 +12143,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             drawBin(4u);
             if (f.sceneRasterTwoSided) {
                 cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
-                                       ::tour::vertex_layouts::Static,
+                                       ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
                                        smvk::BlendSettings::Opaque(),
@@ -12153,7 +12153,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             }
             if (f.sceneRasterMasked) {
                 cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
-                                       ::tour::vertex_layouts::Static,
+                                       ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
                                        smvk::BlendSettings::Opaque(),
@@ -12163,7 +12163,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             }
             if (f.sceneRasterMaskedTwoSided) {
                 cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
-                                       ::tour::vertex_layouts::Static,
+                                       ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
                                        smvk::BlendSettings::Opaque(),
@@ -12230,7 +12230,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                        self->m_gpuSceneRasterLegacyCount != 0)) {
         cmd.BindRenderPipeline(
             self->m_gfxRenderer.MeshDebugProgram(),
-            ::tour::vertex_layouts::Static,
+            ::tour::Static,
             opaqueDepth,
             noStencil,
             smvk::BlendSettings::Opaque(),
@@ -12304,7 +12304,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                    self->m_gpuSceneRasterLegacyCount != 0)) {
         cmd.BindRenderPipeline(
             self->m_gfxRenderer.MeshDebugProgram(),
-            ::tour::vertex_layouts::Static,
+            ::tour::Static,
             opaqueDepth,
             noStencil,
             smvk::BlendSettings::Opaque(),
@@ -12431,7 +12431,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/true);
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(self->m_gpuSceneRasterProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                transparentDepth,
                                noStencil,
                                smvk::BlendSettings::AlphaBlend(),
@@ -12501,7 +12501,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 if (d.materialId != boundMaterial) {
                     cmd.BindRenderPipeline(
                         self->m_gfxRenderer.MeshDebugProgram(),
-                        ::tour::vertex_layouts::Static,
+                        ::tour::Static,
                         opaqueDepth,
                         noStencil,
                         smvk::BlendSettings::Opaque(),
@@ -12555,7 +12555,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                             raster = mat->pipeline.raster;
                         }
                         cmd.BindRenderPipeline(wireTwinOf(self->m_resources.vertexLitProgram),
-                                               ::tour::vertex_layouts::Static,
+                                               ::tour::Static,
                                                opaqueDepth,
                                                noStencil,
                                                opaqueBlend,
@@ -12598,7 +12598,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                             raster = mat->pipeline.raster;
                         }
                         cmd.BindRenderPipeline(wireTwinOf(farSpecTrans->main),
-                                               ::tour::vertex_layouts::Static,
+                                               ::tour::Static,
                                                opaqueDepth,
                                                noStencil,
                                                opaqueBlend,
@@ -12641,7 +12641,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                         raster = mat->pipeline.raster;
                     }
                     cmd.BindRenderPipeline(wireTwinOf(*prog),
-                                           ::tour::vertex_layouts::Static,
+                                           ::tour::Static,
                                            opaqueDepth,
                                            noStencil,
                                            opaqueBlend,
@@ -12669,7 +12669,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         for (const auto& r : f.debugDrawRanges) {
             const bool tested = r.depth == tour::DebugDepthMode::Tested;
             cmd.BindRenderPipeline(self->m_gfxRenderer.LineProgram(),
-                                   ::tour::vertex_layouts::DebugLine,
+                                   ::tour::DebugLine,
                                    tested
                                        ? transparentDepth
                                        : smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
@@ -12692,7 +12692,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
     if (f.selectionLineVerts && !self->m_selectionLineBuffer.empty()) {
         cmd.BindRenderPipeline(self->m_gfxRenderer.LineProgram(),
-                               ::tour::vertex_layouts::DebugLine,
+                               ::tour::DebugLine,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
                                                    .writeEnable = false,
                                                    .depthTestEnable = false},
@@ -13255,7 +13255,7 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         if (cull == boundShadowMaskedCull)
             return;
         cmd.BindRenderPipeline(m_resources.shadowMaskedProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true,
@@ -13399,7 +13399,7 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
     // 2 below keeps material-following cull (foliage
     // has no back face to render).
     cmd.BindRenderPipeline(opaqueProgram,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
                                                .writeEnable = true,
                                                .depthTestEnable = true,
@@ -13436,7 +13436,7 @@ void WorldRenderer::RecordVolumetricShadowCasters(smvk::CommandBuffer& cmd,
     // by design and the ortho rasterizer clips) - the plan's
     // "CPU-built caster list is acceptable".
     cmd.BindRenderPipeline(opaqueProgram,
-                           ::tour::vertex_layouts::Static,
+                           ::tour::Static,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
                                                .writeEnable = true,
                                                .depthTestEnable = true,
@@ -13890,7 +13890,7 @@ bool WorldRenderer::ConfigureSnapshotSequence(const std::filesystem::path& direc
                                               uint32_t interval,
                                               uint32_t count,
                                               const std::string& sequenceId,
-                                              tour::snapshot::Json provenance,
+                                              tour::Json provenance,
                                               bool scopedCapture,
                                               bool rawOutput,
                                               std::string& error) {
@@ -14734,7 +14734,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
             const tour::gpu_scene::Leaf& L = leaves[slot].value;
             if ((L.range.z & tour::gpu_scene::LeafFlagBoundsComplete) == 0u)
                 continue; // incomplete bounds fail open
-            const glm::dvec3 center = tour::math::JoinDoubleFloat(L.worldCenter) - camD;
+            const glm::dvec3 center = tour::JoinDoubleFloat(L.worldCenter) - camD;
             const glm::dvec3 extents(L.halfExtents);
             if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) ||
                 !std::isfinite(extents.x) || !std::isfinite(extents.y) ||
@@ -14785,7 +14785,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
     binPush.leafMask = leafMaskBytes != 0u ? m_context->GetBufferDeviceAddress(leafMask) : 0u;
     binPush.buckets = m_context->GetBufferDeviceAddress(buckets);
     binPush.validBlockCounts = m_context->GetBufferDeviceAddress(validBlockCounts);
-    const tour::math::DoubleFloat3 origin = tour::math::SplitDoubleFloat(glm::dvec3(camPos));
+    const tour::DoubleFloat3 origin = tour::SplitDoubleFloat(glm::dvec3(camPos));
     binPush.originHigh[0] = origin.high.x;
     binPush.originHigh[1] = origin.high.y;
     binPush.originHigh[2] = origin.high.z;
@@ -14969,7 +14969,7 @@ void WorldRenderer::RunTransparentLeafCullDiag(uint32_t frameIndex,
     const auto& leafRows = m_gpuSceneDatabase.leaves.Rows();
     const auto& instRows = m_gpuSceneDatabase.instances.Rows();
     const auto sphereCulled = [&](const tour::gpu_scene::Instance& inst) {
-        const glm::dvec3 p = tour::math::JoinDoubleFloat(inst.worldPosition);
+        const glm::dvec3 p = tour::JoinDoubleFloat(inst.worldPosition);
         const glm::dvec3 bx(inst.basisX), by(inst.basisY), bz(inst.basisZ);
         const glm::dvec3 local(inst.localSphere);
         const glm::dvec3 center = p + bx * local.x + by * local.y + bz * local.z - camD;
@@ -14987,7 +14987,7 @@ void WorldRenderer::RunTransparentLeafCullDiag(uint32_t frameIndex,
     const auto leafCulled = [&](const tour::gpu_scene::Leaf& L) {
         if ((L.range.z & tour::gpu_scene::LeafFlagBoundsComplete) == 0u)
             return false;
-        const glm::dvec3 center = tour::math::JoinDoubleFloat(L.worldCenter) - camD;
+        const glm::dvec3 center = tour::JoinDoubleFloat(L.worldCenter) - camD;
         const glm::dvec3 extents(L.halfExtents);
         for (uint32_t q = 0; q < 6u; ++q) {
             const glm::dvec3 n(inwardPlanes[q]);
@@ -18477,7 +18477,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     "GPU scene task mesh cull view");
                             if (!viewBuffer.empty()) {
                                 tour::gpu_scene::MeshletCullViewData viewData{};
-                                viewData.origin = tour::math::SplitDoubleFloat(origin);
+                                viewData.origin = tour::SplitDoubleFloat(origin);
                                 for (uint32_t p = 0u; p < 6u; ++p)
                                     viewData.planes[p] = glm::vec4(frustum.planes[p]);
                                 m_context->UploadDataToBuffer(viewBuffer,
@@ -19060,7 +19060,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     "GPU scene meshlet cull view");
                             if (!viewBuf.empty()) {
                                 tour::gpu_scene::MeshletCullViewData viewData{};
-                                viewData.origin = tour::math::SplitDoubleFloat(origin);
+                                viewData.origin = tour::SplitDoubleFloat(origin);
                                 for (uint32_t p = 0; p < 6u; ++p)
                                     viewData.planes[p] = glm::vec4(frustum.planes[p]);
                                 m_context->UploadDataToBuffer(
@@ -22134,7 +22134,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const glm::dmat4 prevRelativeVP =
                     glm::dmat4(m_prevGpuSceneViewData.relativeViewProjection);
                 const glm::dvec3 prevOrigin =
-                    tour::math::JoinDoubleFloat(m_prevGpuSceneViewData.origin);
+                    tour::JoinDoubleFloat(m_prevGpuSceneViewData.origin);
                 const glm::dmat4 clipToPrevClip = prevRelativeVP *
                                                   glm::translate(origin - prevOrigin) *
                                                   glm::inverse(currentRelativeVP);
@@ -26065,7 +26065,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_snapshotError = "sequence input/world/capture target not ready";
             } else {
                 try {
-                    tour::snapshot::Json events = tour::snapshot::Json::array();
+                    tour::Json events = tour::Json::array();
                     for (const auto& e : inputFrame->events)
                         events.push_back({{"type", static_cast<uint32_t>(e.type)},
                                           {"key", static_cast<uint32_t>(e.key)},
@@ -26084,7 +26084,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     const auto cameraPos = m_cameraPositioner.cameraPosition_;
                     const auto cameraFwd = m_cameraPositioner.getForward();
                     auto world =
-                        tour::snapshot::WorldState(*m_world, m_host.Random(), cameraPos, cameraFwd);
+                        tour::WorldState(*m_world, m_host.Random(), cameraPos, cameraFwd);
                     world["renderer_state"] = {
                         {"debug_view", static_cast<uint32_t>(m_debugView)},
                         {"aa_mode", static_cast<uint32_t>(m_aaMode)},
@@ -26093,13 +26093,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         {"wireframe", m_wireframe},
                         {"gi_debug", m_giDebug},
                         {"auto_exposure_pin", m_autoExposurePin},
-                        {"render_scale_f32", tour::snapshot::Bits(m_renderScale)},
-                        {"delta_time_f32", tour::snapshot::Bits(m_renderTiming.shaderDeltaSeconds)},
+                        {"render_scale_f32", tour::Bits(m_renderScale)},
+                        {"delta_time_f32", tour::Bits(m_renderTiming.shaderDeltaSeconds)},
                         {"renderer_time_f32",
-                         tour::snapshot::Bits(
+                         tour::Bits(
                              static_cast<float>(m_renderTiming.shaderTimeSeconds))},
                         {"lut_uri", m_lutFile},
-                        {"lut_intensity_f32", tour::snapshot::Bits(m_lutIntensity)}};
+                        {"lut_intensity_f32", tour::Bits(m_lutIntensity)}};
                     if (m_snapshotStateExtension) {
                         auto extension = m_snapshotStateExtension();
                         if (!extension.is_object())
@@ -26110,7 +26110,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     auto provenance = m_snapshotProvenance;
                     provenance["image_width"] = m_captureExtent.width;
                     provenance["image_height"] = m_captureExtent.height;
-                    provenance["render_scale_f32"] = tour::snapshot::Bits(m_renderScale);
+                    provenance["render_scale_f32"] = tour::Bits(m_renderScale);
                     provenance["aa_mode"] = static_cast<int>(m_aaMode);
                     if (m_scopedCapture) {
                         m_scopedFrames.push_back({inputFrame->tick,
@@ -26252,7 +26252,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_prevGpuSceneViewData.relativeViewProjection =
             glm::mat4(glm::dmat4(frameData.viewProj) * translated);
         m_prevGpuSceneViewData.origin =
-            tour::math::SplitDoubleFloat(glm::dvec3(m_cameraPositioner.cameraPosition_));
+            tour::SplitDoubleFloat(glm::dvec3(m_cameraPositioner.cameraPosition_));
         m_prevGpuSceneViewValid = true;
     }
     // One-shot motion-vector validation dump (TOURMALINE_MOTION_DUMP=path):

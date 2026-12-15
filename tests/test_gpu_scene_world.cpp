@@ -792,13 +792,13 @@ int main() {
     const auto largeId = largeBridge.Find(large.instance);
     CHECK(largeId);
     const auto worldPosition =
-        tour::math::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
+        tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
     CHECK(glm::length(worldPosition - glm::dvec3(large.globalModel[3])) < 0.01);
     glm::dmat4 movedDouble = large.globalModel;
     movedDouble[3].x += 0.125;
     CHECK(largeBridge.UpdateGlobal(large.instance, movedDouble, largeDb));
     const auto movedPosition =
-        tour::math::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
+        tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
     CHECK(std::abs(movedPosition.x - (largeOrigin.x + 0.375)) < 0.01);
     CHECK(!largeBridge.UpdateGlobal(large.instance, movedDouble, largeDb));
 

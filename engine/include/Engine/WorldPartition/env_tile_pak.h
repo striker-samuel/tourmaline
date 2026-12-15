@@ -19,7 +19,7 @@
 #include <string_view>
 #include <vector>
 
-namespace tour::envcook {
+namespace tour {
 using engine::worldpartition::WorldEnvTiles;
 using engine::worldpartition::WorldId;
 using engine::worldpartition::WorldSubcellKey;
@@ -87,7 +87,7 @@ inline WorldId SceneWorldId(std::string_view sceneName) {
     }
     return hash | (uint64_t(1) << 63);
 }
-inline std::string ManifestPath(WorldId world) {
+inline std::string EnvManifestPath(WorldId world) {
     return "worlds/" + std::to_string(world) + "/env/manifest.evm";
 }
 inline std::string PagePath(WorldId world, WorldSubcellKey tile) {
@@ -260,7 +260,7 @@ inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTi
     }
     std::vector<uint8_t> blob;
     if (!EncodeManifest(manifest, blob) ||
-        !writer.AddBlob(smvk::PakAssetKind::EnvTile, ManifestPath(world), std::move(blob)))
+        !writer.AddBlob(smvk::PakAssetKind::EnvTile, EnvManifestPath(world), std::move(blob)))
         return false;
     for (uint32_t z = 0; z < tiles.DimZ(); ++z)
         for (uint32_t x = 0; x < tiles.DimX(); ++x) {
@@ -282,7 +282,7 @@ inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTi
     return true;
 }
 inline bool ReadEnvManifest(const smvk::PakReader& reader, WorldId world, Manifest& out) {
-    const auto* entry = reader.Find(smvk::PakAssetKind::EnvTile, ManifestPath(world));
+    const auto* entry = reader.Find(smvk::PakAssetKind::EnvTile, EnvManifestPath(world));
     if (!entry) return false;
     try { return DecodeManifest(reader.Payload(*entry), world, out); }
     catch (...) { return false; }
@@ -305,4 +305,4 @@ inline bool ReadEnvPage(const smvk::PakReader& reader, WorldId world,
     }
     catch (...) { return false; }
 }
-} // namespace tour::envcook
+} // namespace tour

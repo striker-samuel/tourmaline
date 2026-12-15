@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace tour::vertexpull {
+namespace tour {
 
 inline constexpr uint32_t kPositionStrideBytes = 12u;
 inline constexpr uint32_t kShadingStrideBytes = 16u;
@@ -66,4 +66,4 @@ struct VertexWindow {
     return true;
 }
 
-} // namespace tour::vertexpull
+} // namespace tour

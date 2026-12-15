@@ -93,7 +93,7 @@ static_assert(sizeof(InstanceCullVerdict) == 16);
 // alignas(16) here - that inserts 8 padding bytes the shader does not see
 // and shifts every count the kernel reads).
 struct InstanceCullGpuView {
-    math::DoubleFloat3 origin;
+    tour::DoubleFloat3 origin;
     glm::vec4 inwardPlanes[6]{};
 };
 struct InstanceCullGpuPush {
@@ -195,7 +195,7 @@ struct CandidateSelection {
     // Fail open: invalid/incomplete bounds must NEVER drop geometry.
     if ((leaf.range.z & LeafFlagBoundsComplete) == 0)
         return true;
-    const glm::dvec3 center = math::JoinDoubleFloat(leaf.worldCenter) - view.originWorld;
+    const glm::dvec3 center = tour::JoinDoubleFloat(leaf.worldCenter) - view.originWorld;
     const glm::dvec3 extents(leaf.halfExtents);
     for (int k = 0; k < 3; ++k)
         if (!std::isfinite(center[k]) || !std::isfinite(extents[k]) || extents[k] < 0.0)
@@ -366,7 +366,7 @@ struct FrameCandidateSelection {
         (mesh.value.flags & MeshFlagCompleteBounds) == 0)
         return true;
 
-    const glm::dvec3 translation = math::JoinDoubleFloat(inst->worldPosition) - view.originWorld;
+    const glm::dvec3 translation = tour::JoinDoubleFloat(inst->worldPosition) - view.originWorld;
     const glm::dvec3 bx(inst->basisX), by(inst->basisY), bz(inst->basisZ);
     const glm::dvec3 local(inst->localSphere);
     const glm::dvec3 center = translation + bx * local.x + by * local.y + bz * local.z;

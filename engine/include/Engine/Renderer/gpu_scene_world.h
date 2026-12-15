@@ -310,7 +310,7 @@ class SceneRegistry {
     static void SetTransform(Instance& out, const glm::dmat4& model) {
         // The translation stays double until SplitDoubleFloat; only the
         // affine basis is rounded. Never convert the entire dmat4 to mat4.
-        out.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(model[3]));
+        out.worldPosition = tour::SplitDoubleFloat(glm::dvec3(model[3]));
         out.basisX = glm::vec4(glm::vec3(model[0]), 0.0f);
         out.basisY = glm::vec4(glm::vec3(model[1]), 0.0f);
         out.basisZ = glm::vec4(glm::vec3(model[2]), 0.0f);

@@ -602,7 +602,7 @@ class RasterViewPublisher {
         translated[3] = glm::dvec4(cameraWorld, 1.0);
         RasterViewData view{};
         view.relativeViewProjection = glm::mat4(glm::dmat4(worldViewProjection) * translated);
-        view.origin = tour::math::SplitDoubleFloat(cameraWorld);
+        view.origin = tour::SplitDoubleFloat(cameraWorld);
         ctx.UploadDataToBuffer(buffers_[flight],
                                &view,
                                sizeof(view),

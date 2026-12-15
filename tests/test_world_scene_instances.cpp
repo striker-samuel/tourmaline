@@ -190,7 +190,7 @@ int main() {
         persistent.mapNodeId = 2;
         compiled.persistent = {persistent};
         smvk::PakWriter writer;
-        CHECK(tour::mapcook::AddMapTiles(writer, compiled));
+        CHECK(tour::AddMapTiles(writer, compiled));
         auto bytes = writer.Finalize();
         std::string mapError;
         auto reader = smvk::PakReader::Open(bytes, mapError);
@@ -255,7 +255,7 @@ int main() {
         tile.worldTransform = glm::dmat4(1.0);
         compiled.tiles[{0, 0}] = {tile};
         smvk::PakWriter writer;
-        CHECK(tour::mapcook::AddMapTiles(writer, compiled));
+        CHECK(tour::AddMapTiles(writer, compiled));
         auto bytes = writer.Finalize();
         std::string err;
         auto reader = smvk::PakReader::Open(bytes, err);

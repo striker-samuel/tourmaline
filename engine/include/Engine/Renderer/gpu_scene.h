@@ -137,7 +137,7 @@ struct alignas(16) Submesh {
 
 GPU_STRUCT_NAME(GpuSceneInstance)
 struct alignas(16) Instance {
-    tour::math::DoubleFloat3 worldPosition{};
+    tour::DoubleFloat3 worldPosition{};
     glm::vec4 basisX{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 basisY{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 basisZ{0.0f, 0.0f, 1.0f, 0.0f};
@@ -202,7 +202,7 @@ struct alignas(16) LeafMember {
 
 GPU_STRUCT_NAME(GpuSceneLeaf)
 struct alignas(16) Leaf {
-    tour::math::DoubleFloat3 worldCenter{};
+    tour::DoubleFloat3 worldCenter{};
     glm::vec4 halfExtents{0.0f}; // xyz conservative; w reserved
     glm::uvec4 range{0u};        // x first member, y member count, z/w reserved
     // Membership list / spatial traversal is a later PR. A leaf range is

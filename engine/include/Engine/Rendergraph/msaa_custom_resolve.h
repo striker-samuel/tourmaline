@@ -60,7 +60,7 @@ struct MsaaCustomResolve {
     static void Record(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const Frame& f = fc.rg->FrameData().Get<Frame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),

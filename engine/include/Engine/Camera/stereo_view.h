@@ -16,7 +16,7 @@
 #include <cassert>
 #include <cmath>
 
-namespace tour::math {
+namespace tour {
 
 struct StereoEyeView {
     glm::dvec3 worldPosition{0.0};
@@ -87,4 +87,4 @@ struct StereoViewPair {
                               originCellMeters);
 }
 
-} // namespace tour::math
+} // namespace tour

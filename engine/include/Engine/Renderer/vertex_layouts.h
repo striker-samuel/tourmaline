@@ -6,7 +6,7 @@
 
 // Engine-owned vertex input layouts. The RHI accepts any VertexLayoutDesc;
 // these are merely the layouts used by Tourmaline's packed geometry streams.
-namespace tour::vertex_layouts {
+namespace tour {
 using smvk::VertexLayoutDesc;
 using smvk::VertexInputRate;
 using smvk::VertexSemantic;
@@ -236,4 +236,4 @@ inline const VertexLayoutDesc TerrainFarGrid{
                                   .format = Format::RGBA8_UNorm,
                                   .offset = offsetof(TerrainFarVertex, color)}}}}};
 
-} // namespace tour::vertex_layouts
+} // namespace tour

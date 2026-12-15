@@ -453,13 +453,13 @@ struct View {
 // repeated dst = max((src + 1u) >> 1, 1u), clamped 2x2 covers odd edges.
 // Backwards-compatible names: the storage and mip layout are now owned
 // by the renderer-neutral visibility subsystem, not by gfx::State.
-inline constexpr uint32_t kHizMaxMips = tour::visibility::kHizMaxMips;
-using HizResources = tour::visibility::HizResources;
-using tour::visibility::HzbMipCount;
-using tour::visibility::HzbMipDims;
-using tour::visibility::HzbMipOffsetFloats;
-using tour::visibility::HzbReduce2x2;
-using tour::visibility::HzbTotalFloats;
+inline constexpr uint32_t kHizMaxMips = tour::kHizMaxMips;
+using HizResources = tour::HizResources;
+using tour::HzbMipCount;
+using tour::HzbMipDims;
+using tour::HzbMipOffsetFloats;
+using tour::HzbReduce2x2;
+using tour::HzbTotalFloats;
 
 // Per-cluster screen-space footprint (T4). Pure-CPU mirror of the filter
 // CS math (same formulas, same conservatism); the shader duplicates them
@@ -484,8 +484,8 @@ ClusterFootprint ProjectClusterFootprint(const glm::vec3& worldCenter,
 
 // Compute push. Must match HLSL HzbPush in hzb.hlsli (48 bytes).
 // srcMip = kHizSrcDepth copies mip 0 from the depth texture instead.
-inline constexpr uint32_t kHizSrcDepth = tour::visibility::kHizSrcDepth;
-using HzbPush = tour::visibility::HzbPush;
+inline constexpr uint32_t kHizSrcDepth = tour::kHizSrcDepth;
+using HzbPush = tour::HzbPush;
 static_assert(sizeof(HzbPush) == 48);
 
 // Single-dispatch SPD HZB build (hzb_spd.cs.hlsl): one 256-lane
@@ -496,14 +496,14 @@ static_assert(sizeof(HzbPush) == 48);
 // identical output is the A/B + verify contract).
 // counter = THIS frame-in-flight's slice of the counter ring (the
 // caller resolves BDA + 16 * frameIndex at call time).
-using HzbSpdPush = tour::visibility::HzbSpdPush;
+using HzbSpdPush = tour::HzbSpdPush;
 static_assert(sizeof(HzbSpdPush) == 104);
 
 // Per-view temporal visibility sidecar (Alan Wake 2 style). Deliberately
 // NOT part of RenderView: that struct is HLSL-mirrored (256 bytes,
 // static_asserted), so history lives here, parallel to views. Only the
 // HZB pyramid + contribution gate remain.
-struct TemporalView : tour::visibility::HizViewResources {
+struct TemporalView : tour::HizViewResources {
     bool historyValid = false;        // false until one full visibility frame lands
     float minimumContribution = 0.0f; // px-area threshold, T4 (0 = disabled)
     uint32_t drawSetMask = DrawSetMask_All;

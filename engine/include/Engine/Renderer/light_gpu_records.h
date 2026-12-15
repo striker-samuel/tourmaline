@@ -4,7 +4,7 @@
 #include <Engine/RHI/raw_table.h>
 #include <Engine/RHI/FrameConfig.h>
 #include <Engine/Rendergraph/forwardplus.h>
-namespace tour::gpu_records {
+namespace tour {
 // Full raw GPU light ABI, including frame-derived shadowTile/mapIndex.
 // The long-lived source parameters must be kept separate from these
 // frame-specific fields when the direct Forward+ writer is migrated.

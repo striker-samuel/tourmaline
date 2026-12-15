@@ -157,7 +157,7 @@ static_assert(sizeof(ShadowCasterStats) == 80);
 // still uses float world positions like the legacy raster shaders.
 struct alignas(16) RasterViewData {
     glm::mat4 relativeViewProjection{1.0f};
-    tour::math::DoubleFloat3 origin{};
+    tour::DoubleFloat3 origin{};
 };
 
 // HLSL RasterVsPush begins at byte offset 192 of the shared 256B
@@ -189,7 +189,7 @@ static_assert(sizeof(RasterVsPush) == 48);
 // so moving objects retain the same camera-relative precision as the
 // current GPU Scene raster path.
 struct alignas(16) GpuScenePrevTransform {
-    tour::math::DoubleFloat3 worldPosition{};
+    tour::DoubleFloat3 worldPosition{};
     glm::vec4 basisX{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 basisY{0.0f, 1.0f, 0.0f, 0.0f};
     glm::vec4 basisZ{0.0f, 0.0f, 1.0f, 0.0f};

@@ -85,11 +85,11 @@ class TriangleApp : public smvk::App {
             return false;
 
         // void CreateResources();
-        auto vertCode = tour::dxc::CompileHLSLToSPIRV(
-            kTriangleVertShader, tour::dxc::DxcShaderStage::Vertex, L"mainVS");
+        auto vertCode = tour::CompileHLSLToSPIRV(
+            kTriangleVertShader, tour::DxcShaderStage::Vertex, L"mainVS");
 
-        auto fragCode = tour::dxc::CompileHLSLToSPIRV(
-            kTriangleFragShader, tour::dxc::DxcShaderStage::Fragment, L"mainPS");
+        auto fragCode = tour::CompileHLSLToSPIRV(
+            kTriangleFragShader, tour::DxcShaderStage::Fragment, L"mainPS");
 
         smvk::Shader vert = {.module = m_context->CreateShaderModule(vertCode).release(),
                              .entryPoint = "mainVS",
@@ -143,7 +143,7 @@ class TriangleApp : public smvk::App {
                                const smvk::FrameContext&,
                                const smvk::PassData& pd) {
         auto* self = static_cast<TriangleApp*>(const_cast<void*>(pd.config));
-        cmd.BindRenderPipeline(self->m_program, ::tour::vertex_layouts::Empty);
+        cmd.BindRenderPipeline(self->m_program, ::tour::Empty);
         cmd.Draw(3, 1, 0, 0);
     }
 };

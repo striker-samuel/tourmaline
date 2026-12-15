@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::mapcook {
+namespace tour {
 
 // Forward declaration (the definition sits below the tile discovery;
 // GCC/MSVC reject the use-before-declaration otherwise - the CI red on
@@ -82,7 +82,7 @@ inline bool DiscoverMapTiles(const smvk::PakReader& reader,
     return true;
 }
 
-inline std::string ManifestPath(engine::worldpartition::WorldId world) {
+inline std::string MapManifestPath(engine::worldpartition::WorldId world) {
     return "worlds/" + std::to_string(world) + "/manifest.mmap";
 }
 
@@ -95,7 +95,7 @@ inline bool ReadMapManifest(const smvk::PakReader& reader,
                             uint32_t& persistentCount) {
     if (!world)
         return false;
-    const auto* entry = reader.Find(smvk::PakAssetKind::MapManifest, ManifestPath(world));
+    const auto* entry = reader.Find(smvk::PakAssetKind::MapManifest, MapManifestPath(world));
     if (!entry)
         return false;
     try {
@@ -164,7 +164,7 @@ inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) 
     WriteU32(header, uint32_t(tiles.tiles.size()));
     WriteU32(header, uint32_t(tiles.persistent.size()));
     if (!writer.AddBlob(
-            smvk::PakAssetKind::MapManifest, ManifestPath(tiles.world), std::move(header)))
+            smvk::PakAssetKind::MapManifest, MapManifestPath(tiles.world), std::move(header)))
         return false;
     if (!tiles.persistent.empty()) {
         std::vector<uint8_t> bytes;
@@ -201,4 +201,4 @@ inline bool ReadMapTile(const smvk::PakReader& reader,
         return false;
     }
 }
-} // namespace tour::mapcook
+} // namespace tour

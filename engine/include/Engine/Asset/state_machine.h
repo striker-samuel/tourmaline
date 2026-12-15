@@ -63,14 +63,14 @@ struct StateMachineAsset {
 // Optional structural projection for shared graph inspectors/tools. A
 // state machine is a directed graph that intentionally ALLOWS cycles;
 // wildcard transitions are represented by an implicit "any" node.
-inline ::tour::graph::Document StateMachineTopology(const StateMachineAsset& asset) {
-    ::tour::graph::Document graph;
+inline ::tour::Document StateMachineTopology(const StateMachineAsset& asset) {
+    ::tour::Document graph;
     for (uint32_t i = 0; i < asset.states.size(); ++i) {
-        ::tour::graph::Node n;
+        ::tour::Node n;
         n.id = i + 1;
         n.type = asset.states[i];
-        n.ports.push_back({"in", "flow", ::tour::graph::PortDirection::Input, true});
-        n.ports.push_back({"out", "flow", ::tour::graph::PortDirection::Output});
+        n.ports.push_back({"in", "flow", ::tour::PortDirection::Input, true});
+        n.ports.push_back({"out", "flow", ::tour::PortDirection::Output});
         graph.nodes.emplace(n.id, std::move(n));
     }
     bool any = false;
@@ -79,15 +79,15 @@ inline ::tour::graph::Document StateMachineTopology(const StateMachineAsset& ass
             any = true;
     const uint32_t anyId = static_cast<uint32_t>(asset.states.size()) + 1;
     if (any) {
-        ::tour::graph::Node n;
+        ::tour::Node n;
         n.id = anyId;
         n.type = "any";
-        n.ports.push_back({"out", "flow", ::tour::graph::PortDirection::Output});
+        n.ports.push_back({"out", "flow", ::tour::PortDirection::Output});
         graph.nodes.emplace(n.id, std::move(n));
     }
     for (size_t i = 0; i < asset.transitions.size(); ++i) {
         const auto& tr = asset.transitions[i];
-        ::tour::graph::Link link;
+        ::tour::Link link;
         link.id = static_cast<uint32_t>(i + 1);
         link.from = tr.from == UINT32_MAX ? anyId : tr.from + 1;
         link.to = tr.to + 1;
@@ -274,7 +274,7 @@ inline bool ParseStateMachineText(std::string_view source,
         }
         parsed.transitions.push_back(tr);
     }
-    const auto topologyCheck = ::tour::graph::Validate(StateMachineTopology(parsed), {true, true});
+    const auto topologyCheck = ::tour::Validate(StateMachineTopology(parsed), {true, true});
     if (!topologyCheck.ok)
         return fail("invalid state topology: " + topologyCheck.error);
     out = std::move(parsed); // failed loads leave caller's asset intact

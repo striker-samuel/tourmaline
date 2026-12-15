@@ -169,7 +169,7 @@ struct BloomChain {
     static void RecordDown(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const DownFrame& f = fc.rg->FrameData().Get<DownFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),
@@ -185,7 +185,7 @@ struct BloomChain {
     static void RecordUp(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const UpFrame& f = fc.rg->FrameData().Get<UpFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Add(), // src ONE + dst ONE

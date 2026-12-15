@@ -53,11 +53,11 @@ struct Attributes {
     glm::vec3 color{0.58f, 0.49f, 0.36f};
 };
 struct Graph {
-    tour::graph::Document topology;
+    tour::Document topology;
     std::map<uint32_t, Attributes> attrs;
 
-    static tour::graph::Node MakeNode(uint32_t id, const std::string& type) {
-        using namespace tour::graph;
+    static tour::Node MakeNode(uint32_t id, const std::string& type) {
+        using namespace tour;
         Node n;
         n.id = id;
         n.type = type;
@@ -75,7 +75,7 @@ struct Graph {
         Graph g;
         g.topology.nodes.emplace(1, MakeNode(1, kPainted));
         g.topology.nodes.emplace(2, MakeNode(2, kEmitter));
-        g.topology.links.emplace(1, tour::graph::Link{1, 1, 2, "points", "sources"});
+        g.topology.links.emplace(1, tour::Link{1, 1, 2, "points", "sources"});
         g.attrs[1] = {};
         g.attrs[2] = {};
         return g;
@@ -105,8 +105,8 @@ struct Graph {
         while (topology.links.contains(id))
             ++id;
         auto next = topology;
-        next.links.emplace(id, tour::graph::Link{id, source, destination, "points", input});
-        if (!tour::graph::Validate(next).ok)
+        next.links.emplace(id, tour::Link{id, source, destination, "points", input});
+        if (!tour::Validate(next).ok)
             return 0;
         topology = std::move(next);
         return id;
@@ -139,7 +139,7 @@ struct Result {
 // emitter allocation, GPU memory, or editor-global state is owned here.
 inline Result Evaluate(const Graph& graph, const SourceProvider& provider, uint32_t capacity = 16) {
     Result result;
-    auto validation = tour::graph::Validate(graph.topology);
+    auto validation = tour::Validate(graph.topology);
     if (!validation.ok) {
         result.error = validation.error;
         return result;

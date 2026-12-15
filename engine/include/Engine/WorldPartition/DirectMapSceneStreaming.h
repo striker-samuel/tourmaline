@@ -105,8 +105,8 @@ class DirectMapSceneStreaming {
         }
         std::vector<SceneTileDescriptor> descriptors;
         std::vector<tour::CookedMapPlacement> persistent;
-        if (!tour::mapcook::DiscoverMapTiles(reader, mapId, descriptors) ||
-            !tour::mapcook::ReadPersistentPlacements(reader, mapId, persistent)) {
+        if (!tour::DiscoverMapTiles(reader, mapId, descriptors) ||
+            !tour::ReadPersistentPlacements(reader, mapId, persistent)) {
             error_ = "missing or corrupt Map manifest/placement page";
             return false;
         }
@@ -377,7 +377,7 @@ class DirectMapSceneStreaming {
             result.ticket = req.ticket;
             result.generation = req.generation;
             std::vector<tour::CookedMapPlacement> records;
-            if (!req.reader || !tour::mapcook::ReadMapTile(*req.reader, req.tile, records)) {
+            if (!req.reader || !tour::ReadMapTile(*req.reader, req.tile, records)) {
                 result.ok = false;
                 result.error = "missing or corrupt Map tile";
             } else {

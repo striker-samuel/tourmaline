@@ -317,7 +317,7 @@ void GameUiRenderer::RecordDraw(smvk::CommandBuffer& cmd,
                                 const smvk::PassData& pd) {
     const Frame& f = fc.rg->FrameData().Get<Frame>(pd.frameSlot);
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings::Disabled(),
                            smvk::StencilSettings::DefaultDisabled(),
                            smvk::BlendSettings::AlphaBlend(),

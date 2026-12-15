@@ -45,7 +45,7 @@ namespace tour::gpu_scene {
     if (!view.Valid())
         return false;
     out = {};
-    out.origin = math::SplitDoubleFloat(view.originWorld);
+    out.origin = tour::SplitDoubleFloat(view.originWorld);
     for (size_t i = 0; i < 6; ++i)
         for (int j = 0; j < 4; ++j) {
             const float v = float(view.planes[i][j]);

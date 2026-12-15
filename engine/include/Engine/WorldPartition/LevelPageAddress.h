@@ -6,7 +6,7 @@
 // See docs/transactional_level_authoring.md.
 #include <cstdint>
 
-namespace tour::authoring {
+namespace tour {
 
 inline constexpr int64_t kLevelPageSide = 32;
 inline constexpr uint16_t kLevelPageTileCount = 1024;
@@ -60,4 +60,4 @@ constexpr LevelPageAddress AddressLevelPage(uint64_t world, int64_t x, int64_t z
 static_assert(AddressLevelPage(1, -1, -1) == LevelPageAddress{{1, -1, -1}, 1023});
 static_assert(AddressLevelPage(1, 32, 0) == LevelPageAddress{{1, 1, 0}, 0});
 
-} // namespace tour::authoring
+} // namespace tour

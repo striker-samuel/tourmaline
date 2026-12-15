@@ -585,7 +585,7 @@ struct Cortao {
     static void RecordCompose(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const auto& f = fc.rg->FrameData().Get<ComposeFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),

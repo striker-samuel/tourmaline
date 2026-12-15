@@ -53,7 +53,7 @@ struct GpuSceneRenderView {
                 std::abs(relativeVP[column][row]) > double(3.402823466e38f))
                 return out;
     out.raster.relativeViewProjection = glm::mat4(relativeVP);
-    out.raster.origin = math::SplitDoubleFloat(renderOrigin);
+    out.raster.origin = tour::SplitDoubleFloat(renderOrigin);
     out.valid = true;
     return out;
 }

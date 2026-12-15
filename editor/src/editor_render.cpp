@@ -1145,8 +1145,8 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
             stack.push_back(uint32_t(c));
     }
     const smvk::VertexLayoutDesc& fmt =
-        HasDrawItems() ? ::tour::vertex_layouts::Static : ::tour::vertex_layouts::Empty;
-    if (&fmt == &::tour::vertex_layouts::Static)
+        HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(prog,
                            fmt,
@@ -1446,7 +1446,7 @@ void EditorApp::RecordTrianglePreview(smvk::CommandBuffer& cmd,
                                       const smvk::PassData& pd) {
     auto* self = static_cast<EditorApp*>(const_cast<void*>(pd.config));
     cmd.BindRenderPipeline(self->m_triangleProgram,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings::Disabled(),
                            smvk::StencilSettings::DefaultDisabled(),
                            smvk::BlendSettings::Opaque(),
@@ -1462,8 +1462,8 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
     const InsetFrame& f = fc.rg->FrameData().Get<InsetFrame>(pd.frameSlot);
     smvk::ShaderProgram& prog = self->InsetProgram();
     const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::vertex_layouts::Static : ::tour::vertex_layouts::Empty;
-    if (&fmt == &::tour::vertex_layouts::Static)
+        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     const smvk::DepthSettings depth{
         .depthFunc = smvk::CompareOp::GreaterEqual, .writeEnable = true, .depthTestEnable = true};
@@ -1540,7 +1540,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
         if (selectedWireOverlay && self->m_selected != UINT32_MAX &&
             self->m_wireProgram.shaderCount == 2) {
             cmd.BindRenderPipeline(self->m_wireProgram,
-                                   ::tour::vertex_layouts::Static,
+                                   ::tour::Static,
                                    smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                        .writeEnable = false,
                                                        .depthTestEnable = true},
@@ -1557,8 +1557,8 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
     }
     smvk::ShaderProgram& prog = self->MainProgram(mode);
     const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::vertex_layouts::Static : ::tour::vertex_layouts::Empty;
-    if (&fmt == &::tour::vertex_layouts::Static)
+        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     const smvk::DepthSettings depth{
         .depthFunc = smvk::CompareOp::GreaterEqual, .writeEnable = true, .depthTestEnable = true};
@@ -1629,7 +1629,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
     if (selectedWireOverlay && self->m_selected != UINT32_MAX &&
         self->m_wireProgram.shaderCount == 2) {
         cmd.BindRenderPipeline(self->m_wireProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                    .writeEnable = false,
                                                    .depthTestEnable = true},
@@ -1973,8 +1973,8 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
     // same exposure, see PreviewExposure).
     const float meshletColorPreScale = 1.0f / PreviewExposure();
     const smvk::VertexLayoutDesc& fmt =
-        HasDrawItems() ? ::tour::vertex_layouts::Static : ::tour::vertex_layouts::Empty;
-    if (&fmt == &::tour::vertex_layouts::Static)
+        HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(m_meshDebugProgram,
                            fmt,
@@ -3269,10 +3269,10 @@ float4 mainPS(float4 position : SV_Position, float3 color : COLOR0) : SV_Target 
 )";
     try {
         m_triangleVsModule = m_context->CreateShaderModule(
-            tour::dxc::CompileHLSLToSPIRV(kVert, tour::dxc::DxcShaderStage::Vertex, L"mainVS"),
+            tour::CompileHLSLToSPIRV(kVert, tour::DxcShaderStage::Vertex, L"mainVS"),
             "triangleEmbedVS");
         m_triangleFsModule = m_context->CreateShaderModule(
-            tour::dxc::CompileHLSLToSPIRV(kFrag, tour::dxc::DxcShaderStage::Fragment, L"mainPS"),
+            tour::CompileHLSLToSPIRV(kFrag, tour::DxcShaderStage::Fragment, L"mainPS"),
             "triangleEmbedFS");
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[TRIANGLE-EMBED] shader compile: %s\n", e.what());

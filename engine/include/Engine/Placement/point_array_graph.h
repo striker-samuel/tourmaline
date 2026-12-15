@@ -79,14 +79,14 @@ inline bool Compile(const Graph& graph, Program& out, std::string& error) {
 
     // Reuse the ENGINE's canonical graph document, typed ports and
     // deterministic validator. This domain only supplies node semantics.
-    tour::graph::Document topology;
+    tour::Document topology;
     for (const Node& node : graph.nodes) {
-        tour::graph::Node gn;
+        tour::Node gn;
         gn.id = node.id;
         gn.type = node.op == Op::Input ? "point.input" : "point.transform";
         if (node.op != Op::Input)
-            gn.ports.push_back({"in", "point_array", tour::graph::PortDirection::Input});
-        gn.ports.push_back({"out", "point_array", tour::graph::PortDirection::Output});
+            gn.ports.push_back({"in", "point_array", tour::PortDirection::Input});
+        gn.ports.push_back({"out", "point_array", tour::PortDirection::Output});
         topology.nodes.emplace(node.id, std::move(gn));
     }
     uint32_t linkId = 1;
@@ -102,10 +102,10 @@ inline bool Compile(const Graph& graph, Program& out, std::string& error) {
             error = "transformation has no input";
             return false;
         }
-        topology.links.emplace(linkId, tour::graph::Link{linkId, node.input, node.id, "out", "in"});
+        topology.links.emplace(linkId, tour::Link{linkId, node.input, node.id, "out", "in"});
         ++linkId;
     }
-    const auto validation = tour::graph::Validate(topology);
+    const auto validation = tour::Validate(topology);
     if (!validation.ok) {
         error = validation.error;
         return false;

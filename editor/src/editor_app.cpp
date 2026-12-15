@@ -54,7 +54,7 @@ namespace editor {
 
 // Apply the shared branded palette to the editor's ImGui context.
 void ApplyEditorStyle() {
-    tour::branding::ApplyCrystalFusionImGuiStyle();
+    tour::ApplyCrystalFusionImGuiStyle();
 }
 
 bool EditorApp::HasPakExtension(const std::string& path) {

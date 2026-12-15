@@ -633,7 +633,7 @@ struct ScreenSpaceReflections {
                                     const PassData& pd) {
         const SeparableBlurFrame& f = fc.rg->FrameData().Get<SeparableBlurFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),
@@ -649,7 +649,7 @@ struct ScreenSpaceReflections {
     static void RecordBlur(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const BlurFrame& f = fc.rg->FrameData().Get<BlurFrame>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),
@@ -700,7 +700,7 @@ struct ScreenSpaceReflections {
     static void RecordRender(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const RenderFrame<Push>& f = fc.rg->FrameData().Get<RenderFrame<Push>>(pd.frameSlot);
         cmd.BindRenderPipeline(*f.program,
-                               ::tour::vertex_layouts::Empty,
+                               ::tour::Empty,
                                DepthSettings::Disabled(),
                                StencilSettings::DefaultDisabled(),
                                BlendSettings::Opaque(),

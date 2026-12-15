@@ -12,7 +12,7 @@
 // GLOBAL re-export bridge below keeps the existing global/smvk-scope
 // spellings resolving while call sites migrate (the R9 gate baselines
 // it).
-namespace tour::dxc {
+namespace tour {
 
 enum class DxcShaderStage {
     Vertex,
@@ -42,4 +42,4 @@ std::vector<char> CompileHLSLToSPIRV(std::string_view source,
                                      const std::vector<std::wstring>& defines,
                                      std::string* outDiagnostics);
 
-} // namespace tour::dxc
+} // namespace tour

@@ -709,10 +709,10 @@ int RunPakApp(PakAppConfig cfg) {
             // the worker callback, and every page is CRC-checked on its
             // first independently seekable fetch.
             if (world && envPageBackend && !envSceneName.empty()) {
-                const auto envWorld = tour::envcook::SceneWorldId(envSceneName);
+                const auto envWorld = tour::SceneWorldId(envSceneName);
                 const smvk::PakReader& metadataReader = envPageBackend->Reader();
                 if (metadataReader.Find(smvk::PakAssetKind::EnvTile,
-                                        tour::envcook::ManifestPath(envWorld))) {
+                                        tour::EnvManifestPath(envWorld))) {
                     // Use a separate FILE-BACKED pak reader for streaming
                     // (SMP8 positional reads + CRC); unlike the preload
                     // backend, it does not retain the entire pak image.
@@ -727,8 +727,8 @@ int RunPakApp(PakAppConfig cfg) {
                         pagePak = std::make_shared<smvk::PakReader>(std::move(*filePak));
                     }
                     const smvk::PakReader& reader = pagePak ? *pagePak : metadataReader;
-                    tour::envcook::Manifest cooked{};
-                    if (!tour::envcook::ReadEnvManifest(reader, envWorld, cooked)) {
+                    tour::Manifest cooked{};
+                    if (!tour::ReadEnvManifest(reader, envWorld, cooked)) {
                         std::cerr << "[EnvTiles] invalid cooked manifest for '" << envSceneName
                                   << "'\n";
                         return nullptr;
@@ -755,7 +755,7 @@ int RunPakApp(PakAppConfig cfg) {
                             return false;
                         const bool required = present[size_t(z) * dimX + size_t(x)] != 0;
                         const smvk::PakReader& pak = pagePak ? *pagePak : backend->Reader();
-                        return tour::envcook::ReadEnvPage(pak, envWorld, key, count, required, ids);
+                        return tour::ReadEnvPage(pak, envWorld, key, count, required, ids);
                     };
                     if (!rendererRaw->InstallCookedEnvironment(
                             envWorld,
@@ -886,13 +886,13 @@ int RunPakApp(PakAppConfig cfg) {
                                            .count();
             const auto identity =
                 std::to_string(seed) + "-" + std::to_string(captureTime.time_since_epoch().count());
-            const auto sequenceId = tour::snapshot::Fnv64(identity);
-            tour::snapshot::Json provenance = {
+            const auto sequenceId = tour::Fnv64(identity);
+            tour::Json provenance = {
                 {"rng_seed", seed},
                 {"rng_algorithm", "pcg32-xsh-rr-v1"},
                 {"source_args",
-                 cfg.cli.project.empty() ? tour::snapshot::Json(cfg.cli.pakPaths)
-                                         : tour::snapshot::Json(cfg.cli.project)},
+                 cfg.cli.project.empty() ? tour::Json(cfg.cli.pakPaths)
+                                         : tour::Json(cfg.cli.project)},
                 {"source_kind", cfg.cli.project.empty() ? "pak" : "project"},
                 {"scene", sceneId},
                 {"code_identity",
@@ -915,7 +915,7 @@ int RunPakApp(PakAppConfig cfg) {
             // Record available source-file timestamps, including all
             // discovered paks. File-clock ticks are for provenance,
             // not a portable content fingerprint.
-            provenance["pak_sources"] = tour::snapshot::Json::array();
+            provenance["pak_sources"] = tour::Json::array();
             for (const auto& pakPath : launchPaks) {
                 std::error_code stampError;
                 const auto stamp =
@@ -923,8 +923,8 @@ int RunPakApp(PakAppConfig cfg) {
                 provenance["pak_sources"].push_back(
                     {{"path", pakPath},
                      {"modified_file_clock_ticks",
-                      stampError ? tour::snapshot::Json(nullptr)
-                                 : tour::snapshot::Json(
+                      stampError ? tour::Json(nullptr)
+                                 : tour::Json(
                                        std::to_string(stamp.time_since_epoch().count()))}});
             }
             if (!renderer.ConfigureSnapshotSequence(directory,

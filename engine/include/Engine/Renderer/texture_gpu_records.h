@@ -4,7 +4,7 @@
 #include <Engine/RHI/raw_table.h>
 #include <Engine/RHI/FrameConfig.h>
 #include <Engine/Renderer/gfx_types.h>
-namespace tour::gpu_records {
+namespace tour {
 // TextureMeta is addressed by BINDLESS slot in existing shaders. Stable
 // record handles and bindless indices differ: a future producer must keep an
 // explicit mapping rather than assume generation slots == descriptor slots.

@@ -166,7 +166,7 @@ void CheckLargeWorldAndShear() {
     CHECK(mesh);
     Instance instance{};
     instance.worldPosition =
-        tour::math::SplitDoubleFloat(glm::dvec3(-1e12 + 0.125, 12.0, 1e12 + 0.5));
+        tour::SplitDoubleFloat(glm::dvec3(-1e12 + 0.125, 12.0, 1e12 + 0.5));
     instance.localSphere = glm::vec4(0, 0, 0, 4);
     instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0, 0);
     // Sheared basis: Frobenius norm must include off-axis terms.
@@ -183,7 +183,7 @@ void CheckLargeWorldAndShear() {
     CHECK(bounds);
     CHECK(bounds->halfExtents.x >= 4.0f);
     CHECK(bounds->halfExtents.y >= 4.0f);
-    const glm::dvec3 center = tour::math::JoinDoubleFloat(bounds->worldCenter);
+    const glm::dvec3 center = tour::JoinDoubleFloat(bounds->worldCenter);
     CHECK(center.x < -9e11 && center.z > 9e11);
 
     // A destroyed mesh referenced by a live instance makes the leaf

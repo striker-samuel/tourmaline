@@ -3217,7 +3217,7 @@ class EditorApp : public tour::App {
         m_frameHotBuf; // ring: frames * kMaxViewports * sizeof(FramePSHot)
     smvk::Holder<smvk::BufferHandle>
         m_materialsBuf; // ring: frames * renderer::limits::MaxMaterials
-    tour::gpu_records::Materials m_editorMaterialRows{};
+    tour::Materials m_editorMaterialRows{};
     std::array<bool, smvk::limits::MaxFramesInFlight> m_editorMaterialFull{};
     const smvk::World* m_editorMaterialWorld = nullptr;
     smvk::Holder<smvk::BufferHandle>

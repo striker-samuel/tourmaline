@@ -523,16 +523,16 @@ void StateMachineGraphEditor::Draw() {
         return;
     }
     ImGui::Separator();
-    tour::graph::Document topology = StateMachineTopology(m_doc);
+    tour::Document topology = StateMachineTopology(m_doc);
     // Keep a wildcard source on screen even before the first wildcard
     // transition. The runtime's structural projection includes it only
     // when authored; the editor also needs to OFFER creating one.
     const uint32_t anyId = uint32_t(m_doc.states.size() + 1);
     if (!topology.nodes.contains(anyId)) {
-        tour::graph::Node n;
+        tour::Node n;
         n.id = anyId;
         n.type = "any";
-        n.ports.push_back({"out", "flow", tour::graph::PortDirection::Output});
+        n.ports.push_back({"out", "flow", tour::PortDirection::Output});
         topology.nodes.emplace(anyId, std::move(n));
     }
     const float side = std::min(390.0f, std::max(240.0f, ImGui::GetContentRegionAvail().x * .38f));

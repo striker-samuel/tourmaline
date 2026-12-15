@@ -115,7 +115,7 @@ void RecordIndirectDraw(smvk::CommandBuffer& cmd,
     const IndirectDrawFrame& f = fc.rg->FrameData().Get<IndirectDrawFrame>(pd.frameSlot);
     cmd.BindIndexBuffer(f.idx, 0);
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::Empty,
+                           ::tour::Empty,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
                                                .writeEnable = false,
                                                .depthTestEnable = false},

@@ -60,7 +60,7 @@ void RecordMatBall(smvk::CommandBuffer& cmd,
     smvk::RasterSettings raster{};
     raster.cullMode = smvk::CullMode::None;
     cmd.BindRenderPipeline(*f.program,
-                           ::tour::vertex_layouts::TerrainFull,
+                           ::tour::TerrainFull,
                            smvk::DepthSettings::Disabled(),
                            smvk::StencilSettings::DefaultDisabled(),
                            smvk::BlendSettings::Opaque(),

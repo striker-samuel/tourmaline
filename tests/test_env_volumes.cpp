@@ -698,7 +698,7 @@ int main() {
         Check(baked.FarCandidateCount() >= 2 && baked.FarCandidates()[0] != 0 &&
                   baked.FarCandidates()[1] == 0,
               "envtile.far-preserves-priority-order");
-        tour::envcook::Manifest manifest{};
+        tour::Manifest manifest{};
         manifest.world = 55;
         manifest.gridMin = baked.GridMin();
         manifest.dimX = baked.DimX();
@@ -709,9 +709,9 @@ int main() {
                                       baked.FarCandidates() + baked.FarCandidateCount());
         manifest.pagePresent.assign(size_t(manifest.dimX) * manifest.dimZ, 0);
         std::vector<uint8_t> bytes;
-        Check(tour::envcook::EncodeManifest(manifest, bytes), "envtile.far-manifest-encode");
-        tour::envcook::Manifest decoded{};
-        Check(tour::envcook::DecodeManifest(bytes, 55, decoded) &&
+        Check(tour::EncodeManifest(manifest, bytes), "envtile.far-manifest-encode");
+        tour::Manifest decoded{};
+        Check(tour::DecodeManifest(bytes, 55, decoded) &&
                   decoded.farCandidates == manifest.farCandidates,
               "envtile.far-manifest-roundtrip");
         engine::worldpartition::WorldEnvTiles loaded;
@@ -730,7 +730,7 @@ int main() {
     // Persistent baked pages: stable little-endian manifest and
     // independently decodable world-scoped 64m pages.
     {
-        using namespace tour::envcook;
+        using namespace tour;
         ::tour::TransformHierarchy scene;
         engine::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 2, 2, 0, 40), "envtile.pak-source");
@@ -811,23 +811,23 @@ int main() {
         Check(baked.Build(scene, glm::vec2(0), 1, 1, 0, 40), "envtile.smp8-source");
         smvk::PakWriter writer;
         constexpr auto world = uint64_t(123);
-        Check(tour::envcook::AddEnvTiles(writer, world, baked), "envtile.smp8-cook-pages");
+        Check(tour::AddEnvTiles(writer, world, baked), "envtile.smp8-cook-pages");
         const std::vector<uint8_t> image = writer.Finalize();
         std::string error;
         auto reader = smvk::PakReader::Open(image, error);
         Check(reader.has_value(), "envtile.smp8-reader-open");
         if (reader) {
-            tour::envcook::Manifest manifest;
-            Check(tour::envcook::ReadEnvManifest(*reader, world, manifest) &&
+            tour::Manifest manifest;
+            Check(tour::ReadEnvManifest(*reader, world, manifest) &&
                       manifest.records.size() == 2 && manifest.pagePresent.size() == 1 &&
                       manifest.pagePresent[0] == 1,
                   "envtile.smp8-cooked-manifest");
             std::vector<uint32_t> ids;
-            Check(tour::envcook::ReadEnvPage(
+            Check(tour::ReadEnvPage(
                       *reader, world, {0, 0}, uint32_t(manifest.records.size()), true, ids) &&
                       ids.size() == 2,
                   "envtile.smp8-page-roundtrip");
-            Check(!tour::envcook::ReadEnvPage(
+            Check(!tour::ReadEnvPage(
                       *reader, world, {1, 0}, uint32_t(manifest.records.size()), true, ids),
                   "envtile.smp8-missing-required-page-fails");
         }

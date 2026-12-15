@@ -254,7 +254,7 @@ void TestParticleSourceGraph() {
               parsed.rate == g.attrs[2].rate,
           "pt.source.attributes-roundtrip");
     auto bad = g;
-    bad.topology.links.emplace(100, tour::graph::Link{100, 2, 1, "sources", "points"});
+    bad.topology.links.emplace(100, tour::Link{100, 2, 1, "sources", "points"});
     Check(!Evaluate(bad, provider).ok, "pt.source.reject-invalid-link");
     r = Evaluate(Graph::Default(), provider, 1);
     Check(r.ok && r.emitters.size() == 1 && !r.warning.empty(), "pt.source.budget-downsample");
@@ -380,7 +380,7 @@ void TestParticleSourceTopologyRegressions() {
     missingAttr.attrs.erase(custom);
     Check(!Evaluate(missingAttr, provider).ok, "pt.source.reject-missing-attributes");
     auto dangling = graph;
-    dangling.topology.links.emplace(999, tour::graph::Link{999, custom, 9999, "points", "sources"});
+    dangling.topology.links.emplace(999, tour::Link{999, custom, 9999, "points", "sources"});
     Check(!Evaluate(dangling, provider).ok, "pt.source.reject-dangling-link");
     auto unknown = graph;
     unknown.topology.nodes.at(custom).type = "particle.invalid";
@@ -399,7 +399,7 @@ void TestParticleSourceTopologyRegressions() {
     // Removing a node removes its edges and attributes, leaving a valid graph.
     auto removed = graph;
     Check(removed.Remove(custom) && !removed.topology.nodes.contains(custom) &&
-              !removed.attrs.contains(custom) && tour::graph::Validate(removed.topology).ok,
+              !removed.attrs.contains(custom) && tour::Validate(removed.topology).ok,
           "pt.source.remove-cleans-up-links");
     Check(!removed.Remove(custom), "pt.source.remove-missing-id");
 

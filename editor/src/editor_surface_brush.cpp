@@ -227,7 +227,7 @@ void EditorApp::LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc) {
             } else if (key.rfind(linkPrefix, 0) == 0) {
                 const uint32_t id = uint32_t(std::stoul(key.substr(linkPrefix.size())));
                 std::istringstream input(value);
-                tour::graph::Link link{};
+                tour::Link link{};
                 std::string extra;
                 if (!id || !(input >> link.from >> link.output >> link.to >> link.input) ||
                     (input >> extra))
@@ -239,7 +239,7 @@ void EditorApp::LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc) {
             continue;
         }
     }
-    if (foundGraph && tour::graph::Validate(loaded.topology).ok) {
+    if (foundGraph && tour::Validate(loaded.topology).ok) {
         bool complete = true;
         for (const auto& [id, node] : loaded.topology.nodes) {
             (void)node;

@@ -2080,7 +2080,7 @@ class WorldRenderer : public IRenderer {
     void PollCaptureReadback();
     // Optional logical state exported by a BYOC host or an allocator-aware
     // provider. Never dumps/executes the game's code or raw pointer memory.
-    void SetSnapshotStateExtension(std::function<tour::snapshot::Json()> provider) {
+    void SetSnapshotStateExtension(std::function<tour::Json()> provider) {
         m_snapshotStateExtension = std::move(provider);
     }
     // Game-code-agnostic snapshot export: a PNG for each simulation tick
@@ -2089,7 +2089,7 @@ class WorldRenderer : public IRenderer {
                                    uint32_t interval,
                                    uint32_t count,
                                    const std::string& sequenceId,
-                                   tour::snapshot::Json provenance,
+                                   tour::Json provenance,
                                    bool scopedCapture,
                                    bool rawOutput,
                                    std::string& error);
@@ -3696,7 +3696,7 @@ class WorldRenderer : public IRenderer {
     // GPU material publication: world slot is the shader's raw material index.
     // smvk owns the per-flight dirty journal; the existing RHI buffer owns
     // physical storage and retains its BDA and fixed MaxMaterials stride.
-    tour::gpu_records::Materials m_materialRows;
+    tour::Materials m_materialRows;
     const smvk::World* m_materialObservedWorld = nullptr;
     uint64_t m_materialObservedTopology = ~uint64_t(0);
     uint64_t m_materialObservedTextureEpoch = ~uint64_t(0);
@@ -5656,7 +5656,7 @@ class WorldRenderer : public IRenderer {
     bool m_captureReadbackPending = false; // read back after the submit (DrawFrame)
     // Sequence data is sampled while the captured frame is being built,
     // then paired with the GPU readback at the next frame boundary.
-    tour::snapshot::SequenceWriter m_snapshotSequence;
+    tour::SequenceWriter m_snapshotSequence;
     // Scoped sequence (default): copy each completed capture image into
     // a private 15-frame device-local GPU buffer on the render command stream.
     // One synchronous buffer download occurs after GPU completion at each
@@ -5665,9 +5665,9 @@ class WorldRenderer : public IRenderer {
     struct ScopedCaptureFrame {
         uint64_t tick = 0;
         uint64_t dtNs = 0;
-        tour::snapshot::Json state;
-        tour::snapshot::Json events;
-        tour::snapshot::Json provenance;
+        tour::Json state;
+        tour::Json events;
+        tour::Json provenance;
     };
     smvk::Holder<smvk::BufferHandle> m_scopedCaptureBuffer;
     size_t m_scopedFrameBytes = 0;
@@ -5677,8 +5677,8 @@ class WorldRenderer : public IRenderer {
     bool m_snapshotRawOutput = false;
     bool m_scopedReady = false;
     void ExportScopedSnapshotBatch();
-    std::function<tour::snapshot::Json()> m_snapshotStateExtension;
-    tour::snapshot::Json m_snapshotProvenance;
+    std::function<tour::Json()> m_snapshotStateExtension;
+    tour::Json m_snapshotProvenance;
     std::string m_snapshotError;
     bool m_sequenceCaptureArmed = false;
     bool m_sequenceReadbackPending = false;

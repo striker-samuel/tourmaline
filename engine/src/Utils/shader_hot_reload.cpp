@@ -33,34 +33,34 @@ namespace fs = std::filesystem;
 // ---- the stage/entry conventions (CompileShaders.cmake's
 // _detect_hlsl_stage_and_entry, the runtime mirror) ------------------
 bool StageAndEntry(const std::string& fileName,
-                   tour::dxc::DxcShaderStage& stage,
+                   tour::DxcShaderStage& stage,
                    std::wstring& entry) {
     auto endsWith = [&](const char* suffix) {
         const size_t n = std::strlen(suffix);
         return fileName.size() >= n && fileName.compare(fileName.size() - n, n, suffix) == 0;
     };
     if (endsWith(".vert.hlsl")) {
-        stage = tour::dxc::DxcShaderStage::Vertex;
+        stage = tour::DxcShaderStage::Vertex;
         entry = L"mainVS";
         return true;
     }
     if (endsWith(".frag.hlsl") || endsWith(".pix.hlsl")) {
-        stage = tour::dxc::DxcShaderStage::Fragment;
+        stage = tour::DxcShaderStage::Fragment;
         entry = L"mainPS";
         return true;
     }
     if (endsWith(".cs.hlsl") || endsWith(".comp.hlsl")) {
-        stage = tour::dxc::DxcShaderStage::Compute;
+        stage = tour::DxcShaderStage::Compute;
         entry = L"mainCS";
         return true;
     }
     if (endsWith(".mesh.hlsl") || endsWith(".ms.hlsl")) {
-        stage = tour::dxc::DxcShaderStage::Mesh;
+        stage = tour::DxcShaderStage::Mesh;
         entry = L"mainMS";
         return true;
     }
     if (endsWith(".task.hlsl") || endsWith(".as.hlsl")) {
-        stage = tour::dxc::DxcShaderStage::Task;
+        stage = tour::DxcShaderStage::Task;
         entry = L"mainAS";
         return true;
     }
@@ -135,7 +135,7 @@ bool WriteAtomic(const fs::path& target, const char* data, size_t size, std::str
 // diagnostic on failure (the target is NEVER touched then).
 bool CompileAndLand(const std::string& sourceText,
                     const fs::path& sourcePath,
-                    tour::dxc::DxcShaderStage stage,
+                    tour::DxcShaderStage stage,
                     const std::wstring& entry,
                     const std::vector<std::string>& defines,
                     const fs::path& outSpv,
@@ -148,7 +148,7 @@ bool CompileAndLand(const std::string& sourceText,
     std::string diagnostic;
     std::vector<char> spirv;
     try {
-        spirv = tour::dxc::CompileHLSLToSPIRV(sourceText,
+        spirv = tour::CompileHLSLToSPIRV(sourceText,
                                               stage,
                                               entry.c_str(),
                                               sourcePath.parent_path().wstring(),
@@ -208,7 +208,7 @@ bool Recompile(const std::string& hlslAbsPath, const std::string& spvRelName, Ch
     const fs::path source = fs::path(hlslAbsPath).lexically_normal();
     out.source = source.generic_string();
     const std::string fileName = source.filename().generic_string();
-    tour::dxc::DxcShaderStage stage = tour::dxc::DxcShaderStage::Vertex;
+    tour::DxcShaderStage stage = tour::DxcShaderStage::Vertex;
     std::wstring entry;
     if (!StageAndEntry(fileName, stage, entry)) {
         out.status = Status::Failed;

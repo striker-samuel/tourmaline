@@ -7,7 +7,7 @@
 #include <iostream>
 #include <limits>
 
-using namespace tour::authoring;
+using namespace tour;
 int main() {
     int failures = 0;
     auto check = [&](bool ok, const char* message) {

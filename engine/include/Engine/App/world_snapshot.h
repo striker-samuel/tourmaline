@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <string>
 
-namespace tour::snapshot {
+namespace tour {
 
 inline uint32_t Bits(float value) {
     return std::bit_cast<uint32_t>(value);
@@ -370,4 +370,4 @@ inline Json WorldState(const tour::World& world,
     return state;
 }
 
-} // namespace tour::snapshot
+} // namespace tour

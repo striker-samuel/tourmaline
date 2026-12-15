@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// Purely presentational ImGui node canvas for tour::graph::Document.
+// Purely presentational ImGui node canvas for tour::Document.
 // Unlike a graph compiler, this widget knows nothing of placement,
 // ecotopes, animation, transitions, or any domain-specific semantics.
 #include <Engine/Graph/graph.h>
@@ -32,7 +32,7 @@ struct CanvasEvent {
     std::string output, input;
 };
 
-inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
+inline CanvasEvent DrawCanvas(const tour::Document& doc,
                               CanvasState& state,
                               const char* id,
                               ImVec2 size) {
@@ -79,11 +79,11 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
     }
     const auto pin = [&](uint32_t nodeId,
                          const std::string& name,
-                         tour::graph::PortDirection direction) {
+                         tour::PortDirection direction) {
         auto it = doc.nodes.find(nodeId);
         if (it == doc.nodes.end())
             return screen({0, 0});
-        const tour::graph::Node& n = it->second;
+        const tour::Node& n = it->second;
         unsigned row = 0;
         for (const auto& p : n.ports)
             if (p.direction == direction) {
@@ -92,14 +92,14 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
                 ++row;
             }
         ImVec2 pos = screen(state.positions[nodeId]);
-        return ImVec2(pos.x + (direction == tour::graph::PortDirection::Output ? nodeW * scale : 0),
+        return ImVec2(pos.x + (direction == tour::PortDirection::Output ? nodeW * scale : 0),
                       pos.y + (43.0f + 20.0f * row) * scale);
     };
     // Wires behind nodes. Curve-distance picking is approximate but keeps
     // the UI independent of ImGui internals.
     for (const auto& [linkId, link] : doc.links) {
-        const ImVec2 a = pin(link.from, link.output, tour::graph::PortDirection::Output);
-        const ImVec2 b = pin(link.to, link.input, tour::graph::PortDirection::Input);
+        const ImVec2 a = pin(link.from, link.output, tour::PortDirection::Output);
+        const ImVec2 b = pin(link.to, link.input, tour::PortDirection::Input);
         const float dx = std::max(38.0f, std::abs(b.x - a.x) * .46f);
         const ImVec2 c1(a.x + dx, a.y), c2(b.x - dx, b.y);
         const bool selected = state.selectedLink == int(linkId);
@@ -128,7 +128,7 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
     }
     if (state.pendingFrom >= 0) {
         const auto a =
-            pin(uint32_t(state.pendingFrom), state.pendingPort, tour::graph::PortDirection::Output);
+            pin(uint32_t(state.pendingFrom), state.pendingPort, tour::PortDirection::Output);
         draw->AddLine(a, mouse, IM_COL32(245, 200, 95, 255), 2.0f);
         if (ImGui::IsKeyPressed(ImGuiKey_Escape))
             state.pendingFrom = -1;
@@ -137,7 +137,7 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
         ImVec2 pos = screen(state.positions[nodeId]);
         uint32_t count = 0, inCount = 0, outCount = 0;
         for (const auto& p : n.ports) {
-            if (p.direction == tour::graph::PortDirection::Input)
+            if (p.direction == tour::PortDirection::Input)
                 ++inCount;
             else
                 ++outCount;
@@ -179,7 +179,7 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
         for (const auto& port : n.ports) {
             const ImVec2 p = pin(nodeId, port.name, port.direction);
             draw->AddCircleFilled(p, 5.4f * scale, IM_COL32(117, 208, 227, 255));
-            const bool output = port.direction == tour::graph::PortDirection::Output;
+            const bool output = port.direction == tour::PortDirection::Output;
             if (!output)
                 draw->AddText(ImVec2(p.x + 10.0f * scale, p.y - 6.0f * scale),
                               IM_COL32(203, 211, 222, 255),
@@ -201,10 +201,10 @@ inline CanvasEvent DrawCanvas(const tour::graph::Document& doc,
                 } else if (state.pendingFrom >= 0 &&
                            doc.FindPort(uint32_t(state.pendingFrom),
                                         state.pendingPort,
-                                        tour::graph::PortDirection::Output) &&
+                                        tour::PortDirection::Output) &&
                            doc.FindPort(uint32_t(state.pendingFrom),
                                         state.pendingPort,
-                                        tour::graph::PortDirection::Output)
+                                        tour::PortDirection::Output)
                                    ->type == port.type) {
                     event.connect = true;
                     event.from = uint32_t(state.pendingFrom);

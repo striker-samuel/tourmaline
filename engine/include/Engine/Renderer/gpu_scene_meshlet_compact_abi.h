@@ -106,7 +106,7 @@ static_assert(offsetof(MeshletPsoScatterPush, clusterIds) == 96);
 // The planes come from LegacyRelativeFrustum: w already folds the origin,
 // so distances evaluate against DoubleFloatRelative positions directly.
 struct alignas(16) MeshletCullViewData {
-    tour::math::DoubleFloat3 origin{};
+    tour::DoubleFloat3 origin{};
     glm::vec4 planes[6]{};
 };
 static_assert(sizeof(MeshletCullViewData) == 128);

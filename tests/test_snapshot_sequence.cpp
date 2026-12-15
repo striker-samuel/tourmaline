@@ -24,8 +24,8 @@
         }                                                                                          \
     } while (false)
 
-using tour::snapshot::Json;
-using tour::snapshot::SequenceWriter;
+using tour::Json;
+using tour::SequenceWriter;
 
 int main() {
     tour::RandomService service(42);
@@ -45,7 +45,7 @@ int main() {
         tour::World world;
         const int node = tour::addNode(world.m_hierarchy, -1, 0);
         CHECK(node >= 0);
-        auto before = tour::snapshot::WorldState(
+        auto before = tour::WorldState(
             world, service, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f));
         CHECK(before["scope"] == "engine-scene-graph-v1");
         CHECK(before["rng"]["seed"] == 42);
@@ -54,12 +54,12 @@ int main() {
         CHECK(before["scene"]["node_slot_generations"].is_array());
         CHECK(before["asset_references"]["meshes"].is_array());
         world.m_hierarchy.localTransform[static_cast<size_t>(node)][3][0] = 7.0f;
-        auto after = tour::snapshot::WorldState(
+        auto after = tour::WorldState(
             world, service, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f));
         auto patch = Json::diff(before, after);
         CHECK(!patch.empty());
         CHECK(before.patch(patch) == after);
-        CHECK(tour::snapshot::Fnv64(before.dump()) != tour::snapshot::Fnv64(after.dump()));
+        CHECK(tour::Fnv64(before.dump()) != tour::Fnv64(after.dump()));
     }
 
     const auto root = std::filesystem::temp_directory_path() /
@@ -130,7 +130,7 @@ int main() {
         Json record;
         meta >> record;
         CHECK(record["frame"] == i + 1);
-        CHECK(record["pixels_fnv64"] == tour::snapshot::Fnv64(rgba));
+        CHECK(record["pixels_fnv64"] == tour::Fnv64(rgba));
         CHECK(record["kind"] == (i == 0 || i == 2 ? "key" : "delta"));
         if (i == 1)
             CHECK(record["previous_payload_fnv64"].is_string());

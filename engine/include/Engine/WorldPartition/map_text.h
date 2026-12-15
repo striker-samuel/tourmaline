@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::mapcook {
+namespace tour {
 
 // Format: map 1 WORLD_ID
 //         node ID PARENT_ID SCENE_ASSET_ID PERSISTENT TX TY TZ
@@ -115,4 +115,4 @@ inline bool ParseMap(std::string_view input, Map& output, std::string& error) {
     output = std::move(candidate);
     return true;
 }
-} // namespace tour::mapcook
+} // namespace tour

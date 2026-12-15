@@ -71,7 +71,7 @@ void CheckDatabase() {
     Database<Flights> db;
     FakeGpu<Instance> gpu;
     Instance a{};
-    a.worldPosition = tour::math::SplitDoubleFloat(glm::dvec3(1.0e12 + 0.125, -1.0e12, 2.0));
+    a.worldPosition = tour::SplitDoubleFloat(glm::dvec3(1.0e12 + 0.125, -1.0e12, 2.0));
     a.refs.x = 3;
 
     const auto one = db.instances.Insert(a);

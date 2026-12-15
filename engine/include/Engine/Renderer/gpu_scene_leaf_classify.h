@@ -24,7 +24,7 @@ inline constexpr uint32_t LeafClassifyMaxViews = 32; // per-leaf mask width
 // HLSL: GpuSceneCullView. Byte-identical to InstanceCullGpuView — one
 // origin-relative DoubleFloat3 + six inward planes (128 B).
 struct alignas(16) LeafClassifyView {
-    math::DoubleFloat3 origin;
+    tour::DoubleFloat3 origin;
     glm::vec4 inwardPlanes[6]{};
 };
 static_assert(sizeof(LeafClassifyView) == 128);

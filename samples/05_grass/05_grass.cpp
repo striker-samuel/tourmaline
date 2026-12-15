@@ -438,7 +438,7 @@ class GrassApp final : public smvk::App {
                                         .writeEnable = true,
                                         .depthTestEnable = true};
         cmd.BindRenderPipeline(self->m_groundProgram,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                depth,
                                smvk::StencilSettings{},
                                smvk::BlendSettings::Opaque(),
@@ -450,7 +450,7 @@ class GrassApp final : public smvk::App {
                         self->m_groundSurface.firstIndex,
                         self->m_groundSurface.baseVertex);
         cmd.BindRenderPipeline(self->m_draw.program,
-                               ::tour::vertex_layouts::Static,
+                               ::tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
                                                    .writeEnable = true,
                                                    .depthTestEnable = true},

@@ -45,7 +45,7 @@ void RecordGiProbes(CommandBuffer& cmd, const FrameContext& fc, const PassData& 
         .depthTestEnable = true,
     };
     cmd.BindRenderPipeline(self->program,
-                           ::tour::vertex_layouts::TerrainFull,
+                           ::tour::TerrainFull,
                            depth,
                            StencilSettings{},
                            BlendSettings::Opaque(),

@@ -460,7 +460,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             continue;
         cmd.BindIndexBuffer(indexBuffers[l], 0);
         cmd.BindRenderPipeline(reflection ? *reflectionNear : program,
-                               ::tour::vertex_layouts::TerrainFull,
+                               ::tour::TerrainFull,
                                depth,
                                stencil,
                                blend,
@@ -479,7 +479,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         cmd.BindVertexBuffer(farVertexBuffer, 0, 0);
         cmd.BindIndexBuffer(farIndexBuffer, 0);
         cmd.BindRenderPipeline(reflection ? *reflectionFar : farProgram,
-                               ::tour::vertex_layouts::TerrainFarGrid,
+                               ::tour::TerrainFarGrid,
                                depth,
                                stencil,
                                blend,

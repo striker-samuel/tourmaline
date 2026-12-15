@@ -5,7 +5,7 @@
 #include <Engine/RHI/FrameConfig.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <type_traits>
-namespace tour::gpu_records {
+namespace tour {
 // Probes presently occupy ForwardPlusLight GPU records, appended AFTER
 // direct lights. Use a distinct wrapper to give probe handles a separate
 // type while maintaining the exact 96-byte packed shader representation.

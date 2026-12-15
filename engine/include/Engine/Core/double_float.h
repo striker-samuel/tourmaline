@@ -21,7 +21,7 @@
 
 #include <glm/glm.hpp>
 
-namespace tour::math {
+namespace tour {
 
 GPU_STRUCT_NAME(DoubleFloat3)
 struct alignas(16) DoubleFloat3 {
@@ -87,4 +87,4 @@ static_assert(offsetof(DoubleFloat3, low) == 16);
     return glm::floor(cameraWorld / cellMeters) * cellMeters;
 }
 
-} // namespace tour::math
+} // namespace tour

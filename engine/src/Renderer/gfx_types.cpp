@@ -614,7 +614,7 @@ ClusterFootprint ProjectClusterFootprint(const glm::vec3& worldCenter,
 }
 
 // SPD completion-ring layout is shared with all visibility builders.
-static constexpr uint32_t kHizSpdCounterSliceBytes = tour::visibility::kHizSpdCounterSliceBytes;
+static constexpr uint32_t kHizSpdCounterSliceBytes = tour::kHizSpdCounterSliceBytes;
 
 bool EnsureHiz(State& s,
                ResourceManager& ctx,
@@ -668,13 +668,13 @@ bool EnsureHiz(State& s,
     if (!hzOk) {
         // Size drift: rebuild + disarm (stale seed extent).
         t.historyValid = false;
-        if (!tour::visibility::RebuildHizSlice(ctx, rg, hz, w, h, "gfx hiz"))
+        if (!tour::RebuildHizSlice(ctx, rg, hz, w, h, "gfx hiz"))
             return false;
     }
     if (verifyOn && !hzVOk) {
         // Shadow failure is non-fatal (verify just stays unarmed — the
         // record-time gate checks the slice); the live pyramid stands.
-        (void)tour::visibility::RebuildHizSlice(ctx, rg, hzV, w, h, "gfx hizVerify");
+        (void)tour::RebuildHizSlice(ctx, rg, hzV, w, h, "gfx hizVerify");
     }
     return true;
 }
@@ -682,7 +682,7 @@ bool EnsureHiz(State& s,
 uint64_t HizAddress(State& s, ResourceManager& ctx, uint32_t view) {
     if (view >= s.temporals.size() || view >= s.views.size())
         return 0;
-    return tour::visibility::HizAddress(s.temporals[view].hiz[s.views[view].frameIndex], ctx);
+    return tour::HizAddress(s.temporals[view].hiz[s.views[view].frameIndex], ctx);
 }
 
 RenderPass& AddHizPass(State& s,
@@ -700,7 +700,7 @@ RenderPass& AddHizPass(State& s,
     SMVK_PROFILE_TAG("mip", dstMip);
     SMVK_PROFILE_TAG("mipCount", hz.mipCount);
 
-    RenderPass& pass = tour::visibility::AddHizMipPass(
+    RenderPass& pass = tour::AddHizMipPass(
         rg, hz, dstMip, depthLogical, passName ? passName : "GfxHiz");
 
     // DEBUG: Log HZB pass creation
@@ -784,7 +784,7 @@ void PushAndDispatchHiz(State& s,
         }
     }
     HzbPush push{};
-    if (!tour::visibility::MakeHizMipPush(hz, addr, dstMip, depthBindlessIndex, push))
+    if (!tour::MakeHizMipPush(hz, addr, dstMip, depthBindlessIndex, push))
         return;
 
     // DEBUG: Log HZB dispatch parameters
@@ -829,7 +829,7 @@ RenderPass& AddHizSpdPass(State& s,
     SMVK_PROFILE_TAG("mipCount", hz.mipCount);
     SMVK_PROFILE_TAG("shadow", shadow ? 1 : 0);
 
-    RenderPass& pass = tour::visibility::AddHizSpdPass(
+    RenderPass& pass = tour::AddHizSpdPass(
         rg, hz, t.hizSpdCounterLogical, depthLogical, passName ? passName : "GfxHizSpd");
 
     return pass;
@@ -886,7 +886,7 @@ void PushAndDispatchHizSpd(State& s,
     const uint32_t groupY = (hz.height + 63u) / 64u;
 
     HzbSpdPush push{};
-    if (!tour::visibility::MakeHizSpdPush(hz, addr, counterAddr, depthBindlessIndex, push))
+    if (!tour::MakeHizSpdPush(hz, addr, counterAddr, depthBindlessIndex, push))
         return;
 
     static uint64_t s_spdDispatchCount = 0;

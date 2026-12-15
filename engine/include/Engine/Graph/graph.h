@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::graph {
+namespace tour {
 
 enum class PortDirection : uint8_t { Input, Output };
 struct Port {
@@ -125,4 +125,4 @@ inline ValidationResult Validate(const Document& doc, ValidationPolicy policy = 
     return result;
 }
 
-} // namespace tour::graph
+} // namespace tour

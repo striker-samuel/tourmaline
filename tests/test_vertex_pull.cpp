@@ -23,7 +23,7 @@ int g_checks = 0;
 int g_failures = 0;
 } // namespace
 
-using namespace tour::vertexpull;
+using namespace tour;
 
 static_assert(kPositionStrideBytes == 12);
 static_assert(kShadingStrideBytes == 16);

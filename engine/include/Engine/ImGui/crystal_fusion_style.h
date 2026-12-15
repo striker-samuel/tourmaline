@@ -5,7 +5,7 @@
 
 #include <imgui.h>
 
-namespace tour::branding {
+namespace tour {
 
 // Crystal Fusion: neutral dark stone surfaces, with accents taken directly
 // from branding/tourmaline-icon.svg (teal #00A99B, magenta #EA306A,
@@ -102,4 +102,4 @@ inline void ApplyCrystalFusionImGuiStyle() {
     c[ImGuiCol_ModalWindowDimBg] = rgb(0x18191C, 0.65f);
 }
 
-} // namespace tour::branding
+} // namespace tour
