@@ -7,7 +7,7 @@
 #include <Engine/WorldPartition/StreamBudgetPool.h>
 #include <Engine/WorldPartition/WorldPartition.h>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 WorldPartition::WorldPartition() : budgets_(std::make_unique<StreamBudgetPool>()) {
     // Global arbitration: when the shared pool displaces a lower-priority
@@ -134,4 +134,4 @@ size_t WorldPartition::ActiveCellCount() const {
     return cells.size();
 }
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

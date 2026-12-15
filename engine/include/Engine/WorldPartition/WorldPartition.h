@@ -65,13 +65,13 @@
 #include <Engine/WorldPartition/WorldTilePath.h>
 #include <glm/glm.hpp>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // ---------------------------------------------------------------------------
 // Cell constants (1 world unit = 1 metre).
 // ---------------------------------------------------------------------------
-inline constexpr double kRootCellSize = engine::limits::WorldRootCellSizeMeters; // XZ
-inline constexpr double kSubcellSize = engine::limits::WorldSubcellSizeMeters;   // XZ
+inline constexpr double kRootCellSize = tour::limits::WorldRootCellSizeMeters; // XZ
+inline constexpr double kSubcellSize = tour::limits::WorldSubcellSizeMeters;   // XZ
 
 // ---------------------------------------------------------------------------
 // World cell keys — 2D (XZ) for terrain and ordinary scene content.
@@ -419,4 +419,4 @@ class WorldPartition {
     StreamRequestSink MakeSink();
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

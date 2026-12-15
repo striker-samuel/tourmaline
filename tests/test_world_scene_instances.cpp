@@ -164,7 +164,7 @@ int main() {
     // Cooked Map pages can now drive the direct World-owned instance path
     // without allocating a WorldPage or rebuilding all merged Scene nodes.
     {
-        namespace wp = engine::worldpartition;
+        namespace wp = tour::worldpartition;
         tour::World mapWorld;
         auto directSource = std::make_shared<::tour::TransformHierarchy>();
         addNode(*directSource, -1, 0);
@@ -237,7 +237,7 @@ int main() {
     {
         // Source with an unresolved typed GPU resource is never quietly
         // reduced to a hierarchy-only scene.
-        namespace wp = engine::worldpartition;
+        namespace wp = tour::worldpartition;
         tour::World mapWorld;
         auto unsupported = std::make_shared<::tour::TransformHierarchy>();
         const int node = addNode(*unsupported, -1, 0);

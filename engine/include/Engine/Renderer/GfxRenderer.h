@@ -18,7 +18,7 @@
 #include <Engine/Rendergraph/renderer.h>
 #include <functional>
 
-namespace engine {
+namespace tour {
 
 // Debug-view pushes (share the global [0,256) push range; must mirror the
 // debug shaders byte for byte).
@@ -586,4 +586,4 @@ struct GfxRenderer : public smvk::IFrameRenderer {
     std::function<bool(uint32_t)> materialProjectLit_{};
 };
 
-} // namespace engine
+} // namespace tour

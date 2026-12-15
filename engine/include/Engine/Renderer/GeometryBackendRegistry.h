@@ -10,7 +10,7 @@
 #include <Engine/Renderer/GeometryBackend.h>
 #include <memory>
 
-namespace engine {
+namespace tour {
 
 class GeometryBackendRegistry {
   public:
@@ -26,4 +26,4 @@ class GeometryBackendRegistry {
     static std::unique_ptr<IGeometryBackend> Create(GeometryBackendKind kind);
 };
 
-} // namespace engine
+} // namespace tour

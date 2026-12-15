@@ -10,7 +10,7 @@
 #include <Engine/Rendergraph/envzones.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 EnvGridExtent ComputeEnvGridExtent(const ::tour::TransformHierarchy& scene,
                                    const EnvGridBounds& sceneBounds) {
@@ -428,4 +428,4 @@ bool WorldEnvTiles::AnyVolumetricFog() const {
     return false;
 }
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

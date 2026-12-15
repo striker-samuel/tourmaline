@@ -6,7 +6,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/renderer.h>
 
-namespace engine {
+namespace tour {
 
 namespace {
 // VkDrawIndexedIndirectCommand is 5 uint32 words (indexCount, instanceCount,
@@ -95,4 +95,4 @@ void GpuSceneIndexedBackend::RecordMasked(GeometryPassRecorder& recorder,
     RecordOpaque(recorder, inputs);
 }
 
-} // namespace engine
+} // namespace tour

@@ -11,7 +11,7 @@
 #include <iostream>
 #include <vector>
 
-namespace wp = engine::worldpartition;
+namespace wp = tour::worldpartition;
 static int failures = 0;
 static void check(bool ok, const char* what) {
     if (!ok) {

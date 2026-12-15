@@ -6,7 +6,7 @@
 #include <Engine/Renderer/CpuIndirectBackend.h>
 #include <Engine/Renderer/GpuSceneIndexedBackend.h>
 
-namespace engine {
+namespace tour {
 
 bool GeometryBackendRegistry::IsAvailable(GeometryBackendKind kind) noexcept {
     switch (kind) {
@@ -38,4 +38,4 @@ std::unique_ptr<IGeometryBackend> GeometryBackendRegistry::Create(GeometryBacken
     return nullptr;
 }
 
-} // namespace engine
+} // namespace tour

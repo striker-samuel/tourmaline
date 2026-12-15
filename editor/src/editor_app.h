@@ -118,7 +118,7 @@ namespace editor {
 // editor's recording rounds, the frame command buffer open) — the
 // frame-blind placement the gesture-crash hunt pinned.
 // ---------------------------------------------------------------------------
-class WorldLayer final : public engine::IAppElement {
+class WorldLayer final : public tour::IAppElement {
   public:
     explicit WorldLayer(class EditorApp* app) : m_app(app) {}
     const char* ElementName() const override {
@@ -130,7 +130,7 @@ class WorldLayer final : public engine::IAppElement {
     void onDetach() override {}
     void onUpdate(float dt) override;
     void onResize(smvk::Extent2D swapExtent) override;
-    void onRender(engine::ElementFrame& frame) override;
+    void onRender(tour::ElementFrame& frame) override;
 
   private:
     class EditorApp* m_app = nullptr;
@@ -497,7 +497,7 @@ class EditorApp : public tour::App {
     // through the uvflat projection (unwrapped + texture content).
     void DrawFlatUvNodes(smvk::CommandBuffer& cmd,
                          ViewMode mode,
-                         const engine::IRenderer::PushConstants& pc);
+                         const tour::IRenderer::PushConstants& pc);
     // Flat UV wires (glTF model accessors) as line batches in NDC space.
     // Zoom/pan version (the UV window owns its nav); whole-scene exports
     // pass identity nav (1.0/zero, ignored — applyNav is false there).
@@ -547,7 +547,7 @@ class EditorApp : public tour::App {
     bool SecondViewActive() const;
     static smvk::Extent2D InsetStrip(const ViewportRect& vp, uint32_t& outX);
     void DrawWorldNodes(smvk::CommandBuffer& cmd,
-                        const engine::IRenderer::PushConstants& basePc,
+                        const tour::IRenderer::PushConstants& basePc,
                         bool maskedPhase,
                         bool selectedOnly,
                         bool shadowPass,
@@ -626,7 +626,7 @@ class EditorApp : public tour::App {
         ViewMode viewMode = ViewMode::Lit; // this panel's view
         ViewportRect rect;                 // computed every frame
         bool hovered = false;              // mouse inside this viewport
-        engine::FrameUniforms frame{};     // CPU copy (picking/gizmo math)
+        tour::FrameUniforms frame{};     // CPU copy (picking/gizmo math)
         glm::mat4 viewProj{1.0f};
         uint64_t frameAddr = 0; // this flight's frame-uniform slice
         // Locked look-through: scene camera node id this panel follows
@@ -1804,7 +1804,7 @@ class EditorApp : public tour::App {
     // viewport, docked in the panel layout (no floating window).
     //
     // Architecture (the offscreen compositor): a real
-    // engine::WorldRenderer driven through its INLINE OUTPUT seam — it
+    // tour::WorldRenderer driven through its INLINE OUTPUT seam — it
     // renders into its PRIVATE LDR target (never the editor's swap) and
     // records into the editor's command buffer between the editor's
     // two graph rounds. The tab's content rect is painted by a GPU
@@ -1819,7 +1819,7 @@ class EditorApp : public tour::App {
     // World object — edits show live, per frame; the renderer relaunches
     // on scene swap and bake completion (its GI/cubemap loaders run at
     // attach).
-    tour::LinearPtr<engine::WorldRenderer> m_wysiwyg;
+    tour::LinearPtr<tour::WorldRenderer> m_wysiwyg;
     float m_wysiwygShaderTime = 0.0f;
     uint32_t m_wysiwygParticleTick = 0;
     // The full WorldRenderer is required for baked-GI inspection: the
@@ -1858,7 +1858,7 @@ class EditorApp : public tour::App {
     // opt-ins on when content is baked; the session's choices win).
     // Session-ONLY by design: never persisted, never scene/tour
     // content (see WorldRenderer.h's RenderQualityConfig).
-    engine::RenderQualityConfig m_renderQuality{};
+    tour::RenderQualityConfig m_renderQuality{};
     // The covered rect (screen px, captured same-frame by
     // DrawLiveViewStage in DrawUI — the ACTIVE Lit viewport's rect; the
     // compose pass writes exactly it and the drive renders at its
@@ -2317,7 +2317,7 @@ class EditorApp : public tour::App {
     // every mutation (UI edits, mark/unmark, selection switches, tour
     // load, cooked-light seeding) — scene-direct writes land here.
     void ResolveSceneEnv();
-    void ApplyEnvToFrame(engine::FrameUniforms& frame, smvk::EnvironmentSettings& env) const;
+    void ApplyEnvToFrame(tour::FrameUniforms& frame, smvk::EnvironmentSettings& env) const;
     // Inspector "Environment" section (World page): ONE sun — the env
     // block's (lux-native) sun rows + the scene directional light node
     // editor when one exists — plus sky/fog/exposure and the Cook now
@@ -2443,7 +2443,7 @@ class EditorApp : public tour::App {
     bool m_prefabRequestClose = false;
     bool m_showPrefabWindow = false;
     bool m_prefabDocked = true; // share the central stage with parent world
-    tour::LinearPtr<engine::WorldRenderer> m_prefabRenderer;
+    tour::LinearPtr<tour::WorldRenderer> m_prefabRenderer;
     bool m_prefabRendererValid = false;
     bool m_prefabRendererRenderable = false;
     ImVec2 m_prefabRectMin{0, 0}, m_prefabRectMax{0, 0};
@@ -2966,7 +2966,7 @@ class EditorApp : public tour::App {
     bool m_ddgiBakeEditHandled = false;
     // Shared scene-change journal (scene_multirepresentation RFC phase 2): the
     // editor owns it; producers append, providers read at their own cursor.
-    engine::worldpartition::SceneChangeJournal m_sceneChanges{1024};
+    tour::worldpartition::SceneChangeJournal m_sceneChanges{1024};
     uint64_t m_sceneChangeRevision = 0; // global monotonic sourceRevision seed
     bool m_showExitPrompt = false;      // Esc after unsaved scene changes
     bool m_discardOnExit = false;       // bypass automatic shutdown save on Discard
@@ -2982,7 +2982,7 @@ class EditorApp : public tour::App {
     // Editor-session-only diagnostics: shared engine DS tile visualizers,
     // not part of the .tour authoring log. Off by default to avoid
     // instrumentation/read costs until explicitly requested.
-    engine::DsDebugViz m_dsTileVizMode = engine::DsDebugViz::Off;
+    tour::DsDebugViz m_dsTileVizMode = tour::DsDebugViz::Off;
     bool m_dsTileVizOverlay = true;
     int m_dsTileVizCountCeil = 32;
     int m_dsTileVizLight = 0; // phase-1 sorted light index
@@ -3278,7 +3278,7 @@ class EditorApp : public tour::App {
     smvk::Tonemapper m_previewTonemap{};
     std::vector<smvk::LogicalImageViewHandle> m_swapViews;
     uint32_t m_flightCount = 0;
-    engine::FrameUniforms m_lastFrame{}; // CPU copy for gizmo/pick math
+    tour::FrameUniforms m_lastFrame{}; // CPU copy for gizmo/pick math
     glm::mat4 m_lastViewProj{1.0f};
 
     // per-frame upload caches
@@ -3345,14 +3345,14 @@ class EditorApp : public tour::App {
     };
     static void RecordGizmo(smvk::CommandBuffer&, const smvk::FrameContext&, const smvk::PassData&);
     struct LmExportFrame {
-        engine::IRenderer::PushConstants pc{};
+        tour::IRenderer::PushConstants pc{};
         bool drawWires = false;
     };
     static void RecordLmExport(smvk::CommandBuffer&,
                                const smvk::FrameContext&,
                                const smvk::PassData&);
     struct MainPassFrame {
-        engine::IRenderer::PushConstants pc{};
+        tour::IRenderer::PushConstants pc{};
         bool selectedWireOverlay = false;
         bool bakedOnly = false;
         bool meshletDbg = false;
@@ -3363,7 +3363,7 @@ class EditorApp : public tour::App {
                                const smvk::FrameContext&,
                                const smvk::PassData&);
     struct InsetFrame {
-        engine::IRenderer::PushConstants pc{};
+        tour::IRenderer::PushConstants pc{};
     };
     static void RecordInset(smvk::CommandBuffer&, const smvk::FrameContext&, const smvk::PassData&);
     static void RecordTrianglePreview(smvk::CommandBuffer&,

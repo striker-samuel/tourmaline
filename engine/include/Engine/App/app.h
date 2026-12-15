@@ -196,7 +196,7 @@ class App {
     // ElementFrame handed to onRender — never their own acquire/present
     // (see Engine/App/Element.h for the full contract).
     // ------------------------------------------------------------------
-    void AddElement(const std::shared_ptr<engine::IAppElement>& element);
+    void AddElement(const std::shared_ptr<tour::IAppElement>& element);
     // Safely free GPU resources: the fn runs after the frames in flight
     // retire (the pump drains the submitting flight's queue right after
     // its acquire fence wait) — safe against in-flight use.
@@ -293,7 +293,7 @@ class App {
     // Owned elements (nvapp-style shared ownership; detach at Shutdown).
     // The default DrawFrame pump drives them; custom-frame hosts
     // (EditorApp) drive their own flow and keep this stack empty.
-    std::vector<std::shared_ptr<engine::IAppElement>> m_elements;
+    std::vector<std::shared_ptr<tour::IAppElement>> m_elements;
     // Per-flight deferred-free queues (SubmitResourceFree): the pump
     // drains the acquired flight's queue after its fence wait.
     std::vector<std::vector<std::function<void()>>> m_resourceFreeQueue;

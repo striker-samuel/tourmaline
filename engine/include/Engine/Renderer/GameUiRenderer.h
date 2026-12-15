@@ -60,7 +60,7 @@ struct GameUiPreparedRect {
     std::span<const UiDrawRect2D> rects,
     smvk::Extent2D viewport);
 
-class GameUiRenderer final : public engine::IRenderer {
+class GameUiRenderer final : public tour::IRenderer {
   public:
     const char* RendererName() const override {
         return "GameUI";

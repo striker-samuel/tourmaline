@@ -2947,9 +2947,9 @@ int Run(const PakArgs& c) {
         const auto& scene = scenePages[i]->m_hierarchy;
         if (scene.tables.envs.empty())
             continue; // no authored zone geometry: ordinary base env
-        const auto extent = engine::worldpartition::ComputeEnvGridExtent(
-            scene, engine::worldpartition::EnvGridBounds{glm::vec3(0), glm::vec3(0)});
-        engine::worldpartition::WorldEnvTiles baked;
+        const auto extent = tour::worldpartition::ComputeEnvGridExtent(
+            scene, tour::worldpartition::EnvGridBounds{glm::vec3(0), glm::vec3(0)});
+        tour::worldpartition::WorldEnvTiles baked;
         if (!baked.Build(
                 scene, extent.gridMin, extent.dimX, extent.dimZ, extent.yMin, extent.yMax) ||
             !tour::AddEnvTiles(

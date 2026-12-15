@@ -34,7 +34,7 @@
 #include <optional>
 #include <string>
 
-namespace engine {
+namespace tour {
 
 // Validated authored-content pins (layer 2 of the layering above).
 // Parse() maps the raw spellings once; invalid values warn and stay unset
@@ -317,4 +317,4 @@ bool EnvBoolAtoi(const char* v);      // atoi(v)!=0
 bool EnvExactZeroKill(const char* v); // v=="0"
 bool ParseVec3(const char* v, float& x, float& y, float& z);
 
-} // namespace engine
+} // namespace tour

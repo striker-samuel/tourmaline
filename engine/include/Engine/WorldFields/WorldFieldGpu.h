@@ -37,7 +37,7 @@
 
 #include <Engine/smvk.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // ---------------------------------------------------------------------------
 // Constants shared with world_field.hlsli (WORLD_FIELD_* there). The HLSL
@@ -134,4 +134,4 @@ struct WorldFieldGpuBinding {
     }
 };
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

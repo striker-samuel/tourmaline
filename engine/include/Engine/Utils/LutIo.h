@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace engine {
+namespace tour {
 
 // PNG decode/encode wrappers for the artistic LUT workflow (stb-based).
 // RGBA8, tightly packed, row-major top-down.
@@ -18,4 +18,4 @@ bool LutLoadPngMemory(const uint8_t* bytes,
                       int& h);
 bool LutWritePng(const char* path, int w, int h, const uint8_t* rgba);
 
-} // namespace engine
+} // namespace tour

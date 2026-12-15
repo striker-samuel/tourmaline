@@ -591,7 +591,7 @@ void EditorApp::DrawRenderSettingsPanel() {
     ImGui::Separator();
     ImGui::Text("Render settings (GI / shadows / bloom / tonemap / exposure / AO / SSR)");
     {
-        engine::RenderQualityConfig& q = m_renderQuality;
+        tour::RenderQualityConfig& q = m_renderQuality;
         ImGui::PushID("render_quality");
         ImGui::SeparatorText("Global illumination");
         int gi = std::clamp(q.giMode, 0, 5);
@@ -687,7 +687,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                                "Anisotropic 8x\0Anisotropic 16x\0",
                                "The bindless samplers' filtering (material "
                                "surfaces)"))
-                    q.textureFiltering = engine::TextureFiltering(std::clamp(tf, 0, 4));
+                    q.textureFiltering = tour::TextureFiltering(std::clamp(tf, 0, 4));
             }
             {
                 int tm = (q.transparentMode == smvk::TransparentMode::Blended) ? 1 : 0;

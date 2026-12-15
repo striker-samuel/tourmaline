@@ -227,10 +227,10 @@ int main(int argc, const char* argv[]) {
     // launch's SHARED content session — the same pak images + provider
     // selection the world load resolved through).
     opts.services.push_back([](smvk::App& host,
-                               engine::WorldRenderer& renderer,
+                               tour::WorldRenderer& renderer,
                                std::shared_ptr<smvk::World*> worldHandle,
                                const std::shared_ptr<app::ProjectRuntime>& session)
-                                -> std::shared_ptr<engine::IAppElement> {
+                                -> std::shared_ptr<tour::IAppElement> {
         if (!session)
             return nullptr; // no session (a --pak override): no audio
         return app::MakeAudioRuntime(host, session, std::move(worldHandle), &renderer);

@@ -14,7 +14,7 @@
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/WorldFields/WorldFieldCodec.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 class ProceduralScalarBc4Source : public IWorldFieldBrickSource {
   public:
@@ -64,4 +64,4 @@ class ProceduralScalarBc4Source : public IWorldFieldBrickSource {
     }
 };
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

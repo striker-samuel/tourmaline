@@ -27,11 +27,11 @@ class LegacyMapSceneStreaming {
                             smvk::ResourceManager* context,
                             tour::TextureStreamer* streamer)
         : scenes_(scenes), world_(world), context_(context), streamer_(streamer) {
-        provider_.SetCallbacks([this](const engine::worldpartition::SceneTileDescriptor& desc,
-                                      engine::worldpartition::DesiredResidency,
+        provider_.SetCallbacks([this](const tour::worldpartition::SceneTileDescriptor& desc,
+                                      tour::worldpartition::DesiredResidency,
                                       float,
                                       uint64_t ticket) { Load(desc, ticket); },
-                               [this](const engine::worldpartition::SceneTileDescriptor& desc) {
+                               [this](const tour::worldpartition::SceneTileDescriptor& desc) {
                                    return Retire(desc.tile);
                                });
     }
@@ -39,10 +39,10 @@ class LegacyMapSceneStreaming {
     // Borrowed provider: host calls WorldPartition::AddProvider(&Provider())
     // and must ClearProviders before destruction. All methods run on the
     // render/update thread; no background Scene mutation is permitted.
-    engine::worldpartition::SceneTileProvider& Provider() {
+    tour::worldpartition::SceneTileProvider& Provider() {
         return provider_;
     }
-    engine::worldpartition::WorldId ActiveMap() const {
+    tour::worldpartition::WorldId ActiveMap() const {
         return provider_.ActiveWorld();
     }
     const std::string& LastError() const {
@@ -51,7 +51,7 @@ class LegacyMapSceneStreaming {
 
     // Bind a different Map only after deactivating the previous one.
     // The pak reader must outlive this streaming service.
-    bool BindMap(const smvk::PakReader& reader, engine::worldpartition::WorldId worldId) {
+    bool BindMap(const smvk::PakReader& reader, tour::worldpartition::WorldId worldId) {
         error_.clear();
         if (!worldId) {
             error_ = "Map identity must be nonzero";
@@ -62,7 +62,7 @@ class LegacyMapSceneStreaming {
             error_ = "retire the active Map before binding a replacement";
             return false;
         }
-        std::vector<engine::worldpartition::SceneTileDescriptor> descriptors;
+        std::vector<tour::worldpartition::SceneTileDescriptor> descriptors;
         if (!tour::DiscoverMapTiles(reader, worldId, descriptors)) {
             error_ = "invalid MapTile manifest";
             return false;
@@ -114,7 +114,7 @@ class LegacyMapSceneStreaming {
     }
 
   private:
-    void Load(const engine::worldpartition::SceneTileDescriptor& descriptor, uint64_t ticket) {
+    void Load(const tour::worldpartition::SceneTileDescriptor& descriptor, uint64_t ticket) {
         if (!reader_) {
             error_ = "MapTile reader not bound";
             provider_.ResetPending(descriptor.tile, ticket);
@@ -181,7 +181,7 @@ class LegacyMapSceneStreaming {
         return true;
     }
 
-    bool Retire(engine::worldpartition::WorldTileKey tile) {
+    bool Retire(tour::worldpartition::WorldTileKey tile) {
         const auto it = active_.find(tile);
         if (it == active_.end())
             return true;
@@ -202,10 +202,10 @@ class LegacyMapSceneStreaming {
     smvk::ResourceManager* context_ = nullptr;
     tour::TextureStreamer* streamer_ = nullptr;
     const smvk::PakReader* reader_ = nullptr;
-    engine::worldpartition::SceneTileProvider provider_;
-    std::map<engine::worldpartition::WorldTileKey,
+    tour::worldpartition::SceneTileProvider provider_;
+    std::map<tour::worldpartition::WorldTileKey,
              std::vector<SceneHandle>,
-             engine::worldpartition::WorldTileKeyLess>
+             tour::worldpartition::WorldTileKeyLess>
         active_;
     std::vector<SceneHandle> persistent_;
     std::string error_;

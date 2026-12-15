@@ -19,7 +19,7 @@
 
 #include <Engine/WorldPartition/RepresentationWorkLedger.h>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // A provider's request to build/publish a representation unit.
 struct ProviderRequest {
@@ -180,4 +180,4 @@ class RepresentationArbiter {
     std::map<RepresentationResourceKey, Entry> entries_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

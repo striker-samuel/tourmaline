@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-namespace wp = engine::worldpartition;
+namespace wp = tour::worldpartition;
 namespace fs = std::filesystem;
 
 static int usage() {

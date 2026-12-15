@@ -10,7 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace engine {
+namespace tour {
 
 // Immutable, CPU-owned pose values. No world/arena pointers and no time policy.
 // Capture the application's chosen node set (including joint nodes on a page).
@@ -134,4 +134,4 @@ class RenderPoseSnapshot {
     std::vector<Pose> poses_;
 };
 
-} // namespace engine
+} // namespace tour

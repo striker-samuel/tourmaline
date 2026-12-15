@@ -29,7 +29,7 @@ namespace app {
 
 Context::Context(app::ProjectRuntime& session,
                  tour::App& host,
-                 engine::WorldRenderer& renderer,
+                 tour::WorldRenderer& renderer,
                  std::shared_ptr<tour::World*> worldHandle)
     : m_session(session), m_host(host), m_renderer(renderer),
       m_worldHandle(std::move(worldHandle)) {}
@@ -67,7 +67,7 @@ GameElement::GameElement(GameBehaviour* game,
                          std::shared_ptr<tour::World*> worldHandle,
                          std::shared_ptr<app::ProjectRuntime> session,
                          tour::App& host,
-                         engine::WorldRenderer& renderer)
+                         tour::WorldRenderer& renderer)
     : m_game(game), m_worldHandle(std::move(worldHandle)), m_session(std::move(session)),
       m_host(host), m_renderer(renderer) {}
 

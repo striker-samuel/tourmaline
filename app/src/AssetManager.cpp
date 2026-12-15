@@ -44,7 +44,7 @@ struct AssetManager::Impl {
     ProjectRuntime& runtime;
     ::tour::World& world;
     smvk::ResourceManager* ctx;
-    ::engine::WorldRenderer* renderer;
+    ::tour::WorldRenderer* renderer;
 
     // The shared-resource ownership layer: the found-or-loaded
     // carrier acquire/release, the asset-side refs (the
@@ -103,7 +103,7 @@ struct AssetManager::Impl {
     // LoadMeshes/UnloadAllMeshes invalidates it).
     std::vector<MeshHandle> batchMemory;
 
-    Impl(ProjectRuntime& rt, ::tour::World& w, smvk::ResourceManager* c, ::engine::WorldRenderer* r)
+    Impl(ProjectRuntime& rt, ::tour::World& w, smvk::ResourceManager* c, ::tour::WorldRenderer* r)
         : runtime(rt), world(w), ctx(c), renderer(r), store(rt, c) {}
 
     MeshSlot* MeshSlotOf(MeshHandle h) {
@@ -159,7 +159,7 @@ struct AssetManager::Impl {
 AssetManager::AssetManager(ProjectRuntime& runtime,
                            ::tour::World& world,
                            smvk::ResourceManager* ctx,
-                           ::engine::WorldRenderer* renderer)
+                           ::tour::WorldRenderer* renderer)
     : m_impl(new Impl{runtime, world, ctx, renderer}) {
     world.SetGameAssets(this);
 }
@@ -498,7 +498,7 @@ LutHandle AssetManager::LoadLut(uint64_t key, std::string& err) {
     }
     std::vector<uint8_t> rgba;
     int width = 0, height = 0;
-    if (!engine::LutLoadPngMemory(source->data(), source->size(), rgba, width, height) ||
+    if (!tour::LutLoadPngMemory(source->data(), source->size(), rgba, width, height) ||
         width != 1024 || height != 32) {
         err = "LUT must be a PNG-encoded 1024x32 RGBA color strip";
         return {};

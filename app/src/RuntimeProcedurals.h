@@ -10,10 +10,10 @@
 #include <vector>
 namespace app {
 // App-only procedural fixture lab. All mutation goes through the World.
-class RuntimeProcedurals final : public engine::IAppElement {
+class RuntimeProcedurals final : public tour::IAppElement {
   public:
     RuntimeProcedurals(tour::App& host,
-                       engine::WorldRenderer& renderer,
+                       tour::WorldRenderer& renderer,
                        std::shared_ptr<tour::World*> world)
         : m_host(host), m_renderer(renderer), m_world(std::move(world)) {}
     const char* ElementName() const override {
@@ -21,7 +21,7 @@ class RuntimeProcedurals final : public engine::IAppElement {
     }
     void onDetach() override;
     void onUpdate(float) override;
-    void onRender(engine::ElementFrame&) override {}
+    void onRender(tour::ElementFrame&) override {}
     void DrawRuntimeProceduralsTab();
 
   private:
@@ -32,7 +32,7 @@ class RuntimeProcedurals final : public engine::IAppElement {
         return m_world ? *m_world : nullptr;
     }
     tour::App& m_host;
-    engine::WorldRenderer& m_renderer;
+    tour::WorldRenderer& m_renderer;
     std::shared_ptr<tour::World*> m_world;
     int m_runtimeProcShape = 0;
     int m_runtimeProcResolution = 24;

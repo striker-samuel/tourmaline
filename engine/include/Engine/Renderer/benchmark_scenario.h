@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace engine::benchmark {
+namespace tour::benchmark {
 struct Scenario {
     std::string label;
     std::string subsystem;
@@ -23,4 +23,4 @@ struct Scenario {
 // Appends to a source-controlled catalog, never overwriting an existing ID.
 // Reports errors if outside a source checkout or the catalog is malformed.
 bool Save(const Scenario& scenario, std::string& message);
-} // namespace engine::benchmark
+} // namespace tour::benchmark

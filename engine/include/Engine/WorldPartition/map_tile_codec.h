@@ -45,7 +45,7 @@ inline bool ReadU64(std::span<const uint8_t> bytes, size_t& pos, uint64_t& v) {
         v |= uint64_t(bytes[pos++]) << (i * 8);
     return true;
 }
-inline bool EncodeTile(const engine::worldpartition::WorldTileKey& tile,
+inline bool EncodeTile(const tour::worldpartition::WorldTileKey& tile,
                        std::span<const CookedMapPlacement> records,
                        std::vector<uint8_t>& out) {
     if (!tile.world || records.size() > kMaxPlacementsPerTile)
@@ -77,7 +77,7 @@ inline bool EncodeTile(const engine::worldpartition::WorldTileKey& tile,
     return true;
 }
 inline bool DecodeTile(std::span<const uint8_t> bytes,
-                       engine::worldpartition::WorldTileKey expected,
+                       tour::worldpartition::WorldTileKey expected,
                        std::vector<CookedMapPlacement>& out) {
     if (bytes.size() < kTileHeaderBytes)
         return false;

@@ -72,10 +72,10 @@ using ::tour::World;
 class ResourceManager;
 } // namespace smvk
 
-namespace engine {
+namespace tour {
 class WorldRenderer;
 class IAppElement;
-} // namespace engine
+} // namespace tour
 
 namespace app {
 
@@ -86,11 +86,11 @@ namespace app {
 // LAZILY at first use, by which time the apphost's launch path has
 // preloaded + MOUNTED every pak (the scene layer's adopt-or-open pass
 // then shares those images instead of re-reading the archives).
-[[nodiscard]] std::shared_ptr<engine::IAppElement> MakeAudioRuntime(
+[[nodiscard]] std::shared_ptr<tour::IAppElement> MakeAudioRuntime(
     tour::App& host,
     const std::string& tappPath,
     std::shared_ptr<tour::World*> worldHandle,
-    engine::WorldRenderer* renderer);
+    tour::WorldRenderer* renderer);
 
 // The SHARED-SESSION form (the consolidated content architecture): a
 // --project launch builds ONE content session up front (RunPakApp —
@@ -102,11 +102,11 @@ namespace app {
 // the path form alike) — no second package universe re-reading the
 // archives. The tappPath form above stays for hosts that run without
 // a launch session (the lazy lane).
-[[nodiscard]] std::shared_ptr<engine::IAppElement> MakeAudioRuntime(
+[[nodiscard]] std::shared_ptr<tour::IAppElement> MakeAudioRuntime(
     tour::App& host,
     std::shared_ptr<ProjectRuntime> session,
     std::shared_ptr<tour::World*> worldHandle,
-    engine::WorldRenderer* renderer);
+    tour::WorldRenderer* renderer);
 
 // ---- the imperative surface (gameplay code drives these directly;
 // they are safe before/without the element — no-ops then) ----

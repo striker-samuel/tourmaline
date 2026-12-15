@@ -94,7 +94,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         std::lround(static_cast<double>(hf.meta.worldSize) / static_cast<double>(hf.meta.gBlock)));
     const uint32_t tilesPerAxis = static_cast<uint32_t>(std::lround(
         static_cast<double>(hf.meta.worldSize) / static_cast<double>(hf.meta.hTileSize)));
-    if (blocksPerAxis < 1 || blocksPerAxis > engine::limits::MaxTerrainBlocksPerAxis ||
+    if (blocksPerAxis < 1 || blocksPerAxis > tour::limits::MaxTerrainBlocksPerAxis ||
         tilesPerAxis < 1 || src.masks.size() != size_t(blocksPerAxis) * size_t(blocksPerAxis) ||
         !std::all_of(
             src.masks.begin(),
@@ -380,7 +380,7 @@ inline bool AabbInFrustum(const glm::vec3& mn, const glm::vec3& mx, const glm::v
 uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     const glm::mat4& viewProj,
                                     const glm::vec3& eye,
-                                    const engine::IRenderer::PushConstants& push,
+                                    const tour::IRenderer::PushConstants& push,
                                     const DepthSettings& depth,
                                     const StencilSettings& stencil,
                                     const BlendSettings& blend,
@@ -450,7 +450,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     // the draws never depend on a prior push in the pass. The terrain
     // tail overlays bytes 192..224 after it (placement precedent).
     const auto pushPcTail = [&cmd, &push, &tail]() {
-        cmd.PushConstants(0, sizeof(engine::IRenderer::PushConstants), &push, ShaderStage::All);
+        cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
         cmd.PushConstants(kTerrainPushOffset, sizeof(TerrainBlockPush), &tail, ShaderStage::All);
     };
     // Near phases: baked verts, one tail push per LOD (world-uniform).
@@ -489,7 +489,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         TerrainBlockPush farTail = tail;
         farTail.hfShadow = reflection ? 0 : 2;
         for (uint32_t bi : lodBlocks[3]) {
-            cmd.PushConstants(0, sizeof(engine::IRenderer::PushConstants), &push, ShaderStage::All);
+            cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
             cmd.PushConstants(
                 kTerrainPushOffset, sizeof(TerrainBlockPush), &farTail, ShaderStage::All);
             cmd.DrawIndexed(farIndexCount, 1, 0, blocks[bi].farVertexBase, bi);

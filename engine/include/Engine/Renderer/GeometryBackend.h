@@ -6,7 +6,7 @@
 // Not wired to the runtime: no changes to the active rendergraph path.
 #include <cstdint>
 
-namespace engine {
+namespace tour {
 
 enum class GeometryBackendKind : uint8_t {
     CpuIndirect,      // CPU-generated/uploaded indexed-indirect commands
@@ -93,4 +93,4 @@ class IGeometryBackend : public IGeometryWorkGenerator, public IGeometryRenderer
     virtual void Shutdown(GeometryBackendResources&) noexcept = 0;
 };
 
-} // namespace engine
+} // namespace tour

@@ -34,7 +34,7 @@ struct MapNode {
 };
 
 struct Map {
-    engine::worldpartition::WorldId id = 0; // stable authored, never inferred from pak name
+    tour::worldpartition::WorldId id = 0; // stable authored, never inferred from pak name
     std::vector<MapNode> nodes;
 };
 
@@ -47,15 +47,15 @@ struct CookedMapPlacement {
 };
 
 struct MapCellLess {
-    bool operator()(engine::worldpartition::WorldCellKey a,
-                    engine::worldpartition::WorldCellKey b) const {
+    bool operator()(tour::worldpartition::WorldCellKey a,
+                    tour::worldpartition::WorldCellKey b) const {
         return a.x < b.x || (a.x == b.x && a.z < b.z);
     }
 };
 
 struct CompiledMapTiles {
-    engine::worldpartition::WorldId world = 0;
-    std::map<engine::worldpartition::WorldCellKey, std::vector<CookedMapPlacement>, MapCellLess>
+    tour::worldpartition::WorldId world = 0;
+    std::map<tour::worldpartition::WorldCellKey, std::vector<CookedMapPlacement>, MapCellLess>
         tiles;
     std::vector<CookedMapPlacement> persistent;
 };
@@ -131,8 +131,8 @@ inline bool CompileMapTilePlacements(const Map& map, CompiledMapTiles& output) {
         // are NOT used here: later cooking must add conservative visibility
         // references for scenes overlapping other cells without duplicating
         // their logical owner or gameplay state.
-        const double x = std::floor(m[3][0] / engine::worldpartition::kRootCellSize);
-        const double z = std::floor(m[3][2] / engine::worldpartition::kRootCellSize);
+        const double x = std::floor(m[3][0] / tour::worldpartition::kRootCellSize);
+        const double z = std::floor(m[3][2] / tour::worldpartition::kRootCellSize);
         const double lo = double(std::numeric_limits<int64_t>::min());
         const double hi = std::nextafter(double(std::numeric_limits<int64_t>::max()),
                                          -std::numeric_limits<double>::infinity());

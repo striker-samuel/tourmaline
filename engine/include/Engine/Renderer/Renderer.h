@@ -4,7 +4,7 @@
 #pragma once
 // Renderer interface: owns the scene push-constant layout.
 //
-// Migration complete (10/2): was `engine::PushConstants`
+// Migration complete (10/2): was `tour::PushConstants`
 // (Engine/Rendergraph/PushConstants.h, deleted) — an engine-wide
 // definition every frame renderer included. The layout is
 // really a renderer contract: it must match the HLSL PushConstants in
@@ -26,7 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace engine {
+namespace tour {
 
 class IRenderer {
   public:
@@ -146,4 +146,4 @@ static_assert(offsetof(IRenderer::PushConstants, renderViewIndex) == 188,
               "renderViewIndex mirror drift");
 static_assert(offsetof(IRenderer::PushConstants, padEnd_) == 240, "padEnd_ mirror drift");
 
-} // namespace engine
+} // namespace tour

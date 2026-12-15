@@ -17,7 +17,7 @@
 // port fills in shader compilation + the filter dispatch, not a new contract.
 #include <Engine/Renderer/GeometryBackendTypes.h>
 
-namespace engine {
+namespace tour {
 
 class ComputeFilterBackend final : public IGeometryBackend {
   public:
@@ -32,4 +32,4 @@ class ComputeFilterBackend final : public IGeometryBackend {
     void RecordMasked(GeometryPassRecorder& recorder, const GeometryFrameInputs& inputs) override;
 };
 
-} // namespace engine
+} // namespace tour

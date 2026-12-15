@@ -14,7 +14,7 @@
 // The bench-turn yaw composes a world-space rotation quat directly.
 #include <glm/gtc/quaternion.hpp>
 
-namespace engine {
+namespace tour {
 
 WorldRendererElement::WorldRendererElement(smvk::App& host)
     : m_host(host), m_input(host.m_input), m_renderer(host) {}
@@ -578,4 +578,4 @@ void WorldRendererElement::SetUIMode(bool ui) {
     m_renderer.SetUiModeHint(m_uiMode);
 }
 
-} // namespace engine
+} // namespace tour

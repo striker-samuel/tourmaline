@@ -56,7 +56,7 @@ enum class StreamingPriority : uint8_t {
     Background = 4, // prefetch / speculatively wanted, lowest
 };
 
-class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
+class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
   public:
     // `backend` is the pak archive's whole-image backend: the streamer owns a
     // SHARED reference so the PakReader (and the "#world" manifest view's
@@ -271,7 +271,7 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
     const char* ProviderName() const override {
         return "SceneGeometry";
     }
-    void OnStreamingInterests(const engine::worldpartition::StreamingInterest* interests,
+    void OnStreamingInterests(const tour::worldpartition::StreamingInterest* interests,
                               size_t count) override {
         // Default (no Scene interest) leaves the streamer idle for the frame:
         // no new loads/unloads. The renderer emits a Scene interest whenever a
@@ -282,8 +282,8 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
             return;
         for (size_t i = 0; i < count; ++i) {
             const auto& in = interests[i];
-            if (!(in.layerMask & engine::worldpartition::StreamLayerBit(
-                                     engine::worldpartition::StreamLayer::Scene)))
+            if (!(in.layerMask & tour::worldpartition::StreamLayerBit(
+                                     tour::worldpartition::StreamLayer::Scene)))
                 continue;
             pendingCameraPos_ = glm::vec3(in.position);
             pendingRadius_ = float(in.radiusMeters);

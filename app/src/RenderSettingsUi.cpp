@@ -25,7 +25,7 @@
 #include <string_view>
 #include <vector>
 
-namespace engine {
+namespace tour {
 // Mirror the renderer's shared UI bounds. Keep in sync with
 // WorldRendererPassDescriptors.inl when modifying the renderer presets.
 static constexpr uint32_t NUM_CASCADES = 4;
@@ -36,7 +36,7 @@ static constexpr float UI_SCALE_MAX = 2.0f;
 static constexpr float UI_DPI_MIN = 0.5f;
 static constexpr float UI_DPI_MAX = 3.0f;
 static constexpr uint32_t FP_TILE_SIZE = 16;
-static constexpr uint32_t FP_MAX_LIGHTS = engine::renderer::limits::MaxSimultaneousLights;
+static constexpr uint32_t FP_MAX_LIGHTS = tour::renderer::limits::MaxSimultaneousLights;
 static constexpr uint32_t FP_MAX_DECALS = 256;
 static constexpr uint32_t FP_MAX_DECALS_PER_TILE = 16;
 static constexpr uint32_t PARTICLE_MAX_EMITTERS = 16;
@@ -2097,9 +2097,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
         ImGui::End();
     } // !m_debugPanelOpen (the TAB toggle / close X above)
 }
-} // namespace engine
+} // namespace tour
 
-namespace engine {
+namespace tour {
 void WorldRenderer::SelectTexDebugTexture(const smvk::TextureInfo& t) {
     DropTexDebugSelection();
     m_texDebugSelected = t.handle;
@@ -4746,4 +4746,4 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     if (m_extraUi)
         m_extraUi();
 }
-} // namespace engine
+} // namespace tour

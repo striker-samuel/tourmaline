@@ -6,7 +6,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // A binary subdivision path relative to a WorldCellKey root.
 // 1 is the root sentinel; each following bit chooses a binary child.
@@ -17,7 +17,7 @@ namespace engine::worldpartition {
 struct WorldTilePath {
     uint64_t bits = 1;
 
-    static constexpr uint32_t kMaxLevels = engine::limits::MaxWorldTileSubdivisionLevels;
+    static constexpr uint32_t kMaxLevels = tour::limits::MaxWorldTileSubdivisionLevels;
 
     constexpr bool Valid() const {
         return bits != 0;
@@ -89,4 +89,4 @@ static_assert(WorldTilePath::FromXY(3, 2, 2).Parent().Parent() == WorldTilePath:
 static_assert(!WorldTilePath::FromXY(4, 0, 2).Valid());
 static_assert(!WorldTilePath::FromXY(0, 0, 32).Valid());
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

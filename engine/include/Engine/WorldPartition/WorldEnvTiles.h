@@ -12,7 +12,7 @@
 #include <glm/glm.hpp>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // The env-tile record: one zone's blendable LOOK (the old EnvZoneGpu's
 // sky/fog/vol payload — the OBB fields are gone, the tile carries the
@@ -33,8 +33,8 @@ struct EnvTileCell {
 static_assert(sizeof(EnvTileCell) == 32, "EnvTileCell HLSL ABI");
 
 inline constexpr uint32_t kEnvTileMaxRecords = 64; // [0]=base + 63 zones
-inline constexpr uint32_t kEnvTileMaxDim = engine::limits::MaxWorldEnvTilesPerAxis;
-inline constexpr float kEnvTileSize = float(engine::limits::WorldSubcellSizeMeters);
+inline constexpr uint32_t kEnvTileMaxDim = tour::limits::MaxWorldEnvTilesPerAxis;
+inline constexpr float kEnvTileSize = float(tour::limits::WorldSubcellSizeMeters);
 
 // The grid extent for a bake: the tile-aligned XZ window + the vertical
 // search range. MESH-ONLY scene bounds miss volumes placed outside the
@@ -192,4 +192,4 @@ class WorldEnvTiles {
     bool built_ = false;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

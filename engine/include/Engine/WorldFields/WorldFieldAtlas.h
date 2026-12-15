@@ -32,7 +32,7 @@
 #include <Engine/WorldFields/WorldFieldTypes.h>
 #include <Engine/smvk.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 class WorldFieldAtlasPool {
   public:
@@ -93,4 +93,4 @@ class WorldFieldAtlasPool {
     uint32_t bindlessIndex_ = UINT32_MAX;
 };
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

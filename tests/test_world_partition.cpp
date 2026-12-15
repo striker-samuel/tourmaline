@@ -24,7 +24,7 @@
 #include <Engine/WorldPartition/StreamBudgetPool.h>
 #include <Engine/WorldPartition/WorldPartition.h>
 
-namespace wp = engine::worldpartition;
+namespace wp = tour::worldpartition;
 
 namespace {
 

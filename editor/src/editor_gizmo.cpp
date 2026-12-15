@@ -305,7 +305,7 @@ void EditorApp::RecordGizmo(smvk::CommandBuffer& cmd,
                     raster,
                     smvk::PrimitiveTopology::LineList);
         }
-        engine::LineDebugPush lp{};
+        tour::LineDebugPush lp{};
         std::memcpy(lp.viewProj, glm::value_ptr(f.vpViewProj), sizeof(lp.viewProj));
         lp.color[0] = r.color.x;
         lp.color[1] = r.color.y;

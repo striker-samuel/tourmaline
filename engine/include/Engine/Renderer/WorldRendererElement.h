@@ -39,7 +39,7 @@
 
 #include <chrono>
 
-namespace engine {
+namespace tour {
 
 class WorldRendererElement : public IAppElement {
   public:
@@ -145,4 +145,4 @@ class WorldRendererElement : public IAppElement {
     glm::vec2 m_virtualMouse{0.0f};
 };
 
-} // namespace engine
+} // namespace tour

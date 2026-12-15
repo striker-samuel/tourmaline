@@ -213,9 +213,9 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
     // engine limit (40 km per axis) and the block-grid safety bound.
     const uint32_t nH = TilesPerAxis(meta);
     const uint32_t nS = BlocksPerAxis(meta);
-    if (nH < 1 || nH > engine::limits::MaxTerrainBlocksPerAxis || nS < 1 ||
-        nS > engine::limits::MaxTerrainBlocksPerAxis ||
-        meta.worldSize > engine::limits::MaxTerrainWorldSizeMeters ||
+    if (nH < 1 || nH > tour::limits::MaxTerrainBlocksPerAxis || nS < 1 ||
+        nS > tour::limits::MaxTerrainBlocksPerAxis ||
+        meta.worldSize > tour::limits::MaxTerrainWorldSizeMeters ||
         std::abs(static_cast<double>(nH) * meta.hTileSize - meta.worldSize) > 0.5 ||
         std::abs(static_cast<double>(nS) * meta.gBlock - meta.worldSize) > 0.5) {
         err = "terrain meta: worldSize must divide into whole H-tiles and G-blocks "
@@ -286,8 +286,8 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
         !(meta.hTileSize > 0.0f) || !(meta.gBlock > 0.0f))
         return false;
     const uint32_t n = TilesPerAxis(meta);
-    if (n < 1 || n > engine::limits::MaxTerrainBlocksPerAxis ||
-        meta.worldSize > engine::limits::MaxTerrainWorldSizeMeters ||
+    if (n < 1 || n > tour::limits::MaxTerrainBlocksPerAxis ||
+        meta.worldSize > tour::limits::MaxTerrainWorldSizeMeters ||
         blob.size() != TerrainMetaBlobSize(n))
         return false;
     if (std::abs(static_cast<double>(n) * meta.hTileSize - meta.worldSize) > 0.5)

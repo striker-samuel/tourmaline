@@ -47,7 +47,7 @@ int main() {
     Check(out.persistent.size() == 1 && out.persistent[0].mapNodeId == 40,
           "persistent placement separated from tiles");
     {
-        const engine::worldpartition::WorldTileKey key{map.id, {-2, 2}};
+        const tour::worldpartition::WorldTileKey key{map.id, {-2, 2}};
         std::vector<uint8_t> bytes, bytes2;
         const auto& placements = out.tiles.at(key.cell);
         Check(tour::EncodeTile(key, placements, bytes) &&
@@ -68,7 +68,7 @@ int main() {
     {
         smvk::PakWriter writer;
         Check(tour::AddMapTiles(writer, out), "map tiles packed via SMP8 writer");
-        std::vector<engine::worldpartition::SceneTileDescriptor> discovery;
+        std::vector<tour::worldpartition::SceneTileDescriptor> discovery;
         // Also include another world at the very same cell addresses:
         // the pak is a container, not the source of tile identity.
         tour::CompiledMapTiles other = out;
@@ -151,7 +151,7 @@ int main() {
         const auto bytes = writer.Finalize();
         std::string err;
         auto reader = smvk::PakReader::Open(bytes, err);
-        std::vector<engine::worldpartition::SceneTileDescriptor> descriptors;
+        std::vector<tour::worldpartition::SceneTileDescriptor> descriptors;
         Check(reader && tour::DiscoverMapTiles(*reader, 999, descriptors) &&
                   descriptors.empty(),
               "empty Map discovered without tile allocation");

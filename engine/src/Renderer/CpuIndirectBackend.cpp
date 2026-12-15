@@ -6,7 +6,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/renderer.h>
 
-namespace engine {
+namespace tour {
 
 CpuIndirectBackend::~CpuIndirectBackend() {
     delete[] commands_;
@@ -91,4 +91,4 @@ void CpuIndirectBackend::RecordMasked(GeometryPassRecorder& recorder,
     RecordOpaque(recorder, inputs);
 }
 
-} // namespace engine
+} // namespace tour

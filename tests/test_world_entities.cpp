@@ -325,8 +325,8 @@ void TestMeshEntitiesAndAnimators() {
     }
     // Multiple render timing consumes cannot advance a world or replay a
     // particle step. Shader time remains stable without a new publication.
-    engine::WorldRenderTimingMailbox timing;
-    engine::WorldRenderTiming frame{};
+    tour::WorldRenderTimingMailbox timing;
+    tour::WorldRenderTiming frame{};
     frame.shaderTimeSeconds = 3.0;
     frame.shaderDeltaSeconds = 0.01f;
     frame.presentationDeltaSeconds = 0.02f;
@@ -1653,27 +1653,27 @@ static void TestRenderPoseSnapshot() {
     const ::tour::NodeHandle dst = target.AddNode();
     const ::tour::NodeHandle srcNodes[] = {src};
     const ::tour::NodeHandle dstNodes[] = {dst};
-    auto previous = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 10);
+    auto previous = tour::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 10);
     Check(source.SetNodePosition(src, glm::vec3(8, 0, 0)), "snapshot.source-move");
-    auto current = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 11);
+    auto current = tour::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 11);
     Check(previous.has_value() && current.has_value(), "snapshot.capture");
     if (!previous || !current)
         return;
     Check(previous->Tick() == 10 && current->Tick() == 11, "snapshot.explicit-ticks");
-    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+    Check(tour::RenderPoseSnapshot::PublishInterpolated(
               target.m_hierarchy, dstNodes, *previous, *current, 0.25),
           "snapshot.publish");
     Check(std::abs(target.m_hierarchy.localTransform[::tour::NodeHandleSlot(dst)][3].x - 2.0f) < 1e-5f,
           "snapshot.interpolated-target");
     Check(std::abs(source.m_hierarchy.localTransform[::tour::NodeHandleSlot(src)][3].x - 8.0f) < 1e-5f,
           "snapshot.simulation-unchanged");
-    Check(engine::RenderPoseSnapshot::PublishInterpolated(
+    Check(tour::RenderPoseSnapshot::PublishInterpolated(
               target.m_hierarchy, dstNodes, *previous, *current, 0.0),
           "snapshot.repeated-publication");
     Check(std::abs(target.m_hierarchy.localTransform[::tour::NodeHandleSlot(dst)][3].x) < 1e-5f,
           "snapshot.previous-endpoint");
     Check(target.RemoveNode(dst), "snapshot.retire-target");
-    Check(!engine::RenderPoseSnapshot::PublishInterpolated(
+    Check(!tour::RenderPoseSnapshot::PublishInterpolated(
               target.m_hierarchy, dstNodes, *previous, *current, 0.5),
           "snapshot.stale-target-rejected");
 }

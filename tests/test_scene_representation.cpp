@@ -8,8 +8,8 @@
 #include <iostream>
 #include <limits>
 
-namespace wp = engine::worldpartition;
-namespace wc = engine::worldchannels;
+namespace wp = tour::worldpartition;
+namespace wc = tour::worldchannels;
 
 int main() {
     int failures = 0;

@@ -11,7 +11,7 @@
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/WorldFields/WorldFieldAtlas.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // Destination scope for every world-field GPU write: fragments sample
 // (the fog march), vertex/compute too (wind particles, sim passes).
@@ -1080,4 +1080,4 @@ uint32_t WorldFieldSystem::CollectDebugInFlight(uint32_t fieldId,
     return total;
 }
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

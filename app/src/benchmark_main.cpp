@@ -57,9 +57,9 @@ int main(int argc, const char* argv[]) {
         return EXIT_FAILURE;
     }
     app::PakAppConfig cfg;
-    cfg.run = engine::RunConfig::Parse();
+    cfg.run = tour::RunConfig::Parse();
     cfg.run.Log();
-    engine::RunConfig::WarnUnknown();
+    tour::RunConfig::WarnUnknown();
     int exitCode = 0;
     if (!app::ParsePakAppArgs(argc, argv, cfg.cli, exitCode))
         return exitCode;

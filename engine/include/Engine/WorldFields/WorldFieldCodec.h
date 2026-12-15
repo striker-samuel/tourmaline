@@ -28,7 +28,7 @@
 
 #include <glm/glm.hpp>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // ---------------------------------------------------------------------------
 // BC4 codecs (the static density format: one channel, 8 B per 4x4x1 block)
@@ -97,4 +97,4 @@ void QuantizeUnorm8(const float* attributes, size_t count, uint8_t* out);
 // 8 bits concentrate where small densities live.
 void QuantizeSqrtUnorm8(const float* attributes, size_t count, uint8_t* out);
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

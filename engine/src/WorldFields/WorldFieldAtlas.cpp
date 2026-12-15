@@ -5,7 +5,7 @@
 
 #include <Engine/WorldFields/WorldFieldAtlas.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 WorldFieldAtlasPool::WorldFieldAtlasPool(const Desc& desc) : desc_(desc) {
     const smvk::FormatBlockInfo fmt = smvk::GetFormatBlockInfo(desc_.format);
@@ -143,4 +143,4 @@ uint64_t WorldFieldAtlasPool::AtlasBytes() const {
     return uint64_t(StoredBrickBytes()) * slotTotal_;
 }
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

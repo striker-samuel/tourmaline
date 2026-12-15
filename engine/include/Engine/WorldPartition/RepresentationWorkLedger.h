@@ -12,7 +12,7 @@
 #include <optional>
 #include <variant>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // Logical identity only. Native geometry IDs, atlas slots, buffer addresses
 // and physical generations are provider-owned. Use the existing channel ID;
@@ -176,4 +176,4 @@ private:
     StreamTicketLedger<RepresentationResourceKey> tickets_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

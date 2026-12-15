@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace engine::worldchannels {
+namespace tour::worldchannels {
 using ChannelId = uint64_t;
 using WorldId = worldpartition::WorldId;
 using WorldCellKey = worldpartition::WorldCellKey;
@@ -149,4 +149,4 @@ class SurfaceChannel final : public IWorldChannel {
 };
 using HeightfieldChannel = SurfaceChannel<float>;
 using BiomeChannel = SurfaceChannel<uint8_t>;
-} // namespace engine::worldchannels
+} // namespace tour::worldchannels

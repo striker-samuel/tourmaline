@@ -46,7 +46,7 @@
 #include <Engine/WorldFields/WorldFieldAtlas.h>
 #include <Engine/WorldFields/WorldFieldGpu.h>
 
-namespace wf = engine::worldfields;
+namespace wf = tour::worldfields;
 
 namespace {
 

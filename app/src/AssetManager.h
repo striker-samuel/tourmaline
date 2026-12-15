@@ -51,7 +51,7 @@
 #include <string>
 #include <vector>
 
-namespace engine {
+namespace tour {
 class WorldRenderer; // the renderer facade (the GI publish seam)
 }
 namespace tour {
@@ -126,7 +126,7 @@ class AssetManager {
     AssetManager(ProjectRuntime& runtime,
                  ::tour::World& world,
                  smvk::ResourceManager* ctx,
-                 ::engine::WorldRenderer* renderer = nullptr);
+                 ::tour::WorldRenderer* renderer = nullptr);
     ~AssetManager();
 
     AssetManager(const AssetManager&) = delete;

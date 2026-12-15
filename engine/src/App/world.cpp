@@ -1639,7 +1639,7 @@ void World::MergePage(WorldPage& cluster, uint32_t clusterOrdinal, bool isIdenti
         // across hundreds of thousands of nodes (scanlands: 96
         // materials over 374k instances). One slot per instance
         // overflows the GPU materials buffer (renderer limits:
-        // engine::renderer::limits::MaxMaterials) and shaders read
+        // tour::renderer::limits::MaxMaterials) and shaders read
         // OOB past it (GPU fault / device loss on heavy views).
         // Material slots are GPU-indexed by materialId, so they
         // must stay addressable.

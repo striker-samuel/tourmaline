@@ -286,7 +286,7 @@ int main() {
     // the explicit 4+ reject (the largest vertical mass, never garbage),
     // and the preserved no-split / underwater half-space shapes.
     {
-        using engine::worldpartition::WorldEnvTiles;
+        using tour::worldpartition::WorldEnvTiles;
         const auto makeTileZone = [](::tour::TransformHierarchy& s,
                                      const glm::vec3& half,
                                      const glm::vec3& pos,
@@ -479,9 +479,9 @@ int main() {
         // finding: mesh-only bounds left volumes outside the grid, their
         // look silently reverting to the base record outside it).
         {
-            using engine::worldpartition::ComputeEnvGridExtent;
-            using engine::worldpartition::EnvGridBounds;
-            using engine::worldpartition::kEnvTileMaxDim;
+            using tour::worldpartition::ComputeEnvGridExtent;
+            using tour::worldpartition::EnvGridBounds;
+            using tour::worldpartition::kEnvTileMaxDim;
             // Volumes-only scene (degenerate mesh bounds): the zone's own
             // bounds grow the grid out of the fallback window.
             {
@@ -555,17 +555,17 @@ int main() {
     // interest-driven; distant authored cells must not remain resident.
     {
         ::tour::TransformHierarchy scene;
-        engine::worldpartition::WorldEnvTiles baked;
+        tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 4, 1, 0, 40), "envtile.stream-source-build");
-        engine::worldpartition::WorldEnvTileProvider provider;
+        tour::worldpartition::WorldEnvTileProvider provider;
         provider.SetSource(&baked, 1);
-        engine::worldpartition::WorldPartition partition;
+        tour::worldpartition::WorldPartition partition;
         partition.AddProvider(&provider);
-        engine::worldpartition::StreamingInterest interest{};
+        tour::worldpartition::StreamingInterest interest{};
         interest.position = glm::dvec3(32, 0, 32);
         interest.radiusMeters = 0;
-        interest.layerMask = engine::worldpartition::StreamLayerBit(
-            engine::worldpartition::StreamLayer::Environment);
+        interest.layerMask = tour::worldpartition::StreamLayerBit(
+            tour::worldpartition::StreamLayer::Environment);
         partition.SetInterests(&interest, 1);
         partition.UpdateFrame(1);
         const auto first = provider.Revision();
@@ -591,9 +591,9 @@ int main() {
     // moving the interest must discard stale in-flight page payloads.
     {
         ::tour::TransformHierarchy scene;
-        engine::worldpartition::WorldEnvTiles baked;
+        tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 4, 1, 0, 40), "envtile.async-source-build");
-        using namespace engine::worldpartition;
+        using namespace tour::worldpartition;
         WorldEnvTileProvider provider;
         provider.SetSource(&baked, 20);
         provider.SetMaxNewRequestsPerFrame(1);
@@ -644,7 +644,7 @@ int main() {
     // Shared resource budgeting: a canceled environment page returns its
     // IO and GPU reservation; a fresh page receives a new ticket.
     {
-        using namespace engine::worldpartition;
+        using namespace tour::worldpartition;
         ::tour::TransformHierarchy scene;
         WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 8, 1, 0, 40), "envtile.budget-source-build");
@@ -692,7 +692,7 @@ int main() {
         const uint32_t small = MakeZone(scene, glm::vec3(4, 4, 4));
         (void)large;
         (void)small;
-        engine::worldpartition::WorldEnvTiles baked;
+        tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(-512), 16, 16, -50, 50), "envtile.far-build");
         Check(baked.FarCandidateCount() == 2, "envtile.far-large-plus-base-only");
         Check(baked.FarCandidateCount() >= 2 && baked.FarCandidates()[0] != 0 &&
@@ -714,7 +714,7 @@ int main() {
         Check(tour::DecodeManifest(bytes, 55, decoded) &&
                   decoded.farCandidates == manifest.farCandidates,
               "envtile.far-manifest-roundtrip");
-        engine::worldpartition::WorldEnvTiles loaded;
+        tour::worldpartition::WorldEnvTiles loaded;
         Check(loaded.LoadCooked(decoded.gridMin,
                                 decoded.dimX,
                                 decoded.dimZ,
@@ -732,7 +732,7 @@ int main() {
     {
         using namespace tour;
         ::tour::TransformHierarchy scene;
-        engine::worldpartition::WorldEnvTiles baked;
+        tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 2, 2, 0, 40), "envtile.pak-source");
         Manifest manifest{};
         manifest.world = 12;
@@ -753,7 +753,7 @@ int main() {
         Check(!DecodeManifest(bytes, 13, decoded), "envtile.pak-manifest-wrong-world");
         bytes.pop_back();
         Check(!DecodeManifest(bytes, 12, decoded), "envtile.pak-manifest-truncated");
-        const engine::worldpartition::WorldSubcellKey key{-1, 7};
+        const tour::worldpartition::WorldSubcellKey key{-1, 7};
         const std::vector<uint32_t> ids{0};
         bytes.clear();
         Check(EncodePage(12, key, ids, bytes), "envtile.pak-page-encode");
@@ -770,7 +770,7 @@ int main() {
     // Sparse GPU page representation: only a resident 4x4 root page
     // allocates physical 32B cell headers; root-page misses are base.
     {
-        using namespace engine::worldpartition;
+        using namespace tour::worldpartition;
         ::tour::TransformHierarchy scene;
         WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 8, 1, 0, 40), "envtile.sparse-source-build");
@@ -807,7 +807,7 @@ int main() {
         const uint32_t node = MakeZone(scene, glm::vec3(3, 3, 3));
         scene.globalTransform[node] = glm::translate(glm::mat4(1), glm::vec3(8, 10, 8)) *
                                       glm::scale(glm::mat4(1), glm::vec3(3, 3, 3));
-        engine::worldpartition::WorldEnvTiles baked;
+        tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 1, 1, 0, 40), "envtile.smp8-source");
         smvk::PakWriter writer;
         constexpr auto world = uint64_t(123);

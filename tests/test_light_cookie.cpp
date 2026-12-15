@@ -180,7 +180,7 @@ void TestCookieAssetPipeline() {
     const fs::path png = dir / "fixture_cookie.png";
     const fs::path tex = dir / "fixture_cookie.texture";
 
-    Check(engine::LutWritePng(
+    Check(tour::LutWritePng(
               png.string().c_str(), int(out.resolution), int(out.resolution), out.rgba.data()),
           "cookie.png-written");
 

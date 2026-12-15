@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
         if (!dest.parent_path().empty())
             std::filesystem::create_directories(dest.parent_path());
         if (rgba.empty() ||
-            !engine::LutWritePng(output.c_str(), int(image.width), int(image.height), rgba.data()))
+            !tour::LutWritePng(output.c_str(), int(image.width), int(image.height), rgba.data()))
             throw std::runtime_error("PNG export failed");
         const std::string pfm = dest.replace_extension(".pfm").string();
         if (!image.WritePfm(pfm))

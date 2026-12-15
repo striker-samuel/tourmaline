@@ -17,7 +17,7 @@
 #include <utility>
 
 namespace {
-class ToonMaterialSelector final : public engine::IAppElement {
+class ToonMaterialSelector final : public tour::IAppElement {
   public:
     explicit ToonMaterialSelector(std::shared_ptr<tour::World*> world)
         : m_world(std::move(world)) {}
@@ -58,7 +58,7 @@ class ToonMaterialSelector final : public engine::IAppElement {
         return true;
     }
 
-    void onRender(engine::ElementFrame&) override {} // Shader-only effect.
+    void onRender(tour::ElementFrame&) override {} // Shader-only effect.
 
   private:
     std::shared_ptr<tour::World*> m_world;
@@ -66,18 +66,18 @@ class ToonMaterialSelector final : public engine::IAppElement {
 } // namespace
 
 int main(int argc, const char* argv[]) {
-    const engine::RunConfig run = engine::RunConfig::Parse();
+    const tour::RunConfig run = tour::RunConfig::Parse();
     run.Log();
-    engine::RunConfig::WarnUnknown();
+    tour::RunConfig::WarnUnknown();
     tour::Init();
 
     app::PakAppConfig cfg;
     cfg.run = run;
     cfg.extraElements.push_back(
         [](tour::App&,
-           engine::WorldRenderer&,
+           tour::WorldRenderer&,
            std::shared_ptr<tour::World*> world,
-           const std::shared_ptr<app::ProjectRuntime>&) -> std::shared_ptr<engine::IAppElement> {
+           const std::shared_ptr<app::ProjectRuntime>&) -> std::shared_ptr<tour::IAppElement> {
             return std::make_shared<ToonMaterialSelector>(std::move(world));
         });
 

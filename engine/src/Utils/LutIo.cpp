@@ -15,7 +15,7 @@
 #include <Engine/Utils/LutIo.h>
 #include <climits>
 
-namespace engine {
+namespace tour {
 
 bool LutLoadPngMemory(const uint8_t* bytes,
                       size_t count,
@@ -38,4 +38,4 @@ bool LutWritePng(const char* path, int w, int h, const uint8_t* rgba) {
     return stbi_write_png(path, w, h, 4, rgba, w * 4) != 0;
 }
 
-} // namespace engine
+} // namespace tour

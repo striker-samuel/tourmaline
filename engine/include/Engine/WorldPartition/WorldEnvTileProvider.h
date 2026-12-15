@@ -27,7 +27,7 @@
 #include <utility>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 class WorldEnvTileProvider final : public IWorldStreamProvider {
   public:
@@ -446,4 +446,4 @@ class WorldEnvTileProvider final : public IWorldStreamProvider {
     std::vector<uint32_t> indices_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

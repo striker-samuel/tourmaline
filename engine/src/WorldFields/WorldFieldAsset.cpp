@@ -8,7 +8,7 @@
 #include <Engine/WorldFields/WorldFieldAsset.h>
 #include <Engine/WorldFields/WorldFieldCodec.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // Per-brick block bytes for the asset's formatKind (1 = BC4 8 B/block,
 // 2 = BC6H 16 B/block — the stored brick is 68^3 texels in 4x4x1 blocks).
@@ -348,4 +348,4 @@ bool CookedBrickSource::GenerateBrick(const WorldFieldDesc& field,
     return true;
 }
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

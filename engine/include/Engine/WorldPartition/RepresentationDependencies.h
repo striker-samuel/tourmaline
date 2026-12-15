@@ -20,7 +20,7 @@
 #include <Engine/WorldPartition/RepresentationWorkLedger.h>
 #include <Engine/WorldPartition/SceneChangeJournal.h>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // Stable scene-source identity (mirrors SceneChangeSource without the slot
 // generation, which is about slot reuse, not logical identity).
@@ -174,4 +174,4 @@ class RepresentationDependencyGraph {
     std::map<RepresentationResourceKey, Unit> units_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

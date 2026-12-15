@@ -14,7 +14,7 @@
 // VALUES: engine/shaders/engine_limits.hlsli (the shared CPU/HLSL layout
 // contract — the shader array bounds and the CPU upload strides must
 // move together, one text).
-namespace engine::renderer::limits {
+namespace tour::renderer::limits {
 
 // GPU material-table capacity: MaterialsBuffer.mats[] (common.hlsli) +
 // the CPU upload ring (WorldRenderer materialsBuffer, stride
@@ -23,7 +23,7 @@ namespace engine::renderer::limits {
 // in WorldRenderer (never a silent OOB GPU read); World::ResolveAndFixup
 // deduplicates per (cluster, cluster-local material) because one slot
 // per INSTANCE could overflow this.
-inline constexpr uint32_t MaxMaterials = engine::limits::MaxMaterials;
+inline constexpr uint32_t MaxMaterials = tour::limits::MaxMaterials;
 
 // RUNTIME SIMULTANEOUS-LIGHT budget: how many lights may be BOUND AT
 // ONCE in a frame's light buffers. NOT a per-scene/level limit — the
@@ -33,6 +33,6 @@ inline constexpr uint32_t MaxMaterials = engine::limits::MaxMaterials;
 // entry, LightBuffer.lights[] in common.hlsli) and the Forward+
 // ForwardPlusLight ring + per-tile lists (WorldRenderer's FP_MAX_LIGHTS
 // = this budget). 1024 = the Forward+ budget this engine actually runs.
-inline constexpr uint32_t MaxSimultaneousLights = engine::limits::MaxSimultaneousLights;
+inline constexpr uint32_t MaxSimultaneousLights = tour::limits::MaxSimultaneousLights;
 
-} // namespace engine::renderer::limits
+} // namespace tour::renderer::limits

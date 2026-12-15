@@ -5,7 +5,7 @@
 #include <initializer_list>
 #include <type_traits>
 
-using namespace engine;
+using namespace tour;
 
 static_assert(std::has_virtual_destructor_v<IGeometryBackend>);
 static_assert(ValidateGeometryPipeline(GeometryPipelineConfig{}) == GeometryConfigError::None);

@@ -47,7 +47,7 @@ void EditorApp::StartReferenceRender() {
 
     auto scene = std::make_shared<tour::GiTraceScene>();
     tour::GiSceneBuildOptions opts{};
-    engine::FrameUniforms frame{};
+    tour::FrameUniforms frame{};
     ApplyEnvToFrame(frame, opts.env);
     // A CPU reference is always a fully lit material evaluation, even
     // when the editor viewport is temporarily in its Unlit debug mode.

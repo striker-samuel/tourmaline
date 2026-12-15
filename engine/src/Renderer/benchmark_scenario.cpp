@@ -22,7 +22,7 @@
 #include <windows.h>
 #endif
 
-namespace engine::benchmark {
+namespace tour::benchmark {
 namespace fs = std::filesystem;
 namespace {
 
@@ -207,9 +207,9 @@ bool Save(const Scenario& scenario, std::string& message) {
     }
 }
 
-} // namespace engine::benchmark
+} // namespace tour::benchmark
 
-namespace engine {
+namespace tour {
 
 void WorldRenderer::ExportBenchmarkScenario() {
     benchmark::Scenario s;
@@ -363,4 +363,4 @@ void WorldRenderer::ExportBenchmarkScenario() {
     benchmark::Save(s, m_benchmarkExportMessage);
 }
 
-} // namespace engine
+} // namespace tour

@@ -5236,7 +5236,7 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
 // bounds. Verbs that do not affect any representation (rename, flags,
 // visibility, physics/audio/trigger attrs) are skipped.
 void EditorApp::RecordSceneChange(const EditCmd& c) {
-    using namespace engine::worldpartition;
+    using namespace tour::worldpartition;
     SceneChange change;
     change.source.world = 1; // the editor's single live world
     change.source.kind = SceneSourceKind::Instance;
@@ -5317,7 +5317,7 @@ void EditorApp::RecordSceneChange(const EditCmd& c) {
 }
 
 void EditorApp::RecordEnvironmentChange() {
-    using namespace engine::worldpartition;
+    using namespace tour::worldpartition;
     SceneChange change;
     change.kind = SceneChangeKind::Environment;
     change.source.world = 1;

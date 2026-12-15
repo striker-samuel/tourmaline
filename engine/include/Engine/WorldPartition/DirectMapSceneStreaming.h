@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct DirectScenePayload {
     std::shared_ptr<const ::tour::TransformHierarchy> scene;
@@ -415,4 +415,4 @@ class DirectMapSceneStreaming {
     uint64_t generation_ = 0;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

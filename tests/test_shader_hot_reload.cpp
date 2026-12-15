@@ -282,7 +282,7 @@ void TestWatcher() {
 // ---------------------------------------------------------------------------
 
 void TestLiveSwapCoverage() {
-    using engine::WorldRenderer;
+    using tour::WorldRenderer;
     // The scene lighting set: the direct VS + every default_lit
     // permutation + the project family (base/a2c/sg/gi/std/giNstd).
     Check(WorldRenderer::LiveSwapCovers("content/shaders/default.vert.hlsl.spv"),

@@ -14,7 +14,7 @@
 
 #include <Engine/smvk.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // ---------------------------------------------------------------------------
 // Brick geometry constants — MUST match WORLD_FIELD_* in
@@ -87,4 +87,4 @@ struct WorldBrickKeyHash {
 inline constexpr uint32_t kFreeSlotFieldId = 0xFFFFFFFFu;
 inline const WorldBrickKey kFreeSlotKey{kFreeSlotFieldId, 0, 0, 0, 0};
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

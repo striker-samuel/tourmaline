@@ -20,10 +20,10 @@
 #include <vector>
 
 namespace tour {
-using engine::worldpartition::WorldEnvTiles;
-using engine::worldpartition::WorldId;
-using engine::worldpartition::WorldSubcellKey;
-using engine::worldpartition::EnvTileRecord;
+using tour::worldpartition::WorldEnvTiles;
+using tour::worldpartition::WorldId;
+using tour::worldpartition::WorldSubcellKey;
+using tour::worldpartition::EnvTileRecord;
 using smvk::envzones::EnvZoneGpu;
 
 inline constexpr uint32_t kManifestMagic = 0x314D5645u; // EVM1
@@ -108,9 +108,9 @@ struct Manifest {
 inline bool EncodeManifest(const Manifest& m, std::vector<uint8_t>& out) {
     const size_t n = m.records.size();
     if (!m.world || !m.dimX || !m.dimZ ||
-        m.dimX > engine::worldpartition::kEnvTileMaxDim ||
-        m.dimZ > engine::worldpartition::kEnvTileMaxDim ||
-        !n || n > engine::worldpartition::kEnvTileMaxRecords ||
+        m.dimX > tour::worldpartition::kEnvTileMaxDim ||
+        m.dimZ > tour::worldpartition::kEnvTileMaxDim ||
+        !n || n > tour::worldpartition::kEnvTileMaxRecords ||
         m.shapes.size() != n ||
         m.farCandidates.size() > n ||
         m.pagePresent.size() != size_t(m.dimX) * m.dimZ ||
@@ -163,10 +163,10 @@ inline bool DecodeManifest(std::span<const uint8_t> b, WorldId expected, Manifes
         !Read64(b,p,world) || !world || world != expected ||
         !ReadFloat(b,p,origin.x) || !ReadFloat(b,p,origin.y) ||
         !Read32(b,p,dx) || !Read32(b,p,dz) ||
-        !Read32(b,p,n) || !n || n > engine::worldpartition::kEnvTileMaxRecords ||
+        !Read32(b,p,n) || !n || n > tour::worldpartition::kEnvTileMaxRecords ||
         !Read32(b,p,farCount) || farCount > n ||
-        !dx || !dz || dx > engine::worldpartition::kEnvTileMaxDim ||
-        dz > engine::worldpartition::kEnvTileMaxDim ||
+        !dx || !dz || dx > tour::worldpartition::kEnvTileMaxDim ||
+        dz > tour::worldpartition::kEnvTileMaxDim ||
         !std::isfinite(origin.x) || !std::isfinite(origin.y) ||
         b.size() != kManifestHeaderBytes + size_t(n)*kRecordBytes +
                     size_t(farCount)*4 + size_t(dx)*dz) return false;
@@ -202,9 +202,9 @@ inline bool DecodeManifest(std::span<const uint8_t> b, WorldId expected, Manifes
 
 inline bool EncodePage(WorldId world, WorldSubcellKey tile,
                        std::span<const uint32_t> ids, std::vector<uint8_t>& out) {
-    if (!world || ids.size() > engine::worldpartition::kEnvTileMaxRecords) return false;
+    if (!world || ids.size() > tour::worldpartition::kEnvTileMaxRecords) return false;
     for (uint32_t id : ids)
-        if (id >= engine::worldpartition::kEnvTileMaxRecords) return false;
+        if (id >= tour::worldpartition::kEnvTileMaxRecords) return false;
     std::vector<uint8_t> b;
     b.reserve(kPageHeaderBytes + ids.size()*4);
     Write32(b, kPageMagic); Write32(b, kFormat);
@@ -228,7 +228,7 @@ inline bool DecodePage(std::span<const uint8_t> b, WorldId expectedWorld,
         !Read64(b,p,world) || world != expectedWorld ||
         !Read64(b,p,x) || std::bit_cast<int64_t>(x) != expectedTile.x ||
         !Read64(b,p,z) || std::bit_cast<int64_t>(z) != expectedTile.z ||
-        !Read32(b,p,n) || n > engine::worldpartition::kEnvTileMaxRecords ||
+        !Read32(b,p,n) || n > tour::worldpartition::kEnvTileMaxRecords ||
         b.size() != kPageHeaderBytes + size_t(n)*4) return false;
     std::vector<uint32_t> ids;
     ids.reserve(n);
@@ -270,9 +270,9 @@ inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTi
                 (c.candidateCount == 1 && tiles.CandidateIndices()[c.firstCandidate] == 0))
                 continue;
             const glm::vec2 origin = tiles.GridMin();
-            const WorldSubcellKey key = engine::worldpartition::GetWorldSubcell(
-                glm::dvec3(double(origin.x)+(double(x)+0.5)*engine::worldpartition::kEnvTileSize,
-                           0.0, double(origin.y)+(double(z)+0.5)*engine::worldpartition::kEnvTileSize));
+            const WorldSubcellKey key = tour::worldpartition::GetWorldSubcell(
+                glm::dvec3(double(origin.x)+(double(x)+0.5)*tour::worldpartition::kEnvTileSize,
+                           0.0, double(origin.y)+(double(z)+0.5)*tour::worldpartition::kEnvTileSize));
             const auto* first = tiles.CandidateIndices() + c.firstCandidate;
             blob.clear();
             if (!EncodePage(world, key, std::span<const uint32_t>(first, c.candidateCount), blob) ||

@@ -9,5 +9,5 @@
 #include <Engine/WorldPartition/DirectMapSceneStreaming.h>
 
 namespace app {
-using MapSceneStreaming = engine::worldpartition::DirectMapSceneStreaming;
+using MapSceneStreaming = tour::worldpartition::DirectMapSceneStreaming;
 } // namespace app

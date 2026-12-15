@@ -7,7 +7,7 @@
 
 #include <cassert>
 
-using namespace engine;
+using namespace tour;
 
 int main() {
     // Availability: the two live backends are constructible; the task/mesh

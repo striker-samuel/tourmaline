@@ -36,7 +36,7 @@ void Check(bool cond, const char* name) {
 } // namespace
 
 int main() {
-    using PC = engine::IRenderer::PushConstants;
+    using PC = tour::IRenderer::PushConstants;
     Check(sizeof(PC) == 256, "push.size-256");
     Check(alignof(PC) == 16, "push.align-16");
     Check(offsetof(PC, model) == 0, "push.model-0");

@@ -25,17 +25,17 @@ namespace smvk::limits {
 // sharded handle indices double as descriptor-array slots in the
 // bindless pools (the pool/descriptor integration static_assert lives
 // in Vulkan/detail/vulkan_impl.h).
-inline constexpr uint32_t MaxTextures = engine::limits::MaxTextures;
+inline constexpr uint32_t MaxTextures = tour::limits::MaxTextures;
 
 // 3D volume mirror binding (kBinding_VolumeTextures) reuses the SAME
 // slot space as MaxTextures (one mirror write per 3D view), so it needs
 // the same array bound.
-inline constexpr uint32_t MaxVolumeTextures = engine::limits::MaxVolumeTextures;
+inline constexpr uint32_t MaxVolumeTextures = tour::limits::MaxVolumeTextures;
 
 // Sampler budget + the cross-backend slot contract: 0 = linear-repeat
 // default, 1 = shadow comparison (LessEqual), 2 = linear clamp-to-edge;
 // shaders + baked materials hardcode samplers[0/1/2] and Initialize()
 // populates + VERIFIES the order (misorder is a hard error).
-inline constexpr uint32_t MaxSamplers = engine::limits::MaxSamplers;
+inline constexpr uint32_t MaxSamplers = tour::limits::MaxSamplers;
 
 } // namespace smvk::limits

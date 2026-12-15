@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace engine {
+namespace tour {
 
 static constexpr const char* kMeshDebugVsPath = "content/shaders/meshdebug.vert.hlsl.spv";
 static constexpr const char* kMeshDebugFragPath = "content/shaders/meshdebug.frag.hlsl.spv";
@@ -578,4 +578,4 @@ void GfxRenderer::DumpHzb(smvk::ResourceManager& ctx, uint32_t slot) {
     smvk::gfx::DumpHzb(gfx, ctx, slot);
 }
 
-} // namespace engine
+} // namespace tour

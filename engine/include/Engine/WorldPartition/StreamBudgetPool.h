@@ -33,7 +33,7 @@
 #include <map>
 #include <tuple>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct StreamBudgetLimits {
     uint64_t maxInFlightIoBytes = UINT64_MAX;
@@ -232,4 +232,4 @@ class StreamBudgetPool {
     size_t retiringCount_ = 0;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

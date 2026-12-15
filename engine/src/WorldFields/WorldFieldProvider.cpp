@@ -3,7 +3,7 @@
 
 #include <Engine/WorldFields/WorldFieldProvider.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 size_t WorldFieldProvider::GatherRequests(worldpartition::StreamRequestSink* sink,
                                           uint64_t frameIndex) {
@@ -39,4 +39,4 @@ size_t WorldFieldProvider::GatherRequests(worldpartition::StreamRequestSink* sin
     return pushed;
 }
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

@@ -17,7 +17,7 @@
 
 #include <Engine/App/input.h>
 
-namespace engine {
+namespace tour {
 namespace keybind {
 
 // ---- Mode / UI ----
@@ -129,4 +129,4 @@ inline void CycleGiDebug(int& mode) {
 }
 
 } // namespace keybind
-} // namespace engine
+} // namespace tour

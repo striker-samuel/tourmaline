@@ -22,9 +22,9 @@
 // macro over __p__environ on MSVC); redeclaring trips C4273. On POSIX the
 // same holds via <unistd.h> above - the WarnUnknown loop qualifies ::environ
 // (a block-scope `extern char** environ;` inside namespace engine would
-// declare engine::environ, an undefined reference).
+// declare tour::environ, an undefined reference).
 
-namespace engine {
+namespace tour {
 namespace {
 
 const char* Get(const char* name) {
@@ -1058,4 +1058,4 @@ void RunConfig::WarnUnknown() {
     std::fflush(stderr);
 }
 
-} // namespace engine
+} // namespace tour

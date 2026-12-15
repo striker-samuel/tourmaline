@@ -101,7 +101,7 @@ struct SpriteBatch2D {
 [[nodiscard]] SpriteBatch2D BuildSpriteBatch2D(const SpriteAtlas2D& atlas,
                                                std::span<const Sprite2D> sprites);
 
-class World2DRenderer final : public engine::IRenderer {
+class World2DRenderer final : public tour::IRenderer {
   public:
     const char* RendererName() const override {
         return "World2D";

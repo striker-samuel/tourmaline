@@ -14,7 +14,7 @@
 
 #include <functional>
 
-namespace engine {
+namespace tour {
 
 struct AppFrameContext : public smvk::FrameContext {
     // Full scene push (value-copied into recording lambdas). Owned by
@@ -117,4 +117,4 @@ struct AppFrameContext : public smvk::FrameContext {
     bool skinDeformedValid = false;
 };
 
-} // namespace engine
+} // namespace tour

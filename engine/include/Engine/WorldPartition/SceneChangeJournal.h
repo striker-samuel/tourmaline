@@ -12,7 +12,7 @@
 #include <optional>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 enum class SceneChangeKind : uint8_t {
     Created, Removed, Transform, Geometry, Material, Light, Environment,
@@ -127,4 +127,4 @@ private:
     uint64_t epoch_ = 1, next_ = 1;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

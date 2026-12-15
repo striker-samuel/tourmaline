@@ -10,7 +10,7 @@
 #include <Engine/GI/sg.h> // PackHalf / UnpackHalf (global scope)
 #include <Engine/WorldFields/WorldFieldCodec.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // Same clamped fp16 pack the dense SG bakes use (BC6H-UF is unsigned —
 // clamp to [0, 65504]; the convention outlived the .sggi dense layer
@@ -183,4 +183,4 @@ size_t Bc6hDecodeBrick(const std::byte* blocks,
     return expected;
 }
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

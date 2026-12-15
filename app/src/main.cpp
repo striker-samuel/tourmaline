@@ -20,9 +20,9 @@ int main(int argc, const char* argv[]) {
     // Central run config: parse ALL TOURMALINE_* once, log one line, warn
     // on unknown names (typos silently no-op'd before). Subsystems read
     // their slab from here; legacy getenv sites migrate incrementally.
-    const engine::RunConfig runCfg = engine::RunConfig::Parse();
+    const tour::RunConfig runCfg = tour::RunConfig::Parse();
     runCfg.Log();
-    engine::RunConfig::WarnUnknown();
+    tour::RunConfig::WarnUnknown();
     // The engine shader library mounts BEFORE any graphics
     // initialization: the exe-relative engine-shaders.pak (the
     // mandatory production source) + the dev content/shaders/
@@ -68,10 +68,10 @@ int main(int argc, const char* argv[]) {
     // Bench determinism holds: RunPakApp gates extraElements off during
     // bench (TOURMALINE_EXTRA_ELEMENT_BENCH=1 re-enables).
     cfg.extraElements.push_back([](tour::App& host,
-                                   engine::WorldRenderer& renderer,
+                                   tour::WorldRenderer& renderer,
                                    std::shared_ptr<tour::World*> worldHandle,
                                    const std::shared_ptr<app::ProjectRuntime>& session)
-                                    -> std::shared_ptr<engine::IAppElement> {
+                                    -> std::shared_ptr<tour::IAppElement> {
         if (!session)
             return nullptr; // no session: no authored audio to serve
         return app::MakeAudioRuntime(host, session, std::move(worldHandle), &renderer);

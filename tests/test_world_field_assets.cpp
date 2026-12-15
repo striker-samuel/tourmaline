@@ -39,7 +39,7 @@
 #include <Engine/WorldFields/WorldFieldAtlas.h>
 #include <Engine/WorldFields/WorldFieldCodec.h>
 
-namespace wf = engine::worldfields;
+namespace wf = tour::worldfields;
 
 namespace {
 

@@ -186,7 +186,7 @@ void TestCliParse() {
         app::PakAppConfig cfg;
         bool hookRan = false;
         cfg.extraElements.push_back([&hookRan](smvk::App&,
-                                               engine::WorldRenderer&,
+                                               tour::WorldRenderer&,
                                                std::shared_ptr<smvk::World*>,
                                                const std::shared_ptr<app::ProjectRuntime>&) {
             hookRan = true;
@@ -879,7 +879,7 @@ void TestProjectScenes() {
         // preserving the original PNG bytes instead of KTX2.
         const fs::path lutFile = tmp / "neutral.png";
         std::vector<uint8_t> sourceLut(1024u * 32u * 4u, 255);
-        Check(engine::LutWritePng(lutFile.string().c_str(), 1024, 32, sourceLut.data()),
+        Check(tour::LutWritePng(lutFile.string().c_str(), 1024, 32, sourceLut.data()),
               "am.lut-source-png");
         std::ifstream pngIn(lutFile, std::ios::binary);
         const std::vector<uint8_t> encodedPng((std::istreambuf_iterator<char>(pngIn)),
@@ -1401,7 +1401,7 @@ void TestAssetManager() {
         {
             const fs::path lutFile = tmp / "neutral.png";
             std::vector<uint8_t> sourceLut(1024u * 32u * 4u, 255);
-            Check(engine::LutWritePng(lutFile.string().c_str(), 1024, 32, sourceLut.data()),
+            Check(tour::LutWritePng(lutFile.string().c_str(), 1024, 32, sourceLut.data()),
                   "am.lut-source-png");
             std::ifstream pngIn(lutFile, std::ios::binary);
             const std::vector<uint8_t> encodedPng((std::istreambuf_iterator<char>(pngIn)),

@@ -14,7 +14,7 @@
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
 
-namespace engine {
+namespace tour {
 
 // Per-frame inputs. The camera/view is the frame context; the counts and
 // device addresses are the canonical geometry publication for this flight.
@@ -45,4 +45,4 @@ struct GeometryBackendResources {
     smvk::RenderGraph* rg = nullptr;
 };
 
-} // namespace engine
+} // namespace tour

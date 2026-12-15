@@ -14,7 +14,7 @@
 #include <Engine/Memory/pool.h>
 #include <Engine/Renderer/GeometryBackendTypes.h>
 
-namespace engine {
+namespace tour {
 
 class GpuSceneIndexedBackend final : public IGeometryBackend {
   public:
@@ -40,4 +40,4 @@ class GpuSceneIndexedBackend final : public IGeometryBackend {
     uint32_t frameIndex_ = 0;
 };
 
-} // namespace engine
+} // namespace tour

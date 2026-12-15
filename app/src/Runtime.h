@@ -66,7 +66,7 @@ class Context {
   public:
     Context(app::ProjectRuntime& session,
             tour::App& host,
-            engine::WorldRenderer& renderer,
+            tour::WorldRenderer& renderer,
             std::shared_ptr<tour::World*> worldHandle);
 
     // The launch's SHARED content session (the manifest or discovery
@@ -86,7 +86,7 @@ class Context {
     [[nodiscard]] tour::App& host() {
         return m_host;
     }
-    [[nodiscard]] engine::WorldRenderer& renderer() {
+    [[nodiscard]] tour::WorldRenderer& renderer() {
         return m_renderer;
     }
 
@@ -109,7 +109,7 @@ class Context {
   private:
     app::ProjectRuntime& m_session;
     tour::App& m_host;
-    engine::WorldRenderer& m_renderer;
+    tour::WorldRenderer& m_renderer;
     std::shared_ptr<tour::World*> m_worldHandle;
     std::unique_ptr<app::ProjectScenes> m_scenes;
     std::unique_ptr<app::AudioGraphs> m_audio;
@@ -143,13 +143,13 @@ class GameBehaviour {
 // hooks run at the element's lifecycle points; everything else rides
 // as a no-op. The behaviour is CALLER-OWNED (RunGame is synchronous —
 // the game can live on the caller's stack for the whole run).
-class GameElement final : public engine::IAppElement {
+class GameElement final : public tour::IAppElement {
   public:
     GameElement(GameBehaviour* game,
                 std::shared_ptr<tour::World*> worldHandle,
                 std::shared_ptr<app::ProjectRuntime> session,
                 tour::App& host,
-                engine::WorldRenderer& renderer);
+                tour::WorldRenderer& renderer);
 
     const char* ElementName() const override {
         return "Game";
@@ -161,15 +161,15 @@ class GameElement final : public engine::IAppElement {
     void onUpdate(float dt) override;
     void onUIMenu() override {}
     void onUIRender() override {}
-    void onPreRender(engine::ElementFrame&) override {}
-    void onRender(engine::ElementFrame&) override {}
+    void onPreRender(tour::ElementFrame&) override {}
+    void onRender(tour::ElementFrame&) override {}
 
   private:
     GameBehaviour* m_game;
     std::shared_ptr<tour::World*> m_worldHandle;
     std::shared_ptr<app::ProjectRuntime> m_session;
     tour::App& m_host;
-    engine::WorldRenderer& m_renderer;
+    tour::WorldRenderer& m_renderer;
     std::unique_ptr<Context> m_context;
 };
 
@@ -178,9 +178,9 @@ struct GameLaunchOptions {
     // SERVICE element factories stacked UNDER the game element
     // (listed order; each receives the shared session + the world
     // handle + the renderer). The scene-aware audio installs here.
-    using ServiceFactory = std::function<std::shared_ptr<engine::IAppElement>(
+    using ServiceFactory = std::function<std::shared_ptr<tour::IAppElement>(
         tour::App& host,
-        engine::WorldRenderer& renderer,
+        tour::WorldRenderer& renderer,
         std::shared_ptr<tour::World*> worldHandle,
         const std::shared_ptr<app::ProjectRuntime>& session)>;
     std::vector<ServiceFactory> services;
@@ -224,7 +224,7 @@ int RunGame(GameBehaviour* game,
             uint64_t catalogFingerprint,
             GameLaunchOptions options = {}) {
     app::PakAppConfig cfg;
-    cfg.run = engine::RunConfig::Parse();
+    cfg.run = tour::RunConfig::Parse();
     cfg.run.Log(); // the TOURMALINE_* pins
     std::vector<const char*> args = ArgsWithDefaultEntry(argc, argv, options.defaultManifest);
     int exitCode = 0;
@@ -247,10 +247,10 @@ int RunGame(GameBehaviour* game,
     cfg.extraOwnsCamera = options.extraOwnsCamera;
     cfg.manualWorldTiming = options.manualWorldTiming;
     cfg.extraElements.push_back([game](tour::App& host,
-                                       engine::WorldRenderer& renderer,
+                                       tour::WorldRenderer& renderer,
                                        std::shared_ptr<tour::World*> worldHandle,
                                        const std::shared_ptr<app::ProjectRuntime>& session)
-                                    -> std::shared_ptr<engine::IAppElement> {
+                                    -> std::shared_ptr<tour::IAppElement> {
         return std::make_shared<app::GameElement>(
             game, std::move(worldHandle), session, host, renderer);
     });

@@ -130,7 +130,7 @@ struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
 } // namespace tour
 
-namespace engine {
+namespace tour {
 
 // Frame-pass presets are owned by the CPU-only policy collaborator.
 // ---------------------------------------------------------------------------
@@ -843,7 +843,7 @@ struct ParticleDemo {
 struct DsVizParams {
     uint64_t tileMasks = 0;      // phase-1 CPU TileGroup masks (viz)
     uint64_t tileGroupMasks = 0; // phase-2 GPU TileGroup masks (viz)
-    uint32_t mode = 0;           // engine::DsDebugViz (0 = off)
+    uint32_t mode = 0;           // tour::DsDebugViz (0 = off)
     uint32_t light = 0;          // selected light (sorted index)
     uint32_t flags = 0;          // bit0 = blend over lit
     uint32_t countCeil = 32;     // count-heat ceiling (lights)
@@ -2489,10 +2489,10 @@ class WorldRenderer : public IRenderer {
     // CPU-side access (e.g. a wind consumer feeding physics) reach the
     // system here; GPU consumers go through FrameUniforms::worldFields +
     // world_field.hlsli instead.
-    engine::worldfields::WorldFieldSystem& WorldFields() {
+    tour::worldfields::WorldFieldSystem& WorldFields() {
         return m_worldFields;
     }
-    const engine::worldfields::WorldFieldSystem& WorldFields() const {
+    const tour::worldfields::WorldFieldSystem& WorldFields() const {
         return m_worldFields;
     }
     // The World Map's fog heat layer evaluates the engine's PROCEDURAL
@@ -2507,13 +2507,13 @@ class WorldRenderer : public IRenderer {
     // Map. WorldId names the spatial distribution, NOT another World.
     // The host must install its borrowed SceneTileProvider on this partition
     // after renderer attachment, and detach before provider destruction.
-    void SetActiveMapId(engine::worldpartition::WorldId id) {
+    void SetActiveMapId(tour::worldpartition::WorldId id) {
         m_activeMapId = id;
     }
-    engine::worldpartition::WorldId ActiveMapId() const {
+    tour::worldpartition::WorldId ActiveMapId() const {
         return m_activeMapId;
     }
-    engine::worldpartition::WorldPartition& StreamingPartition() {
+    tour::worldpartition::WorldPartition& StreamingPartition() {
         return m_worldPartition;
     }
     // The application host (never the renderer) owns pak discovery and
@@ -2521,12 +2521,12 @@ class WorldRenderer : public IRenderer {
     // Request callback runs off the render thread; completions are adopted
     // at the next WorldPartition frame publication point.
     using EnvPageReader =
-        std::function<bool(engine::worldpartition::WorldSubcellKey, std::vector<uint32_t>&)>;
-    bool InstallCookedEnvironment(engine::worldpartition::WorldId world,
+        std::function<bool(tour::worldpartition::WorldSubcellKey, std::vector<uint32_t>&)>;
+    bool InstallCookedEnvironment(tour::worldpartition::WorldId world,
                                   glm::vec2 gridMin,
                                   uint32_t dimX,
                                   uint32_t dimZ,
-                                  const engine::worldpartition::EnvTileRecord* records,
+                                  const tour::worldpartition::EnvTileRecord* records,
                                   const smvk::envzones::EnvZoneGpu* shapes,
                                   uint32_t recordCount,
                                   const uint32_t* farCandidates,
@@ -4512,7 +4512,7 @@ class WorldRenderer : public IRenderer {
     // vfs (OverlayVfs is non-copyable).
     void MountContentVfs(smvk::OverlayVfs& vfs) const;
     // ---- GeometryFX-style per-view filter (clustered, see App/renderer.h) ----
-    engine::GfxRenderer m_gfxRenderer{};
+    tour::GfxRenderer m_gfxRenderer{};
     uint32_t m_selectedNode = UINT32_MAX; // editor selection; no App overlay
     smvk::Holder<smvk::BufferHandle> m_selectionLineBuffer;
     // Temporary debug-line uploads are isolated by frame-in-flight.
@@ -4707,7 +4707,7 @@ class WorldRenderer : public IRenderer {
     glm::mat4 m_frozenViewProj{1.0f};
     glm::vec3 m_frozenEye{0.0f};
     smvk::Extent2D m_frozenExtent{0, 0};
-    engine::ForwardPlusRenderer m_fpRenderer{};
+    tour::ForwardPlusRenderer m_fpRenderer{};
     // ---- Hierarchical forward+ culling (FFXVI tiled/zBin masks on the
     // DEFAULT forward+ path; see forwardplus.h). m_fpMasksEnabled is the
     // live toggle (TOURMALINE_FP_MASKS=0 pins it off headless for the A/B
@@ -5606,12 +5606,12 @@ class WorldRenderer : public IRenderer {
     // WorldFieldProvider maps CommitFrame onto the fields' publication.
     // Brick generation runs on a small DEDICATED work pool (async — the
     // pool's ring is ours alone per the enqueue/backpressure contract). ----
-    engine::worldfields::WorldFieldSystem m_worldFields;
-    engine::worldfields::WorldFieldProvider m_worldFieldProvider{m_worldFields};
-    engine::worldpartition::WorldPartition m_worldPartition;
-    engine::worldpartition::WorldEnvTileProvider m_envTileProvider;
+    tour::worldfields::WorldFieldSystem m_worldFields;
+    tour::worldfields::WorldFieldProvider m_worldFieldProvider{m_worldFields};
+    tour::worldpartition::WorldPartition m_worldPartition;
+    tour::worldpartition::WorldEnvTileProvider m_envTileProvider;
     uint64_t m_envTileResidentRevision = 0;
-    engine::worldpartition::WorldId m_activeMapId = 0;
+    tour::worldpartition::WorldId m_activeMapId = 0;
     double m_mapStreamingRadius = 512.0;
     std::unique_ptr<smvk::ThreadPool> m_worldFieldWorkPool;
     glm::vec3 m_worldFieldPrevEye{0.0f};
@@ -6031,7 +6031,7 @@ class WorldRenderer : public IRenderer {
     // and the authored ::tour::TransformHierarchy::envZonesEnabled master switch are retired —
     // the field stays on the tour/pak wire (forced true at every read) for
     // format compatibility.
-    engine::worldpartition::WorldEnvTiles m_envTiles;
+    tour::worldpartition::WorldEnvTiles m_envTiles;
     uint64_t m_envTilesDirtyHash = 0;         // the zone-table fingerprint
     bool m_envTilesPublished = false;         // buffers exist + built
     uint32_t m_envTileZoneCount = UINT32_MAX; // overflow log dedupe
@@ -6041,10 +6041,10 @@ class WorldRenderer : public IRenderer {
     bool m_envCooked = false;
     bool m_envCookedHashInitialized = false;
     uint64_t m_envCookedHash = 0;
-    engine::worldpartition::WorldId m_envCookedWorld = 0;
+    tour::worldpartition::WorldId m_envCookedWorld = 0;
     EnvPageReader m_envPageReader;
     struct EnvPageJob {
-        engine::worldpartition::WorldSubcellKey key{};
+        tour::worldpartition::WorldSubcellKey key{};
         uint64_t ticket = 0;
         std::future<std::pair<bool, std::vector<uint32_t>>> future;
     };
@@ -6280,4 +6280,4 @@ class WorldRenderer : public IRenderer {
     void UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame);
 };
 
-} // namespace engine
+} // namespace tour

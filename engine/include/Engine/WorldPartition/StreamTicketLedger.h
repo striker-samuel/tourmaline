@@ -16,7 +16,7 @@
 #include <vector>
 #include <utility>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // Shared deterministic priority selection. The budget is provider-local;
 // WorldPartition currently records requests but does not own cross-layer IO.
@@ -102,4 +102,4 @@ private:
     std::map<Key, uint64_t, Less> retryAfter_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

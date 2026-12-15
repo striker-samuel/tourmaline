@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct CubemapCaptureQuality {
     size_t probes = 0;
@@ -75,4 +75,4 @@ inline CubemapCaptureQuality AnalyzeCubemapCaptureQuality(
     return result;
 }
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

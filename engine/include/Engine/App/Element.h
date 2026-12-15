@@ -34,7 +34,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace engine {
+namespace tour {
 
 // Sub-rect of the swapchain image an element renders into, in pixels.
 // Origin is top-left, matching RenderPass::SetOffset. A default-constructed
@@ -192,4 +192,4 @@ inline LayerRect ClampLayerRect(const LayerRect& layer, smvk::Extent2D swap) {
     return out;
 }
 
-} // namespace engine
+} // namespace tour

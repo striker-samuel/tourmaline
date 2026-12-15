@@ -21,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct SceneTileDescriptor {
     WorldTileKey tile{};
@@ -444,4 +444,4 @@ class SceneTileProvider final : public IWorldStreamProvider {
     FrameCallback frameCallback_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

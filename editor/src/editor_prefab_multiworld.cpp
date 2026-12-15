@@ -691,8 +691,8 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
     if (!m_prefab.world || !m_showPrefabWindow)
         return;
     if (!m_prefabRenderer) {
-        auto renderer = tour::MakeProcess<engine::WorldRenderer>(*this);
-        engine::WorldRendererConfig cfg = engine::WorldRendererConfig::All();
+        auto renderer = tour::MakeProcess<tour::WorldRenderer>(*this);
+        tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
         cfg.ui = false;
         renderer->Configure(cfg);
         renderer->SetBorrowedWorld(m_prefab.world.get());
@@ -745,12 +745,12 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         // Zero dt keeps the shader clock from advancing a second time (the
         // clip is sampled manually above; world timing is application-owned
         // since the #423 refactor).
-        engine::WorldRenderTiming timing{};
+        tour::WorldRenderTiming timing{};
         timing.shaderTimeSeconds = m_prefabShaderTime;
         m_prefabRenderer->SetNextRenderTiming(timing);
     } else {
         m_prefabShaderTime += dt;
-        engine::WorldRenderTiming timing{};
+        tour::WorldRenderTiming timing{};
         timing.shaderTimeSeconds = m_prefabShaderTime;
         timing.shaderDeltaSeconds = dt;
         timing.presentationDeltaSeconds = dt;
@@ -782,10 +782,10 @@ void EditorApp::RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) 
     if (!m_prefabRendererRenderable || !m_prefabRectFresh || !m_prefabRendererValid ||
         !m_prefabRenderer)
         return;
-    engine::ElementFrame frame{};
+    tour::ElementFrame frame{};
     frame.fb = &fb;
     frame.swapExtent = extent;
-    frame.layer = engine::LayerRect::Full();
+    frame.layer = tour::LayerRect::Full();
     m_prefabRenderer->RenderLayerInto(frame);
 }
 

@@ -21,7 +21,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
-namespace engine {
+namespace tour {
 
 namespace {
 
@@ -1097,4 +1097,4 @@ void ForwardPlusRenderer::AppendTileCull(smvk::FrameContext& base,
     }
 }
 
-} // namespace engine
+} // namespace tour

@@ -20,7 +20,7 @@
 // include path.
 #include "../../../shaders/engine_limits.hlsli"
 
-namespace engine::limits {
+namespace tour::limits {
 
 inline constexpr uint32_t MaxMaterials = MAX_MATERIALS;
 inline constexpr uint32_t MaxSimultaneousLights = MAX_SIMULTANEOUS_LIGHTS;
@@ -56,7 +56,7 @@ static_assert(WorldRootCellSizeMeters / WorldSubcellSizeMeters == 4.0);
 static_assert(double(MaxWorldEnvTilesPerAxis) * WorldSubcellSizeMeters == MaxWorldWidthMeters);
 static_assert(1u + 2u * MaxWorldTileSubdivisionLevels <= 64u);
 
-} // namespace engine::limits
+} // namespace tour::limits
 
 #undef MAX_MATERIALS
 #undef MAX_SIMULTANEOUS_LIGHTS

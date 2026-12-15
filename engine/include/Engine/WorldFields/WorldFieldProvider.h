@@ -21,7 +21,7 @@
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/WorldPartition/WorldPartition.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 class WorldFieldProvider final : public worldpartition::IWorldStreamProvider {
   public:
@@ -66,4 +66,4 @@ class WorldFieldProvider final : public worldpartition::IWorldStreamProvider {
     std::vector<worldpartition::StreamingInterest> lastInterests_; // snapshot
 };
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

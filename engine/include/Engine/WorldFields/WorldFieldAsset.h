@@ -42,7 +42,7 @@
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/smvk.h>
 
-namespace engine::worldfields {
+namespace tour::worldfields {
 
 // ---------------------------------------------------------------------------
 // Header — packed, little-endian; every field pinned by static_asserts.
@@ -195,4 +195,4 @@ class CookedBrickSource final : public IWorldFieldBrickSource {
     const WorldFieldAsset* asset_; // not owned; immutable
 };
 
-} // namespace engine::worldfields
+} // namespace tour::worldfields

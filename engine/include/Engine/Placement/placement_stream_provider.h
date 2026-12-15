@@ -23,7 +23,7 @@
 
 namespace tour {
 
-class PlacementStreamProvider final : public engine::worldpartition::IWorldStreamProvider {
+class PlacementStreamProvider final : public tour::worldpartition::IWorldStreamProvider {
   public:
     using CommitCallback = std::function<bool(const glm::vec4*, size_t, uint64_t)>;
 
@@ -42,7 +42,7 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
         return "Placement";
     }
 
-    void OnStreamingInterests(const engine::worldpartition::StreamingInterest* interests,
+    void OnStreamingInterests(const tour::worldpartition::StreamingInterest* interests,
                               size_t count) override {
         rects_.clear();
         metadata_.clear();
@@ -51,8 +51,8 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
             return;
         for (size_t i = 0; i < count; ++i) {
             const auto& in = interests[i];
-            if (!(in.layerMask & engine::worldpartition::StreamLayerBit(
-                                     engine::worldpartition::StreamLayer::Placement)))
+            if (!(in.layerMask & tour::worldpartition::StreamLayerBit(
+                                     tour::worldpartition::StreamLayer::Placement)))
                 continue;
             if (!(in.radiusMeters > 0.0) || !std::isfinite(in.radiusMeters) ||
                 !std::isfinite(in.position.x) || !std::isfinite(in.position.z))
@@ -72,7 +72,7 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
         }
     }
 
-    size_t GatherRequests(engine::worldpartition::StreamRequestSink* sink,
+    size_t GatherRequests(tour::worldpartition::StreamRequestSink* sink,
                           uint64_t frameIndex) override {
         if (!sink)
             return 0;
@@ -80,15 +80,15 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
         for (size_t i = 0; i < rects_.size(); ++i) {
             const glm::vec4 rect = rects_[i];
             // Half-open upper bound: [0, 256) requests root cell 0 only.
-            const double s = engine::worldpartition::kRootCellSize;
+            const double s = tour::worldpartition::kRootCellSize;
             const int64_t x0 = int64_t(std::floor(double(rect.x) / s));
             const int64_t z0 = int64_t(std::floor(double(rect.y) / s));
             const int64_t x1 = int64_t(std::ceil(double(rect.z) / s)) - 1;
             const int64_t z1 = int64_t(std::ceil(double(rect.w) / s)) - 1;
             for (int64_t z = z0; z <= z1; ++z)
                 for (int64_t x = x0; x <= x1; ++x) {
-                    engine::worldpartition::StreamRequest req{};
-                    req.layer = engine::worldpartition::StreamLayer::Placement;
+                    tour::worldpartition::StreamRequest req{};
+                    req.layer = tour::worldpartition::StreamLayer::Placement;
                     req.cell = {x, z};
                     req.priority = metadata_[i].priority;
                     req.desired = metadata_[i].desired;
@@ -118,8 +118,8 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
   private:
     struct RequestMetadata {
         float priority = 0.0f;
-        engine::worldpartition::DesiredResidency desired =
-            engine::worldpartition::DesiredResidency::GpuReady;
+        tour::worldpartition::DesiredResidency desired =
+            tour::worldpartition::DesiredResidency::GpuReady;
     };
     bool enabled_ = false;
     bool committed_ = false;

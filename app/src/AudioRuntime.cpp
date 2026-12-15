@@ -69,14 +69,14 @@ struct ActiveVoice {
     float gainMul = 1.0f; // PlaySound's gain multiplier
 };
 
-class AudioRuntimeElement final : public engine::IAppElement {
+class AudioRuntimeElement final : public tour::IAppElement {
   public:
     // The LAZY lane (no launch session): the runtime façade + the
     // scene layer build at first use from `tappPath`.
     AudioRuntimeElement(tour::App& host,
                         const std::string& tappPath,
                         std::shared_ptr<tour::World*> worldHandle,
-                        engine::WorldRenderer* renderer)
+                        tour::WorldRenderer* renderer)
         : AudioRuntimeElement(host,
                               std::string(tappPath),
                               nullptr,
@@ -87,7 +87,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     AudioRuntimeElement(tour::App& host,
                         std::shared_ptr<ProjectRuntime> session,
                         std::shared_ptr<tour::World*> worldHandle,
-                        engine::WorldRenderer* renderer)
+                        tour::WorldRenderer* renderer)
         : AudioRuntimeElement(host, {}, std::move(session), std::move(worldHandle), renderer) {}
 
   private:
@@ -99,7 +99,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                         std::string tappPath,
                         std::shared_ptr<ProjectRuntime> session,
                         std::shared_ptr<tour::World*> worldHandle,
-                        engine::WorldRenderer* renderer)
+                        tour::WorldRenderer* renderer)
         : m_host(host), m_tappPath(std::move(tappPath)), m_session(std::move(session)),
           m_worldHandle(std::move(worldHandle)), m_renderer(renderer) {
         // Singleton install (the imperative surface below). One audio
@@ -123,7 +123,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     }
 
     // The layer records no passes (pure CPU update; see onUpdate).
-    void onRender(engine::ElementFrame&) override {}
+    void onRender(tour::ElementFrame&) override {}
 
     bool onAttach() override {
         if (!m_host.m_audio.IsInitialized())
@@ -633,7 +633,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     bool m_sceneInitFailed = false;
     tour::App& m_host;
     std::shared_ptr<tour::World*> m_worldHandle;
-    engine::WorldRenderer* m_renderer;
+    tour::WorldRenderer* m_renderer;
     std::unordered_map<EmitterKey, EmitterState, EmitterKeyHash> m_emitters;
     std::unordered_map<uint64_t, CachedClip> m_clips;
     std::vector<ActiveVoice> m_voices;
@@ -654,17 +654,17 @@ class AudioRuntimeElement final : public engine::IAppElement {
 
 } // namespace
 
-std::shared_ptr<engine::IAppElement> MakeAudioRuntime(tour::App& host,
+std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
                                                       const std::string& tappPath,
                                                       std::shared_ptr<tour::World*> worldHandle,
-                                                      engine::WorldRenderer* renderer) {
+                                                      tour::WorldRenderer* renderer) {
     return std::make_shared<AudioRuntimeElement>(host, tappPath, std::move(worldHandle), renderer);
 }
 
-std::shared_ptr<engine::IAppElement> MakeAudioRuntime(tour::App& host,
+std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
                                                       std::shared_ptr<ProjectRuntime> session,
                                                       std::shared_ptr<tour::World*> worldHandle,
-                                                      engine::WorldRenderer* renderer) {
+                                                      tour::WorldRenderer* renderer) {
     return std::make_shared<AudioRuntimeElement>(
         host, std::move(session), std::move(worldHandle), renderer);
 }

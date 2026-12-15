@@ -445,15 +445,15 @@ void RuntimeProcedurals::DrawRuntimeProceduralsTab() {
 
     ImGui::SeparatorText("Rendering diagnostic");
     if (ImGui::Button("Lit"))
-        m_renderer.SetDebugView(engine::ViewMode::Lit);
+        m_renderer.SetDebugView(tour::ViewMode::Lit);
     ImGui::SameLine();
     if (ImGui::Button("SSS debug"))
-        m_renderer.SetDebugView(engine::ViewMode::SssPreview);
+        m_renderer.SetDebugView(tour::ViewMode::SssPreview);
     ImGui::SameLine();
     if (ImGui::Button("Hair debug"))
-        m_renderer.SetDebugView(engine::ViewMode::HairPreview);
+        m_renderer.SetDebugView(tour::ViewMode::HairPreview);
     if (ImGui::Button("Water debug"))
-        m_renderer.SetDebugView(engine::ViewMode::WaterPreview);
+        m_renderer.SetDebugView(tour::ViewMode::WaterPreview);
     ImGui::TextDisabled(
         "SSS/hair/water modes are existing renderer diagnostics, not physical shaders.");
 

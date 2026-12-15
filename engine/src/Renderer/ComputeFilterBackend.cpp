@@ -4,7 +4,7 @@
 
 #include <cstdio>
 
-namespace engine {
+namespace tour {
 
 bool ComputeFilterBackend::Initialize(GeometryBackendResources& resources) {
     // The filter/seed/remainder shaders and their push-constant / draw-record /
@@ -28,4 +28,4 @@ void ComputeFilterBackend::RecordOpaque(GeometryPassRecorder&, const GeometryFra
 
 void ComputeFilterBackend::RecordMasked(GeometryPassRecorder&, const GeometryFrameInputs&) {}
 
-} // namespace engine
+} // namespace tour

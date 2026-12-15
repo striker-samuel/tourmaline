@@ -26,7 +26,7 @@
 //   smvk::limits (RHI-owned: bindless descriptor budgets, frame
 //   scheduling, window defaults): Engine/RHI/DescriptorLimits.h +
 //   Engine/RHI/FrameConfig.h (both included above via this umbrella).
-//   engine::renderer::limits (renderer-owned: GPU material table +
+//   tour::renderer::limits (renderer-owned: GPU material table +
 //   runtime simultaneous-light budgets): Engine/Renderer/
 //   RendererLimits.h — deliberately NOT included here; renderer-side
 //   files include it directly (the RHI must not know materials or

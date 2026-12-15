@@ -98,7 +98,7 @@ bool tour::App::ConfigureSnapshotInputCapture(std::string& error) {
     return true;
 }
 
-void tour::App::AddElement(const std::shared_ptr<engine::IAppElement>& element) {
+void tour::App::AddElement(const std::shared_ptr<tour::IAppElement>& element) {
     if (element)
         m_elements.push_back(element);
 }
@@ -305,7 +305,7 @@ void tour::App::DrawFrame() {
     DrainFreeQueue(fb.frameIndex);
     m_freeQueueRingCurrent = fb.frameIndex % uint32_t(m_resourceFreeQueue.size());
     const auto ext = m_swapchain->GetExtent();
-    engine::ElementFrame frame{&fb, ext, engine::LayerRect::Full()};
+    tour::ElementFrame frame{&fb, ext, tour::LayerRect::Full()};
     for (const auto& element : m_elements)
         if (element)
             element->onPreRender(frame);

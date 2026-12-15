@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace engine {
+namespace tour {
 
 // All inputs come from the application. No fixed/variable-step policy here.
 // The shader clock can pause or seek independently of exposure/presentation.
@@ -35,4 +35,4 @@ class WorldRenderTimingMailbox {
     WorldRenderTiming m_next{};
 };
 
-} // namespace engine
+} // namespace tour

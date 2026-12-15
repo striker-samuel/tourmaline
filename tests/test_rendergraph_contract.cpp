@@ -231,13 +231,13 @@ void TestStageAccessContract() {
 //    for BOTH sets, including the last legal index (79) the old arrays
 //    could never reach.
 void TestGiVolumeLayerTableContract() {
-    using engine::FrameUniforms;
-    using engine::GiVolumeLayerSlotIndex;
-    using engine::kGiVolumeLayerInvalid;
-    using engine::kGiVolumeLayerSlots;
-    using engine::kGiVolumeLayerStride;
-    using engine::kGiVolumeMaxVolumes;
-    using engine::PackGiVolumeLayerSlots;
+    using tour::FrameUniforms;
+    using tour::GiVolumeLayerSlotIndex;
+    using tour::kGiVolumeLayerInvalid;
+    using tour::kGiVolumeLayerSlots;
+    using tour::kGiVolumeLayerStride;
+    using tour::kGiVolumeMaxVolumes;
+    using tour::PackGiVolumeLayerSlots;
 
     // The capacity contract itself: 8 volumes x the 10-slot stride.
     Check(kGiVolumeLayerStride == 10, "givoltbl.stride-10");
@@ -307,7 +307,7 @@ void TestGiVolumeLayerTableContract() {
 }
 
 int main() {
-    using PC = engine::IRenderer::PushConstants;
+    using PC = tour::IRenderer::PushConstants;
     constexpr size_t kScratchStart = 192;
     constexpr size_t kScratchEnd = 256;
 
@@ -355,7 +355,7 @@ int main() {
     // CPU regime — the chain always runs; TOURMALINE_GFX_GPU_CULL is an
     // unknown var now).
     {
-        engine::RunConfig c = engine::RunConfig::Parse();
+        tour::RunConfig c = tour::RunConfig::Parse();
         const char* mesh = std::getenv("TOURMALINE_MESH");
         const bool expectMesh = !(mesh && std::string(mesh) == "0");
         Check((!c.meshSet && c.mesh) || (c.mesh == expectMesh),
@@ -377,9 +377,9 @@ int main() {
     // Frame-pass presets remain GPU-independent and preserve their legacy
     // combinations while configuration instances remain independent.
     {
-        const auto all = engine::WorldRendererConfig::All();
-        const auto minimal = engine::WorldRendererConfig::Minimal();
-        const auto filtered = engine::WorldRendererConfig::FilterOnly();
+        const auto all = tour::WorldRendererConfig::All();
+        const auto minimal = tour::WorldRendererConfig::Minimal();
+        const auto filtered = tour::WorldRendererConfig::FilterOnly();
         Check(all.directionalShadows && all.bloom && all.tonemap && all.gfxFilter,
               "contract.framepass-all-defaults");
         Check(!minimal.directionalShadows && !minimal.gfxFilter && !minimal.bloom &&
@@ -388,28 +388,28 @@ int main() {
         Check(filtered.forwardPlusPrepass && filtered.gfxFilter && !filtered.forwardPlusCull &&
                   !filtered.motionVectors && !filtered.bloom && filtered.tonemap,
               "contract.framepass-filteronly");
-        auto modified = engine::WorldRendererConfig::Minimal();
+        auto modified = tour::WorldRendererConfig::Minimal();
         modified.bloom = true;
-        Check(!engine::WorldRendererConfig::Minimal().bloom &&
-                  engine::WorldRendererConfig::All().bloom,
+        Check(!tour::WorldRendererConfig::Minimal().bloom &&
+                  tour::WorldRendererConfig::All().bloom,
               "contract.framepass-presets-independent");
     }
 
     // All legacy frame-pass toggles retain explicit off defaults; toggling
     // a local config cannot mutate a fresh preset (CPU-only policy test).
     {
-        const auto minimal = engine::WorldRendererConfig::Minimal();
+        const auto minimal = tour::WorldRendererConfig::Minimal();
         Check(!minimal.spotShadows && !minimal.forwardPlusCull && !minimal.gfxMesh &&
                   !minimal.filteredMotion && !minimal.dof && !minimal.ssr && !minimal.ssao &&
                   !minimal.ssgiDiffuse && !minimal.deferredShadows && !minimal.particles &&
                   !minimal.terrain && !minimal.ui,
               "contract.framepass-minimal-optional-passes-off");
-        const auto filtered = engine::WorldRendererConfig::FilterOnly();
+        const auto filtered = tour::WorldRendererConfig::FilterOnly();
         Check(filtered.forwardPlusPrepass && filtered.gfxFilter && !filtered.gfxMesh &&
                   !filtered.spotShadows && !filtered.particles && filtered.tonemap,
               "contract.framepass-filteronly-stage-gates");
-        Check(engine::WorldRendererConfig::All().terrain == false &&
-                  engine::WorldRendererConfig::All().gfxMesh == true,
+        Check(tour::WorldRendererConfig::All().terrain == false &&
+                  tour::WorldRendererConfig::All().gfxMesh == true,
               "contract.framepass-default-optin-parity");
     }
 
@@ -433,7 +433,7 @@ int main() {
     Check(smvk::RayTracingInstance{}.opacityTextureIndex == UINT32_MAX,
           "contract.omm-no-texture-default");
     {
-        const engine::RenderQualityConfig q{};
+        const tour::RenderQualityConfig q{};
         Check(!q.rayTracedSunShadowsEnabled, "contract.rt-shadow-default-off");
         Check(q.opacityMicromapsEnabled, "contract.omm-default-on-within-rt");
         Check(q.rayTracedSunShadowDistance == 200.0f, "contract.rt-shadow-max-distance-default");

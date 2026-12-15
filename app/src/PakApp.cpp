@@ -7,7 +7,7 @@
 // The pak -> World half lives in PakWorldLoader.cpp; this file is the
 // viewer HOST: renderer wiring (passes/bench/DLSS/control), the element
 // lifecycle, and the process exit-code contract. Identifiers: smvk:: =
-// engine runtime, engine:: = the renderer layer.
+// engine runtime, tour:: = the renderer layer.
 
 #include "AssetManager.h" // World-owned runtime asset service
 #include "DeployCheck.h"
@@ -109,7 +109,7 @@ std::string StemOf(const std::string& p) {
 // point (RunPakApp applies it at attach time, BEFORE any target
 // claims, so the CLI token wins over the env pin — see the
 // SetTargetHeapAliasing contract).
-void ApplyPassCsv(engine::WorldRendererConfig& passCfg,
+void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
                   const char* csv,
                   bool enable,
                   std::optional<bool>* outMemoryAliasing) {
@@ -507,11 +507,11 @@ int RunPakApp(PakAppConfig cfg) {
         // WorldRendererElement.h). Host config drives the renderer through
         // the element's Renderer() directly; control (disable_control /
         // bench_move) goes through the element.
-        auto element = std::make_shared<engine::WorldRendererElement>(app);
-        engine::WorldRenderer& renderer = element->Renderer();
+        auto element = std::make_shared<tour::WorldRendererElement>(app);
+        tour::WorldRenderer& renderer = element->Renderer();
         renderer.SetSceneId(sceneId);
         renderer.SetSettingsUi(
-            [](engine::WorldRenderer& r, const engine::WorldRenderer::DebugUiFrame& frame) {
+            [](tour::WorldRenderer& r, const tour::WorldRenderer::DebugUiFrame& frame) {
                 r.DrawAppDebugUi(frame);
             });
         // Snapshot the COOKED launch identity, not the editor's live
@@ -564,7 +564,7 @@ int RunPakApp(PakAppConfig cfg) {
         // element's onAttach, where the element is alive by definition) — a
         // shared_ptr capture would self-cycle.
         const int sceneIndex = cfg.cli.sceneIndex;
-        engine::WorldRenderer* rendererRaw = &renderer;
+        tour::WorldRenderer* rendererRaw = &renderer;
         // The discovery lane's entry pick: --scene's name (empty =
         // the first scene-bearing pak's first scene), resolved
         // INSIDE the world-source call where the preloaded
@@ -735,9 +735,9 @@ int RunPakApp(PakAppConfig cfg) {
                     }
                     const uint32_t count = uint32_t(cooked.records.size());
                     const int64_t originX = int64_t(std::floor(
-                        double(cooked.gridMin.x) / engine::worldpartition::kEnvTileSize));
+                        double(cooked.gridMin.x) / tour::worldpartition::kEnvTileSize));
                     const int64_t originZ = int64_t(std::floor(
-                        double(cooked.gridMin.y) / engine::worldpartition::kEnvTileSize));
+                        double(cooked.gridMin.y) / tour::worldpartition::kEnvTileSize));
                     const uint32_t dimX = cooked.dimX, dimZ = cooked.dimZ;
                     auto pageReader = [backend = envPageBackend,
                                        pagePak,
@@ -748,7 +748,7 @@ int RunPakApp(PakAppConfig cfg) {
                                        dimX,
                                        dimZ,
                                        present = std::move(cooked.pagePresent)](
-                                          engine::worldpartition::WorldSubcellKey key,
+                                          tour::worldpartition::WorldSubcellKey key,
                                           std::vector<uint32_t>& ids) {
                         const int64_t x = key.x - originX, z = key.z - originZ;
                         if (x < 0 || z < 0 || x >= dimX || z >= dimZ)
@@ -797,11 +797,11 @@ int RunPakApp(PakAppConfig cfg) {
             *worldHandle = world.get();
             return world;
         });
-        engine::WorldRendererConfig passCfg = engine::WorldRendererConfig::All();
+        tour::WorldRendererConfig passCfg = tour::WorldRendererConfig::All();
         if (cfg.cli.filterOnly)
-            passCfg = engine::WorldRendererConfig::FilterOnly();
+            passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
-            passCfg = engine::WorldRendererConfig::Minimal();
+            passCfg = tour::WorldRendererConfig::Minimal();
         std::optional<bool> memoryAliasing; // the parsed token, applied below
         ApplyPassCsv(passCfg, cfg.cli.withCsv.c_str(), true, &memoryAliasing);
         ApplyPassCsv(passCfg, cfg.cli.withoutCsv.c_str(), false, &memoryAliasing);

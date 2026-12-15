@@ -368,7 +368,7 @@ static constexpr uint32_t FP_TILE_SIZE = 16;
 // BOTH light paths (the Forward+ ring below AND the legacy smvk::Light
 // ring / LightBuffer shader bound; see Engine/Renderer/RendererLimits.h).
 static constexpr uint32_t FP_MAX_LIGHTS =
-	engine::renderer::limits::MaxSimultaneousLights;
+	tour::renderer::limits::MaxSimultaneousLights;
 // Probe entries ride the light buffer tail (see smvk::kForwardPlusProbe),
 // so light building caps early: appended probes can never truncate a
 // selected shadow spot, and the flight-slice stride still fits.

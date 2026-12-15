@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct CubemapCaptureTile {
     WorldTileKey tile{};
@@ -155,4 +155,4 @@ class CubemapTileProvider final : public IWorldStreamProvider {
     RetireCallback retire_;
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

@@ -5,8 +5,8 @@
 #include <memory>
 #include <vector>
 
-namespace wc = engine::worldchannels;
-namespace wp = engine::worldpartition;
+namespace wc = tour::worldchannels;
+namespace wp = tour::worldpartition;
 int main() {
     int failures = 0;
     auto check = [&](bool ok, const char* name) {

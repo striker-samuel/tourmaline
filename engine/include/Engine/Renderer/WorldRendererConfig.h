@@ -5,7 +5,7 @@
 
 // CPU-only frame-pass policy. This retains the public WorldRendererConfig
 // type while keeping pass-selection presets independent of Vulkan/SDL state.
-namespace engine {
+namespace tour {
 
 // ---------------------------------------------------------------------------
 // Configurable pass set. RenderFrame consults these flags, so scene samples
@@ -85,4 +85,4 @@ struct WorldRendererConfig {
     }
 };
 
-} // namespace engine
+} // namespace tour

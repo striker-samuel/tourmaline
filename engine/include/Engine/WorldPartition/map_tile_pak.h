@@ -21,11 +21,11 @@ namespace tour {
 // GCC/MSVC reject the use-before-declaration otherwise - the CI red on
 // every platform).
 inline bool ReadMapManifest(const smvk::PakReader& reader,
-                            engine::worldpartition::WorldId world,
+                            tour::worldpartition::WorldId world,
                             uint32_t& tileCount,
                             uint32_t& persistentCount);
 
-inline std::string TilePath(engine::worldpartition::WorldTileKey tile) {
+inline std::string TilePath(tour::worldpartition::WorldTileKey tile) {
     return "worlds/" + std::to_string(tile.world) + "/tiles/" + std::to_string(tile.cell.x) + "_" +
            std::to_string(tile.cell.z) + ".mtile";
 }
@@ -34,16 +34,16 @@ inline std::string TilePath(engine::worldpartition::WorldTileKey tile) {
 // logical tiles without fetching/allocating any tile payloads. The provider
 // reads one active Map at a time; other Maps may coexist in the same pak.
 inline bool DiscoverMapTiles(const smvk::PakReader& reader,
-                             engine::worldpartition::WorldId world,
-                             std::vector<engine::worldpartition::SceneTileDescriptor>& out) {
+                             tour::worldpartition::WorldId world,
+                             std::vector<tour::worldpartition::SceneTileDescriptor>& out) {
     if (!world)
         return false;
     uint32_t expectedTiles = 0, expectedPersistent = 0;
     if (!ReadMapManifest(reader, world, expectedTiles, expectedPersistent))
         return false;
-    std::map<engine::worldpartition::WorldTileKey,
+    std::map<tour::worldpartition::WorldTileKey,
              uint64_t,
-             engine::worldpartition::WorldTileKeyLess>
+             tour::worldpartition::WorldTileKeyLess>
         found;
     const std::string prefix = "worlds/" + std::to_string(world) + "/tiles/";
     constexpr std::string_view suffix = ".mtile";
@@ -66,7 +66,7 @@ inline bool DiscoverMapTiles(const smvk::PakReader& reader,
         if (px.ec != std::errc{} || pz.ec != std::errc{} || px.ptr != left.data() + left.size() ||
             pz.ptr != right.data() + right.size())
             return false;
-        const engine::worldpartition::WorldTileKey key{world, {x, z}};
+        const tour::worldpartition::WorldTileKey key{world, {x, z}};
         // The request payload identity is an archive-local slot ticket.
         // Stable spatial identity is the WorldTileKey, never this slot.
         if (!found.emplace(key, uint64_t(entry->slot) + 1).second)
@@ -74,7 +74,7 @@ inline bool DiscoverMapTiles(const smvk::PakReader& reader,
     }
     if (found.size() != expectedTiles)
         return false;
-    std::vector<engine::worldpartition::SceneTileDescriptor> next;
+    std::vector<tour::worldpartition::SceneTileDescriptor> next;
     next.reserve(found.size());
     for (const auto& [key, slot] : found)
         next.push_back({key, slot});
@@ -82,7 +82,7 @@ inline bool DiscoverMapTiles(const smvk::PakReader& reader,
     return true;
 }
 
-inline std::string MapManifestPath(engine::worldpartition::WorldId world) {
+inline std::string MapManifestPath(tour::worldpartition::WorldId world) {
     return "worlds/" + std::to_string(world) + "/manifest.mmap";
 }
 
@@ -90,7 +90,7 @@ inline std::string MapManifestPath(engine::worldpartition::WorldId world) {
 // exists in the archive without any resident scene placement or tile.
 inline constexpr uint32_t kMapManifestMagic = 0x31504D4D; // "MMP1" LE
 inline bool ReadMapManifest(const smvk::PakReader& reader,
-                            engine::worldpartition::WorldId world,
+                            tour::worldpartition::WorldId world,
                             uint32_t& tileCount,
                             uint32_t& persistentCount) {
     if (!world)
@@ -117,7 +117,7 @@ inline bool ReadMapManifest(const smvk::PakReader& reader,
     }
 }
 
-inline std::string PersistentPath(engine::worldpartition::WorldId world) {
+inline std::string PersistentPath(tour::worldpartition::WorldId world) {
     return "worlds/" + std::to_string(world) + "/persistent.mtile";
 }
 
@@ -125,7 +125,7 @@ inline std::string PersistentPath(engine::worldpartition::WorldId world) {
 // cell enumeration. Its page uses MTL2's record layout with reserved cell
 // coordinate (0,0), but cannot collide with an actual (0,0) tile path.
 inline bool ReadPersistentPlacements(const smvk::PakReader& reader,
-                                     engine::worldpartition::WorldId world,
+                                     tour::worldpartition::WorldId world,
                                      std::vector<CookedMapPlacement>& out) {
     if (!world)
         return false;
@@ -174,7 +174,7 @@ inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) 
             return false;
     }
     for (const auto& [cell, placements] : tiles.tiles) {
-        const engine::worldpartition::WorldTileKey tile{tiles.world, cell};
+        const tour::worldpartition::WorldTileKey tile{tiles.world, cell};
         std::vector<uint8_t> bytes;
         if (!EncodeTile(tile, placements, bytes) ||
             !writer.AddBlob(smvk::PakAssetKind::MapTile, TilePath(tile), std::move(bytes)))
@@ -186,7 +186,7 @@ inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) 
 // Returns false for no page, corrupt page, wrong cell or invalid payload.
 // Output remains unchanged on validation failure.
 inline bool ReadMapTile(const smvk::PakReader& reader,
-                        engine::worldpartition::WorldTileKey tile,
+                        tour::worldpartition::WorldTileKey tile,
                         std::vector<CookedMapPlacement>& out) {
     if (!tile.world)
         return false;

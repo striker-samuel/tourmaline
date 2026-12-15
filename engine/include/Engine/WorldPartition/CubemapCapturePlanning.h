@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 struct CubemapCascade {
     float outerRadiusMeters = 64.0f;
@@ -134,4 +134,4 @@ inline bool PlanCubemapTileCaptures(const CubemapCaptureVolume& volume,
     return true;
 }
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

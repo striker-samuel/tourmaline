@@ -17,7 +17,7 @@
 
 #include <cstdint>
 
-namespace engine {
+namespace tour {
 
 class CpuIndirectBackend final : public IGeometryBackend {
   public:
@@ -59,4 +59,4 @@ class CpuIndirectBackend final : public IGeometryBackend {
     smvk::ShaderProgram depthProgram_;
 };
 
-} // namespace engine
+} // namespace tour

@@ -2278,7 +2278,7 @@ void EditorApp::DrawMenuBar() {
             };
             int mode = int(m_dsTileVizMode);
             if (ImGui::Combo("Tile visualization", &mode, modes, 8)) {
-                m_dsTileVizMode = engine::DsDebugViz(mode);
+                m_dsTileVizMode = tour::DsDebugViz(mode);
                 if (mode != 0) {
                     ActiveViewMode() = ViewMode::Lit;
                     m_litView = 0;

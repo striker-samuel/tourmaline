@@ -50,8 +50,8 @@ namespace {
 // renderer-owned budgets (shader MaterialsBuffer/LightBuffer
 // bounds + WorldRenderer's rings derive from the same shared
 // values — see Engine/Renderer/RendererLimits.h).
-constexpr uint32_t kMaxMaterials = engine::renderer::limits::MaxMaterials;
-constexpr uint32_t kMaxLights = engine::renderer::limits::MaxSimultaneousLights;
+constexpr uint32_t kMaxMaterials = tour::renderer::limits::MaxMaterials;
+constexpr uint32_t kMaxLights = tour::renderer::limits::MaxSimultaneousLights;
 
 std::vector<char> LoadSpv(const char* path) {
     return tour::Read(path);
@@ -242,14 +242,14 @@ bool EditorApp::EnsureBuffers(uint32_t flightCount) {
         return true;
     m_flightCount = flightCount;
     m_frameUniforms =
-        m_context->CreateBuffer(sizeof(engine::FrameUniforms) * flightCount * kMaxViewports,
+        m_context->CreateBuffer(sizeof(tour::FrameUniforms) * flightCount * kMaxViewports,
                                 smvk::BufferType_Uniform,
                                 "editor frames");
     m_frameHotBuf =
-        m_context->CreateBuffer(sizeof(engine::FramePSHot) * flightCount * kMaxViewports,
+        m_context->CreateBuffer(sizeof(tour::FramePSHot) * flightCount * kMaxViewports,
                                 smvk::BufferType_Uniform,
                                 "editor frame hot");
-    m_insetFrameUniforms = m_context->CreateBuffer(sizeof(engine::FrameUniforms) * flightCount,
+    m_insetFrameUniforms = m_context->CreateBuffer(sizeof(tour::FrameUniforms) * flightCount,
                                                    smvk::BufferType_Uniform,
                                                    "editor inset frame");
     m_materialsBuf =
@@ -321,7 +321,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
     // with ITS camera (aspect from its rect). The ACTIVE viewport also
     // drives the light buffer.
     const uint64_t baseAddr = m_context->GetBufferDeviceAddress(m_frameUniforms);
-    const size_t sliceStride = sizeof(engine::FrameUniforms);
+    const size_t sliceStride = sizeof(tour::FrameUniforms);
     for (int vp = 0; vp < ViewportCount(); ++vp) {
         const ViewportRect& rect = m_viewports[vp].rect;
         const float aspect = rect.h > 0.0f ? rect.w / rect.h : 1.0f;
@@ -340,7 +340,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
         }
         const glm::mat4 viewProj = proj * view;
 
-        engine::FrameUniforms frame{};
+        tour::FrameUniforms frame{};
         frame.view = view;
         frame.proj = proj;
         frame.viewProj = viewProj;
@@ -391,7 +391,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
         // frame upload (the frame carries the BDA). The inset (viewport
         // strip) copies viewport 0's frame, so it inherits this slab.
         {
-            engine::FramePSHot hot{};
+            tour::FramePSHot hot{};
             hot.cameraPos = frame.cameraPos;
             hot.time = frame.time;
             hot.viewportSize = frame.viewportSize;
@@ -409,7 +409,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
             hot.giDebug = frame.giDebug;
             hot.giVolumesEnabled = frame.giVolumesEnabled;
             const size_t hotSlice =
-                (size_t(flight) * kMaxViewports + size_t(vp)) * sizeof(engine::FramePSHot);
+                (size_t(flight) * kMaxViewports + size_t(vp)) * sizeof(tour::FramePSHot);
             m_context->UploadDataToBuffer(m_frameHotBuf,
                                           &hot,
                                           sizeof(hot),
@@ -513,7 +513,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
     UploadMaterials(flight);
 }
 
-void EditorApp::ApplyEnvToFrame(engine::FrameUniforms& frame,
+void EditorApp::ApplyEnvToFrame(tour::FrameUniforms& frame,
                                 smvk::EnvironmentSettings& env) const {
     const EditorEnv& e = CurrentEnv();
     // RAW lux in (see the file header + m_sceneHdr): the lit view runs
@@ -968,7 +968,7 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
     // Same camera as viewport 0, strip aspect: re-project m_lastFrame
     // (viewport 0's frame) so the inset is undistorted.
     SetupDefaultCameras();
-    engine::FrameUniforms frame = m_viewports[0].frame;
+    tour::FrameUniforms frame = m_viewports[0].frame;
     // frame.view already follows the look-through binding (see
     // UpdateFrameData); only the projection is re-derived for the strip
     // aspect — from the bound lens when bound, else the orbit camera.
@@ -1019,11 +1019,11 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
                                   0,
                                   size_t(flight) * sizeof(frame));
     m_lastInsetFrameAddr = m_context->GetBufferDeviceAddress(m_insetFrameUniforms) +
-                           flight * sizeof(engine::FrameUniforms);
+                           flight * sizeof(tour::FrameUniforms);
 }
 
 void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
-                               const engine::IRenderer::PushConstants& basePc,
+                               const tour::IRenderer::PushConstants& basePc,
                                bool maskedPhase,
                                bool selectedOnly,
                                bool shadowPass,
@@ -1064,14 +1064,14 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
         if (bakedOnly && mesh->lmChunk == 0xFFFFFFFFu)
             return;
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-        engine::IRenderer::PushConstants objPc{};
+        tour::IRenderer::PushConstants objPc{};
         std::memcpy(objPc.model, glm::value_ptr(model), sizeof(objPc.model));
         objPc.materialId = item.material;
-        cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, materialId),
+        cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
                           sizeof(objPc.materialId),
                           &objPc.materialId,
                           smvk::ShaderStage::All);
-        cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, model),
+        cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, model),
                           sizeof(objPc.model),
                           objPc.model,
                           smvk::ShaderStage::All);
@@ -1082,7 +1082,7 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
         objPc.padEnd_[2] = item.node < m_world->m_hierarchy.metadata.size()
                                ? m_world->m_hierarchy.metadata[item.node].lightLayerMask
                                : 0xffffffffu;
-        cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, padEnd_) +
+        cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, padEnd_) +
                               sizeof(objPc.padEnd_[0]),
                           sizeof(objPc.padEnd_[1]) * 2,
                           &objPc.padEnd_[1],
@@ -1123,7 +1123,7 @@ smvk::ShaderProgram& EditorApp::FlatUvCoordProgram() {
 
 void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
                                 ViewMode mode,
-                                const engine::IRenderer::PushConstants& pc) {
+                                const tour::IRenderer::PushConstants& pc) {
     // Flat UV view: the PRIMARY SELECTION's subtree meshes, unwrapped by
     // the chosen UV channel with the texture content behind them. No
     // selection = empty panel (classic UV editor: one asset at a time).
@@ -1171,7 +1171,7 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
         if (!mesh)
             return;
         uint32_t matId = item.material;
-        cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, materialId),
+        cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
                           sizeof(matId),
                           &matId,
                           smvk::ShaderStage::All);
@@ -1489,7 +1489,7 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
                                smvk::BlendSettings::AlphaBlend(),
                                smvk::MSAASettings{},
                                smvk::RasterSettings{.cullMode = smvk::CullMode::None});
-        engine::IRenderer::PushConstants tpc = f.pc;
+        tour::IRenderer::PushConstants tpc = f.pc;
         tpc.pad_pc = 1;
         cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
         if (self->m_world) {
@@ -1506,11 +1506,11 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
                     return;
                 const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
                 uint32_t matId = item.material;
-                cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, materialId),
+                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
                                   sizeof(matId),
                                   &matId,
                                   smvk::ShaderStage::All);
-                cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, model),
+                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, model),
                                   sizeof(model),
                                   glm::value_ptr(model),
                                   smvk::ShaderStage::All);
@@ -1526,7 +1526,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                                const smvk::PassData& pd) {
     auto* self = static_cast<EditorApp*>(const_cast<void*>(pd.config));
     const MainPassFrame& f = fc.rg->FrameData().Get<MainPassFrame>(pd.frameSlot);
-    const engine::IRenderer::PushConstants& pc = f.pc;
+    const tour::IRenderer::PushConstants& pc = f.pc;
     const bool selectedWireOverlay = f.selectedWireOverlay;
     const bool bakedOnly = f.bakedOnly;
     const bool meshletDbg = f.meshletDbg;
@@ -1593,7 +1593,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                                                                        ? smvk::PolygonMode::Line
                                                                        : smvk::PolygonMode::Fill,
                                                     .cullMode = smvk::CullMode::None});
-        engine::IRenderer::PushConstants tpc = pc;
+        tour::IRenderer::PushConstants tpc = pc;
         tpc.pad_pc = 1; // classic alpha blend
         cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
         if (self->m_world) {
@@ -1612,11 +1612,11 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                     return;
                 const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
                 uint32_t matId = item.material;
-                cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, materialId),
+                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
                                   sizeof(matId),
                                   &matId,
                                   smvk::ShaderStage::All);
-                cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, model),
+                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, model),
                                   sizeof(model),
                                   glm::value_ptr(model),
                                   smvk::ShaderStage::All);
@@ -1672,7 +1672,7 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
-    engine::IRenderer::PushConstants pc{};
+    tour::IRenderer::PushConstants pc{};
     pc.frameUniforms = frameAddr;
     pc.lightsBuffer = lightsAddr;
     pc.materialsBuffer = matsAddr;
@@ -1761,7 +1761,7 @@ void EditorApp::RecordInsetPass(smvk::LogicalImageViewHandle swapView, uint32_t 
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
-    engine::IRenderer::PushConstants pc{};
+    tour::IRenderer::PushConstants pc{};
     pc.frameUniforms = m_lastInsetFrameAddr;
     pc.lightsBuffer = lightsAddr;
     pc.materialsBuffer = matsAddr;
@@ -1988,7 +1988,7 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
                                                                    ? smvk::PolygonMode::Line
                                                                    : smvk::PolygonMode::Fill,
                                                 .cullMode = smvk::CullMode::None});
-    engine::MeshDebugPush dp{};
+    tour::MeshDebugPush dp{};
     std::memcpy(dp.viewProj, glm::value_ptr(m_lastViewProj), sizeof(dp.viewProj));
     const smvk::IteratorFlags req =
         smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
@@ -2694,9 +2694,9 @@ void EditorApp::LaunchWysiwyg() {
     // owns the UI (its own overlay + panels) — a second ImGui
     // context inside the renderer would steal the host's event
     // hook (the onAttach gate keys on exactly this flag).
-    engine::WorldRendererConfig cfg = engine::WorldRendererConfig::All();
+    tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
     cfg.ui = false;
-    m_wysiwyg = tour::MakeProcess<engine::WorldRenderer>(*this);
+    m_wysiwyg = tour::MakeProcess<tour::WorldRenderer>(*this);
     m_wysiwyg->Configure(cfg);
     // Build the same axis/ring/marker geometry as the legacy editor
     // path, but draw it in the live renderer's HDR/depth pass. The
@@ -2862,15 +2862,15 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // tab's ambient selection; restore session quality on exit.
     const bool baked = m_viewports[liveVp].viewMode == ViewMode::Baked;
     m_wysiwyg->SetAmbientMode(
-        baked ? engine::AmbientMode::Baked
-              : static_cast<engine::AmbientMode>(std::clamp(m_renderQuality.giMode, 0, 5)));
+        baked ? tour::AmbientMode::Baked
+              : static_cast<tour::AmbientMode>(std::clamp(m_renderQuality.giMode, 0, 5)));
     m_wysiwyg->SetGiDebug(baked ? 1 : 0);
 #if defined(DS_DEBUG_VIZ)
     // The DS visualizers are implemented inside the same lit shader as
     // the runtime viewer. Drive the borrowed-world renderer directly,
     // never fake tile counts in the editor's legacy preview path.
     // A baked-irradiance view takes precedence over diagnostics.
-    m_wysiwyg->SetDsDebugVisualization(baked ? engine::DsDebugViz::Off : m_dsTileVizMode,
+    m_wysiwyg->SetDsDebugVisualization(baked ? tour::DsDebugViz::Off : m_dsTileVizMode,
                                        m_dsTileVizOverlay,
                                        m_dsTileVizCountCeil,
                                        m_dsTileVizLight);
@@ -2886,7 +2886,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // at the live-view boundary, then publish explicit frame timing.
     m_world->AdvanceAnimations(dt);
     m_wysiwygShaderTime += dt;
-    engine::WorldRenderTiming timing{};
+    tour::WorldRenderTiming timing{};
     timing.shaderTimeSeconds = m_wysiwygShaderTime;
     timing.shaderDeltaSeconds = dt;
     timing.presentationDeltaSeconds = dt;
@@ -3058,10 +3058,10 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     // extent settle failed this frame).
     if (!m_wysiwyg || !m_wysiwygValid || !m_wysiwygLayerRenderable)
         return;
-    engine::ElementFrame ef{};
+    tour::ElementFrame ef{};
     ef.fb = &fb;
     ef.swapExtent = extent;
-    ef.layer = engine::LayerRect::Full();
+    ef.layer = tour::LayerRect::Full();
     m_wysiwyg->RenderLayerInto(ef);
     // TOURMALINE_LIVE_DUMP=1 (diag, one-shot at frame>30): sync
     // readback of the inline target right after the world's Execute —
@@ -3205,7 +3205,7 @@ void WorldLayer::onResize(smvk::Extent2D swapExtent) {
     m_app->m_wysiwygBoundaryQuiesce = true;
 }
 
-void WorldLayer::onRender(engine::ElementFrame& frame) {
+void WorldLayer::onRender(tour::ElementFrame& frame) {
     if (!frame.fb)
         return;
     m_app->RenderWysiwygLayer(*frame.fb, frame.swapExtent);

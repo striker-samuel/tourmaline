@@ -184,7 +184,7 @@ struct TerrainField {
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const glm::mat4& viewProj,
                           const glm::vec3& eye,
-                          const engine::IRenderer::PushConstants& push,
+                          const tour::IRenderer::PushConstants& push,
                           const DepthSettings& depth,
                           const StencilSettings& stencil,
                           const BlendSettings& blend,

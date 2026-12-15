@@ -16,7 +16,7 @@
 
 #include <Engine/WorldPartition/RepresentationWorkLedger.h>
 
-namespace engine::worldpartition {
+namespace tour::worldpartition {
 
 // Representation-qualified persistent record key (RFC §9): stable across
 // sessions, distinct for different source content, producer config or schema.
@@ -55,4 +55,4 @@ struct RepresentationRecord {
     }
 };
 
-} // namespace engine::worldpartition
+} // namespace tour::worldpartition

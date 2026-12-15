@@ -45,10 +45,10 @@ using ::tour::App;
 using ::tour::World;
 } // namespace smvk
 
-namespace engine {
+namespace tour {
 class IAppElement;
 class WorldRenderer;
-} // namespace engine
+} // namespace tour
 
 namespace app {
 
@@ -152,7 +152,7 @@ struct PakAppConfig {
     ViewerOptions cli;
     // Central run config (parsed once in main; Log/WarnUnknown there).
     // Carried by value so the renderer consumes the same snapshot.
-    engine::RunConfig run;
+    tour::RunConfig run;
     // ---- Host extension elements (the game-host hook) ----
     // A game host installs factories that RunPakApp stacks OVER the
     // renderer element (after its onAttach loaded the world), IN THE
@@ -171,9 +171,9 @@ struct PakAppConfig {
     // its layers over IT (the scene-aware audio rides the shared
     // images + the shared provider selection — no second package
     // universe re-reading the archives).
-    std::vector<std::function<std::shared_ptr<engine::IAppElement>(
+    std::vector<std::function<std::shared_ptr<tour::IAppElement>(
         tour::App& host,
-        engine::WorldRenderer& renderer,
+        tour::WorldRenderer& renderer,
         std::shared_ptr<tour::World*> worldHandle,
         const std::shared_ptr<app::ProjectRuntime>& session)>>
         extraElements;

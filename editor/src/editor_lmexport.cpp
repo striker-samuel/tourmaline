@@ -26,8 +26,8 @@ namespace editor {
 namespace {
 // Mirrors the main-pass ring strides (editor_render.cpp): the
 // renderer-owned budgets from Engine/Renderer/RendererLimits.h.
-constexpr uint32_t kMaxLights = engine::renderer::limits::MaxSimultaneousLights;
-constexpr uint32_t kMaxMaterials = engine::renderer::limits::MaxMaterials;
+constexpr uint32_t kMaxLights = tour::renderer::limits::MaxSimultaneousLights;
+constexpr uint32_t kMaxMaterials = tour::renderer::limits::MaxMaterials;
 } // namespace
 
 void EditorApp::EnsureLightmapExportTarget(smvk::Extent2D extent) {
@@ -98,7 +98,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
                                const smvk::PassData& pd) {
     auto* self = static_cast<EditorApp*>(const_cast<void*>(pd.config));
     const LmExportFrame& f = fc.rg->FrameData().Get<LmExportFrame>(pd.frameSlot);
-    const engine::IRenderer::PushConstants& pc = f.pc;
+    const tour::IRenderer::PushConstants& pc = f.pc;
     const bool drawWires = f.drawWires;
     // Fill: every BAKED mesh unwrapped by its atlas uv2 over the
     // lightmap content (no selection filter — the export is the full
@@ -129,7 +129,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
         if (!mesh || mesh->lmChunk == 0xFFFFFFFFu)
             return; // baked meshes only
         uint32_t matId = item.material;
-        cmd.PushConstants(offsetof(engine::IRenderer::PushConstants, materialId),
+        cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
                           sizeof(matId),
                           &matId,
                           smvk::ShaderStage::All);
@@ -151,7 +151,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
                            smvk::RasterSettings{.cullMode = smvk::CullMode::None},
                            smvk::PrimitiveTopology::LineList);
     cmd.BindVertexBuffer(self->m_lmExportLines, 0, 0);
-    engine::LineDebugPush lp{};
+    tour::LineDebugPush lp{};
     const glm::mat4 identity(1.0f);
     std::memcpy(lp.viewProj, glm::value_ptr(identity), sizeof(lp.viewProj));
     lp.color[0] = 0.25f;
@@ -184,7 +184,7 @@ void EditorApp::RecordLightmapExportPass(uint32_t flight) {
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
-    engine::IRenderer::PushConstants pc{};
+    tour::IRenderer::PushConstants pc{};
     pc.frameUniforms = frameAddr;
     pc.lightsBuffer = lightsAddr;
     pc.materialsBuffer = matsAddr;

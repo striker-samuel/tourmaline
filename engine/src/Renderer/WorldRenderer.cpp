@@ -120,7 +120,7 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
 // scene is known here. The load-time framing (onAttach) re-poses the
 // camera on the world bounds unless TOURMALINE_CAM_* pins it for benches.
 // ---------------------------------------------------------------------------
-namespace engine {
+namespace tour {
 
 // The Vulkan 1.3 indexed path must not allocate/register a second cooked
 // cluster index stream unless a meshlet-granularity backend actually consumes
@@ -332,24 +332,24 @@ void WorldRenderer::ForgeLitPrograms() {
 
 void WorldRenderer::FeedGfxRendererShaderModules() {
     m_gfxRenderer.ConfigureFrag(m_resources.fragShader);
-    for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li)
+    for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li)
         m_gfxRenderer.ConfigureLitFragSg(li, m_resources.fragLitSgModules[li]);
-    for (uint32_t gi = 0; gi < engine::GfxRenderer::LitGiVariantCount(); ++gi)
+    for (uint32_t gi = 0; gi < tour::GfxRenderer::LitGiVariantCount(); ++gi)
         m_gfxRenderer.ConfigureLitFragGi(gi, m_resources.fragLitGiModules[gi]);
     m_gfxRenderer.ConfigureFragStd(m_resources.fragStdModule);
-    for (uint32_t gi = 0; gi < engine::GfxRenderer::LitGiVariantCount(); ++gi)
+    for (uint32_t gi = 0; gi < tour::GfxRenderer::LitGiVariantCount(); ++gi)
         m_gfxRenderer.ConfigureLitFragGiStd(gi, m_resources.fragLitGiStdModules[gi]);
     if (!m_resources.fragA2CShader.empty())
         m_gfxRenderer.ConfigureA2CFrag(m_resources.fragA2CShader);
     if (!m_resources.fragProjectLitModule.empty()) {
         m_gfxRenderer.ConfigureProjectFrag(m_resources.fragProjectLitModule);
         m_gfxRenderer.ConfigureProjectFragA2C(m_resources.fragProjectLitA2CModule);
-        for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li)
+        for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li)
             m_gfxRenderer.ConfigureProjectLitFragSg(li, m_resources.fragProjectLitSgModules[li]);
-        for (uint32_t gi = 0; gi < engine::GfxRenderer::LitGiVariantCount(); ++gi)
+        for (uint32_t gi = 0; gi < tour::GfxRenderer::LitGiVariantCount(); ++gi)
             m_gfxRenderer.ConfigureProjectLitFragGi(gi, m_resources.fragProjectLitGiModules[gi]);
         m_gfxRenderer.ConfigureProjectFragStd(m_resources.fragProjectLitStdModule);
-        for (uint32_t gi = 0; gi < engine::GfxRenderer::LitGiVariantCount(); ++gi)
+        for (uint32_t gi = 0; gi < tour::GfxRenderer::LitGiVariantCount(); ++gi)
             m_gfxRenderer.ConfigureProjectLitFragGiStd(gi,
                                                        m_resources.fragProjectLitGiStdModules[gi]);
     }
@@ -394,9 +394,9 @@ bool WorldRenderer::ReloadLitShaders(const std::vector<std::string>& recompiled)
         swapModule(m_resources.fragA2CShader,
                    "content/shaders/default_lit_a2c.frag.hlsl.spv",
                    "fragLitA2C");
-        for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li) {
+        for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
             const std::string path = "content/shaders/default_lit.frag.hlsl.sg" +
-                                     std::to_string(engine::GfxRenderer::LitSgVariantLobes(li)) +
+                                     std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
                                      ".spv";
             swapModule(m_resources.fragLitSgModules[li], path.c_str(), "fragLitSg");
         }
@@ -421,9 +421,9 @@ bool WorldRenderer::ReloadLitShaders(const std::vector<std::string>& recompiled)
                        "fragProjectLitA2C");
             const std::string stem = std::string(smvk::gfx::kProjectLitFsPath)
                                          .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4);
-            for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li) {
+            for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
                 const std::string path =
-                    stem + ".sg" + std::to_string(engine::GfxRenderer::LitSgVariantLobes(li)) +
+                    stem + ".sg" + std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
                     ".spv";
                 swapModule(
                     m_resources.fragProjectLitSgModules[li], path.c_str(), "fragProjectLitSg");
@@ -769,11 +769,11 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
 // App/world_renderer.h (needed by the class declaration); method
 // definitions follow the (removed) in-class block below.
 
-} // namespace engine
+} // namespace tour
 
 // Class declaration lives in App/world_renderer.h; out-of-line method
 // definitions follow.
-namespace engine {
+namespace tour {
 
 // HOST (the App this element rides on - see the header): cheap
 // construction, everything resolves at onAttach (Run time, after the
@@ -1876,12 +1876,12 @@ bool WorldRenderer::onAttach() {
                                                      smvk::BufferType_Uniform,
                                                      "ddgi params");
     m_resources.lightsBuffer = m_context->CreateBuffer(
-        sizeof(smvk::Light) * engine::renderer::limits::MaxSimultaneousLights *
+        sizeof(smvk::Light) * tour::renderer::limits::MaxSimultaneousLights *
             m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
         "lights buffer");
     m_resources.materialsBuffer = m_context->CreateBuffer(
-        sizeof(smvk::MaterialValues) * engine::renderer::limits::MaxMaterials *
+        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials *
             m_swapchain->framesInFlight(),
         smvk::BufferType_Storage,
         "materials buffer");
@@ -1927,15 +1927,15 @@ bool WorldRenderer::onAttach() {
     // change recreates it). Both reached through FrameUniforms raw
     // BDAs by the tile-address resolver.
     m_resources.envTileRecordsBuffer = m_context->CreateBuffer(
-        sizeof(engine::worldpartition::EnvTileRecord) * engine::worldpartition::kEnvTileMaxRecords,
+        sizeof(tour::worldpartition::EnvTileRecord) * tour::worldpartition::kEnvTileMaxRecords,
         smvk::BufferType_Storage,
         "env tile records buffer");
     if (!m_resources.envTileRecordsBuffer.empty()) {
         // Creation ZERO-FILL (the GPU-counter hygiene): a fresh
         // DEVICE_LOCAL allocation can start garbage; zeroed reads as
         // record-0 = the base look — benign before the first bake.
-        std::vector<std::byte> zeros(sizeof(engine::worldpartition::EnvTileRecord) *
-                                         engine::worldpartition::kEnvTileMaxRecords,
+        std::vector<std::byte> zeros(sizeof(tour::worldpartition::EnvTileRecord) *
+                                         tour::worldpartition::kEnvTileMaxRecords,
                                      std::byte{});
         m_context->UploadDataToBuffer(m_resources.envTileRecordsBuffer,
                                       zeros.data(),
@@ -2039,10 +2039,10 @@ bool WorldRenderer::onAttach() {
     // Fixed-lobe lit FS twins (SG permutations for the Main filtered
     // leg): per-count SG evaluation without the runtime basis dispatch.
     // Non-fatal: a missing variant keeps that count on the generic lit.
-    for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li) {
+    for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
         try {
             const std::string path = std::string("content/shaders/default_lit.frag.hlsl.sg") +
-                                     std::to_string(engine::GfxRenderer::LitSgVariantLobes(li)) +
+                                     std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
                                      ".spv";
             auto sgCode = smvk::shaders::Read(path);
             m_resources.fragLitSgModules[li] = m_context->CreateShaderModule(sgCode, "fragLitSg");
@@ -2164,11 +2164,11 @@ bool WorldRenderer::onAttach() {
                 m_resources.mainProjectProgramA2C =
                     familyProgram(m_resources.fragProjectLitA2CModule);
             // SG lobe-count twins (the filtered leg's modules).
-            for (uint32_t li = 0; li < engine::GfxRenderer::LitSgVariantCount(); ++li) {
+            for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
                 m_resources.fragProjectLitSgModules[li] = tryLoadModule(
                     std::string(smvk::gfx::kProjectLitFsPath)
                             .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4) +
-                        ".sg" + std::to_string(engine::GfxRenderer::LitSgVariantLobes(li)) + ".spv",
+                        ".sg" + std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) + ".spv",
                     "fragProjectLitSg");
                 if (m_resources.fragProjectLitSgModules[li].empty())
                     std::cerr << "[WorldRenderer] ProjectLit SG lobe-count"
@@ -3034,7 +3034,7 @@ bool WorldRenderer::onAttach() {
         // based depth recorders (seed/remainder/shadow/filtered depth).
         // Resolved lazily at record time so it always sees the live World.
         m_gfxRenderer.ConfigureMaterialDepth(
-            [this](uint32_t materialId) -> engine::MaterialDepthState {
+            [this](uint32_t materialId) -> tour::MaterialDepthState {
                 if (!m_world)
                     return {};
                 const smvk::Material* mat =
@@ -6867,7 +6867,7 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     // Y-mirrored.
     cameraProj[1][1] *= -1.0f;
 
-    smvk::Light lights[engine::renderer::limits::MaxSimultaneousLights]{};
+    smvk::Light lights[tour::renderer::limits::MaxSimultaneousLights]{};
     smvk::Light& light = lights[0];
     light.color = glm::vec4(env.sunColor, 1.0f);
     light.direction[0] = lightDir.x;
@@ -7120,7 +7120,7 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     std::memcpy(light.lightVP, dir.lightVP, sizeof(light.lightVP));
 
     constexpr size_t LIGHT_FRAME_STRIDE =
-        sizeof(smvk::Light) * engine::renderer::limits::MaxSimultaneousLights;
+        sizeof(smvk::Light) * tour::renderer::limits::MaxSimultaneousLights;
     size_t frameOffset = currentFrame * LIGHT_FRAME_STRIDE;
     m_context->UploadDataToBuffer(m_resources.lightsBuffer,
                                   lights,
@@ -7204,7 +7204,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     if (!m_world || currentFrame >= smvk::limits::MaxFramesInFlight)
         return;
     const uint32_t slotCount = static_cast<uint32_t>(m_world->materialLocations.size());
-    const uint32_t uploadCount = std::min(slotCount, engine::renderer::limits::MaxMaterials);
+    const uint32_t uploadCount = std::min(slotCount, tour::renderer::limits::MaxMaterials);
     const bool switchedWorld = m_materialObservedWorld != m_world;
     const bool topologyDirty = switchedWorld ||
                                m_materialObservedTopology != m_world->materialTopologyRevision ||
@@ -7222,11 +7222,11 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     // survive into a later frame following world-slot remapping.
     const std::vector<uint32_t> dirtySlots = m_world->TakeMaterialDirtySlots();
 
-    if (slotCount > engine::renderer::limits::MaxMaterials && topologyDirty) {
+    if (slotCount > tour::renderer::limits::MaxMaterials && topologyDirty) {
         std::fprintf(stderr,
                      "[WorldRenderer] Material slots (%u) exceed MaxMaterials (%u); clamping\\n",
                      slotCount,
-                     engine::renderer::limits::MaxMaterials);
+                     tour::renderer::limits::MaxMaterials);
     }
     if (switchedWorld) {
         m_materialRows.Reset();
@@ -7545,7 +7545,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     }
 
     constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(smvk::MaterialValues) * engine::renderer::limits::MaxMaterials;
+        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
     const size_t frameOffset = size_t(currentFrame) * MATERIAL_FRAME_STRIDE;
     if (currentFrame >= smvk::limits::MaxFramesInFlight)
         return;
@@ -7590,7 +7590,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     if (std::getenv("TOURMALINE_MAT_READBACK")) {
         constexpr size_t MAT_STRIDE = sizeof(smvk::MaterialValues);
         const size_t frameBytes =
-            size_t(currentFrame) * (MAT_STRIDE * engine::renderer::limits::MaxMaterials);
+            size_t(currentFrame) * (MAT_STRIDE * tour::renderer::limits::MaxMaterials);
         smvk::MaterialValues gpu70{}, gpu220{};
         const bool ok70 = m_context->DownloadDataFromBuffer(
             m_resources.materialsBuffer, &gpu70, MAT_STRIDE, frameBytes + 70u * MAT_STRIDE);
@@ -7895,7 +7895,7 @@ void WorldRenderer::UpdateGfxTextureDemand(uint32_t frameIndex) {
     // uses for pc.materialsBuffer: base + frameIndex * slab).
     const uint64_t materialsBda =
         m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
-        frameIndex * sizeof(smvk::MaterialValues) * engine::renderer::limits::MaxMaterials;
+        frameIndex * sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
     smvk::gfx::SetDemandInputs(
         gfx, *m_context, materialsBda, m_textureStreamer->GetConfig().mipBias);
     const uint64_t epoch = m_textureStreamer->SlotMetaEpoch();
@@ -15327,11 +15327,11 @@ static smvk::EnvironmentSettings MapSceneEnv(const tour::SceneEnv& w,
 // zonePriority - 0 by default - sits under the node priorities).
 // Failure/overflow is non-fatal (count 0 = the plain resolved env
 // path, the default look still renders through it).
-bool WorldRenderer::InstallCookedEnvironment(engine::worldpartition::WorldId world,
+bool WorldRenderer::InstallCookedEnvironment(tour::worldpartition::WorldId world,
                                              glm::vec2 gridMin,
                                              uint32_t dimX,
                                              uint32_t dimZ,
-                                             const engine::worldpartition::EnvTileRecord* records,
+                                             const tour::worldpartition::EnvTileRecord* records,
                                              const smvk::envzones::EnvZoneGpu* shapes,
                                              uint32_t recordCount,
                                              const uint32_t* farCandidates,
@@ -16336,7 +16336,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // measured velocity for the clipmap lead) -> provider sequence ->
     // WorldFieldProvider::CommitFrame.
     {
-        engine::worldpartition::StreamingInterest interest{};
+        tour::worldpartition::StreamingInterest interest{};
         interest.position = glm::dvec3(m_cameraPositioner.cameraPosition_);
         if (m_worldFieldPrevEyeValid && m_renderTiming.presentationDeltaSeconds > 1e-4f) {
             interest.velocity =
@@ -16346,22 +16346,22 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         interest.radiusMeters = 256.0;
         interest.priority = 1.0f;
         interest.layerMask =
-            engine::worldpartition::StreamLayerBit(engine::worldpartition::StreamLayer::WorldField);
-        interest.desired = engine::worldpartition::DesiredResidency::GpuReady;
+            tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::WorldField);
+        interest.desired = tour::worldpartition::DesiredResidency::GpuReady;
         m_worldFieldPrevEye = m_cameraPositioner.cameraPosition_;
         m_worldFieldPrevEyeValid = true;
 
         // Placement's optional interest is a separate layer, but shares
         // the partition's priority ordering and commit sequence.
-        engine::worldpartition::StreamingInterest interests[4]{
+        tour::worldpartition::StreamingInterest interests[4]{
             interest, interest, interest, interest};
         size_t interestCount = 1;
         if (m_activeMapId) {
             interests[interestCount].world = m_activeMapId;
             interests[interestCount].radiusMeters = m_mapStreamingRadius;
             interests[interestCount].layerMask =
-                engine::worldpartition::StreamLayerBit(engine::worldpartition::StreamLayer::Scene);
-            interests[interestCount].desired = engine::worldpartition::DesiredResidency::Active;
+                tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Scene);
+            interests[interestCount].desired = tour::worldpartition::DesiredResidency::Active;
             ++interestCount;
         } else if (m_world && m_world->PageStreamer()) {
             // Partitioned-family island: the district page streamer is a Scene
@@ -16371,8 +16371,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             interests[interestCount] = interest;
             interests[interestCount].radiusMeters = 256.0;
             interests[interestCount].layerMask =
-                engine::worldpartition::StreamLayerBit(engine::worldpartition::StreamLayer::Scene);
-            interests[interestCount].desired = engine::worldpartition::DesiredResidency::GpuReady;
+                tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Scene);
+            interests[interestCount].desired = tour::worldpartition::DesiredResidency::GpuReady;
             ++interestCount;
         }
         auto* rt = m_gpuPlacementRuntime;
@@ -16390,8 +16390,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const size_t placementIndex = interestCount;
             interests[placementIndex] = interest;
             interests[placementIndex].radiusMeters = double(m_gpuPlacementRadius);
-            interests[placementIndex].layerMask = engine::worldpartition::StreamLayerBit(
-                engine::worldpartition::StreamLayer::Placement);
+            interests[placementIndex].layerMask = tour::worldpartition::StreamLayerBit(
+                tour::worldpartition::StreamLayer::Placement);
             ++interestCount;
         } else {
             m_placementStreamProvider.SetFrameSource(false, glm::vec4(0.0f));
@@ -16404,11 +16404,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // GPU addresses. Its dense cell-header grid is just an address
         // table; only resident cells have packed candidate references.
         if (m_world && m_envTiles.Valid()) {
-            engine::worldpartition::StreamingInterest envInterest = interest;
+            tour::worldpartition::StreamingInterest envInterest = interest;
             envInterest.world = m_envCooked ? m_envCookedWorld : m_activeMapId;
             envInterest.radiusMeters = std::max(512.0, m_mapStreamingRadius);
-            envInterest.layerMask = engine::worldpartition::StreamLayerBit(
-                engine::worldpartition::StreamLayer::Environment);
+            envInterest.layerMask = tour::worldpartition::StreamLayerBit(
+                tour::worldpartition::StreamLayer::Environment);
             interests[interestCount++] = envInterest;
         }
         m_worldPartition.SetInterests(interests, interestCount);
@@ -16420,7 +16420,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // intentionally resolve the base environment.
         if (m_envTilesPublished && m_envTileProvider.Revision() != m_envTileResidentRevision) {
             const size_t bytes =
-                m_envTileProvider.PackedCellCount() * sizeof(engine::worldpartition::EnvTileCell);
+                m_envTileProvider.PackedCellCount() * sizeof(tour::worldpartition::EnvTileCell);
             const size_t tableBytes = m_envTileProvider.PageTableCount() * sizeof(uint32_t);
             const size_t indexBytes = m_envTileProvider.IndexCount() * sizeof(uint32_t);
             if (m_envTileCellBytes != bytes || m_resources.envTileCellsBuffer.empty()) {
@@ -20301,13 +20301,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     fb.frameIndex * sizeof(FrameUniforms);
 
     constexpr size_t LIGHT_FRAME_STRIDE =
-        sizeof(smvk::Light) * engine::renderer::limits::MaxSimultaneousLights;
+        sizeof(smvk::Light) * tour::renderer::limits::MaxSimultaneousLights;
 
     uint64_t lightsBufferAddress = m_context->GetBufferDeviceAddress(m_resources.lightsBuffer) +
                                    fb.frameIndex * LIGHT_FRAME_STRIDE;
 
     constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(smvk::MaterialValues) * engine::renderer::limits::MaxMaterials;
+        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
 
     uint64_t materialsAddress = m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
                                 fb.frameIndex * MATERIAL_FRAME_STRIDE;
@@ -26413,9 +26413,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         sHitchLastPipelines = m_rendergraph->PipelineCacheCount();
     }
 }
-} // namespace engine
+} // namespace tour
 
-namespace engine {
+namespace tour {
 
 void WorldRenderer::EvsmDumpAtlas(uint32_t frameIndex) {
     // Opt-in debug (TOURMALINE_EVSM_DUMP=<frame>): per-stage stats over the
@@ -26856,6 +26856,6 @@ void WorldRenderer::ApplyTextureFiltering() {
 }
 
 // ---------------------------------------------------------------------
-} // namespace engine
+} // namespace tour
 
 // NOTE: entry point moved to main.cpp (scene selection + Configure).

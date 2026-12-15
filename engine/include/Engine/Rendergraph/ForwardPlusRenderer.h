@@ -22,7 +22,7 @@
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/renderer.h>
 
-namespace engine {
+namespace tour {
 struct AppFrameContext;
 
 // Direct-path skin tail (default.vert.hlsl's 208..240 overlay scratch):
@@ -184,4 +184,4 @@ struct ForwardPlusRenderer : public smvk::IFrameRenderer {
     }
 };
 
-} // namespace engine
+} // namespace tour
