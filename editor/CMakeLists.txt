@@ -91,10 +91,32 @@ target_link_libraries(Editor
         PakLib
         KTX::ktx
         OptickCore
-        # svg_icons.cpp: imgui_impl_vulkan.h pulls <vulkan/vulkan.h>
-        # (the backend TU itself is compiled into the engine).
-        Vulkan::Vulkan
 )
+
+# Vulkan HEADERS ONLY (svg_icons.cpp/editor_ui.cpp include
+# <imgui_impl_vulkan.h>, which pulls <vulkan/vulkan.h>; the backend TU itself
+# is compiled into the engine). NEVER link Vulkan::Vulkan (vulkan-1.lib) into
+# the editor: the engine resolves EVERY Vulkan entry point through volk's
+# dispatch globals, and volk declares them with the API's own names
+# (`PFN_vkCreateInstance vkCreateInstance;`). An import library placed ahead
+# of volk.lib in the link line binds those same names to vulkan-1.dll import
+# thunks in .text, so volkInitialize() ends up writing its globals into a
+# read-only code page: the editor died with an AV WRITE at the
+# vkGetInstanceProcAddr thunk before the window opened (RVA 0x728129, caught
+# with /MAP + the crash handler). volk.lib must stay the ONLY Vulkan import
+# on this link line - every other target (App, the tests, the tools) already
+# links it that way.
+if(TARGET Vulkan::Headers) # CMake 3.24+, header-only interface target
+    target_link_libraries(Editor PRIVATE Vulkan::Headers)
+elseif(Vulkan_INCLUDE_DIRS)
+    target_include_directories(Editor PRIVATE ${Vulkan_INCLUDE_DIRS})
+endif()
+# The gate at the exact site that broke (cmake/VulkanLinkGuard.cmake): fails
+# the CONFIGURE if anything - here, transitively through the engine's volk -
+# would put the Vulkan import library on this link line. Checked here as well
+# as in the root-tail sweep because a game host embedding this tree as a
+# submodule configures its own root, where the sweep may run without us.
+tourmaline_assert_no_vulkan_import(Editor)
 if(WIN32)
     # main.cpp crash stack writer (SymFromAddr/SymGetLineFromAddr64);
     # the Linux counterpart uses glibc's execinfo backtrace (in libc).

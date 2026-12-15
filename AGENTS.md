@@ -960,6 +960,28 @@ when the exposure is deliberate.
     in memory.
 - New shaders: include `push_constants.hlsli` directly when possible
   (fine-grained deps); `common.hlsli` umbrella still works.
+- **Vulkan entry points are volk-only**: a final link that contains
+  `volk.c` (i.e. every engine host exe — `engine` carries `volk`
+  PRIVATE, so the dispatch globals land in the executable) must NEVER
+  also link `Vulkan::Vulkan` (`vulkan-1.lib`). volk declares the entry
+  points as DATA globals under the API's own names
+  (`PFN_vkCreateInstance vkCreateInstance;`); the import library defines
+  the same names as `.text` import thunks, the linker binds the
+  duplicate silently to whichever it saw first, and
+  `volkInitialize()`'s first dispatch assignment becomes an AV WRITE
+  into a code page — Editor.exe died at startup exactly that way (found
+  via `/MAP`: RIP `volkInitialize+0x46`, fault target the
+  `vkGetInstanceProcAddr` thunk). Need the Vulkan DECLARATIONS (e.g.
+  `<imgui_impl_vulkan.h>`)? link the header-only target
+  (`Vulkan::Headers`, or `Vulkan_INCLUDE_DIRS` as includes on older
+  CMake). **Enforced by `cmake/VulkanLinkGuard.cmake`**: the root
+  CMakeLists sweeps every final link in the tree
+  (`tourmaline_assert_vulkan_link_guard()`), and a target can assert at
+  its own site with `tourmaline_assert_no_vulkan_import(<target>)` —
+  the editor does. The check is transitive the way CMake resolves
+  links (a static library's PRIVATE deps arrive as `$<LINK_ONLY:...>`),
+  so no single target has to name both halves. Only a standalone tool
+  with no volk (tools/pager_bench) may link the import library.
 - New tests: plain-exe + `add_test` + `tourmaline_stage_sdl3`,
   hand-rolled `Check()` runner, `checks=/failures=` summary, exit
   nonzero on failure.

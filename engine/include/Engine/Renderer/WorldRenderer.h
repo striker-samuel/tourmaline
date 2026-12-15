@@ -3141,6 +3141,14 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::ShaderModuleHandle>, 2> m_gpuSceneIndirectModules{};
     std::array<smvk::ShaderProgram, 2> m_gpuSceneIndirectPrograms{};
     bool m_gpuSceneDatabaseReady = false;
+    // EDGE report latch for the "database publication failed" line below.
+    // The GPU-scene tables can legitimately be unpublished for long stretches
+    // (an empty/scene-less editor, a world whose streaming ranges have not
+    // landed yet) - reporting that once per frame flooded the editor's
+    // terminal (836-2050 lines in a 30 s session). One line when the failure
+    // streak starts, one when publication recovers; the per-frame state lives
+    // in m_gpuSceneDatabaseReady.
+    bool m_gpuScenePublishFailureReported = false;
     // Transient gfx registration indices are reassigned on each rebuild.
     // Republish all mesh links when the source registration changes.
     uint64_t m_gpuSceneGeometryRevision = 0;

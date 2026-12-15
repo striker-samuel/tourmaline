@@ -504,6 +504,12 @@ include(cmake/HostSetup.cmake)
 # asset db) + the on-demand <Name>_paks recipe build.
 include(cmake/TourmalineProject.cmake)
 
+# THE VULKAN LINK GUARD (see the module header for the failure record).
+# Included BEFORE every target directory so hosts can assert at their own
+# site — tourmaline_assert_no_vulkan_import(<target>) — and swept once at the
+# end of this file for every final link the tree produces.
+include(cmake/VulkanLinkGuard.cmake)
+
 option(TRACE_INCLUDES "Print header include tree while compiling" OFF)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -676,4 +682,15 @@ if(ENGINE_BACKEND STREQUAL "Vulkan")
 else()
     message(FATAL_ERROR "Unsupported rendering backend: ${ENGINE_BACKEND}")
 endif()
+
+# --- The Vulkan link guard (cmake/VulkanLinkGuard.cmake) --------------------
+# Deliberately the LAST thing in this file: it resolves the FINAL link line of
+# every exe / shared library / module defined anywhere in this tree, so it has
+# to run after every add_subdirectory. It fails the configure when a target
+# would link volk and the Vulkan import library (vulkan-1.lib) together - the
+# combination that turned volkInitialize()'s dispatch-table assignment into an
+# AV write on a code page (the Editor.exe startup crash). Game hosts that embed
+# this tree as a submodule call tourmaline_assert_no_vulkan_import(<their exe>)
+# at their own target's site; see the module header.
+tourmaline_assert_vulkan_link_guard()
 

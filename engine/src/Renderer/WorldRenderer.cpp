@@ -17179,9 +17179,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                              fb.frameIndex,
                                              frameData.viewProj,
                                              glm::dvec3(m_cameraPositioner.cameraPosition_));
-        if (!m_gpuSceneDatabaseReady)
-            std::fprintf(stderr,
-                         "[GpuScene] database publication failed; no GPU reader this frame\n");
+        // EDGE report (see m_gpuScenePublishFailureReported): the direct /
+        // indexed path carries the scene while publication is down, so this
+        // is a state change worth ONE line, never a per-frame stream.
+        if (!m_gpuSceneDatabaseReady) {
+            if (!m_gpuScenePublishFailureReported) {
+                m_gpuScenePublishFailureReported = true;
+                std::fprintf(stderr,
+                             "[GpuScene] database publication failed; no GPU reader this frame "
+                             "(reported once per failure streak)\n");
+            }
+        } else if (m_gpuScenePublishFailureReported) {
+            m_gpuScenePublishFailureReported = false;
+            std::fprintf(stderr, "[GpuScene] database publication recovered\n");
+        }
     }
     // Canonical static opaque admission. One source key per authored local
     // node, NEVER a merged node id or material-sorted drawItems index.
@@ -17645,11 +17656,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         tour::gpu_scene::LegacyRelativeFrustum(m_renderViews.Get(mainRenderView), hierarchyOrigin);
     const uint32_t placementCount = m_gpuSceneDatabase.hierarchyInstances.LiveCount();
     const uint32_t transformCount = m_gpuSceneDatabase.hierarchyTransforms.LiveCount();
+    // Periodic dashboard (every 60 frames), so it rides the runtime trace
+    // gate: the interactive editor mutes it (SetTraceEnabled(false) at boot,
+    // TOURMALINE_TRACE=1 to see it), App/bench runs keep it.
     if (m_frameCounter % 60u == 0u)
-        std::fprintf(stderr,
-                     "[HierarchyDiag] placements=%u transforms=%u\n",
-                     placementCount,
-                     transformCount);
+        SMVK_TRACE_LOG(
+            "[HierarchyDiag] placements=%u transforms=%u\n", placementCount, transformCount);
     if (placementCount != 0 && transformCount != 0) {
         uint32_t maxStride = 0;
         for (const auto& row : m_gpuSceneDatabase.hierarchyInstances.Rows()) {
