@@ -206,18 +206,18 @@ struct World {
     // generation-checked REFUSAL (returns the invalid handle), never a
     // silent root spawn. Game nodes + their links live until the next
     // full legacy resolve (the documented game-node lifetime).
-    [[nodiscard]] NodeHandle AddNode(const glm::mat4& localFrame = glm::mat4(1.0f),
-                                     NodeHandle parent = kNodeInvalidHandle);
-    bool RemoveNode(NodeHandle node);
+    [[nodiscard]] ::tour::transformhierarchy::NodeHandle AddNode(const glm::mat4& localFrame = glm::mat4(1.0f),
+                                     ::tour::transformhierarchy::NodeHandle parent = ::tour::transformhierarchy::kNodeInvalidHandle);
+    bool RemoveNode(::tour::transformhierarchy::NodeHandle node);
     // World-space identity, LOCAL-space TRS mutation. These accept any live
     // node in World::scene, including loaded/additive scene nodes; they do
     // not require World::AddNode gameplay ownership. Failed validation or
     // non-TRS inputs leave the node unchanged.
-    bool SetNodePosition(NodeHandle node, const glm::vec3& position);
-    bool SetNodeRotation(NodeHandle node, const glm::quat& rotation);
-    bool SetNodeScale(NodeHandle node, const glm::vec3& scale);
+    bool SetNodePosition(::tour::transformhierarchy::NodeHandle node, const glm::vec3& position);
+    bool SetNodeRotation(::tour::transformhierarchy::NodeHandle node, const glm::quat& rotation);
+    bool SetNodeScale(::tour::transformhierarchy::NodeHandle node, const glm::vec3& scale);
 
-    [[nodiscard]] bool IsGameNode(NodeHandle node) const {
+    [[nodiscard]] bool IsGameNode(::tour::transformhierarchy::NodeHandle node) const {
         return gameNodes_.contains(node) && NodeHandleValid(m_hierarchy, node);
     }
     // Called by AssetManager for the duration of its attachment.
@@ -245,7 +245,7 @@ struct World {
             return;
         for (const auto& [handle, resource] : gameMeshBindings_)
             if (IsGameNode(handle))
-                (void)tour::transformhierarchy::RemoveMesh(m_hierarchy, NodeHandleSlot(handle));
+                (void)tour::transformhierarchy::RemoveMesh(m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle));
         gameMeshBindings_.clear();
         RefreshRuntimeSceneCaches();
     }
@@ -258,7 +258,7 @@ struct World {
 
     class NodeRef {
       public:
-        NodeRef(World& owner, NodeHandle handle) : owner_(owner), handle_(handle) {}
+        NodeRef(World& owner, ::tour::transformhierarchy::NodeHandle handle) : owner_(owner), handle_(handle) {}
         // Requires a PREVIOUSLY loaded app::MeshHandle. One mesh per
         // node: replacement is atomic on invalid/unmapped handles.
         bool SetMesh(app::MeshHandle mesh) const;
@@ -269,7 +269,7 @@ struct World {
             if (!owner_.IsGameNode(handle_))
                 return false;
             tour::transformhierarchy::EnsureNodeMetadata(owner_.m_hierarchy);
-            owner_.m_hierarchy.metadata[NodeHandleSlot(handle_)].lightLayerMask = mask;
+            owner_.m_hierarchy.metadata[::tour::transformhierarchy::NodeHandleSlot(handle_)].lightLayerMask = mask;
             return true;
         }
         bool SetLocalTransform(const glm::mat4& frame) const {
@@ -288,24 +288,24 @@ struct World {
         bool SetPhysicsBody(const tour::transformhierarchy::ScenePhysicsBody& body) const {
             return owner_.IsGameNode(handle_) &&
                    tour::transformhierarchy::SetPhysicsBody(
-                       owner_.m_hierarchy, NodeHandleSlot(handle_), body);
+                       owner_.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle_), body);
         }
         bool SetAudioRoom(const tour::transformhierarchy::SceneAudioRoom& room) const {
             return owner_.IsGameNode(handle_) &&
                    tour::transformhierarchy::SetAudioRoom(
-                       owner_.m_hierarchy, NodeHandleSlot(handle_), room);
+                       owner_.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle_), room);
         }
         bool SetTriggerVolume(const tour::transformhierarchy::SceneTriggerVolume& trigger) const {
             return owner_.IsGameNode(handle_) &&
                    tour::transformhierarchy::SetTriggerVolume(
-                       owner_.m_hierarchy, NodeHandleSlot(handle_), trigger);
+                       owner_.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle_), trigger);
         }
 
       private:
         World& owner_;
-        NodeHandle handle_;
+        ::tour::transformhierarchy::NodeHandle handle_;
     };
-    [[nodiscard]] NodeRef operator[](NodeHandle handle) {
+    [[nodiscard]] NodeRef operator[](::tour::transformhierarchy::NodeHandle handle) {
         return NodeRef(*this, handle);
     }
 
@@ -313,11 +313,11 @@ struct World {
     void RefreshRuntimeSceneCaches();
     // Legacy ResolveAndFixup currently invalidates game nodes; this
     // pending 6c migration is an explicit limitation of this slice.
-    std::unordered_set<NodeHandle> gameNodes_;
+    std::unordered_set<::tour::transformhierarchy::NodeHandle> gameNodes_;
     // Cross-resolve per-slot generation high water mark. The legacy
     // scene reset cannot re-mint a stale game handle on reused slots.
-    std::unordered_map<NodeId, uint32_t> gameSlotGeneration_;
-    std::unordered_map<NodeHandle, uint64_t> gameMeshBindings_;
+    std::unordered_map<::tour::transformhierarchy::NodeId, uint32_t> gameSlotGeneration_;
+    std::unordered_map<::tour::transformhierarchy::NodeHandle, uint64_t> gameMeshBindings_;
     app::AssetManager* gameAssets_ = nullptr;
     std::string lastGameAssetError_;
 
@@ -363,13 +363,13 @@ struct World {
 
     // Registration of a region root is separate from node lifetime;
     // the caller must retire the subtree independently at unload.
-    uint64_t RegisterRegion(NodeHandle root, RegionKind kind = RegionKind::Scene) {
+    uint64_t RegisterRegion(::tour::transformhierarchy::NodeHandle root, RegionKind kind = RegionKind::Scene) {
         return regions.Register(m_hierarchy, root, kind);
     }
     bool UnregisterRegion(uint64_t id) {
         return regions.Unregister(id);
     }
-    const SceneRegion* RegionForNode(NodeId node) const {
+    const SceneRegion* RegionForNode(::tour::transformhierarchy::NodeId node) const {
         return regions.RegionOf(m_hierarchy, node);
     }
     // Monotonic per-World owner registration identity; never use a
@@ -453,7 +453,7 @@ struct World {
     // passes that require one (all but the depth prepass) skip it.
     static constexpr uint32_t kInvalidIndex = 0xFFFFFFFFu;
     struct RenderItem {
-        NodeId node;
+        ::tour::transformhierarchy::NodeId node;
         uint32_t mesh;     // world mesh index (meshLocations)
         uint32_t material; // world material index (materialLocations)
         IteratorFlags flags;
@@ -613,7 +613,7 @@ struct World {
     // the STABLE (cluster, cluster-local node) pair while reading
     // positions from the merged global transforms — merged node
     // ids themselves are rebuilt on every resolve (unstable).
-    std::vector<std::vector<NodeId>> pageMergedNodes;
+    std::vector<std::vector<::tour::transformhierarchy::NodeId>> pageMergedNodes;
     // Runtime audio-source entity registry (the smvk::AudioSourceHandle
     // slots — see SpawnAudioSource). Keyed by handle index; the
     // generation is the stale-handle guarantee. `owner` +
@@ -624,8 +624,8 @@ struct World {
         uint32_t generation = 1;
         bool alive = false;
         WorldPage* owner = nullptr;
-        NodeId clusterNode = 0;
-        NodeId mergedNode = 0;
+        ::tour::transformhierarchy::NodeId clusterNode = 0;
+        ::tour::transformhierarchy::NodeId mergedNode = 0;
     };
     std::vector<AudioSourceEntity> audioEntities;
     std::vector<uint32_t> audioEntityFree;
@@ -639,8 +639,8 @@ struct World {
         uint32_t generation = 1;
         bool alive = false;
         WorldPage* transformOwner = nullptr; // the dynamic cluster
-        NodeId clusterNode = 0;              // durable transform node
-        NodeId mergedNode = 0;               // resolved/mirrored node
+        ::tour::transformhierarchy::NodeId clusterNode = 0;              // durable transform node
+        ::tour::transformhierarchy::NodeId mergedNode = 0;               // resolved/mirrored node
         WorldPage* meshOwner = nullptr;      // the mesh's owning cluster
         WorldPageStaticMeshHandle mesh{};
         WorldPageMaterialHandle material{}; // empty = material-less
@@ -763,7 +763,7 @@ struct World {
     // visibility (the mirror dies at the next resolve; the original
     // folds in). Returns the merged-scene node id (UINT32_MAX on
     // failure).
-    NodeId CreateDecalAt(const glm::mat4& frame, SceneDecal def);
+    ::tour::transformhierarchy::NodeId CreateDecalAt(const glm::mat4& frame, SceneDecal def);
 
     // ---- runtime audio-source entities (the gameplay-handle
     // surface — see Engine/Scene/entity_handle.h) ----
@@ -780,7 +780,7 @@ struct World {
     // the durable node — the emitter pose resolves from the node's
     // GLOBAL transform at use, so parenting applies like meshes.
     smvk::AudioSourceHandle SpawnAudioSource(const glm::mat4& localFrame,
-                                             NodeId parent,
+                                             ::tour::transformhierarchy::NodeId parent,
                                              const SceneAudioSource& def);
     // Destroys the spawned emitter (its rows + nodes drop, its
     // registry generation advances — every stale copy of the
@@ -794,7 +794,7 @@ struct World {
     // or not-yet-resolved). Unstable across resolves — the durable
     // identity is the handle; use this only for same-frame reads
     // (FindAudioSource on the merged row, gizmo selection...).
-    [[nodiscard]] NodeId AudioSourceNode(smvk::AudioSourceHandle handle) const;
+    [[nodiscard]] ::tour::transformhierarchy::NodeId AudioSourceNode(smvk::AudioSourceHandle handle) const;
 
     // ---- runtime MESH entities (the gameplay-handle surface,
     // Engine/Scene/entity_handle.h — one spawn API, static and
@@ -812,9 +812,9 @@ struct World {
     // SpawnMeshFromNode copies the source NODE's mesh + material
     // associations (the classic spawn-point instancing); empty
     // handle on a bad source.
-    smvk::MeshEntityHandle SpawnMeshFromNode(NodeId sourceNode,
+    smvk::MeshEntityHandle SpawnMeshFromNode(::tour::transformhierarchy::NodeId sourceNode,
                                              const glm::mat4& frame,
-                                             NodeId parent);
+                                             ::tour::transformhierarchy::NodeId parent);
     // The KEY-DRIVEN spawn (the content-as-code lane, the typed-key
     // gameplay surface): instances a WORLD MESH ROW directly — no
     // authored source node. The game loads a typed project mesh key
@@ -827,7 +827,7 @@ struct World {
     // owns the merge). Empty handle on a bad row.
     smvk::MeshEntityHandle SpawnMesh(uint32_t worldMeshIndex,
                                      const glm::mat4& frame,
-                                     NodeId parent,
+                                     ::tour::transformhierarchy::NodeId parent,
                                      uint32_t worldMaterialIndex = kInvalidIndex);
     // The shared spawn core (both entries): the durable transform
     // node (dynamic cluster) + the merged mirror (fresh world
@@ -845,7 +845,7 @@ struct World {
     [[nodiscard]] bool IsMeshEntityAlive(smvk::MeshEntityHandle handle) const;
     // The entity's MERGED-scene node (UINT32_MAX = stale). Like
     // AudioSourceNode: unstable across resolves, same-frame use.
-    [[nodiscard]] NodeId MeshEntityNode(smvk::MeshEntityHandle handle) const;
+    [[nodiscard]] ::tour::transformhierarchy::NodeId MeshEntityNode(smvk::MeshEntityHandle handle) const;
     // The world meshLocations index the entity's mesh resolves
     // through (UINT32_MAX = stale/unresolvable — the owning
     // cluster may have been unloaded).
@@ -1227,7 +1227,7 @@ struct World {
     // kLodSelectHysteresis): the node keeps its level while the
     // projected error stays inside the band, anchored on the cached
     // current level.
-    uint32_t LodIndexForNode(NodeId node, uint32_t worldMesh, const LodFrameInputs& inputs) const;
+    uint32_t LodIndexForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh, const LodFrameInputs& inputs) const;
     // View distance used by LodIndexForNode: closest approach from the
     // eye to the instance's LOD0 world sphere (0 when inside/touching).
     // Node origins can sit meters from the visible surface (Sponza
@@ -1235,7 +1235,7 @@ struct World {
     // would select coarser LODs for nearby surfaces. Conservative:
     // siblings only shrink the surface. Falls back to the origin
     // distance when bounds are unavailable.
-    float LodDistanceForNode(NodeId node, uint32_t worldMesh, const glm::vec3& eye) const;
+    float LodDistanceForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh, const glm::vec3& eye) const;
     // Drops every cached decision (parameter tweak / scene edit).
     void InvalidateLodCache();
     // Full-rate LOD refresh (default): every node recomputes every
@@ -1308,10 +1308,10 @@ struct World {
     // INFINITE scale axes = unbounded slabs. UINT32_MAX = no zone — the
     // resolved default environment stands. The zone's look block:
     // scene.envForNode[zone].
-    [[nodiscard]] NodeId zoneAtPosition(const glm::vec3& p) const {
+    [[nodiscard]] ::tour::transformhierarchy::NodeId zoneAtPosition(const glm::vec3& p) const {
         return ZoneAtPosition(m_hierarchy, p);
     }
-    [[nodiscard]] NodeId zoneForNode(NodeId node) const {
+    [[nodiscard]] ::tour::transformhierarchy::NodeId zoneForNode(::tour::transformhierarchy::NodeId node) const {
         if (node >= m_hierarchy.globalTransform.size())
             return UINT32_MAX;
         return ZoneAtPosition(m_hierarchy, glm::vec3(m_hierarchy.globalTransform[node][3]));
@@ -1361,7 +1361,7 @@ struct World {
     std::vector<RenderItem> BuildPageDrawChunk(
         WorldPage& page,
         uint32_t ordinal,
-        const std::unordered_map<NodeId, uint64_t>& entityInstanceByNode);
+        const std::unordered_map<::tour::transformhierarchy::NodeId, uint64_t>& entityInstanceByNode);
     // Pipeline-class bin (bit 0 = double-sided, bit 1 = masked, bit 2 =
     // ProjectLit) for one item — mirrors tour::gpu_scene::RasterPipelineClass.
     uint8_t PsoClassFor(const RenderItem& item) const;
@@ -1428,7 +1428,7 @@ struct World {
             if ((nf & requiredFlags) != requiredFlags)
                 continue;
 
-            func(static_cast<NodeId>(i));
+            func(static_cast<::tour::transformhierarchy::NodeId>(i));
         }
     }
 

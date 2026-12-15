@@ -1725,7 +1725,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             }
             mesh.names.resize(nodeCount);
             for (size_t i = 0; i < nodeCount; ++i) {
-                const uint32_t nameIdx = GetNodeNameIndex(scene, NodeId(i));
+                const uint32_t nameIdx = GetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(i));
                 int id = (nameIdx != 0xFFFFFFFFu) ? int(nameIdx) : -1;
                 mesh.names[i] = (id >= 0 && id < int(scene.nodeNames.size()))
                                     ? scene.nodeNames[size_t(id)]
@@ -1942,7 +1942,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             }
             // Lights (the pool defs + node links).
             for (const LightRow& _row : scene.tables.lights) {
-                const NodeId node = _row.node;
+                const ::tour::transformhierarchy::NodeId node = _row.node;
                 const auto& poolIdx = _row.light;
                 if (auto* l = partCluster->lights.get(smvk::WorldPageLightHandle::Mint(poolIdx))) {
                     MeshAsset::LightDef d{};

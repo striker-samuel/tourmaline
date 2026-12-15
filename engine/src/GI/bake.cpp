@@ -1138,7 +1138,7 @@ void AssembleTraceScene(const ::TransformHierarchy& scene,
     std::vector<NodeGeo> geos;
 
     for (const MeshRow& row : scene.tables.meshes) {
-        const NodeId node = row.node;
+        const ::tour::transformhierarchy::NodeId node = row.node;
         bool stale = false;
         const MeshData* upload = meshAt(node, row.mesh, stale);
         if (stale) {

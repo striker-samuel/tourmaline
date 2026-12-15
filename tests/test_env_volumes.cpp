@@ -45,7 +45,7 @@ uint32_t MakeZone(::TransformHierarchy& s, const glm::vec3& half) {
         s.globalTransform.resize(size_t(n) + 1, glm::mat4(1.0f));
     s.globalTransform[size_t(n)] = glm::scale(glm::mat4(1.0f), half);
     tour::transformhierarchy::SceneEnv e{};
-    SetEnv(s, NodeId(n), e);
+    SetEnv(s, ::tour::transformhierarchy::NodeId(n), e);
     return uint32_t(n);
 }
 
@@ -300,7 +300,7 @@ int main() {
             tour::transformhierarchy::SceneEnv e{};
             e.fogColor = fog; // the look: distinct per zone = record identity
             e.zonePriority = priority;
-            SetEnv(s, NodeId(n), e);
+            SetEnv(s, ::tour::transformhierarchy::NodeId(n), e);
             return uint32_t(n);
         };
         const auto recOf = [](const WorldEnvTiles& t, const glm::vec3& fog) {

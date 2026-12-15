@@ -225,11 +225,11 @@ void TestMeshEntitiesAndAnimators() {
     a->skeleton.root = 0;
     a->hasSkeleton = true;
     const auto mh = a->staticMeshes.create(StaticMesh{});
-    SetMesh(a->m_hierarchy, NodeId(meshNode), mh.index());
+    SetMesh(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), mh.index());
     Material matDef{};
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
-    SetMaterial(a->m_hierarchy, NodeId(meshNode), math.index());
+    SetMaterial(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), math.index());
     w.RegisterPage(std::move(a));
     w.ResolveAndFixup_pages();
 
@@ -430,9 +430,9 @@ void TestSingleClusterBulkResolve() {
     const int child = addNode(c->m_hierarchy, root, 1);
     const int retired = addNode(c->m_hierarchy, root, 1);
     const auto light = c->CreateLight(SceneLight{});
-    SetLight(c->m_hierarchy, NodeId(child), light.index());
+    SetLight(c->m_hierarchy, ::tour::transformhierarchy::NodeId(child), light.index());
     UnlinkNodeFromParent(c->m_hierarchy, retired);
-    RetireNodeSlot(c->m_hierarchy, NodeId(retired));
+    RetireNodeSlot(c->m_hierarchy, ::tour::transformhierarchy::NodeId(retired));
     const size_t sourceSlots = c->m_hierarchy.hierarchy.size();
     WorldPage* ptr = c.get();
     w.RegisterPage(std::move(c));
@@ -441,18 +441,18 @@ void TestSingleClusterBulkResolve() {
     // scene verbatim (same slot count, parents untouched).
     Check(w.m_hierarchy.hierarchy.size() == sourceSlots, "single.bulk.slot-count");
     Check(w.pageMergedNodes.size() == 1 && w.pageMergedNodes[0].size() == sourceSlots &&
-              w.pageMergedNodes[0][NodeId(root)] == NodeId(root) &&
-              w.pageMergedNodes[0][NodeId(child)] == NodeId(child) &&
-              w.pageMergedNodes[0][NodeId(retired)] == UINT32_MAX,
+              w.pageMergedNodes[0][::tour::transformhierarchy::NodeId(root)] == ::tour::transformhierarchy::NodeId(root) &&
+              w.pageMergedNodes[0][::tour::transformhierarchy::NodeId(child)] == ::tour::transformhierarchy::NodeId(child) &&
+              w.pageMergedNodes[0][::tour::transformhierarchy::NodeId(retired)] == UINT32_MAX,
           "single.bulk.identity-and-holes");
-    Check(w.m_hierarchy.hierarchy[NodeId(root)].parent == -1 &&
-              w.m_hierarchy.hierarchy[NodeId(child)].parent == root,
+    Check(w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeId(root)].parent == -1 &&
+              w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeId(child)].parent == root,
           "single.bulk.parents-preserved");
     Check(w.lightLocations.size() == 1 && w.lightLocations[0].cluster == ptr &&
-              FindLight(w.m_hierarchy, NodeId(child)) != nullptr,
+              FindLight(w.m_hierarchy, ::tour::transformhierarchy::NodeId(child)) != nullptr,
           "single.bulk.light-remap");
     Check(ptr->m_hierarchy.hierarchy.size() == sourceSlots &&
-              ptr->m_hierarchy.hierarchy[NodeId(root)].parent == -1,
+              ptr->m_hierarchy.hierarchy[::tour::transformhierarchy::NodeId(root)].parent == -1,
           "single.bulk.source-intact");
     w.ResolveAndFixup_pages();
     Check(w.m_hierarchy.hierarchy.size() == sourceSlots && w.lightLocations.size() == 1,
@@ -522,11 +522,11 @@ void TestMaterialInstances() {
     smvk::WorldPage* ap = a.get();
     const int meshNode = addNode(a->m_hierarchy, -1, 0);
     const auto mh = a->staticMeshes.create(StaticMesh{});
-    SetMesh(a->m_hierarchy, NodeId(meshNode), mh.index());
+    SetMesh(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), mh.index());
     Material matDef{};
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
-    SetMaterial(a->m_hierarchy, NodeId(meshNode), math.index());
+    SetMaterial(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), math.index());
     w.RegisterPage(std::move(a));
     w.ResolveAndFixup_pages();
 
@@ -544,7 +544,7 @@ void TestMaterialInstances() {
     Check(w.SetMaterialUserData(materialIdx, 0x12345678u), "matinst.default-set");
     Check(!w.SetMaterialUserData(UINT32_MAX, 1u), "matinst.default-bad-index-refused");
     Check(w.MaterialUserData(materialIdx) == 0x12345678u, "matinst.default-reads");
-    const auto findItem = [&](NodeId node) -> const World::RenderItem* {
+    const auto findItem = [&](::tour::transformhierarchy::NodeId node) -> const World::RenderItem* {
         for (const World::RenderItem& item : w.drawItems)
             if (item.node == node)
                 return &item;
@@ -569,8 +569,8 @@ void TestMaterialInstances() {
     // a second resolve — they never reached forEachRenderItem).
     w.ResolveAndFixup_pages();
     {
-        const NodeId nodeA = w.MeshEntityNode(eA);
-        const NodeId nodeB = w.MeshEntityNode(eB);
+        const ::tour::transformhierarchy::NodeId nodeA = w.MeshEntityNode(eA);
+        const ::tour::transformhierarchy::NodeId nodeB = w.MeshEntityNode(eB);
         Check(nodeA != UINT32_MAX && nodeB != UINT32_MAX, "matinst.mirror-remap");
         Check(findItem(nodeA) != nullptr && findItem(nodeB) != nullptr,
               "matinst.entity-items-in-drawitems");
@@ -658,12 +658,12 @@ void TestMaterialShaderFamily() {
     const int meshNode = addNode(a->m_hierarchy, -1, 0);
     const auto mh = a->staticMeshes.create(StaticMesh{});
     a->RegisterMeshUri("assets://rock", mh);
-    SetMesh(a->m_hierarchy, NodeId(meshNode), mh.index());
+    SetMesh(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), mh.index());
     Material matDef{};
     matDef.shaderLod.allowFarVertexLit = true;
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
-    SetMaterial(a->m_hierarchy, NodeId(meshNode), math.index());
+    SetMaterial(a->m_hierarchy, ::tour::transformhierarchy::NodeId(meshNode), math.index());
     const auto mh1 = a->staticMeshes.create(StaticMesh{});
     a->RegisterMeshUri("assets://rock/lod1", mh1);
     LodInfo lod1{};
@@ -749,7 +749,7 @@ void TestDecalEntities() {
     rt.albedoUri = "decals/blood_albedo";
     rt.seed = 23u;
     rt.name = "runtime_splat";
-    const NodeId node = w.CreateDecalAt(frame, std::move(rt));
+    const ::tour::transformhierarchy::NodeId node = w.CreateDecalAt(frame, std::move(rt));
     Check(node != UINT32_MAX, "decal.create.node");
     Check(w.decalLocations.size() == 2, "decal.create.count");
     const DecalRow* drow = FindDecal(w.m_hierarchy, node);
@@ -831,7 +831,7 @@ void TestBakePayloadChannel() {
 void TestEnvZones() {
     ::TransformHierarchy scene;
     // Zone A: a big box at the origin, half extents (10, 10, 10).
-    NodeId zoneA = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId zoneA = UINT32_MAX;
     {
         const int n = addNode(scene, -1, 0);
         glm::mat4 m(1.0f);
@@ -850,7 +850,7 @@ void TestEnvZones() {
 
     // Zone B: a SMALL box at the origin, inside A (same priority ->
     // innermost wins at the shared region; C never covers it).
-    NodeId zoneB = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId zoneB = UINT32_MAX;
     {
         const int n = addNode(scene, -1, 0);
         glm::mat4 m(1.0f);
@@ -868,7 +868,7 @@ void TestEnvZones() {
 
     // Zone C: overlaps A but NOT B (center (5,0,0), half 2), PRIORITY 5
     // -> wins wherever it covers.
-    NodeId zoneC = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId zoneC = UINT32_MAX;
     {
         const int n = addNode(scene, -1, 0);
         glm::mat4 m(1.0f);
@@ -892,7 +892,7 @@ void TestEnvZones() {
 
     // Zone D: an INFINITE slab (unbounded X, bounded Y/Z) — covers any X
     // inside its Y/Z band; loses ties against bounded zones.
-    NodeId zoneD = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId zoneD = UINT32_MAX;
     {
         const int n = addNode(scene, -1, 0);
         glm::mat4 m(1.0f);
@@ -934,7 +934,7 @@ void TestEnvZones() {
         w.RegisterPage(std::move(c));
         w.ResolveAndFixup_pages();
         Check(w.m_hierarchy.tables.envs.size() == 4, "zone.world.merged");
-        const NodeId worldB = w.zoneAtPosition(glm::vec3(2.5f, 0.5f, 0.5f));
+        const ::tour::transformhierarchy::NodeId worldB = w.zoneAtPosition(glm::vec3(2.5f, 0.5f, 0.5f));
         Check(worldB != UINT32_MAX && FindEnv(w.m_hierarchy, worldB) != nullptr, "zone.world.resolve");
     }
 }
@@ -1201,13 +1201,13 @@ void TestResolveHoledCluster() {
 void TestGameOwnedNodes() {
     smvk::World w;
     const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 5.0f, 6.0f));
-    const NodeHandle node = w.AddNode(frame);
+    const ::tour::transformhierarchy::NodeHandle node = w.AddNode(frame);
     Check(w.IsGameNode(node), "game-node: added independently of asset");
-    Check(w.m_hierarchy.localTransform[NodeHandleSlot(node)][3].x == 4.0f,
+    Check(w.m_hierarchy.localTransform[::tour::transformhierarchy::NodeHandleSlot(node)][3].x == 4.0f,
           "game-node: single local transform");
     Check(w[node].SetPhysicsBody({}) && w[node].SetAudioRoom({}) && w[node].SetTriggerVolume({}),
           "game-node: typed default brace components");
-    const NodeId slot = NodeHandleSlot(node);
+    const ::tour::transformhierarchy::NodeId slot = ::tour::transformhierarchy::NodeHandleSlot(node);
     Check(tour::transformhierarchy::FindPhysicsBody(w.m_hierarchy, slot) &&
               tour::transformhierarchy::FindAudioRoom(w.m_hierarchy, slot) &&
               tour::transformhierarchy::FindTriggerVolume(w.m_hierarchy, slot),
@@ -1219,43 +1219,43 @@ void TestGameOwnedNodes() {
     Check(w.RemoveNode(node), "game-node: remove");
     Check(!w.IsGameNode(node) && !w.RemoveNode(node) && !w[node].SetPhysicsBody({}),
           "game-node: stale handle cannot mutate deleted node");
-    const NodeHandle replacement = w.AddNode();
+    const ::tour::transformhierarchy::NodeHandle replacement = w.AddNode();
     Check(w.IsGameNode(replacement) && !w.IsGameNode(node) &&
-              (NodeHandleSlot(replacement) != slot || replacement != node),
+              (::tour::transformhierarchy::NodeHandleSlot(replacement) != slot || replacement != node),
           "game-node: reusable slot bumps generation");
     // The legacy cluster resolve still destroys direct game nodes
     // until Epoch 6c. A reminted slot must NOT make an old handle live.
     w.ResolveAndFixup_pages();
     Check(!w.IsGameNode(replacement),
           "game-node: legacy resolve explicitly invalidates old handles");
-    const NodeHandle afterResolve = w.AddNode();
+    const ::tour::transformhierarchy::NodeHandle afterResolve = w.AddNode();
     Check(w.IsGameNode(afterResolve) && !w.IsGameNode(replacement),
           "game-node: no handle ABA across full scene resolve");
 
     // EXPLICIT PARENTING (the flat-world contract): a live parent links
     // the child under it with a parent-RELATIVE frame; a stale parent
     // handle is a refusal; the default stays root-level.
-    const NodeHandle parentNode = w.AddNode(glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0)));
-    Check(w.IsGameNode(parentNode) && w.m_hierarchy.hierarchy[NodeHandleSlot(parentNode)].parent == -1,
+    const ::tour::transformhierarchy::NodeHandle parentNode = w.AddNode(glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0)));
+    Check(w.IsGameNode(parentNode) && w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeHandleSlot(parentNode)].parent == -1,
           "game-node: default spawn stays root-level");
     const glm::mat4 rel = glm::translate(glm::mat4(1.0f), glm::vec3(0, 2, 0));
-    const NodeHandle childNode = w.AddNode(rel, parentNode);
-    Check(w.IsGameNode(childNode) && w.m_hierarchy.hierarchy[NodeHandleSlot(childNode)].parent ==
-                                         int(NodeHandleSlot(parentNode)),
+    const ::tour::transformhierarchy::NodeHandle childNode = w.AddNode(rel, parentNode);
+    Check(w.IsGameNode(childNode) && w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeHandleSlot(childNode)].parent ==
+                                         int(::tour::transformhierarchy::NodeHandleSlot(parentNode)),
           "game-node: explicit parent links");
     recalculateGlobalTransforms(w.m_hierarchy);
-    const glm::vec3 childPos = glm::vec3(w.m_hierarchy.globalTransform[NodeHandleSlot(childNode)][3]);
+    const glm::vec3 childPos = glm::vec3(w.m_hierarchy.globalTransform[::tour::transformhierarchy::NodeHandleSlot(childNode)][3]);
     Check(childPos.x == 1.0f && childPos.y == 2.0f && childPos.z == 0.0f,
           "game-node: parent-relative frame composes");
-    Check(w.m_hierarchy.hierarchy[NodeHandleSlot(parentNode)].firstChild ==
-              int(NodeHandleSlot(childNode)),
+    Check(w.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeHandleSlot(parentNode)].firstChild ==
+              int(::tour::transformhierarchy::NodeHandleSlot(childNode)),
           "game-node: parent child-chain maintained");
     // Stale parent: remove it, then attempt a parented spawn through the
     // dead handle — refused, nothing spawned.
-    const NodeHandle stale = parentNode;
+    const ::tour::transformhierarchy::NodeHandle stale = parentNode;
     Check(w.RemoveNode(parentNode), "game-node: parent removed");
-    const NodeHandle orphan = w.AddNode(rel, stale);
-    Check(orphan == kNodeInvalidHandle && !w.IsGameNode(orphan), "game-node: stale parent refused");
+    const ::tour::transformhierarchy::NodeHandle orphan = w.AddNode(rel, stale);
+    Check(orphan == ::tour::transformhierarchy::kNodeInvalidHandle && !w.IsGameNode(orphan), "game-node: stale parent refused");
 }
 
 // Renderer instances can survive a scene switch. Two newly constructed
@@ -1304,8 +1304,8 @@ void TestFlatWorldResolve() {
               "flatworld.single.children-kept");
         Check(w.m_hierarchy.hierarchy[size_t(r)].level == 0 && w.m_hierarchy.hierarchy[size_t(m1)].level == 1,
               "flatworld.single.levels-verbatim");
-        Check(w.RegionForNode(NodeId(r)) != nullptr && w.RegionForNode(NodeId(m1)) != nullptr &&
-                  NodeHandleSlot(w.RegionForNode(NodeId(m1))->root) == uint32_t(r),
+        Check(w.RegionForNode(::tour::transformhierarchy::NodeId(r)) != nullptr && w.RegionForNode(::tour::transformhierarchy::NodeId(m1)) != nullptr &&
+                  ::tour::transformhierarchy::NodeHandleSlot(w.RegionForNode(::tour::transformhierarchy::NodeId(m1))->root) == uint32_t(r),
               "flatworld.single.region-owned");
     }
 
@@ -1330,8 +1330,8 @@ void TestFlatWorldResolve() {
               "flatworld.two.roots-independent");
         Check(w.m_hierarchy.hierarchy[1].parent == 0 && w.m_hierarchy.hierarchy[3].parent == 2,
               "flatworld.two.children-kept");
-        Check(w.RegionForNode(NodeId(0)) != nullptr && w.RegionForNode(NodeId(2)) != nullptr &&
-                  w.RegionForNode(NodeId(0))->id != w.RegionForNode(NodeId(2))->id,
+        Check(w.RegionForNode(::tour::transformhierarchy::NodeId(0)) != nullptr && w.RegionForNode(::tour::transformhierarchy::NodeId(2)) != nullptr &&
+                  w.RegionForNode(::tour::transformhierarchy::NodeId(0))->id != w.RegionForNode(::tour::transformhierarchy::NodeId(2))->id,
               "flatworld.two.regions-distinct");
         // Unload B: only B's nodes leave; A keeps its ids (the identity
         // fast path re-engages with ONE content cluster).
@@ -1360,8 +1360,8 @@ void TestFlatWorldResolve() {
               "flatworld.multiroot.roots-independent");
         Check(w.m_hierarchy.hierarchy[size_t(r2c)].parent == r2,
               "flatworld.multiroot.second-subtree-kept");
-        Check(w.RegionForNode(NodeId(r2)) != nullptr &&
-                  NodeHandleSlot(w.RegionForNode(NodeId(r2c))->root) == uint32_t(r2),
+        Check(w.RegionForNode(::tour::transformhierarchy::NodeId(r2)) != nullptr &&
+                  ::tour::transformhierarchy::NodeHandleSlot(w.RegionForNode(::tour::transformhierarchy::NodeId(r2c))->root) == uint32_t(r2),
               "flatworld.multiroot.every-root-registers");
         // Full traversal reaches every live node from the roots.
         size_t reached = 0;
@@ -1385,7 +1385,7 @@ void TestFlatWorldResolve() {
         for (size_t n = 0; n < w.m_hierarchy.hierarchy.size(); ++n)
             parentsBefore[n] = w.m_hierarchy.hierarchy[n].parent;
         const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f));
-        const NodeId decalNode = w.CreateDecalAt(frame, SceneDecal{});
+        const ::tour::transformhierarchy::NodeId decalNode = w.CreateDecalAt(frame, SceneDecal{});
         Check(decalNode != UINT32_MAX && w.m_hierarchy.hierarchy[size_t(decalNode)].parent == -1,
               "flatworld.spawn-root-level");
         for (size_t n = 0; n < parentsBefore.size(); ++n)
@@ -1419,7 +1419,7 @@ void TestStaticBvhAdoptionGuard() {
         for (int i = 0; i < 6; ++i) {
             const int n = addNode(c->m_hierarchy, r, 1);
             const auto mh = c->staticMeshes.create(StaticMesh{});
-            SetMesh(c->m_hierarchy, NodeId(n), mh.index());
+            SetMesh(c->m_hierarchy, ::tour::transformhierarchy::NodeId(n), mh.index());
             meshNodes.push_back(uint32_t(n));
         }
         MarkSubtreeStatic(c->m_hierarchy, r);
@@ -1429,7 +1429,7 @@ void TestStaticBvhAdoptionGuard() {
         std::vector<::tour::Partition> prims;
         std::vector<::tour::StaticCullRow> rows;
         for (uint32_t n : meshNodes) {
-            const MeshRow* row = FindMesh(c->m_hierarchy, NodeId(n));
+            const MeshRow* row = FindMesh(c->m_hierarchy, ::tour::transformhierarchy::NodeId(n));
             const StaticMesh* mesh =
                 row ? c->staticMeshes.get(c->staticMeshes.getHandle(row->mesh)) : nullptr;
             if (!row || !mesh)
@@ -1540,7 +1540,7 @@ void TestStaticBvhAdoptionGuard() {
         other.geometry.aabbMin = {-4.0f, -4.0f, -4.0f};
         other.geometry.aabbMax = {4.0f, 4.0f, 4.0f};
         const auto mh = cp->staticMeshes.create(std::move(other));
-        SetMesh(cp->m_hierarchy, NodeId(2), mh.index());
+        SetMesh(cp->m_hierarchy, ::tour::transformhierarchy::NodeId(2), mh.index());
         w.RegisterPage(std::move(c));
         w.ResolveAndFixup_pages();
         Check(w.HasStaticBvh() && w.EnsureStaticBvh().nodes.size() <= 8,
@@ -1561,11 +1561,11 @@ void TestIncrementalMergeUnmerge() {
         for (int n = 0; n < nodes; ++n) {
             const int root = addNode(p->m_hierarchy, -1, 0);
             const auto mh = p->staticMeshes.create(StaticMesh{});
-            SetMesh(p->m_hierarchy, NodeId(root), mh.index());
+            SetMesh(p->m_hierarchy, ::tour::transformhierarchy::NodeId(root), mh.index());
             Material matDef{};
             matDef.rebuildPipeline();
             const auto math = p->materials.create(std::move(matDef));
-            SetMaterial(p->m_hierarchy, NodeId(root), math.index());
+            SetMaterial(p->m_hierarchy, ::tour::transformhierarchy::NodeId(root), math.index());
             MarkSubtreeStatic(p->m_hierarchy, root);
         }
         return p;
@@ -1649,10 +1649,10 @@ void TestIncrementalMergeUnmerge() {
 static void TestRenderPoseSnapshot() {
     smvk::World source;
     smvk::World target;
-    const NodeHandle src = source.AddNode();
-    const NodeHandle dst = target.AddNode();
-    const NodeHandle srcNodes[] = {src};
-    const NodeHandle dstNodes[] = {dst};
+    const ::tour::transformhierarchy::NodeHandle src = source.AddNode();
+    const ::tour::transformhierarchy::NodeHandle dst = target.AddNode();
+    const ::tour::transformhierarchy::NodeHandle srcNodes[] = {src};
+    const ::tour::transformhierarchy::NodeHandle dstNodes[] = {dst};
     auto previous = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 10);
     Check(source.SetNodePosition(src, glm::vec3(8, 0, 0)), "snapshot.source-move");
     auto current = engine::RenderPoseSnapshot::Capture(source.m_hierarchy, srcNodes, 11);
@@ -1663,14 +1663,14 @@ static void TestRenderPoseSnapshot() {
     Check(engine::RenderPoseSnapshot::PublishInterpolated(
               target.m_hierarchy, dstNodes, *previous, *current, 0.25),
           "snapshot.publish");
-    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x - 2.0f) < 1e-5f,
+    Check(std::abs(target.m_hierarchy.localTransform[::tour::transformhierarchy::NodeHandleSlot(dst)][3].x - 2.0f) < 1e-5f,
           "snapshot.interpolated-target");
-    Check(std::abs(source.m_hierarchy.localTransform[NodeHandleSlot(src)][3].x - 8.0f) < 1e-5f,
+    Check(std::abs(source.m_hierarchy.localTransform[::tour::transformhierarchy::NodeHandleSlot(src)][3].x - 8.0f) < 1e-5f,
           "snapshot.simulation-unchanged");
     Check(engine::RenderPoseSnapshot::PublishInterpolated(
               target.m_hierarchy, dstNodes, *previous, *current, 0.0),
           "snapshot.repeated-publication");
-    Check(std::abs(target.m_hierarchy.localTransform[NodeHandleSlot(dst)][3].x) < 1e-5f,
+    Check(std::abs(target.m_hierarchy.localTransform[::tour::transformhierarchy::NodeHandleSlot(dst)][3].x) < 1e-5f,
           "snapshot.previous-endpoint");
     Check(target.RemoveNode(dst), "snapshot.retire-target");
     Check(!engine::RenderPoseSnapshot::PublishInterpolated(

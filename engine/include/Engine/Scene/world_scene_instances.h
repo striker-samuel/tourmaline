@@ -3,7 +3,7 @@
 #pragma once
 // Incremental, World-owned local Scene HIERARCHY instances.
 // Scene authoring assets are immutable inputs; only the one runtime Scene
-// acquires nodes. NodeHandle generations survive unrelated tile retirement.
+// acquires nodes. ::tour::transformhierarchy::NodeHandle generations survive unrelated tile retirement.
 // AssetLease records are independent of the tree: removing one instance only
 // releases its own references, not assets held by another instance.
 //
@@ -47,9 +47,9 @@ struct WorldSceneInstance {
     uint64_t mapId = 0;
     uint64_t sceneAssetId = 0;
     uint64_t region = 0;
-    NodeHandle root = kNodeInvalidHandle;
+    ::tour::transformhierarchy::NodeHandle root = ::tour::transformhierarchy::kNodeInvalidHandle;
     // Dense source slots to live runtime handles; dead source slots = invalid.
-    std::vector<NodeHandle> sourceNodes;
+    std::vector<::tour::transformhierarchy::NodeHandle> sourceNodes;
     std::vector<asset::AssetLease> assets;
 };
 
@@ -152,7 +152,7 @@ class WorldSceneInstances {
         // Validate all parents, cycles, depths, and source transforms before
         // modifying target. The source can contain retired node slots.
         const size_t n = source.hierarchy.size();
-        if (n >= kNodeSlotCountMax) {
+        if (n >= ::tour::transformhierarchy::kNodeSlotCountMax) {
             err = "Scene source slot count exceeds handle limit";
             return 0;
         }
@@ -215,7 +215,7 @@ class WorldSceneInstances {
         const size_t size = target.hierarchy.size();
         const size_t reuse = target.nodeFreeList.size();
         const size_t growth = needed > reuse ? needed - reuse : 0;
-        if (size >= kNodeSlotCountMax - 1 || growth > kNodeSlotCountMax - 1 - size ||
+        if (size >= ::tour::transformhierarchy::kNodeSlotCountMax - 1 || growth > ::tour::transformhierarchy::kNodeSlotCountMax - 1 - size ||
             (target.nodeSlotBudget &&
              growth > target.nodeSlotBudget - std::min(size, target.nodeSlotBudget))) {
             err = "World instance would exceed scene node budget";
@@ -236,9 +236,9 @@ class WorldSceneInstances {
         instance.mapId = activeMap_;
         instance.sceneAssetId = sceneAssetId;
         instance.assets = std::move(assets);
-        instance.sourceNodes.assign(n, kNodeInvalidHandle);
+        instance.sourceNodes.assign(n, ::tour::transformhierarchy::kNodeInvalidHandle);
         const int root = addNode(target, -1, 0, false);
-        instance.root = MakeNodeHandle(target, NodeId(root));
+        instance.root = MakeNodeHandle(target, ::tour::transformhierarchy::NodeId(root));
         target.localTransform[size_t(root)] = glm::mat4(frame);
         target.localTransformDouble[size_t(root)] = frame;
         target.localTransformFloatShadow[size_t(root)] = glm::mat4(frame);
@@ -254,9 +254,9 @@ class WorldSceneInstances {
             const int sourceParent = source.hierarchy[src].parent;
             const int parent =
                 sourceParent < 0 ? root
-                                 : int(NodeHandleSlot(instance.sourceNodes[size_t(sourceParent)]));
+                                 : int(::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[size_t(sourceParent)]));
             const int dst = addNode(target, parent, depth[src], false);
-            instance.sourceNodes[src] = MakeNodeHandle(target, NodeId(dst));
+            instance.sourceNodes[src] = MakeNodeHandle(target, ::tour::transformhierarchy::NodeId(dst));
             target.localTransform[size_t(dst)] = source.localTransform[src];
             target.localTransformDouble[size_t(dst)] = src < source.localTransformDouble.size()
                                                            ? source.localTransformDouble[src]
@@ -281,23 +281,23 @@ class WorldSceneInstances {
         if (bindings) {
             for (const MeshRow& row : t.meshes)
                 SetMesh(target,
-                        NodeHandleSlot(instance.sourceNodes[row.node]),
+                        ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                         bindings->mesh[row.mesh]);
             for (const MaterialRow& row : t.materials)
                 SetMaterial(target,
-                            NodeHandleSlot(instance.sourceNodes[row.node]),
+                            ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                             bindings->material[row.material]);
             for (const LightRow& row : t.lights)
                 SetLight(target,
-                         NodeHandleSlot(instance.sourceNodes[row.node]),
+                         ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->light[row.light]);
             for (const CameraRow& row : t.cameras)
                 SetCamera(target,
-                          NodeHandleSlot(instance.sourceNodes[row.node]),
+                          ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                           bindings->camera[row.camera]);
             for (const DecalRow& row : t.decals)
                 SetDecal(target,
-                         NodeHandleSlot(instance.sourceNodes[row.node]),
+                         ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->decal[row.decal]);
         }
         // Only the new subtree is marked; no ResolveAndFixup_pages(),
@@ -321,7 +321,7 @@ class WorldSceneInstances {
             return false;
         // deleteSceneNodes only retires our root and descendants.
         // Surviving instance node slots (and their generations) never move.
-        deleteSceneNodes(target, {NodeHandleSlot(it->second.root)});
+        deleteSceneNodes(target, {::tour::transformhierarchy::NodeHandleSlot(it->second.root)});
         instances_.erase(it); // releases the instance's asset leases
         return true;
     }

@@ -47,7 +47,7 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
         liveScene.giCapturesGuid.clear();
         liveScene.giCapturesHash.clear();
         for (GiVolumeRow& _row : liveScene.tables.giVolumes) {
-            NodeId node = _row.node;
+            ::tour::transformhierarchy::NodeId node = _row.node;
             auto& def = _row.volume;
             def.bakeSource.clear();
             def.bakeGuid.clear();
@@ -2040,7 +2040,7 @@ uint32_t EditorApp::FindExportSettingsNode() const {
     // edits or referenced scenes, first wins like every consumer).
     uint32_t best = UINT32_MAX;
     for (const ExportRow& _row : scene.tables.exports) {
-        const NodeId n = _row.node;
+        const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& def = _row.settings;
         (void)def;
         if (n < scene.hierarchy.size() && n < best)

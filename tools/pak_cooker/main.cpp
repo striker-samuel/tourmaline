@@ -2553,7 +2553,7 @@ int Run(const PakArgs& c) {
             }
             // ---- GI volumes (giAsset kind givolume) ----
             for (const GiVolumeRow& row : sn.tables.giVolumes) {
-                const NodeId node = row.node;
+                const ::tour::transformhierarchy::NodeId node = row.node;
                 const SceneGiVolume& def = row.volume;
                 if (def.bakeSource.empty())
                     continue; // authored but never baked: embeds nothing

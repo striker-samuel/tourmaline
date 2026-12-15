@@ -422,7 +422,7 @@ void EditorApp::RecordBakeAssetsFromCook() {
         std::error_code gec;
         fs::create_directories(giDir, gec);
         for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.volume;
             const std::string stem = scene + "_givolume" + std::to_string(node);
             const fs::path cvPath = giDir / (stem + smvk::cook::kGivolumeExt);

@@ -35,7 +35,7 @@ void EnsureNodeRows(TransformHierarchy& scene) {
 // only ever point at a LIVE slot — range alone is not validity
 // anymore (a retired slot is in range but dead; SetX on it would
 // mint a row nothing can address once the slot is reused).
-bool NodeInRange(const TransformHierarchy& scene, NodeId node) {
+bool NodeInRange(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     return size_t(node) < scene.hierarchy.size() && IsLiveSlot(scene, node);
 }
 
@@ -210,7 +210,7 @@ void RebuildNodeRows(TransformHierarchy& scene) {
 
 // ---- mesh ----
 
-MeshRow* FindMesh(TransformHierarchy& scene, NodeId node) {
+MeshRow* FindMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].mesh;
@@ -220,7 +220,7 @@ MeshRow* FindMesh(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.meshes[rid];
 }
 
-const MeshRow* FindMesh(const TransformHierarchy& scene, NodeId node) {
+const MeshRow* FindMesh(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].mesh;
@@ -230,7 +230,7 @@ const MeshRow* FindMesh(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.meshes[rid];
 }
 
-bool SetMesh(TransformHierarchy& scene, NodeId node, uint32_t mesh) {
+bool SetMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t mesh) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -245,7 +245,7 @@ bool SetMesh(TransformHierarchy& scene, NodeId node, uint32_t mesh) {
     return true;
 }
 
-bool RemoveMesh(TransformHierarchy& scene, NodeId node) {
+bool RemoveMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].mesh;
@@ -257,7 +257,7 @@ bool RemoveMesh(TransformHierarchy& scene, NodeId node) {
     scene.tables.meshes[rid] = scene.tables.meshes.back();
     scene.tables.meshes.pop_back();
     if (size_t(rid) < scene.tables.meshes.size()) {
-        const NodeId moved = scene.tables.meshes[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.meshes[rid].node;
         scene.rowsForNode[moved].mesh = rid;
     }
     scene.rowsForNode[node].mesh = InvalidRow;
@@ -266,7 +266,7 @@ bool RemoveMesh(TransformHierarchy& scene, NodeId node) {
 
 // ---- material (independent of the mesh row — see scene_tables.h) ----
 
-MaterialRow* FindMaterial(TransformHierarchy& scene, NodeId node) {
+MaterialRow* FindMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].material;
@@ -276,7 +276,7 @@ MaterialRow* FindMaterial(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.materials[rid];
 }
 
-const MaterialRow* FindMaterial(const TransformHierarchy& scene, NodeId node) {
+const MaterialRow* FindMaterial(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].material;
@@ -286,7 +286,7 @@ const MaterialRow* FindMaterial(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.materials[rid];
 }
 
-bool SetMaterial(TransformHierarchy& scene, NodeId node, uint32_t material) {
+bool SetMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t material) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -299,7 +299,7 @@ bool SetMaterial(TransformHierarchy& scene, NodeId node, uint32_t material) {
     return true;
 }
 
-bool RemoveMaterial(TransformHierarchy& scene, NodeId node) {
+bool RemoveMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].material;
@@ -308,7 +308,7 @@ bool RemoveMaterial(TransformHierarchy& scene, NodeId node) {
     scene.tables.materials[rid] = scene.tables.materials.back();
     scene.tables.materials.pop_back();
     if (size_t(rid) < scene.tables.materials.size()) {
-        const NodeId moved = scene.tables.materials[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.materials[rid].node;
         scene.rowsForNode[moved].material = rid;
     }
     scene.rowsForNode[node].material = InvalidRow;
@@ -317,7 +317,7 @@ bool RemoveMaterial(TransformHierarchy& scene, NodeId node) {
 
 // ---- light ----
 
-LightRow* FindLight(TransformHierarchy& scene, NodeId node) {
+LightRow* FindLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].light;
@@ -327,7 +327,7 @@ LightRow* FindLight(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.lights[rid];
 }
 
-const LightRow* FindLight(const TransformHierarchy& scene, NodeId node) {
+const LightRow* FindLight(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].light;
@@ -337,7 +337,7 @@ const LightRow* FindLight(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.lights[rid];
 }
 
-bool SetLight(TransformHierarchy& scene, NodeId node, uint32_t light) {
+bool SetLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t light) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -350,7 +350,7 @@ bool SetLight(TransformHierarchy& scene, NodeId node, uint32_t light) {
     return true;
 }
 
-bool RemoveLight(TransformHierarchy& scene, NodeId node) {
+bool RemoveLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].light;
@@ -359,7 +359,7 @@ bool RemoveLight(TransformHierarchy& scene, NodeId node) {
     scene.tables.lights[rid] = scene.tables.lights.back();
     scene.tables.lights.pop_back();
     if (size_t(rid) < scene.tables.lights.size()) {
-        const NodeId moved = scene.tables.lights[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.lights[rid].node;
         scene.rowsForNode[moved].light = rid;
     }
     scene.rowsForNode[node].light = InvalidRow;
@@ -368,7 +368,7 @@ bool RemoveLight(TransformHierarchy& scene, NodeId node) {
 
 // ---- camera ----
 
-CameraRow* FindCamera(TransformHierarchy& scene, NodeId node) {
+CameraRow* FindCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].camera;
@@ -378,7 +378,7 @@ CameraRow* FindCamera(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.cameras[rid];
 }
 
-const CameraRow* FindCamera(const TransformHierarchy& scene, NodeId node) {
+const CameraRow* FindCamera(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].camera;
@@ -388,7 +388,7 @@ const CameraRow* FindCamera(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.cameras[rid];
 }
 
-bool SetCamera(TransformHierarchy& scene, NodeId node, uint32_t camera) {
+bool SetCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t camera) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -401,7 +401,7 @@ bool SetCamera(TransformHierarchy& scene, NodeId node, uint32_t camera) {
     return true;
 }
 
-bool RemoveCamera(TransformHierarchy& scene, NodeId node) {
+bool RemoveCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].camera;
@@ -410,7 +410,7 @@ bool RemoveCamera(TransformHierarchy& scene, NodeId node) {
     scene.tables.cameras[rid] = scene.tables.cameras.back();
     scene.tables.cameras.pop_back();
     if (size_t(rid) < scene.tables.cameras.size()) {
-        const NodeId moved = scene.tables.cameras[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.cameras[rid].node;
         scene.rowsForNode[moved].camera = rid;
     }
     scene.rowsForNode[node].camera = InvalidRow;
@@ -419,7 +419,7 @@ bool RemoveCamera(TransformHierarchy& scene, NodeId node) {
 
 // ---- decal ----
 
-DecalRow* FindDecal(TransformHierarchy& scene, NodeId node) {
+DecalRow* FindDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].decal;
@@ -429,7 +429,7 @@ DecalRow* FindDecal(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.decals[rid];
 }
 
-const DecalRow* FindDecal(const TransformHierarchy& scene, NodeId node) {
+const DecalRow* FindDecal(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].decal;
@@ -439,7 +439,7 @@ const DecalRow* FindDecal(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.decals[rid];
 }
 
-bool SetDecal(TransformHierarchy& scene, NodeId node, uint32_t decal) {
+bool SetDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t decal) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -452,7 +452,7 @@ bool SetDecal(TransformHierarchy& scene, NodeId node, uint32_t decal) {
     return true;
 }
 
-bool RemoveDecal(TransformHierarchy& scene, NodeId node) {
+bool RemoveDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].decal;
@@ -461,7 +461,7 @@ bool RemoveDecal(TransformHierarchy& scene, NodeId node) {
     scene.tables.decals[rid] = scene.tables.decals.back();
     scene.tables.decals.pop_back();
     if (size_t(rid) < scene.tables.decals.size()) {
-        const NodeId moved = scene.tables.decals[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.decals[rid].node;
         scene.rowsForNode[moved].decal = rid;
     }
     scene.rowsForNode[node].decal = InvalidRow;
@@ -470,7 +470,7 @@ bool RemoveDecal(TransformHierarchy& scene, NodeId node) {
 
 // ---- gi volume (inline payload) ----
 
-GiVolumeRow* FindGiVolume(TransformHierarchy& scene, NodeId node) {
+GiVolumeRow* FindGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].giVolume;
@@ -480,7 +480,7 @@ GiVolumeRow* FindGiVolume(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.giVolumes[rid];
 }
 
-const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, NodeId node) {
+const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].giVolume;
@@ -490,7 +490,7 @@ const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.giVolumes[rid];
 }
 
-bool SetGiVolume(TransformHierarchy& scene, NodeId node, const SceneGiVolume& volume) {
+bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneGiVolume& volume) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -506,7 +506,7 @@ bool SetGiVolume(TransformHierarchy& scene, NodeId node, const SceneGiVolume& vo
     return true;
 }
 
-bool RemoveGiVolume(TransformHierarchy& scene, NodeId node) {
+bool RemoveGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].giVolume;
@@ -518,7 +518,7 @@ bool RemoveGiVolume(TransformHierarchy& scene, NodeId node) {
     scene.tables.giVolumes[rid] = std::move(scene.tables.giVolumes.back());
     scene.tables.giVolumes.pop_back();
     if (size_t(rid) < scene.tables.giVolumes.size()) {
-        const NodeId moved = scene.tables.giVolumes[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.giVolumes[rid].node;
         scene.rowsForNode[moved].giVolume = rid;
     }
     scene.rowsForNode[node].giVolume = InvalidRow;
@@ -527,7 +527,7 @@ bool RemoveGiVolume(TransformHierarchy& scene, NodeId node) {
 
 // ---- cubemap pin (inline payload) ----
 
-CubemapRow* FindCubemap(TransformHierarchy& scene, NodeId node) {
+CubemapRow* FindCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].cubemap;
@@ -537,7 +537,7 @@ CubemapRow* FindCubemap(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.cubemaps[rid];
 }
 
-const CubemapRow* FindCubemap(const TransformHierarchy& scene, NodeId node) {
+const CubemapRow* FindCubemap(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].cubemap;
@@ -547,7 +547,7 @@ const CubemapRow* FindCubemap(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.cubemaps[rid];
 }
 
-bool SetCubemap(TransformHierarchy& scene, NodeId node, const SceneCubemap& cubemap) {
+bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneCubemap& cubemap) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -563,7 +563,7 @@ bool SetCubemap(TransformHierarchy& scene, NodeId node, const SceneCubemap& cube
     return true;
 }
 
-bool RemoveCubemap(TransformHierarchy& scene, NodeId node) {
+bool RemoveCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].cubemap;
@@ -572,7 +572,7 @@ bool RemoveCubemap(TransformHierarchy& scene, NodeId node) {
     scene.tables.cubemaps[rid] = std::move(scene.tables.cubemaps.back());
     scene.tables.cubemaps.pop_back();
     if (size_t(rid) < scene.tables.cubemaps.size()) {
-        const NodeId moved = scene.tables.cubemaps[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.cubemaps[rid].node;
         scene.rowsForNode[moved].cubemap = rid;
     }
     scene.rowsForNode[node].cubemap = InvalidRow;
@@ -581,7 +581,7 @@ bool RemoveCubemap(TransformHierarchy& scene, NodeId node) {
 
 // ---- export settings (inline payload) ----
 
-ExportRow* FindExport(TransformHierarchy& scene, NodeId node) {
+ExportRow* FindExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].exportSettings;
@@ -591,7 +591,7 @@ ExportRow* FindExport(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.exports[rid];
 }
 
-const ExportRow* FindExport(const TransformHierarchy& scene, NodeId node) {
+const ExportRow* FindExport(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].exportSettings;
@@ -601,7 +601,7 @@ const ExportRow* FindExport(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.exports[rid];
 }
 
-bool SetExport(TransformHierarchy& scene, NodeId node, const SceneExportSettings& settings) {
+bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneExportSettings& settings) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -617,7 +617,7 @@ bool SetExport(TransformHierarchy& scene, NodeId node, const SceneExportSettings
     return true;
 }
 
-bool RemoveExport(TransformHierarchy& scene, NodeId node) {
+bool RemoveExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].exportSettings;
@@ -626,7 +626,7 @@ bool RemoveExport(TransformHierarchy& scene, NodeId node) {
     scene.tables.exports[rid] = std::move(scene.tables.exports.back());
     scene.tables.exports.pop_back();
     if (size_t(rid) < scene.tables.exports.size()) {
-        const NodeId moved = scene.tables.exports[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.exports[rid].node;
         scene.rowsForNode[moved].exportSettings = rid;
     }
     scene.rowsForNode[node].exportSettings = InvalidRow;
@@ -635,7 +635,7 @@ bool RemoveExport(TransformHierarchy& scene, NodeId node) {
 
 // ---- environment block (inline payload) ----
 
-EnvRow* FindEnv(TransformHierarchy& scene, NodeId node) {
+EnvRow* FindEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].env;
@@ -645,7 +645,7 @@ EnvRow* FindEnv(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.envs[rid];
 }
 
-const EnvRow* FindEnv(const TransformHierarchy& scene, NodeId node) {
+const EnvRow* FindEnv(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].env;
@@ -655,7 +655,7 @@ const EnvRow* FindEnv(const TransformHierarchy& scene, NodeId node) {
     return &scene.tables.envs[rid];
 }
 
-bool SetEnv(TransformHierarchy& scene, NodeId node, const SceneEnv& environment) {
+bool SetEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneEnv& environment) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -671,7 +671,7 @@ bool SetEnv(TransformHierarchy& scene, NodeId node, const SceneEnv& environment)
     return true;
 }
 
-bool RemoveEnv(TransformHierarchy& scene, NodeId node) {
+bool RemoveEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].env;
@@ -680,7 +680,7 @@ bool RemoveEnv(TransformHierarchy& scene, NodeId node) {
     scene.tables.envs[rid] = std::move(scene.tables.envs.back());
     scene.tables.envs.pop_back();
     if (size_t(rid) < scene.tables.envs.size()) {
-        const NodeId moved = scene.tables.envs[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.envs[rid].node;
         scene.rowsForNode[moved].env = rid;
     }
     scene.rowsForNode[node].env = InvalidRow;
@@ -689,7 +689,7 @@ bool RemoveEnv(TransformHierarchy& scene, NodeId node) {
 
 // ---- env volume (inline payload) ----
 
-EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, NodeId node) {
+EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].envVolume;
@@ -699,7 +699,7 @@ EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.envVolumes[rid];
 }
 
-const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, NodeId node) {
+const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].envVolume;
@@ -709,7 +709,7 @@ const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, NodeId node) 
     return &scene.tables.envVolumes[rid];
 }
 
-bool SetEnvVolume(TransformHierarchy& scene, NodeId node, const EnvVolume& volume) {
+bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const EnvVolume& volume) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -725,7 +725,7 @@ bool SetEnvVolume(TransformHierarchy& scene, NodeId node, const EnvVolume& volum
     return true;
 }
 
-bool RemoveEnvVolume(TransformHierarchy& scene, NodeId node) {
+bool RemoveEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].envVolume;
@@ -734,7 +734,7 @@ bool RemoveEnvVolume(TransformHierarchy& scene, NodeId node) {
     scene.tables.envVolumes[rid] = std::move(scene.tables.envVolumes.back());
     scene.tables.envVolumes.pop_back();
     if (size_t(rid) < scene.tables.envVolumes.size()) {
-        const NodeId moved = scene.tables.envVolumes[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.envVolumes[rid].node;
         scene.rowsForNode[moved].envVolume = rid;
     }
     scene.rowsForNode[node].envVolume = InvalidRow;
@@ -745,7 +745,7 @@ bool RemoveEnvVolume(TransformHierarchy& scene, NodeId node) {
 // string-carrying sounds list — the move-not-copy convention, see
 // SetGiVolume) ----
 
-AudioSourceRow* FindAudioSource(TransformHierarchy& scene, NodeId node) {
+AudioSourceRow* FindAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].audioSource;
@@ -755,7 +755,7 @@ AudioSourceRow* FindAudioSource(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.audioSources[rid];
 }
 
-const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, NodeId node) {
+const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].audioSource;
@@ -765,7 +765,7 @@ const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, NodeId no
     return &scene.tables.audioSources[rid];
 }
 
-bool SetAudioSource(TransformHierarchy& scene, NodeId node, const SceneAudioSource& source) {
+bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioSource& source) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -781,7 +781,7 @@ bool SetAudioSource(TransformHierarchy& scene, NodeId node, const SceneAudioSour
     return true;
 }
 
-bool RemoveAudioSource(TransformHierarchy& scene, NodeId node) {
+bool RemoveAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].audioSource;
@@ -790,7 +790,7 @@ bool RemoveAudioSource(TransformHierarchy& scene, NodeId node) {
     scene.tables.audioSources[rid] = std::move(scene.tables.audioSources.back());
     scene.tables.audioSources.pop_back();
     if (size_t(rid) < scene.tables.audioSources.size()) {
-        const NodeId moved = scene.tables.audioSources[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.audioSources[rid].node;
         scene.rowsForNode[moved].audioSource = rid;
     }
     scene.rowsForNode[node].audioSource = InvalidRow;
@@ -800,7 +800,7 @@ bool RemoveAudioSource(TransformHierarchy& scene, NodeId node) {
 // ---- audioRoom (the environmental-reverb volume association; a POD
 // inline payload — the plain copy twin of the audioSource set) ----
 
-AudioRoomRow* FindAudioRoom(TransformHierarchy& scene, NodeId node) {
+AudioRoomRow* FindAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].audioRoom;
@@ -810,7 +810,7 @@ AudioRoomRow* FindAudioRoom(TransformHierarchy& scene, NodeId node) {
     return &scene.tables.audioRooms[rid];
 }
 
-const AudioRoomRow* FindAudioRoom(const TransformHierarchy& scene, NodeId node) {
+const AudioRoomRow* FindAudioRoom(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].audioRoom;
@@ -820,7 +820,7 @@ const AudioRoomRow* FindAudioRoom(const TransformHierarchy& scene, NodeId node) 
     return &scene.tables.audioRooms[rid];
 }
 
-bool SetAudioRoom(TransformHierarchy& scene, NodeId node, const SceneAudioRoom& room) {
+bool SetAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioRoom& room) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -836,7 +836,7 @@ bool SetAudioRoom(TransformHierarchy& scene, NodeId node, const SceneAudioRoom& 
     return true;
 }
 
-bool RemoveAudioRoom(TransformHierarchy& scene, NodeId node) {
+bool RemoveAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].audioRoom;
@@ -845,7 +845,7 @@ bool RemoveAudioRoom(TransformHierarchy& scene, NodeId node) {
     scene.tables.audioRooms[rid] = std::move(scene.tables.audioRooms.back());
     scene.tables.audioRooms.pop_back();
     if (size_t(rid) < scene.tables.audioRooms.size()) {
-        const NodeId moved = scene.tables.audioRooms[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.audioRooms[rid].node;
         scene.rowsForNode[moved].audioRoom = rid;
     }
     scene.rowsForNode[node].audioRoom = InvalidRow;
@@ -853,19 +853,19 @@ bool RemoveAudioRoom(TransformHierarchy& scene, NodeId node) {
 }
 
 // ---- physics authoring association ----
-PhysicsBodyRow* FindPhysicsBody(TransformHierarchy& scene, NodeId node) {
+PhysicsBodyRow* FindPhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId id = scene.rowsForNode[node].body;
     return id == InvalidRow ? nullptr : &scene.tables.physicsBodies[id];
 }
-const PhysicsBodyRow* FindPhysicsBody(const TransformHierarchy& scene, NodeId node) {
+const PhysicsBodyRow* FindPhysicsBody(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId id = scene.rowsForNode[node].body;
     return id == InvalidRow ? nullptr : &scene.tables.physicsBodies[id];
 }
-bool SetPhysicsBody(TransformHierarchy& scene, NodeId node, const ScenePhysicsBody& body) {
+bool SetPhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ScenePhysicsBody& body) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -877,7 +877,7 @@ bool SetPhysicsBody(TransformHierarchy& scene, NodeId node, const ScenePhysicsBo
     scene.rowsForNode[node].body = RowId(scene.tables.physicsBodies.size() - 1);
     return true;
 }
-bool RemovePhysicsBody(TransformHierarchy& scene, NodeId node) {
+bool RemovePhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId id = scene.rowsForNode[node].body;
@@ -892,19 +892,19 @@ bool RemovePhysicsBody(TransformHierarchy& scene, NodeId node) {
 }
 
 // ---- spatial trigger association ----
-TriggerVolumeRow* FindTriggerVolume(TransformHierarchy& scene, NodeId node) {
+TriggerVolumeRow* FindTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].triggerVolume;
     return rid == InvalidRow ? nullptr : &scene.tables.triggerVolumes[rid];
 }
-const TriggerVolumeRow* FindTriggerVolume(const TransformHierarchy& scene, NodeId node) {
+const TriggerVolumeRow* FindTriggerVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].triggerVolume;
     return rid == InvalidRow ? nullptr : &scene.tables.triggerVolumes[rid];
 }
-bool SetTriggerVolume(TransformHierarchy& scene, NodeId node, const SceneTriggerVolume& trigger) {
+bool SetTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneTriggerVolume& trigger) {
     if (!NodeInRange(scene, node))
         return false;
     EnsureNodeRows(scene);
@@ -916,7 +916,7 @@ bool SetTriggerVolume(TransformHierarchy& scene, NodeId node, const SceneTrigger
     scene.rowsForNode[node].triggerVolume = RowId(scene.tables.triggerVolumes.size() - 1);
     return true;
 }
-bool RemoveTriggerVolume(TransformHierarchy& scene, NodeId node) {
+bool RemoveTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].triggerVolume;
@@ -932,7 +932,7 @@ bool RemoveTriggerVolume(TransformHierarchy& scene, NodeId node) {
 
 // ---- project-defined schema associations (node_schema.h) ----------
 
-const SchemaAssocRow* FindSchemaAssoc(const TransformHierarchy& scene, NodeId node) {
+const SchemaAssocRow* FindSchemaAssoc(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return nullptr;
     const RowId rid = scene.rowsForNode[node].schemaAssoc;
@@ -942,13 +942,13 @@ const SchemaAssocRow* FindSchemaAssoc(const TransformHierarchy& scene, NodeId no
     return &scene.tables.schemaAssocs[rid];
 }
 
-SchemaAssocRow* FindSchemaAssoc(TransformHierarchy& scene, NodeId node) {
+SchemaAssocRow* FindSchemaAssoc(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     return const_cast<SchemaAssocRow*>(
         FindSchemaAssoc(static_cast<const TransformHierarchy&>(scene), node));
 }
 
 bool SetSchemaAssoc(TransformHierarchy& scene,
-                    NodeId node,
+                    ::tour::transformhierarchy::NodeId node,
                     uint32_t schemaId,
                     std::vector<uint8_t> values) {
     if (!NodeInRange(scene, node))
@@ -968,7 +968,7 @@ bool SetSchemaAssoc(TransformHierarchy& scene,
     return true;
 }
 
-bool RemoveSchemaAssoc(TransformHierarchy& scene, NodeId node) {
+bool RemoveSchemaAssoc(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!NodeInRange(scene, node) || node >= scene.rowsForNode.size())
         return false;
     const RowId rid = scene.rowsForNode[node].schemaAssoc;
@@ -977,7 +977,7 @@ bool RemoveSchemaAssoc(TransformHierarchy& scene, NodeId node) {
     scene.tables.schemaAssocs[rid] = std::move(scene.tables.schemaAssocs.back());
     scene.tables.schemaAssocs.pop_back();
     if (size_t(rid) < scene.tables.schemaAssocs.size()) {
-        const NodeId moved = scene.tables.schemaAssocs[rid].node;
+        const ::tour::transformhierarchy::NodeId moved = scene.tables.schemaAssocs[rid].node;
         scene.rowsForNode[moved].schemaAssoc = rid;
     }
     scene.rowsForNode[node].schemaAssoc = InvalidRow;
@@ -991,27 +991,27 @@ void EnsureNodeMetadata(TransformHierarchy& scene) {
         scene.metadata.resize(scene.hierarchy.size());
 }
 
-uint32_t GetNodeNameIndex(const TransformHierarchy& scene, NodeId node) {
+uint32_t GetNodeNameIndex(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (node >= scene.metadata.size())
         return 0xFFFFFFFFu;
     return scene.metadata[node].name;
 }
 
-void SetNodeNameIndex(TransformHierarchy& scene, NodeId node, uint32_t nameIndex) {
+void SetNodeNameIndex(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t nameIndex) {
     if (size_t(node) >= scene.hierarchy.size())
         return;
     EnsureNodeMetadata(scene);
     scene.metadata[node].name = nameIndex;
 }
 
-const std::string& GetNodeUuid(const TransformHierarchy& scene, NodeId node) {
+const std::string& GetNodeUuid(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     static const std::string kEmpty;
     if (node >= scene.metadata.size())
         return kEmpty;
     return scene.metadata[node].uuid;
 }
 
-void SetNodeUuidRaw(TransformHierarchy& scene, NodeId node, const std::string& uuid) {
+void SetNodeUuidRaw(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const std::string& uuid) {
     if (size_t(node) >= scene.hierarchy.size())
         return;
     EnsureNodeMetadata(scene);
@@ -1020,7 +1020,7 @@ void SetNodeUuidRaw(TransformHierarchy& scene, NodeId node, const std::string& u
 // ---- all kinds at once (the node-deletion hook the editor/tour paths
 // adopt) ----
 
-bool RemoveNodeRows(TransformHierarchy& scene, NodeId node) {
+bool RemoveNodeRows(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     bool removed = false;
     removed |= RemoveMesh(scene, node);
     removed |= RemoveMaterial(scene, node);

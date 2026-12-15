@@ -67,18 +67,3 @@ inline constexpr NodeHandle PackNodeHandle(uint32_t slot, uint32_t gen) {
 }
 
 } // namespace tour::transformhierarchy
-
-// ---- GLOBAL compat aliases (the migration bridge; retire with the
-// call sites — the boundary scanner guards against NEW global
-// declarations, these are the tracked pre-existing set) ----
-using NodeId = tour::transformhierarchy::NodeId;
-using NodeHandle = tour::transformhierarchy::NodeHandle;
-using tour::transformhierarchy::kNodeGenBits;
-using tour::transformhierarchy::kNodeGenMask;
-using tour::transformhierarchy::kNodeInvalidHandle;
-using tour::transformhierarchy::kNodeSlotBits;
-using tour::transformhierarchy::kNodeSlotCountMax;
-using tour::transformhierarchy::kNodeSlotMask;
-using tour::transformhierarchy::NodeHandleGen;
-using tour::transformhierarchy::NodeHandleSlot;
-using tour::transformhierarchy::PackNodeHandle;

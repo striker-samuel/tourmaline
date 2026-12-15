@@ -62,33 +62,33 @@ constexpr RowId InvalidRow = 0xFFFFFFFFu;
 // instancing path can set a mesh with no material): two independent
 // maps became two independent tables, one owner per fact.
 struct MeshRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t mesh = 0xFFFFFFFFu;
 };
 
 // Node -> material association (the materialForNode override —
 // independent of any mesh row on the same node).
 struct MaterialRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t material = 0xFFFFFFFFu;
 };
 
 // Node -> light association (the owning WorldPage's lights pool index —
 // what lightForNode stores today).
 struct LightRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t light = 0xFFFFFFFFu;
 };
 
 // Node -> camera association (the owning WorldPage's cameras pool index).
 struct CameraRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t camera = 0xFFFFFFFFu;
 };
 
 // Node -> decal association (the owning WorldPage's decals pool index).
 struct DecalRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t decal = 0xFFFFFFFFu;
 };
 
@@ -103,13 +103,13 @@ struct DecalRow {
 
 // Node -> authored GI volume (was giVolumeForNode).
 struct GiVolumeRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneGiVolume volume{};
 };
 
 // Node -> authored cubemap capture pin (was cubemapForNode).
 struct CubemapRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneCubemap cubemap{};
 };
 
@@ -117,19 +117,19 @@ struct CubemapRow {
 // editor/cook-only — never packed into runtime content, preserved
 // behavior from the map era).
 struct ExportRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneExportSettings settings{};
 };
 
 // Node -> authored environment look block (was envForNode).
 struct EnvRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneEnv environment{};
 };
 
 // Node -> authored env-volume shape (was envVolumeForNode).
 struct EnvVolumeRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     EnvVolume volume{};
 };
 
@@ -138,7 +138,7 @@ struct EnvVolumeRow {
 // emitter is a node-local definition — no pool, the sounds list is
 // asset REFERENCES (the clips themselves are shared pak assets).
 struct AudioSourceRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneAudioSource source{};
 };
 
@@ -147,19 +147,19 @@ struct AudioSourceRow {
 // is a node-local definition — at most ONE per node (Set replaces),
 // independent of any GiVolumeRow on the same node.
 struct AudioRoomRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneAudioRoom room{};
 };
 
 // Node -> authored rigid-body and collider settings.
 struct PhysicsBodyRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     ScenePhysicsBody body{};
 };
 
 // Node -> optional spatial trigger component.
 struct TriggerVolumeRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     SceneTriggerVolume trigger{};
 };
 
@@ -173,7 +173,7 @@ struct TriggerVolumeRow {
 // the value block is a node-local definition, exactly like the audio
 // source. At most ONE schema association per node (Set replaces).
 struct SchemaAssocRow {
-    NodeId node = 0;
+    ::tour::transformhierarchy::NodeId node = 0;
     uint32_t schemaId = 0;       // the STABLE schema id (the pak's registry)
     std::vector<uint8_t> values; // the cooked value block
 };
@@ -261,96 +261,96 @@ void RebuildNodeRows(TransformHierarchy& scene);
 
 // Row access. Null when the node has no row of that kind (or the node
 // is out of range).
-MeshRow* FindMesh(TransformHierarchy& scene, NodeId node);
-const MeshRow* FindMesh(const TransformHierarchy& scene, NodeId node);
-MaterialRow* FindMaterial(TransformHierarchy& scene, NodeId node);
-const MaterialRow* FindMaterial(const TransformHierarchy& scene, NodeId node);
-LightRow* FindLight(TransformHierarchy& scene, NodeId node);
-const LightRow* FindLight(const TransformHierarchy& scene, NodeId node);
-CameraRow* FindCamera(TransformHierarchy& scene, NodeId node);
-const CameraRow* FindCamera(const TransformHierarchy& scene, NodeId node);
-DecalRow* FindDecal(TransformHierarchy& scene, NodeId node);
-const DecalRow* FindDecal(const TransformHierarchy& scene, NodeId node);
-GiVolumeRow* FindGiVolume(TransformHierarchy& scene, NodeId node);
-const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, NodeId node);
-CubemapRow* FindCubemap(TransformHierarchy& scene, NodeId node);
-const CubemapRow* FindCubemap(const TransformHierarchy& scene, NodeId node);
-ExportRow* FindExport(TransformHierarchy& scene, NodeId node);
-const ExportRow* FindExport(const TransformHierarchy& scene, NodeId node);
-EnvRow* FindEnv(TransformHierarchy& scene, NodeId node);
-const EnvRow* FindEnv(const TransformHierarchy& scene, NodeId node);
-EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, NodeId node);
-const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, NodeId node);
-AudioSourceRow* FindAudioSource(TransformHierarchy& scene, NodeId node);
-const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, NodeId node);
-AudioRoomRow* FindAudioRoom(TransformHierarchy& scene, NodeId node);
-PhysicsBodyRow* FindPhysicsBody(TransformHierarchy& scene, NodeId node);
-const PhysicsBodyRow* FindPhysicsBody(const TransformHierarchy& scene, NodeId node);
-TriggerVolumeRow* FindTriggerVolume(TransformHierarchy& scene, NodeId node);
-const TriggerVolumeRow* FindTriggerVolume(const TransformHierarchy& scene, NodeId node);
-const AudioRoomRow* FindAudioRoom(const TransformHierarchy& scene, NodeId node);
-SchemaAssocRow* FindSchemaAssoc(TransformHierarchy& scene, NodeId node);
-const SchemaAssocRow* FindSchemaAssoc(const TransformHierarchy& scene, NodeId node);
+MeshRow* FindMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const MeshRow* FindMesh(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+MaterialRow* FindMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const MaterialRow* FindMaterial(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+LightRow* FindLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const LightRow* FindLight(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+CameraRow* FindCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const CameraRow* FindCamera(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+DecalRow* FindDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const DecalRow* FindDecal(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+GiVolumeRow* FindGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const GiVolumeRow* FindGiVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+CubemapRow* FindCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const CubemapRow* FindCubemap(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+ExportRow* FindExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const ExportRow* FindExport(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+EnvRow* FindEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const EnvRow* FindEnv(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+EnvVolumeRow* FindEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const EnvVolumeRow* FindEnvVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+AudioSourceRow* FindAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const AudioSourceRow* FindAudioSource(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+AudioRoomRow* FindAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+PhysicsBodyRow* FindPhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const PhysicsBodyRow* FindPhysicsBody(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+TriggerVolumeRow* FindTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const TriggerVolumeRow* FindTriggerVolume(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const AudioRoomRow* FindAudioRoom(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+SchemaAssocRow* FindSchemaAssoc(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+const SchemaAssocRow* FindSchemaAssoc(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
 
 // Association mutators. At most one row per node per kind: Set REPLACES
 // the existing row (duplicate rejection with replacement semantics).
 // Returns false when the node index is invalid (>= node count); a Set
 // on a valid node always succeeds.
-bool SetMesh(TransformHierarchy& scene, NodeId node, uint32_t mesh);
-bool SetMaterial(TransformHierarchy& scene, NodeId node, uint32_t material);
-bool SetLight(TransformHierarchy& scene, NodeId node, uint32_t light);
-bool SetCamera(TransformHierarchy& scene, NodeId node, uint32_t camera);
-bool SetDecal(TransformHierarchy& scene, NodeId node, uint32_t decal);
-bool SetGiVolume(TransformHierarchy& scene, NodeId node, const SceneGiVolume& volume);
-bool SetCubemap(TransformHierarchy& scene, NodeId node, const SceneCubemap& cubemap);
-bool SetExport(TransformHierarchy& scene, NodeId node, const SceneExportSettings& settings);
-bool SetEnv(TransformHierarchy& scene, NodeId node, const SceneEnv& environment);
-bool SetEnvVolume(TransformHierarchy& scene, NodeId node, const EnvVolume& volume);
-bool SetAudioSource(TransformHierarchy& scene, NodeId node, const SceneAudioSource& source);
-bool SetAudioRoom(TransformHierarchy& scene, NodeId node, const SceneAudioRoom& room);
-bool SetPhysicsBody(TransformHierarchy& scene, NodeId node, const ScenePhysicsBody& body);
-bool SetTriggerVolume(TransformHierarchy& scene, NodeId node, const SceneTriggerVolume& trigger);
+bool SetMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t mesh);
+bool SetMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t material);
+bool SetLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t light);
+bool SetCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t camera);
+bool SetDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t decal);
+bool SetGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneGiVolume& volume);
+bool SetCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneCubemap& cubemap);
+bool SetExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneExportSettings& settings);
+bool SetEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneEnv& environment);
+bool SetEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const EnvVolume& volume);
+bool SetAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioSource& source);
+bool SetAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneAudioRoom& room);
+bool SetPhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const ScenePhysicsBody& body);
+bool SetTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const SceneTriggerVolume& trigger);
 // The schema association (node_schema.h): the cooked value block is
 // stored verbatim — the schema id names the layout (the pak's
 // registry); `values` may be empty (defaults decode at read time).
 bool SetSchemaAssoc(TransformHierarchy& scene,
-                    NodeId node,
+                    ::tour::transformhierarchy::NodeId node,
                     uint32_t schemaId,
                     std::vector<uint8_t> values);
 
 // Removes the node's row of that kind (swap-and-pop + lookup repair).
 // Returns whether a row existed.
-bool RemoveMesh(TransformHierarchy& scene, NodeId node);
-bool RemoveMaterial(TransformHierarchy& scene, NodeId node);
-bool RemoveLight(TransformHierarchy& scene, NodeId node);
-bool RemoveCamera(TransformHierarchy& scene, NodeId node);
-bool RemoveDecal(TransformHierarchy& scene, NodeId node);
-bool RemoveGiVolume(TransformHierarchy& scene, NodeId node);
-bool RemoveCubemap(TransformHierarchy& scene, NodeId node);
-bool RemoveExport(TransformHierarchy& scene, NodeId node);
-bool RemoveEnv(TransformHierarchy& scene, NodeId node);
-bool RemoveEnvVolume(TransformHierarchy& scene, NodeId node);
-bool RemoveAudioSource(TransformHierarchy& scene, NodeId node);
-bool RemoveAudioRoom(TransformHierarchy& scene, NodeId node);
-bool RemovePhysicsBody(TransformHierarchy& scene, NodeId node);
-bool RemoveTriggerVolume(TransformHierarchy& scene, NodeId node);
-bool RemoveSchemaAssoc(TransformHierarchy& scene, NodeId node);
+bool RemoveMesh(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveMaterial(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveLight(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveCamera(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveDecal(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveGiVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveCubemap(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveExport(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveEnv(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveEnvVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveAudioSource(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveAudioRoom(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemovePhysicsBody(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveTriggerVolume(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+bool RemoveSchemaAssoc(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
 
 // ---- dense node metadata (name/uuid; see NodeMetadata) ----
 // Grows scene.metadata to the node count on demand (addNode does not
 // touch it — same lazy contract as rowsForNode).
 void EnsureNodeMetadata(TransformHierarchy& scene);
 // Name access (index into TransformHierarchy::nodeNames; UINT32_MAX = unnamed).
-uint32_t GetNodeNameIndex(const TransformHierarchy& scene, NodeId node);
-void SetNodeNameIndex(TransformHierarchy& scene, NodeId node, uint32_t nameIndex);
+uint32_t GetNodeNameIndex(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+void SetNodeNameIndex(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, uint32_t nameIndex);
 // Uuid access ("" = none).
-const std::string& GetNodeUuid(const TransformHierarchy& scene, NodeId node);
-void SetNodeUuidRaw(TransformHierarchy& scene, NodeId node, const std::string& uuid);
+const std::string& GetNodeUuid(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
+void SetNodeUuidRaw(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, const std::string& uuid);
 
 // Drops EVERY row the node holds (all kinds at once — the node-
 // deletion hook the editor/tour paths adopt). Returns
 // whether anything was removed.
-bool RemoveNodeRows(TransformHierarchy& scene, NodeId node);
+bool RemoveNodeRows(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
 
 } // namespace tour::transformhierarchy
 

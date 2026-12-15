@@ -35,7 +35,7 @@ EnvGridExtent ComputeEnvGridExtent(const TransformHierarchy& scene,
     // The env rows' LOOK blocks are irrelevant to the extent - only
     // each node's zone shape (transform + volume knobs) is.
     for (const EnvRow& envRow : scene.tables.envs) {
-        const NodeId node = envRow.node;
+        const ::tour::transformhierarchy::NodeId node = envRow.node;
         if (node >= scene.globalTransform.size())
             continue;
         uint32_t infMask = 0;
@@ -200,7 +200,7 @@ bool WorldEnvTiles::Build(const TransformHierarchy& scene,
         std::vector<NodeZone> nodeZones;
         nodeZones.reserve(scene.tables.envs.size());
         for (const EnvRow& envRow : scene.tables.envs) {
-            const NodeId node = envRow.node;
+            const ::tour::transformhierarchy::NodeId node = envRow.node;
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
                 continue;

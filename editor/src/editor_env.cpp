@@ -137,7 +137,7 @@ void EditorApp::DrawEnvPanel() {
         if (ImGui::Selectable("Editor default", m_envCurrent == UINT32_MAX))
             m_envCurrent = UINT32_MAX;
         for (const EnvRow& _row : m_world->m_hierarchy.tables.envs) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& env = _row.environment;
             const std::string label = "Node " + std::to_string(node);
             if (ImGui::Selectable(label.c_str(), m_envCurrent == node))
@@ -1187,7 +1187,7 @@ void EditorApp::DrawWorldPanel() {
         std::vector<uint32_t> cams;
         if (m_world) {
             for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
-                const NodeId n = _row.node;
+                const ::tour::transformhierarchy::NodeId n = _row.node;
                 cams.push_back(n);
             }
             std::sort(cams.begin(), cams.end());
@@ -1306,7 +1306,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
     std::vector<uint32_t> nodes;
     if (m_world) {
         for (const EnvRow& _row : m_world->m_hierarchy.tables.envs) {
-            const NodeId n = _row.node;
+            const ::tour::transformhierarchy::NodeId n = _row.node;
             nodes.push_back(n);
         }
         std::sort(nodes.begin(), nodes.end());
@@ -1323,7 +1323,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
         std::vector<uint32_t> vnodes;
         if (m_world) {
             for (const EnvVolumeRow& _row : m_world->m_hierarchy.tables.envVolumes) {
-                const NodeId n = _row.node;
+                const ::tour::transformhierarchy::NodeId n = _row.node;
                 vnodes.push_back(n);
             }
             std::sort(vnodes.begin(), vnodes.end());

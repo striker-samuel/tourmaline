@@ -1055,7 +1055,7 @@ int Run(Args& args) {
     // the plane weights carve the rotated hull.
     std::vector<GiVolumeSpecVolume> tourGiVolumes;
     for (const GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
-        const NodeId node = row.node;
+        const ::tour::transformhierarchy::NodeId node = row.node;
         const SceneGiVolume& def = row.volume;
         if (node >= cluster->m_hierarchy.globalTransform.size())
             continue;
@@ -1777,7 +1777,7 @@ int Run(Args& args) {
         std::vector<uint32_t> keys;
         uint32_t count = 0;
         for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-            const NodeId node = row.node;
+            const ::tour::transformhierarchy::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             if (count >= args.lmProbe)
                 break;

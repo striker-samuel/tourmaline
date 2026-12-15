@@ -119,21 +119,21 @@ void EditorApp::DisplaceCreatedUnderRef(size_t refIdx) {
     // root, so they never qualify.)
     std::vector<uint32_t> displaced;
     for (const LightRow& _row : m_world->m_hierarchy.tables.lights) {
-        const NodeId n = _row.node;
+        const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& li = _row.light;
         (void)li;
         if (CreatedLightIndex(n) >= 0 && underRef(n))
             displaced.push_back(n);
     }
     for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
-        const NodeId n = _row.node;
+        const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& cv = _row.volume;
         (void)cv;
         if (CreatedGiVolumeIndex(n) >= 0 && underRef(n))
             displaced.push_back(n);
     }
     for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
-        const NodeId n = _row.node;
+        const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& cm = _row.cubemap;
         (void)cm;
         if (CreatedCubemapIndex(n) >= 0 && underRef(n))

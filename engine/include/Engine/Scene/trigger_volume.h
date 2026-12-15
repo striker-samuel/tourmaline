@@ -28,7 +28,7 @@ struct TriggerEvent {
     enum class Type { Enter, Exit };
     Type type;
     uint64_t actorId;
-    NodeId node;
+    ::tour::transformhierarchy::NodeId node;
     std::string tag;
 };
 
@@ -43,7 +43,7 @@ class TriggerVolumeTracker {
                 Callback&& onEvent) {
         auto& active = active_[actorId];
         auto& fired = fired_[actorId];
-        std::unordered_set<NodeId> next;
+        std::unordered_set<::tour::transformhierarchy::NodeId> next;
         for (const TriggerVolumeRow& row : scene.tables.triggerVolumes) {
             if (!row.trigger.enabled || row.node >= scene.globalTransform.size())
                 continue;
@@ -62,7 +62,7 @@ class TriggerVolumeTracker {
                     fired.insert(row.node);
             }
         }
-        for (NodeId node : active) {
+        for (::tour::transformhierarchy::NodeId node : active) {
             if (next.contains(node))
                 continue;
             const TriggerVolumeRow* row = FindTriggerVolume(scene, node);
@@ -81,8 +81,8 @@ class TriggerVolumeTracker {
     }
 
   private:
-    std::unordered_map<uint64_t, std::unordered_set<NodeId>> active_;
-    std::unordered_map<uint64_t, std::unordered_set<NodeId>> fired_;
+    std::unordered_map<uint64_t, std::unordered_set<::tour::transformhierarchy::NodeId>> active_;
+    std::unordered_map<uint64_t, std::unordered_set<::tour::transformhierarchy::NodeId>> fired_;
 };
 
 } // namespace tour::transformhierarchy

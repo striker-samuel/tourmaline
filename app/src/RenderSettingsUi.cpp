@@ -2989,7 +2989,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     if (m_worldMapEnvVolumes && m_world) {
         const ::TransformHierarchy& scene = m_world->m_hierarchy;
         for (const EnvRow& envRow : scene.tables.envs) {
-            const NodeId node = envRow.node;
+            const ::tour::transformhierarchy::NodeId node = envRow.node;
             const tour::transformhierarchy::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
                 continue;
@@ -3064,7 +3064,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     if (m_worldMapGiVolumes && m_world) {
         const ::TransformHierarchy& scene = m_world->m_hierarchy;
         for (const GiVolumeRow& giRow : scene.tables.giVolumes) {
-            const NodeId node = giRow.node;
+            const ::tour::transformhierarchy::NodeId node = giRow.node;
             if (node >= scene.globalTransform.size())
                 continue;
             ++nGiVolumes;
@@ -3262,7 +3262,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         if (m_world) {
             uint32_t dd = 0;
             for (const DecalRow& decalRow : m_world->m_hierarchy.tables.decals) {
-                const NodeId node = decalRow.node;
+                const ::tour::transformhierarchy::NodeId node = decalRow.node;
                 if (++dd > 256)
                     break;
                 if (node >= m_world->m_hierarchy.globalTransform.size())

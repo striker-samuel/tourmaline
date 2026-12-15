@@ -678,7 +678,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
             staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
     }
 
-    using NodeId = ::NodeId;
+    using NodeId = ::tour::transformhierarchy::NodeId;
 
     // ---- Depth prepass: fills depth for tile min/max cull ----
     // Optional color: the SSSR thin G-buffer (oct normal + roughness +
@@ -1000,7 +1000,7 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
             staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
     }
 
-    using NodeId = ::NodeId;
+    using NodeId = ::tour::transformhierarchy::NodeId;
 
     // ---- Occluder depth: big solid occluders at crudest LOD ----
     // Own target (Clear): independent of the seed/full-depth state.

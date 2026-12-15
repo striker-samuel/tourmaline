@@ -2215,7 +2215,7 @@ void TestStaticBakeLights() {
         scene.localTransform[n] = g;
         scene.globalTransform[n] = g;
         const smvk::WorldPageLightHandle h = cluster->CreateLight(def);
-        SetLight(scene, NodeId(n), h.index());
+        SetLight(scene, ::tour::transformhierarchy::NodeId(n), h.index());
         return n;
     };
 
@@ -2311,14 +2311,14 @@ void TestStaticBakeLights() {
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
             const smvk::WorldPageLightHandle h = cluster2->CreateLight(spotDef);
-            SetLight(scene2, NodeId(n), h.index());
+            SetLight(scene2, ::tour::transformhierarchy::NodeId(n), h.index());
         }
         {
             const int n = addNode(scene2, 0, 1);
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
             const smvk::WorldPageLightHandle h = cluster2->CreateLight(sunDef);
-            SetLight(scene2, NodeId(n), h.index());
+            SetLight(scene2, ::tour::transformhierarchy::NodeId(n), h.index());
         }
         gi::GiTraceScene tsA, tsB;
         CollectStaticBakeLights(*cluster2, tsA); // engine-space default axis
@@ -3065,7 +3065,7 @@ void TestTraceSceneFromWorld() {
     sunDef.flags = SceneLight::kSceneLightFlag_Static;
     const auto lh = cluster->CreateLight(sunDef);
     const int n2 = addNode(cs, root, 1);
-    SetLight(cs, NodeId(n2), lh.index());
+    SetLight(cs, ::tour::transformhierarchy::NodeId(n2), lh.index());
     markAsChanged(cs, root);
     recalculateGlobalTransforms(cs);
 
@@ -3501,7 +3501,7 @@ void TestBakeInputHashFolds() {
         if (h.valid()) {
             if (uri)
                 cluster->RegisterLightUri(uri, h);
-            SetLight(cluster->m_hierarchy, NodeId(n), h.index());
+            SetLight(cluster->m_hierarchy, ::tour::transformhierarchy::NodeId(n), h.index());
         }
     };
     const std::string lightsBefore = smvk::gi::BakeLightsHash(*cluster);

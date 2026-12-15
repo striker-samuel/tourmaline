@@ -2876,7 +2876,7 @@ class WorldRenderer : public IRenderer {
     // orders these back-to-front; the legacy transparent leg skips exactly
     // these sources so every transparent surface is submitted once.
     struct GpuSceneTransparentSource {
-        NodeId node;
+        ::tour::transformhierarchy::NodeId node;
         uint32_t meshId;
         uint32_t materialId;
         // Resolved GPU-scene instance identity (for the GPU cull/depth path):
@@ -3509,10 +3509,10 @@ class WorldRenderer : public IRenderer {
     // from their world-space simplifier error projected to pixels at the
     // instance distance. Returns the LOD mesh (LOD0 fallback when disabled
     // or uncooked). `outLod` receives the selected index for stats.
-    smvk::StaticMesh* LodMeshForNode(NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
+    smvk::StaticMesh* LodMeshForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
     // Cheap LOD index for filter/direct split decisions (cached chains, no
     // mesh fetch). Returns 0 when LODs are disabled or uncooked.
-    uint32_t LodIndexForNode(NodeId node, uint32_t worldMesh) const;
+    uint32_t LodIndexForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh) const;
 
     // ---- Transparent list (AlphaMode::Blend + dithered) ---------------
     // Shared by Main's transparent leg and the SSR  redraw so
@@ -3523,7 +3523,7 @@ class WorldRenderer : public IRenderer {
     // the classic AlphaBlend leg; the pane pass passes false (its Max
     // blend is order-independent).
     struct TransparentDrawItem {
-        NodeId node;
+        ::tour::transformhierarchy::NodeId node;
         uint32_t meshId;
         uint32_t materialId;
         float dist2;
@@ -3604,7 +3604,7 @@ class WorldRenderer : public IRenderer {
     // geometry consumer, so shading and geometry always resolve off the
     // SAME level within a frame. Full-lit when LODs/shader-LODs are
     // disabled, uncooked, or the program is missing.
-    smvk::World::FarShading FarShadingForNode(NodeId node,
+    smvk::World::FarShading FarShadingForNode(::tour::transformhierarchy::NodeId node,
                                               uint32_t worldMesh,
                                               uint32_t material) const;
     // Far-level specialized lit twins (see ShaderLodQuality):

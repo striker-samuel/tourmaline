@@ -513,22 +513,22 @@ int main() {
         world.ResolveAndFixup_pages();
         CHECK(!world.meshLocations.empty());
         const uint32_t worldMesh = 0;
-        const NodeHandle first = world.AddNode();
-        const NodeHandle second = world.AddNode();
+        const ::tour::transformhierarchy::NodeHandle first = world.AddNode();
+        const ::tour::transformhierarchy::NodeHandle second = world.AddNode();
         CHECK(world.IsGameNode(first) && world.IsGameNode(second));
-        CHECK(SetMesh(world.m_hierarchy, NodeHandleSlot(first), worldMesh));
-        CHECK(SetMesh(world.m_hierarchy, NodeHandleSlot(second), worldMesh));
+        CHECK(SetMesh(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(first), worldMesh));
+        CHECK(SetMesh(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(second), worldMesh));
         world.RefreshRuntimeSceneCaches();
         RenderDatabase snapshot{};
         WorldSynchronizer sync{};
         const auto spawned = sync.Synchronize(world, snapshot);
         CHECK(spawned.created == 3 && spawned.meshesCreated == 1);
-        const SourceKey key1 = sync.SourceForNode(NodeHandleSlot(first));
-        const SourceKey key2 = sync.SourceForNode(NodeHandleSlot(second));
+        const SourceKey key1 = sync.SourceForNode(::tour::transformhierarchy::NodeHandleSlot(first));
+        const SourceKey key2 = sync.SourceForNode(::tour::transformhierarchy::NodeHandleSlot(second));
         const SourceKey authoredKey = sync.SourceForNode(uint32_t(authored));
         CHECK(key1.registration != 0 && key1.registration != authoredKey.registration);
         CHECK(key1.registration == key2.registration && key1.slot != key2.slot);
-        CHECK(key1.generation == NodeGenerationOf(world.m_hierarchy, NodeHandleSlot(first)));
+        CHECK(key1.generation == NodeGenerationOf(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(first)));
         CHECK(sync.Find(key1) && sync.Find(key2));
         const auto steady = sync.Synchronize(world, snapshot);
         CHECK(!steady.topologyReconciled && steady.created == 0);
@@ -547,12 +547,12 @@ int main() {
         const auto removed = sync.Synchronize(world, snapshot);
         CHECK(removed.retired == 1 && removed.meshesRetired == 0);
         CHECK(!sync.Find(key1) && sync.Find(key2));
-        const NodeHandle replacement = world.AddNode();
+        const ::tour::transformhierarchy::NodeHandle replacement = world.AddNode();
         CHECK(world.IsGameNode(replacement));
-        CHECK(SetMesh(world.m_hierarchy, NodeHandleSlot(replacement), worldMesh));
+        CHECK(SetMesh(world.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(replacement), worldMesh));
         world.RefreshRuntimeSceneCaches();
         const auto respawned = sync.Synchronize(world, snapshot);
-        const SourceKey replacementKey = sync.SourceForNode(NodeHandleSlot(replacement));
+        const SourceKey replacementKey = sync.SourceForNode(::tour::transformhierarchy::NodeHandleSlot(replacement));
         CHECK(respawned.created == 1 && respawned.meshesCreated == 0);
         CHECK(replacementKey != key1 && replacementKey.registration == key2.registration);
         CHECK(sync.Find(replacementKey) && !sync.Find(key1));
@@ -859,7 +859,7 @@ int main() {
     markAsChanged(scene, parent);
     CHECK(recalculateGlobalTransforms(scene));
     bool sawParent = false, sawChild = false;
-    for (NodeId n : scene.gpuSceneGlobalChanges) {
+    for (::tour::transformhierarchy::NodeId n : scene.gpuSceneGlobalChanges) {
         if (n == uint32_t(parent))
             sawParent = true;
         if (n == uint32_t(child))

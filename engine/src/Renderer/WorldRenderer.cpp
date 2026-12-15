@@ -9746,7 +9746,7 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
     size_t gpuCount = 0;
     for (size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
         const DecalRow& row = decalRows[rowIndex];
-        const NodeId node = row.node;
+        const ::tour::transformhierarchy::NodeId node = row.node;
         const uint32_t worldIdx = row.decal;
         if (gpuCount >= FP_MAX_DECALS)
             break;
@@ -11758,7 +11758,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
         return prog;
     };
-    auto drawNode = [&](NodeId node, uint32_t meshId, uint32_t materialId, uint32_t userData = 0) {
+    auto drawNode = [&](::tour::transformhierarchy::NodeId node, uint32_t meshId, uint32_t materialId, uint32_t userData = 0) {
         auto& model = self->m_world->m_hierarchy.globalTransform[node];
         smvk::StaticMesh* meshDesc = self->LodMeshForNode(node, meshId);
         if (!meshDesc)
@@ -12209,7 +12209,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     };
     const float flatExposure = self->FrameExposure();
     const float flatGain = (flatExposure > 1e-9f) ? 1.0f / flatExposure : 1.0f;
-    auto pushMeshDebugSkinTail = [&](uint32_t meshId, NodeId node) {
+    auto pushMeshDebugSkinTail = [&](uint32_t meshId, ::tour::transformhierarchy::NodeId node) {
         MeshDebugSkinTail tail{};
         static const bool noskin = [] {
             const char* e = std::getenv("TOURMALINE_KD_NOSKIN");
@@ -13155,7 +13155,7 @@ void WorldRenderer::DumpDeferredShadows(uint32_t frameIndex) {
 // pick the SAME level. TOURMALINE_LOD_HYSTERESIS>0 restores the sticky
 // anti-flicker band on the CPU legs (the GPU selector stays stateless
 // until persistent GPU LOD history lands).
-uint32_t WorldRenderer::LodIndexForNode(NodeId node, uint32_t worldMesh) const {
+uint32_t WorldRenderer::LodIndexForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh) const {
     if (!m_lodEnabled || !m_world)
         return 0;
     if (m_world->LodChainLength(worldMesh) <= 1)
@@ -13163,7 +13163,7 @@ uint32_t WorldRenderer::LodIndexForNode(NodeId node, uint32_t worldMesh) const {
     return m_world->LodIndexForNode(node, worldMesh, m_lodFrameInputs);
 }
 
-smvk::StaticMesh* WorldRenderer::LodMeshForNode(NodeId node, uint32_t worldMesh, uint32_t* outLod) {
+smvk::StaticMesh* WorldRenderer::LodMeshForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh, uint32_t* outLod) {
     if (outLod)
         *outLod = 0;
     smvk::StaticMesh* base = m_world->GetMesh(worldMesh);
@@ -13188,7 +13188,7 @@ smvk::StaticMesh* WorldRenderer::LodMeshForNode(NodeId node, uint32_t worldMesh,
 // lit, or default full-lit. Shares the halfrate LOD cache with every
 // geometry consumer, so shading and geometry always resolve off the
 // SAME level within a frame.
-smvk::World::FarShading WorldRenderer::FarShadingForNode(NodeId node,
+smvk::World::FarShading WorldRenderer::FarShadingForNode(::tour::transformhierarchy::NodeId node,
                                                          uint32_t worldMesh,
                                                          uint32_t material) const {
     if (!ShaderLodActive() || !m_world)
@@ -15454,7 +15454,7 @@ void WorldRenderer::UpdateEnvTiles(uint32_t currentFrame) {
         mixEnv(scene.defaultEnvironment);
         mixU32(scene.envAuthored ? 1u : 0u);
         for (const EnvRow& envRow : scene.tables.envs) {
-            const NodeId node = envRow.node;
+            const ::tour::transformhierarchy::NodeId node = envRow.node;
             mixU32(node);
             mixEnv(envRow.environment);
             // The OBB shape: the node's transform (position/rotation/
@@ -20231,7 +20231,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // CPU predicate and GPU mask originate in the SAME canonical source
     // snapshot, so Main/depth/filtered paths are exact complements.
     if (m_gpuSceneRasterDrawActive) {
-        fc.gpuRasterOwnsNode = [this](NodeId node) {
+        fc.gpuRasterOwnsNode = [this](::tour::transformhierarchy::NodeId node) {
             return m_gpuSceneRasterOwnership.OwnsGpu(m_gpuSceneSync.SourceForNode(node));
         };
     }
@@ -21498,8 +21498,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             !m_splitDisabled && !fc.ssrGbufferWanted;
     fc.gfxLodFilterable =
         depthSplit
-            ? std::function<bool(NodeId, uint32_t, uint32_t, uint32_t)>(
-                  [this](NodeId node, uint32_t worldMesh, uint32_t lodIdx, uint32_t material) {
+            ? std::function<bool(::tour::transformhierarchy::NodeId, uint32_t, uint32_t, uint32_t)>(
+                  [this](::tour::transformhierarchy::NodeId node, uint32_t worldMesh, uint32_t lodIdx, uint32_t material) {
                       // Shader-LOD far levels with non-default shading (vertex-lit
                       // substitution or quality specialization) draw direct in Main
                       // - the prepass must keep covering them.
@@ -21510,7 +21510,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                       return smvk::gfx::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lodIdx) !=
                              UINT32_MAX;
                   })
-            : std::function<bool(NodeId, uint32_t, uint32_t, uint32_t)>{};
+            : std::function<bool(::tour::transformhierarchy::NodeId, uint32_t, uint32_t, uint32_t)>{};
     // HZB source: ALWAYS hizDepth (the fixed-cost occluder fill above
     // is its only source; the renderDepth fallback path is gone). The
     // pyramid ALWAYS builds (the freeze is the only skip: the held

@@ -379,7 +379,7 @@ void AssetManager::UnloadAllMeshes() {
 
 smvk::MeshEntityHandle AssetManager::SpawnMesh(MeshHandle mesh,
                                                const glm::mat4& frame,
-                                               NodeId parent) {
+                                               ::tour::transformhierarchy::NodeId parent) {
     const Impl::MeshSlot* s = m_impl ? m_impl->MeshSlotOf(mesh) : nullptr;
     if (!s)
         return {};
@@ -714,7 +714,7 @@ bool World::NodeRef::SetMesh(app::MeshHandle mesh) const {
     const uint32_t worldMesh = owner_.gameAssets_->MeshWorldIndex(mesh);
     if (worldMesh == UINT32_MAX)
         return false;
-    if (!tour::transformhierarchy::SetMesh(owner_.m_hierarchy, NodeHandleSlot(handle_), worldMesh))
+    if (!tour::transformhierarchy::SetMesh(owner_.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle_), worldMesh))
         return false;
     owner_.gameMeshBindings_[handle_] = mesh.value;
     owner_.RefreshRuntimeSceneCaches();
@@ -725,7 +725,7 @@ bool World::NodeRef::RemoveMesh() const {
     if (!owner_.IsGameNode(handle_))
         return false;
     const bool removed =
-        tour::transformhierarchy::RemoveMesh(owner_.m_hierarchy, NodeHandleSlot(handle_));
+        tour::transformhierarchy::RemoveMesh(owner_.m_hierarchy, ::tour::transformhierarchy::NodeHandleSlot(handle_));
     owner_.gameMeshBindings_.erase(handle_);
     if (removed)
         owner_.RefreshRuntimeSceneCaches();

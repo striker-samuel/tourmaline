@@ -784,7 +784,7 @@ void EditorApp::DrawCookPanel() {
         ImGui::TextDisabled("captures (click to select): %zu/%zu baked", bakedCount, totalCount);
         int shown = 0;
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.cubemap;
             if (shown++ >= 12)
                 break;

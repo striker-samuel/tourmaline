@@ -3211,7 +3211,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
     // (fade = radius/2, the CLI pin rule). Appended after the CLI
     // --cubemap-extra-pos pins, same manifest semantics.
     for (const CubemapRow& row : cluster.m_hierarchy.tables.cubemaps) {
-        const NodeId node = row.node;
+        const ::tour::transformhierarchy::NodeId node = row.node;
         const SceneCubemap& def = row.cubemap;
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
@@ -5555,7 +5555,7 @@ int Run(const CookArgs& c) {
         uint32_t skipBlend = 0, skipInstanced = 0, skipNoMat = 0, skipDecal = 0, skipExcluded = 0,
                  skipSmall = 0, skipNoLm = 0, skipHidden = 0;
         for (const MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-            const NodeId node = row.node;
+            const ::tour::transformhierarchy::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             // Visibility overrides: hidden subtrees are not rendered, so
             // they take no lightmap charts (they still occlude/cast in

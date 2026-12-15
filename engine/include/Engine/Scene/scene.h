@@ -45,7 +45,7 @@ struct NodeLinks {
     int level = 0;
 };
 
-// NodeId: engine/include/Engine/Scene/scene_node_id.h (included above)
+// ::tour::transformhierarchy::NodeId: engine/include/Engine/Scene/scene_node_id.h (included above)
 // Cooked punctual light (KHR_lights_punctual import). Definitions live in
 // the owning WorldPage's lights pool (like meshes); the definition itself is
 // node-local (color/intensity/range/cones) and world position/direction
@@ -249,7 +249,7 @@ struct TransformHierarchy {
     void ResetForResolve(); // retain preallocated node storage
 
     // Bulk-loader/serializer backing arrays, not a per-frame mutation API.
-    // Live writers must use SetLocalTransform(NodeHandle) or explicitly
+    // Live writers must use SetLocalTransform(::tour::transformhierarchy::NodeHandle) or explicitly
     // MarkAllRootsChanged + recalculateGlobalTransforms after a bulk rewrite.
     // A World-level mesh/visibility binding change additionally requires
     // ResolveAndFixup_pages (rebuild drawItems + topology revision).
@@ -260,10 +260,10 @@ struct TransformHierarchy {
     std::vector<glm::dmat4> localTransformDouble, globalTransformDouble;
     std::vector<glm::mat4> localTransformFloatShadow;
 
-    std::vector<NodeId> changedAtThisFrame[MAX_NODE_LEVEL];
+    std::vector<::tour::transformhierarchy::NodeId> changedAtThisFrame[MAX_NODE_LEVEL];
     // Final global-transform writes, consumed by the GPU scene after
     // recalculation has cleared changedAtThisFrame. Single reader.
-    std::vector<NodeId> gpuSceneGlobalChanges;
+    std::vector<::tour::transformhierarchy::NodeId> gpuSceneGlobalChanges;
     // One pending bit per node, preventing unbounded journal growth if
     // multiple recalculations occur before the renderer consumes changes.
     std::vector<uint8_t> gpuSceneGlobalQueued;
@@ -382,7 +382,7 @@ struct TransformHierarchy {
     // the live World scene (ResolveAndFixup remaps). UINT32_MAX = none
     // (generic framing stands). Not to be confused with the per-viewport
     // editor look-through binding (view state, never persisted).
-    NodeId defaultCameraNode = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId defaultCameraNode = UINT32_MAX;
     // ACTIVE ENVIRONMENT (tour editorSettings env.current -> cook -> pak
     // v12): the selected env block node. The UI edits the live world's
     // resolved environment directly; scenes may carry MANY env blocks
@@ -391,7 +391,7 @@ struct TransformHierarchy {
     // remaps). UINT32_MAX = none (the default block renders). First valid
     // id across merged scenes wins (first scene loaded into the world
     // wins); the merged look resolves from it when present.
-    NodeId activeEnvironment = UINT32_MAX;
+    ::tour::transformhierarchy::NodeId activeEnvironment = UINT32_MAX;
 
     // Static-subtree specification. staticRoot[node] == 1 marks the root of
     // a subtree whose transforms are frozen after the initial build: those
@@ -502,12 +502,12 @@ inline bool IsLiveSlot(const TransformHierarchy& scene, uint32_t slot) {
 }
 // Node-id validity: range + alive (a retired/reused slot answers false
 // even though the index is in bounds — the whole point of 6b).
-inline bool IsNodeAlive(const TransformHierarchy& scene, NodeId node) {
+inline bool IsNodeAlive(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     return IsLiveSlot(scene, node);
 }
 // The slot's current generation (0 when untracked — matches a fresh slot).
-inline uint32_t NodeGenerationOf(const TransformHierarchy& scene, NodeId node) {
-    return (node < scene.nodeGeneration.size()) ? (scene.nodeGeneration[node] & kNodeGenMask) : 0u;
+inline uint32_t NodeGenerationOf(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
+    return (node < scene.nodeGeneration.size()) ? (scene.nodeGeneration[node] & ::tour::transformhierarchy::kNodeGenMask) : 0u;
 }
 // Live node count (slots minus holes; O(n) — writers/validators, not
 // hot paths).
@@ -517,16 +517,16 @@ uint32_t LiveNodeCount(const TransformHierarchy& scene);
 // generation it was minted at. Valid until the node retires — and
 // STAYS invalid after the slot is reused (the ABA guard the bare id
 // cannot give). See scene_node_id.h for the packing.
-inline NodeHandle MakeNodeHandle(const TransformHierarchy& scene, NodeId node) {
+inline ::tour::transformhierarchy::NodeHandle MakeNodeHandle(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
     if (!IsNodeAlive(scene, node))
-        return kNodeInvalidHandle;
-    return PackNodeHandle(node, NodeGenerationOf(scene, node));
+        return ::tour::transformhierarchy::kNodeInvalidHandle;
+    return ::tour::transformhierarchy::PackNodeHandle(node, NodeGenerationOf(scene, node));
 }
-inline bool NodeHandleValid(const TransformHierarchy& scene, NodeHandle handle) {
-    if (handle == kNodeInvalidHandle)
+inline bool NodeHandleValid(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle handle) {
+    if (handle == ::tour::transformhierarchy::kNodeInvalidHandle)
         return false;
-    const uint32_t slot = NodeHandleSlot(handle);
-    return IsLiveSlot(scene, slot) && NodeGenerationOf(scene, slot) == NodeHandleGen(handle);
+    const uint32_t slot = ::tour::transformhierarchy::NodeHandleSlot(handle);
+    return IsLiveSlot(scene, slot) && NodeGenerationOf(scene, slot) == ::tour::transformhierarchy::NodeHandleGen(handle);
 }
 
 // Slot-id compaction map for the serializers (the cooked format stays
@@ -550,7 +550,7 @@ void UnlinkNodeFromParent(TransformHierarchy& scene, int node);
 // every OTHER node are untouched. Does NOT touch World-level caches
 // (drawItems/flags/lod chains) — those are the caller's contract
 // (re-resolve, or clean the entries like the editor's uncreate paths).
-void RetireNodeSlot(TransformHierarchy& scene, NodeId node);
+void RetireNodeSlot(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
 
 // autoName (default true): allocation names the node "node<id>" (the
 // authoring invariant - importers may replace it). The cooked-blob parse
@@ -564,9 +564,9 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName = tr
 // Generation-checked scene transform mutation. The setter marks affected
 // descendants for the GPU-scene journal via the existing recalc path.
 // Returns false for a retired/stale handle without writing the new slot.
-bool SetLocalTransform(TransformHierarchy& scene, NodeHandle handle, const glm::mat4& transform);
-bool SetLocalTransform(TransformHierarchy& scene, NodeHandle handle, const glm::dmat4& transform);
-glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, NodeId node);
+bool SetLocalTransform(TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle handle, const glm::mat4& transform);
+bool SetLocalTransform(TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle handle, const glm::dmat4& transform);
+glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node);
 
 void markAsChanged(TransformHierarchy& scene, int node);
 // Dynamic-only variant: skips static nodes so frozen subtrees never enter
@@ -701,17 +701,17 @@ inline bool IsVisibleNode(const TransformHierarchy& scene, int node) {
 // slabs), while a legacy INFINITE scale component unbounds the whole
 // axis. A disabled volume covers nothing. True when `p` lands inside
 // the zone's (possibly unbounded) oriented box.
-bool ZoneCovers(const TransformHierarchy& scene, NodeId zone, const glm::vec3& p);
+bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, const glm::vec3& p);
 // The zone covering `p`: PRIORITY descending (the volume entry's priority
 // when present, else the look block's zonePriority), then smallest
 // bounded volume (innermost wins ties; an unbounded face/axis counts as
 // unbounded volume and loses against bounded zones); the node id breaks
 // remaining ties for determinism. UINT32_MAX = no zone covers the point
 // (the resolved default environment stands).
-NodeId ZoneAtPosition(const TransformHierarchy& scene, const glm::vec3& p);
+::tour::transformhierarchy::NodeId ZoneAtPosition(const TransformHierarchy& scene, const glm::vec3& p);
 // Effective priority of an env node: the volume entry wins when present,
 // else the look block's zonePriority (legacy zones).
-float ZonePriority(const TransformHierarchy& scene, NodeId zone, const SceneEnv& env);
+float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, const SceneEnv& env);
 
 // Marks node hidden (self flag; subtree effect via IsVisibleNode).
 // Grows the array if needed.
@@ -848,7 +848,7 @@ inline std::string getNodeName(const TransformHierarchy& scene, int node) {
         return {};
     if (node < 0 || size_t(node) >= scene.hierarchy.size())
         return {};
-    const uint32_t strID = GetNodeNameIndex(scene, NodeId(node));
+    const uint32_t strID = GetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(node));
     return (strID < scene.nodeNames.size()) ? scene.nodeNames[strID] : std::string();
 }
 
@@ -871,7 +871,7 @@ inline void setNodeName(TransformHierarchy& scene,
     const std::string unique = dedupe ? UniqueSiblingNodeName(scene, node, name) : name;
     uint32_t stringID = (uint32_t)scene.nodeNames.size();
     scene.nodeNames.push_back(unique);
-    SetNodeNameIndex(scene, NodeId(node), stringID);
+    SetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(node), stringID);
 }
 
 int getNodeLevel(const TransformHierarchy& scene, int n);

@@ -358,7 +358,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     };
     if (m_showLightGizmos) {
         for (const LightRow& _row : scene.tables.lights) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& li = _row.light;
             (void)li;
             if (node >= scene.globalTransform.size())
@@ -368,7 +368,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     }
     if (m_showGiVolumeGizmos) {
         for (const GiVolumeRow& _row : scene.tables.giVolumes) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.volume;
             (void)def;
             glm::vec3 mn, mx;
@@ -381,7 +381,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         // Audio rooms: pick by the OBB's center (the same shape decode
         // the gizmo draws).
         for (const tour::transformhierarchy::AudioRoomRow& _row : scene.tables.audioRooms) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             if (node >= scene.globalTransform.size())
                 continue;
             const tour::transformhierarchy::SpatialVolumeBox box =
@@ -393,7 +393,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     }
     if (m_showCubemapGizmos) {
         for (const CubemapRow& _row : scene.tables.cubemaps) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.cubemap;
             (void)def;
             if (node >= scene.globalTransform.size())

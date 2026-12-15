@@ -23,7 +23,7 @@ enum class RegionKind : uint8_t { Scene, PrefabInstance, Runtime };
 
 struct SceneRegion {
     uint64_t id = 0;
-    NodeHandle root = kNodeInvalidHandle;
+    ::tour::transformhierarchy::NodeHandle root = ::tour::transformhierarchy::kNodeInvalidHandle;
     RegionKind kind = RegionKind::Scene;
 };
 
@@ -32,10 +32,10 @@ class RegionRegistry {
     // Register an existing node as an ownership boundary. Returns 0 for an
     // invalid node or a root already registered with a live generation.
     // No scene topology is modified by this operation.
-    uint64_t Register(const TransformHierarchy& scene, NodeHandle root, RegionKind kind) {
+    uint64_t Register(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle root, RegionKind kind) {
         if (!NodeHandleValid(scene, root))
             return 0;
-        const NodeId slot = NodeHandleSlot(root);
+        const ::tour::transformhierarchy::NodeId slot = ::tour::transformhierarchy::NodeHandleSlot(root);
         auto it = byRoot_.find(slot);
         if (it != byRoot_.end()) {
             if (NodeHandleValid(scene, regions_[it->second].root))
@@ -61,7 +61,7 @@ class RegionRegistry {
 
     // Find the closest live region ancestor. Safe with retired slots:
     // a stale registered root is never reported for a reused node slot.
-    const SceneRegion* RegionOf(const TransformHierarchy& scene, NodeId node) const {
+    const SceneRegion* RegionOf(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) const {
         if (!IsNodeAlive(scene, node))
             return nullptr;
         size_t guard = 0;
@@ -75,7 +75,7 @@ class RegionRegistry {
             const int parent = scene.hierarchy[node].parent;
             if (parent < 0)
                 break;
-            node = static_cast<NodeId>(parent);
+            node = static_cast<::tour::transformhierarchy::NodeId>(parent);
         }
         return nullptr; // also handles malformed cyclic hierarchy
     }
@@ -91,7 +91,7 @@ class RegionRegistry {
     // The editor may freely reorganize a subtree INSIDE one region.
     // Moving a registered root, or moving a subtree across ownership
     // boundaries, requires an explicit content transfer instead.
-    bool CanReparent(const TransformHierarchy& scene, NodeId node, NodeId newParent) const {
+    bool CanReparent(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node, ::tour::transformhierarchy::NodeId newParent) const {
         if (!IsNodeAlive(scene, node) || !IsNodeAlive(scene, newParent))
             return false;
         if (byRoot_.contains(node)) {
@@ -122,18 +122,18 @@ class RegionRegistry {
 
   private:
     void EraseAt(size_t index) {
-        byRoot_.erase(NodeHandleSlot(regions_[index].root));
+        byRoot_.erase(::tour::transformhierarchy::NodeHandleSlot(regions_[index].root));
         const size_t last = regions_.size() - 1;
         if (index != last) {
             regions_[index] = regions_[last];
-            byRoot_[NodeHandleSlot(regions_[index].root)] = index;
+            byRoot_[::tour::transformhierarchy::NodeHandleSlot(regions_[index].root)] = index;
         }
         regions_.pop_back();
     }
 
     uint64_t nextId_ = 1;
     std::vector<SceneRegion> regions_;
-    std::unordered_map<NodeId, size_t> byRoot_;
+    std::unordered_map<::tour::transformhierarchy::NodeId, size_t> byRoot_;
 };
 
 } // namespace tour

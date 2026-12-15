@@ -970,7 +970,7 @@ int main() {
     // R9: THE GLOBAL-NAMESPACE GATE (the "no NEW globals" guard the
     // scene_node_id.h bridge comment promises). The global-namespace
     // cleanup (todo 8.4) moved the engine's globally-visible types
-    // (NodeId/scene tables/Camera/Input/BVH/DXC) into tour::(scene|
+    // (::tour::transformhierarchy::NodeId/scene tables/Camera/Input/BVH/DXC) into tour::(scene|
     // dxc...) and bridges them with GLOBAL compat re-exports — the
     // same transition mechanism as the smvk:: blocks in R7. This gate
     // freezes BOTH halves exactly:
@@ -997,7 +997,9 @@ int main() {
                                       // bridge (per-node "ignore SDF bake").
             {"Scene/scene_tables.h", 60, 0},
             {"Scene/scene_payloads.h", 13, 0},
-            {"Scene/scene_node_id.h", 11, 0},
+            // scene_node_id.h: the global NodeId/NodeHandle/PackNodeHandle
+            // bridge was retired (call sites now write
+            // ::tour::transformhierarchy::NodeId etc.); its R9 row is deleted.
             // The language-neutral C ABI surface (PR #74): C has no
             // namespaces, so the five opaque catalog types are global
             // by necessity. Reviewed exception - never grow.

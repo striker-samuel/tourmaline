@@ -1504,7 +1504,7 @@ void EditorApp::RecordGiProbeLatticePass(int vpIdx) {
         std::vector<uint32_t> nodes;
         nodes.reserve(m_world->m_hierarchy.tables.giVolumes.size());
         for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             nodes.push_back(node);
         }
         std::sort(nodes.begin(), nodes.end());

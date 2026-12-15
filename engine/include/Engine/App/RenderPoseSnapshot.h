@@ -56,17 +56,17 @@ class RenderPoseSnapshot {
 
   public:
     [[nodiscard]] static std::optional<RenderPoseSnapshot> Capture(
-        const TransformHierarchy& source, std::span<const NodeHandle> nodes,
+        const TransformHierarchy& source, std::span<const ::tour::transformhierarchy::NodeHandle> nodes,
         uint64_t tick) {
         RenderPoseSnapshot result;
         result.tick_ = tick;
         result.nodes_.reserve(nodes.size());
         result.poses_.reserve(nodes.size());
-        std::unordered_set<NodeHandle> unique;
-        for (NodeHandle handle : nodes) {
+        std::unordered_set<::tour::transformhierarchy::NodeHandle> unique;
+        for (::tour::transformhierarchy::NodeHandle handle : nodes) {
             if (!NodeHandleValid(source, handle) || !unique.insert(handle).second)
                 return std::nullopt;
-            const auto slot = NodeHandleSlot(handle);
+            const auto slot = ::tour::transformhierarchy::NodeHandleSlot(handle);
             glm::dmat4 m(source.localTransform[slot]);
             // Preserve authoritative double precision, unless a legacy
             // direct float write has not yet been synchronized.
@@ -84,22 +84,22 @@ class RenderPoseSnapshot {
     }
 
     [[nodiscard]] uint64_t Tick() const { return tick_; }
-    [[nodiscard]] std::span<const NodeHandle> Nodes() const { return nodes_; }
+    [[nodiscard]] std::span<const ::tour::transformhierarchy::NodeHandle> Nodes() const { return nodes_; }
 
     // Explicit, journal-producing publish to the presentation hierarchy.
     // Target handles are supplied by the app in the same logical order.
     // The source simulation hierarchy is not touched. Reparenting, births,
     // deaths and topology reconciliation are application responsibilities.
     [[nodiscard]] static bool PublishInterpolated(
-        TransformHierarchy& target, std::span<const NodeHandle> targetNodes,
+        TransformHierarchy& target, std::span<const ::tour::transformhierarchy::NodeHandle> targetNodes,
         const RenderPoseSnapshot& previous, const RenderPoseSnapshot& current,
         double alpha) {
         if (!std::isfinite(alpha) || alpha < 0.0 || alpha > 1.0 ||
             previous.nodes_ != current.nodes_ ||
             targetNodes.size() != current.poses_.size())
             return false;
-        std::unordered_set<NodeHandle> unique;
-        for (NodeHandle h : targetNodes)
+        std::unordered_set<::tour::transformhierarchy::NodeHandle> unique;
+        for (::tour::transformhierarchy::NodeHandle h : targetNodes)
             if (!NodeHandleValid(target, h) || !unique.insert(h).second)
                 return false;
         // Build all values before publishing; bad input is rejected before
@@ -130,7 +130,7 @@ class RenderPoseSnapshot {
 
   private:
     uint64_t tick_ = 0;
-    std::vector<NodeHandle> nodes_;
+    std::vector<::tour::transformhierarchy::NodeHandle> nodes_;
     std::vector<Pose> poses_;
 };
 

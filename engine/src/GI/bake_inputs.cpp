@@ -222,7 +222,7 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
     std::map<CellId, std::vector<std::string>> members;
     grid.meshCount = 0;
     for (const MeshRow& row : scene.tables.meshes) {
-        const NodeId node = row.node;
+        const ::tour::transformhierarchy::NodeId node = row.node;
         const WorldPageStaticMeshHandle meshHandle = cluster.staticMeshes.getHandle(row.mesh);
         if (!meshHandle.valid())
             continue;

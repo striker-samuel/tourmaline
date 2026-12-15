@@ -89,7 +89,7 @@ int main() {
     assert(GetView(bound, Semantic::NodeLinks).ownership == Ownership::External);
     assert(GetView(bound, Semantic::LocalTransform).capacity == 8);
 
-    const NodeHandle childHandle = MakeNodeHandle(bound, child);
+    const ::tour::transformhierarchy::NodeHandle childHandle = MakeNodeHandle(bound, child);
     glm::mat4 translated(1.0f);
     translated[3].x = 7.0f;
     assert(SetLocalTransform(bound, childHandle, translated));

@@ -1122,9 +1122,9 @@ void TestProjectScenes() {
     // An imported/additive scene node is also a World node. The runtime
     // TRS API must not depend on World::AddNode game-node registration.
     {
-        const NodeHandle imported = MakeNodeHandle(world.m_hierarchy, NodeId(0));
+        const ::tour::transformhierarchy::NodeHandle imported = MakeNodeHandle(world.m_hierarchy, ::tour::transformhierarchy::NodeId(0));
         const glm::vec3 moved(7.f, 8.f, 9.f);
-        Check(imported != kNodeInvalidHandle && world[imported].SetPosition(moved) &&
+        Check(imported != ::tour::transformhierarchy::kNodeInvalidHandle && world[imported].SetPosition(moved) &&
                   glm::distance(glm::vec3(world.m_hierarchy.localTransform[0][3]), moved) < 1e-4f,
               "pscenes.imported-world-node-set-position");
     }
@@ -1634,8 +1634,8 @@ void TestAssetManager() {
         std::string wErr;
         Check(world.LoadMesh(0x3000, wErr) == tree && wErr.empty(),
               "am.world-loadmesh-catalog-key");
-        const NodeHandle gameNode = world.AddNode();
-        const NodeId gameSlot = NodeHandleSlot(gameNode);
+        const ::tour::transformhierarchy::NodeHandle gameNode = world.AddNode();
+        const ::tour::transformhierarchy::NodeId gameSlot = ::tour::transformhierarchy::NodeHandleSlot(gameNode);
         Check(world.IsGameNode(gameNode) && !FindMesh(world.m_hierarchy, gameSlot),
               "am.world-addnode-empty");
         const glm::vec3 testPosition(3.f, 4.f, 5.f);

@@ -166,7 +166,7 @@ uint32_t EditorApp::FindCameraNode() const {
         return UINT32_MAX;
     uint32_t best = UINT32_MAX;
     for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
-        const NodeId node = _row.node;
+        const ::tour::transformhierarchy::NodeId node = _row.node;
         const auto& ci = _row.camera;
         (void)ci;
         if (node < m_world->m_hierarchy.hierarchy.size() && (best == UINT32_MAX || node < best))
@@ -195,7 +195,7 @@ void EditorApp::RebuildCookedLights() {
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
     for (const LightRow& _row : scene.tables.lights) {
-        const NodeId n = _row.node;
+        const ::tour::transformhierarchy::NodeId n = _row.node;
         const auto& li = _row.light;
         nodes.push_back(n);
     }

@@ -364,7 +364,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     if (lightSetVisible && m_showLightGizmos && !m_world->m_hierarchy.tables.lights.empty()) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
         for (const LightRow& _row : m_world->m_hierarchy.tables.lights) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& li = _row.light;
             if (node >= m_world->m_hierarchy.hierarchy.size() ||
                 node >= m_world->m_hierarchy.globalTransform.size())
@@ -512,7 +512,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             return glm::vec3(r + m, g + m, b + m);
         };
         for (const GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.volume;
             glm::vec3 corners[8];
             if (!GiVolumeBoxCorners(node, corners))
@@ -551,7 +551,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     if (lightSetVisible && m_showAudioRoomGizmos && !m_world->m_hierarchy.tables.audioRooms.empty()) {
         for (const tour::transformhierarchy::AudioRoomRow& _row :
              m_world->m_hierarchy.tables.audioRooms) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.room;
             if (node >= m_world->m_hierarchy.globalTransform.size())
                 continue;
@@ -629,7 +629,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     if (lightSetVisible && m_showCubemapGizmos && !m_world->m_hierarchy.tables.cubemaps.empty()) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& def = _row.cubemap;
             if (node >= m_world->m_hierarchy.hierarchy.size() ||
                 node >= m_world->m_hierarchy.globalTransform.size())
@@ -673,7 +673,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
         const ViewportRect& ar = m_viewports[m_activeVp].rect;
         const float aspect = ar.h > 0.0f ? ar.w / ar.h : 16.0f / 9.0f;
         for (const CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
-            const NodeId node = _row.node;
+            const ::tour::transformhierarchy::NodeId node = _row.node;
             const auto& ci = _row.camera;
             const ::SceneCamera* C = FindNodeCamera(node);
             if (!C || node >= m_world->m_hierarchy.hierarchy.size() ||

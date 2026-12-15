@@ -56,7 +56,7 @@ int main() {
     glm::dmat4 local(1.0);
     local[3][0] = 3.0;
     CHECK(tour::transformhierarchy::SetLocalTransform(
-        source, MakeNodeHandle(source, NodeId(child)), local));
+        source, MakeNodeHandle(source, ::tour::transformhierarchy::NodeId(child)), local));
 
     tour::World world;
     CHECK(world.SetActiveMapIdentity(100));
@@ -67,11 +67,11 @@ int main() {
     const auto* ai = world.worldSceneInstances.Find(a);
     CHECK(ai && ai->assets.size() == 2);
     CHECK(world.regions.Find(ai->region, world.m_hierarchy) != nullptr);
-    const NodeHandle firstRoot = ai->root;
-    const NodeHandle firstChild = ai->sourceNodes[size_t(child)];
+    const ::tour::transformhierarchy::NodeHandle firstRoot = ai->root;
+    const ::tour::transformhierarchy::NodeHandle firstChild = ai->sourceNodes[size_t(child)];
     CHECK(NodeHandleValid(world.m_hierarchy, firstChild));
-    CHECK(world.m_hierarchy.hierarchy[NodeHandleSlot(firstChild)].parent ==
-          int(NodeHandleSlot(ai->sourceNodes[size_t(sr)])));
+    CHECK(world.m_hierarchy.hierarchy[::tour::transformhierarchy::NodeHandleSlot(firstChild)].parent ==
+          int(::tour::transformhierarchy::NodeHandleSlot(ai->sourceNodes[size_t(sr)])));
 
     glm::dmat4 secondFrame(1.0);
     secondFrame[3][0] = 128.0;
@@ -80,7 +80,7 @@ int main() {
     CHECK(b && b != a && world.worldSceneInstances.Count() == 2);
     CHECK(!world.SetActiveMapIdentity(101));
     const auto* bi = world.worldSceneInstances.Find(b);
-    const NodeHandle surviving = bi->sourceNodes[size_t(child)];
+    const ::tour::transformhierarchy::NodeHandle surviving = bi->sourceNodes[size_t(child)];
     CHECK(NodeHandleValid(world.m_hierarchy, surviving));
     CHECK(world.RetireSceneHierarchy(a));
     CHECK(!NodeHandleValid(world.m_hierarchy, firstRoot));
@@ -93,7 +93,7 @@ int main() {
     CHECK(!world.SetActiveMapIdentity(101));
     TransformHierarchy drawable;
     int meshNode = addNode(drawable, -1, 0);
-    CHECK(SetMesh(drawable, NodeId(meshNode), 0));
+    CHECK(SetMesh(drawable, ::tour::transformhierarchy::NodeId(meshNode), 0));
     const size_t before = world.m_hierarchy.hierarchy.size();
     CHECK(!world.InstantiateSceneHierarchy(drawable, 9010, glm::dmat4(1.0), {}, error));
     CHECK(error.find("binding") != std::string::npos);
@@ -110,12 +110,12 @@ int main() {
         remap.mesh = {77};
         TransformHierarchy drawable2;
         const int node = addNode(drawable2, -1, 0);
-        CHECK(SetMesh(drawable2, NodeId(node), 0));
+        CHECK(SetMesh(drawable2, ::tour::transformhierarchy::NodeId(node), 0));
         const uint64_t instance = direct.Instantiate(
             mappedTarget, regionStore, drawable2, 9020, glm::dmat4(1.0), {}, error, &remap);
         CHECK(instance != 0 && error.empty());
         if (const auto* inst = direct.Find(instance)) {
-            const NodeId mappedNode = NodeHandleSlot(inst->sourceNodes[size_t(node)]);
+            const ::tour::transformhierarchy::NodeId mappedNode = ::tour::transformhierarchy::NodeHandleSlot(inst->sourceNodes[size_t(node)]);
             const auto* binding = FindMesh(mappedTarget, mappedNode);
             CHECK(binding && binding->mesh == 77);
         } else
@@ -241,7 +241,7 @@ int main() {
         tour::World mapWorld;
         auto unsupported = std::make_shared<TransformHierarchy>();
         const int node = addNode(*unsupported, -1, 0);
-        CHECK(SetMesh(*unsupported, NodeId(node), 0));
+        CHECK(SetMesh(*unsupported, ::tour::transformhierarchy::NodeId(node), 0));
         wp::DirectMapSceneStreaming stream(
             mapWorld, [&](uint64_t, wp::DirectScenePayload& payload, std::string&) {
                 payload.scene = unsupported;

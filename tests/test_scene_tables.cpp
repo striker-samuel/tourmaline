@@ -9,7 +9,7 @@
 // derived rowsForNode index staying consistent with the tables.
 // Since Epoch 6b: the STABLE-SLOT contract — retirement without
 // renumbering, rows addressing live slots only, clean reuse, and the
-// generational NodeHandle ABA guard.
+// generational ::tour::transformhierarchy::NodeHandle ABA guard.
 //
 // Hand-rolled runner (the house convention): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
@@ -293,8 +293,8 @@ int main() {
         // Mutation boundary + dynamic multiple roots (with static siblings).
         TransformHierarchy s = MakeScene(3);
         MarkSubtreeStatic(s, 1);
-        const NodeHandle root0 = MakeNodeHandle(s, 0);
-        const NodeHandle root2 = MakeNodeHandle(s, 2);
+        const ::tour::transformhierarchy::NodeHandle root0 = MakeNodeHandle(s, 0);
+        const ::tour::transformhierarchy::NodeHandle root2 = MakeNodeHandle(s, 2);
         glm::mat4 moved0(1.0f), moved2(1.0f);
         moved0[3].x = 3.0f;
         moved2[3].x = 7.0f;
@@ -531,7 +531,7 @@ int main() {
         // ---- Epoch 6b: stable node slots + generations ----
         // (docs/scene_tables_migration.md) Handles survive deletion
         // without renumbering; rows only address LIVE slots; reuse
-        // starts clean; the generational NodeHandle guards the ABA case
+        // starts clean; the generational ::tour::transformhierarchy::NodeHandle guards the ABA case
         // (a stale handle must NOT resurrect across slot reuse).
         TransformHierarchy s;
         const int root = addNode(s, -1, 0);
@@ -542,7 +542,7 @@ int main() {
         SetLight(s, (uint32_t)b, 6);
         SetDecal(s, (uint32_t)aChild, 7);
         SetNodeUuidRaw(s, (uint32_t)a, "aabbccdd00112233");
-        const NodeHandle ha = MakeNodeHandle(s, (uint32_t)a);
+        const ::tour::transformhierarchy::NodeHandle ha = MakeNodeHandle(s, (uint32_t)a);
         Check(NodeHandleValid(s, ha), "handle valid at mint");
 
         // ---- delete a subtree: retire, NO renumber ----
@@ -560,7 +560,7 @@ int main() {
         Check(s.hierarchy[size_t(root)].firstChild == b && s.hierarchy[size_t(b)].nextSibling == -1,
               "survivor's sibling links repaired");
         Check(!NodeHandleValid(s, ha), "handle invalid after retirement");
-        Check(MakeNodeHandle(s, (uint32_t)a) == kNodeInvalidHandle,
+        Check(MakeNodeHandle(s, (uint32_t)a) == ::tour::transformhierarchy::kNodeInvalidHandle,
               "no handle mints for a dead slot");
 
         // ---- reuse: the freed slots return with bumped generations ----
@@ -623,7 +623,7 @@ int main() {
         // ONE mesh association per node; rebinding the mesh replaces
         // its row, retaining the node's generation and transform.
         TransformHierarchy s = MakeScene(2);
-        const NodeHandle node = MakeNodeHandle(s, 0);
+        const ::tour::transformhierarchy::NodeHandle node = MakeNodeHandle(s, 0);
         const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(7.0f, 8.0f, 9.0f));
         Check(SetLocalTransform(s, node, frame), "mesh-slot: set node-local transform");
         Check(SetMesh(s, 0, 12), "mesh-slot: initial assignment");

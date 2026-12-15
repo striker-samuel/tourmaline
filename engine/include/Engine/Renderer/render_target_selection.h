@@ -25,7 +25,7 @@ struct RenderSelection {
     std::vector<transformhierarchy::NodeHandle> exclude;
     bool includeDescendants = false; // Reserved: requires hierarchy-aware expansion.
 
-    // A caller must pass a validated, live World NodeHandle. A stale handle
+    // A caller must pass a validated, live World ::tour::transformhierarchy::NodeHandle. A stale handle
     // MUST NOT be treated as a match merely because its slot was recycled.
     bool Selects(transformhierarchy::NodeHandle handle, uint32_t nodeLayers) const {
         const auto contains = [handle](const std::vector<transformhierarchy::NodeHandle>& nodes) {

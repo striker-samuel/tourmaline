@@ -50,7 +50,7 @@ struct AppFrameContext : public smvk::FrameContext {
     // Canonical GPU raster owner for Main and prepass only. Empty when the
     // opt-in GPU raster did not prepare this flight. A skinned source remains
     // on the existing GPU-skinned legacy path.
-    std::function<bool(NodeId)> gpuRasterOwnsNode{};
+    std::function<bool(::tour::transformhierarchy::NodeId)> gpuRasterOwnsNode{};
     // GPU raster depth (and optional thin G-buffer) has already been
     // appended and cleared the targets; complementary legacy prepass Loads.
     bool gpuSceneDepthPrimed = false;
@@ -106,7 +106,7 @@ struct AppFrameContext : public smvk::FrameContext {
     // depth). The material rides along because the far-level shading
     // program is per-material data (see ShaderLodPolicy).
     // Cleared (null) for full-prepass frames.
-    std::function<bool(NodeId, uint32_t, uint32_t, uint32_t)> gfxLodFilterable{};
+    std::function<bool(::tour::transformhierarchy::NodeId, uint32_t, uint32_t, uint32_t)> gfxLodFilterable{};
     // Direct-path skin tail (default.vert.hlsl's 208..240 overlay): the
     // frame's deformed heap (0 = no skinned cluster this frame). The
     // Forward+ prepass and the occluder prepass push it per skinned draw

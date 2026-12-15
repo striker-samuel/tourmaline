@@ -1697,7 +1697,7 @@ void TestNodeSchemas() {
             std::memcpy(values.data() + f.offset,
                         f.defaultValue.data(),
                         std::min(f.defaultValue.size(), values.size() - f.offset));
-        Check(SetSchemaAssoc(c->m_hierarchy, NodeId(child), 3001, values), "schema.set-assoc");
+        Check(SetSchemaAssoc(c->m_hierarchy, ::tour::transformhierarchy::NodeId(child), 3001, values), "schema.set-assoc");
         smvk::PakWriter w;
         std::string serr;
         smvk::WorldPageSerializeStats stats;
@@ -2542,7 +2542,7 @@ void TestLodSelection() {
         // Node n1 sits at the origin scaled 3x; drive the eye instead of
         // the node: far eye (5000m) -> LOD1 in budget, near eye (100m)
         // -> LOD0 (err 1.5 projects ~19.5px).
-        NodeId rn = 0;
+        ::tour::transformhierarchy::NodeId rn = 0;
         for (const MeshRow& row : world.m_hierarchy.tables.meshes)
             rn = row.node; // the single renderable node
         LodFrameInputs in{};
@@ -3106,7 +3106,7 @@ void TestClusterSerializeCook() {
     Check(lh.valid(), "cook.light.handle");
     Check(cluster->RegisterLightUri("models/q.gltf#light.0", lh), "cook.light.uri");
     const int lightNode = addNode(cluster->m_hierarchy, root, 1);
-    SetLight(cluster->m_hierarchy, NodeId(lightNode), lh.index());
+    SetLight(cluster->m_hierarchy, ::tour::transformhierarchy::NodeId(lightNode), lh.index());
     setNodeName(cluster->m_hierarchy, lightNode, "LampNode");
 
     PakWriter writer;
@@ -3934,7 +3934,7 @@ void TestAudioSceneSection() {
         bells.gain = 1.5f;
         bells.loop = true;
         src.sounds.push_back(bells);
-        SetAudioSource(c->m_hierarchy, NodeId(emitter), src);
+        SetAudioSource(c->m_hierarchy, ::tour::transformhierarchy::NodeId(emitter), src);
         return c;
     };
     const std::string paths[1] = {"content/audio/bells.wav"};
@@ -4069,12 +4069,12 @@ void TestAudioRoomSection() {
         room.rt60 = 2.5f;
         room.damping = 0.7f;
         room.transitionSeconds = 0.5f;
-        ::tour::transformhierarchy::SetAudioRoom(c->m_hierarchy, NodeId(roomNode), room);
+        ::tour::transformhierarchy::SetAudioRoom(c->m_hierarchy, ::tour::transformhierarchy::NodeId(roomNode), room);
         // A second DISABLED room on the root exercises the flags bit.
         ::tour::transformhierarchy::SceneAudioRoom off;
         off.enabled = false;
         off.priority = 9;
-        ::tour::transformhierarchy::SetAudioRoom(c->m_hierarchy, NodeId(0), off);
+        ::tour::transformhierarchy::SetAudioRoom(c->m_hierarchy, ::tour::transformhierarchy::NodeId(0), off);
         return c;
     };
     {
@@ -4156,9 +4156,9 @@ void TestAudioRoomSection() {
                 Check(ParseSceneBlob(p, scene, nameOut, nullptr, perr) && perr.empty(),
                       "room.parse.round-trips");
                 const ::tour::transformhierarchy::AudioRoomRow* r1 =
-                    ::tour::transformhierarchy::FindAudioRoom(scene, NodeId(1));
+                    ::tour::transformhierarchy::FindAudioRoom(scene, ::tour::transformhierarchy::NodeId(1));
                 const ::tour::transformhierarchy::AudioRoomRow* r0 =
-                    ::tour::transformhierarchy::FindAudioRoom(scene, NodeId(0));
+                    ::tour::transformhierarchy::FindAudioRoom(scene, ::tour::transformhierarchy::NodeId(0));
                 Check(r1 && r1->room.enabled && r1->room.priority == 3 &&
                           r1->room.insideFade == 0.5f && r1->room.outsideFade == 1.0f &&
                           r1->room.wet == 0.4f && r1->room.rt60 == 2.5f &&

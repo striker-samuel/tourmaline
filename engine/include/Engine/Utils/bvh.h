@@ -227,7 +227,7 @@ inline BvhTree treeFromScene(const TransformHierarchy& scene,
         if (filter && !filter((uint32_t)i))
             continue;
 
-        const MeshRow* meshRow = FindMesh(scene, NodeId(i));
+        const MeshRow* meshRow = FindMesh(scene, ::tour::transformhierarchy::NodeId(i));
         if (!meshRow)
             continue;
 
