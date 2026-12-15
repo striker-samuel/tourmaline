@@ -16,7 +16,7 @@
 #include <glm/glm.hpp>
 #include <span>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 // Six signed LOCAL axes (+X,-X,+Y,-Y,+Z,-Z). Each value is in [0,1]:
 // 1 = unoccluded sky, 0 = fully blocked. These are visibility factors,
@@ -128,4 +128,4 @@ struct AmbientMaskVolume {
     return std::min(a, b);
 }
 
-} // namespace tour::transformhierarchy
+} // namespace tour

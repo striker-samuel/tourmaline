@@ -310,7 +310,7 @@ void RuntimeProcedurals::ApplyRuntimeProceduralRequest() {
         if (m_runtimeProcNode != UINT32_MAX) {
             RemoveMesh(dyn.m_hierarchy, m_runtimeProcNode);
             RemoveMaterial(dyn.m_hierarchy, m_runtimeProcNode);
-            ::tour::transformhierarchy::RetireNodeSlot(dyn.m_hierarchy, m_runtimeProcNode);
+            ::tour::RetireNodeSlot(dyn.m_hierarchy, m_runtimeProcNode);
             m_retired.push_back({m_runtimeProcMesh, m_runtimeProcMaterial});
         }
         m_runtimeProcNode = uint32_t(node);
@@ -327,7 +327,7 @@ void RuntimeProcedurals::ApplyRuntimeProceduralRequest() {
             return;
         RemoveMesh(dyn.m_hierarchy, m_runtimeProcNode);
         RemoveMaterial(dyn.m_hierarchy, m_runtimeProcNode);
-        ::tour::transformhierarchy::RetireNodeSlot(dyn.m_hierarchy, m_runtimeProcNode);
+        ::tour::RetireNodeSlot(dyn.m_hierarchy, m_runtimeProcNode);
         m_runtimeProcNode = UINT32_MAX;
         m_retired.push_back({m_runtimeProcMesh, m_runtimeProcMaterial});
     }
@@ -339,7 +339,7 @@ void RuntimeProcedurals::ApplyRuntimeProceduralRequest() {
 }
 
 // Queued by ImGui during the last frame, applied at the frame boundary
-// like the fixture request. Spawns a REAL ::tour::transformhierarchy::SceneLight spot (dynamic
+// like the fixture request. Spawns a REAL ::tour::SceneLight spot (dynamic
 // cluster) at the camera, aimed along the camera's forward — no
 // renderer-synthetic crowd, so it rides authored light selection,
 // shadows and per-tile lists exactly like an editor spot.
@@ -363,18 +363,18 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         const int node = addNode(dyn.m_hierarchy, -1, 0);
         if (node < 0)
             return;
-        ::tour::transformhierarchy::SceneLight def{};
-        def.type = ::tour::transformhierarchy::SceneLight::Type::Spot;
+        ::tour::SceneLight def{};
+        def.type = ::tour::SceneLight::Type::Spot;
         def.color = m_spotColor;
         def.intensity = std::max(m_spotIntensity, 0.0f);
         def.range = std::max(m_spotRange, 0.0f);
         def.innerConeAngle = glm::radians(std::clamp(m_spotInnerDeg, 0.0f, 89.0f));
         def.outerConeAngle = glm::radians(std::clamp(m_spotOuterDeg, 0.0f, 89.0f));
-        def.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow;
+        def.flags = ::tour::SceneLight::kSceneLightFlag_CastShadow;
         def.name = "runtime_spot";
         const smvk::WorldPageLightHandle handle = dyn.CreateLight(std::move(def));
         if (!handle.valid()) {
-            ::tour::transformhierarchy::RetireNodeSlot(dyn.m_hierarchy, node);
+            ::tour::RetireNodeSlot(dyn.m_hierarchy, node);
             return;
         }
         dyn.m_hierarchy.localTransform[size_t(node)] = frame;
@@ -386,7 +386,7 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         if (m_runtimeSpotNode == UINT32_MAX)
             return;
         RemoveLight(dyn.m_hierarchy, m_runtimeSpotNode);
-        ::tour::transformhierarchy::RetireNodeSlot(dyn.m_hierarchy, m_runtimeSpotNode);
+        ::tour::RetireNodeSlot(dyn.m_hierarchy, m_runtimeSpotNode);
         dyn.lights.destroy(m_runtimeSpotLight);
         m_runtimeSpotNode = UINT32_MAX;
         m_runtimeSpotLight = {};

@@ -7,7 +7,7 @@
 
 #include <vector>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 struct StaticExportHierarchy {
     std::vector<NodeLinks> hierarchy;
@@ -18,13 +18,13 @@ struct StaticExportHierarchy {
 // Static subtrees have no runtime transform dependencies: emit each member
 // as an independent root with its complete authored world transform. Dynamic
 // nodes retain their hierarchy, including original sibling order.
-inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::transformhierarchy::TransformHierarchy& scene) {
+inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::TransformHierarchy& scene) {
     const size_t count = scene.hierarchy.size();
     StaticExportHierarchy out{
         scene.hierarchy, scene.localTransform, std::vector<uint8_t>(count, 0)};
     std::vector<uint8_t> flattened(count, 0);
     const auto live = [&](int n) {
-        return n >= 0 && size_t(n) < count && ::tour::transformhierarchy::IsLiveSlot(scene, uint32_t(n));
+        return n >= 0 && size_t(n) < count && ::tour::IsLiveSlot(scene, uint32_t(n));
     };
 
     // Recompute from local transforms instead of trusting globalTransform:
@@ -80,4 +80,4 @@ inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::transformh
     return out;
 }
 
-} // namespace tour::transformhierarchy
+} // namespace tour

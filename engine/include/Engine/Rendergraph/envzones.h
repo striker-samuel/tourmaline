@@ -8,8 +8,8 @@
 //
 // A zone is an env ENTITY (scene.envForNode) whose transform defines an
 // OBB: translation + rotation = placement, column lengths = half extents,
-// an INFINITE column or an ::tour::transformhierarchy::EnvVolume inf-mask face = an unbounded slab /
-// half-space (the exact contract lives in ::tour::transformhierarchy::ZoneCovers). The look rides the
+// an INFINITE column or an ::tour::EnvVolume inf-mask face = an unbounded slab /
+// half-space (the exact contract lives in ::tour::ZoneCovers). The look rides the
 // node's SceneEnv block.
 //
 // RUNTIME (the world-tile rework): the OBB-volume walk is RETIRED from the
@@ -19,7 +19,7 @@
 // shaders resolve a zone by TILE ADDRESS, not per-pixel OBB intersection.
 // The packers below remain the BAKE's core: Build() turns the scene's
 // zone tables into sorted EnvZoneGpu candidates, evaluates coverage via
-// the same ::tour::transformhierarchy::ZoneCovers-sanitized math, and rasterizes the winners. CPU
+// the same ::tour::ZoneCovers-sanitized math, and rasterizes the winners. CPU
 // helpers (EnvZoneFalloff/EnvZoneAt) stay the unit-testable mirror.
 //
 // Consumers: the terrain field (its ambient + fog blend per zone) and the
@@ -35,9 +35,9 @@
 // Forward (SceneEnv is Engine/Scene/scene_payloads.h's, tour::transformhierarchy; a
 // forward inside the namespace below would mint a DIFFERENT type).
 // The GLOBAL compat re-export that lived here is RETIRED (item 2, the
-// compat-layer cleanup): consumers spell ::tour::transformhierarchy::SceneEnv
+// compat-layer cleanup): consumers spell ::tour::SceneEnv
 // explicitly, and envzones' own signatures do too.
-namespace tour::transformhierarchy {
+namespace tour {
 struct SceneEnv;
 }
 
@@ -69,7 +69,7 @@ struct EnvZone {
 // common.hlsli). worldToLocal holds the ROWS of the sanitized inverse
 // frame (four float4, so the shader uses dot products and never depends
 // on HLSL/GLM matrix conventions). halfAndMask.xyz = asuint(half
-// extents), .w = the ::tour::transformhierarchy::EnvVolume inf-mask bits. shape = (priority,
+// extents), .w = the ::tour::EnvVolume inf-mask bits. shape = (priority,
 // blendWeight, blendRadius, reserved). sky/fog/vol mirror EnvZone.
 struct EnvZoneGpu {
     glm::vec4 worldToLocal[4]{};
@@ -82,8 +82,8 @@ struct EnvZoneGpu {
 static_assert(sizeof(EnvZoneGpu) == 144, "EnvZoneGpu: HLSL mirror");
 
 // Packs one authored zone. Returns false for an EMPTY zone (a flat finite
-// axis without an inf face - the same rule as ::tour::transformhierarchy::ZoneCovers). The frame is
-// sanitized exactly like ::tour::transformhierarchy::ZoneCovers: fully unbounded axes get unit columns
+// axis without an inf face - the same rule as ::tour::ZoneCovers). The frame is
+// sanitized exactly like ::tour::ZoneCovers: fully unbounded axes get unit columns
 // before the inverse (INF entries would poison it). Called by the
 // renderer's per-frame zone upload; also the unit-testable core.
 bool MakeEnvZoneGpu(const glm::mat4& transform,
@@ -118,7 +118,7 @@ bool EnvZoneAt(const std::vector<EnvZoneGpu>& zones,
 // volumetric extinction are absolute, volumetrics is a RATIO over the
 // pass base intensity (1 = global, 0 = off). The DEFAULT block derives
 // against ITSELF (the neutral base record).
-EnvZone DeriveZoneLook(const ::tour::transformhierarchy::SceneEnv& env,
-                       const ::tour::transformhierarchy::SceneEnv& base);
+EnvZone DeriveZoneLook(const ::tour::SceneEnv& env,
+                       const ::tour::SceneEnv& base);
 
 } // namespace smvk::envzones

@@ -2198,63 +2198,63 @@ void TestLmChartTransfer() {
     }
 }
 
-// Scene-authored static lights (::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) are
+// Scene-authored static lights (::tour::SceneLight::kSceneLightFlag_Static) are
 // bake sources: CollectStaticBakeLights converts spots/points to
 // GiTraceSpot NEE lights and seeds the bake sun from the first static
 // directional; unflagged lights are never baked.
 void TestStaticBakeLights() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster->m_hierarchy;
+    ::tour::TransformHierarchy& scene = cluster->m_hierarchy;
     addNode(scene, -1, 0); // root
 
-    auto addLightNode = [&](glm::vec3 pos, const ::tour::transformhierarchy::SceneLight& def) {
+    auto addLightNode = [&](glm::vec3 pos, const ::tour::SceneLight& def) {
         const int n = addNode(scene, 0, 1);
         glm::mat4 g(1.0f);
         g[3] = glm::vec4(pos, 1.0f);
         scene.localTransform[n] = g;
         scene.globalTransform[n] = g;
         const smvk::WorldPageLightHandle h = cluster->CreateLight(def);
-        SetLight(scene, ::tour::transformhierarchy::NodeId(n), h.index());
+        SetLight(scene, ::tour::NodeId(n), h.index());
         return n;
     };
 
     // Static spot at (0,2,0), identity rotation -> node -Z aims at
     // (0,0,-1) (same aim convention the runtime cooked path uses).
-    ::tour::transformhierarchy::SceneLight spotDef;
-    spotDef.type = ::tour::transformhierarchy::SceneLight::Type::Spot;
+    ::tour::SceneLight spotDef;
+    spotDef.type = ::tour::SceneLight::Type::Spot;
     spotDef.color = glm::vec3(1.0f, 0.5f, 0.25f);
     spotDef.intensity = 64.0f; // candela
     spotDef.range = 12.0f;
     spotDef.innerConeAngle = glm::radians(15.0f);
     spotDef.outerConeAngle = glm::radians(30.0f);
-    spotDef.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    spotDef.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(glm::vec3(0.0f, 2.0f, 0.0f), spotDef);
 
     // Static point at (0,5,0).
-    ::tour::transformhierarchy::SceneLight pointDef;
-    pointDef.type = ::tour::transformhierarchy::SceneLight::Type::Point;
+    ::tour::SceneLight pointDef;
+    pointDef.type = ::tour::SceneLight::Type::Point;
     pointDef.color = glm::vec3(0.25f, 0.5f, 1.0f);
     pointDef.intensity = 100.0f;
     pointDef.range = 6.0f;
-    pointDef.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    pointDef.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(glm::vec3(0.0f, 5.0f, 0.0f), pointDef);
 
     // UNFLAGGED spot: runtime-only, must never reach the bake.
-    ::tour::transformhierarchy::SceneLight dynDef;
-    dynDef.type = ::tour::transformhierarchy::SceneLight::Type::Spot;
+    ::tour::SceneLight dynDef;
+    dynDef.type = ::tour::SceneLight::Type::Spot;
     dynDef.intensity = 500.0f;
     addLightNode(glm::vec3(1.0f, 1.0f, 1.0f), dynDef);
 
     // Static directional: identity rotation -> emis (0,0,-1) -> sun
     // direction (0,0,1). A second static directional must NOT override.
-    ::tour::transformhierarchy::SceneLight sunDef;
-    sunDef.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
+    ::tour::SceneLight sunDef;
+    sunDef.type = ::tour::SceneLight::Type::Directional;
     sunDef.color = glm::vec3(1.0f, 0.95f, 0.9f);
     sunDef.intensity = 20000.0f; // lux
-    sunDef.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    sunDef.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(glm::vec3(0.0f, 10.0f, 0.0f), sunDef);
-    ::tour::transformhierarchy::SceneLight sunDef2 = sunDef;
+    ::tour::SceneLight sunDef2 = sunDef;
     sunDef2.intensity = 1.0f;
     sunDef2.color = glm::vec3(0.0f);
     addLightNode(glm::vec3(2.0f, 10.0f, 0.0f), sunDef2);
@@ -2302,7 +2302,7 @@ void TestStaticBakeLights() {
     {
         auto cluster2 = std::make_unique<smvk::WorldPage>(nullptr);
         cluster2->SetOfflineMode(true);
-        ::tour::transformhierarchy::TransformHierarchy& scene2 = cluster2->m_hierarchy;
+        ::tour::TransformHierarchy& scene2 = cluster2->m_hierarchy;
         addNode(scene2, -1, 0); // root
         glm::mat4 g =
             glm::mat4_cast(glm::quat(0.70710678118f, 0.0f, 0.70710678118f, 0.0f)); // rotY(90)
@@ -2311,14 +2311,14 @@ void TestStaticBakeLights() {
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
             const smvk::WorldPageLightHandle h = cluster2->CreateLight(spotDef);
-            SetLight(scene2, ::tour::transformhierarchy::NodeId(n), h.index());
+            SetLight(scene2, ::tour::NodeId(n), h.index());
         }
         {
             const int n = addNode(scene2, 0, 1);
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
             const smvk::WorldPageLightHandle h = cluster2->CreateLight(sunDef);
-            SetLight(scene2, ::tour::transformhierarchy::NodeId(n), h.index());
+            SetLight(scene2, ::tour::NodeId(n), h.index());
         }
         gi::GiTraceScene tsA, tsB;
         CollectStaticBakeLights(*cluster2, tsA); // engine-space default axis
@@ -3008,7 +3008,7 @@ void TestTraceSceneFromWorld() {
     cluster->SetOfflineMode(true); // retained uploads (the editor keeps
                                    // them ONLINE via SetRetainUploads -
                                    // same CPU mirror either way)
-    ::tour::transformhierarchy::TransformHierarchy& cs = cluster->m_hierarchy;
+    ::tour::TransformHierarchy& cs = cluster->m_hierarchy;
     const int root = addNode(cs, -1, 0);
     smvk::MeshData u;
     const float h = 2.0f;
@@ -3058,16 +3058,16 @@ void TestTraceSceneFromWorld() {
     lt[3] = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f); // lift the room +1 m
     cs.localTransform[n1] = lt;
     // A static directional sun (the light-location parity leg).
-    ::tour::transformhierarchy::SceneLight sunDef;
-    sunDef.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
+    ::tour::SceneLight sunDef;
+    sunDef.type = ::tour::SceneLight::Type::Directional;
     sunDef.color = glm::vec3(1.0f, 0.95f, 0.9f);
     sunDef.intensity = 20000.0f;
-    sunDef.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    sunDef.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     const auto lh = cluster->CreateLight(sunDef);
     const int n2 = addNode(cs, root, 1);
-    SetLight(cs, ::tour::transformhierarchy::NodeId(n2), lh.index());
-    ::tour::transformhierarchy::markAsChanged(cs, root);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(cs);
+    SetLight(cs, ::tour::NodeId(n2), lh.index());
+    ::tour::markAsChanged(cs, root);
+    ::tour::recalculateGlobalTransforms(cs);
 
     // The CLUSTER path (cook/GiBaker replay) — before the ownership move.
     GiSceneBuildOptions opts{};
@@ -3420,7 +3420,7 @@ void TestBakeInputHashFolds() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
-    ::tour::transformhierarchy::SceneGiVolume def{};
+    ::tour::SceneGiVolume def{};
     def.spacing = 1.0f;
     smvk::gi::BakeCellGrid grid = smvk::gi::BuildBakeCellGrid(*cluster);
     const glm::mat4 nodeGlobal = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f));
@@ -3492,7 +3492,7 @@ void TestBakeInputHashFolds() {
     // the env fields BakeEnvHash already folds, and the identity is the
     // registered uri, so an AUTHORED directional (any other uri - even
     // the same type/slot) still folds.
-    auto addLightNode = [&](const ::tour::transformhierarchy::SceneLight& def, const char* uri) {
+    auto addLightNode = [&](const ::tour::SceneLight& def, const char* uri) {
         const int n = addNode(cluster->m_hierarchy, 0, 1);
         cluster->m_hierarchy.localTransform[size_t(n)] = glm::mat4(1.0f);
         cluster->m_hierarchy.globalTransform[size_t(n)] = glm::mat4(1.0f);
@@ -3501,16 +3501,16 @@ void TestBakeInputHashFolds() {
         if (h.valid()) {
             if (uri)
                 cluster->RegisterLightUri(uri, h);
-            SetLight(cluster->m_hierarchy, ::tour::transformhierarchy::NodeId(n), h.index());
+            SetLight(cluster->m_hierarchy, ::tour::NodeId(n), h.index());
         }
     };
     const std::string lightsBefore = smvk::gi::BakeLightsHash(*cluster);
-    ::tour::transformhierarchy::SceneLight synth{};
-    synth.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
+    ::tour::SceneLight synth{};
+    synth.type = ::tour::SceneLight::Type::Directional;
     synth.color = glm::vec3(1.0f, 1.0f, 1.0f);
     synth.intensity = 6980.0f;
     synth.name = "WorldSun";
-    synth.flags = ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    synth.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(synth, "sun/world");
     Check(smvk::gi::BakeLightsHash(*cluster) == lightsBefore, "bakehash sun/world excluded");
     // The authored twin: same light, its own uri -> folds (an authored

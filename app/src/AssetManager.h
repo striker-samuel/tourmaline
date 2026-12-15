@@ -185,7 +185,7 @@ class AssetManager {
     // entity) kills it (the manager owns the RESOURCE, never the
     // instance). `parent` = the same resolved-hierarchy contract as
     // World::SpawnMeshFromNode.
-    smvk::MeshEntityHandle SpawnMesh(MeshHandle mesh, const glm::mat4& frame, ::tour::transformhierarchy::NodeId parent);
+    smvk::MeshEntityHandle SpawnMesh(MeshHandle mesh, const glm::mat4& frame, ::tour::NodeId parent);
 
     // ---- THE COMPILED-PLAN LANE (the static hot path) ----------------
     // Loads one mesh BY COMPILED PLAN (the private project_plans.h

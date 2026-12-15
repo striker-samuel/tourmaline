@@ -41,12 +41,12 @@ struct PakArgs {
     float overdraw = 1.05f;
     bool autoKtx = true;
     // SKIP the loose VFS bake-file discovery at assembly (-1 = the tour's
-    // exportSettings node decides — the ::tour::transformhierarchy::SceneExportSettings::ignoreVfs
+    // exportSettings node decides — the ::tour::SceneExportSettings::ignoreVfs
     // default; 0/1 = CLI-pinned, e.g. the editor passes the node's value
     // through here). On = the pak embeds ONLY the scene's own content
     // (meshes/materials/textures, blobs by path): no gi/ cubemap
     // manifests + KTX rows, no .sggi, no .givolumemanifest + .givolume rows, no
-    // bindings for them (see ::tour::transformhierarchy::SceneExportSettings::ignoreVfs).
+    // bindings for them (see ::tour::SceneExportSettings::ignoreVfs).
     int ignoreVfs = -1;
     // Level blob (see Engine/Asset/level.h): pack the scene + the baked
     // data into ONE levels/<name>.level blob. Empty = no level blob.

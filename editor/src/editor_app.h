@@ -13,7 +13,7 @@
 //   - move/rotate/scale them with a selection gizmo (highlight drawn as a
 //     wireframe overlay + AABB lines),
 //   - reassign materials per node (combo over all imported materials),
-//   - flag subtrees to skip lightmap baking (::tour::transformhierarchy::TransformHierarchy::noLightmap),
+//   - flag subtrees to skip lightmap baking (::tour::TransformHierarchy::noLightmap),
 //   - reparent nodes (drag&drop / detach),
 //   - undo/redo everything (CRUD command stack),
 //   - save it all to an ASCII .tour file (Maya-style, no blobs) and cook
@@ -380,7 +380,7 @@ inline constexpr uint8_t kModalAlt = 4;
 
 // ---------------------------------------------------------------------------
 // Cook settings — SESSION-ONLY (machine-local paths; the bake knobs live
-// on the scene's exportSettings NODE now: ::tour::transformhierarchy::SceneExportSettings, authored
+// on the scene's exportSettings NODE now: ::tour::SceneExportSettings, authored
 // in the inspector, persisted as createNode -at exportSettings +
 // setExportAttr tour verbs, consumed by Cook.exe off the replayed scene
 // and by the editor bakes through ExportCfg()). outPak/contentDir never
@@ -1566,7 +1566,7 @@ class EditorApp : public tour::App {
                              const glm::vec4& v4,
                              double num,
                              const std::string& text);
-    // Export-settings property channels — the ::tour::transformhierarchy::SceneExportSettings
+    // Export-settings property channels — the ::tour::SceneExportSettings
     // field names (see EditCmd::exportAttr) — the inspector's
     // before-state + live-write path for SetExportAttr. False when the
     // node is not the exportSettings node.
@@ -1595,7 +1595,7 @@ class EditorApp : public tour::App {
     // the scene carries none — transient: EnsureExportSettingsNode
     // auto-seeds on every scene open). Every bake knob consumer reads
     // this, never session state.
-    const ::tour::transformhierarchy::SceneExportSettings& ExportCfg() const;
+    const ::tour::SceneExportSettings& ExportCfg() const;
     // The AUTO-SEED (WorldSettings scaffold): every open scene carries
     // exactly one exportSettings node. Plain Do() (joins history, so
     // the save emits it like any create; undo removes it — the next
@@ -1605,7 +1605,7 @@ class EditorApp : public tour::App {
     // (every field via undoable SetExportAttr).
     void DrawExportSettingsSection(uint32_t node);
     // Created-exportSettings execution (ExecCmd cases): append/remove
-    // the world node + the node-local ::tour::transformhierarchy::SceneExportSettings payload.
+    // the world node + the node-local ::tour::SceneExportSettings payload.
     // ExecCreateExportSettings records the assigned id back into the
     // command (c.node).
     void DraftCreateExportSettings();
@@ -1625,7 +1625,7 @@ class EditorApp : public tour::App {
     // AudioSource property channels ("volume","spatial","playOnLoad",
     // "minDistance","maxDistance","name","position") — the inspector's
     // before-state + live-write path for SetAudioAttr. The payload is
-    // INLINE in the scene.tables.audioSources row (the ::tour::transformhierarchy::EnvVolumeRow
+    // INLINE in the scene.tables.audioSources row (the ::tour::EnvVolumeRow
     // pattern — NO pool indirection, unlike the camera lens); "name"
     // renames the NODE (the payload carries none), "position" rebuilds
     // the local TRS translate. False when the node is not an audio
@@ -1655,7 +1655,7 @@ class EditorApp : public tour::App {
                            bool loop);
     bool RemoveNodeAudioSound(uint32_t node,
                               const std::string& slotName,
-                              ::tour::transformhierarchy::AudioSoundRef& removedOut);
+                              ::tour::AudioSoundRef& removedOut);
     // Next free "AudioSource_N" over live node names (1-based) — the
     // UniqueCameraName pattern.
     std::string UniqueAudioSourceName() const;
@@ -1705,7 +1705,7 @@ class EditorApp : public tour::App {
     // AddAudioSound/RemoveAudioSound; pose via the transform gizmo).
     void DrawAudioSection(uint32_t node);
     // Created-audio-source execution (ExecCmd cases): append/remove the
-    // world node + the node-local ::tour::transformhierarchy::SceneAudioSource row (inline payload,
+    // world node + the node-local ::tour::SceneAudioSource row (inline payload,
     // NO pool — simpler than the camera create). ExecCreateAudioSource
     // records the assigned id back into the command (c.node), copies
     // audioDupFrom's live payload when set (DuplicateSelection), and
@@ -1714,14 +1714,14 @@ class EditorApp : public tour::App {
     void ExecCreateAudioSource(EditCmd& c);
     void ExecUncreateAudioSource(EditCmd& c);
     // Create menu: audio source at the active camera target (the
-    // DEFAULT ::tour::transformhierarchy::SceneAudioSource payload — spatial, 1/30 m distances;
+    // DEFAULT ::tour::SceneAudioSource payload — spatial, 1/30 m distances;
     // properties + sound slots edit in the inspector).
     void DraftCreateAudioSource();
     // Create menu: locator — a NAMED bare transform (no mesh, no light,
     // no pool entry — a game-code anchor; spawn points, trigger zones,
     // patrol markers, music regions). The tour verb is CreateTransform
     // (createNode -at transform); the runtime finds them by NAME
-    // (::tour::transformhierarchy::findNodeByName — the name IS the locator's identity).
+    // (::tour::findNodeByName — the name IS the locator's identity).
     void DraftCreateLocator();
     void DraftCreateSpatialVolume(); // generic transform with full box extents
     // SketchUp-style spatial-volume box brush: X width, Z depth, Y height.
@@ -1744,7 +1744,7 @@ class EditorApp : public tour::App {
     // by the outliner tag, the gizmo marker, and the click pick. NOTE:
     // imported empty group nodes ALSO match; they are the same concept
     // (a named anchor with no payload — the tag is honest for both).
-    static bool IsLocatorNode(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
+    static bool IsLocatorNode(const ::tour::TransformHierarchy& scene, uint32_t node);
     // First camera node in the live world, or UINT32_MAX (World panel,
     // viewport camera bindings).
     uint32_t FindCameraNode() const;
@@ -1755,12 +1755,12 @@ class EditorApp : public tour::App {
     // (influence radius 1.5 m; baked as a 'pin' row by the cook).
     void DraftCreateCubemap();
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
-    // node + node-local ::tour::transformhierarchy::SceneGiVolume definition. ExecCreateGiVolume records
+    // node + node-local ::tour::SceneGiVolume definition. ExecCreateGiVolume records
     // the assigned id back into the command (c.node).
     void ExecCreateGiVolume(EditCmd& c);
     void ExecUncreateGiVolume(EditCmd& c);
     // Created-cubemap execution (ExecCmd cases): append/remove the world
-    // node + node-local ::tour::transformhierarchy::SceneCubemap definition. ExecCreateCubemap
+    // node + node-local ::tour::SceneCubemap definition. ExecCreateCubemap
     // records the assigned id back into the command (c.node).
     void ExecCreateCubemap(EditCmd& c);
     void ExecUncreateCubemap(EditCmd& c);
@@ -1985,7 +1985,7 @@ class EditorApp : public tour::App {
         uint32_t node = UINT32_MAX;
         bool beforeFlag = false;
         uint32_t beforeMaterial = UINT32_MAX;
-        tour::transformhierarchy::plugs::Value beforeValue;
+        tour::plugs::Value beforeValue;
     };
     struct OverrideRule {
         uint32_t id = 0;
@@ -1995,7 +1995,7 @@ class EditorApp : public tour::App {
         bool flag = true;                    // Visibility/NoLightmap/Dither value
         uint32_t materialWorld = UINT32_MAX; // Material: world mat idx (UI)
         std::string plug;
-        tour::transformhierarchy::plugs::Value value;
+        tour::plugs::Value value;
         std::vector<OverrideApplied> applied; // nodes written by this rule
         std::string lastError;                // regex compile error, else empty
         int lastMatches = 0;                  // nodes matched on last apply (pre local-skip)
@@ -2003,7 +2003,7 @@ class EditorApp : public tour::App {
     bool HasLocalPlugOverride(uint32_t node, const std::string& plug) const;
     bool AddPlugOverrideRule(const std::string& pattern,
                              const std::string& plug,
-                             const tour::transformhierarchy::plugs::Value& value);
+                             const tour::plugs::Value& value);
     bool HasLocalOverride(uint32_t node,
                           smvk::tour::OverrideAttr attr) const; // history scan (cursor range)
     // Regex over node names (ECMAScript, search). Returns matched world
@@ -2052,7 +2052,7 @@ class EditorApp : public tour::App {
     char m_overridePlugString[256] = "";
     std::vector<OverrideRule> m_overrideRules;
     // Directed typed plug wiring shares the cooked scene's graph model.
-    tour::transformhierarchy::plugs::Graph m_plugGraph;
+    tour::plugs::Graph m_plugGraph;
     int m_connectSourceNode = 0, m_connectDestNode = 0;
     int m_connectSourcePlug = 0, m_connectDestPlug = 0;
     uint32_t m_nextOverrideId = 1;
@@ -2288,7 +2288,7 @@ class EditorApp : public tour::App {
     void FrameAll();
 
     // ---- environment (scene definition, NEVER a render setting) ----
-    // The authored look lives in the SCENE (smvktour::transformhierarchy::SceneEnv, see
+    // The authored look lives in the SCENE (smvktour::SceneEnv, see
     // Engine/Scene/scene.h): the resolved ACTIVE block in
     // scene.environment, the default block in scene.defaultEnvironment
     // and the per-node alternatives in the env table — saved to the
@@ -2298,7 +2298,7 @@ class EditorApp : public tour::App {
     // renders, like the active camera) and resolves it into
     // scene.environment on every change; the renderers never receive
     // the environment through any other channel.
-    using EditorEnv = tour::transformhierarchy::SceneEnv;
+    using EditorEnv = tour::SceneEnv;
     uint32_t m_envCurrent = UINT32_MAX; // UINT32_MAX = default block renders
     daynight::Settings m_dayNight;      // authored clock/solar parameters; playback is preview-only
 
@@ -2306,7 +2306,7 @@ class EditorApp : public tour::App {
     const EditorEnv& CurrentEnv() const;
     // The scene's render look (the split postfx settings): the resolved
     // block when a scene stands, defaults otherwise (sceneless-safe).
-    const ::tour::transformhierarchy::SceneRenderSettings& RenderLook() const;
+    const ::tour::SceneRenderSettings& RenderLook() const;
     bool IsEnvNode(uint32_t node) const {
         return m_world && FindEnv(m_world->m_hierarchy, node) != nullptr;
     }
@@ -2323,7 +2323,7 @@ class EditorApp : public tour::App {
     // editor when one exists — plus sky/fog/exposure and the Cook now
     // button (the full cook flow from the section that owns its inputs).
     void DrawEnvPanel();
-    // RENDER SETTINGS (the split postfx look — ::tour::transformhierarchy::SceneRenderSettings):
+    // RENDER SETTINGS (the split postfx look — ::tour::SceneRenderSettings):
     // its own section on the World page, editing the scene-global look
     // (no per-node blocks by design: a grade is never zoned).
     void DrawRenderSettingsPanel();
@@ -3176,7 +3176,7 @@ class EditorApp : public tour::App {
     float m_menuH = 19.0f;
 
     // ---- sun/ambient (viewport lighting) ----
-    // ---- viewport lighting (see tour::transformhierarchy::SceneEnv: the live values live in the
+    // ---- viewport lighting (see tour::SceneEnv: the live values live in the
     // scene — CurrentEnv() reads the default block or the selected node
     // block; RebuildCookedLights seeds the scene default from the cooked
     // directional sun when the scene has one, else the defaults stand in).
@@ -3191,12 +3191,12 @@ class EditorApp : public tour::App {
     uint32_t m_cookedDirs = 0, m_cookedPoints = 0, m_cookedSpots = 0;
     uint32_t m_cookedStaticSkipped = 0;
     void RebuildCookedLights(); // + seeds the scene default's sun from the sun
-    const ::tour::transformhierarchy::SceneLight* FindNodeLight(
+    const ::tour::SceneLight* FindNodeLight(
         uint32_t node,
         glm::vec3* outAimWs = nullptr) const; // + world aim for dir/spot
     // Definition for a camera node (null when the node has none).
     // Resolves through world cameraLocations -> cluster cameras pool.
-    const ::tour::transformhierarchy::SceneCamera* FindNodeCamera(uint32_t node) const;
+    const ::tour::SceneCamera* FindNodeCamera(uint32_t node) const;
 
     // ---- shading resources ----
     // Frame ring holds one slice PER (flight, viewport): frameUniforms is

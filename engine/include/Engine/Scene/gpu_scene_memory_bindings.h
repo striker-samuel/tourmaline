@@ -13,7 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace tour::transformhierarchy::memory {
+namespace tour::memory {
 
 enum class GpuSemantic : uint8_t { Mesh, Lod, Submesh, Instance, Leaf, LeafMember };
 
@@ -90,4 +90,4 @@ struct GpuView {
               gLeafMember + 4}}};
 }
 
-} // namespace tour::transformhierarchy::memory
+} // namespace tour::memory

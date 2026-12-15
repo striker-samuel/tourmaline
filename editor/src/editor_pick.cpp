@@ -89,7 +89,7 @@ const smvk::MeshData* EditorApp::MeshUploadOf(uint32_t worldMeshIdx) const {
 const smvk::MeshData* EditorApp::NodeMeshUpload(uint32_t node) const {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return nullptr;
-    const ::tour::transformhierarchy::MeshRow* row = FindMesh(m_world->m_hierarchy, node);
+    const ::tour::MeshRow* row = FindMesh(m_world->m_hierarchy, node);
     if (!row)
         return nullptr;
     return MeshUploadOf(row->mesh);
@@ -159,7 +159,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                         smvk::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return; // hidden subtrees are not pickable
         smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
@@ -329,7 +329,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     const glm::mat4 viewProj = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)].viewProj;
     glm::vec3 origin;
     const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, viewProj, origin);
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     PickHit best{};
     best.t = FLT_MAX;
     bool found = false;
@@ -337,7 +337,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     auto consider = [&](uint32_t node, const glm::vec3& center) {
         if (node >= scene.hierarchy.size() || node >= scene.globalTransform.size())
             return;
-        if (!::tour::transformhierarchy::IsVisibleNode(scene, int(node)))
+        if (!::tour::IsVisibleNode(scene, int(node)))
             return; // hidden subtrees are not pickable
         const float t = glm::dot(center - origin, dir);
         if (!(t > 0.0f) || t >= best.t)
@@ -357,8 +357,8 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         found = true;
     };
     if (m_showLightGizmos) {
-        for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+        for (const ::tour::LightRow& _row : scene.tables.lights) {
+            const ::tour::NodeId node = _row.node;
             const auto& li = _row.light;
             (void)li;
             if (node >= scene.globalTransform.size())
@@ -367,8 +367,8 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         }
     }
     if (m_showGiVolumeGizmos) {
-        for (const ::tour::transformhierarchy::GiVolumeRow& _row : scene.tables.giVolumes) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+        for (const ::tour::GiVolumeRow& _row : scene.tables.giVolumes) {
+            const ::tour::NodeId node = _row.node;
             const auto& def = _row.volume;
             (void)def;
             glm::vec3 mn, mx;
@@ -380,12 +380,12 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     if (m_showAudioRoomGizmos) {
         // Audio rooms: pick by the OBB's center (the same shape decode
         // the gizmo draws).
-        for (const tour::transformhierarchy::AudioRoomRow& _row : scene.tables.audioRooms) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+        for (const tour::AudioRoomRow& _row : scene.tables.audioRooms) {
+            const ::tour::NodeId node = _row.node;
             if (node >= scene.globalTransform.size())
                 continue;
-            const tour::transformhierarchy::SpatialVolumeBox box =
-                tour::transformhierarchy::VolumeBoxFromGlobalTransform(scene.globalTransform[node]);
+            const tour::SpatialVolumeBox box =
+                tour::VolumeBoxFromGlobalTransform(scene.globalTransform[node]);
             if (!box.Valid())
                 continue;
             consider(node, box.center);
@@ -393,7 +393,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     }
     if (m_showCubemapGizmos) {
         for (const CubemapRow& _row : scene.tables.cubemaps) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+            const ::tour::NodeId node = _row.node;
             const auto& def = _row.cubemap;
             (void)def;
             if (node >= scene.globalTransform.size())
@@ -405,7 +405,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
     // pass — see IsLocatorNode). Click-to-select like the light
     // markers; the 14 px threshold matches.
     for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
-        if (!::tour::transformhierarchy::IsNodeAlive(scene, node))
+        if (!::tour::IsNodeAlive(scene, node))
             continue; // retired slot (Epoch 6b): a hole, not a locator
         if (!IsLocatorNode(scene, node))
             continue;
@@ -435,7 +435,7 @@ std::optional<EditorApp::SubHit> EditorApp::PickSubObject(int vpIdx,
     const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                         smvk::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)

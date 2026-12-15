@@ -156,7 +156,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const auto& merged = ci < world->pageMergedNodes.size() ? world->pageMergedNodes[ci]
                                                                     : std::vector<uint32_t>{};
-            for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
+            for (const ::tour::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const EmitterKey key{cluster, row.node};
                 liveEmitters.insert(key);
                 const uint32_t mergedNode =
@@ -170,7 +170,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const EmitterKey key{e.owner, e.clusterNode};
             liveEmitters.insert(key);
-            const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+            const ::tour::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
             if (row)
                 UpdateEmitter(*world, key, &row->source, e.mergedNode, listener);
         }
@@ -210,17 +210,17 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 tour::WorldPage* cluster = world->pages[ci].get();
                 if (!cluster)
                     continue;
-                for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources)
-                    for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
+                for (const ::tour::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources)
+                    for (const ::tour::AudioSoundRef& s : row.source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
             }
             for (const tour::World::AudioSourceEntity& e : world->audioEntities) {
                 if (!e.alive || !e.owner)
                     continue;
-                const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+                const ::tour::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
                 if (row)
-                    for (const ::tour::transformhierarchy::AudioSoundRef& s : row->source.sounds)
+                    for (const ::tour::AudioSoundRef& s : row->source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
             }
@@ -273,7 +273,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 *err = "node " + std::to_string(mergedNode) + " carries no live audio source";
             return {};
         }
-        const ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
+        const ::tour::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
         if (!row) {
             if (err)
                 *err = "the emitter's durable row vanished (a rebuild"
@@ -316,7 +316,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     bool SetVolume(tour::World& world, uint32_t mergedNode, float vol) {
         bool wrote = false;
         if (mergedNode < world.m_hierarchy.hierarchy.size()) {
-            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(world.m_hierarchy, mergedNode);
+            ::tour::AudioSourceRow* row = FindAudioSource(world.m_hierarchy, mergedNode);
             if (row) {
                 row->source.volume = std::max(vol, 0.0f);
                 wrote = true;
@@ -326,7 +326,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         // across resolves.
         const EmitterKey key = FindEmitterByMergedNode(world, mergedNode);
         if (key.cluster) {
-            ::tour::transformhierarchy::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
+            ::tour::AudioSourceRow* row = FindAudioSource(key.cluster->m_hierarchy, key.node);
             if (row) {
                 row->source.volume = std::max(vol, 0.0f);
                 wrote = true;
@@ -395,7 +395,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
                 continue;
             const auto& merged = ci < world.pageMergedNodes.size() ? world.pageMergedNodes[ci]
                                                                    : std::vector<uint32_t>{};
-            for (const ::tour::transformhierarchy::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
+            for (const ::tour::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const uint32_t m = row.node < merged.size() ? merged[row.node] : UINT32_MAX;
                 if (m == mergedNode)
                     return EmitterKey{cluster, row.node};
@@ -412,7 +412,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     // actives on the same emitter.
     void UpdateEmitter(tour::World& world,
                        const EmitterKey& key,
-                       const ::tour::transformhierarchy::SceneAudioSource* def,
+                       const ::tour::SceneAudioSource* def,
                        uint32_t mergedNode,
                        const ListenerPose& listener) {
         if (!def || mergedNode == UINT32_MAX || mergedNode >= world.m_hierarchy.globalTransform.size())
@@ -424,7 +424,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         // authored intent).
         if (!state.autoplayed && def->playOnLoad && !def->sounds.empty()) {
             state.autoplayed = true;
-            const ::tour::transformhierarchy::AudioSoundRef& slot = def->sounds.front();
+            const ::tour::AudioSoundRef& slot = def->sounds.front();
             if (slot.soundId != 0) {
                 std::string err;
                 CachedClip& cached = m_clips[slot.soundId];
@@ -482,7 +482,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
             m_host.m_audio.SetVoiceSpatial(voice, v, pan);
         };
         if (state.autoplayVoice.valid()) {
-            const ::tour::transformhierarchy::AudioSoundRef* slot = !def->sounds.empty() ? &def->sounds.front() : nullptr;
+            const ::tour::AudioSoundRef* slot = !def->sounds.empty() ? &def->sounds.front() : nullptr;
             apply(state.autoplayVoice, slot ? slot->gain : 1.0f);
             // Retire a finished one-shot autoplay (looping ones stay).
             if (!m_host.m_audio.IsVoicePlaying(state.autoplayVoice))
@@ -510,14 +510,14 @@ class AudioRuntimeElement final : public engine::IAppElement {
             tour::WorldPage* cluster;
             size_t clusterIndex;  // world.pages slot (the map key)
             uint32_t clusterNode; // the durable (cluster, node) key
-            const tour::transformhierarchy::SceneAudioRoom* def;
+            const tour::SceneAudioRoom* def;
         };
         std::vector<RoomRef> rooms;
         for (size_t ci = 0; ci < world.pages.size(); ++ci) {
             tour::WorldPage* cluster = world.pages[ci].get();
             if (!cluster || cluster->isDynamic)
                 continue; // authored rooms only (v1)
-            for (const tour::transformhierarchy::AudioRoomRow& row :
+            for (const tour::AudioRoomRow& row :
                  cluster->m_hierarchy.tables.audioRooms)
                 if (row.room.enabled)
                     rooms.push_back({cluster, ci, row.node, &row.room});
@@ -549,13 +549,13 @@ class AudioRuntimeElement final : public engine::IAppElement {
             const uint32_t m = r.clusterNode < merged.size() ? merged[r.clusterNode] : UINT32_MAX;
             if (m == UINT32_MAX || m >= world.m_hierarchy.globalTransform.size())
                 continue;
-            const tour::transformhierarchy::SpatialVolumeBox box =
-                tour::transformhierarchy::VolumeBoxFromGlobalTransform(
+            const tour::SpatialVolumeBox box =
+                tour::VolumeBoxFromGlobalTransform(
                     world.m_hierarchy.globalTransform[m]);
             if (!box.Valid())
                 continue; // degenerate/flat: covers nothing
             anyShape = true;
-            const float w = tour::transformhierarchy::SpatialVolumeWeight(
+            const float w = tour::SpatialVolumeWeight(
                 box, listener.position, r.def->insideFade, r.def->outsideFade);
             if (w <= 0.0f)
                 continue;

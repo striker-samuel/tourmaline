@@ -77,7 +77,7 @@
 
 #include <Engine/Asset/meshlet.h> // kMeshletMaxVertices/Triangles (the engine meshlet canon)
 #include <Engine/Scene/node_plugs.h>
-#include <Engine/Scene/scene.h> // ::tour::transformhierarchy::SceneExportSettings (the export-settings node payload)
+#include <Engine/Scene/scene.h> // ::tour::SceneExportSettings (the export-settings node payload)
 
 namespace tour {
 struct WorldPage;
@@ -87,16 +87,16 @@ using ::tour::WorldPage;
 } // namespace smvk
 
 // (namespace/RHI boundary audit) the old GLOBAL `struct Scene;` fwd is
-// GONE: it declared a ::Scene distinct from tour::transformhierarchy::Scene and
+// GONE: it declared a ::Scene distinct from tour::Scene and
 // relied on elaborated-lookup merging with scene.h's global compat
-// alias (included above). The signatures below say tour::transformhierarchy::Scene.
+// alias (included above). The signatures below say tour::Scene.
 namespace tour::asset {
 
 inline constexpr int kTourVersion = 1;
 
 // Cook settings interchange is GONE: the export settings are a SCENE
 // NODE now (createNode -at exportSettings + setExportAttr verbs, the
-// payload in ::tour::transformhierarchy::TransformHierarchy::exportForNode / ::tour::transformhierarchy::SceneExportSettings — the WorldSettings
+// payload in ::tour::TransformHierarchy::exportForNode / ::tour::SceneExportSettings — the WorldSettings
 // pattern). The old `cook` block + TourCook struct died with it: Cook.exe
 // reads the settings off the replayed scene (CLI flags still win); the
 // editor authors them on the auto-seeded singleton node.
@@ -187,15 +187,15 @@ enum class Verb : uint8_t {
     AssignMaterial,   // material = cluster material POOL index
     SetMatAttr,       // text = attr name; vec/vec4/number by attr
     SetNoLightmap,    // flag
-    SetLightmap,      // flag (bake opt-in; default off, see ::tour::transformhierarchy::TransformHierarchy::lightmap)
+    SetLightmap,      // flag (bake opt-in; default off, see ::tour::TransformHierarchy::lightmap)
     SetDitherCloseup, // flag (subtree dither on camera closeup)
-    SetVisibility,    // flag: hidden self state (hierarchical, see ::tour::transformhierarchy::TransformHierarchy::hidden)
+    SetVisibility,    // flag: hidden self state (hierarchical, see ::tour::TransformHierarchy::hidden)
     SetCastsVolumetricShadow, // flag: the coarse fog-tile caster mark
-                              // (self flag, see ::tour::transformhierarchy::TransformHierarchy::castsVolumetricShadow)
+                              // (self flag, see ::tour::TransformHierarchy::castsVolumetricShadow)
     SetIgnoreSdfBake,         // flag: SELF mark (per mesh node) excluding the node's
                               // mesh from the static-SDF sidecar bake (see
-                              // ::tour::transformhierarchy::TransformHierarchy::ignoreSdfBake)
-    SetStatic,                // flag: static-subtree ROOT mark (::tour::transformhierarchy::TransformHierarchy::staticRoot —
+                              // ::tour::TransformHierarchy::ignoreSdfBake)
+    SetStatic,                // flag: static-subtree ROOT mark (::tour::TransformHierarchy::staticRoot —
                               // frozen transforms after the initial build, mega-mesh
                               // collapse eligibility; see Scene/static_merge.h)
     Parent,                   // node2 = new parent (cluster node id)
@@ -233,7 +233,7 @@ enum class Verb : uint8_t {
                               // deletes. Ids are never renumbered; pool resources
                               // are never reclaimed — only the LINKS drop.
     SetUuid,                  // node = cluster node id; uuid = 32-hex file-stable
-                              // identity recorded on it (::tour::transformhierarchy::TransformHierarchy::uuidForNode). The
+                              // identity recorded on it (::tour::TransformHierarchy::uuidForNode). The
                               // editor assigns these for every node a Delete line
                               // addresses and emits them BEFORE the delete lines;
                               // replay/cook record them back onto the nodes.
@@ -295,7 +295,7 @@ enum class Verb : uint8_t {
                               // (attr "name").
     SetExportAttr,            // node = target cluster id, or the created
                               // exportSettings node ref (kCreateExportRefBase | k);
-                              // text = attr — a ::tour::transformhierarchy::SceneExportSettings field name
+                              // text = attr — a ::tour::SceneExportSettings field name
                               // ("meshopt","lods","lodRatios","lodError",
                               // "lightmap","lmMetersPerTexel","lmLobes",
                               // "lmAtlasWidth","lmRays","lmProxyRes",
@@ -309,7 +309,7 @@ enum class Verb : uint8_t {
                               // value (-type bool); name = string value (-type
                               // string). The scene's WorldSettings-style export
                               // config node (the cook block REPLACEMENT — see
-                              // ::tour::transformhierarchy::SceneExportSettings).
+                              // ::tour::SceneExportSettings).
     CreateCamera,             // node = PARENT cluster id; text = camera name;
                               // vec = local position; svec = local rotation in
                               // DEGREES (editor TRS convention); vec4 =
@@ -330,7 +330,7 @@ enum class Verb : uint8_t {
     CreateAudioSource,        // node = PARENT cluster id; text = source name;
                               // vec = local position. An authored audio-source
                               // node (the emitter association): a plain transform
-                              // + the DEFAULT ::tour::transformhierarchy::SceneAudioSource payload - the
+                              // + the DEFAULT ::tour::SceneAudioSource payload - the
                               // properties + sound slots ride setAudioAttr /
                               // addAudioSound lines tabulated under the create
                               // (the exportSettings pattern; nothing audio lives
@@ -362,7 +362,7 @@ enum class Verb : uint8_t {
                               // the properties ride setAudioRoomAttr lines
                               // tabulated under the create. The room SHAPE is the
                               // node's transform (spatial_volume.h decodes it at
-                              // the listener); a node may ALSO carry a ::tour::transformhierarchy::GiVolumeRow
+                              // the listener); a node may ALSO carry a ::tour::GiVolumeRow
                               // (one placement, two associations).
     AttachAudioRoom,          // Attaches an AudioRoomRow to an EXISTING node (the
                               // GI-inspector "Enable" path): node = the target
@@ -372,7 +372,7 @@ enum class Verb : uint8_t {
                               // lines carry the properties. Idempotent by node (a
                               // re-attach replaces the row).
     RemoveAudioRoom,          // Drops the AudioRoomRow from the target node (the
-                              // "Disable" path - the NODE + any ::tour::transformhierarchy::GiVolumeRow stay).
+                              // "Disable" path - the NODE + any ::tour::GiVolumeRow stay).
     SetAudioRoomAttr,         // node = target cluster id, or a created-room ref
                               // (kCreateAudioRoomRefBase | k); text = attr
                               // ("enabled","priority","insideFade","outsideFade",
@@ -422,7 +422,7 @@ struct OverrideRule {
     bool flag = false;                            // Visibility/NoLightmap/Lightmap/Dither value
     uint32_t material = 0;                        // Material: cluster material pool index
     std::string plug;                             // Plug: stable node/component property path
-    tour::transformhierarchy::plugs::Value value; // Plug: bool/number/string
+    tour::plugs::Value value; // Plug: bool/number/string
     bool enabled = true;
 };
 
@@ -635,7 +635,7 @@ struct Doc {
     std::vector<Command> commands;
     std::vector<ShapePlacement> shapePlacements; // scene-owned spline/point placements
     std::vector<OverrideRule> overrides;         // wide regex rules (ordered, later wins)
-    std::vector<tour::transformhierarchy::plugs::Connection>
+    std::vector<tour::plugs::Connection>
         connections; // typed DAG plug links (source -> destination)
     // Scene references (ordered; the OWNING scene's level-1 list —
     // deeper nesting comes from each referenced source's own tour).
@@ -659,7 +659,7 @@ struct Doc {
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification — the world field + one record per authored convex
     // volume. Resolved onto the replayed scene by ApplyTourToCluster
-    // (::tour::transformhierarchy::TransformHierarchy::giWorld* + ::tour::transformhierarchy::SceneGiVolume::bake*), read by the pak cooker / the
+    // (::tour::TransformHierarchy::giWorld* + ::tour::SceneGiVolume::bake*), read by the pak cooker / the
     // editor loaders. The bake owner upserts these after every bake.
     std::vector<GiAssetCmd> giAssets;
     // fileInfo constants (Maya fileInfo block): fixed format metadata
@@ -681,14 +681,14 @@ struct Doc {
     // field: "ref <k>" (the k-th CreateCamera in the doc — the same
     // family ref space setCamAttr -ref uses) or "node <clusterId>" (a
     // cluster-backed camera, e.g. an imported glTF camera). Resolved at
-    // cook (ApplyTourToCluster -> ::tour::transformhierarchy::TransformHierarchy::defaultCameraNode, validated
+    // cook (ApplyTourToCluster -> ::tour::TransformHierarchy::defaultCameraNode, validated
     // against the replayed scene, dangling refs warn + drop like env
     // blocks) and at editor replay (the live world node id). Future
     // typed fields (light.default, ...) reuse this grammar.
     std::vector<std::pair<std::string, std::string>> editorSettings;
     // NOTE: no cook block anymore — the export settings are a SCENE NODE
     // (createNode -at exportSettings + setExportAttr, payload in
-    // ::tour::transformhierarchy::TransformHierarchy::exportForNode); see ::tour::transformhierarchy::SceneExportSettings. The old `cook`
+    // ::tour::TransformHierarchy::exportForNode); see ::tour::SceneExportSettings. The old `cook`
     // verb + TourCook struct are gone (old files: the verb warns + skips;
     // settings default until re-authored on the node).
 };
@@ -735,7 +735,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 
 // The bake owner's STAMP: mirror a replayed scene's GI bindings onto the
 // doc's giAsset records. The SCENE is the authority — the bake updates
-// ::tour::transformhierarchy::TransformHierarchy::giWorldSource + ::tour::transformhierarchy::SceneGiVolume::bakeSource in place (unbaked volumes
+// ::tour::TransformHierarchy::giWorldSource + ::tour::SceneGiVolume::bakeSource in place (unbaked volumes
 // keep their old bindings; deleted volumes drop), then this regenerates
 // doc.giAssets to match (World record when the scene carries one, one
 // GiVolume record per bound volume, family-ref addressed over createdGiVolumes).
@@ -749,7 +749,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
 // record set-difference is the exact list). Returns false only on a
 // structural error (err out).
 bool StampGiAssets(Doc& doc,
-                   const ::tour::transformhierarchy::TransformHierarchy& scene,
+                   const ::tour::TransformHierarchy& scene,
                    const std::vector<uint32_t>& createdGiVolumes,
                    std::string* err = nullptr,
                    std::vector<std::string>* superseded = nullptr,
@@ -758,8 +758,8 @@ bool StampGiAssets(Doc& doc,
 // Structural reparent on any Scene (shared by the editor live path and the
 // cook replay path). Index-preserving: no nodes are added/removed, only
 // parent/child/sibling links + subtree levels. Silently ignores cycles,
-// the root, and depth overflow past ::tour::transformhierarchy::MAX_NODE_LEVEL.
-void TourReparent(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, uint32_t newParent);
+// the root, and depth overflow past ::tour::MAX_NODE_LEVEL.
+void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t newParent);
 
 // Human-readable one-liner per command (console/log use).
 std::string Describe(const Command& c);
@@ -775,7 +775,7 @@ std::string GenerateUuid();
 // Symbolic parent resolution (the -p quoted form): a uuid hex, a node
 // name, or a '/'-separated ancestor path — resolved against the CURRENT
 // scene, so parents survive numeric id shifts. False = nothing matched.
-bool ResolveParentTarget(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& ref, uint32_t& out);
+bool ResolveParentTarget(const ::tour::TransformHierarchy& scene, const std::string& ref, uint32_t& out);
 
 // Maya's identity layers, mapped onto this codebase (setUuid parity):
 //
@@ -789,20 +789,20 @@ bool ResolveParentTarget(const ::tour::transformhierarchy::TransformHierarchy& s
 //                           full and shortest-unique '/'-paths (Maya's
 //                           fullPathName/partialPathName). The ONLY way
 //                           to name a specific occurrence.
-//   name+namespace (human)  ::tour::transformhierarchy::getNodeName (namespaced for references).
+//   name+namespace (human)  ::tour::getNodeName (namespaced for references).
 //
 // Record a uuid on a node (Maya setUuid): false when another live node
 // already holds it (nothing assigned); true + assigned otherwise.
 // Re-assigning the SAME uuid to its current holder is a no-op true.
-bool SetNodeUuid(::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node, const std::string& uuid);
+bool SetNodeUuid(::tour::TransformHierarchy& scene, uint32_t node, const std::string& uuid);
 // Full '/'-path from the hierarchy root ("grp/mesh"; the unnamed root
 // contributes nothing). Shortest path that still names the node
 // uniquely, or empty when even the full path is ambiguous.
-std::string DagFullPath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
-std::string DagShortestUniquePath(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t node);
+std::string DagFullPath(const ::tour::TransformHierarchy& scene, uint32_t node);
+std::string DagShortestUniquePath(const ::tour::TransformHierarchy& scene, uint32_t node);
 // Resolve a full path or a '/'-separated suffix from any depth (the
 // bare-name unique match lives in ResolveDeleteTarget, not here).
-bool ResolveDagPath(const ::tour::transformhierarchy::TransformHierarchy& scene, const std::string& path, uint32_t& out);
+bool ResolveDagPath(const ::tour::TransformHierarchy& scene, const std::string& path, uint32_t& out);
 
 // Delete addressing shared by the cook replay and the editor live
 // replay: uuid exact match wins; else a unique full-name match; else a
@@ -811,7 +811,7 @@ bool ResolveDagPath(const ::tour::transformhierarchy::TransformHierarchy& scene,
 // the scene, and (for named deletes) names the same node — the
 // disambiguator for duplicated names and the legacy path for nameless
 // deletes. False = nothing resolved (warn-and-skip).
-bool ResolveDeleteTarget(const ::tour::transformhierarchy::TransformHierarchy& scene,
+bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
                          const std::string& uuid,
                          const std::string& name,
                          uint32_t idFallback,
@@ -823,13 +823,13 @@ bool OverrideAttrFromString(const std::string& s, OverrideAttr& out);
 const char* OverrideAttrName(OverrideAttr a);
 bool OverridePatternMatches(const std::string& pattern, const std::string& nodeName);
 
-// Apply one SetExportAttr command onto a ::tour::transformhierarchy::SceneExportSettings payload
+// Apply one SetExportAttr command onto a ::tour::SceneExportSettings payload
 // (field-name keyed; value rides flag/name/number per the attr's type).
 // The ONE mapping for the replay (ApplyTourToCluster), the editor live
 // path, and the doc walk below (the same lines, so the results agree
 // by construction). Unknown attrs warn-and-skip through warnOut (never
 // fatal); returns false only then.
-bool ApplyExportAttr(::tour::transformhierarchy::SceneExportSettings& es, const Command& c, std::string* warnOut = nullptr);
+bool ApplyExportAttr(::tour::SceneExportSettings& es, const Command& c, std::string* warnOut = nullptr);
 
 // Reads the scene's export settings straight off a Doc's command list:
 // the FIRST createNode -at exportSettings (the singleton rule) + its
@@ -841,7 +841,7 @@ bool ApplyExportAttr(::tour::transformhierarchy::SceneExportSettings& es, const 
 // false when not (out stays untouched). warnOut collects non-fatal
 // notes (duplicates, unknown attrs, -n forms left to the replay).
 bool ExportSettingsFromDoc(const Doc& doc,
-                           ::tour::transformhierarchy::SceneExportSettings& out,
+                           ::tour::SceneExportSettings& out,
                            std::string* warnOut = nullptr);
 
 } // namespace tour::asset

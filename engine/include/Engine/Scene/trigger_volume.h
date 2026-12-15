@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 inline bool TriggerContains(const SpatialVolumeBox& box, const glm::vec3& worldPos) {
     if (!box.Valid())
@@ -28,7 +28,7 @@ struct TriggerEvent {
     enum class Type { Enter, Exit };
     Type type;
     uint64_t actorId;
-    ::tour::transformhierarchy::NodeId node;
+    ::tour::NodeId node;
     std::string tag;
 };
 
@@ -37,13 +37,13 @@ struct TriggerEvent {
 class TriggerVolumeTracker {
   public:
     template <typename Callback>
-    void Update(const ::tour::transformhierarchy::TransformHierarchy& scene,
+    void Update(const ::tour::TransformHierarchy& scene,
                 uint64_t actorId,
                 const glm::vec3& worldPosition,
                 Callback&& onEvent) {
         auto& active = active_[actorId];
         auto& fired = fired_[actorId];
-        std::unordered_set<::tour::transformhierarchy::NodeId> next;
+        std::unordered_set<::tour::NodeId> next;
         for (const TriggerVolumeRow& row : scene.tables.triggerVolumes) {
             if (!row.trigger.enabled || row.node >= scene.globalTransform.size())
                 continue;
@@ -62,7 +62,7 @@ class TriggerVolumeTracker {
                     fired.insert(row.node);
             }
         }
-        for (::tour::transformhierarchy::NodeId node : active) {
+        for (::tour::NodeId node : active) {
             if (next.contains(node))
                 continue;
             const TriggerVolumeRow* row = FindTriggerVolume(scene, node);
@@ -81,8 +81,8 @@ class TriggerVolumeTracker {
     }
 
   private:
-    std::unordered_map<uint64_t, std::unordered_set<::tour::transformhierarchy::NodeId>> active_;
-    std::unordered_map<uint64_t, std::unordered_set<::tour::transformhierarchy::NodeId>> fired_;
+    std::unordered_map<uint64_t, std::unordered_set<::tour::NodeId>> active_;
+    std::unordered_map<uint64_t, std::unordered_set<::tour::NodeId>> fired_;
 };
 
-} // namespace tour::transformhierarchy
+} // namespace tour

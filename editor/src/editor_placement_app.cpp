@@ -91,10 +91,10 @@ bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
         error = "PointCloud: source stroke index is out of range";
         return false;
     }
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     std::unordered_map<std::string, uint32_t> byUuid;
     for (uint32_t node = 0; node < scene.hierarchy.size(); ++node) {
-        if (!::tour::transformhierarchy::IsNodeAlive(scene, node) || m_deletedNodes.contains(node))
+        if (!::tour::IsNodeAlive(scene, node) || m_deletedNodes.contains(node))
             continue;
         const std::string& uuid = GetNodeUuid(scene, node);
         if (!uuid.empty())
@@ -149,11 +149,11 @@ void EditorApp::CheckSurfaceBrushPlacementChanges() {
         hash ^= b;
         hash *= 1099511628211ull;
     };
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     std::unordered_map<std::string, uint32_t> byUuid;
     byUuid.reserve(scene.hierarchy.size());
     for (uint32_t i = 0; i < scene.hierarchy.size(); ++i) {
-        if (!::tour::transformhierarchy::IsNodeAlive(scene, i) || m_deletedNodes.contains(i))
+        if (!::tour::IsNodeAlive(scene, i) || m_deletedNodes.contains(i))
             continue;
         const std::string& uuid = GetNodeUuid(scene, i);
         if (!uuid.empty())

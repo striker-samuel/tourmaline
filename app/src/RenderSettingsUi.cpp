@@ -695,7 +695,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 {
                     ImGui::Checkbox("Sky dome (K)", &m_skyEnabled);
                     if (m_world) {
-                        tour::transformhierarchy::SceneEnv& se = m_world->m_hierarchy.environment;
+                        tour::SceneEnv& se = m_world->m_hierarchy.environment;
                         auto authored = [&]() { m_world->m_hierarchy.envAuthored = true; };
                         ImGui::ColorEdit3("Sky color", &se.skyColor.x);
                         ImGui::DragFloat(
@@ -746,7 +746,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // lives inside the earlier `if (m_world)` scope, which
                         // MSVC leaks but GCC (correctly) does not - the Linux CI
                         // build failed with "'se' was not declared in this scope".
-                        tour::transformhierarchy::SceneEnv& se = m_world->m_hierarchy.environment;
+                        tour::SceneEnv& se = m_world->m_hierarchy.environment;
                         auto authored = [&]() { m_world->m_hierarchy.envAuthored = true; };
                         static const char* const kVolNames[5] = {"Low (8 steps)",
                                                                  "Medium (16 steps)",
@@ -2987,10 +2987,10 @@ void WorldRenderer::DrawWorldMapWindow() {
     uint32_t nZones = 0, nZonesOff = 0, nGiVolumes = 0, nProbes = 0, nLights = 0, nDecals = 0;
     // ---- Env volumes: OBB XZ footprints + inf-face arrows ---------
     if (m_worldMapEnvVolumes && m_world) {
-        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-        for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
-            const ::tour::transformhierarchy::NodeId node = envRow.node;
-            const tour::transformhierarchy::SceneEnv& env = envRow.environment;
+        const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+        for (const ::tour::EnvRow& envRow : scene.tables.envs) {
+            const ::tour::NodeId node = envRow.node;
+            const tour::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
                 continue;
             ++nZones;
@@ -3000,13 +3000,13 @@ void WorldRenderer::DrawWorldMapWindow() {
             const glm::vec2 az(g[2].x, g[2].z);
             uint32_t infMask = 0u;
             bool volDisabled = false;
-            if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+            if (const ::tour::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
                 infMask = vit->volume.infMask;
                 volDisabled = !vit->volume.enabled;
             }
             if (volDisabled)
                 ++nZonesOff;
-            const float pri = ::tour::transformhierarchy::ZonePriority(scene, node, env);
+            const float pri = ::tour::ZonePriority(scene, node, env);
             ImU32 col = pri < 1.0f    ? IM_COL32(110, 190, 110, 230)
                         : pri < 10.0f ? IM_COL32(230, 210, 90, 230)
                                       : IM_COL32(235, 130, 60, 230);
@@ -3024,7 +3024,7 @@ void WorldRenderer::DrawWorldMapWindow() {
             dl->AddQuad(p[0], p[1], p[2], p[3], col, isActive ? 3.0f : 1.5f);
             // Infinite X/Z faces: arrows from the edge midpoint
             // outward (Y-only infinities show as a Y tag below).
-            const uint32_t faceBits[4] = {::tour::transformhierarchy::kEnvInfNegX, ::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfNegZ, ::tour::transformhierarchy::kEnvInfPosZ};
+            const uint32_t faceBits[4] = {::tour::kEnvInfNegX, ::tour::kEnvInfPosX, ::tour::kEnvInfNegZ, ::tour::kEnvInfPosZ};
             const glm::vec2 edgeMid[4] = {c - ax, c + ax, c - az, c + az};
             const glm::vec2 edgeDir[4] = {-ax, ax, -az, az};
             for (int f = 0; f < 4; ++f) {
@@ -3055,16 +3055,16 @@ void WorldRenderer::DrawWorldMapWindow() {
                               sizeof(label),
                               "%u%s",
                               node,
-                              (infMask & (::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY)) != 0 ? " Yinf" : "");
+                              (infMask & (::tour::kEnvInfNegY | ::tour::kEnvInfPosY)) != 0 ? " Yinf" : "");
                 dl->AddText(ImVec2(WX(c.x) + 4.0f, WZ(c.y) - 8.0f), col, label);
             }
         }
     }
     // ---- GI volumes -----------------------------------------------
     if (m_worldMapGiVolumes && m_world) {
-        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-        for (const ::tour::transformhierarchy::GiVolumeRow& giRow : scene.tables.giVolumes) {
-            const ::tour::transformhierarchy::NodeId node = giRow.node;
+        const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+        for (const ::tour::GiVolumeRow& giRow : scene.tables.giVolumes) {
+            const ::tour::NodeId node = giRow.node;
             if (node >= scene.globalTransform.size())
                 continue;
             ++nGiVolumes;
@@ -3261,8 +3261,8 @@ void WorldRenderer::DrawWorldMapWindow() {
         }
         if (m_world) {
             uint32_t dd = 0;
-            for (const ::tour::transformhierarchy::DecalRow& decalRow : m_world->m_hierarchy.tables.decals) {
-                const ::tour::transformhierarchy::NodeId node = decalRow.node;
+            for (const ::tour::DecalRow& decalRow : m_world->m_hierarchy.tables.decals) {
+                const ::tour::NodeId node = decalRow.node;
                 if (++dd > 256)
                     break;
                 if (node >= m_world->m_hierarchy.globalTransform.size())

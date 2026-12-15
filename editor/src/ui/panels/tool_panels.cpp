@@ -667,7 +667,7 @@ void EditorApp::DrawCookPanel() {
         const uint32_t esNode = FindExportSettingsNode();
         if (esNode != UINT32_MAX) {
             ImGui::Text("Export settings: node '%s' (#%u)",
-                        ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
+                        ::tour::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
                         esNode);
             if (ImGui::Button("Select ExportSettings node")) {
                 SetSelection(esNode);
@@ -784,7 +784,7 @@ void EditorApp::DrawCookPanel() {
         ImGui::TextDisabled("captures (click to select): %zu/%zu baked", bakedCount, totalCount);
         int shown = 0;
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+            const ::tour::NodeId node = _row.node;
             const auto& def = _row.cubemap;
             if (shown++ >= 12)
                 break;
@@ -793,7 +793,7 @@ void EditorApp::DrawCookPanel() {
             std::snprintf(btn,
                           sizeof(btn),
                           "%s (#%u)##cube%u",
-                          ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(node)).c_str(),
+                          ::tour::getNodeName(m_world->m_hierarchy, int(node)).c_str(),
                           node,
                           node);
             if (ImGui::SmallButton(btn)) {

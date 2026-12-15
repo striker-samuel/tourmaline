@@ -323,15 +323,15 @@ StringViewT WorldPage::GetDecalUri(WorldPageDecalHandle handle) const {
     return {};
 }
 
-WorldPageLightHandle WorldPage::CreateLight(::tour::transformhierarchy::SceneLight def) {
+WorldPageLightHandle WorldPage::CreateLight(::tour::SceneLight def) {
     return lights.create(std::move(def));
 }
 
-WorldPageCameraHandle WorldPage::CreateCamera(::tour::transformhierarchy::SceneCamera def) {
+WorldPageCameraHandle WorldPage::CreateCamera(::tour::SceneCamera def) {
     return cameras.create(std::move(def));
 }
 
-WorldPageDecalHandle WorldPage::CreateDecal(::tour::transformhierarchy::SceneDecal def) {
+WorldPageDecalHandle WorldPage::CreateDecal(::tour::SceneDecal def) {
     return decals.create(std::move(def));
 }
 

@@ -970,7 +970,7 @@ int main() {
     // R9: THE GLOBAL-NAMESPACE GATE (the "no NEW globals" guard the
     // scene_node_id.h bridge comment promises). The global-namespace
     // cleanup (todo 8.4) moved the engine's globally-visible types
-    // (::tour::transformhierarchy::NodeId/scene tables/Camera/Input/BVH/DXC) into tour::(scene|
+    // (::tour::NodeId/scene tables/Camera/Input/BVH/DXC) into tour::(scene|
     // dxc...) and bridges them with GLOBAL compat re-exports — the
     // same transition mechanism as the smvk:: blocks in R7. This gate
     // freezes BOTH halves exactly:
@@ -996,7 +996,7 @@ int main() {
             // and Optick::Category::Input, which a regex cannot disambiguate.
             {"App/input.h", 1, 0},
             // scene.h: 67 of 69 global transformhierarchy re-exports retired
-            // (call sites write ::tour::transformhierarchy::*). addNode and
+            // (call sites write ::tour::*). addNode and
             // NodeLinks stay for a compiler-aware migration: addNode collides
             // with NodeGraph::addNode and local lambdas, NodeLinks with the
             // Semantic::NodeLinks enum value - a regex cannot disambiguate.
@@ -1009,10 +1009,10 @@ int main() {
             // Semantic::NodeMetadata enum value.
             {"Scene/scene_tables.h", 47, 0},
             // scene_payloads.h: the global transformhierarchy bridge (13 type/
-            // constant re-exports) is retired; call sites write ::tour::transformhierarchy::*.
+            // constant re-exports) is retired; call sites write ::tour::*.
             // scene_node_id.h: the global NodeId/NodeHandle/PackNodeHandle
             // bridge was retired (call sites now write
-            // ::tour::transformhierarchy::NodeId etc.); its R9 row is deleted.
+            // ::tour::NodeId etc.); its R9 row is deleted.
             // The language-neutral C ABI surface (PR #74): C has no
             // namespaces, so the five opaque catalog types are global
             // by necessity. Reviewed exception - never grow.

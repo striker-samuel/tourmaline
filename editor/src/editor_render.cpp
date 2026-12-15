@@ -470,7 +470,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
     m_lastViewProj = m_viewports[m_activeVp].viewProj;
 
     // Sun light (lights[0], same convention as App) from the CURRENT env.
-    // The env block is LUX-NATIVE (see tour::transformhierarchy::SceneEnv) and the lit view now
+    // The env block is LUX-NATIVE (see tour::SceneEnv) and the lit view now
     // runs the App's RAW-LUX HDR display chain (see the file header + m_sceneHdr)
     // - the lux go in unscaled and the per-viewport tonemap layer brings
     // them down with the authored operator + exposure, exactly like the App.
@@ -536,11 +536,11 @@ void EditorApp::ApplyEnvToFrame(engine::FrameUniforms& frame,
 }
 
 EditorApp::EditorEnv& EditorApp::CurrentEnv() {
-    // Scene-backed (see tour::transformhierarchy::SceneEnv): the resolved source that renders —
+    // Scene-backed (see tour::SceneEnv): the resolved source that renders —
     // the scene default, or the selected node block. UI writes land
     // directly in the scene (no publish step; ResolveSceneEnv refreshes
     // the rendered copy afterwards).
-    static tour::transformhierarchy::SceneEnv fallback{};
+    static tour::SceneEnv fallback{};
     if (!m_world)
         return fallback;
     if (m_envCurrent != UINT32_MAX) {
@@ -553,7 +553,7 @@ EditorApp::EditorEnv& EditorApp::CurrentEnv() {
 }
 
 const EditorApp::EditorEnv& EditorApp::CurrentEnv() const {
-    static const tour::transformhierarchy::SceneEnv fallback{};
+    static const tour::SceneEnv fallback{};
     if (!m_world)
         return fallback;
     if (m_envCurrent != UINT32_MAX) {
@@ -564,12 +564,12 @@ const EditorApp::EditorEnv& EditorApp::CurrentEnv() const {
     return m_world->m_hierarchy.defaultEnvironment;
 }
 
-const ::tour::transformhierarchy::SceneRenderSettings& EditorApp::RenderLook() const {
+const ::tour::SceneRenderSettings& EditorApp::RenderLook() const {
     // The scene's render look (the split postfx settings — see
-    // ::tour::transformhierarchy::SceneRenderSettings): the resolved block when a scene stands,
+    // ::tour::SceneRenderSettings): the resolved block when a scene stands,
     // defaults otherwise (sceneless-safe like CurrentEnv's
     // fallbacks). No source selection — the look is scene-global.
-    static const ::tour::transformhierarchy::SceneRenderSettings fallback{};
+    static const ::tour::SceneRenderSettings fallback{};
     if (!m_world)
         return fallback;
     return m_world->m_hierarchy.hasRenderSettings ? m_world->m_hierarchy.renderSettings
@@ -688,11 +688,11 @@ bool EditorApp::BoundCameraPoseFor(int vp, BoundCameraPose& out) const {
     const int bound = m_viewports[vp].boundNode;
     if (bound < 0 || bound >= int(m_world->m_hierarchy.hierarchy.size()))
         return false;
-    const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(uint32_t(bound));
-    const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(uint32_t(bound));
+    const ::tour::SceneCamera* C = FindNodeCamera(uint32_t(bound));
+    const ::tour::SceneLight* L = FindNodeLight(uint32_t(bound));
     // Spotlights can be previewed through their -Z axis, just like
     // authored cameras. A point light has no single look direction.
-    if (!C && (!L || L->type != ::tour::transformhierarchy::SceneLight::Type::Spot))
+    if (!C && (!L || L->type != ::tour::SceneLight::Type::Spot))
         return false;
     const glm::mat4& G = m_world->m_hierarchy.globalTransform[uint32_t(bound)];
     out.eye = glm::vec3(G[3]);
@@ -714,7 +714,7 @@ bool EditorApp::BoundCameraPoseFor(int vp, BoundCameraPose& out) const {
         out.nearClip = std::max(C->nearClip, 1e-4f);
         out.farClip = std::max(C->farClip, out.nearClip * 1.1f + 1e-3f);
         out.fovYDeg = std::clamp(C->fovYDeg, 1.0f, 179.0f);
-        out.orthoHalfH = (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic)
+        out.orthoHalfH = (C->projection == ::tour::SceneCamera::Projection::Orthographic)
                              ? std::max(C->orthoHalfH, 0.01f)
                              : 0.0f;
     } else {
@@ -977,9 +977,9 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
     glm::mat4 proj = EditorCamProj(m_editorCams[m_viewports[0].camIdx], aspect);
     glm::mat4 view = frame.view;
     if (m_viewports[0].boundNode >= 0) {
-        if (const ::tour::transformhierarchy::SceneCamera* C = FindNodeCamera(uint32_t(m_viewports[0].boundNode))) {
+        if (const ::tour::SceneCamera* C = FindNodeCamera(uint32_t(m_viewports[0].boundNode))) {
             glm::mat4 p(1.0f);
-            if (C->projection == ::tour::transformhierarchy::SceneCamera::Projection::Orthographic) {
+            if (C->projection == ::tour::SceneCamera::Projection::Orthographic) {
                 const float h = std::max(C->orthoHalfH, 0.01f);
                 p = glm::orthoRH_ZO(
                     -h * aspect, h * aspect, -h, h, frame.farPlane, frame.nearPlane);
@@ -991,8 +991,8 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
             }
             p[1][1] *= -1.0f;
             proj = p;
-        } else if (const ::tour::transformhierarchy::SceneLight* L = FindNodeLight(uint32_t(m_viewports[0].boundNode));
-                   L && L->type == ::tour::transformhierarchy::SceneLight::Type::Spot) {
+        } else if (const ::tour::SceneLight* L = FindNodeLight(uint32_t(m_viewports[0].boundNode));
+                   L && L->type == ::tour::SceneLight::Type::Spot) {
             proj = tour::MakeReversedZProjRH(2.0f * std::clamp(L->outerConeAngle, 0.01f, 1.55f),
                                              aspect,
                                              frame.nearPlane,
@@ -1037,7 +1037,7 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return; // live visibility overrides apply without a Resolve
         if (selectedOnly && !IsSelected(item.node))
             return;
@@ -1165,7 +1165,7 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
             return;
         if (!subtree.contains(item.node))
             return;
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
@@ -1212,7 +1212,7 @@ void EditorApp::BuildFlatUvWires(std::vector<smvk::DebugLineVertex>& outLines,
     size_t tris = 0;
     // Whole-scene export uses identity (pane nav never affects PNGs).
     const bool applyNav = !wholeScene;
-    for (const ::tour::transformhierarchy::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
+    for (const ::tour::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
         const uint32_t node = row.node;
         const uint32_t meshIdx = row.mesh;
         if (!wholeScene && !subtree.contains(node))
@@ -1362,8 +1362,8 @@ void EditorApp::RecordGiProbeLatticePass(int vpIdx) {
     {
         std::vector<uint32_t> nodes;
         nodes.reserve(m_world->m_hierarchy.tables.giVolumes.size());
-        for (const ::tour::transformhierarchy::GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+        for (const ::tour::GiVolumeRow& _row : m_world->m_hierarchy.tables.giVolumes) {
+            const ::tour::NodeId node = _row.node;
             nodes.push_back(node);
         }
         std::sort(nodes.begin(), nodes.end());
@@ -1376,7 +1376,7 @@ void EditorApp::RecordGiProbeLatticePass(int vpIdx) {
             glm::mat3 axes;
             if (!GiVolumeOBB(node, center, axes, half))
                 continue;
-            const ::tour::transformhierarchy::SceneGiVolume& cvg = FindGiVolume(m_world->m_hierarchy, node)->volume;
+            const ::tour::SceneGiVolume& cvg = FindGiVolume(m_world->m_hierarchy, node)->volume;
             // The SEEDED layout previews exactly what the bake builds.
             const float spacing =
                 std::max(cvg.optSpacing > 0.0f ? cvg.optSpacing : cvg.spacing, 0.01f);
@@ -1499,7 +1499,7 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
             self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
-                if (!::tour::transformhierarchy::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
+                if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
                     return;
                 smvk::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
                 if (!mesh)
@@ -1603,7 +1603,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
             self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
-                if (!::tour::transformhierarchy::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
+                if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
                     return;
                 smvk::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
                 if (!mesh)
@@ -2003,7 +2003,7 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh || (mesh->meshlets && !mesh->meshlets->empty()))
@@ -2023,7 +2023,7 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
-        if (!::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
+        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
         auto bit = m_meshletRangesByMesh.find(item.mesh);
         if (bit == m_meshletRangesByMesh.end())

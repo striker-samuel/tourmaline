@@ -21,17 +21,17 @@ enum class RenderSelectionMode : uint8_t { All, LayerMask, ExplicitNodes };
 struct RenderSelection {
     RenderSelectionMode mode = RenderSelectionMode::All;
     uint32_t layerMask = UINT32_MAX;
-    std::vector<transformhierarchy::NodeHandle> include;
-    std::vector<transformhierarchy::NodeHandle> exclude;
+    std::vector<tour::NodeHandle> include;
+    std::vector<tour::NodeHandle> exclude;
     bool includeDescendants = false; // Reserved: requires hierarchy-aware expansion.
 
-    // A caller must pass a validated, live World ::tour::transformhierarchy::NodeHandle. A stale handle
+    // A caller must pass a validated, live World ::tour::NodeHandle. A stale handle
     // MUST NOT be treated as a match merely because its slot was recycled.
-    bool Selects(transformhierarchy::NodeHandle handle, uint32_t nodeLayers) const {
-        const auto contains = [handle](const std::vector<transformhierarchy::NodeHandle>& nodes) {
+    bool Selects(tour::NodeHandle handle, uint32_t nodeLayers) const {
+        const auto contains = [handle](const std::vector<tour::NodeHandle>& nodes) {
             return std::find(nodes.begin(), nodes.end(), handle) != nodes.end();
         };
-        if (handle == transformhierarchy::kNodeInvalidHandle || contains(exclude))
+        if (handle == tour::kNodeInvalidHandle || contains(exclude))
             return false;
         const bool explicitlyIncluded = contains(include);
         switch (mode) {

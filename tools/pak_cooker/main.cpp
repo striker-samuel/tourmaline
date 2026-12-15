@@ -144,7 +144,7 @@ struct Args {
     // exportSettings node decides; 0/1 = CLI-pinned). On = the pak
     // embeds ONLY the scene's own content (meshes/materials/textures,
     // blobs by path) — no gi/ cubemap manifests + KTX rows, no .sggi,
-    // no .givolumemanifest + .givolume rows, no bindings (see ::tour::transformhierarchy::SceneExportSettings).
+    // no .givolumemanifest + .givolume rows, no bindings (see ::tour::SceneExportSettings).
     int ignoreVfs = -1;
     // KTX auto-convert (on by default): non-KTX sources transcode
     // in-process (stb decode + libktx write, `.ktx2` sidecar cached next
@@ -233,7 +233,7 @@ struct Args {
     std::string registryDir;
 };
 
-// Bake/pak sun+sky source of record (see tour::transformhierarchy::SceneEnv): the scene's
+// Bake/pak sun+sky source of record (see tour::SceneEnv): the scene's
 // LUX-NATIVE env block when the tour carried one (the editor always writes env.default.*), else the
 // CLI sun defaults (bare cooks). Every stage — the synthesized WorldSun, the lightmap / cubemap /
 // GI-volume bakes — reads this, so ONE authored sun/sky drives the editor viewport, the bakes and
@@ -246,7 +246,7 @@ struct BakeEnv {
 BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
     BakeEnv e{};
     if (c.m_hierarchy.envAuthored) {
-        const tour::transformhierarchy::SceneEnv& se = c.m_hierarchy.environment;
+        const tour::SceneEnv& se = c.m_hierarchy.environment;
         e.sunAzimuth = se.sunAzimuth;
         e.sunElevation = se.sunElevation;
         e.sunIntensity = se.sunIntensity;
@@ -275,8 +275,8 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
 bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     bool hasDir = false;
     cluster.lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-        if (const ::tour::transformhierarchy::SceneLight* l = cluster.lights.get(h))
-            if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
+        if (const ::tour::SceneLight* l = cluster.lights.get(h))
+            if (l->type == ::tour::SceneLight::Type::Directional)
                 hasDir = true;
     });
     if (hasDir || cluster.m_hierarchy.hierarchy.empty())
@@ -310,13 +310,13 @@ bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     cluster.m_hierarchy.localTransform[size_t(node)] = m;
     if (size_t(node) < cluster.m_hierarchy.globalTransform.size())
         cluster.m_hierarchy.globalTransform[size_t(node)] = m; // scene-root child: global == local
-    ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy, node, "WorldSun");
-    ::tour::transformhierarchy::SceneLight sun{};
-    sun.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
+    ::tour::setNodeName(cluster.m_hierarchy, node, "WorldSun");
+    ::tour::SceneLight sun{};
+    sun.type = ::tour::SceneLight::Type::Directional;
     sun.color = be.sunColor;
     sun.intensity = be.sunIntensity;
     sun.name = "WorldSun";
-    sun.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    sun.flags |= ::tour::SceneLight::kSceneLightFlag_Static;
     const auto h = cluster.CreateLight(std::move(sun));
     if (!h.valid())
         return false;
@@ -1913,7 +1913,7 @@ int Run(const PakArgs& c) {
         // the results agree by construction. Only the pak-relevant
         // fields merge here (meshopt/autoKtx); CLI flags win.
         {
-            ::tour::transformhierarchy::SceneExportSettings es{};
+            ::tour::SceneExportSettings es{};
             std::string esWarn;
             const bool haveEs = smvk::tour::ExportSettingsFromDoc(tour, es, &esWarn);
             if (haveEs) {
@@ -2222,12 +2222,12 @@ int Run(const PakArgs& c) {
             {
                 size_t nDir = 0, nPoint = 0, nSpot = 0;
                 cluster->lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-                    const ::tour::transformhierarchy::SceneLight* l = cluster->lights.get(h);
+                    const ::tour::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
-                    if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
+                    if (l->type == ::tour::SceneLight::Type::Directional)
                         ++nDir;
-                    else if (l->type == ::tour::transformhierarchy::SceneLight::Type::Spot)
+                    else if (l->type == ::tour::SceneLight::Type::Spot)
                         ++nSpot;
                     else
                         ++nPoint;
@@ -2249,7 +2249,7 @@ int Run(const PakArgs& c) {
     if (!args.tour.empty()) {
         std::unordered_set<std::string> files;
         for (auto& sc : scenePages) {
-            for (const ::tour::transformhierarchy::MeshRow& row : sc->m_hierarchy.tables.meshes) {
+            for (const ::tour::MeshRow& row : sc->m_hierarchy.tables.meshes) {
                 const auto h = sc->staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
@@ -2304,7 +2304,7 @@ int Run(const PakArgs& c) {
         std::map<std::string, std::vector<smvk::WorldPage*>> byArtifact;
         for (auto& sc : scenePages) {
             std::unordered_set<std::string> files;
-            for (const ::tour::transformhierarchy::MeshRow& row : sc->m_hierarchy.tables.meshes) {
+            for (const ::tour::MeshRow& row : sc->m_hierarchy.tables.meshes) {
                 const auto h = sc->staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
@@ -2415,7 +2415,7 @@ int Run(const PakArgs& c) {
     // carries staticRoots and the runtime honors them instead of
     // inventing the marks viewer-side). Skeleton clusters and clusters
     // with anim refs stay dynamic (the animation driver owns their
-    // transforms); AUTHORED static marks (editor/tour ::tour::transformhierarchy::MarkSubtreeStatic —
+    // transforms); AUTHORED static marks (editor/tour ::tour::MarkSubtreeStatic —
     // the derivation's staticRoot bits already replayed into these
     // scenes) are preserved verbatim — the stamp only fills the
     // no-marks-at-all case, never overrides an authored mark.
@@ -2434,7 +2434,7 @@ int Run(const PakArgs& c) {
             continue; // authored: preserve verbatim
         if (c.hasSkeleton || !c.m_hierarchy.animClipRefs.empty())
             continue; // animated content: stays dynamic
-        ::tour::transformhierarchy::MarkSubtreeStatic(c.m_hierarchy, 0);
+        ::tour::MarkSubtreeStatic(c.m_hierarchy, 0);
         ++staticMarked;
     }
     if (staticMarked)
@@ -2479,7 +2479,7 @@ int Run(const PakArgs& c) {
         // authoring surface — the gate re-derives exactly what an
         // un-flagged bake derives; CLI-overridden bakes mismatch by
         // design).
-        ::tour::transformhierarchy::SceneExportSettings esNode{};
+        ::tour::SceneExportSettings esNode{};
         smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
         // The FIRST scene cluster carries the replayed binding state
         // (multi-scene paks share the tour's records).
@@ -2552,9 +2552,9 @@ int Run(const PakArgs& c) {
                                " runtime — not embedded, not freshness-gated)\n";
             }
             // ---- GI volumes (giAsset kind givolume) ----
-            for (const ::tour::transformhierarchy::GiVolumeRow& row : sn.tables.giVolumes) {
-                const ::tour::transformhierarchy::NodeId node = row.node;
-                const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
+            for (const ::tour::GiVolumeRow& row : sn.tables.giVolumes) {
+                const ::tour::NodeId node = row.node;
+                const ::tour::SceneGiVolume& def = row.volume;
                 if (def.bakeSource.empty())
                     continue; // authored but never baked: embeds nothing
                 const std::string fresh =
@@ -2760,7 +2760,7 @@ int Run(const PakArgs& c) {
     for (auto& sc : scenePages) {
         if (!sc->m_hierarchy.envAuthored)
             continue; // runtime seeds from the light at load
-        const ::tour::transformhierarchy::TransformHierarchy& scene = sc->m_hierarchy;
+        const ::tour::TransformHierarchy& scene = sc->m_hierarchy;
         glm::vec3 toSun(0.0f);
         glm::vec3 sunColor(0.0f);
         float sunLux = 0.0f;
@@ -2770,21 +2770,21 @@ int Run(const PakArgs& c) {
         // plain read as ResolveSceneLights / CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
-        for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
+        for (const ::tour::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
-            const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
+            const ::tour::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
             const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
             if (!handle.valid())
                 continue;
-            const ::tour::transformhierarchy::SceneLight* L = sc->lights.get(handle);
-            if (!L || L->type != ::tour::transformhierarchy::SceneLight::Type::Directional)
+            const ::tour::SceneLight* L = sc->lights.get(handle);
+            if (!L || L->type != ::tour::SceneLight::Type::Directional)
                 continue;
             // The synthesized WorldSun mirrors the env block's sun
             // (EnsureWorldSun seeds it FROM EnvForBake), and the
@@ -2807,7 +2807,7 @@ int Run(const PakArgs& c) {
         }
         if (!hasSun)
             continue;
-        tour::transformhierarchy::SceneEnv& e = sc->m_hierarchy.environment;
+        tour::SceneEnv& e = sc->m_hierarchy.environment;
         e.sunElevation = glm::degrees(std::asin(glm::clamp(toSun.y, -1.0f, 1.0f)));
         e.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
         if (e.sunAzimuth < 0.0f)
@@ -3306,8 +3306,8 @@ int Run(const PakArgs& c) {
     {
         std::vector<std::string> soundPaths;
         for (const auto& sc : scenePages)
-            for (const ::tour::transformhierarchy::AudioSourceRow& row : sc->m_hierarchy.tables.audioSources)
-                for (const ::tour::transformhierarchy::AudioSoundRef& s : row.source.sounds)
+            for (const ::tour::AudioSourceRow& row : sc->m_hierarchy.tables.audioSources)
+                for (const ::tour::AudioSoundRef& s : row.source.sounds)
                     if (!s.assetPath.empty())
                         soundPaths.push_back(s.assetPath);
         std::sort(soundPaths.begin(), soundPaths.end());

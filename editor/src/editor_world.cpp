@@ -29,7 +29,7 @@ void EditorApp::RenameNode(uint32_t node, const std::string& name) {
 void EditorApp::ReparentNode(uint32_t node, uint32_t newParent) {
     if (!m_world)
         return;
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (node >= scene.hierarchy.size() || newParent >= scene.hierarchy.size())
         return;
     // Authoring can reparent freely within the same ownership region.
@@ -40,8 +40,8 @@ void EditorApp::ReparentNode(uint32_t node, uint32_t newParent) {
     const int before = scene.hierarchy[node].parent;
     smvk::tour::TourReparent(scene, node, newParent);
     if (scene.hierarchy[node].parent != before) {
-        ::tour::transformhierarchy::markAsChanged(scene, int(node));
-        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+        ::tour::markAsChanged(scene, int(node));
+        ::tour::recalculateGlobalTransforms(scene);
     }
 }
 
@@ -51,14 +51,14 @@ void EditorApp::RefreshNodeDrawState(uint32_t node) {
         return;
     if (m_deletedNodes.contains(node))
         return; // deleted: links stay dropped (no wide-override resurrect)
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (!FindMesh(scene, node))
         return;
     smvk::IteratorFlags f = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
                                                 smvk::IteratorFlagBit_StaticVertexFmt);
-    if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(node)))
+    if (::tour::IsCastsVolumetricShadowNode(scene, int(node)))
         f |= smvk::IteratorFlags(smvk::IteratorFlagBit_CastVolumetricShadow);
-    const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
+    const ::tour::MaterialRow* matRow = FindMaterial(scene, node);
     uint32_t matIdx = tour::World::kInvalidIndex;
     if (matRow && matRow->material < m_world->materialLocations.size()) {
         matIdx = matRow->material;
@@ -119,23 +119,23 @@ void EditorApp::RefreshMaterialNodes(uint32_t mat) {
 // axis (see GltfPunctualAimAxis): raw locals (the coordFix basis rides
 // the imported chain's top node), so the plain -Z read is exact in
 // every mode.
-const ::tour::transformhierarchy::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* outAimWs) const {
+const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* outAimWs) const {
     if (outAimWs)
         *outAimWs = glm::vec3(0.0f);
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return nullptr;
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     auto lit = FindLight(scene, node);
     if (!lit || lit->light >= m_world->lightLocations.size())
         return nullptr;
     const auto& loc = m_world->lightLocations[lit->light];
     if (!loc.cluster || !loc.handle.valid())
         return nullptr;
-    const ::tour::transformhierarchy::SceneLight* l = loc.cluster->lights.get(loc.handle);
+    const ::tour::SceneLight* l = loc.cluster->lights.get(loc.handle);
     if (!l)
         return nullptr;
     if (outAimWs &&
-        (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional || l->type == ::tour::transformhierarchy::SceneLight::Type::Spot) &&
+        (l->type == ::tour::SceneLight::Type::Directional || l->type == ::tour::SceneLight::Type::Spot) &&
         node < scene.globalTransform.size()) {
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         const glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
@@ -147,10 +147,10 @@ const ::tour::transformhierarchy::SceneLight* EditorApp::FindNodeLight(uint32_t 
 
 // Definition for a camera node (null when the node has none).
 // Resolves through world cameraLocations -> cluster cameras pool.
-const ::tour::transformhierarchy::SceneCamera* EditorApp::FindNodeCamera(uint32_t node) const {
+const ::tour::SceneCamera* EditorApp::FindNodeCamera(uint32_t node) const {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return nullptr;
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     auto cit = FindCamera(scene, node);
     if (!cit || cit->camera >= m_world->cameraLocations.size())
         return nullptr;
@@ -165,8 +165,8 @@ uint32_t EditorApp::FindCameraNode() const {
     if (!m_world)
         return UINT32_MAX;
     uint32_t best = UINT32_MAX;
-    for (const ::tour::transformhierarchy::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
-        const ::tour::transformhierarchy::NodeId node = _row.node;
+    for (const ::tour::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
+        const ::tour::NodeId node = _row.node;
         const auto& ci = _row.camera;
         (void)ci;
         if (node < m_world->m_hierarchy.hierarchy.size() && (best == UINT32_MAX || node < best))
@@ -187,15 +187,15 @@ void EditorApp::RebuildCookedLights() {
     m_cookedStaticSkipped = 0;
     if (!m_world)
         return;
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (scene.tables.lights.empty()) {
         Log("Cooked lights: none (viewport sun default).");
         return;
     }
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
-    for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
-        const ::tour::transformhierarchy::NodeId n = _row.node;
+    for (const ::tour::LightRow& _row : scene.tables.lights) {
+        const ::tour::NodeId n = _row.node;
         const auto& li = _row.light;
         nodes.push_back(n);
     }
@@ -203,16 +203,16 @@ void EditorApp::RebuildCookedLights() {
     bool sunTaken = false;
     for (uint32_t node : nodes) {
         glm::vec3 aimWs(0.0f);
-        const ::tour::transformhierarchy::SceneLight* l = FindNodeLight(node, &aimWs);
+        const ::tour::SceneLight* l = FindNodeLight(node, &aimWs);
         if (!l)
             continue;
-        if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional) {
+        if (l->type == ::tour::SceneLight::Type::Directional) {
             ++m_cookedDirs;
             if (sunTaken || glm::length(aimWs) < 1e-9f)
                 continue;
             const glm::vec3 toSun = -aimWs;
             m_cookedSunName = l->name.empty() ? ("node " + std::to_string(node)) : l->name;
-            tour::transformhierarchy::SceneEnv& env =
+            tour::SceneEnv& env =
                 m_world->m_hierarchy.defaultEnvironment; // seed the scene default
             env.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
             if (env.sunAzimuth < 0.0f)
@@ -239,13 +239,13 @@ void EditorApp::RebuildCookedLights() {
                           l->color.z,
                           env.sunIntensity);
             Log(buf);
-        } else if (l->type == ::tour::transformhierarchy::SceneLight::Type::Point) {
+        } else if (l->type == ::tour::SceneLight::Type::Point) {
             ++m_cookedPoints;
-            if ((l->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0)
+            if ((l->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
                 ++m_cookedStaticSkipped;
         } else {
             ++m_cookedSpots;
-            if ((l->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0)
+            if ((l->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
                 ++m_cookedStaticSkipped;
         }
     }

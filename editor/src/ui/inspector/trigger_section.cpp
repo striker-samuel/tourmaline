@@ -59,8 +59,8 @@ void EditorApp::DrawTriggerVolumeSection(uint32_t node) {
     const attr::ScopedID componentId("trigger_volume");
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    const auto* row = tour::transformhierarchy::FindTriggerVolume(scene, node);
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    const auto* row = tour::FindTriggerVolume(scene, node);
     if (!row)
         return;
     if (attr::ComponentHeader("Trigger Volume")) {

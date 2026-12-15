@@ -44,7 +44,7 @@ bool MakeEnvZoneGpu(const glm::mat4& transform,
         glm::length(glm::vec3(g[0])), glm::length(glm::vec3(g[1])), glm::length(glm::vec3(g[2]))};
     infMask &= 63u;
 
-    // Empty zone: a flat finite axis without any inf face (::tour::transformhierarchy::ZoneCovers).
+    // Empty zone: a flat finite axis without any inf face (::tour::ZoneCovers).
     for (int a = 0; a < 3; ++a) {
         const bool flat = std::isfinite(half[a]) && !(half[a] > 0.0f);
         const bool faceInf = (infMask & (NegBit(a) | PosBit(a))) != 0;
@@ -147,8 +147,8 @@ bool EnvZoneAt(const std::vector<EnvZoneGpu>& zones,
     return false;
 }
 
-EnvZone DeriveZoneLook(const ::tour::transformhierarchy::SceneEnv& e,
-                       const ::tour::transformhierarchy::SceneEnv& base) {
+EnvZone DeriveZoneLook(const ::tour::SceneEnv& e,
+                       const ::tour::SceneEnv& base) {
     EnvZone z{};
     for (int c = 0; c < 3; ++c) {
         const float d = base.skyColor[c];

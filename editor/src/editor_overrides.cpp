@@ -140,8 +140,8 @@ bool EditorApp::HasLocalPlugOverride(uint32_t node, const std::string& plug) con
 
 bool EditorApp::AddPlugOverrideRule(const std::string& pattern,
                                     const std::string& plug,
-                                    const tour::transformhierarchy::plugs::Value& value) {
-    if (!m_world || pattern.empty() || !tour::transformhierarchy::plugs::ValidValue(plug, value))
+                                    const tour::plugs::Value& value) {
+    if (!m_world || pattern.empty() || !tour::plugs::ValidValue(plug, value))
         return false;
     try {
         std::regex rx(pattern, std::regex::ECMAScript | std::regex::optimize);
@@ -175,9 +175,9 @@ std::vector<uint32_t> EditorApp::MatchOverrideNodes(const std::string& pattern,
         errOut = e.what();
         return out;
     }
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     for (uint32_t n = 0; n < uint32_t(scene.hierarchy.size()); ++n) {
-        const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(n));
+        const std::string nm = ::tour::getNodeName(scene, int(n));
         if (nm.empty())
             continue;
         try {
@@ -197,10 +197,10 @@ int EditorApp::CountOverrideMatches(const std::string& pattern) const {
         return 0;
     try {
         std::regex rx(pattern, std::regex::ECMAScript | std::regex::optimize);
-        const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+        const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
         int count = 0;
         for (uint32_t n = 0; n < uint32_t(scene.hierarchy.size()); ++n) {
-            const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(n));
+            const std::string nm = ::tour::getNodeName(scene, int(n));
             if (!nm.empty() && std::regex_search(nm, rx))
                 ++count;
         }
@@ -229,7 +229,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
         r.lastError = err;
         return;
     }
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     int touched = 0;
     for (uint32_t n : hits) {
         if (r.attr == smvk::tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
@@ -239,10 +239,10 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
         a.node = n;
         switch (r.attr) {
         case smvk::tour::OverrideAttr::Plug: {
-            tour::transformhierarchy::plugs::Value before;
-            if (!tour::transformhierarchy::plugs::Read(scene, n, r.plug, before) ||
+            tour::plugs::Value before;
+            if (!tour::plugs::Read(scene, n, r.plug, before) ||
                 before == r.value ||
-                !tour::transformhierarchy::plugs::Write(scene, n, r.plug, r.value))
+                !tour::plugs::Write(scene, n, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
             r.applied.push_back(a);
@@ -257,15 +257,15 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             if (a.beforeFlag == r.flag)
                 break; // already at value: no write, no record
             if (r.flag)
-                ::tour::transformhierarchy::MarkHidden(scene, int(n));
+                ::tour::MarkHidden(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearHidden(scene, int(n));
+                ::tour::ClearHidden(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
         }
         case smvk::tour::OverrideAttr::Material: {
-            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, n);
+            const ::tour::MaterialRow* row = FindMaterial(scene, n);
             a.beforeMaterial = row ? row->material : UINT32_MAX;
             if (a.beforeMaterial == r.materialWorld)
                 break;
@@ -282,9 +282,9 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkNoLightmap(scene, int(n));
+                ::tour::MarkNoLightmap(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearNoLightmap(scene, int(n));
+                ::tour::ClearNoLightmap(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
@@ -296,9 +296,9 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkLightmap(scene, int(n));
+                ::tour::MarkLightmap(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearLightmap(scene, int(n));
+                ::tour::ClearLightmap(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
@@ -310,9 +310,9 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkDitherCloseup(scene, int(n));
+                ::tour::MarkDitherCloseup(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearDitherCloseup(scene, int(n));
+                ::tour::ClearDitherCloseup(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
@@ -322,34 +322,34 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(n));
+                ::tour::MarkSubtreeStatic(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(n));
+                ::tour::ClearSubtreeStatic(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
         }
         case smvk::tour::OverrideAttr::VolumetricShadow: {
-            a.beforeFlag = ::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(n));
+            a.beforeFlag = ::tour::IsCastsVolumetricShadowNode(scene, int(n));
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(n));
+                ::tour::MarkCastsVolumetricShadow(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(n));
+                ::tour::ClearCastsVolumetricShadow(scene, int(n));
             RefreshNodeDrawState(n);
             r.applied.push_back(a);
             ++touched;
             break;
         }
         case smvk::tour::OverrideAttr::IgnoreSdfBake: {
-            a.beforeFlag = ::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(n));
+            a.beforeFlag = ::tour::IsIgnoreSdfBakeNode(scene, int(n));
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(n));
+                ::tour::MarkIgnoreSdfBake(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(n));
+                ::tour::ClearIgnoreSdfBake(scene, int(n));
             r.applied.push_back(a);
             ++touched;
             break;
@@ -365,7 +365,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
         r.applied.clear();
         return;
     }
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     for (auto it = r.applied.rbegin(); it != r.applied.rend(); ++it) {
         const uint32_t n = it->node;
         if (n >= scene.hierarchy.size())
@@ -375,10 +375,10 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             continue; // a local owns this node now: never clobber
         switch (r.attr) {
         case smvk::tour::OverrideAttr::Plug: {
-            tour::transformhierarchy::plugs::Value current;
-            if (tour::transformhierarchy::plugs::Read(scene, n, r.plug, current) &&
+            tour::plugs::Value current;
+            if (tour::plugs::Read(scene, n, r.plug, current) &&
                 current == r.value &&
-                tour::transformhierarchy::plugs::Write(scene, n, r.plug, it->beforeValue))
+                tour::plugs::Write(scene, n, r.plug, it->beforeValue))
                 RefreshNodeDrawState(n);
             break;
         }
@@ -388,15 +388,15 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             if ((scene.hidden[n] != 0) != r.flag)
                 continue; // later rule/local changed it: keep
             if (r.flag)
-                ::tour::transformhierarchy::ClearHidden(scene, int(n));
+                ::tour::ClearHidden(scene, int(n));
             // Restore the captured before (hidden==false default); when
             // before was hidden, re-mark.
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkHidden(scene, int(n));
+                ::tour::MarkHidden(scene, int(n));
             break;
         }
         case smvk::tour::OverrideAttr::Material: {
-            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, n);
+            const ::tour::MaterialRow* row = FindMaterial(scene, n);
             const uint32_t cur = row ? row->material : UINT32_MAX;
             if (cur != r.materialWorld)
                 continue; // overwritten since: keep
@@ -413,9 +413,9 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             if ((scene.noLightmap[n] != 0) != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkNoLightmap(scene, int(n));
+                ::tour::MarkNoLightmap(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearNoLightmap(scene, int(n));
+                ::tour::ClearNoLightmap(scene, int(n));
             break;
         }
         case smvk::tour::OverrideAttr::Lightmap: {
@@ -424,9 +424,9 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             if ((scene.lightmap[n] != 0) != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkLightmap(scene, int(n));
+                ::tour::MarkLightmap(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearLightmap(scene, int(n));
+                ::tour::ClearLightmap(scene, int(n));
             break;
         }
         case smvk::tour::OverrideAttr::DitherCloseup: {
@@ -435,9 +435,9 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             if ((scene.ditherCloseup[n] != 0) != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkDitherCloseup(scene, int(n));
+                ::tour::MarkDitherCloseup(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearDitherCloseup(scene, int(n));
+                ::tour::ClearDitherCloseup(scene, int(n));
             break;
         }
         case smvk::tour::OverrideAttr::Static: {
@@ -445,28 +445,28 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             if (current != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(n));
+                ::tour::MarkSubtreeStatic(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(n));
+                ::tour::ClearSubtreeStatic(scene, int(n));
             break;
         }
         case smvk::tour::OverrideAttr::VolumetricShadow: {
-            if (::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(n)) != r.flag)
+            if (::tour::IsCastsVolumetricShadowNode(scene, int(n)) != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(n));
+                ::tour::MarkCastsVolumetricShadow(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(n));
+                ::tour::ClearCastsVolumetricShadow(scene, int(n));
             RefreshNodeDrawState(n);
             break;
         }
         case smvk::tour::OverrideAttr::IgnoreSdfBake: {
-            if (::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(n)) != r.flag)
+            if (::tour::IsIgnoreSdfBakeNode(scene, int(n)) != r.flag)
                 continue;
             if (it->beforeFlag)
-                ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(n));
+                ::tour::MarkIgnoreSdfBake(scene, int(n));
             else
-                ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(n));
+                ::tour::ClearIgnoreSdfBake(scene, int(n));
             break;
         }
         }
@@ -651,7 +651,7 @@ void EditorApp::SaveOverridesToDoc(smvk::tour::Doc& doc) const {
 }
 
 void EditorApp::LoadOverridesFromDoc(const smvk::tour::Doc& doc) {
-    m_plugGraph = tour::transformhierarchy::plugs::Graph{};
+    m_plugGraph = tour::plugs::Graph{};
     for (const auto& link : doc.connections)
         if (!m_plugGraph.Connect(link))
             Log("tour: rejected cyclic or incompatible connectAttr");
@@ -664,7 +664,7 @@ void EditorApp::LoadOverridesFromDoc(const smvk::tour::Doc& doc) {
         r.attr = tr.attr;
         r.pattern = tr.pattern;
         if (tr.attr == smvk::tour::OverrideAttr::Plug) {
-            if (!tour::transformhierarchy::plugs::ValidValue(tr.plug, tr.value)) {
+            if (!tour::plugs::ValidValue(tr.plug, tr.value)) {
                 --m_nextOverrideId;
                 continue;
             }
@@ -704,7 +704,7 @@ void EditorApp::NoteLocalOverrideWritten(uint32_t node, smvk::tour::OverrideAttr
 void EditorApp::ReassertWideOverrides(uint32_t node) {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    const std::string nm = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(node));
+    const std::string nm = ::tour::getNodeName(m_world->m_hierarchy, int(node));
     if (nm.empty())
         return;
     for (auto& r : m_overrideRules) {
@@ -731,15 +731,15 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         if (!hit)
             continue;
         // Capture before + write (same guards as ApplyOverrideRule).
-        ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+        ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
         OverrideApplied a{};
         a.node = node;
         switch (r.attr) {
         case smvk::tour::OverrideAttr::Plug: {
-            tour::transformhierarchy::plugs::Value before;
-            if (!tour::transformhierarchy::plugs::Read(scene, node, r.plug, before) ||
+            tour::plugs::Value before;
+            if (!tour::plugs::Read(scene, node, r.plug, before) ||
                 before == r.value ||
-                !tour::transformhierarchy::plugs::Write(scene, node, r.plug, r.value))
+                !tour::plugs::Write(scene, node, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
             r.applied.push_back(a);
@@ -753,9 +753,9 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkHidden(scene, int(node));
+                ::tour::MarkHidden(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearHidden(scene, int(node));
+                ::tour::ClearHidden(scene, int(node));
             r.applied.push_back(a);
             break;
         }
@@ -763,7 +763,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (r.materialWorld == UINT32_MAX ||
                 r.materialWorld >= m_world->materialLocations.size())
                 break;
-            const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, node);
+            const ::tour::MaterialRow* row = FindMaterial(scene, node);
             a.beforeMaterial = row ? row->material : UINT32_MAX;
             if (a.beforeMaterial == r.materialWorld)
                 break;
@@ -779,9 +779,9 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkNoLightmap(scene, int(node));
+                ::tour::MarkNoLightmap(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearNoLightmap(scene, int(node));
+                ::tour::ClearNoLightmap(scene, int(node));
             r.applied.push_back(a);
             break;
         }
@@ -792,9 +792,9 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkLightmap(scene, int(node));
+                ::tour::MarkLightmap(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearLightmap(scene, int(node));
+                ::tour::ClearLightmap(scene, int(node));
             r.applied.push_back(a);
             break;
         }
@@ -805,9 +805,9 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkDitherCloseup(scene, int(node));
+                ::tour::MarkDitherCloseup(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearDitherCloseup(scene, int(node));
+                ::tour::ClearDitherCloseup(scene, int(node));
             r.applied.push_back(a);
             break;
         }
@@ -816,32 +816,32 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkSubtreeStatic(scene, int(node));
+                ::tour::MarkSubtreeStatic(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearSubtreeStatic(scene, int(node));
+                ::tour::ClearSubtreeStatic(scene, int(node));
             r.applied.push_back(a);
             break;
         }
         case smvk::tour::OverrideAttr::VolumetricShadow: {
-            a.beforeFlag = ::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, int(node));
+            a.beforeFlag = ::tour::IsCastsVolumetricShadowNode(scene, int(node));
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, int(node));
+                ::tour::MarkCastsVolumetricShadow(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearCastsVolumetricShadow(scene, int(node));
+                ::tour::ClearCastsVolumetricShadow(scene, int(node));
             RefreshNodeDrawState(node);
             r.applied.push_back(a);
             break;
         }
         case smvk::tour::OverrideAttr::IgnoreSdfBake: {
-            a.beforeFlag = ::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(node));
+            a.beforeFlag = ::tour::IsIgnoreSdfBakeNode(scene, int(node));
             if (a.beforeFlag == r.flag)
                 break;
             if (r.flag)
-                ::tour::transformhierarchy::MarkIgnoreSdfBake(scene, int(node));
+                ::tour::MarkIgnoreSdfBake(scene, int(node));
             else
-                ::tour::transformhierarchy::ClearIgnoreSdfBake(scene, int(node));
+                ::tour::ClearIgnoreSdfBake(scene, int(node));
             r.applied.push_back(a);
             break;
         }
@@ -900,8 +900,8 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     using smvk::tour::OverrideAttr;
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    const std::string nm = ::tour::transformhierarchy::getNodeName(scene, int(node));
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    const std::string nm = ::tour::getNodeName(scene, int(node));
     ImGui::Separator();
     ImGui::Text("Overrides (Clarisse-style)");
     // ---- VISIBILITY: the attribute is VISIBILITY with two states
@@ -913,7 +913,7 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     {
         const bool local = HasLocalOverride(node, OverrideAttr::Visibility);
         const OverrideRule* wide = LastWideRuleFor(OverrideAttr::Visibility, nm);
-        const bool visible = !::tour::transformhierarchy::IsHiddenNode(scene, int(node));
+        const bool visible = !::tour::IsHiddenNode(scene, int(node));
         {
             if (visible) {
                 ImGui::PushStyleColor(ImGuiCol_Button,
@@ -981,22 +981,22 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     };
     {
         char buf[64];
-        if (const ::tour::transformhierarchy::MaterialRow* row = FindMaterial(scene, node))
+        if (const ::tour::MaterialRow* row = FindMaterial(scene, node))
             std::snprintf(buf, sizeof(buf), "mat.%u", row->material);
         else
             std::snprintf(buf, sizeof(buf), "(none)");
         statusRow("Material", OverrideAttr::Material, buf);
     }
     {
-        const bool eff = ::tour::transformhierarchy::IsNoLightmapNode(scene, int(node));
+        const bool eff = ::tour::IsNoLightmapNode(scene, int(node));
         statusRow("Lightmap", OverrideAttr::NoLightmap, eff ? "excluded" : "baked");
     }
     {
-        const bool eff = ::tour::transformhierarchy::IsDitherCloseupNode(scene, int(node));
+        const bool eff = ::tour::IsDitherCloseupNode(scene, int(node));
         statusRow("Dither", OverrideAttr::DitherCloseup, eff ? "on" : "off");
     }
     {
-        const bool eff = ::tour::transformhierarchy::IsIgnoreSdfBakeNode(scene, int(node));
+        const bool eff = ::tour::IsIgnoreSdfBakeNode(scene, int(node));
         statusRow("SDF", OverrideAttr::IgnoreSdfBake, eff ? "excluded" : "baked");
     }
     // ---- which wide rules touch this node (evaluated-state debugging) ----
@@ -1072,7 +1072,7 @@ void EditorApp::DrawOverridesPanel() {
             ImGui::EndCombo();
         }
     } else if (m_overrideAttrSel == 8) {
-        using namespace tour::transformhierarchy::plugs;
+        using namespace tour::plugs;
         m_overridePlugSel = std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1);
         const Descriptor& selected = kDescriptors[m_overridePlugSel];
         ImGui::SameLine();
@@ -1149,7 +1149,7 @@ void EditorApp::DrawOverridesPanel() {
         const bool flag = m_overrideAttrSel == 0 ? !m_overrideFlagVal : m_overrideFlagVal;
         bool added = false;
         if (attr == OverrideAttr::Plug) {
-            using namespace tour::transformhierarchy::plugs;
+            using namespace tour::plugs;
             const Descriptor& d =
                 kDescriptors[std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1)];
             Value value;
@@ -1181,7 +1181,7 @@ void EditorApp::DrawOverridesPanel() {
         ImGui::SetNextItemWidth(90.0f);
         ImGui::InputInt("Destination node", &m_connectDestNode);
         const auto choose = [](const char* id, int& selected) {
-            using namespace tour::transformhierarchy::plugs;
+            using namespace tour::plugs;
             selected = std::clamp(selected, 0, int(std::size(kDescriptors)) - 1);
             ImGui::SetNextItemWidth(250.0f);
             if (ImGui::BeginCombo(id, kDescriptors[selected].path.data())) {
@@ -1194,7 +1194,7 @@ void EditorApp::DrawOverridesPanel() {
         choose("Source plug", m_connectSourcePlug);
         choose("Destination plug", m_connectDestPlug);
         if (ImGui::Button("Connect")) {
-            using namespace tour::transformhierarchy::plugs;
+            using namespace tour::plugs;
             if (m_connectSourceNode < 0 || m_connectDestNode < 0 || !m_world ||
                 uint32_t(m_connectSourceNode) >= m_world->m_hierarchy.hierarchy.size() ||
                 uint32_t(m_connectDestNode) >= m_world->m_hierarchy.hierarchy.size()) {
@@ -1302,7 +1302,7 @@ void EditorApp::DrawOverridesPanel() {
             // Value (bool attrs flip in place; material is fixed).
             ImGui::TableNextColumn();
             if (r.attr == OverrideAttr::Plug) {
-                using tour::transformhierarchy::plugs::Kind;
+                using tour::plugs::Kind;
                 switch (r.value.kind) {
                 case Kind::Boolean:
                     ImGui::TextUnformatted(r.value.boolean ? "on" : "off");

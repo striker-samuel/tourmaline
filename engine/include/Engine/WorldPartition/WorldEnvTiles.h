@@ -59,7 +59,7 @@ struct EnvGridBounds {
     glm::vec3 mn{};
     glm::vec3 mx{};
 };
-EnvGridExtent ComputeEnvGridExtent(const ::tour::transformhierarchy::TransformHierarchy& scene,
+EnvGridExtent ComputeEnvGridExtent(const ::tour::TransformHierarchy& scene,
                                    const EnvGridBounds& sceneBounds);
 
 // The bake. Rebuildable; the caller drives dirtiness (the renderer hashes
@@ -72,7 +72,7 @@ class WorldEnvTiles {
     // the tile counts (clamped to kEnvTileMaxDim). yMin/yMax frame the
     // vertical split search (the scene bounds). Returns false for invalid
     // extents; a scene with no env entities bakes the pure-base grid.
-    bool Build(const ::tour::transformhierarchy::TransformHierarchy& scene,
+    bool Build(const ::tour::TransformHierarchy& scene,
                glm::vec2 gridMin,
                uint32_t dimX,
                uint32_t dimZ,

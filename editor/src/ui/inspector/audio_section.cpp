@@ -67,13 +67,13 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     // persisted as the tabulated tour verbs (cooks replay them).
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    ::tour::transformhierarchy::AudioSourceRow* it = FindAudioSource(scene, node);
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::AudioSourceRow* it = FindAudioSource(scene, node);
     if (!it)
         return;
-    ::tour::transformhierarchy::SceneAudioSource& def = it->source;
+    ::tour::SceneAudioSource& def = it->source;
     ImGui::Separator();
-    ImGui::Text("Audio source: '%s'", ::tour::transformhierarchy::getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Audio source: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("emitter — pose = node transform (gizmo);"
                         "\nsounds are asset references, not playing voices");
     // The drag pattern (one coalesced SetAudioAttr per drag).
@@ -174,7 +174,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     ImGui::TextDisabled("sounds");
     for (size_t si = 0; si < def.sounds.size(); ++si) {
         ImGui::PushID(int(si));
-        const ::tour::transformhierarchy::AudioSoundRef& slot = def.sounds[si];
+        const ::tour::AudioSoundRef& slot = def.sounds[si];
         ImGui::Text("%s", slot.name.c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton("x")) {
@@ -235,7 +235,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         std::string name = "Sound";
         for (int n = 2;; ++n) {
             bool taken = false;
-            for (const ::tour::transformhierarchy::AudioSoundRef& s : def.sounds)
+            for (const ::tour::AudioSoundRef& s : def.sounds)
                 if (s.name == name) {
                     taken = true;
                     break;

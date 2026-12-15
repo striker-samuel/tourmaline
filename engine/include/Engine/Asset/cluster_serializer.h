@@ -230,7 +230,7 @@ struct SceneLinkMaps {
 // strings nobody read). Material names always load (diagnostics).
 bool ParseSceneBlob(
     std::span<const uint8_t> payload,
-    ::tour::transformhierarchy::TransformHierarchy& scene,
+    ::tour::TransformHierarchy& scene,
     std::string& nameOut,
     const SceneLinkMaps* maps,
     std::string& err,

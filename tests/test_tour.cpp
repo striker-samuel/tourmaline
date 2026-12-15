@@ -129,19 +129,19 @@ void TestRoundTrip() {
     r.attr = smvk::tour::OverrideAttr::Plug;
     r.pattern = "Body.*";
     r.plug = "physics.mass";
-    r.value = tour::transformhierarchy::plugs::Value::Number(12.5);
+    r.value = tour::plugs::Value::Number(12.5);
     doc.overrides.push_back(r);
     r = smvk::tour::OverrideRule{};
     r.attr = smvk::tour::OverrideAttr::Plug;
     r.pattern = "Sensor.*";
     r.plug = "trigger.enabled";
-    r.value = tour::transformhierarchy::plugs::Value::Bool(false);
+    r.value = tour::plugs::Value::Bool(false);
     doc.overrides.push_back(r);
     r = smvk::tour::OverrideRule{};
     r.attr = smvk::tour::OverrideAttr::Plug;
     r.pattern = "Sensor.*";
     r.plug = "trigger.tag";
-    r.value = tour::transformhierarchy::plugs::Value::String("Zone A");
+    r.value = tour::plugs::Value::String("Zone A");
     doc.overrides.push_back(r);
     doc.connections.push_back({{7, "physics.mass"}, {9, "physics.mass"}});
     // Cook/export knobs ride the scene's exportSettings NODE: a createNode
@@ -197,7 +197,7 @@ void TestRoundTrip() {
     // shared mapping (ExportSettingsFromDoc — the same ApplyExportAttr
     // the replay and Cook.exe run) reads them back exactly.
     {
-        ::tour::transformhierarchy::SceneExportSettings es{};
+        ::tour::SceneExportSettings es{};
         std::string esWarn;
         Check(smvk::tour::ExportSettingsFromDoc(back, es, &esWarn), "tour exportSettings present");
         Check(es.lightmap && std::abs(es.lmMetersPerTexel - 0.125f) < 1e-6f,
@@ -270,14 +270,14 @@ void TestRoundTrip() {
         Check(!smvk::tour::OverridePatternMatches("([bad", "anything"), "tour override bad regex");
         Check(back.overrides[2].attr == smvk::tour::OverrideAttr::Plug &&
                   back.overrides[2].plug == "physics.mass" &&
-                  back.overrides[2].value == tour::transformhierarchy::plugs::Value::Number(12.5),
+                  back.overrides[2].value == tour::plugs::Value::Number(12.5),
               "tour numeric plug override round trip");
         Check(back.overrides[3].plug == "trigger.enabled" &&
-                  back.overrides[3].value == tour::transformhierarchy::plugs::Value::Bool(false),
+                  back.overrides[3].value == tour::plugs::Value::Bool(false),
               "tour boolean plug override round trip");
         Check(back.overrides[4].plug == "trigger.tag" &&
                   back.overrides[4].value ==
-                      tour::transformhierarchy::plugs::Value::String("Zone A"),
+                      tour::plugs::Value::String("Zone A"),
               "tour string plug override round trip");
     }
     Check(back.connections.size() == 1 && back.connections[0].source.node == 7 &&
@@ -409,7 +409,7 @@ void TestUnknownVerbSkipped() {
 }
 
 void TestReparent() {
-    ::tour::transformhierarchy::TransformHierarchy s{};
+    ::tour::TransformHierarchy s{};
     const int root = addNode(s, -1, 0);
     const int a = addNode(s, root, 1);
     const int b = addNode(s, root, 1);
@@ -436,15 +436,15 @@ void TestReplay() {
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g0, "Wall");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g1, "Floor");
+    ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
+    ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
     smvk::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
     smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
     smvk::WorldPageMaterialHandle m1 = cluster->CreateMaterial(ci);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(g1), m1.index());
-    ::tour::transformhierarchy::RebuildStaticCache(cluster->m_hierarchy);
+    ::tour::RebuildStaticCache(cluster->m_hierarchy);
 
     smvk::tour::Doc doc;
     smvk::tour::Command c{};
@@ -506,7 +506,7 @@ void TestReplay() {
     std::vector<std::string> warns;
     std::string err;
     Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "tour replay ok");
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, g0) == "Shop_Wall", "replay rename");
+    Check(::tour::getNodeName(cluster->m_hierarchy, g0) == "Shop_Wall", "replay rename");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) &&
               FindMaterial(cluster->m_hierarchy, uint32_t(g0))->material == m1.index(),
           "replay assign");
@@ -523,7 +523,7 @@ void TestReplay() {
               cluster->m_hierarchy.hidden[size_t(g0)] == 1,
           "replay visibility local");
     Check(cluster->m_hierarchy.hidden[size_t(g1)] == 0, "replay visibility later-wins");
-    Check(!::tour::transformhierarchy::IsVisibleNode(cluster->m_hierarchy, g0), "replay hidden effective");
+    Check(!::tour::IsVisibleNode(cluster->m_hierarchy, g0), "replay hidden effective");
     // Material override ".*": g0 carries a LOCAL AssignMaterial (m1) — the
     // wide rule must not clobber it (local wins); g1 has no local, so the
     // rule assigns m0 there.
@@ -677,12 +677,12 @@ void TestReferences() {
                   std::abs(placement[1].y - 3.0f) < 1e-4f,
               "ref prefab placeholder T*R*S");
     }
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF wheel") >= 0, "ref placeholder node");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF wheel") >= 0, "ref placeholder node");
     // Reference namespaces (Maya): the subtree takes '<ref>:' — root
     // namespace is the master tour (its nodes carry no prefix).
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "vehicle:Wheel") >= 0, "ref subtree namespaced");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "ref nested placeholder");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "vehicle:gear:Gear") >= 0,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "vehicle:Wheel") >= 0, "ref subtree namespaced");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "ref nested placeholder");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "vehicle:gear:Gear") >= 0,
           "ref nested namespaced chain");
     // Resolved sources: one canonical path per doc reference, in order
     // (the raw string is what the file says; this is what bound — the
@@ -708,8 +708,8 @@ void TestReferences() {
                                0,
                                nullptr) == 2,
           "ref default namespace applied");
-    Check(::tour::transformhierarchy::findNodeByName(legacyCluster->m_hierarchy, "wheel:Wheel") >= 0 &&
-              ::tour::transformhierarchy::findNodeByName(legacyCluster->m_hierarchy, "wheel:gear:Gear") >= 0,
+    Check(::tour::findNodeByName(legacyCluster->m_hierarchy, "wheel:Wheel") >= 0 &&
+              ::tour::findNodeByName(legacyCluster->m_hierarchy, "wheel:gear:Gear") >= 0,
           "ref default namespace unchanged");
 
     // Multiple occurrences of the same .tour remain independently placed
@@ -751,13 +751,13 @@ void TestReferences() {
                       std::abs(world->m_hierarchy.localTransform[size_t(placeholders[1])][3].x -
                                6.0f) < 1e-4f,
                   "prefab instance placements are independent");
-        Check(::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "left:Wheel") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "left:gear:Gear") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "right:Wheel") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "right:gear:Gear") >= 0,
+        Check(::tour::findNodeByName(world->m_hierarchy, "left:Wheel") >= 0 &&
+                  ::tour::findNodeByName(world->m_hierarchy, "left:gear:Gear") >= 0 &&
+                  ::tour::findNodeByName(world->m_hierarchy, "right:Wheel") >= 0 &&
+                  ::tour::findNodeByName(world->m_hierarchy, "right:gear:Gear") >= 0,
               "prefab instances retain separate nested namespaces");
-        Check(::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "wheel_left:Wheel") < 0 &&
-                  ::tour::transformhierarchy::findNodeByName(world->m_hierarchy, "wheel_right:Wheel") < 0,
+        Check(::tour::findNodeByName(world->m_hierarchy, "wheel_left:Wheel") < 0 &&
+                  ::tour::findNodeByName(world->m_hierarchy, "wheel_right:Wheel") < 0,
               "explicit namespace is independent of placeholder name");
     }
     // Cycle guard: a scene whose tour references itself inlines once.
@@ -880,16 +880,16 @@ void TestNestedModernTourRoot() {
     Check(applied == 2, "nested modern tour inlined once per occurrence");
     Check(issues.empty(), "nested modern tour no issues");
     Check(ph.size() == 2 && ph[0] >= 0 && ph[1] >= 0, "nested modern placeholder nodes");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF cell") >= 0 &&
-              ::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF cell_b") >= 0,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF cell") >= 0 &&
+              ::tour::findNodeByName(cluster->m_hierarchy, "REF cell_b") >= 0,
           "nested modern placeholders named");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "cell:Modern") >= 0 &&
-              ::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "cell_b:Modern") >= 0,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "cell:Modern") >= 0 &&
+              ::tour::findNodeByName(cluster->m_hierarchy, "cell_b:Modern") >= 0,
           "nested modern subtrees namespaced under their refs");
     // The root entry must be CONSUMED as the model source: an
     // unprefixed 'Modern' twin would mean the geometry imported a
     // second time, anchored unplaced at the owner's scene root.
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "Modern") < 0,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "Modern") < 0,
           "nested modern root consumed, not re-inlined");
     if (ph.size() == 2 && ph[0] >= 0 && ph[1] >= 0) {
         const glm::mat4& a = cluster->m_hierarchy.localTransform[size_t(ph[0])];
@@ -905,7 +905,7 @@ void TestNestedModernTourRoot() {
     {
         size_t withUri = 0, total = 0;
         std::unordered_set<uint32_t> seen;
-        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue;
             const smvk::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(row.mesh);
@@ -1057,11 +1057,11 @@ void TestRootReference() {
     for (size_t n = 0; n < defCluster->m_hierarchy.hierarchy.size() &&
                        n < dirCluster->m_hierarchy.hierarchy.size();
          ++n)
-        namesMatch = namesMatch && ::tour::transformhierarchy::getNodeName(defCluster->m_hierarchy, int(n)) ==
-                                       ::tour::transformhierarchy::getNodeName(dirCluster->m_hierarchy, int(n));
+        namesMatch = namesMatch && ::tour::getNodeName(defCluster->m_hierarchy, int(n)) ==
+                                       ::tour::getNodeName(dirCluster->m_hierarchy, int(n));
     Check(namesMatch, "rootref parity names/ids (no placeholder, no ns)");
-    Check(::tour::transformhierarchy::findNodeByName(defCluster->m_hierarchy, "Alpha") == 1, "rootref first glTF root at id 1");
-    Check(::tour::transformhierarchy::findNodeByName(defCluster->m_hierarchy, "REF scene") < 0, "rootref makes no placeholder");
+    Check(::tour::findNodeByName(defCluster->m_hierarchy, "Alpha") == 1, "rootref first glTF root at id 1");
+    Check(::tour::findNodeByName(defCluster->m_hierarchy, "REF scene") < 0, "rootref makes no placeholder");
     // Root + normal reference together: the normal one keeps its
     // placeholder and namespace; the root one stays bare.
     {
@@ -1115,7 +1115,7 @@ void TestRootReference() {
                                                         nullptr);
         Check(bothApplied == 2, "rootref mixed applied");
         Check(ph2.size() == 2 && ph2[0] == -1 && ph2[1] >= 0, "rootref mixed placeholders");
-        Check(::tour::transformhierarchy::findNodeByName(both->m_hierarchy, "extra:Extra") >= 0,
+        Check(::tour::findNodeByName(both->m_hierarchy, "extra:Extra") >= 0,
               "rootref normal ref still namespaced");
     }
     fs::remove_all(dir, ec);
@@ -1223,25 +1223,25 @@ void TestTourReferences() {
     // 3 Box's primitive-instance node (the import unrolls each gltf
     // primitive into a child node), 4 the created light (the artifact
     // build's contract: sub-tour id i lands at ph+1+i).
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF sub") == 1, "tourref placeholder");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "sub:BoxRenamed") == 2,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF sub") == 1, "tourref placeholder");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:BoxRenamed") == 2,
           "tourref replayed rename with offset");
     Check(cluster->m_hierarchy.hierarchy[size_t(2)].parent == 1, "tourref subtree parent");
     Check(cluster->m_hierarchy.localTransform[size_t(2)][3].x == 5.0f,
           "tourref replayed transform with offset");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "sub:Sub Spot") == 4,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:Sub Spot") == 4,
           "tourref created light with offset parent");
     const uint32_t lightNode = 4;
-    const ::tour::transformhierarchy::LightRow* lit = FindLight(cluster->m_hierarchy, lightNode);
+    const ::tour::LightRow* lit = FindLight(cluster->m_hierarchy, lightNode);
     Check(lit != nullptr, "tourref light link");
     if (lit != nullptr) {
-        const ::tour::transformhierarchy::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
-        Check(L && L->type == ::tour::transformhierarchy::SceneLight::Type::Spot && L->intensity == 200.0f &&
-                  (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0,
+        const ::tour::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
+        Check(L && L->type == ::tour::SceneLight::Type::Spot && L->intensity == 200.0f &&
+                  (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0,
               "tourref -ref attr applied in replay");
     }
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "tourref nested placeholder");
-    Check(::tour::transformhierarchy::findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "tourref nested placeholder");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
           "tourref nested namespaced chain");
 
     // Multiple instances of the SAME .tour source must remain distinct:
@@ -1270,10 +1270,10 @@ void TestTourReferences() {
                                                   0,
                                                   &placeholders);
         Check(count == 4 && placeholders.size() == 2, "prefab authored two nested instances");
-        Check(::tour::transformhierarchy::findNodeByName(c->m_hierarchy, "left:BoxRenamed") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(c->m_hierarchy, "right:BoxRenamed") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(c->m_hierarchy, "left:gear:Gear") >= 0 &&
-                  ::tour::transformhierarchy::findNodeByName(c->m_hierarchy, "right:gear:Gear") >= 0,
+        Check(::tour::findNodeByName(c->m_hierarchy, "left:BoxRenamed") >= 0 &&
+                  ::tour::findNodeByName(c->m_hierarchy, "right:BoxRenamed") >= 0 &&
+                  ::tour::findNodeByName(c->m_hierarchy, "left:gear:Gear") >= 0 &&
+                  ::tour::findNodeByName(c->m_hierarchy, "right:gear:Gear") >= 0,
               "prefab authored namespace isolation");
         if (placeholders.size() == 2 && placeholders[0] >= 0 && placeholders[1] >= 0) {
             Check(c->m_hierarchy.localTransform[size_t(placeholders[0])][3].x == 11.0f &&
@@ -1308,12 +1308,12 @@ void TestTourReferences() {
     // excludes hidden nodes at resolve time, so an import-side hide
     // would permanently drop the reference's meshes.
     Check(offApplied == 2, "tourref disabled binds (kept in scene)");
-    const int offPh = ::tour::transformhierarchy::findNodeByName(clusterOff->m_hierarchy, "REF sub");
+    const int offPh = ::tour::findNodeByName(clusterOff->m_hierarchy, "REF sub");
     Check(offPh >= 0, "tourref disabled keeps placeholder");
     Check(clusterOff->m_hierarchy.hidden.size() != clusterOff->m_hierarchy.hierarchy.size() ||
               clusterOff->m_hierarchy.hidden[size_t(offPh)] == 0,
           "tourref disabled NOT hidden at import (draw list intact)");
-    Check(::tour::transformhierarchy::findNodeByName(clusterOff->m_hierarchy, "sub:BoxRenamed") >= 0,
+    Check(::tour::findNodeByName(clusterOff->m_hierarchy, "sub:BoxRenamed") >= 0,
           "tourref disabled keeps namespaced nodes");
 
     // -enabled round-trips (absent = enabled).
@@ -1393,21 +1393,21 @@ void TestLightVerbs() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, root, "Root");
+    ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
     Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "light replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "light replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "light replay parent");
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(newNode)) == "Key Spot", "light replay name");
-    const ::tour::transformhierarchy::LightRow* lit = FindLight(cluster->m_hierarchy, newNode);
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "Key Spot", "light replay name");
+    const ::tour::LightRow* lit = FindLight(cluster->m_hierarchy, newNode);
     Check(lit != nullptr, "light replay link");
-    const ::tour::transformhierarchy::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
-    bool params = L && L->type == ::tour::transformhierarchy::SceneLight::Type::Spot && L->intensity == 2000.0f &&
+    const ::tour::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
+    bool params = L && L->type == ::tour::SceneLight::Type::Spot && L->intensity == 2000.0f &&
                   L->range == 25.0f && std::abs(L->innerConeAngle - glm::radians(20.0f)) < 1e-4f &&
                   std::abs(L->outerConeAngle - glm::radians(35.0f)) < 1e-4f &&
-                  (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_CastShadow) != 0 &&
-                  (L->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) == 0 &&
+                  (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0 &&
+                  (L->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0 &&
                   L->color == glm::vec3(1.0f, 0.5f, 0.25f) && L->layerMask == 2147483649u;
     Check(params, "light replay params (-ref intensity + color + layer mask)");
     Check(cluster->m_hierarchy.metadata.size() > 0 &&
@@ -1546,15 +1546,15 @@ void TestGiVolumeVerbs() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, root, "Root");
+    ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
     Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "GI volume replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1,
           "GI volume replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "GI volume replay parent");
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1", "GI volume replay name");
-    const ::tour::transformhierarchy::GiVolumeRow* cvit = FindGiVolume(cluster->m_hierarchy, newNode);
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1", "GI volume replay name");
+    const ::tour::GiVolumeRow* cvit = FindGiVolume(cluster->m_hierarchy, newNode);
     Check(cvit != nullptr, "GI volume replay link");
     Check(cvit != nullptr && cvit->volume.priority == 2u && cvit->volume.spacing == 0.25f &&
               cvit->volume.insideFade == 0.1f && cvit->volume.outsideFade == 0.2f,
@@ -1686,7 +1686,7 @@ void TestGiVolumeVerbs() {
         addNode(cluster2->m_hierarchy, -1, 0);
         Check(smvk::tour::ApplyTourToCluster(*cluster2, rd, &warns, &err),
               "GI volume seed replay ok");
-        const ::tour::transformhierarchy::GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
+        const ::tour::GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
         Check(seedRow != nullptr && seedRow->volume.optSpacing == 1.30313f &&
                   seedRow->volume.optPhase[0] == 0.25f && seedRow->volume.optPhase[2] == 0.75f,
               "GI volume seed replay params");
@@ -1711,7 +1711,7 @@ void TestCreateParentSentinel() {
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g0, "Wall");
+    ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
 
     // 1. Legacy "-p 4294967295": replays, parented at the cluster ROOT.
     {
@@ -1829,12 +1829,12 @@ void TestCubemapVerbs() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, root, "Root");
+    ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
     Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "cube replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "cube replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(newNode)) == "Cube_1", "cube replay name");
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "Cube_1", "cube replay name");
     const CubemapRow* cmit = FindCubemap(cluster->m_hierarchy, newNode);
     Check(cmit != nullptr, "cube replay link");
     Check(cmit != nullptr && cmit->cubemap.radius == 2.5f,
@@ -2030,17 +2030,17 @@ void TestTerrainVerbs() {
     auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, root, "Root");
+    ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
     Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "terrain replay ok");
     const size_t added = cluster->m_hierarchy.hierarchy.size() - beforeNodes;
     Check(added == 1 + 4, "terrain replay group+4 tiles");
     const uint32_t group = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[group].parent == root, "terrain replay group parent");
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(group)) == "Terrain_1",
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(group)) == "Terrain_1",
           "terrain replay group name");
     uint32_t tileMeshes = 0;
-    for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+    for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
         const uint32_t n = row.node;
         if (n == group)
             continue; // the group node carries no mesh
@@ -2050,8 +2050,8 @@ void TestTerrainVerbs() {
     Check(tileMeshes == 4, "terrain replay 4 tile meshes");
     // Default material minted: group tiles reference a valid pool id.
     bool matOk = true;
-    for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, row.node);
+    for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+        const ::tour::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, row.node);
         if (!matRow || !cluster->materials.get(cluster->materials.getHandle(matRow->material)))
             matOk = false;
     }
@@ -2110,16 +2110,16 @@ void TestDelete() {
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g0, "Wall");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g1, "Floor");
+    ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
+    ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
     smvk::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
     const smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
     SetMesh(cluster->m_hierarchy, uint32_t(g0), 0);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(g1), m0.index());
-    ::tour::transformhierarchy::SceneLight def{};
-    def.type = ::tour::transformhierarchy::SceneLight::Type::Point;
+    ::tour::SceneLight def{};
+    def.type = ::tour::SceneLight::Type::Point;
     def.name = "L";
     const uint32_t lIdx = cluster->lights.create(std::move(def)).index();
     SetLight(cluster->m_hierarchy, uint32_t(g0), lIdx);
@@ -2140,7 +2140,7 @@ void TestDelete() {
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) == nullptr,
           "delete drops material link");
     Check(FindLight(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops light link");
-    Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, g0) == "Deleted_Wall", "delete keeps ids stable");
+    Check(::tour::getNodeName(cluster->m_hierarchy, g0) == "Deleted_Wall", "delete keeps ids stable");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g1)) &&
               FindMaterial(cluster->m_hierarchy, uint32_t(g1))->material == m0.index(),
           "delete leaves siblings alone");
@@ -2165,17 +2165,17 @@ void TestIdentityLayers() {
     const int meshA = addNode(cluster->m_hierarchy, grpA, 2);
     const int meshB = addNode(cluster->m_hierarchy, grpB, 2);
     const int solo = addNode(cluster->m_hierarchy, grpB, 2);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpA, "grpA");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpB, "grpB");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, solo, "Solo");
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster->m_hierarchy;
+    ::tour::setNodeName(cluster->m_hierarchy, grpA, "grpA");
+    ::tour::setNodeName(cluster->m_hierarchy, grpB, "grpB");
+    ::tour::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, solo, "Solo");
+    ::tour::TransformHierarchy& scene = cluster->m_hierarchy;
     // MDagPath: full path (unnamed root contributes nothing)...
     Check(smvk::tour::DagFullPath(scene, uint32_t(meshA)) ==
-              ::tour::transformhierarchy::getNodeName(scene, root) + "/grpA/Mesh",
+              ::tour::getNodeName(scene, root) + "/grpA/Mesh",
           "dag full path");
-    Check(smvk::tour::DagFullPath(scene, uint32_t(root)) == ::tour::transformhierarchy::getNodeName(scene, root),
+    Check(smvk::tour::DagFullPath(scene, uint32_t(root)) == ::tour::getNodeName(scene, root),
           "dag root has a name");
     // ...and shortest unique path (bare name when it already is unique).
     Check(smvk::tour::DagShortestUniquePath(scene, uint32_t(meshA)) == "grpA/Mesh",
@@ -2222,7 +2222,7 @@ void TestIdentityLayers() {
     // Delete through the layered resolver: uuid hit with a stale id
     // AND a renamed node (uuids survive renames and hierarchy moves).
     {
-        ::tour::transformhierarchy::setNodeName(scene, meshA, "RenamedMesh");
+        ::tour::setNodeName(scene, meshA, "RenamedMesh");
         SetMesh(cluster->m_hierarchy, uint32_t(meshA), 0);
         smvk::tour::Doc doc;
         smvk::tour::Command d{};
@@ -2254,10 +2254,10 @@ void TestDeleteAddressing() {
     const int grpB = addNode(cluster->m_hierarchy, 0, 1);
     const int meshA = addNode(cluster->m_hierarchy, grpA, 2);
     const int meshB = addNode(cluster->m_hierarchy, grpB, 2);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpA, "grpA");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpB, "grpB");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, grpA, "grpA");
+    ::tour::setNodeName(cluster->m_hierarchy, grpB, "grpB");
+    ::tour::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
     SetMesh(cluster->m_hierarchy, uint32_t(meshA), 0);
     SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
     std::vector<std::string> warns;
@@ -2325,7 +2325,7 @@ void TestDeleteAddressing() {
     // (meshB gets a unique name first; per-node delete never touches
     // anything but the target's own links.)
     {
-        ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshB, "Solo");
+        ::tour::setNodeName(cluster->m_hierarchy, meshB, "Solo");
         SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
         smvk::tour::Doc doc4;
         smvk::tour::Command d4{};
@@ -2402,10 +2402,10 @@ void TestLogicalNodeTargets() {
     const int grpB = addNode(cluster->m_hierarchy, 0, 1);
     const int meshA = addNode(cluster->m_hierarchy, grpA, 2);
     const int meshB = addNode(cluster->m_hierarchy, grpB, 2);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpA, "grpA");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpB, "grpB");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, grpA, "grpA");
+    ::tour::setNodeName(cluster->m_hierarchy, grpB, "grpB");
+    ::tour::setNodeName(cluster->m_hierarchy, meshA, "Mesh");
+    ::tour::setNodeName(cluster->m_hierarchy, meshB, "Mesh");
     SetMesh(cluster->m_hierarchy, uint32_t(meshA), 0);
     SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
     std::vector<std::string> warns;
@@ -2505,13 +2505,13 @@ void TestLogicalNodeTargets() {
         r.text = "RenamedLeaf";
         doc.commands.push_back(r);
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical rename ok");
-        Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, meshB) == "RenamedLeaf", "logical rename hits");
-        Check(::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, meshA) == "Mesh", "logical rename spares sibling");
+        Check(::tour::getNodeName(cluster->m_hierarchy, meshB) == "RenamedLeaf", "logical rename hits");
+        Check(::tour::getNodeName(cluster->m_hierarchy, meshA) == "Mesh", "logical rename spares sibling");
     }
 
     // UNIQUE-NAME key (no uuid, stale id).
     {
-        ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, grpA, "Solo");
+        ::tour::setNodeName(cluster->m_hierarchy, grpA, "Solo");
         smvk::tour::Doc doc;
         smvk::tour::Command s{};
         s.verb = smvk::tour::Verb::SetStatic;
@@ -2648,7 +2648,7 @@ void TestFileNodes() {
               "filenode linear mirrored linear");
     }
     {
-        ::tour::transformhierarchy::SceneExportSettings es{};
+        ::tour::SceneExportSettings es{};
         Check(smvk::tour::ExportSettingsFromDoc(back, es, nullptr) && es.autoKtx == false,
               "filenode exportSettings autoktx");
     }
@@ -2789,10 +2789,10 @@ void TestAudioSource() {
         back.commands.push_back(up);
         Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "audio replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "audio replay node");
-        const ::tour::transformhierarchy::AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
+        const ::tour::AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
         Check(it != nullptr, "audio replay link");
         if (it != nullptr) {
-            const ::tour::transformhierarchy::SceneAudioSource& def = it->source;
+            const ::tour::SceneAudioSource& def = it->source;
             Check(def.volume == 0.8f && def.minDistance == 2.0f && def.spatial &&
                       def.maxDistance == 30.0f,
                   "audio replay payload");
@@ -2908,11 +2908,11 @@ void TestAudioRoom() {
         std::string rerr;
         Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "room replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "room replay node");
-        const tour::transformhierarchy::AudioRoomRow* it =
-            tour::transformhierarchy::FindAudioRoom(cluster->m_hierarchy, 1);
+        const tour::AudioRoomRow* it =
+            tour::FindAudioRoom(cluster->m_hierarchy, 1);
         Check(it != nullptr, "room replay link");
         if (it != nullptr) {
-            const tour::transformhierarchy::SceneAudioRoom& def = it->room;
+            const tour::SceneAudioRoom& def = it->room;
             Check(def.rt60 == 1.9f && def.wet == 0.32f && def.damping == 0.65f &&
                       def.priority == 5 && def.enabled && def.insideFade == 0.30f,
                   "room replay payload");
@@ -2960,10 +2960,10 @@ void TestAudioRoom() {
             Check(smvk::tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
                   "room attach replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
-                      tour::transformhierarchy::FindAudioRoom(cluster->m_hierarchy, 1) != nullptr,
+                      tour::FindAudioRoom(cluster->m_hierarchy, 1) != nullptr,
                   "room attach coexists with givolume");
-            const tour::transformhierarchy::AudioRoomRow* row =
-                tour::transformhierarchy::FindAudioRoom(cluster->m_hierarchy, 1);
+            const tour::AudioRoomRow* row =
+                tour::FindAudioRoom(cluster->m_hierarchy, 1);
             Check(row && row->room.rt60 == 2.4f, "room attach attr applies");
         }
         // Save + reload round-trips the -owner addressing.
@@ -2991,7 +2991,7 @@ void TestAudioRoom() {
             Check(smvk::tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
                   "room remove replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
-                      tour::transformhierarchy::FindAudioRoom(cluster->m_hierarchy, 1) == nullptr,
+                      tour::FindAudioRoom(cluster->m_hierarchy, 1) == nullptr,
                   "room remove leaves the givolume");
         }
     }
@@ -3082,13 +3082,13 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::string rerr;
         Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "camera replay node");
-        const ::tour::transformhierarchy::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
+        const ::tour::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
         Check(it != nullptr, "camera replay link");
         if (it != nullptr) {
             const smvk::WorldPageCameraHandle h = cluster->cameras.getHandle(it->camera);
-            const ::tour::transformhierarchy::SceneCamera* def = cluster->cameras.get(h);
+            const ::tour::SceneCamera* def = cluster->cameras.get(h);
             Check(def && def->fovYDeg == 40.0f &&
-                      def->projection == ::tour::transformhierarchy::SceneCamera::Projection::Perspective &&
+                      def->projection == ::tour::SceneCamera::Projection::Perspective &&
                       def->name == "Shot_1",
                   "camera replay lens+name");
         }
@@ -3572,13 +3572,13 @@ std::unique_ptr<smvk::WorldPage> FreshFuzzCluster() {
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g0, "Wall");
-    ::tour::transformhierarchy::setNodeName(cluster->m_hierarchy, g1, "Floor");
+    ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
+    ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
     smvk::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
     smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
-    ::tour::transformhierarchy::RebuildStaticCache(cluster->m_hierarchy);
+    ::tour::RebuildStaticCache(cluster->m_hierarchy);
     return cluster;
 }
 
@@ -4136,13 +4136,13 @@ void TestTourFuzz() {
               << " binds=" << nestBinds << "\n";
 }
 
-// Dither-on-closeup (::tour::transformhierarchy::TransformHierarchy::ditherCloseup): the per-frame per-draw state
-// walk (::tour::transformhierarchy::DitherCloseupStateFor) — the band edges measured from the camera
+// Dither-on-closeup (::tour::TransformHierarchy::ditherCloseup): the per-frame per-draw state
+// walk (::tour::DitherCloseupStateFor) — the band edges measured from the camera
 // to the FLAGGED ancestor's world translate, subtree inheritance, the
 // nearest-flagged-ancestor rule, the empty-table fast path, and the
 // setDitherCloseup tour verb round-trip that authors the flag.
 void TestDitherCloseup() {
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int grp = addNode(scene, root, 1);
     const int mesh = addNode(scene, grp, 2);
@@ -4152,41 +4152,41 @@ void TestDitherCloseup() {
     scene.globalTransform[far][3] = glm::vec4(100.0f, 0.0f, 0.0f, 1.0f);
     const glm::vec3 atGrp(10.0f, 0.0f, 0.0f);
     // Empty flag table: everything Off (the one-branch fast path).
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, atGrp) == ::tour::transformhierarchy::DitherCloseupState::Off,
+    Check(::tour::DitherCloseupStateFor(scene, mesh, atGrp) == ::tour::DitherCloseupState::Off,
           "dither empty table off");
     // Author the flag on the GROUP (subtree inheritance below it).
-    ::tour::transformhierarchy::MarkDitherCloseup(scene, grp);
-    Check(::tour::transformhierarchy::IsDitherCloseupNode(scene, mesh), "dither subtree inherited");
-    Check(!::tour::transformhierarchy::IsDitherCloseupNode(scene, far), "dither sibling unaffected");
-    Check(!::tour::transformhierarchy::IsDitherCloseupNode(scene, root), "dither root unaffected");
+    ::tour::MarkDitherCloseup(scene, grp);
+    Check(::tour::IsDitherCloseupNode(scene, mesh), "dither subtree inherited");
+    Check(!::tour::IsDitherCloseupNode(scene, far), "dither sibling unaffected");
+    Check(!::tour::IsDitherCloseupNode(scene, root), "dither root unaffected");
     // Band edges against the flagged ancestor's translate (grp @ 10,0,0).
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::transformhierarchy::kDitherCloseupHideM, 0, 0)) ==
-              ::tour::transformhierarchy::DitherCloseupState::Hidden,
+    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
+              ::tour::DitherCloseupState::Hidden,
           "dither hide edge");
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::transformhierarchy::kDitherCloseupSolidM, 0, 0)) ==
-              ::tour::transformhierarchy::DitherCloseupState::Off,
+    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupSolidM, 0, 0)) ==
+              ::tour::DitherCloseupState::Off,
           "dither solid edge");
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(
+    Check(::tour::DitherCloseupStateFor(
               scene,
               mesh,
-              glm::vec3(10.0f + 0.5f * (::tour::transformhierarchy::kDitherCloseupHideM + ::tour::transformhierarchy::kDitherCloseupSolidM), 0, 0)) ==
-              ::tour::transformhierarchy::DitherCloseupState::Fade,
+              glm::vec3(10.0f + 0.5f * (::tour::kDitherCloseupHideM + ::tour::kDitherCloseupSolidM), 0, 0)) ==
+              ::tour::DitherCloseupState::Fade,
           "dither mid band fade");
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, atGrp) == ::tour::transformhierarchy::DitherCloseupState::Hidden,
+    Check(::tour::DitherCloseupStateFor(scene, mesh, atGrp) == ::tour::DitherCloseupState::Hidden,
           "dither camera at anchor hidden");
     // Unflagged node: Off everywhere.
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, far, atGrp) == ::tour::transformhierarchy::DitherCloseupState::Off,
+    Check(::tour::DitherCloseupStateFor(scene, far, atGrp) == ::tour::DitherCloseupState::Off,
           "dither unflagged node off");
     // Flag the ROOT too: the mesh's NEAREST flagged ancestor (grp) wins
     // (the tighter authoring intent owns the fade band).
-    ::tour::transformhierarchy::MarkDitherCloseup(scene, root);
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::transformhierarchy::kDitherCloseupHideM, 0, 0)) ==
-              ::tour::transformhierarchy::DitherCloseupState::Hidden,
+    ::tour::MarkDitherCloseup(scene, root);
+    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
+              ::tour::DitherCloseupState::Hidden,
           "dither nearest ancestor wins");
     // Clearing the group flag falls back to the root anchor (0,0,0).
-    ::tour::transformhierarchy::ClearDitherCloseup(scene, grp);
-    Check(::tour::transformhierarchy::DitherCloseupStateFor(scene, mesh, glm::vec3(::tour::transformhierarchy::kDitherCloseupHideM, 0, 0)) ==
-              ::tour::transformhierarchy::DitherCloseupState::Hidden,
+    ::tour::ClearDitherCloseup(scene, grp);
+    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(::tour::kDitherCloseupHideM, 0, 0)) ==
+              ::tour::DitherCloseupState::Hidden,
           "dither root anchor fallback");
     // Tour verb round-trip: setDitherCloseup replays onto the scene.
     {
@@ -4205,7 +4205,7 @@ void TestDitherCloseup() {
         std::vector<std::string> rw;
         std::string rerr;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "dither verb replay ok");
-        Check(::tour::transformhierarchy::IsDitherCloseupNode(cluster->m_hierarchy, cMesh), "dither verb replay flag");
+        Check(::tour::IsDitherCloseupNode(cluster->m_hierarchy, cMesh), "dither verb replay flag");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
     }
@@ -4214,7 +4214,7 @@ void TestDitherCloseup() {
 // Per-node flag-table bookkeeping regression (the 811b461f review
 // finding): the volumetric-shadow caster commit REPLACED the ditherCloseup
 // bookkeeping at every scene-lifecycle site instead of adding alongside it
-// - addNode/::tour::transformhierarchy::loadScene/::tour::transformhierarchy::mergeScenes/::tour::transformhierarchy::deleteSceneNodes (plus the world cook's
+// - addNode/::tour::loadScene/::tour::mergeScenes/::tour::deleteSceneNodes (plus the world cook's
 // cluster carry and the editor's per-node undo retirement) stopped
 // growing/carrying/clearing the dither table, so it desynced from the
 // hierarchy (misaligned flags or stale state after the first scene edit).
@@ -4224,29 +4224,29 @@ void TestDitherCloseup() {
 // future per-node flag must keep ALL of these sites additive.
 void TestSceneFlagTables() {
     // --- create: addNode grows BOTH tables with the hierarchy ---
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int a = addNode(scene, root, 1);
     const int b = addNode(scene, root, 1);
     Check(scene.hierarchy.size() == 3, "flagtables create hierarchy");
     Check(scene.ditherCloseup.size() == 3 && scene.castsVolumetricShadow.size() == 3,
           "flagtables create both tables grow");
-    ::tour::transformhierarchy::MarkDitherCloseup(scene, a);
-    ::tour::transformhierarchy::MarkCastsVolumetricShadow(scene, b);
-    Check(::tour::transformhierarchy::IsDitherCloseupNode(scene, a) && !::tour::transformhierarchy::IsDitherCloseupNode(scene, b),
+    ::tour::MarkDitherCloseup(scene, a);
+    ::tour::MarkCastsVolumetricShadow(scene, b);
+    Check(::tour::IsDitherCloseupNode(scene, a) && !::tour::IsDitherCloseupNode(scene, b),
           "flagtables create dither authored");
-    Check(::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, b) && !::tour::transformhierarchy::IsCastsVolumetricShadowNode(scene, a),
+    Check(::tour::IsCastsVolumetricShadowNode(scene, b) && !::tour::IsCastsVolumetricShadowNode(scene, a),
           "flagtables create volumetric authored");
 
-    // --- delete (Epoch 6b): ::tour::transformhierarchy::deleteSceneNodes RETIRES the slot — the
+    // --- delete (Epoch 6b): ::tour::deleteSceneNodes RETIRES the slot — the
     // arrays keep their length, every survivor's id stays put, the
     // retired slot's flags clear, and the freed slot re-enters
     // circulation through addNode (generation bumped). ---
-    ::tour::transformhierarchy::deleteSceneNodes(scene, {(uint32_t)a});
+    ::tour::deleteSceneNodes(scene, {(uint32_t)a});
     Check(scene.hierarchy.size() == 3, "flagtables delete hierarchy unchanged");
     Check(scene.ditherCloseup.size() == 3 && scene.castsVolumetricShadow.size() == 3,
           "flagtables delete both tables unchanged");
-    Check(::tour::transformhierarchy::LiveNodeCount(scene) == 2, "flagtables delete live count");
+    Check(::tour::LiveNodeCount(scene) == 2, "flagtables delete live count");
     // b KEPT id 2: the volumetric flag is exactly where it was authored
     // (no slide onto another node — the pre-6b compaction moved b to 1).
     Check(scene.castsVolumetricShadow[2] != 0 && scene.castsVolumetricShadow[0] == 0 &&
@@ -4254,7 +4254,7 @@ void TestSceneFlagTables() {
           "flagtables delete volumetric kept id");
     // The retired slot's dither flag cleared with the node.
     Check(scene.ditherCloseup[1] == 0, "flagtables delete dither flag gone with node");
-    Check(!::tour::transformhierarchy::IsNodeAlive(scene, (uint32_t)a) && ::tour::transformhierarchy::IsNodeAlive(scene, (uint32_t)b),
+    Check(!::tour::IsNodeAlive(scene, (uint32_t)a) && ::tour::IsNodeAlive(scene, (uint32_t)b),
           "flagtables delete liveness");
     // Reuse: addNode pops the freed slot (LIFO free list) with CLEAN
     // per-node state — the old life's flags/links must not leak.
@@ -4265,21 +4265,21 @@ void TestSceneFlagTables() {
     Check(scene.hierarchy[size_t(c)].parent == root && scene.hierarchy[size_t(c)].firstChild == -1,
           "flagtables reuse relinked under root");
 
-    // --- merge: ::tour::transformhierarchy::mergeScenes carries BOTH tables across sources ---
-    ::tour::transformhierarchy::TransformHierarchy s0;
+    // --- merge: ::tour::mergeScenes carries BOTH tables across sources ---
+    ::tour::TransformHierarchy s0;
     {
         const int r = addNode(s0, -1, 0);
         const int n = addNode(s0, r, 1);
-        ::tour::transformhierarchy::MarkDitherCloseup(s0, n);
-        ::tour::transformhierarchy::MarkCastsVolumetricShadow(s0, r);
+        ::tour::MarkDitherCloseup(s0, n);
+        ::tour::MarkCastsVolumetricShadow(s0, r);
     }
-    ::tour::transformhierarchy::TransformHierarchy s1;
+    ::tour::TransformHierarchy s1;
     {
         const int r = addNode(s1, -1, 0);
-        ::tour::transformhierarchy::MarkCastsVolumetricShadow(s1, r);
+        ::tour::MarkCastsVolumetricShadow(s1, r);
     }
-    ::tour::transformhierarchy::TransformHierarchy merged;
-    ::tour::transformhierarchy::mergeScenes(
+    ::tour::TransformHierarchy merged;
+    ::tour::mergeScenes(
         merged, {&s0, &s1}, {glm::mat4(1.0f), glm::mat4(1.0f)}, {0u, 0u}, false, false, false);
     // FLAT MERGE (no synthetic "World" root): 0..1 = s0 (ids NOT
     // shifted), 2 = s1 — three total, every source node keeping its own
@@ -4303,10 +4303,10 @@ void TestSceneFlagTables() {
     // so the round trip renumbers ids; the flag bytes ride the
     // compaction map and land on the same NODES.) Retire the reused
     // slot first so the round trip actually crosses a hole.
-    ::tour::transformhierarchy::deleteSceneNodes(scene, {(uint32_t)c});
-    ::tour::transformhierarchy::MarkDitherCloseup(scene, b); // both kinds live on the 3-slot/2-live scene
+    ::tour::deleteSceneNodes(scene, {(uint32_t)c});
+    ::tour::MarkDitherCloseup(scene, b); // both kinds live on the 3-slot/2-live scene
     // The names section rides between the mesh maps and the flag
-    // sections: ::tour::transformhierarchy::saveScene writes it ONLY when non-empty while ::tour::transformhierarchy::loadScene
+    // sections: ::tour::saveScene writes it ONLY when non-empty while ::tour::loadScene
     // always consumes it when not at EOF, so a NAMELESS scene misaligns
     // every later section (a latent legacy-format asymmetry - production
     // scenes always carry names; this test populates them like real
@@ -4320,10 +4320,10 @@ void TestSceneFlagTables() {
     SetNodeNameIndex(scene, 0, rootName);
     SetNodeNameIndex(scene, 2, rootName);
     {
-        ::tour::transformhierarchy::saveScene(TempTour().c_str(), scene);
-        ::tour::transformhierarchy::TransformHierarchy loaded;
-        ::tour::transformhierarchy::loadScene(TempTour().c_str(), loaded);
-        Check(loaded.hierarchy.size() == 2 && ::tour::transformhierarchy::LiveNodeCount(loaded) == 2,
+        ::tour::saveScene(TempTour().c_str(), scene);
+        ::tour::TransformHierarchy loaded;
+        ::tour::loadScene(TempTour().c_str(), loaded);
+        Check(loaded.hierarchy.size() == 2 && ::tour::LiveNodeCount(loaded) == 2,
               "flagtables roundtrip compacts to dense");
         // b (scene slot 2) loads as dense node 1 with BOTH its flags.
         Check(loaded.ditherCloseup.size() == 2 && loaded.ditherCloseup[0] == 0 &&
@@ -4332,7 +4332,7 @@ void TestSceneFlagTables() {
         Check(loaded.castsVolumetricShadow.size() == 2 && loaded.castsVolumetricShadow[0] == 0 &&
                   loaded.castsVolumetricShadow[1] != 0,
               "flagtables roundtrip volumetric table");
-        Check(::tour::transformhierarchy::getNodeName(loaded, 1) == "root", "flagtables roundtrip name rides compaction");
+        Check(::tour::getNodeName(loaded, 1) == "root", "flagtables roundtrip name rides compaction");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
     }
@@ -4417,28 +4417,28 @@ void TestMaterialContactFlag() {
 }
 
 void TestLightmapOptIn() {
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int grp = addNode(scene, root, 1);
     const int mesh = addNode(scene, grp, 2);
     const int far = addNode(scene, root, 2);
     // Empty flag table: everything skipped (default off).
-    Check(!::tour::transformhierarchy::IsLightmapNode(scene, mesh), "lm empty table skips");
-    Check(!::tour::transformhierarchy::IsLightmapNode(scene, root), "lm root skipped");
+    Check(!::tour::IsLightmapNode(scene, mesh), "lm empty table skips");
+    Check(!::tour::IsLightmapNode(scene, root), "lm root skipped");
     // Author the flag on the GROUP (subtree inheritance below it).
-    ::tour::transformhierarchy::MarkLightmap(scene, grp);
-    Check(::tour::transformhierarchy::IsLightmapNode(scene, mesh), "lm subtree inherited");
-    Check(!::tour::transformhierarchy::IsLightmapNode(scene, far), "lm sibling unaffected");
-    Check(!::tour::transformhierarchy::IsLightmapNode(scene, root), "lm root unaffected");
-    ::tour::transformhierarchy::ClearLightmap(scene, grp);
-    Check(!::tour::transformhierarchy::IsLightmapNode(scene, mesh), "lm clear skips");
+    ::tour::MarkLightmap(scene, grp);
+    Check(::tour::IsLightmapNode(scene, mesh), "lm subtree inherited");
+    Check(!::tour::IsLightmapNode(scene, far), "lm sibling unaffected");
+    Check(!::tour::IsLightmapNode(scene, root), "lm root unaffected");
+    ::tour::ClearLightmap(scene, grp);
+    Check(!::tour::IsLightmapNode(scene, mesh), "lm clear skips");
     // Legacy opt-out still force-skips (both flags honored).
-    ::tour::transformhierarchy::MarkLightmap(scene, grp);
-    ::tour::transformhierarchy::MarkNoLightmap(scene, grp);
-    Check(::tour::transformhierarchy::IsLightmapNode(scene, mesh), "lm opt-in reads");
-    Check(::tour::transformhierarchy::IsNoLightmapNode(scene, mesh), "lm opt-out reads");
-    ::tour::transformhierarchy::ClearNoLightmap(scene, grp);
-    ::tour::transformhierarchy::ClearLightmap(scene, grp);
+    ::tour::MarkLightmap(scene, grp);
+    ::tour::MarkNoLightmap(scene, grp);
+    Check(::tour::IsLightmapNode(scene, mesh), "lm opt-in reads");
+    Check(::tour::IsNoLightmapNode(scene, mesh), "lm opt-out reads");
+    ::tour::ClearNoLightmap(scene, grp);
+    ::tour::ClearLightmap(scene, grp);
     // Tour verb round-trip: setLightmap replays onto the scene.
     {
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
@@ -4457,7 +4457,7 @@ void TestLightmapOptIn() {
         std::vector<std::string> rw;
         std::string rerr;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "lm verb replay ok");
-        Check(::tour::transformhierarchy::IsLightmapNode(cluster->m_hierarchy, cMesh), "lm verb replay flag");
+        Check(::tour::IsLightmapNode(cluster->m_hierarchy, cMesh), "lm verb replay flag");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
     }
@@ -4578,7 +4578,7 @@ void TestPhysicsAuthoring() {
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
     Check(ApplyTourToCluster(*cluster, loaded, nullptr, &err), "physics: cook replay");
-    const auto* row = tour::transformhierarchy::FindPhysicsBody(cluster->m_hierarchy, 0);
+    const auto* row = tour::FindPhysicsBody(cluster->m_hierarchy, 0);
     Check(row && row->body.motion == 1 && row->body.shape == 2 && row->body.sensor &&
               row->body.mass == 12.5f && row->body.radius == 0.75f,
           "physics: replay body properties");
@@ -4694,30 +4694,30 @@ void TestReferenceNamespaceFuzz() {
 
 void TestMayaNodeNamePropagation() {
     using namespace smvk::tour;
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int a = addNode(scene, root, 1);
     const int b = addNode(scene, root, 1);
     const int leaf = addNode(scene, a, 2);
-    Check(!::tour::transformhierarchy::getNodeName(scene, root).empty() && !::tour::transformhierarchy::getNodeName(scene, a).empty() &&
-              !::tour::transformhierarchy::getNodeName(scene, leaf).empty(),
+    Check(!::tour::getNodeName(scene, root).empty() && !::tour::getNodeName(scene, a).empty() &&
+              !::tour::getNodeName(scene, leaf).empty(),
           "every allocated node has a nonempty name");
-    ::tour::transformhierarchy::setNodeName(scene, a, "Group");
-    ::tour::transformhierarchy::setNodeName(scene, b, "Group");
-    Check(::tour::transformhierarchy::getNodeName(scene, b) == "Group1", "sibling collision receives Maya-style suffix");
-    ::tour::transformhierarchy::setNodeName(scene, leaf, "Mesh");
-    const std::string rootPath = ::tour::transformhierarchy::getNodeName(scene, root);
+    ::tour::setNodeName(scene, a, "Group");
+    ::tour::setNodeName(scene, b, "Group");
+    Check(::tour::getNodeName(scene, b) == "Group1", "sibling collision receives Maya-style suffix");
+    ::tour::setNodeName(scene, leaf, "Mesh");
+    const std::string rootPath = ::tour::getNodeName(scene, root);
     Check(DagFullPath(scene, uint32_t(leaf)) == rootPath + "/Group/Mesh", "child full DAG path");
-    ::tour::transformhierarchy::setNodeName(scene, a, "Renamed");
+    ::tour::setNodeName(scene, a, "Renamed");
     Check(DagFullPath(scene, uint32_t(leaf)) == rootPath + "/Renamed/Mesh",
           "ancestor rename propagates path");
     TourReparent(scene, uint32_t(leaf), uint32_t(b));
     Check(DagFullPath(scene, uint32_t(leaf)) == rootPath + "/Group1/Mesh",
           "reparent propagates path");
     const int other = addNode(scene, a, 2);
-    ::tour::transformhierarchy::setNodeName(scene, other, "Mesh");
+    ::tour::setNodeName(scene, other, "Mesh");
     TourReparent(scene, uint32_t(leaf), uint32_t(a));
-    Check(::tour::transformhierarchy::getNodeName(scene, leaf) == "Mesh1",
+    Check(::tour::getNodeName(scene, leaf) == "Mesh1",
           "reparent collision gives child unique sibling name");
     Check(DagFullPath(scene, uint32_t(leaf)) == rootPath + "/Renamed/Mesh1",
           "reparent collision propagates path");

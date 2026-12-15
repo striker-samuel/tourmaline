@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster->m_hierarchy;
+    ::tour::TransformHierarchy& scene = cluster->m_hierarchy;
 
     // Buckets: [match?] x [alphaMode] x [castsShadows].
     struct Row {
@@ -127,11 +127,11 @@ int main(int argc, char** argv) {
 
     std::vector<std::string> needleNames;
 
-    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
-        const std::string nodeName = lower(::tour::transformhierarchy::getNodeName(scene, int(row.node)));
+    for (const ::tour::MeshRow& row : scene.tables.meshes) {
+        const std::string nodeName = lower(::tour::getNodeName(scene, int(row.node)));
         ++totalMeshes;
 
-        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, row.node);
+        const ::tour::MaterialRow* matRow = FindMaterial(scene, row.node);
         tour::AlphaMode am = tour::AlphaMode::Opaque;
         bool casts = true;
         std::string matName;

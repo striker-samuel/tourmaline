@@ -316,7 +316,7 @@ struct Args {
     // capture exactly at the chrome ball. Unlike --cubemap-pos these never
     // replace the automatic placement, they add to it.
     std::vector<std::string> cubemapExtraPos;
-    // Pinned-probe influence (fade = half). Matches the ::tour::transformhierarchy::SceneCubemap
+    // Pinned-probe influence (fade = half). Matches the ::tour::SceneCubemap
     // authoring default (1.5m covered almost nothing - probes dropped
     // out of influence immediately); explicit --cubemap-extra-radius
     // still overrides per cook.
@@ -380,7 +380,7 @@ struct Args {
     std::string registryDir;
 };
 
-// Bake/pak sun+sky source of record (see tour::transformhierarchy::SceneEnv): the scene's
+// Bake/pak sun+sky source of record (see tour::SceneEnv): the scene's
 // LUX-NATIVE env block when the tour carried one (the editor always writes env.default.*), else the
 // CLI sun defaults (bare cooks). Every stage — the synthesized WorldSun, the lightmap / cubemap /
 // GI-volume bakes — reads this, so ONE authored sun/sky drives the editor viewport, the bakes and
@@ -393,7 +393,7 @@ struct BakeEnv {
 BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
     BakeEnv e{};
     if (c.m_hierarchy.envAuthored) {
-        const tour::transformhierarchy::SceneEnv& se = c.m_hierarchy.environment;
+        const tour::SceneEnv& se = c.m_hierarchy.environment;
         e.sunAzimuth = se.sunAzimuth;
         e.sunElevation = se.sunElevation;
         e.sunIntensity = se.sunIntensity;
@@ -428,8 +428,8 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
 bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     bool hasDir = false;
     cluster.lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-        if (const ::tour::transformhierarchy::SceneLight* l = cluster.lights.get(h))
-            if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
+        if (const ::tour::SceneLight* l = cluster.lights.get(h))
+            if (l->type == ::tour::SceneLight::Type::Directional)
                 hasDir = true;
     });
     if (hasDir || cluster.m_hierarchy.hierarchy.empty())
@@ -463,13 +463,13 @@ bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     cluster.m_hierarchy.localTransform[size_t(node)] = m;
     if (size_t(node) < cluster.m_hierarchy.globalTransform.size())
         cluster.m_hierarchy.globalTransform[size_t(node)] = m; // scene-root child: global == local
-    ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy, node, "WorldSun");
-    ::tour::transformhierarchy::SceneLight sun{};
-    sun.type = ::tour::transformhierarchy::SceneLight::Type::Directional;
+    ::tour::setNodeName(cluster.m_hierarchy, node, "WorldSun");
+    ::tour::SceneLight sun{};
+    sun.type = ::tour::SceneLight::Type::Directional;
     sun.color = be.sunColor;
     sun.intensity = be.sunIntensity;
     sun.name = "WorldSun";
-    sun.flags |= ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static;
+    sun.flags |= ::tour::SceneLight::kSceneLightFlag_Static;
     const auto h = cluster.CreateLight(std::move(sun));
     if (!h.valid())
         return false;
@@ -608,7 +608,7 @@ std::vector<std::string> BakeStems(const Args& args) {
 // the loose write funnel: one RANDOM-MINTED .givolume per volume (a fresh
 // guid — the binding record IS the identity, no stem-keyed name to
 // go stale) — and each baked volume BINDS to its definition on the
-// cluster scene (::tour::transformhierarchy::SceneGiVolume::bakeSource — the hard identification;
+// cluster scene (::tour::SceneGiVolume::bakeSource — the hard identification;
 // the caller stamps the tour's giAsset records from it). The
 // cvmanifest round-trip is retired with the stems. Returns false on
 // a bake failure — the cook fails loudly (a silently missing GI
@@ -670,7 +670,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
         // is not).
         std::vector<uint32_t> nodes;
         nodes.reserve(sc->m_hierarchy.tables.giVolumes.size());
-        for (const ::tour::transformhierarchy::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
+        for (const ::tour::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         for (uint32_t node : nodes) {
@@ -678,10 +678,10 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
                 continue;
             // The binding target (the row's payload, a reference not
             // a copy — the binding update below lands on the scene).
-            ::tour::transformhierarchy::GiVolumeRow* cvRow = FindGiVolume(sc->m_hierarchy, node);
+            ::tour::GiVolumeRow* cvRow = FindGiVolume(sc->m_hierarchy, node);
             if (!cvRow)
                 continue;
-            ::tour::transformhierarchy::SceneGiVolume& cv = cvRow->volume;
+            ::tour::SceneGiVolume& cv = cvRow->volume;
             // World box decode (GiBaker parity): translation = center,
             // basis lengths = full extents, normalized basis = the box
             // axes (an OBB — six planes, GiVolumeBoxPlanesRotated).
@@ -694,7 +694,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
                 half[i] = 0.5f * len;
                 axes[i] = (len > 1e-6f) ? glm::vec3(g[i]) / len : glm::vec3(0.0f);
             }
-            std::string name = ::tour::transformhierarchy::getNodeName(sc->m_hierarchy, int(node));
+            std::string name = ::tour::getNodeName(sc->m_hierarchy, int(node));
             if (name.empty())
                 name = "givolume" + std::to_string(node);
             name = SanitizeVfsToken(name);
@@ -2163,11 +2163,11 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 // boundaries (case-insensitive; "tree" hits Linden_Tree_Mesh, not
 // StreetSign_mesh). Excluded subtrees still trace/cast — they only skip
 // charting and baked coefficients.
-bool NodeChainMatchesKeywords(const ::tour::transformhierarchy::TransformHierarchy& scene,
+bool NodeChainMatchesKeywords(const ::tour::TransformHierarchy& scene,
                               uint32_t node,
                               const std::vector<std::string>& kws) {
     for (int n = int(node); n >= 0 && n < int(scene.hierarchy.size());) {
-        const std::string name = ::tour::transformhierarchy::getNodeName(scene, n);
+        const std::string name = ::tour::getNodeName(scene, n);
         if (!name.empty() && !kws.empty()) {
             std::string low;
             low.reserve(name.size());
@@ -2206,7 +2206,7 @@ bool NodeChainMatchesKeywords(const ::tour::transformhierarchy::TransformHierarc
 // a failed clone keeps the shared mapping (bake skips it as before).
 uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
     std::map<uint32_t, std::vector<uint32_t>> refs;
-    for (const ::tour::transformhierarchy::MeshRow& row : cluster.m_hierarchy.tables.meshes)
+    for (const ::tour::MeshRow& row : cluster.m_hierarchy.tables.meshes)
         refs[row.mesh].push_back(row.node);
     uint32_t clones = 0;
     for (auto& [meshIdx, nodes] : refs) {
@@ -2793,7 +2793,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // Diagnostic: the alphaMode histogram over the NODE-REFERENCED
         // cluster materials (what the trace soup can intern at all).
         uint32_t nOpaque = 0, nMask = 0, nBlend = 0, nNodes = 0;
-        for (const ::tour::transformhierarchy::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
+        for (const ::tour::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
             const smvk::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
             if (!mh.valid())
                 continue;
@@ -3211,8 +3211,8 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
     // (fade = radius/2, the CLI pin rule). Appended after the CLI
     // --cubemap-extra-pos pins, same manifest semantics.
     for (const CubemapRow& row : cluster.m_hierarchy.tables.cubemaps) {
-        const ::tour::transformhierarchy::NodeId node = row.node;
-        const ::tour::transformhierarchy::SceneCubemap& def = row.cubemap;
+        const ::tour::NodeId node = row.node;
+        const ::tour::SceneCubemap& def = row.cubemap;
         if (node >= cluster.m_hierarchy.globalTransform.size())
             continue;
         const glm::vec3 p(cluster.m_hierarchy.globalTransform[node][3]);
@@ -3222,7 +3222,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         radii.emplace_back(def.radius, def.radius * 0.5f);
         pinned.push_back(1);
         tool::err() << "  [CUBE] authored pinned probe ('"
-                    << ::tour::transformhierarchy::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << "," << p.y
+                    << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << "," << p.y
                     << "," << p.z << ") r=" << def.radius << "\n"
                     << std::flush;
     }
@@ -3937,7 +3937,7 @@ bool WriteCookedArtifactsBack(const Args& args,
     for (auto& sc : scenePages) {
         smvk::WorldPage& c = *sc;
         std::unordered_set<uint32_t> seen;
-        for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
+        for (const ::tour::MeshRow& row : c.m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue; // still-shared: one set per upload
             const smvk::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(row.mesh);
@@ -4484,7 +4484,7 @@ int Run(const CookArgs& c) {
         // list (ExportSettingsFromDoc) — the replay consumes the SAME
         // lines through the SAME mapping, so the results agree by
         // construction. CLI flags still win (the explicitSet rule).
-        ::tour::transformhierarchy::SceneExportSettings es{};
+        ::tour::SceneExportSettings es{};
         bool haveExportSettings = false;
         {
             std::string esWarn;
@@ -4933,12 +4933,12 @@ int Run(const CookArgs& c) {
             {
                 size_t nDir = 0, nPoint = 0, nSpot = 0;
                 cluster->lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
-                    const ::tour::transformhierarchy::SceneLight* l = cluster->lights.get(h);
+                    const ::tour::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
-                    if (l->type == ::tour::transformhierarchy::SceneLight::Type::Directional)
+                    if (l->type == ::tour::SceneLight::Type::Directional)
                         ++nDir;
-                    else if (l->type == ::tour::transformhierarchy::SceneLight::Type::Spot)
+                    else if (l->type == ::tour::SceneLight::Type::Spot)
                         ++nSpot;
                     else
                         ++nPoint;
@@ -5029,10 +5029,10 @@ int Run(const CookArgs& c) {
         smvk::CookLodSiblingsOptions siblingsOpts;
         for (auto& owner : scenePages) {
             auto& scene = owner->m_hierarchy;
-            ::tour::transformhierarchy::MarkAllRootsChanged(scene);
-            ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+            ::tour::MarkAllRootsChanged(scene);
+            ::tour::recalculateGlobalTransforms(scene);
             std::unordered_set<uint32_t> eligibleMeshes;
-            for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
+            for (const ::tour::MeshRow& row : scene.tables.meshes) {
                 if (row.node >= scene.globalTransform.size())
                     continue;
                 const auto base = owner->staticMeshes.getHandle(row.mesh);
@@ -5100,7 +5100,7 @@ int Run(const CookArgs& c) {
                         const auto base = c.FindMeshByUri(uri);
                         if (base && c.staticMeshes.get(*base)) {
                             const auto* upload = c.GetRetainedUpload(*base);
-                            for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
+                            for (const ::tour::MeshRow& row : c.m_hierarchy.tables.meshes) {
                                 if (row.mesh != base->index() ||
                                     row.node >= c.m_hierarchy.globalTransform.size() || !upload)
                                     continue;
@@ -5188,7 +5188,7 @@ int Run(const CookArgs& c) {
     for (auto& sc : scenePages) {
         if (!sc->m_hierarchy.envAuthored)
             continue; // runtime seeds from the light at load
-        const ::tour::transformhierarchy::TransformHierarchy& scene = sc->m_hierarchy;
+        const ::tour::TransformHierarchy& scene = sc->m_hierarchy;
         glm::vec3 toSun(0.0f);
         glm::vec3 sunColor(0.0f);
         float sunLux = 0.0f;
@@ -5198,21 +5198,21 @@ int Run(const CookArgs& c) {
         // plain read as ResolveSceneLights / CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
-        for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
+        for (const ::tour::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
-            const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
+            const ::tour::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
             const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
             if (!handle.valid())
                 continue;
-            const ::tour::transformhierarchy::SceneLight* L = sc->lights.get(handle);
-            if (!L || L->type != ::tour::transformhierarchy::SceneLight::Type::Directional)
+            const ::tour::SceneLight* L = sc->lights.get(handle);
+            if (!L || L->type != ::tour::SceneLight::Type::Directional)
                 continue;
             // The synthesized WorldSun mirrors the env block's sun
             // (EnsureWorldSun seeds it FROM EnvForBake), and the
@@ -5235,7 +5235,7 @@ int Run(const CookArgs& c) {
         }
         if (!hasSun)
             continue;
-        tour::transformhierarchy::SceneEnv& e = sc->m_hierarchy.environment;
+        tour::SceneEnv& e = sc->m_hierarchy.environment;
         e.sunElevation = glm::degrees(std::asin(glm::clamp(toSun.y, -1.0f, 1.0f)));
         e.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
         if (e.sunAzimuth < 0.0f)
@@ -5269,7 +5269,7 @@ int Run(const CookArgs& c) {
         for (const auto& sc : scenePages) {
             if (!sc)
                 continue;
-            for (const ::tour::transformhierarchy::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
+            for (const ::tour::GiVolumeRow& row : sc->m_hierarchy.tables.giVolumes)
                 if (!row.volume.bakeSource.empty()) {
                     anyBoundVolume = true;
                     break;
@@ -5537,7 +5537,7 @@ int Run(const CookArgs& c) {
         // Charts read node-local positions while the trace scene is
         // world-space: make sure the global transforms are current
         // before either use.
-        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
+        ::tour::recalculateGlobalTransforms(cluster->m_hierarchy);
         // Meters-per-texel request -> world texels/m base for the xatlas
         // options (density floor 2 texels/m = mpt ceiling 0.5). The
         // convergence search below still speaks texels/m; the engine
@@ -5554,17 +5554,17 @@ int Run(const CookArgs& c) {
         std::vector<LmWork> work;
         uint32_t skipBlend = 0, skipInstanced = 0, skipNoMat = 0, skipDecal = 0, skipExcluded = 0,
                  skipSmall = 0, skipNoLm = 0, skipHidden = 0;
-        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-            const ::tour::transformhierarchy::NodeId node = row.node;
+        for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+            const ::tour::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             // Visibility overrides: hidden subtrees are not rendered, so
             // they take no lightmap charts (they still occlude/cast in
             // the trace scene like noLM exclusions).
-            if (!::tour::transformhierarchy::IsVisibleNode(cluster->m_hierarchy, int(node))) {
+            if (!::tour::IsVisibleNode(cluster->m_hierarchy, int(node))) {
                 ++skipHidden;
                 continue;
             }
-            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
+            const ::tour::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow) {
                 ++skipNoMat;
                 continue;
@@ -5589,7 +5589,7 @@ int Run(const CookArgs& c) {
             // 1:1, but degenerate clones keep the shared mapping — one
             // lightmap position per instance is still unsupported, skip.
             uint32_t refs = 0;
-            for (const ::tour::transformhierarchy::MeshRow& r2 : cluster->m_hierarchy.tables.meshes)
+            for (const ::tour::MeshRow& r2 : cluster->m_hierarchy.tables.meshes)
                 if (r2.mesh == meshIdx)
                     ++refs;
             if (refs != 1) {
@@ -5605,20 +5605,20 @@ int Run(const CookArgs& c) {
                 ++skipExcluded;
                 continue;
             }
-            // Authored opt-in (::tour::transformhierarchy::TransformHierarchy::lightmap, subtree-scoped, default
+            // Authored opt-in (::tour::TransformHierarchy::lightmap, subtree-scoped, default
             // OFF): the editor's per-object "bake lightmap" toggle,
             // stamped from glTF "smvk.lightmap" node extras (or the LM_
             // prefix). Only opted-in meshes chart; everything else keeps
             // its analytic/probe lighting and stays in the trace scene
             // (still occludes/casts).
-            if (!::tour::transformhierarchy::IsLightmapNode(cluster->m_hierarchy, int(node))) {
+            if (!::tour::IsLightmapNode(cluster->m_hierarchy, int(node))) {
                 ++skipNoLm;
                 continue;
             }
-            // Legacy opt-out (::tour::transformhierarchy::TransformHierarchy::noLightmap, subtree-scoped): force
+            // Legacy opt-out (::tour::TransformHierarchy::noLightmap, subtree-scoped): force
             // skip even when opted in above. Same treatment: trace/cast,
             // probe-lit.
-            if (::tour::transformhierarchy::IsNoLightmapNode(cluster->m_hierarchy, int(node))) {
+            if (::tour::IsNoLightmapNode(cluster->m_hierarchy, int(node))) {
                 ++skipNoLm;
                 continue;
             }
@@ -7090,7 +7090,7 @@ int Run(const CookArgs& c) {
             smvk::WorldPage& c = *sc;
             std::unordered_set<uint32_t> seen;
             seen.reserve(c.m_hierarchy.tables.meshes.size() * 2);
-            for (const ::tour::transformhierarchy::MeshRow& row : c.m_hierarchy.tables.meshes) {
+            for (const ::tour::MeshRow& row : c.m_hierarchy.tables.meshes) {
                 const uint32_t meshIdx = row.mesh;
                 if (!seen.insert(meshIdx).second)
                     continue; // still-shared mesh: one meshlet set per upload

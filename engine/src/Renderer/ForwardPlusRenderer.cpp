@@ -99,11 +99,11 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
     auto drawPrepassNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
         if (gpuRasterOwnsNode && gpuRasterOwnsNode(item.node))
             return; // depth/G-buffer already written by GPU scene
-        const ::tour::transformhierarchy::DitherCloseupState ditherState =
-            ::tour::transformhierarchy::DitherCloseupStateFor(world->m_hierarchy, int(item.node), ditherEye);
-        if (ditherState == ::tour::transformhierarchy::DitherCloseupState::Hidden)
+        const ::tour::DitherCloseupState ditherState =
+            ::tour::DitherCloseupStateFor(world->m_hierarchy, int(item.node), ditherEye);
+        if (ditherState == ::tour::DitherCloseupState::Hidden)
             return;
-        const bool ditherFade = ditherState == ::tour::transformhierarchy::DitherCloseupState::Fade;
+        const bool ditherFade = ditherState == ::tour::DitherCloseupState::Fade;
         if (((item.flags & smvk::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
             return;
         if (fallbackOnly && lodFilterable && item.material != smvk::World::kInvalidIndex) {
@@ -678,7 +678,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
             staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
     }
 
-    using NodeId = ::tour::transformhierarchy::NodeId;
+    using NodeId = ::tour::NodeId;
 
     // ---- Depth prepass: fills depth for tile min/max cull ----
     // Optional color: the SSSR thin G-buffer (oct normal + roughness +
@@ -1000,7 +1000,7 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
             staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
     }
 
-    using NodeId = ::tour::transformhierarchy::NodeId;
+    using NodeId = ::tour::NodeId;
 
     // ---- Occluder depth: big solid occluders at crudest LOD ----
     // Own target (Clear): independent of the seed/full-depth state.

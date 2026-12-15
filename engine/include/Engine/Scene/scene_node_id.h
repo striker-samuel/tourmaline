@@ -17,7 +17,7 @@
 // cooked format stays dense by the locked decision).
 //
 // GENERATIONS guard against slot reuse (the ABA problem): every slot
-// carries a 12-bit generation in ::tour::transformhierarchy::TransformHierarchy::nodeGeneration, bumped on
+// carries a 12-bit generation in ::tour::TransformHierarchy::nodeGeneration, bumped on
 // retirement. A NodeId alone is an INDEX (fine for internal plumbing
 // — hierarchy links, rows, per-frame dirty lists — where the
 // deletion discipline drops dangling references at retirement time).
@@ -29,10 +29,10 @@
 // live in tour::transformhierarchy — the global-namespace cleanup's first slice.
 // The GLOBAL aliases below keep the whole tree's unqualified `NodeId`
 // spellings compiling through the consumer migration; retire them as
-// call sites move to tour::transformhierarchy::NodeId.
+// call sites move to tour::NodeId.
 #include <cstdint>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 using NodeId = uint32_t;
 
@@ -66,4 +66,4 @@ inline constexpr NodeHandle PackNodeHandle(uint32_t slot, uint32_t gen) {
     return (NodeHandle((gen & kNodeGenMask) << kNodeSlotBits)) | NodeHandle(slot & kNodeSlotMask);
 }
 
-} // namespace tour::transformhierarchy
+} // namespace tour

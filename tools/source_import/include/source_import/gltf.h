@@ -232,7 +232,7 @@ struct SourceSceneImporter {
         importImages_ = out;
     }
     // Multiplies the scene root's local transform by preTransform_ (left).
-    void applyPreTransform(::tour::transformhierarchy::TransformHierarchy& scene, int rootNode);
+    void applyPreTransform(::tour::TransformHierarchy& scene, int rootNode);
     // glTF node index -> cluster scene node id (filled by the import
     // traversal; -1 = not imported). The ASSET DERIVATION uses it to
     // retarget glTF animation targets + material bindings onto the
@@ -746,9 +746,9 @@ inline void GltfToCluster(
 
     importer.applyPreTransform(out.m_hierarchy, root);
 
-    ::tour::transformhierarchy::RebuildStaticCache(out.m_hierarchy);
-    ::tour::transformhierarchy::markAsChanged(out.m_hierarchy, root);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(out.m_hierarchy);
+    ::tour::RebuildStaticCache(out.m_hierarchy);
+    ::tour::markAsChanged(out.m_hierarchy, root);
+    ::tour::recalculateGlobalTransforms(out.m_hierarchy);
     // (No LOD world-error finalize at import time: cooked sibling errors
     // stay MESH-LOCAL (scale-free) in the artifact - the renderer applies
     // each instance's own world scale at pick time (World::SelectLodIndex).

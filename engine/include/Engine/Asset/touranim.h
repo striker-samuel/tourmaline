@@ -81,10 +81,10 @@
 #include <glm/glm.hpp>
 
 // (namespace/RHI boundary audit) the old GLOBAL `struct Scene;` fwd is
-// GONE — it declared a ::Scene distinct from tour::transformhierarchy::Scene and
+// GONE — it declared a ::Scene distinct from tour::Scene and
 // was a C2874 landmine against scene.h's global compat alias in any TU
 // including them in the wrong order. Qualify through tour::transformhierarchy.
-namespace tour::transformhierarchy {
+namespace tour {
 struct TransformHierarchy;
 }
 
@@ -217,19 +217,19 @@ void WriteBlendShapeTracks(std::ostream& out, const Clip& clip);
 // The pose pass writes sampled joint locals into scene.localTransform
 // (composed as T * R * S) before the scene's regular transform update,
 // then this rides the existing global-transform walk (see scene.h).
-void BuildSkinPalette(const transformhierarchy::TransformHierarchy& scene,
+void BuildSkinPalette(const tour::TransformHierarchy& scene,
                       const Skeleton& skeleton,
                       std::vector<glm::mat4>& palette);
-void BuildSkinPalette(const transformhierarchy::TransformHierarchy& scene,
+void BuildSkinPalette(const tour::TransformHierarchy& scene,
                       const Skeleton& skeleton,
                       std::span<glm::mat4> palette);
 // Non-owning output permits the caller to choose frame-arena backing.
-void BuildSkinPaletteInto(const transformhierarchy::TransformHierarchy& scene,
+void BuildSkinPaletteInto(const tour::TransformHierarchy& scene,
                           const Skeleton& skeleton,
                           std::span<glm::mat4> palette);
 
 template <typename Allocator>
-void BuildSkinPalette(const transformhierarchy::TransformHierarchy& scene,
+void BuildSkinPalette(const tour::TransformHierarchy& scene,
                       const Skeleton& skeleton,
                       std::vector<glm::mat4, Allocator>& palette) {
     palette.resize(skeleton.Count());

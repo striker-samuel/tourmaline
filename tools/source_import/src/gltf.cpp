@@ -504,7 +504,7 @@ bool GltfExtrasStatic(const tinygltf::Value& extras) {
     return false;
 }
 
-// KHR_lights_punctual -> ::tour::transformhierarchy::SceneLight (node-local definition; world
+// KHR_lights_punctual -> ::tour::SceneLight (node-local definition; world
 // position/direction resolve from the node's global transform at use
 // time, so coordFix + parents apply like meshes). Units are passed
 // through verbatim: directional = lux, point/spot = candela (both the
@@ -521,7 +521,7 @@ bool GltfExtrasStatic(const tinygltf::Value& extras) {
 //     (also "smvk.static_light", "smvk.static-light",
 //      { "smvk": { "staticLight": true } }, plain "staticLight")
 // Static lights feed the lightmap/probe bakes and are excluded from
-// the runtime forward+ set (see ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static).
+// the runtime forward+ set (see ::tour::SceneLight::kSceneLightFlag_Static).
 // KHR_lights_punctual node-level index: tinygltf v2.8.x parses the
 // top-level lights array into model.lights but no longer surfaces the
 // NODE's light reference as Node::light - it only lands in the node's
@@ -576,8 +576,8 @@ bool GltfExtrasStaticLight(const tinygltf::Value& extras) {
 //     (also "smvk.no_lightmap", "smvk.no-lightmap", bare "noLightmap",
 //      { "smvk": { "noLightmap"/"no_lightmap": true } })
 //   -or- name starts with "NOLM_".
-// The flag stamps ::tour::transformhierarchy::TransformHierarchy::noLightmap on the group node; exclusion is subtree
-// scoped (see ::tour::transformhierarchy::IsNoLightmapNode). The editor writes these extras into its
+// The flag stamps ::tour::TransformHierarchy::noLightmap on the group node; exclusion is subtree
+// scoped (see ::tour::IsNoLightmapNode). The editor writes these extras into its
 // cook-time patched glTF; PakCooker skips flagged subtrees in the chart loop.
 // NOTE: engine lightmap opt-in lives in the EDITOR (tour setLightmap),
 // never in glTF extras — sources stay engine-flag-free.
@@ -616,7 +616,7 @@ bool GltfExtrasNoLightmap(const tinygltf::Value& extras) {
 //   extras: { "smvk.ditherCloseup": true }
 //     (also "smvk.dither_closeup", { "smvk": { "ditherCloseup": true } })
 //   -or- name starts with "DITHER_".
-// Stamps ::tour::transformhierarchy::TransformHierarchy::ditherCloseup on the group node (subtree scoped).
+// Stamps ::tour::TransformHierarchy::ditherCloseup on the group node (subtree scoped).
 bool GltfExtrasDitherCloseup(const tinygltf::Value& extras) {
     if (!extras.IsObject())
         return false;
@@ -1803,7 +1803,7 @@ smvk::WorldPageLightHandle SourceSceneImporter::getOrCreateLight(int gltfLightIn
         return slot;
     }
 
-    ::tour::transformhierarchy::SceneLight dst;
+    ::tour::SceneLight dst;
     const smvk::source::Light& src = sourceScene_.lights[size_t(gltfLightIndex)];
     if (src.type == smvk::source::LightType::Unknown)
         return {};
@@ -1814,12 +1814,12 @@ smvk::WorldPageLightHandle SourceSceneImporter::getOrCreateLight(int gltfLightIn
     dst.innerConeAngle = src.innerConeAngle;
     dst.outerConeAngle = src.outerConeAngle;
     dst.flags = (staticLight || src.name.rfind("STATIC_", 0) == 0)
-                    ? ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static
+                    ? ::tour::SceneLight::kSceneLightFlag_Static
                     : 0u;
-    dst.type = src.type == smvk::source::LightType::Directional ? ::tour::transformhierarchy::SceneLight::Type::Directional
+    dst.type = src.type == smvk::source::LightType::Directional ? ::tour::SceneLight::Type::Directional
                : src.type == smvk::source::LightType::Spot
-                   ? ::tour::transformhierarchy::SceneLight::Type::Spot
-                   : ::tour::transformhierarchy::SceneLight::Type::Point; // unknown type: skip the node link
+                   ? ::tour::SceneLight::Type::Spot
+                   : ::tour::SceneLight::Type::Point; // unknown type: skip the node link
 
     slot = cluster.CreateLight(std::move(dst));
     if (!slot.valid())
@@ -2457,7 +2457,7 @@ smvk::WorldPageStaticMeshHandle SourceSceneImporter::getOrCreateMesh(int gltfMes
     return meshCache[gltfMeshIndex][primitiveIndex];
 }
 
-void SourceSceneImporter::applyPreTransform(::tour::transformhierarchy::TransformHierarchy& scene, int rootNode) {
+void SourceSceneImporter::applyPreTransform(::tour::TransformHierarchy& scene, int rootNode) {
     // Identity fast path (exact float compare is fine for a default matrix).
     static const glm::mat4 kIdentity{1.0f};
     if (preTransform_ == kIdentity)
@@ -2746,7 +2746,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
     const int groupNode = addNode(cluster.m_hierarchy, parentSceneNode, level);
     gltfNodeMap_[size_t(gltfNodeIndex)] = groupNode;
 
-    ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy,
+    ::tour::setNodeName(cluster.m_hierarchy,
                 groupNode,
                 sourceNode.name.empty() ? "Node" : sourceNode.name,
                 /*dedupe=*/false);
@@ -2771,7 +2771,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
     }
 
     // Lightmap opt-out: authoring extras or NOLM_ name prefix. Stored on
-    // the group node; ::tour::transformhierarchy::IsNoLightmapNode() resolves subtree membership.
+    // the group node; ::tour::IsNoLightmapNode() resolves subtree membership.
     {
         const bool wantNoLm = sourceNode.noLightmap;
         if (wantNoLm) {
@@ -2783,7 +2783,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
     }
 
     // Dither on camera closeup: authoring extras or DITHER_ name prefix.
-    // Stored on the group node; ::tour::transformhierarchy::IsDitherCloseupNode() resolves subtree
+    // Stored on the group node; ::tour::IsDitherCloseupNode() resolves subtree
     // membership. Cooked into the pak scene blob (v6 section).
     {
         const bool wantDither = sourceNode.ditherCloseup;
@@ -2823,7 +2823,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
             const smvk::source::Primitive& primitive = gltfMesh.primitives[primIndex];
 
             const int primNode = addNode(cluster.m_hierarchy, groupNode, level + 1);
-            ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy,
+            ::tour::setNodeName(cluster.m_hierarchy,
                         primNode,
                         (sourceNode.name.empty() ? "Node" : sourceNode.name) +
                             std::string("Shape") + std::to_string(primIndex),
@@ -2835,7 +2835,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
             SetMesh(cluster.m_hierarchy, primNode, primMesh.index());
             SetMaterial(
                 cluster.m_hierarchy, primNode, getOrCreateMaterial(primitive.material).index());
-            ::tour::transformhierarchy::markAsChanged(cluster.m_hierarchy, primNode);
+            ::tour::markAsChanged(cluster.m_hierarchy, primNode);
             // SKIN RECORD (the Northlight data path): node.skin indexes
             // the top-level skins array; the JOINTS_0/WEIGHTS_0 streams +
             // the Skeleton build in the POST pass (BuildSkinData - the
@@ -2946,7 +2946,7 @@ int SourceSceneImporter::BuildSkinData() {
                          " hierarchy: node "
                       << sk.root << " ("
                       << (sk.root < cluster.m_hierarchy.hierarchy.size()
-                              ? ::tour::transformhierarchy::getNodeName(cluster.m_hierarchy, int(sk.root))
+                              ? ::tour::getNodeName(cluster.m_hierarchy, int(sk.root))
                               : std::string("?"))
                       << ") - the skin omits 'skeleton'\n";
         }
@@ -3476,7 +3476,7 @@ size_t BuildFromMeshAsset(
     // root (the placeholder takes its place); nodes 1.. build under the
     // mapped parents (parent 0 -> the placeholder), ids ph+i aligning
     // with the sibling-glTF import (the .tour replay contract).
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::TransformHierarchy& scene = cluster.m_hierarchy;
     if (asset.nodes.empty())
         return 0;
     std::vector<int> mapped(asset.nodes.size(), -1);
@@ -3489,27 +3489,27 @@ size_t BuildFromMeshAsset(
         if (i < asset.locals.size())
             scene.localTransform[size_t(n)] = asset.locals[i];
         if (i < asset.names.size() && !asset.names[i].empty())
-            ::tour::transformhierarchy::setNodeName(scene, n, asset.names[i], /*dedupe=*/false);
+            ::tour::setNodeName(scene, n, asset.names[i], /*dedupe=*/false);
         // Global resolution is lazy (changedAtThisFrame): mark EVERY
         // mapped node, not just the instanced ones below. Unmarked
         // ancestors keep identity globals, so no-tour bakes read the
         // raw (e.g. centimeter) geometry as meters and the bake
         // octree explodes (the tour replay marks via its own edits,
         // which is why tour bakes never saw this).
-        ::tour::transformhierarchy::markAsChanged(scene, n);
+        ::tour::markAsChanged(scene, n);
     }
     for (size_t i = 1; i < asset.nodes.size(); ++i) {
         if (i < asset.staticRoot.size() && asset.staticRoot[i]) {
             // Flag-only: the static cache rebuild is O(hierarchy) and runs
             // once at the end of ApplySceneReferences (per-instance
-            // ::tour::transformhierarchy::MarkSubtreeStatic made an instanced scene's static marking
+            // ::tour::MarkSubtreeStatic made an instanced scene's static marking
             // O(N^2)).
             if (scene.staticRoot.size() != scene.hierarchy.size())
                 scene.staticRoot.assign(scene.hierarchy.size(), 0);
             scene.staticRoot[size_t(mapped[i])] = 1;
         }
         if (i < asset.noLightmap.size() && asset.noLightmap[i])
-            ::tour::transformhierarchy::MarkNoLightmap(scene, mapped[i]);
+            ::tour::MarkNoLightmap(scene, mapped[i]);
     }
     // 5b) SKIN restore (the Northlight data path): the skeleton's joint
     // ids are in the ASSET node space (the node list is a 1:1 copy of the
@@ -4129,10 +4129,10 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     const size_t perRef = cachedMesh->asset.nodes.size(); // + placeholder - root
                     const size_t count = doc.references.size();
                     const size_t maxSlots =
-                        size_t(::tour::transformhierarchy::kNodeSlotCountMax - 1);
+                        size_t(::tour::kNodeSlotCountMax - 1);
                     if (count <= maxSlots / perRef) {
                         const size_t wanted = cluster.m_hierarchy.hierarchy.size() + count * perRef;
-                        if (wanted < ::tour::transformhierarchy::kNodeSlotCountMax &&
+                        if (wanted < ::tour::kNodeSlotCountMax &&
                             (!cluster.m_hierarchy.nodeSlotBudget ||
                              wanted <= cluster.m_hierarchy.nodeSlotBudget))
                             cluster.m_hierarchy.ReserveNodeCapacity(wanted);
@@ -4174,7 +4174,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 }
                 if (!partitioned) {
                     ph = addNode(cluster.m_hierarchy, parentNode, level);
-                    ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy, ph, "REF " + name, /*dedupe=*/false);
+                    ::tour::setNodeName(cluster.m_hierarchy, ph, "REF " + name, /*dedupe=*/false);
                     if (r.hasTranslate || r.hasRotate || r.hasScale)
                         cluster.m_hierarchy.localTransform[size_t(ph)] = refTransform;
                     // Hierarchical (sub-hierarchy) instance: record the
@@ -4336,8 +4336,8 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     if (built > 0) {
                         builtFromMesh = true;
                         createdReferenceNodes += built;
-                        ::tour::transformhierarchy::RebuildStaticCache(ownCluster->m_hierarchy);
-                        ::tour::transformhierarchy::recalculateGlobalTransforms(ownCluster->m_hierarchy);
+                        ::tour::RebuildStaticCache(ownCluster->m_hierarchy);
+                        ::tour::recalculateGlobalTransforms(ownCluster->m_hierarchy);
                         if (outPartPages)
                             outPartPages->push_back(std::move(ownCluster));
                         if (outPartSceneNames)
@@ -4460,8 +4460,8 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     anyPartBuilt = true;
                     createdReferenceNodes += built;
                     // Finalize like the main cluster's tail pass.
-                    ::tour::transformhierarchy::RebuildStaticCache(partCluster->m_hierarchy);
-                    ::tour::transformhierarchy::recalculateGlobalTransforms(partCluster->m_hierarchy);
+                    ::tour::RebuildStaticCache(partCluster->m_hierarchy);
+                    ::tour::recalculateGlobalTransforms(partCluster->m_hierarchy);
                     if (outPartPages)
                         outPartPages->push_back(std::move(partCluster));
                     if (outPartSceneNames)
@@ -4554,9 +4554,9 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 while (!stack.empty()) {
                     const uint32_t v = stack.back();
                     stack.pop_back();
-                    const std::string nm = ::tour::transformhierarchy::getNodeName(cluster.m_hierarchy, int(v));
+                    const std::string nm = ::tour::getNodeName(cluster.m_hierarchy, int(v));
                     if (!nm.empty())
-                        ::tour::transformhierarchy::setNodeName(cluster.m_hierarchy, int(v), ns + nm, /*dedupe=*/false);
+                        ::tour::setNodeName(cluster.m_hierarchy, int(v), ns + nm, /*dedupe=*/false);
                     for (int ch = cluster.m_hierarchy.hierarchy[v].firstChild; ch >= 0;
                          ch = cluster.m_hierarchy.hierarchy[size_t(ch)].nextSibling)
                         stack.push_back(uint32_t(ch));
@@ -4642,9 +4642,9 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                       << meshAssetCache.size() << " distinct geometry artifact(s), "
                       << createdReferenceNodes << " imported nodes, geometry cache "
                       << geometryCacheHits << " hit(s)/" << geometryCacheMisses << " load(s)\n";
-        ::tour::transformhierarchy::RebuildStaticCache(cluster.m_hierarchy);
-        ::tour::transformhierarchy::markAsChanged(cluster.m_hierarchy, 0);
-        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster.m_hierarchy);
+        ::tour::RebuildStaticCache(cluster.m_hierarchy);
+        ::tour::markAsChanged(cluster.m_hierarchy, 0);
+        ::tour::recalculateGlobalTransforms(cluster.m_hierarchy);
         if (cluster.ctx_)
             cluster.ctx_->FlushUploads();
     }

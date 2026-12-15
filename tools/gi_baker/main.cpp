@@ -1054,9 +1054,9 @@ int Run(Args& args) {
     // probe lattice stays axis-aligned over the OBB's AABB (Bounds);
     // the plane weights carve the rotated hull.
     std::vector<GiVolumeSpecVolume> tourGiVolumes;
-    for (const ::tour::transformhierarchy::GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
-        const ::tour::transformhierarchy::NodeId node = row.node;
-        const ::tour::transformhierarchy::SceneGiVolume& def = row.volume;
+    for (const ::tour::GiVolumeRow& row : cluster->m_hierarchy.tables.giVolumes) {
+        const ::tour::NodeId node = row.node;
+        const ::tour::SceneGiVolume& def = row.volume;
         if (node >= cluster->m_hierarchy.globalTransform.size())
             continue;
         GiVolumeSpecVolume v{};
@@ -1069,7 +1069,7 @@ int Run(Args& args) {
             half[i] = 0.5f * len;
             axes[i] = (len > 1e-6f) ? glm::vec3(g[i]) / len : glm::vec3(0.0f);
         }
-        v.def.name = ::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(node));
+        v.def.name = ::tour::getNodeName(cluster->m_hierarchy, int(node));
         if (v.def.name.empty())
             v.def.name = "givolume" + std::to_string(node);
         v.def.priority = def.priority;
@@ -1089,7 +1089,7 @@ int Run(Args& args) {
     // merkle (the 1 m cell grid over the traced static content). The
     // per-unit freshness checks below skip re-bakes whose recorded
     // input hash still matches.
-    ::tour::transformhierarchy::SceneExportSettings esNode{};
+    ::tour::SceneExportSettings esNode{};
     const bool hasEsNode = haveTour && smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
     const bool maskTransmission = args.maskTransmissionSet
                                       ? args.maskTransmission
@@ -1141,7 +1141,7 @@ int Run(Args& args) {
     }
 
     // Environment: the TOUR'S ENV BLOCK when one replayed (the editor
-    // always writes env.default.* — tour::transformhierarchy::SceneEnv, lux-native) so the bake
+    // always writes env.default.* — tour::SceneEnv, lux-native) so the bake
     // sees exactly the sun/sky the pak and every other bake use (ONE authored sun); the CLI
     // --sun-*/--sky-intensity defaults stay the no-tour fallback. The analytic sky is baked on
     // open-sky rays (TraceIncoming), so the sky intensity is meaningful. The emissive flag is
@@ -1149,7 +1149,7 @@ int Run(Args& args) {
     if (!args.emissive)
         tool::out() << "  note: --emissive off (trace-scene option disabled)\n";
     if (cluster->m_hierarchy.envAuthored) {
-        const tour::transformhierarchy::SceneEnv& se = cluster->m_hierarchy.environment;
+        const tour::SceneEnv& se = cluster->m_hierarchy.environment;
         buildOpts.env.sunAzimuthDeg = se.sunAzimuth;
         buildOpts.env.sunElevationDeg = se.sunElevation;
         buildOpts.env.sunIntensity = se.sunIntensity;
@@ -1508,7 +1508,7 @@ int Run(Args& args) {
     // --gi-volume-spec entries. Bake each volume's dense probe grid by the
     // per-probe direct trace, write gi/<scene>_<name>.givolume and BIND the
     // artifact to its authored definition (the replayed scene's
-    // ::tour::transformhierarchy::SceneGiVolume::bakeSource — the stamp at the end of Run mirrors the
+    // ::tour::SceneGiVolume::bakeSource — the stamp at the end of Run mirrors the
     // bindings onto the tour's giAsset records). Runs in addition to
     // whatever else was asked for; like --regular-out, a GI-volume-only run
     // (no --out) exits after this block.
@@ -1606,7 +1606,7 @@ int Run(Args& args) {
             // Layout selection (the cook's contract): the editor's SEEDED
             // result wins, else the density-gates search, else the legacy
             // fixed spacing. Authored tour volumes carry the fields on
-            // their ::tour::transformhierarchy::SceneGiVolume (cvIt above); hand-written specs stay
+            // their ::tour::SceneGiVolume (cvIt above); hand-written specs stay
             // legacy.
             smvk::gi::GiVolumeLayoutSeed seed{};
             float spacingLow = 0.0f, spacingHigh = 0.0f;
@@ -1762,7 +1762,7 @@ int Run(Args& args) {
     // Reproduces cook-side lightmap faults without a pak cook.
     if (args.lmProbe > 0) {
         using namespace smvk::gi;
-        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster->m_hierarchy);
+        ::tour::recalculateGlobalTransforms(cluster->m_hierarchy);
         SgLightmapXatlasOptions xopts{};
         xopts.metersPerTexel = 1.0f / 5.66f; // converged night cook density (world)
         xopts.gutterTexels = 1;
@@ -1776,14 +1776,14 @@ int Run(Args& args) {
         std::vector<SgLightmapXatlasMeshInput> xins;
         std::vector<uint32_t> keys;
         uint32_t count = 0;
-        for (const ::tour::transformhierarchy::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
-            const ::tour::transformhierarchy::NodeId node = row.node;
+        for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
+            const ::tour::NodeId node = row.node;
             const uint32_t meshIdx = row.mesh;
             if (count >= args.lmProbe)
                 break;
-            if (!::tour::transformhierarchy::IsVisibleNode(cluster->m_hierarchy, int(node)))
+            if (!::tour::IsVisibleNode(cluster->m_hierarchy, int(node)))
                 continue; // hidden override: not charted
-            const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
+            const ::tour::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow)
                 continue;
             const smvk::WorldPageMaterialHandle mh = cluster->materials.getHandle(matRow->material);
@@ -1803,7 +1803,7 @@ int Run(Args& args) {
                                        glm::length(glm::vec3(g[1])),
                                        glm::length(glm::vec3(g[2]))});
             LmWork w{};
-            w.name = ::tour::transformhierarchy::getNodeName(cluster->m_hierarchy, int(node));
+            w.name = ::tour::getNodeName(cluster->m_hierarchy, int(node));
             w.up = up;
             w.g = g;
             works.push_back(std::move(w));

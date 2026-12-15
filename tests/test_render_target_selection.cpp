@@ -4,9 +4,9 @@
 #include <cassert>
 using namespace tour::render;
 int main() {
-    const auto a = tour::transformhierarchy::PackNodeHandle(7, 1);
-    const auto recycled = tour::transformhierarchy::PackNodeHandle(7, 2);
-    const auto b = tour::transformhierarchy::PackNodeHandle(8, 1);
+    const auto a = tour::PackNodeHandle(7, 1);
+    const auto recycled = tour::PackNodeHandle(7, 2);
+    const auto b = tour::PackNodeHandle(8, 1);
     RenderSelection s;
     assert(s.Selects(a, 0));
     s.mode = RenderSelectionMode::LayerMask;
@@ -24,7 +24,7 @@ int main() {
     s.exclude.clear();
     assert(s.Selects(a, 0));
     assert(!s.Selects(recycled, 0));
-    assert(!s.Selects(tour::transformhierarchy::kNodeInvalidHandle, 0));
+    assert(!s.Selects(tour::kNodeInvalidHandle, 0));
     RenderTargetDesc d;
     assert(ValidRenderTargetDesc(d));
     d.width = 0;

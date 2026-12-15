@@ -39,7 +39,7 @@ bool Near(const glm::mat4& a, const glm::mat4& b) {
                 return false;
     return true;
 }
-bool DescendantOf(const ::tour::transformhierarchy::TransformHierarchy& scene, uint32_t n, uint32_t root) {
+bool DescendantOf(const ::tour::TransformHierarchy& scene, uint32_t n, uint32_t root) {
     for (size_t guard = 0; guard < scene.hierarchy.size(); ++guard) {
         if (n == root)
             return true;
@@ -94,7 +94,7 @@ uint32_t PrefabSourceNode(const tour::World& world, uint32_t mergedNode) {
     const auto& mapping = world.pageMergedNodes.front();
     const auto& source = world.pages.front()->m_hierarchy;
     for (uint32_t local = 0; local < mapping.size(); ++local)
-        if (mapping[local] == mergedNode && ::tour::transformhierarchy::IsLiveSlot(source, local))
+        if (mapping[local] == mergedNode && ::tour::IsLiveSlot(source, local))
             return local;
     return UINT32_MAX;
 }
@@ -343,7 +343,7 @@ void EditorApp::RestorePrefabPreview() {
         m_prefab.parentWitness = nullptr;
         return;
     }
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     bool changed = false;
     std::vector<uint32_t> nodes;
     nodes.reserve(m_prefab.parentOriginal.size());
@@ -358,12 +358,12 @@ void EditorApp::RestorePrefabPreview() {
                                     m_prefab.parentApplied,
                                     node,
                                     scene.localTransform[node])) {
-            ::tour::transformhierarchy::markAsChanged(scene, int(node));
+            ::tour::markAsChanged(scene, int(node));
             changed = true;
         }
     }
     if (changed)
-        ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+        ::tour::recalculateGlobalTransforms(scene);
     m_prefab.parentOriginal.clear();
     m_prefab.parentApplied.clear();
     m_prefab.parentWitness = nullptr;
@@ -411,8 +411,8 @@ bool EditorApp::ParentHasTransformOverride(uint32_t node) const {
 void EditorApp::SyncPrefabPreview() {
     if (!m_prefab.world || !m_world)
         return;
-    ::tour::transformhierarchy::TransformHierarchy& parent = m_world->m_hierarchy;
-    const ::tour::transformhierarchy::TransformHierarchy& source = m_prefab.world->m_hierarchy;
+    ::tour::TransformHierarchy& parent = m_world->m_hierarchy;
+    const ::tour::TransformHierarchy& source = m_prefab.world->m_hierarchy;
     if (m_prefab.parentWitness != m_world.get()) {
         m_prefab.parentWitness = m_world.get();
         m_prefab.parentOriginal.clear();
@@ -425,9 +425,9 @@ void EditorApp::SyncPrefabPreview() {
     std::unordered_map<std::string, uint32_t> sourceCounts;
     std::unordered_map<std::string, uint32_t> sourceUuidCounts;
     for (uint32_t n = 1; n < source.hierarchy.size(); ++n) {
-        if (!::tour::transformhierarchy::IsLiveSlot(source, n))
+        if (!::tour::IsLiveSlot(source, n))
             continue;
-        ++sourceCounts[::tour::transformhierarchy::getNodeName(source, int(n))];
+        ++sourceCounts[::tour::getNodeName(source, int(n))];
         const std::string& uuid = GetNodeUuid(source, n);
         if (!uuid.empty())
             ++sourceUuidCounts[uuid];
@@ -446,15 +446,15 @@ void EditorApp::SyncPrefabPreview() {
             continue;
         std::unordered_map<std::string, uint32_t> parentCounts;
         for (uint32_t p = 0; p < parent.hierarchy.size(); ++p)
-            if (::tour::transformhierarchy::IsLiveSlot(parent, p) && DescendantOf(parent, p, placeholder))
-                ++parentCounts[::tour::transformhierarchy::getNodeName(parent, int(p))];
+            if (::tour::IsLiveSlot(parent, p) && DescendantOf(parent, p, placeholder))
+                ++parentCounts[::tour::getNodeName(parent, int(p))];
         for (uint32_t n = 1; n < source.hierarchy.size(); ++n) {
-            if (!::tour::transformhierarchy::IsLiveSlot(source, n) || n >= source.localTransform.size() ||
+            if (!::tour::IsLiveSlot(source, n) || n >= source.localTransform.size() ||
                 n >= m_prefab.savedLocals.size())
                 continue;
             const auto& wanted = source.localTransform[n];
             const auto& saved = m_prefab.savedLocals[n];
-            const std::string sourceName = ::tour::transformhierarchy::getNodeName(source, int(n));
+            const std::string sourceName = ::tour::getNodeName(source, int(n));
             const std::string& stableId = GetNodeUuid(source, n);
             // UUIDs survive node renames and are copied by World merge.
             // An ambiguous UUID within this occurrence MUST NOT fall back
@@ -466,10 +466,10 @@ void EditorApp::SyncPrefabPreview() {
                 continue; // legacy unique-name compatibility
             uint32_t target =
                 prefab_sync::ResolveUnique(uint32_t(parent.hierarchy.size()), [&](uint32_t p) {
-                    if (!::tour::transformhierarchy::IsLiveSlot(parent, p) || p >= parent.localTransform.size() ||
+                    if (!::tour::IsLiveSlot(parent, p) || p >= parent.localTransform.size() ||
                         !DescendantOf(parent, p, placeholder))
                         return false;
-                    return stableId.empty() ? ::tour::transformhierarchy::getNodeName(parent, int(p)) == expected
+                    return stableId.empty() ? ::tour::getNodeName(parent, int(p)) == expected
                                             : GetNodeUuid(parent, p) == stableId;
                 });
             // Parent Worlds opened before UUID migration may have the
@@ -480,10 +480,10 @@ void EditorApp::SyncPrefabPreview() {
                 parentCounts[expected] == 1) {
                 target =
                     prefab_sync::ResolveUnique(uint32_t(parent.hierarchy.size()), [&](uint32_t p) {
-                        return ::tour::transformhierarchy::IsLiveSlot(parent, p) && p < parent.localTransform.size() &&
+                        return ::tour::IsLiveSlot(parent, p) && p < parent.localTransform.size() &&
                                DescendantOf(parent, p, placeholder) &&
                                GetNodeUuid(parent, p).empty() &&
-                               ::tour::transformhierarchy::getNodeName(parent, int(p)) == expected;
+                               ::tour::getNodeName(parent, int(p)) == expected;
                     });
                 if (target != UINT32_MAX)
                     SetNodeUuidRaw(parent, target, stableId);
@@ -499,14 +499,14 @@ void EditorApp::SyncPrefabPreview() {
                                        wanted,
                                        parent.localTransform[p],
                                        ParentHasTransformOverride(p))) {
-                    ::tour::transformhierarchy::markAsChanged(parent, int(p));
+                    ::tour::markAsChanged(parent, int(p));
                     changed = true;
                 }
             }
         }
     }
     if (changed)
-        ::tour::transformhierarchy::recalculateGlobalTransforms(parent);
+        ::tour::recalculateGlobalTransforms(parent);
 }
 
 void EditorApp::CapturePrefabUndo() {
@@ -525,8 +525,8 @@ void EditorApp::PrefabUndo() {
     m_prefab.undo.pop_back();
     m_prefab.document = std::move(previous.doc);
     m_prefab.world->m_hierarchy.localTransform = std::move(previous.locals);
-    ::tour::transformhierarchy::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
+    ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
+    ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
     m_prefab.dirty = true;
     SyncPrefabPreview();
 }
@@ -538,8 +538,8 @@ void EditorApp::PrefabRedo() {
     m_prefab.redo.pop_back();
     m_prefab.document = std::move(next.doc);
     m_prefab.world->m_hierarchy.localTransform = std::move(next.locals);
-    ::tour::transformhierarchy::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
+    ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
+    ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
     m_prefab.dirty = true;
     SyncPrefabPreview();
 }
@@ -548,8 +548,8 @@ void EditorApp::RevertPrefab() {
         return;
     m_prefab.document = m_prefab.saved;
     m_prefab.world->m_hierarchy.localTransform = m_prefab.savedLocals;
-    ::tour::transformhierarchy::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
+    ::tour::MarkAllRootsChanged(m_prefab.world->m_hierarchy);
+    ::tour::recalculateGlobalTransforms(m_prefab.world->m_hierarchy);
     m_prefab.undo.clear();
     m_prefab.redo.clear();
     m_prefab.dragNode = UINT32_MAX;
@@ -578,10 +578,10 @@ bool EditorApp::SavePrefab() {
     };
     std::vector<MintedUuid> minted;
     if (!m_prefab.world->pages.empty() && !m_prefab.world->pageMergedNodes.empty()) {
-        const ::tour::transformhierarchy::TransformHierarchy& scene = m_prefab.world->m_hierarchy;
+        const ::tour::TransformHierarchy& scene = m_prefab.world->m_hierarchy;
         const auto& mapping = m_prefab.world->pageMergedNodes[0];
         const auto missing = prefab_sync::LegacyIdentityCandidates(mapping, [&](uint32_t n) {
-            return n != 0 && ::tour::transformhierarchy::IsLiveSlot(scene, n) && GetNodeUuid(scene, n).empty();
+            return n != 0 && ::tour::IsLiveSlot(scene, n) && GetNodeUuid(scene, n).empty();
         });
         for (const auto& [local, merged] : missing) {
             const std::string id = smvk::tour::GenerateUuid();
@@ -589,7 +589,7 @@ bool EditorApp::SavePrefab() {
             command.verb = smvk::tour::Verb::SetUuid;
             command.node = local;
             command.uuid = id;
-            command.name = ::tour::transformhierarchy::getNodeName(scene, int(merged));
+            command.name = ::tour::getNodeName(scene, int(merged));
             candidate.commands.push_back(std::move(command));
             minted.push_back({local, merged, id});
         }
@@ -632,8 +632,8 @@ bool EditorApp::SavePrefab() {
     // The file replace succeeded: only now publish the newly authored
     // identities into both copies of this session's Scene metadata.
     if (!minted.empty()) {
-        ::tour::transformhierarchy::TransformHierarchy& merged = m_prefab.world->m_hierarchy;
-        ::tour::transformhierarchy::TransformHierarchy& local = m_prefab.world->pages[0]->m_hierarchy;
+        ::tour::TransformHierarchy& merged = m_prefab.world->m_hierarchy;
+        ::tour::TransformHierarchy& local = m_prefab.world->pages[0]->m_hierarchy;
         for (const auto& id : minted) {
             SetNodeUuidRaw(merged, id.mergedNode, id.uuid);
             SetNodeUuidRaw(local, id.clusterNode, id.uuid);
@@ -659,12 +659,12 @@ bool EditorApp::PrefabSetTRS(uint32_t node,
         return false;
     if (PrefabSourceNode(*m_prefab.world, node) == UINT32_MAX)
         return false;
-    ::tour::transformhierarchy::TransformHierarchy& source = m_prefab.world->m_hierarchy;
-    if (node == 0 || node >= source.localTransform.size() || !::tour::transformhierarchy::IsLiveSlot(source, node))
+    ::tour::TransformHierarchy& source = m_prefab.world->m_hierarchy;
+    if (node == 0 || node >= source.localTransform.size() || !::tour::IsLiveSlot(source, node))
         return false;
     source.localTransform[node] = LocalMatrixFromTRS(translation, rotation, scale);
-    ::tour::transformhierarchy::markAsChanged(source, int(node));
-    ::tour::transformhierarchy::recalculateGlobalTransforms(source);
+    ::tour::markAsChanged(source, int(node));
+    ::tour::recalculateGlobalTransforms(source);
     m_prefab.dirty = true;
     SyncPrefabPreview();
     return true;
@@ -934,7 +934,7 @@ void EditorApp::DrawPrefabWindow() {
                     auto& cluster = *m_prefab.world->pages.front();
                     if (cluster.m_hierarchy.localTransform.size() == m_prefabAnimationRest.size()) {
                         cluster.m_hierarchy.localTransform = m_prefabAnimationRest;
-                        ::tour::transformhierarchy::recalculateGlobalTransforms(cluster.m_hierarchy);
+                        ::tour::recalculateGlobalTransforms(cluster.m_hierarchy);
                     }
                     cluster.SetAnimClip(tour::asset::Clip{});
                 }
@@ -987,7 +987,7 @@ void EditorApp::DrawPrefabWindow() {
         ImGui::SameLine();
         ImGui::BeginChild("##prefabInspector", ImVec2(-1, panelH), true);
         ImGui::TextDisabled("Prefab nodes (not parent instances)");
-        const ::tour::transformhierarchy::TransformHierarchy& source = m_prefab.world->m_hierarchy;
+        const ::tour::TransformHierarchy& source = m_prefab.world->m_hierarchy;
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint(
             "##prefabFilter", "Filter prefab nodes...", m_prefab.filter, sizeof(m_prefab.filter));
@@ -996,16 +996,16 @@ void EditorApp::DrawPrefabWindow() {
             // arrows, selection highlighting and filtered flat results.
             // Nodes keep their own prefab-local selection identity.
             const auto drawNode = [&](auto&& self, uint32_t i) -> void {
-                if (i >= source.hierarchy.size() || !::tour::transformhierarchy::IsLiveSlot(source, i))
+                if (i >= source.hierarchy.size() || !::tour::IsLiveSlot(source, i))
                     return;
                 ImGui::PushID(int(i));
-                std::string name = ::tour::transformhierarchy::getNodeName(source, int(i));
+                std::string name = ::tour::getNodeName(source, int(i));
                 if (name.empty())
                     name = "(node)";
                 bool hasChildren = false;
                 for (int child = source.hierarchy[i].firstChild; child >= 0;
                      child = source.hierarchy[child].nextSibling) {
-                    if (::tour::transformhierarchy::IsLiveSlot(source, uint32_t(child))) {
+                    if (::tour::IsLiveSlot(source, uint32_t(child))) {
                         hasChildren = true;
                         break;
                     }
@@ -1029,9 +1029,9 @@ void EditorApp::DrawPrefabWindow() {
             };
             if (m_prefab.filter[0]) {
                 for (uint32_t i = 1; i < source.hierarchy.size(); ++i) {
-                    if (!::tour::transformhierarchy::IsLiveSlot(source, i))
+                    if (!::tour::IsLiveSlot(source, i))
                         continue;
-                    std::string name = ::tour::transformhierarchy::getNodeName(source, int(i));
+                    std::string name = ::tour::getNodeName(source, int(i));
                     if (name.find(m_prefab.filter) == std::string::npos)
                         continue;
                     ImGui::PushID(int(i));
@@ -1045,7 +1045,7 @@ void EditorApp::DrawPrefabWindow() {
                 // not the children of node 0 (the synthetic world root is
                 // gone; node 0 is regular content and renders itself).
                 for (uint32_t n = 0; n < uint32_t(source.hierarchy.size()); ++n) {
-                    if (source.hierarchy[n].parent != -1 || !::tour::transformhierarchy::IsLiveSlot(source, n))
+                    if (source.hierarchy[n].parent != -1 || !::tour::IsLiveSlot(source, n))
                         continue;
                     drawNode(drawNode, n);
                 }
@@ -1054,7 +1054,7 @@ void EditorApp::DrawPrefabWindow() {
         ImGui::EndChild();
         const uint32_t node = m_prefab.selected;
         const uint32_t sourceNode = PrefabSourceNode(*m_prefab.world, node);
-        if (node < source.localTransform.size() && ::tour::transformhierarchy::IsLiveSlot(source, node) &&
+        if (node < source.localTransform.size() && ::tour::IsLiveSlot(source, node) &&
             sourceNode != UINT32_MAX) {
             glm::vec3 t, r, sc;
             if (ReadTrs(source.localTransform[node], t, r, sc)) {
@@ -1081,7 +1081,7 @@ void EditorApp::DrawPrefabWindow() {
                         m_prefab.dragField == field) {
                         smvk::tour::Command cmd;
                         cmd.node = sourceNode;
-                        cmd.name = ::tour::transformhierarchy::getNodeName(source, int(node));
+                        cmd.name = ::tour::getNodeName(source, int(node));
                         cmd.uuid = GetNodeUuid(source, node); // persist stable target identity
                         cmd.verb = field == 0   ? smvk::tour::Verb::SetTranslate
                                    : field == 1 ? smvk::tour::Verb::SetRotate
@@ -1099,7 +1099,7 @@ void EditorApp::DrawPrefabWindow() {
                 editField(1, "Rotate", r, .6f);
                 editField(2, "Scale", sc, .012f);
             }
-        } else if (node < source.localTransform.size() && ::tour::transformhierarchy::IsLiveSlot(source, node))
+        } else if (node < source.localTransform.size() && ::tour::IsLiveSlot(source, node))
             ImGui::TextDisabled("Nested reference content is read-only here.\n"
                                 "Open it as its own prefab to edit its source.");
         else

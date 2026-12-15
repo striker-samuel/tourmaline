@@ -853,12 +853,12 @@ namespace {
 
 // The LIGHT half of the trace-source abstraction (CollectStaticBakeLights
 // and the live-world BuildTraceSceneFromWorld share it): lightAt answers
-// a merged-scene node's light slot with a ::tour::transformhierarchy::SceneLight* (nullptr = skip).
+// a merged-scene node's light slot with a ::tour::SceneLight* (nullptr = skip).
 // Everything below - the deterministic node order, the static-only
 // gate, the sun/spot/point mapping - is source-agnostic, so a cook
 // replay and a live editor snapshot treat lights identically.
 template <typename LightFn>
-GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy::TransformHierarchy& scene,
+GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::TransformHierarchy& scene,
                                                 LightFn&& lightAt,
                                                 GiTraceScene& out,
                                                 const glm::vec3& aimAxis,
@@ -868,20 +868,20 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy
     // Deterministic node order (the table's row storage order is not).
     std::vector<uint32_t> nodes;
     nodes.reserve(scene.tables.lights.size());
-    for (const ::tour::transformhierarchy::LightRow& row : scene.tables.lights)
+    for (const ::tour::LightRow& row : scene.tables.lights)
         nodes.push_back(row.node);
     std::sort(nodes.begin(), nodes.end());
 
     for (uint32_t node : nodes) {
-        const ::tour::transformhierarchy::LightRow* lit = FindLight(scene, node);
+        const ::tour::LightRow* lit = FindLight(scene, node);
         if (!lit)
             continue;
         if (node >= scene.globalTransform.size())
             continue;
-        const ::tour::transformhierarchy::SceneLight* lp = lightAt(node, lit->light);
-        if (!lp || (!includeDynamic && (lp->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) == 0))
+        const ::tour::SceneLight* lp = lightAt(node, lit->light);
+        if (!lp || (!includeDynamic && (lp->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0))
             continue; // runtime-only light: never baked
-        const ::tour::transformhierarchy::SceneLight& L = *lp;
+        const ::tour::SceneLight& L = *lp;
         const glm::mat4& G = scene.globalTransform[node];
         // Aim: the glTF -Z axis (aimAxis) mapped to world by the node's
         // global transform — raw locals (the coordFix basis rides the
@@ -891,7 +891,7 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy
         glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
         const glm::vec3 pos = glm::vec3(G[3]);
 
-        if (L.type == ::tour::transformhierarchy::SceneLight::Type::Directional) {
+        if (L.type == ::tour::SceneLight::Type::Directional) {
             // First static directional seeds the bake sun (lux units,
             // direction TO the sun — mirrors the runtime env seeding).
             if (counts.suns > 0)
@@ -902,7 +902,7 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy
             out.sunColor = L.color;
             out.sunIntensity = L.intensity;
             ++counts.suns;
-        } else if (L.type == ::tour::transformhierarchy::SceneLight::Type::Spot) {
+        } else if (L.type == ::tour::SceneLight::Type::Spot) {
             if (glm::dot(emis, emis) < 1e-6f)
                 continue;
             GiTraceSpot s{};
@@ -914,7 +914,7 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::transformhierarchy
             s.cosOuter = std::cos(std::max(L.innerConeAngle, L.outerConeAngle));
             out.spots.push_back(s);
             ++counts.spots;
-        } else if (L.type == ::tour::transformhierarchy::SceneLight::Type::Point) {
+        } else if (L.type == ::tour::SceneLight::Type::Point) {
             // GiTraceSpot is cone-only: a point light is a 180-degree
             // spot. cosInner == cosOuter == -1 makes the cone falloff
             // evaluate to 1 in SampleSpots (except the measure-zero
@@ -941,7 +941,7 @@ GiStaticLightCounts CollectStaticBakeLights(const WorldPage& cluster,
                                             const glm::vec3& aimAxis) {
     return CollectStaticBakeLightsImpl(
         cluster.m_hierarchy,
-        [&cluster](uint32_t, uint32_t lightIdx) -> const ::tour::transformhierarchy::SceneLight* {
+        [&cluster](uint32_t, uint32_t lightIdx) -> const ::tour::SceneLight* {
             const WorldPageLightHandle handle = cluster.lights.getHandle(lightIdx);
             if (!handle.valid())
                 return nullptr;
@@ -966,9 +966,9 @@ namespace {
 // MeshFn  (node, meshIdx, stale) -> const MeshData*  (stale=true
 //   on a dead handle: a cook-mode world that has lost its cluster).
 // MatFn   (node, matIdx)         -> const Material*
-// LightFn (node, lightIdx)       -> const ::tour::transformhierarchy::SceneLight*
+// LightFn (node, lightIdx)       -> const ::tour::SceneLight*
 template <typename MeshFn, typename MatFn, typename LightFn>
-void AssembleTraceScene(const ::tour::transformhierarchy::TransformHierarchy& scene,
+void AssembleTraceScene(const ::tour::TransformHierarchy& scene,
                         const GiSceneBuildOptions& opts,
                         GiTraceScene& out,
                         std::string& err,
@@ -1137,8 +1137,8 @@ void AssembleTraceScene(const ::tour::transformhierarchy::TransformHierarchy& sc
     };
     std::vector<NodeGeo> geos;
 
-    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
-        const ::tour::transformhierarchy::NodeId node = row.node;
+    for (const ::tour::MeshRow& row : scene.tables.meshes) {
+        const ::tour::NodeId node = row.node;
         bool stale = false;
         const MeshData* upload = meshAt(node, row.mesh, stale);
         if (stale) {
@@ -1148,7 +1148,7 @@ void AssembleTraceScene(const ::tour::transformhierarchy::TransformHierarchy& sc
         if (!upload || upload->vertices.empty() || upload->indices.empty())
             continue;
 
-        const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, node);
+        const ::tour::MaterialRow* matRow = FindMaterial(scene, node);
         if (!matRow)
             continue;
         const Material* mat = matAt(node, matRow->material);
@@ -1257,8 +1257,8 @@ void BuildTraceSceneFromCluster(WorldPage& cluster,
                                 const GiSceneBuildOptions& opts,
                                 GiTraceScene& out,
                                 std::string& err) {
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
-    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+    ::tour::TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::recalculateGlobalTransforms(scene);
     AssembleTraceScene(
         scene,
         opts,
@@ -1278,7 +1278,7 @@ void BuildTraceSceneFromCluster(WorldPage& cluster,
                 return nullptr;
             return cluster.materials.get(h);
         },
-        [&cluster](uint32_t, uint32_t lightIdx) -> const ::tour::transformhierarchy::SceneLight* {
+        [&cluster](uint32_t, uint32_t lightIdx) -> const ::tour::SceneLight* {
             const WorldPageLightHandle h = cluster.lights.getHandle(lightIdx);
             if (!h.valid())
                 return nullptr;
@@ -1291,12 +1291,12 @@ void ExtractTraceSceneFromWorld(World& world,
                                 const GiSceneBuildOptions& opts,
                                 GiTraceScene& out,
                                 std::string& err) {
-    ::tour::transformhierarchy::TransformHierarchy& scene = world.m_hierarchy;
+    ::tour::TransformHierarchy& scene = world.m_hierarchy;
     // The merged scene's globals are the authoritative node transforms
     // (the editor keeps them current, but a snapshot must never trust an
     // incremental update it did not observe) - the same call the cook
     // path makes.
-    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+    ::tour::recalculateGlobalTransforms(scene);
     AssembleTraceScene(
         scene,
         opts,
@@ -1321,7 +1321,7 @@ void ExtractTraceSceneFromWorld(World& world,
         [&world](uint32_t, uint32_t matIdx) -> const Material* {
             return world.GetMaterial(matIdx);
         },
-        [&world](uint32_t, uint32_t lightIdx) -> const ::tour::transformhierarchy::SceneLight* {
+        [&world](uint32_t, uint32_t lightIdx) -> const ::tour::SceneLight* {
             if (lightIdx >= world.lightLocations.size())
                 return nullptr;
             const World::LightLocation& loc = world.lightLocations[lightIdx];

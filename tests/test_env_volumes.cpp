@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// test_env_volumes: Unreal-style env volumes (::tour::transformhierarchy::EnvVolume over the
-// transform box). GPU-less: exact 3D coverage (::tour::transformhierarchy::ZoneCovers), priority
-// resolution (::tour::transformhierarchy::ZoneAtPosition/::tour::transformhierarchy::ZonePriority), and tour replay of the
+// test_env_volumes: Unreal-style env volumes (::tour::EnvVolume over the
+// transform box). GPU-less: exact 3D coverage (::tour::ZoneCovers), priority
+// resolution (::tour::ZoneAtPosition/::tour::ZonePriority), and tour replay of the
 // envvol.n keys (parse + validate + look-defaulted priority).
 
 #include <cmath>
@@ -39,22 +39,22 @@ void Check(bool cond, const char* name) {
 }
 
 // One-node zone: unit box scaled to half extents, placed at origin.
-uint32_t MakeZone(::tour::transformhierarchy::TransformHierarchy& s, const glm::vec3& half) {
+uint32_t MakeZone(::tour::TransformHierarchy& s, const glm::vec3& half) {
     const int n = addNode(s, -1, 0);
     if (int(s.globalTransform.size()) <= n)
         s.globalTransform.resize(size_t(n) + 1, glm::mat4(1.0f));
     s.globalTransform[size_t(n)] = glm::scale(glm::mat4(1.0f), half);
-    tour::transformhierarchy::SceneEnv e{};
-    SetEnv(s, ::tour::transformhierarchy::NodeId(n), e);
+    tour::SceneEnv e{};
+    SetEnv(s, ::tour::NodeId(n), e);
     return uint32_t(n);
 }
 
 // Create-or-mutate an env-volume row (the old volume-map operator[]
 // semantics: default-construct when absent, apply the field
 // write, store back through the table mutator).
-template <typename Fn> void MutateEnvVolume(::tour::transformhierarchy::TransformHierarchy& s, uint32_t node, Fn&& fn) {
-    ::tour::transformhierarchy::EnvVolume v{};
-    if (const ::tour::transformhierarchy::EnvVolumeRow* row = FindEnvVolume(s, node))
+template <typename Fn> void MutateEnvVolume(::tour::TransformHierarchy& s, uint32_t node, Fn&& fn) {
+    ::tour::EnvVolume v{};
+    if (const ::tour::EnvVolumeRow* row = FindEnvVolume(s, node))
         v = row->volume;
     fn(v);
     SetEnvVolume(s, node, v);
@@ -65,59 +65,59 @@ template <typename Fn> void MutateEnvVolume(::tour::transformhierarchy::Transfor
 int main() {
     // Half-spaces: box (10,10,10) at origin + single Y faces.
     {
-        ::tour::transformhierarchy::TransformHierarchy s;
+        ::tour::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 10, 10));
-        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
-            v.infMask = ::tour::transformhierarchy::kEnvInfNegY; // covers y <= +10
+        MutateEnvVolume(s, z, [](::tour::EnvVolume& v) {
+            v.infMask = ::tour::kEnvInfNegY; // covers y <= +10
         });
-        Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.neginf-covers-below");
-        Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.neginf-clips-above");
-        Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(5, 0, -5)), "envvol.neginf-inside-box");
-        Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(50, 0, 0)), "envvol.neginf-clips-x");
+        Check(::tour::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.neginf-covers-below");
+        Check(!::tour::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.neginf-clips-above");
+        Check(::tour::ZoneCovers(s, z, glm::vec3(5, 0, -5)), "envvol.neginf-inside-box");
+        Check(!::tour::ZoneCovers(s, z, glm::vec3(50, 0, 0)), "envvol.neginf-clips-x");
     }
     {
-        ::tour::transformhierarchy::TransformHierarchy s;
+        ::tour::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 2, 10));
-        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
-            v.infMask = ::tour::transformhierarchy::kEnvInfPosY; // covers y >= -2
+        MutateEnvVolume(s, z, [](::tour::EnvVolume& v) {
+            v.infMask = ::tour::kEnvInfPosY; // covers y >= -2
         });
-        Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.posinf-covers-above");
-        Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.posinf-clips-below");
+        Check(::tour::ZoneCovers(s, z, glm::vec3(0, 100, 0)), "envvol.posinf-covers-above");
+        Check(!::tour::ZoneCovers(s, z, glm::vec3(0, -100, 0)), "envvol.posinf-clips-below");
     }
     // All-inf = infinite everywhere; disabled = nothing.
     {
-        ::tour::transformhierarchy::TransformHierarchy s;
+        ::tour::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 10, 10));
-        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.infMask = 63u; });
-        Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(1e6f, -1e6f, 1e6f)), "envvol.allinf-covers");
-        MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.enabled = false; });
-        Check(!::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 0, 0)), "envvol.disabled-covers-nothing");
-        Check(::tour::transformhierarchy::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == UINT32_MAX, "envvol.disabled-skipped");
+        MutateEnvVolume(s, z, [](::tour::EnvVolume& v) { v.infMask = 63u; });
+        Check(::tour::ZoneCovers(s, z, glm::vec3(1e6f, -1e6f, 1e6f)), "envvol.allinf-covers");
+        MutateEnvVolume(s, z, [](::tour::EnvVolume& v) { v.enabled = false; });
+        Check(!::tour::ZoneCovers(s, z, glm::vec3(0, 0, 0)), "envvol.disabled-covers-nothing");
+        Check(::tour::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == UINT32_MAX, "envvol.disabled-skipped");
     }
     // Legacy INF scale still unbounds the whole axis (regression).
     {
-        ::tour::transformhierarchy::TransformHierarchy s;
+        ::tour::TransformHierarchy s;
         const uint32_t z = MakeZone(s, glm::vec3(10, 10, 10));
         glm::mat4 g = s.globalTransform[z];
         g[1] = glm::vec4(std::numeric_limits<float>::infinity(), 0, 0, 0);
         s.globalTransform[z] = g;
-        Check(::tour::transformhierarchy::ZoneCovers(s, z, glm::vec3(0, 1e6f, 0)), "envvol.legacy-inf-slab");
+        Check(::tour::ZoneCovers(s, z, glm::vec3(0, 1e6f, 0)), "envvol.legacy-inf-slab");
     }
     // Priority: volume entry beats the look; absent entry falls back.
     {
-        ::tour::transformhierarchy::TransformHierarchy s;
+        ::tour::TransformHierarchy s;
         const uint32_t a = MakeZone(s, glm::vec3(100, 100, 100));
         const uint32_t b = MakeZone(s, glm::vec3(10, 10, 10));
-        if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, a))
+        if (::tour::EnvRow* row = FindEnv(s, a))
             row->environment.zonePriority = 5.0f;
-        if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, b))
+        if (::tour::EnvRow* row = FindEnv(s, b))
             row->environment.zonePriority = 1.0f;
-        MutateEnvVolume(s, b, [](::tour::transformhierarchy::EnvVolume& v) { v.priority = 9.0f; });
-        const ::tour::transformhierarchy::EnvRow* rowA = FindEnv(s, a);
-        const ::tour::transformhierarchy::EnvRow* rowB = FindEnv(s, b);
-        Check(rowA && ::tour::transformhierarchy::ZonePriority(s, a, rowA->environment) == 5.0f, "envvol.priority-fallback");
-        Check(rowB && ::tour::transformhierarchy::ZonePriority(s, b, rowB->environment) == 9.0f, "envvol.priority-volume-wins");
-        Check(::tour::transformhierarchy::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == b, "envvol.resolve-volume-priority");
+        MutateEnvVolume(s, b, [](::tour::EnvVolume& v) { v.priority = 9.0f; });
+        const ::tour::EnvRow* rowA = FindEnv(s, a);
+        const ::tour::EnvRow* rowB = FindEnv(s, b);
+        Check(rowA && ::tour::ZonePriority(s, a, rowA->environment) == 5.0f, "envvol.priority-fallback");
+        Check(rowB && ::tour::ZonePriority(s, b, rowB->environment) == 9.0f, "envvol.priority-volume-wins");
+        Check(::tour::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == b, "envvol.resolve-volume-priority");
     }
     // Tour replay: envvol.n keys parse, validate, and default priority
     // from the look; dangling nodes drop; volumes-only docs leave the
@@ -141,7 +141,7 @@ int main() {
         std::vector<std::string> warns;
         std::string err;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.replay-ok");
-        const ::tour::transformhierarchy::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
+        const ::tour::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr, "envvol.replay-stored");
         if (it != nullptr) {
             Check(it->volume.infMask == 12u, "envvol.replay-mask");
@@ -166,7 +166,7 @@ int main() {
         std::vector<std::string> warns;
         std::string err;
         Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.volsonly-ok");
-        const ::tour::transformhierarchy::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
+        const ::tour::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr && it->volume.priority == 7.0f, "envvol.volsonly-explicit-priority");
         Check(!cluster->m_hierarchy.envAuthored, "envvol.volsonly-no-fake-author");
     }
@@ -218,7 +218,7 @@ int main() {
     }
 
     // Rotated OBB: the long X box turns along Z; inf-mask half-space and
-    // a flat finite axis (empty) are handled like ::tour::transformhierarchy::ZoneCovers.
+    // a flat finite axis (empty) are handled like ::tour::ZoneCovers.
     {
         smvk::envzones::EnvZone look;
         smvk::envzones::EnvZoneGpu z;
@@ -235,7 +235,7 @@ int main() {
         Check(smvk::envzones::EnvZoneFalloff(z, glm::vec3(9, 0, 0)) == 0.0f, "envzone.rot-outside");
 
         Check(smvk::envzones::MakeEnvZoneGpu(glm::scale(glm::mat4(1.0f), glm::vec3(10, 10, 10)),
-                                             ::tour::transformhierarchy::kEnvInfNegY,
+                                             ::tour::kEnvInfNegY,
                                              look,
                                              0.0f,
                                              1.0f,
@@ -251,7 +251,7 @@ int main() {
                   glm::scale(glm::mat4(1.0f), glm::vec3(10, 0, 10)), 0u, look, 0.0f, 1.0f, 0.0f, z),
               "envzone.flat-empty");
         Check(smvk::envzones::MakeEnvZoneGpu(glm::scale(glm::mat4(1.0f), glm::vec3(10, 0, 10)),
-                                             ::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY,
+                                             ::tour::kEnvInfNegY | ::tour::kEnvInfPosY,
                                              look,
                                              0.0f,
                                              1.0f,
@@ -287,7 +287,7 @@ int main() {
     // and the preserved no-split / underwater half-space shapes.
     {
         using engine::worldpartition::WorldEnvTiles;
-        const auto makeTileZone = [](::tour::transformhierarchy::TransformHierarchy& s,
+        const auto makeTileZone = [](::tour::TransformHierarchy& s,
                                      const glm::vec3& half,
                                      const glm::vec3& pos,
                                      const glm::vec3& fog,
@@ -297,10 +297,10 @@ int main() {
                 s.globalTransform.resize(size_t(n) + 1, glm::mat4(1.0f));
             s.globalTransform[size_t(n)] =
                 glm::translate(glm::mat4(1.0f), pos) * glm::scale(glm::mat4(1.0f), half);
-            tour::transformhierarchy::SceneEnv e{};
+            tour::SceneEnv e{};
             e.fogColor = fog; // the look: distinct per zone = record identity
             e.zonePriority = priority;
-            SetEnv(s, ::tour::transformhierarchy::NodeId(n), e);
+            SetEnv(s, ::tour::NodeId(n), e);
             return uint32_t(n);
         };
         const auto recOf = [](const WorldEnvTiles& t, const glm::vec3& fog) {
@@ -315,7 +315,7 @@ int main() {
         // even outside the grid. The source default can differ after
         // an active look edit and must not overwrite that active look.
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             s.defaultEnvironment.volumetrics = 0.0f;
             s.defaultEnvironment.volumetricDensity = 0.01f;
             s.environment.volumetrics = 1.5f;
@@ -337,7 +337,7 @@ int main() {
         // THE ROOM: one bounded interior (Y 15..25 over a 0..40 range) —
         // base below, the interior inside, base above.
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             (void)makeTileZone(
                 s, glm::vec3(32, 5, 32), glm::vec3(32, 20, 32), glm::vec3(1, 0, 0), 5.0f);
             WorldEnvTiles t;
@@ -352,7 +352,7 @@ int main() {
 
         // THE STACK: base -> A (Y 10..20) -> B (Y 20..40) — three records.
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             (void)makeTileZone(
                 s, glm::vec3(32, 5, 32), glm::vec3(32, 15, 32), glm::vec3(0, 1, 0), 5.0f);
             (void)makeTileZone(
@@ -370,7 +370,7 @@ int main() {
         // Four vertical intervals remain distinguishable: there is no
         // three-slot approximation or largest-mass collapse.
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             (void)makeTileZone(
                 s, glm::vec3(32, 2, 32), glm::vec3(32, 12, 32), glm::vec3(1, 0, 0), 5.0f);
             (void)makeTileZone(
@@ -390,10 +390,10 @@ int main() {
         // A 6m interior within a 64m cell must not be lost by a missed
         // center sample, nor smeared across the tile footprint.
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             const uint32_t node =
                 makeTileZone(s, glm::vec3(3, 3, 3), glm::vec3(8, 10, 8), glm::vec3(1, 0, 0), 5.0f);
-            MutateEnvVolume(s, node, [](::tour::transformhierarchy::EnvVolume& v) {
+            MutateEnvVolume(s, node, [](::tour::EnvVolume& v) {
                 v.blendRadius = 4.0f;
                 v.blendWeight = 0.8f;
             });
@@ -407,13 +407,13 @@ int main() {
         }
 
         // Preserved shapes: no-split outside every zone + the underwater
-        // half-space split (::tour::transformhierarchy::kEnvInfNegY: the zone wins below its top).
+        // half-space split (::tour::kEnvInfNegY: the zone wins below its top).
         {
-            ::tour::transformhierarchy::TransformHierarchy s;
+            ::tour::TransformHierarchy s;
             const uint32_t z = makeTileZone(
                 s, glm::vec3(32, 8, 32), glm::vec3(32, 8, 32), glm::vec3(0.5f, 0.5f, 0.1f), 5.0f);
-            MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
-                v.infMask = ::tour::transformhierarchy::kEnvInfNegY; // covers y <= 16
+            MutateEnvVolume(s, z, [](::tour::EnvVolume& v) {
+                v.infMask = ::tour::kEnvInfNegY; // covers y <= 16
             });
             WorldEnvTiles t;
             Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.halfspace-build");
@@ -430,13 +430,13 @@ int main() {
         // volumetric pass marching at ZERO pass density whenever the
         // env table authors fog): only a record's ABSOLUTE
         // volumetricDensity counts; the base record carries the scene
-        // env's own (tour::transformhierarchy::SceneEnv's 0.015 default), so a default-constructed
+        // env's own (tour::SceneEnv's 0.015 default), so a default-constructed
         // env already authors fog.
         {
             // The pure-base bake (no node zones): the base record's
             // 0.015 default alone makes the scan true.
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-base-build");
                 Check(t.AnyVolumetricFog(),
@@ -447,12 +447,12 @@ int main() {
             // zeroed): the zone tables cannot raise extinction from a
             // zero pass density — the scan is false.
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 s.defaultEnvironment.volumetricDensity = 0.0f;
                 s.environment.volumetricDensity = 0.0f;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 5, 32), glm::vec3(32, 20, 32), glm::vec3(1, 0, 0), 5.0f);
-                if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, z))
+                if (::tour::EnvRow* row = FindEnv(s, z))
                     row->environment.volumetricDensity = 0.0f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-none-build");
@@ -462,12 +462,12 @@ int main() {
             // scan is true — the zone raises extinction from a zero
             // pass density (the review's zone-fog gate case).
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 s.defaultEnvironment.volumetricDensity = 0.0f;
                 s.environment.volumetricDensity = 0.0f;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 5, 32), glm::vec3(32, 20, 32), glm::vec3(1, 0, 0), 5.0f);
-                if (::tour::transformhierarchy::EnvRow* row = FindEnv(s, z))
+                if (::tour::EnvRow* row = FindEnv(s, z))
                     row->environment.volumetricDensity = 0.02f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-zone-build");
@@ -485,7 +485,7 @@ int main() {
             // Volumes-only scene (degenerate mesh bounds): the zone's own
             // bounds grow the grid out of the fallback window.
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 (void)makeTileZone(s,
                                    glm::vec3(32, 5, 32),
                                    glm::vec3(1000.0f, 20.0f, 1000.0f),
@@ -501,7 +501,7 @@ int main() {
             }
             // A zone hanging PAST the mesh bounds: the union covers it.
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 (void)makeTileZone(s,
                                    glm::vec3(32, 5, 32),
                                    glm::vec3(500.0f, 20.0f, 500.0f),
@@ -517,10 +517,10 @@ int main() {
             // the 16 km design edge — the zone applies wherever the grid
             // reaches.
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 const uint32_t z =
                     makeTileZone(s, glm::vec3(1, 1, 1), glm::vec3(0.0f), glm::vec3(0, 1, 0), 5.0f);
-                MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) {
+                MutateEnvVolume(s, z, [](::tour::EnvVolume& v) {
                     v.infMask = 63u; // every face infinite
                 });
                 const auto e =
@@ -534,10 +534,10 @@ int main() {
             // wins at every ladder height — stretching it would tank the
             // vertical resolution).
             {
-                ::tour::transformhierarchy::TransformHierarchy s;
+                ::tour::TransformHierarchy s;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 8, 32), glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0, 1, 0), 5.0f);
-                MutateEnvVolume(s, z, [](::tour::transformhierarchy::EnvVolume& v) { v.infMask = ::tour::transformhierarchy::kEnvInfNegY; });
+                MutateEnvVolume(s, z, [](::tour::EnvVolume& v) { v.infMask = ::tour::kEnvInfNegY; });
                 const auto e = ComputeEnvGridExtent(s,
                                                     EnvGridBounds{glm::vec3(-32.0f, -16.0f, -32.0f),
                                                                   glm::vec3(32.0f, 48.0f, 32.0f)});
@@ -554,7 +554,7 @@ int main() {
     // WorldPartition environment residency: subcell selection is
     // interest-driven; distant authored cells must not remain resident.
     {
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         engine::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 4, 1, 0, 40), "envtile.stream-source-build");
         engine::worldpartition::WorldEnvTileProvider provider;
@@ -590,7 +590,7 @@ int main() {
     // Async path: a completion is published only with its current ticket;
     // moving the interest must discard stale in-flight page payloads.
     {
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         engine::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 4, 1, 0, 40), "envtile.async-source-build");
         using namespace engine::worldpartition;
@@ -645,7 +645,7 @@ int main() {
     // IO and GPU reservation; a fresh page receives a new ticket.
     {
         using namespace engine::worldpartition;
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 8, 1, 0, 40), "envtile.budget-source-build");
         WorldEnvTileProvider provider;
@@ -687,7 +687,7 @@ int main() {
     // Far tier is a shortlist of exact large/unbounded OBBs, not
     // far-distance tile rasterization. Tiny interiors are never added.
     {
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         const uint32_t large = MakeZone(scene, glm::vec3(400, 20, 400));
         const uint32_t small = MakeZone(scene, glm::vec3(4, 4, 4));
         (void)large;
@@ -731,7 +731,7 @@ int main() {
     // independently decodable world-scoped 64m pages.
     {
         using namespace tour::envcook;
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         engine::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 2, 2, 0, 40), "envtile.pak-source");
         Manifest manifest{};
@@ -771,7 +771,7 @@ int main() {
     // allocates physical 32B cell headers; root-page misses are base.
     {
         using namespace engine::worldpartition;
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 8, 1, 0, 40), "envtile.sparse-source-build");
         WorldEnvTileProvider provider;
@@ -803,7 +803,7 @@ int main() {
     // Full SMP8 cook/read path (the cooker uses the same helper):
     // immutable OBB manifest + independently seekable candidate page.
     {
-        ::tour::transformhierarchy::TransformHierarchy scene;
+        ::tour::TransformHierarchy scene;
         const uint32_t node = MakeZone(scene, glm::vec3(3, 3, 3));
         scene.globalTransform[node] = glm::translate(glm::mat4(1), glm::vec3(8, 10, 8)) *
                                       glm::scale(glm::mat4(1), glm::vec3(3, 3, 3));

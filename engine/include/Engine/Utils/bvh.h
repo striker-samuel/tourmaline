@@ -209,7 +209,7 @@ using MeshFromIndexFunc = std::function<smvk::StaticMesh(uint32_t meshIndex)>;
 // Return false to exclude a node (e.g. static/dynamic split).
 using BvhNodeFilter = std::function<bool(uint32_t node)>;
 
-inline BvhTree treeFromScene(const ::tour::transformhierarchy::TransformHierarchy& scene,
+inline BvhTree treeFromScene(const ::tour::TransformHierarchy& scene,
                              MeshFromIndexFunc meshFromMeshIndex,
                              BvhNodeFilter filter = {}) {
     BvhTree tree;
@@ -227,7 +227,7 @@ inline BvhTree treeFromScene(const ::tour::transformhierarchy::TransformHierarch
         if (filter && !filter((uint32_t)i))
             continue;
 
-        const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(scene, ::tour::transformhierarchy::NodeId(i));
+        const ::tour::MeshRow* meshRow = FindMesh(scene, ::tour::NodeId(i));
         if (!meshRow)
             continue;
 
@@ -296,7 +296,7 @@ struct SplitBvh {
     BvhTree dynamic;
 };
 
-inline SplitBvh splitBvhFromScene(const ::tour::transformhierarchy::TransformHierarchy& scene,
+inline SplitBvh splitBvhFromScene(const ::tour::TransformHierarchy& scene,
                                   MeshFromIndexFunc meshFromMeshIndex) {
     SplitBvh out;
     const bool hasStatic = scene.staticNode.size() == scene.hierarchy.size();

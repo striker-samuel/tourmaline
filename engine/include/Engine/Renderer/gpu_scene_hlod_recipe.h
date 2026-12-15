@@ -90,7 +90,7 @@ inline bool WantProxy(const Recipe& r, const Vec& lo, const Vec& hi,
     return std::isfinite(d) && d >= r.distance - (wasProxy ? r.hysteresis : 0);
 }
 // Resolve to a scene slot and its generation at replay, never a GPU slot.
-// Caller must check ::tour::transformhierarchy::NodeHandleValid/::tour::transformhierarchy::NodeGenerationOf before consuming.
+// Caller must check ::tour::NodeHandleValid/::tour::NodeGenerationOf before consuming.
 struct AuthoredRoot {
     uint32_t node = 0, generation = 0;
     Recipe recipe{};

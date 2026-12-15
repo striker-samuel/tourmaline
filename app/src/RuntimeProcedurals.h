@@ -45,7 +45,7 @@ class RuntimeProcedurals final : public engine::IAppElement {
     uint32_t m_runtimeProcNode = UINT32_MAX;
     smvk::WorldPageStaticMeshHandle m_runtimeProcMesh{};
     smvk::WorldPageMaterialHandle m_runtimeProcMaterial{};
-    // ---- runtime spotlight (spawned from the camera; a real ::tour::transformhierarchy::SceneLight
+    // ---- runtime spotlight (spawned from the camera; a real ::tour::SceneLight
     // on the dynamic cluster, folded in by the resolve like the fixture) ----
     int m_runtimeSpotRequest = 0;                    // 1 = spawn, 2 = remove
     uint32_t m_runtimeSpotNode = UINT32_MAX;         // dynamic-cluster scene node

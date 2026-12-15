@@ -1114,7 +1114,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
     out.lights.resize(r.U32());
     for (MeshAsset::LightDef& l : out.lights) {
         l.node = r.U32();
-        l.def.type = ::tour::transformhierarchy::SceneLight::Type(r.U32());
+        l.def.type = ::tour::SceneLight::Type(r.U32());
         l.def.color = r.Vec3();
         l.def.intensity = r.F32();
         l.def.range = r.F32();
@@ -1126,7 +1126,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
     out.cameras.resize(r.U32());
     for (MeshAsset::CameraDef& c : out.cameras) {
         c.node = r.U32();
-        c.def.projection = ::tour::transformhierarchy::SceneCamera::Projection(r.U32());
+        c.def.projection = ::tour::SceneCamera::Projection(r.U32());
         c.def.fovYDeg = r.F32();
         c.def.orthoHalfH = r.F32();
         c.def.nearClip = r.F32();
@@ -1702,10 +1702,10 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             importer.BuildSkinData();
             fprintf(stderr, "[import] skin done\n");
             fflush(stderr);
-            ::tour::transformhierarchy::RebuildStaticCache(partCluster->m_hierarchy);
+            ::tour::RebuildStaticCache(partCluster->m_hierarchy);
             fprintf(stderr, "[import] static-cache done\n");
             fflush(stderr);
-            ::tour::transformhierarchy::recalculateGlobalTransforms(partCluster->m_hierarchy);
+            ::tour::recalculateGlobalTransforms(partCluster->m_hierarchy);
             fprintf(stderr, "[import] transforms done\n");
             fflush(stderr);
             gltfNodeMap = importer.gltfNodeMap();
@@ -1716,7 +1716,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         // cluster material URIs carry "<...>#mat.<gltf index>").
         MeshAsset mesh;
         {
-            const ::tour::transformhierarchy::TransformHierarchy& scene = partCluster->m_hierarchy;
+            const ::tour::TransformHierarchy& scene = partCluster->m_hierarchy;
             const size_t nodeCount = scene.hierarchy.size();
             mesh.nodes.resize(nodeCount);
             for (size_t i = 0; i < nodeCount; ++i) {
@@ -1725,7 +1725,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             }
             mesh.names.resize(nodeCount);
             for (size_t i = 0; i < nodeCount; ++i) {
-                const uint32_t nameIdx = GetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(i));
+                const uint32_t nameIdx = GetNodeNameIndex(scene, ::tour::NodeId(i));
                 int id = (nameIdx != 0xFFFFFFFFu) ? int(nameIdx) : -1;
                 mesh.names[i] = (id >= 0 && id < int(scene.nodeNames.size()))
                                     ? scene.nodeNames[size_t(id)]
@@ -1749,7 +1749,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             // the (node, mesh) pair list is sorted by node before use.
             std::vector<std::pair<uint32_t, uint32_t>> meshPairs;
             meshPairs.reserve(scene.tables.meshes.size());
-            for (const ::tour::transformhierarchy::MeshRow& r : scene.tables.meshes)
+            for (const ::tour::MeshRow& r : scene.tables.meshes)
                 meshPairs.emplace_back(r.node, r.mesh);
             std::sort(meshPairs.begin(), meshPairs.end());
             std::unordered_map<uint32_t, uint32_t> blobOf;
@@ -1895,7 +1895,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 inst.geometry = blob;
                 // Material GUID: the cluster material URI fragment
                 // "#mat.<gltf index>" -> the manifest entry.
-                const ::tour::transformhierarchy::MaterialRow* mRow = FindMaterial(scene, node);
+                const ::tour::MaterialRow* mRow = FindMaterial(scene, node);
                 if (mRow) {
                     const smvk::StringViewT uri = partCluster->GetMaterialUri(
                         smvk::WorldPageMaterialHandle::Mint(mRow->material));
@@ -1941,8 +1941,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 bakedPartBlobCount.push_back(uint32_t(mesh.geometry.size()));
             }
             // Lights (the pool defs + node links).
-            for (const ::tour::transformhierarchy::LightRow& _row : scene.tables.lights) {
-                const ::tour::transformhierarchy::NodeId node = _row.node;
+            for (const ::tour::LightRow& _row : scene.tables.lights) {
+                const ::tour::NodeId node = _row.node;
                 const auto& poolIdx = _row.light;
                 if (auto* l = partCluster->lights.get(smvk::WorldPageLightHandle::Mint(poolIdx))) {
                     MeshAsset::LightDef d{};

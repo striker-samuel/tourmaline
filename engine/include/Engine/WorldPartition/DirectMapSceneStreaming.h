@@ -34,9 +34,9 @@
 namespace engine::worldpartition {
 
 struct DirectScenePayload {
-    std::shared_ptr<const ::tour::transformhierarchy::TransformHierarchy> scene;
+    std::shared_ptr<const ::tour::TransformHierarchy> scene;
     std::vector<tour::asset::AssetLease> assets;
-    tour::transformhierarchy::WorldSceneResourceMap resources;
+    tour::WorldSceneResourceMap resources;
 };
 
 // All World-mutating publication runs on the render thread. No GPU resource

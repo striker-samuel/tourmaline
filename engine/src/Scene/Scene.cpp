@@ -19,7 +19,7 @@
 #include <limits>
 #include <numeric>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 [[noreturn]] void CrashNodeBudget(const char* stage, size_t requested, size_t budget) {
     std::fprintf(stderr,
@@ -33,9 +33,9 @@ namespace tour::transformhierarchy {
 }
 
 void TransformHierarchy::ReserveNodeSlots(size_t slots) {
-    if (!slots || slots >= ::tour::transformhierarchy::kNodeSlotCountMax)
+    if (!slots || slots >= ::tour::kNodeSlotCountMax)
         CrashNodeBudget(
-            "invalid startup budget (packed node slot limit)", slots, ::tour::transformhierarchy::kNodeSlotCountMax - 1);
+            "invalid startup budget (packed node slot limit)", slots, ::tour::kNodeSlotCountMax - 1);
     if (hierarchy.size() > slots)
         CrashNodeBudget("budget smaller than existing scene", hierarchy.size(), slots);
     nodeSlotBudget = slots;
@@ -43,8 +43,8 @@ void TransformHierarchy::ReserveNodeSlots(size_t slots) {
 }
 
 void TransformHierarchy::ReserveNodeCapacity(size_t slots) {
-    if (slots < hierarchy.size() || slots >= ::tour::transformhierarchy::kNodeSlotCountMax)
-        CrashNodeBudget("invalid scene capacity", slots, ::tour::transformhierarchy::kNodeSlotCountMax - 1);
+    if (slots < hierarchy.size() || slots >= ::tour::kNodeSlotCountMax)
+        CrashNodeBudget("invalid scene capacity", slots, ::tour::kNodeSlotCountMax - 1);
     // The three arena-flat node streams use the process linear allocation
     // already established by InitMemory(), not independent per-scene arenas.
     // These are bound before the first allocation and remain valid until
@@ -208,13 +208,13 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName) {
         if (scene.metadata.size() > size_t(node))
             scene.metadata[size_t(node)] = NodeMetadata{};
         if (scene.rowsForNode.size() > size_t(node))
-            scene.rowsForNode[size_t(node)] = ::tour::transformhierarchy::NodeRows{};
+            scene.rowsForNode[size_t(node)] = ::tour::NodeRows{};
         // The generation survived retirement (bumped there) — re-mark alive.
         scene.nodeGeneration[size_t(node)] |= kNodeSlotAliveBit;
     } else {
         // Append a fresh slot (the pre-6b dense path: a scene that never
         // deletes allocates 0,1,2,... — bit-identical ids).
-        assert(nodeCount < int(::tour::transformhierarchy::kNodeSlotCountMax - 1) && "node slot space exhausted (2^20)");
+        assert(nodeCount < int(::tour::kNodeSlotCountMax - 1) && "node slot space exhausted (2^20)");
         node = nodeCount;
         {
             // Resize the per-node aux arrays for the new slot.
@@ -330,7 +330,7 @@ void UnlinkNodeFromParent(TransformHierarchy& scene, int node) {
     h.nextSibling = -1;
 }
 
-void RetireNodeSlot(TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
+void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
     if (!IsNodeAlive(scene, node))
         return; // already retired (or never was): idempotent
     // Rows never outlive their node (the deletion discipline): drop every
@@ -339,7 +339,7 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::transformhierarchy::NodeI
     if (scene.metadata.size() > size_t(node))
         scene.metadata[size_t(node)] = NodeMetadata{};
     if (scene.rowsForNode.size() > size_t(node))
-        scene.rowsForNode[size_t(node)] = ::tour::transformhierarchy::NodeRows{};
+        scene.rowsForNode[size_t(node)] = ::tour::NodeRows{};
     if (scene.staticRoot.size() > size_t(node))
         scene.staticRoot[size_t(node)] = 0;
     if (scene.staticNode.size() > size_t(node))
@@ -371,16 +371,16 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::transformhierarchy::NodeI
             scene.nodeGeneration[i] = kNodeSlotAliveBit;
     }
     uint32_t& g = scene.nodeGeneration[size_t(node)];
-    // +1 bumps the generation; the ::tour::transformhierarchy::kNodeGenMask also strips the alive bit.
-    g = (g + 1u) & ::tour::transformhierarchy::kNodeGenMask;
+    // +1 bumps the generation; the ::tour::kNodeGenMask also strips the alive bit.
+    g = (g + 1u) & ::tour::kNodeGenMask;
     scene.nodeFreeList.push_back(node);
 }
 
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle handle, const glm::mat4& transform) {
+bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::mat4& transform) {
     return SetLocalTransform(scene, handle, glm::dmat4(transform));
 }
 
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::transformhierarchy::NodeHandle handle, const glm::dmat4& transform) {
+bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::dmat4& transform) {
     if (!NodeHandleValid(scene, handle))
         return false;
     // Invalid transforms cannot be published safely to scene or GPU views.
@@ -388,7 +388,7 @@ bool SetLocalTransform(TransformHierarchy& scene, ::tour::transformhierarchy::No
         for (int row = 0; row < 4; ++row)
             if (!std::isfinite(transform[col][row]))
                 return false;
-    const uint32_t slot = ::tour::transformhierarchy::NodeHandleSlot(handle);
+    const uint32_t slot = ::tour::NodeHandleSlot(handle);
     if (slot >= scene.localTransform.size())
         return false;
     // Repair partially populated legacy arrays without destroying the
@@ -508,7 +508,7 @@ int findNodeByName(const TransformHierarchy& scene, const std::string& name) {
     // To support DFS/BFS searches separate traversal routines are needed
 
     for (size_t i = 0; i < scene.localTransform.size(); i++) {
-        const uint32_t strID = GetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(i));
+        const uint32_t strID = GetNodeNameIndex(scene, ::tour::NodeId(i));
         if (strID != 0xFFFFFFFFu)
             if (scene.nodeNames[strID] == name)
                 return (int)i;
@@ -581,7 +581,7 @@ static void ComposeDoubleTransform(TransformHierarchy& scene, int c) {
     }
 }
 
-glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId node) {
+glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::NodeId node) {
     if (node < scene.globalTransformDouble.size() &&
         scene.globalTransformDouble.size() == scene.globalTransform.size())
         return scene.globalTransformDouble[node];
@@ -707,14 +707,14 @@ void loadNameRows(FILE* f, TransformHierarchy& scene) {
         SetNodeNameIndex(scene, ms[i * 2 + 0], ms[i * 2 + 1]);
 }
 
-// Authored-environment record I/O (see SceneEnv): ::tour::transformhierarchy::kSceneEnvFloatCount
+// Authored-environment record I/O (see SceneEnv): ::tour::kSceneEnvFloatCount
 // floats in fixed order + a length-prefixed NUL-terminated string
 // (saveStringList encoding). Returns false on any short read (caller
 // keeps defaults; the env section is always last, so a short read simply
-// ends parsing). Bools/modes ride as 0/1 floats (see ::tour::transformhierarchy::kSceneEnvFloatCount
+// ends parsing). Bools/modes ride as 0/1 floats (see ::tour::kSceneEnvFloatCount
 // for the postfx order).
 static void saveEnvFloats(FILE* f, const SceneEnv& e) {
-    const float floats[::tour::transformhierarchy::kSceneEnvFloatCount] = {
+    const float floats[::tour::kSceneEnvFloatCount] = {
         e.skyColor.x,
         e.skyColor.y,
         e.skyColor.z,
@@ -733,9 +733,9 @@ static void saveEnvFloats(FILE* f, const SceneEnv& e) {
         e.volumetrics,
         e.zonePriority,
     };
-    static_assert(sizeof(floats) / sizeof(float) == ::tour::transformhierarchy::kSceneEnvFloatCount,
-                  "env float order drifted from ::tour::transformhierarchy::kSceneEnvFloatCount");
-    fwrite(floats, sizeof(float), ::tour::transformhierarchy::kSceneEnvFloatCount, f);
+    static_assert(sizeof(floats) / sizeof(float) == ::tour::kSceneEnvFloatCount,
+                  "env float order drifted from ::tour::kSceneEnvFloatCount");
+    fwrite(floats, sizeof(float), ::tour::kSceneEnvFloatCount, f);
     const uint32_t len = (uint32_t)e.skyboxUri.length();
     fwrite(&len, sizeof(len), 1, f);
     if (len > 0)
@@ -743,8 +743,8 @@ static void saveEnvFloats(FILE* f, const SceneEnv& e) {
 }
 
 static bool loadEnvFloats(FILE* f, SceneEnv& e) {
-    float floats[::tour::transformhierarchy::kSceneEnvFloatCount] = {};
-    if (fread(floats, sizeof(float), ::tour::transformhierarchy::kSceneEnvFloatCount, f) != ::tour::transformhierarchy::kSceneEnvFloatCount)
+    float floats[::tour::kSceneEnvFloatCount] = {};
+    if (fread(floats, sizeof(float), ::tour::kSceneEnvFloatCount, f) != ::tour::kSceneEnvFloatCount)
         return false;
     e.skyColor = glm::vec3(floats[0], floats[1], floats[2]);
     e.skyIntensity = floats[3];
@@ -889,7 +889,7 @@ void loadScene(const char* fileName, TransformHierarchy& scene) {
     } else {
         sz = first;
     }
-    if (sz > ::tour::transformhierarchy::kNodeSlotCountMax) {
+    if (sz > ::tour::kNodeSlotCountMax) {
         fclose(f);
         return;
     }
@@ -1122,11 +1122,11 @@ void saveMeshRows(FILE* f,
                   const TransformHierarchy& scene,
                   const std::vector<uint32_t>& slotToDense) {
     uint32_t count = 0;
-    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes)
+    for (const ::tour::MeshRow& row : scene.tables.meshes)
         if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
             ++count;
     fwrite(&count, sizeof(count), 1, f);
-    for (const ::tour::transformhierarchy::MeshRow& row : scene.tables.meshes) {
+    for (const ::tour::MeshRow& row : scene.tables.meshes) {
         if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
             continue;
         const uint32_t node = slotToDense[row.node];
@@ -1139,11 +1139,11 @@ void saveMaterialRows(FILE* f,
                       const TransformHierarchy& scene,
                       const std::vector<uint32_t>& slotToDense) {
     uint32_t count = 0;
-    for (const ::tour::transformhierarchy::MaterialRow& row : scene.tables.materials)
+    for (const ::tour::MaterialRow& row : scene.tables.materials)
         if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
             ++count;
     fwrite(&count, sizeof(count), 1, f);
-    for (const ::tour::transformhierarchy::MaterialRow& row : scene.tables.materials) {
+    for (const ::tour::MaterialRow& row : scene.tables.materials) {
         if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
             continue;
         const uint32_t node = slotToDense[row.node];
@@ -1289,9 +1289,9 @@ void saveScene(const char* fileName, const TransformHierarchy& scene) {
         saveEnvFloats(f, scene.defaultEnvironment);
         // Node-ordered (byte-stable) through the compaction map; rows of
         // retired slots drop (cannot exist through the mutators).
-        std::vector<std::pair<uint32_t, const ::tour::transformhierarchy::EnvRow*>> rows;
+        std::vector<std::pair<uint32_t, const ::tour::EnvRow*>> rows;
         rows.reserve(scene.tables.envs.size());
-        for (const ::tour::transformhierarchy::EnvRow& row : scene.tables.envs)
+        for (const ::tour::EnvRow& row : scene.tables.envs)
             if (row.node < slotToDense.size() && slotToDense[row.node] != UINT32_MAX)
                 rows.emplace_back(slotToDense[row.node], &row);
         std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
@@ -1347,24 +1347,24 @@ void fprintfMat4(FILE* f, const glm::mat4& m) {
 
 // Zone half extents from the node's global transform columns (column
 // lengths). An INFINITE component = unbounded on that local axis.
-static inline void ZoneHalfExtents(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, float out[3]) {
+static inline void ZoneHalfExtents(const TransformHierarchy& scene, ::tour::NodeId zone, float out[3]) {
     const glm::mat4& g = scene.globalTransform[zone];
     out[0] = glm::length(glm::vec3(g[0]));
     out[1] = glm::length(glm::vec3(g[1]));
     out[2] = glm::length(glm::vec3(g[2]));
 }
 
-bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, const glm::vec3& p) {
+bool ZoneCovers(const TransformHierarchy& scene, ::tour::NodeId zone, const glm::vec3& p) {
     if (zone >= scene.globalTransform.size())
         return false;
     // Disabled volumes cover nothing (Unreal bEnabled).
-    const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, zone);
+    const ::tour::EnvVolumeRow* volRow = FindEnvVolume(scene, zone);
     const bool hasVol = volRow != nullptr;
     if (hasVol && !volRow->volume.enabled)
         return false;
     const uint32_t infMask = hasVol ? volRow->volume.infMask : 0u;
-    const uint32_t negBit[3] = {::tour::transformhierarchy::kEnvInfNegX, ::tour::transformhierarchy::kEnvInfNegY, ::tour::transformhierarchy::kEnvInfNegZ};
-    const uint32_t posBit[3] = {::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfPosY, ::tour::transformhierarchy::kEnvInfPosZ};
+    const uint32_t negBit[3] = {::tour::kEnvInfNegX, ::tour::kEnvInfNegY, ::tour::kEnvInfNegZ};
+    const uint32_t posBit[3] = {::tour::kEnvInfPosX, ::tour::kEnvInfPosY, ::tour::kEnvInfPosZ};
     const glm::mat4& g = scene.globalTransform[zone];
     float half[3];
     ZoneHalfExtents(scene, zone, half);
@@ -1412,18 +1412,18 @@ bool ZoneCovers(const TransformHierarchy& scene, ::tour::transformhierarchy::Nod
     return true;
 }
 
-float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::NodeId zone, const SceneEnv& env) {
-    if (const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, zone))
+float ZonePriority(const TransformHierarchy& scene, ::tour::NodeId zone, const SceneEnv& env) {
+    if (const ::tour::EnvVolumeRow* volRow = FindEnvVolume(scene, zone))
         return volRow->volume.priority;
     return env.zonePriority;
 }
 
-::tour::transformhierarchy::NodeId ZoneAtPosition(const TransformHierarchy& scene, const glm::vec3& p) {
-    ::tour::transformhierarchy::NodeId best = UINT32_MAX;
+::tour::NodeId ZoneAtPosition(const TransformHierarchy& scene, const glm::vec3& p) {
+    ::tour::NodeId best = UINT32_MAX;
     float bestPriority = 0.0f;
     double bestVolume = 0.0;
-    for (const ::tour::transformhierarchy::EnvRow& row : scene.tables.envs) {
-        const ::tour::transformhierarchy::NodeId node = row.node;
+    for (const ::tour::EnvRow& row : scene.tables.envs) {
+        const ::tour::NodeId node = row.node;
         const SceneEnv& env = row.environment;
         if (!ZoneCovers(scene, node, p))
             continue;
@@ -1434,10 +1434,10 @@ float ZonePriority(const TransformHierarchy& scene, ::tour::transformhierarchy::
         float half[3];
         ZoneHalfExtents(scene, node, half);
         uint32_t infMask = 0u;
-        if (const ::tour::transformhierarchy::EnvVolumeRow* volRow = FindEnvVolume(scene, node))
+        if (const ::tour::EnvVolumeRow* volRow = FindEnvVolume(scene, node))
             infMask = volRow->volume.infMask;
         const uint32_t faceBits[3] = {
-            ::tour::transformhierarchy::kEnvInfNegX | ::tour::transformhierarchy::kEnvInfPosX, ::tour::transformhierarchy::kEnvInfNegY | ::tour::transformhierarchy::kEnvInfPosY, ::tour::transformhierarchy::kEnvInfNegZ | ::tour::transformhierarchy::kEnvInfPosZ};
+            ::tour::kEnvInfNegX | ::tour::kEnvInfPosX, ::tour::kEnvInfNegY | ::tour::kEnvInfPosY, ::tour::kEnvInfNegZ | ::tour::kEnvInfPosZ};
         double volume = 1.0;
         bool unbounded = false;
         for (int a = 0; a < 3; ++a) {
@@ -1564,12 +1564,12 @@ void mergeScenes(TransformHierarchy& scene,
     bool envTaken = false;
     // Per-source slot-association map (Epoch 6b: the dense +offset remap
     // became an explicit map — correct for holed sources, numerically
-    // identical for dense ones). srcSlot -> dst ::tour::transformhierarchy::NodeId, UINT32_MAX = hole.
-    std::vector<::tour::transformhierarchy::NodeId> nodeMap;
+    // identical for dense ones). srcSlot -> dst ::tour::NodeId, UINT32_MAX = hole.
+    std::vector<::tour::NodeId> nodeMap;
     // Each source's live ROOTS in the DESTINATION (parent == -1 in the
     // source; a multi-root source contributes every root — the flat
     // merge keeps them independent).
-    std::vector<std::vector<::tour::transformhierarchy::NodeId>> srcRoots;
+    std::vector<std::vector<::tour::NodeId>> srcRoots;
     srcRoots.reserve(scenes.size());
     for (const TransformHierarchy* s : scenes) {
         const uint32_t srcSlotCount = (uint32_t)s->hierarchy.size();
@@ -1584,7 +1584,7 @@ void mergeScenes(TransformHierarchy& scene,
                 continue;
             const int dst = addNode(scene, -1, s->hierarchy[src].level);
             assert(dst >= 0);
-            nodeMap[src] = (::tour::transformhierarchy::NodeId)dst;
+            nodeMap[src] = (::tour::NodeId)dst;
             scene.localTransform[size_t(dst)] = s->localTransform[src];
             scene.globalTransform[size_t(dst)] = s->globalTransform[src];
             scene.localTransformDouble[size_t(dst)] = src < s->localTransformDouble.size()
@@ -1614,7 +1614,7 @@ void mergeScenes(TransformHierarchy& scene,
         auto mapLink = [&nodeMap](int link) -> int {
             if (link < 0 || size_t(link) >= nodeMap.size())
                 return -1;
-            const ::tour::transformhierarchy::NodeId mapped = nodeMap[size_t(link)];
+            const ::tour::NodeId mapped = nodeMap[size_t(link)];
             return (mapped != UINT32_MAX) ? int(mapped) : -1;
         };
         for (uint32_t src = 0; src < srcSlotCount; ++src) {
@@ -1642,7 +1642,7 @@ void mergeScenes(TransformHierarchy& scene,
         // The source's ROOTS for the flat merge (every live root, not
         // just the first live slot — a multi-root source keeps every
         // root independent).
-        std::vector<::tour::transformhierarchy::NodeId> srcRootsThis;
+        std::vector<::tour::NodeId> srcRootsThis;
         for (uint32_t src = 0; src < srcSlotCount; ++src)
             if (nodeMap[src] != UINT32_MAX && s->hierarchy[src].parent < 0)
                 srcRootsThis.push_back(nodeMap[src]);
@@ -1653,11 +1653,11 @@ void mergeScenes(TransformHierarchy& scene,
         // the derived index correct as we go).
         // Dead rows (a hole where a row still points — a tampered scene)
         // drop silently like every other row validator.
-        for (const ::tour::transformhierarchy::MeshRow& row : s->tables.meshes)
+        for (const ::tour::MeshRow& row : s->tables.meshes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetMesh(
                     scene, nodeMap[row.node], row.mesh + (mergeMeshes ? uint32_t(meshOffs) : 0u));
-        for (const ::tour::transformhierarchy::MaterialRow& row : s->tables.materials)
+        for (const ::tour::MaterialRow& row : s->tables.materials)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetMaterial(scene,
                             nodeMap[row.node],
@@ -1675,10 +1675,10 @@ void mergeScenes(TransformHierarchy& scene,
         }
         // Per-node authored env blocks: node keys map like the tables;
         // values are inline structs (no pool indirection, no value offset).
-        for (const ::tour::transformhierarchy::EnvRow& row : s->tables.envs)
+        for (const ::tour::EnvRow& row : s->tables.envs)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnv(scene, nodeMap[row.node], row.environment);
-        for (const ::tour::transformhierarchy::EnvVolumeRow& row : s->tables.envVolumes)
+        for (const ::tour::EnvVolumeRow& row : s->tables.envVolumes)
             if (row.node < nodeMap.size() && nodeMap[row.node] != UINT32_MAX)
                 SetEnvVolume(scene, nodeMap[row.node], row.volume);
         if (!envTaken && s->envAuthored) {
@@ -1710,7 +1710,7 @@ void mergeScenes(TransformHierarchy& scene,
     for (size_t idx = 0; idx < scenes.size(); ++idx) {
         if (rootTransforms.empty())
             break;
-        for (::tour::transformhierarchy::NodeId root : srcRoots[idx]) {
+        for (::tour::NodeId root : srcRoots[idx]) {
             // Preserve the precise source translation when applying the
             // legacy float root offset; update the float shadow as well so
             // recalculation cannot silently re-import a rounded matrix.
@@ -1733,7 +1733,7 @@ void dumpSceneToDot(const char* fileName, const TransformHierarchy& scene, int* 
             continue; // retired slot (Epoch 6b): a hole, not a node
         std::string name = "";
         std::string extra = "";
-        if (const uint32_t strID = GetNodeNameIndex(scene, ::tour::transformhierarchy::NodeId(i)); strID != 0xFFFFFFFFu) {
+        if (const uint32_t strID = GetNodeNameIndex(scene, ::tour::NodeId(i)); strID != 0xFFFFFFFFu) {
             name = scene.nodeNames[strID];
         }
         if (visited) {
@@ -1836,4 +1836,4 @@ void deleteSceneNodes(TransformHierarchy& scene, const std::vector<uint32_t>& no
     // the surviving table values' pool indices.
 }
 
-} // namespace tour::transformhierarchy
+} // namespace tour

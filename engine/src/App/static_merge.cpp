@@ -15,7 +15,7 @@
 
 namespace smvk {
 
-std::vector<uint32_t> CollectStaticRenderNodes(const ::tour::transformhierarchy::TransformHierarchy& scene) {
+std::vector<uint32_t> CollectStaticRenderNodes(const ::tour::TransformHierarchy& scene) {
     std::vector<uint32_t> out;
     for (uint32_t i = 0; i < (uint32_t)scene.hierarchy.size(); ++i) {
         if (i >= scene.staticNode.size() || scene.staticNode[i] == 0)
@@ -29,10 +29,10 @@ std::vector<uint32_t> CollectStaticRenderNodes(const ::tour::transformhierarchy:
 
 StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOptions& opts) {
     StaticMergeResult result;
-    ::tour::transformhierarchy::TransformHierarchy& scene = cluster.m_hierarchy;
+    ::tour::TransformHierarchy& scene = cluster.m_hierarchy;
 
     if (scene.staticRoot.size() != scene.hierarchy.size())
-        ::tour::transformhierarchy::RebuildStaticCache(scene);
+        ::tour::RebuildStaticCache(scene);
 
     const std::vector<uint32_t> nodes = CollectStaticRenderNodes(scene);
     if (nodes.empty()) {
@@ -45,7 +45,7 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
     std::map<uint32_t, std::vector<uint32_t>> groups;
     for (uint32_t n : nodes) {
         uint32_t matKey = UINT32_MAX;
-        if (const ::tour::transformhierarchy::MaterialRow* matRow = FindMaterial(scene, n))
+        if (const ::tour::MaterialRow* matRow = FindMaterial(scene, n))
             matKey = matRow->material;
         groups[matKey].push_back(n);
     }
@@ -69,7 +69,7 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
         glm::vec3 mx(-std::numeric_limits<float>::infinity());
 
         for (uint32_t n : members) {
-            const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(scene, n);
+            const ::tour::MeshRow* meshRow = FindMesh(scene, n);
             if (!meshRow)
                 continue;
             const WorldPageStaticMeshHandle h = cluster.staticMeshes.getHandle(meshRow->mesh);
@@ -173,23 +173,23 @@ StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster, const StaticMergeOp
         ++groupIdx;
     }
 
-    ::tour::transformhierarchy::RebuildStaticCache(scene);
+    ::tour::RebuildStaticCache(scene);
 
     if (opts.deleteSources) {
         // Delete *after* all uploads: new block nodes sort after every
         // source (addNode appends), so they are never in the delete set.
         std::vector<uint32_t> doomed = nodes;
         std::sort(doomed.begin(), doomed.end());
-        ::tour::transformhierarchy::deleteSceneNodes(scene, doomed);
+        ::tour::deleteSceneNodes(scene, doomed);
         // Epoch 6b: the retired source slots leave every surviving id
         // put — the block nodes' ids in `result.blocks` are still valid
         // (the old URI-lookup repair existed because the compaction
         // renumbered everything under the delete; retirement doesn't).
-        ::tour::transformhierarchy::RebuildStaticCache(scene);
+        ::tour::RebuildStaticCache(scene);
     }
 
-    ::tour::transformhierarchy::MarkAllRootsChanged(scene);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(scene);
+    ::tour::MarkAllRootsChanged(scene);
+    ::tour::recalculateGlobalTransforms(scene);
 
     result.ok = true;
     return result;

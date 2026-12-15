@@ -6,7 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <vector>
 
-using namespace tour::transformhierarchy;
+using namespace tour;
 
 int main() {
     int failed = 0;
@@ -15,14 +15,14 @@ int main() {
         if (!ok)
             ++failed;
     };
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const int node = addNode(scene, -1, 0);
     scene.globalTransform[size_t(node)] = glm::translate(glm::mat4(1.0f), glm::vec3(10, 0, 0)) *
                                           glm::scale(glm::mat4(1.0f), glm::vec3(8, 4, 8));
     SceneTriggerVolume trigger{};
     trigger.tag = "Door";
     check(SetTriggerVolume(scene, uint32_t(node), trigger), "attach trigger");
-    check(SetGiVolume(scene, uint32_t(node), ::tour::transformhierarchy::SceneGiVolume{}) &&
+    check(SetGiVolume(scene, uint32_t(node), ::tour::SceneGiVolume{}) &&
               SetAudioRoom(scene, uint32_t(node), SceneAudioRoom{}),
           "GI, audio and trigger coexist on same volume");
     TriggerVolumeTracker tracker;

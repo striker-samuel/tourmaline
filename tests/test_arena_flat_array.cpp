@@ -38,7 +38,7 @@ int main() {
     moved = std::move(copied);
     assert(copied.empty() && moved.size() == standard.size());
     // Authoritative scene arrays use the same storage and keep stable slots.
-    ::tour::transformhierarchy::TransformHierarchy graph;
+    ::tour::TransformHierarchy graph;
     const int root = addNode(graph, -1, 0);
     const int child = addNode(graph, root, 1);
     assert(graph.hierarchy.size() == 2);
@@ -48,12 +48,12 @@ int main() {
     assert(saved.size() == graph.localTransform.size());
     assert(saved.data() != graph.localTransform.data());
 
-    ::tour::transformhierarchy::TransformHierarchy movedGraph(std::move(graph));
+    ::tour::TransformHierarchy movedGraph(std::move(graph));
     assert(movedGraph.hierarchy[child].parent == root);
     assert(movedGraph.globalTransform.size() == 2);
-    ::tour::transformhierarchy::UnlinkNodeFromParent(movedGraph, child);
-    ::tour::transformhierarchy::RetireNodeSlot(movedGraph, child);
-    assert(!::tour::transformhierarchy::IsNodeAlive(movedGraph, child));
+    ::tour::UnlinkNodeFromParent(movedGraph, child);
+    ::tour::RetireNodeSlot(movedGraph, child);
+    assert(!::tour::IsNodeAlive(movedGraph, child));
     assert(addNode(movedGraph, root, 1) == child);
     rows.clear();
     assert(rows.empty() && rows.capacity() >= 5);

@@ -4,7 +4,7 @@
 #pragma once
 // World -> GPU scene database bridge. No raster or GPU cull consumers yet.
 // Source keys refer to cluster registrations and cluster-LOCAL nodes, not
-// the unstable merged World ::tour::transformhierarchy::NodeId or material-sorted drawItems index.
+// the unstable merged World ::tour::NodeId or material-sorted drawItems index.
 
 #include <Engine/App/world.h>
 #include <Engine/Memory/arena.h>
@@ -470,7 +470,7 @@ class WorldSynchronizer {
                     if (merged == InvalidIndex || merged >= nodeKeyCount_)
                         continue;
                     const uint32_t gen = local < c->m_hierarchy.nodeGeneration.size()
-                                             ? (c->m_hierarchy.nodeGeneration[local] & ::tour::transformhierarchy::kNodeGenMask)
+                                             ? (c->m_hierarchy.nodeGeneration[local] & ::tour::kNodeGenMask)
                                              : 0;
                     nodeKeys_[merged] = {owner->second, local, gen};
                 }
@@ -480,14 +480,14 @@ class WorldSynchronizer {
             // WorldPage registrations; the generational node handle prevents ABA
             // when a removed gameplay slot is reused. The mesh below still
             // resolves through its actual WorldPage-backed resource owner.
-            for (::tour::transformhierarchy::NodeHandle handle : world.gameNodes_) {
+            for (::tour::NodeHandle handle : world.gameNodes_) {
                 if (!world.IsGameNode(handle))
                     continue;
-                const uint32_t slot = ::tour::transformhierarchy::NodeHandleSlot(handle);
+                const uint32_t slot = ::tour::NodeHandleSlot(handle);
                 if (slot < nodeKeyCount_ && !nodeKeys_[slot].registration)
                     nodeKeys_[slot] = {world.gpuSceneGameNodeRegistration,
                                        slot,
-                                       ::tour::transformhierarchy::NodeGenerationOf(world.m_hierarchy, slot)};
+                                       ::tour::NodeGenerationOf(world.m_hierarchy, slot)};
             }
             // The source-record list is only consumed by Reconcile below.
             // Allocate it from the current FrameArena; no persistent heap vector.
@@ -573,7 +573,7 @@ class WorldSynchronizer {
                 std::construct_at(scratchMeshes + meshCount++,
                                   MeshSourceEntry{record.mesh, item.mesh});
                 record.globalModel =
-                    tour::transformhierarchy::GlobalTransformDouble(world.m_hierarchy, item.node);
+                    tour::GlobalTransformDouble(world.m_hierarchy, item.node);
                 record.material = item.material; // interim World index
                 record.userData = world.ResolvedItemUserData(item);
                 // Closeup fades need a discarding MASK depth pass, even if the
@@ -581,7 +581,7 @@ class WorldSynchronizer {
                 // factor every frame, so no per-camera CPU publication is
                 // required for the fade band.
                 record.flags = static_cast<uint32_t>(item.flags);
-                if (tour::transformhierarchy::IsDitherCloseupNode(world.m_hierarchy,
+                if (tour::IsDitherCloseupNode(world.m_hierarchy,
                                                                   int(item.node)))
                     record.flags |= kDitherCloseupFlags;
                 // Per-instance pipeline classification, independent of
@@ -748,15 +748,15 @@ class WorldSynchronizer {
         auto& dirty = world.m_hierarchy.gpuSceneGlobalChanges;
         std::sort(dirty.begin(), dirty.end());
         dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
-        for (::tour::transformhierarchy::NodeId node : dirty) {
+        for (::tour::NodeId node : dirty) {
             if (node < nodeKeyCount_ && node < world.m_hierarchy.globalTransform.size() &&
                 registry_.UpdateGlobal(
                     nodeKeys_[node],
-                    tour::transformhierarchy::GlobalTransformDouble(world.m_hierarchy, node),
+                    tour::GlobalTransformDouble(world.m_hierarchy, node),
                     db))
                 ++stats.updated;
         }
-        for (::tour::transformhierarchy::NodeId node : dirty)
+        for (::tour::NodeId node : dirty)
             if (node < world.m_hierarchy.gpuSceneGlobalQueued.size())
                 world.m_hierarchy.gpuSceneGlobalQueued[node] = 0;
         dirty.clear();
@@ -794,8 +794,8 @@ class WorldSynchronizer {
     }
     // Canonical cluster-local source identity for a merged World node.
     // Only valid for the current topology revision; callers must never
-    // persist the merged ::tour::transformhierarchy::NodeId itself as an ownership key.
-    [[nodiscard]] SourceKey SourceForNode(::tour::transformhierarchy::NodeId node) const noexcept {
+    // persist the merged ::tour::NodeId itself as an ownership key.
+    [[nodiscard]] SourceKey SourceForNode(::tour::NodeId node) const noexcept {
         return node < nodeKeyCount_ ? nodeKeys_[node] : SourceKey{};
     }
     // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):

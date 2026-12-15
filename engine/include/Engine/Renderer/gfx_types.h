@@ -119,7 +119,7 @@ typedef enum CullFlagBits {
 typedef uint32_t CullFlags;
 
 // Per-draw flags (stored in Draw::flags / HLSL GfxDraw misc.y).
-// ::tour::transformhierarchy::TransformHierarchy::ditherCloseup fade band this frame (::tour::transformhierarchy::DitherCloseupStateFor ==
+// ::tour::TransformHierarchy::ditherCloseup fade band this frame (::tour::DitherCloseupStateFor ==
 // Fade at PushDraw time; see DrawSetBit_Masked - Fade draws also route
 // into the masked bucket so the alpha-tested depth/shadow legs can
 // screen-door with them). HLSL mirror: GFX_DRAW_DITHER_CLOSEUP

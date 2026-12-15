@@ -37,7 +37,7 @@
 //   - Emissive static geometry is NOT baked (its NEE 1/pdfSa blowups were
 //     the bright-dot firefly source; Sponza has no meaningful emissives).
 //   - Dynamic forward+ point/spot lights are runtime-only by design and
-//     never baked. Lights AUTHORED static (::tour::transformhierarchy::SceneLight flag
+//     never baked. Lights AUTHORED static (::tour::SceneLight flag
 //     kSceneLightFlag_Static, set via glTF "smvk.staticLight" extras or a
 //     STATIC_ light name) are the exception: they are bake sources —
 //     harvested into the bake spot list and the bake sun by
@@ -492,7 +492,7 @@ struct GiSceneBuildOptions {
     // analytic-transport mode; the production bake uses REAL materials.
     bool uniformAlbedo = false;
     glm::vec3 uniformAlbedoValue{0.7f};
-    // Harvest scene-authored STATIC lights (::tour::transformhierarchy::SceneLight flag
+    // Harvest scene-authored STATIC lights (::tour::SceneLight flag
     // kSceneLightFlag_Static) into the bake light set: spots/points
     // become GiTraceSpot NEE sources, the first static directional
     // overrides the bake sun (see CollectStaticBakeLights). On by

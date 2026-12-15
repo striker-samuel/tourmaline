@@ -328,7 +328,7 @@ static_assert(CappedEvsmTileResolution(256, 512) == 256);
 // so the session's choices beat the loaders' on-when-baked defaults),
 // the App's panels/keys drive the same members per session, headless
 // runs pin them via TOURMALINE_* (RunConfig). Nothing here rides tours/
-// paks — the scene's ::tour::transformhierarchy::SceneRenderSettings owns the LOOK (bloom/tonemap/
+// paks — the scene's ::tour::SceneRenderSettings owns the LOOK (bloom/tonemap/
 // exposure/AO/SSR enable+intensity/AA/enables) only. Defaults mirror
 // the engine's unauthored state FIELD FOR FIELD (a session that never
 // touches the panel must render the unauthored default).
@@ -358,7 +358,7 @@ struct RenderQualityConfig {
     // must render exactly the unauthored engine default (an off-default
     // default here would silently change the look on every push). The
     // look halves (SSR enable/intensity, motion-blur/DOF/cubemap
-    // enables, AA) stay in ::tour::transformhierarchy::SceneRenderSettings and are deliberately
+    // enables, AA) stay in ::tour::SceneRenderSettings and are deliberately
     // absent below.
     // Display.
     float renderScale = 1.0f; // 0.25..2 (RENDER_SCALE_MIN/MAX)
@@ -793,7 +793,7 @@ struct ResolvedSceneLights {
     // World-space static lights, spots FIRST (per-tile lists keep only
     // the first FP_MAX_PER_TILE passing lights — cone lights must not
     // compete with the point crowd for those slots).
-    // No sun flag: the scene env ALWAYS carries sun values (tour::transformhierarchy::SceneEnv
+    // No sun flag: the scene env ALWAYS carries sun values (tour::SceneEnv
     // defaults) and a resolved directional overwrites them at bind time —
     // there is no authored-vs-default sun state to retain. The election
     // lives in RefreshSceneLights locals and dies on return.
@@ -2201,7 +2201,7 @@ class WorldRenderer : public IRenderer {
     void SetWireframe(bool v) {
         m_wireframe = v;
     }
-    void PushVolumetricEnv(const tour::transformhierarchy::SceneEnv& env) {
+    void PushVolumetricEnv(const tour::SceneEnv& env) {
         const bool volTier = env.fogQuality == 2 && env.volumetrics > 0.0f;
         // Fog defaults OFF regardless of the authored tier (the medium
         // volumetric isn't engaging correctly by default). The authored
@@ -2231,7 +2231,7 @@ class WorldRenderer : public IRenderer {
     // panel stays live afterwards.
     void ApplyHeadlessVolumetricOverrides();
     // Postfx look seed from the RENDER SETTINGS (the split look — see
-    // ::tour::transformhierarchy::SceneRenderSettings). The env block still contributes its
+    // ::tour::SceneRenderSettings). The env block still contributes its
     // "exposure" row (the editor VIEWPORT brightness multiplier — an
     // environment-authored value, folded as EV below); everything else
     // look-related reads the render settings. Runs once per scene
@@ -2242,8 +2242,8 @@ class WorldRenderer : public IRenderer {
     // probe pre-mix, EVSM) are HOST-OWNED session state — the editor's
     // PushRenderQuality prefs, the App's panels/keys, the TOURMALINE_*
     // pins — and never scene content (see RenderQualityConfig).
-    void PushPostfxEnv(const ::tour::transformhierarchy::SceneRenderSettings& r,
-                       const tour::transformhierarchy::SceneEnv& env) {
+    void PushPostfxEnv(const ::tour::SceneRenderSettings& r,
+                       const tour::SceneEnv& env) {
         m_bloomEnabled = r.bloomEnabled;
         m_bloomIntensity = std::clamp(r.bloomIntensity, 0.0f, 2.0f);
         m_bloomThreshold = std::max(r.bloomThreshold, 0.0f);
@@ -2876,7 +2876,7 @@ class WorldRenderer : public IRenderer {
     // orders these back-to-front; the legacy transparent leg skips exactly
     // these sources so every transparent surface is submitted once.
     struct GpuSceneTransparentSource {
-        ::tour::transformhierarchy::NodeId node;
+        ::tour::NodeId node;
         uint32_t meshId;
         uint32_t materialId;
         // Resolved GPU-scene instance identity (for the GPU cull/depth path):
@@ -3396,7 +3396,7 @@ class WorldRenderer : public IRenderer {
     uint32_t UpdateForwardPlusLights(uint32_t currentFrame, const FrameUniforms& frame);
 
     // ---- Forward+ decals (tiled projected splats; world entities, see
-    // ::tour::transformhierarchy::SceneDecal + scene.decalForNode + smvk::ForwardPlusDecal) ----
+    // ::tour::SceneDecal + scene.decalForNode + smvk::ForwardPlusDecal) ----
     // Single gate for every consumer (FrameUniforms decalCount/BDAs, the
     // decal leg of the forward+ tile cull, Main read hints) so the shader
     // flag and the GPU lists can never disagree. Requires the forward+
@@ -3509,10 +3509,10 @@ class WorldRenderer : public IRenderer {
     // from their world-space simplifier error projected to pixels at the
     // instance distance. Returns the LOD mesh (LOD0 fallback when disabled
     // or uncooked). `outLod` receives the selected index for stats.
-    smvk::StaticMesh* LodMeshForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
+    smvk::StaticMesh* LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
     // Cheap LOD index for filter/direct split decisions (cached chains, no
     // mesh fetch). Returns 0 when LODs are disabled or uncooked.
-    uint32_t LodIndexForNode(::tour::transformhierarchy::NodeId node, uint32_t worldMesh) const;
+    uint32_t LodIndexForNode(::tour::NodeId node, uint32_t worldMesh) const;
 
     // ---- Transparent list (AlphaMode::Blend + dithered) ---------------
     // Shared by Main's transparent leg and the SSR  redraw so
@@ -3523,7 +3523,7 @@ class WorldRenderer : public IRenderer {
     // the classic AlphaBlend leg; the pane pass passes false (its Max
     // blend is order-independent).
     struct TransparentDrawItem {
-        ::tour::transformhierarchy::NodeId node;
+        ::tour::NodeId node;
         uint32_t meshId;
         uint32_t materialId;
         float dist2;
@@ -3604,7 +3604,7 @@ class WorldRenderer : public IRenderer {
     // geometry consumer, so shading and geometry always resolve off the
     // SAME level within a frame. Full-lit when LODs/shader-LODs are
     // disabled, uncooked, or the program is missing.
-    smvk::World::FarShading FarShadingForNode(::tour::transformhierarchy::NodeId node,
+    smvk::World::FarShading FarShadingForNode(::tour::NodeId node,
                                               uint32_t worldMesh,
                                               uint32_t material) const;
     // Far-level specialized lit twins (see ShaderLodQuality):
@@ -6028,7 +6028,7 @@ class WorldRenderer : public IRenderer {
     // by TILE ADDRESS. ALWAYS ON: the base record ([0], the scene's DEFAULT
     // environment, the old zone-zero) is the weight-1 fallback everywhere
     // (out-of-grid included). The old runtime toggle (m_envZonesEnabled)
-    // and the authored ::tour::transformhierarchy::TransformHierarchy::envZonesEnabled master switch are retired —
+    // and the authored ::tour::TransformHierarchy::envZonesEnabled master switch are retired —
     // the field stays on the tour/pak wire (forced true at every read) for
     // format compatibility.
     engine::worldpartition::WorldEnvTiles m_envTiles;

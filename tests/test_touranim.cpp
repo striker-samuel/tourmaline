@@ -227,8 +227,8 @@ void TestPoseDriver() {
     addNode(c->m_hierarchy, 0, 1);
     c->m_hierarchy.localTransform[1] = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f));
     std::cerr << "[touranim-tests] pose: nodes made\n";
-    ::tour::transformhierarchy::markAsChanged(c->m_hierarchy, 0);
-    ::tour::transformhierarchy::recalculateGlobalTransforms(c->m_hierarchy);
+    ::tour::markAsChanged(c->m_hierarchy, 0);
+    ::tour::recalculateGlobalTransforms(c->m_hierarchy);
     std::cerr << "[touranim-tests] pose: globals ok\n";
     c->skeleton.joints = {0u, 1u};
     c->skeleton.inverseBind.assign(2, glm::mat4(1.0f));

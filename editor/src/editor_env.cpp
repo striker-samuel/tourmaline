@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Editor environment (IBL) settings: viewport lighting lives in the
-// SCENE (smvktour::transformhierarchy::SceneEnv blocks — the scene default, plus per-node
+// SCENE (smvktour::SceneEnv blocks — the scene default, plus per-node
 // ENVIRONMENT NODES; skybox + EV/volumetrics authoring; position = node
 // translate, size = node scale; convex-volume rendering comes later).
 // The current source feeds every viewport straight from the scene.
@@ -71,7 +71,7 @@ void EditorApp::ResolveSceneEnv() {
     // writer besides the tour/cook loaders.
     if (!m_world)
         return;
-    const tour::transformhierarchy::SceneEnv* src = &m_world->m_hierarchy.defaultEnvironment;
+    const tour::SceneEnv* src = &m_world->m_hierarchy.defaultEnvironment;
     if (m_envCurrent != UINT32_MAX) {
         auto it = FindEnv(m_world->m_hierarchy, m_envCurrent);
         if (it)
@@ -136,8 +136,8 @@ void EditorApp::DrawEnvPanel() {
     if (ImGui::BeginCombo("Source##env", curLabel.c_str())) {
         if (ImGui::Selectable("Editor default", m_envCurrent == UINT32_MAX))
             m_envCurrent = UINT32_MAX;
-        for (const ::tour::transformhierarchy::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
-            const ::tour::transformhierarchy::NodeId node = _row.node;
+        for (const ::tour::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
+            const ::tour::NodeId node = _row.node;
             const auto& env = _row.environment;
             const std::string label = "Node " + std::to_string(node);
             if (ImGui::Selectable(label.c_str(), m_envCurrent == node))
@@ -151,7 +151,7 @@ void EditorApp::DrawEnvPanel() {
     // unbounded) and the node zones override it by priority/innermost.
     // The env.zonesEnabled tour/pak key stays on the wire, forced true.)
     // ZONE controls (node sources only — the node IS the zone: coverage
-    // from its transform, see ::tour::transformhierarchy::ZoneCovers; the default block's zone is the
+    // from its transform, see ::tour::ZoneCovers; the default block's zone is the
     // built-in infinite one).
     if (m_envCurrent != UINT32_MAX) {
         EditorEnv& e = CurrentEnv();
@@ -166,13 +166,13 @@ void EditorApp::DrawEnvPanel() {
                     "wins when present). Overlap: higher wins; ties go "
                     "innermost.");
         // VOLUME settings (Unreal-style bounds + blending over the
-        // transform box; see ::tour::transformhierarchy::EnvVolume). Created on first edit below
+        // transform box; see ::tour::EnvVolume). Created on first edit below
         // (inheriting the look's priority, so legacy zones don't jump);
         // absent = legacy zone behavior.
         auto& scene = m_world->m_hierarchy;
-        const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, m_envCurrent);
+        const ::tour::EnvVolumeRow* vit = FindEnvVolume(scene, m_envCurrent);
         const bool hasEntry = vit != nullptr;
-        ::tour::transformhierarchy::EnvVolume tmp = hasEntry ? vit->volume : ::tour::transformhierarchy::EnvVolume{};
+        ::tour::EnvVolume tmp = hasEntry ? vit->volume : ::tour::EnvVolume{};
         bool volChanged = false;
         bool priEdited = false;
         if (attr::Check("Volume enabled",
@@ -188,12 +188,12 @@ void EditorApp::DrawEnvPanel() {
                 const char* label;
                 uint32_t bit;
             };
-            const FaceBit faces[6] = {{"X-", ::tour::transformhierarchy::kEnvInfNegX},
-                                      {"X+", ::tour::transformhierarchy::kEnvInfPosX},
-                                      {"Y-", ::tour::transformhierarchy::kEnvInfNegY},
-                                      {"Y+", ::tour::transformhierarchy::kEnvInfPosY},
-                                      {"Z-", ::tour::transformhierarchy::kEnvInfNegZ},
-                                      {"Z+", ::tour::transformhierarchy::kEnvInfPosZ}};
+            const FaceBit faces[6] = {{"X-", ::tour::kEnvInfNegX},
+                                      {"X+", ::tour::kEnvInfPosX},
+                                      {"Y-", ::tour::kEnvInfNegY},
+                                      {"Y+", ::tour::kEnvInfPosY},
+                                      {"Z-", ::tour::kEnvInfNegZ},
+                                      {"Z+", ::tour::kEnvInfPosZ}};
             ImGui::SeparatorText("Infinite faces");
             for (int i = 0; i < 6; ++i) {
                 bool set = (tmp.infMask & faces[i].bit) != 0;
@@ -321,7 +321,7 @@ void EditorApp::DrawEnvPanel() {
         // authored sun, no duplicates.
         ImGui::Text("No scene directional - the environment sun below "
                     "is THE sun (drives the pak, every bake and the App).");
-    } else if (glm::vec3 aimWs(0.0f); const ::tour::transformhierarchy::SceneLight* li = FindNodeLight(sun, &aimWs)) {
+    } else if (glm::vec3 aimWs(0.0f); const ::tour::SceneLight* li = FindNodeLight(sun, &aimWs)) {
         ImGui::Text("'%s' (#%u)", li->name.c_str(), sun);
         ImGui::SameLine();
         if (ImGui::Button("Select node##sun"))
@@ -339,7 +339,7 @@ void EditorApp::DrawEnvPanel() {
                               : "");
             attr::Readonly("toSun", toSun);
         }
-        if ((li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0)
+        if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
             attr::Readonly("Bake light", "STATIC - bake-only (excluded from runtime)");
         // Same coalesced-drag SetLightAttr pattern as the node inspector
         // (lux units for directionals), so cooks replay the edits.
@@ -394,7 +394,7 @@ void EditorApp::DrawEnvPanel() {
             m_pending.cmd.number = sint;
         }
         endSunDrag("intensity");
-        bool sstatic = (li->flags & ::tour::transformhierarchy::SceneLight::kSceneLightFlag_Static) != 0;
+        bool sstatic = (li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0;
         // The checkbox edits the proposed new value; persist it as an
         // undoable light command rather than mutating the scene light
         // directly.
@@ -581,7 +581,7 @@ void EditorApp::DrawRenderSettingsPanel() {
     // session-owned surface: the ambient/GI block + the App Quality
     // tab parity rows, live on the WYSIWYG view per edit, session-
     // only, never tour/pak content) + the postfx look
-    // (::tour::transformhierarchy::SceneRenderSettings — the scene-global grade the tour/pak/
+    // (::tour::SceneRenderSettings — the scene-global grade the tour/pak/
     // App carry; edits autosave once per finished edit). Numeric/
     // enum rows use the attribute stubs; switches use native ImGui
     // checkboxes so changes write the backing bool exactly once.
@@ -996,7 +996,7 @@ void EditorApp::DrawRenderSettingsPanel() {
         ImGui::Text("No scene - open a scene to author the look.");
         return;
     }
-    ::tour::transformhierarchy::SceneRenderSettings& r = m_world->m_hierarchy.defaultRenderSettings;
+    ::tour::SceneRenderSettings& r = m_world->m_hierarchy.defaultRenderSettings;
     // PERSISTENCE PARITY with every other authored value: the look
     // is SCENE state (render.* keys ride the tour), so edits must
     // mark the doc dirty like a transform edit does — the old panel
@@ -1005,7 +1005,7 @@ void EditorApp::DrawRenderSettingsPanel() {
     // camera's pattern): a drag stays "editing" until the values
     // settle, a toggle flips for one frame, and the frame the soup
     // stops changing is the edit's end -> ONE AutosaveTour.
-    const ::tour::transformhierarchy::SceneRenderSettings lookBefore = r;
+    const ::tour::SceneRenderSettings lookBefore = r;
     // Keep Render controls independent from same-named widgets in other tabs.
     ImGui::PushID("render_settings_panel");
     {
@@ -1186,8 +1186,8 @@ void EditorApp::DrawWorldPanel() {
     {
         std::vector<uint32_t> cams;
         if (m_world) {
-            for (const ::tour::transformhierarchy::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
-                const ::tour::transformhierarchy::NodeId n = _row.node;
+            for (const ::tour::CameraRow& _row : m_world->m_hierarchy.tables.cameras) {
+                const ::tour::NodeId n = _row.node;
                 cams.push_back(n);
             }
             std::sort(cams.begin(), cams.end());
@@ -1200,7 +1200,7 @@ void EditorApp::DrawWorldPanel() {
         const std::string none = "None (generic framing)";
         std::string cur = (m_defaultCameraNode == UINT32_MAX)
                               ? none
-                              : ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(m_defaultCameraNode));
+                              : ::tour::getNodeName(m_world->m_hierarchy, int(m_defaultCameraNode));
         if (cur.empty())
             cur = "Camera #" + std::to_string(m_defaultCameraNode);
         ImGui::SetNextItemWidth(-60.0f);
@@ -1211,7 +1211,7 @@ void EditorApp::DrawWorldPanel() {
             }
             for (uint32_t n : cams) {
                 const bool sel = n == m_defaultCameraNode;
-                std::string label = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n));
+                std::string label = ::tour::getNodeName(m_world->m_hierarchy, int(n));
                 if (label.empty())
                     label = "Camera #" + std::to_string(n);
                 // Multiple camera nodes may share a display name.
@@ -1260,7 +1260,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
     put("daynight.day", std::to_string(m_dayNight.day));
     auto saveEnv = [&](const std::string& prefix,
                        uint32_t clusterNode,
-                       const tour::transformhierarchy::SceneEnv& e) {
+                       const tour::SceneEnv& e) {
         if (clusterNode != UINT32_MAX)
             put(prefix + ".node", std::to_string(clusterNode));
         put(prefix + ".skyColor", Vec3Str(e.skyColor));
@@ -1270,7 +1270,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
         put(prefix + ".sunElevation", std::to_string(e.sunElevation));
         put(prefix + ".sunIntensity", std::to_string(e.sunIntensity));
         put(prefix + ".exposure", std::to_string(e.exposure));
-        // Fog quality tiers (see tour::transformhierarchy::SceneEnv): 0 = off, 1 = analytic (the
+        // Fog quality tiers (see tour::SceneEnv): 0 = off, 1 = analytic (the
         // cheap fallback), 2 = volumetric (the raymarched pass).
         put(prefix + ".fogQuality", std::to_string(e.fogQuality));
         put(prefix + ".fogDensity", std::to_string(e.fogDensity));
@@ -1298,15 +1298,15 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
     };
     // Sceneless save (shouldn't happen — tours save scenes): struct
     // defaults stand in for the scene blocks.
-    const tour::transformhierarchy::SceneEnv sceneDefault{};
-    const tour::transformhierarchy::SceneEnv& def =
+    const tour::SceneEnv sceneDefault{};
+    const tour::SceneEnv& def =
         m_world ? m_world->m_hierarchy.defaultEnvironment : sceneDefault;
     saveEnv("env.default", UINT32_MAX, def);
     // Sort env nodes for deterministic files.
     std::vector<uint32_t> nodes;
     if (m_world) {
-        for (const ::tour::transformhierarchy::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
-            const ::tour::transformhierarchy::NodeId n = _row.node;
+        for (const ::tour::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
+            const ::tour::NodeId n = _row.node;
             nodes.push_back(n);
         }
         std::sort(nodes.begin(), nodes.end());
@@ -1318,12 +1318,12 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
         }
     }
     // Env-volume settings (envvol.n groups, one per node carrying an
-    // entry; see ::tour::transformhierarchy::EnvVolume). Sorted + cluster-remapped like env.n above.
+    // entry; see ::tour::EnvVolume). Sorted + cluster-remapped like env.n above.
     {
         std::vector<uint32_t> vnodes;
         if (m_world) {
-            for (const ::tour::transformhierarchy::EnvVolumeRow& _row : m_world->m_hierarchy.tables.envVolumes) {
-                const ::tour::transformhierarchy::NodeId n = _row.node;
+            for (const ::tour::EnvVolumeRow& _row : m_world->m_hierarchy.tables.envVolumes) {
+                const ::tour::NodeId n = _row.node;
                 vnodes.push_back(n);
             }
             std::sort(vnodes.begin(), vnodes.end());
@@ -1331,7 +1331,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
                 const int cn = WorldToCluster(n);
                 if (cn < 0)
                     continue; // unmapped node: keep the file loadable
-                const ::tour::transformhierarchy::EnvVolume& v = (*FindEnvVolume(m_world->m_hierarchy, n)).volume;
+                const ::tour::EnvVolume& v = (*FindEnvVolume(m_world->m_hierarchy, n)).volume;
                 put("envvol.n.node", std::to_string(uint32_t(cn)));
                 put("envvol.n.mask", std::to_string(v.infMask & 63u));
                 put("envvol.n.priority", std::to_string(v.priority));
@@ -1341,12 +1341,12 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
             }
         }
     }
-    // RENDER SETTINGS (the split postfx look — ::tour::transformhierarchy::SceneRenderSettings):
+    // RENDER SETTINGS (the split postfx look — ::tour::SceneRenderSettings):
     // ONE scene-level block (render.* keys, never per-node). The look
     // publishes with the env (ResolveSceneEnv resolves both).
     {
-        const ::tour::transformhierarchy::SceneRenderSettings sceneRenderDefault{};
-        const ::tour::transformhierarchy::SceneRenderSettings& r =
+        const ::tour::SceneRenderSettings sceneRenderDefault{};
+        const ::tour::SceneRenderSettings& r =
             m_world ? m_world->m_hierarchy.defaultRenderSettings : sceneRenderDefault;
         put("render.bloomEnabled", r.bloomEnabled ? "1" : "0");
         put("render.bloomIntensity", std::to_string(r.bloomIntensity));
@@ -1410,10 +1410,10 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
     m_dayNight = daynight::Settings{}; // avoid carrying settings into another scene
                                        // Editor default for new/unauthored scene looks. Authored
     // render.autoExposure from the tour is parsed below and wins.
-    // Do not change ::tour::transformhierarchy::SceneRenderSettings' runtime/App default.
+    // Do not change ::tour::SceneRenderSettings' runtime/App default.
     scene.defaultRenderSettings.autoExposure = false;
     scene.tables.envs.clear();
-    scene.envZonesEnabled = true; // absent key = auto-on (::tour::transformhierarchy::TransformHierarchy default)
+    scene.envZonesEnabled = true; // absent key = auto-on (::tour::TransformHierarchy default)
     m_envCurrent = UINT32_MAX;
     EditorEnv def = scene.defaultEnvironment;
     std::vector<std::pair<uint32_t, EditorEnv>> nodeEnvs;
@@ -1427,12 +1427,12 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
     // default from them — mirrors the tour replay).
     struct VolEntry {
         uint32_t node = UINT32_MAX;
-        ::tour::transformhierarchy::EnvVolume vol{};
+        ::tour::EnvVolume vol{};
     };
     std::vector<VolEntry> nodeVols;
     bool inVol = false;
     uint32_t volCluster = UINT32_MAX;
-    ::tour::transformhierarchy::EnvVolume volCur{};
+    ::tour::EnvVolume volCur{};
 
     auto applyField = [](EditorEnv& e, const std::string& f, const std::string& v) {
         if (f == "skyColor")
@@ -1451,7 +1451,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
             e.sunIntensity = StrFloat(v, e.sunIntensity);
         else if (f == "exposure")
             e.exposure = StrFloat(v, e.exposure);
-        // Fog quality tiers (see tour::transformhierarchy::SceneEnv) + the volumetric knobs (the
+        // Fog quality tiers (see tour::SceneEnv) + the volumetric knobs (the
         // App's pass seeds from them — "volumetrics" is the master:
         // 0 = off, else the scattering intensity).
         else if (f == "fogQuality")
@@ -1492,7 +1492,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
             e.skyboxUri = v;
     };
     // Render-settings keys (render.* — scene-level, the postfx look).
-    auto renderField = [](::tour::transformhierarchy::SceneRenderSettings& r, const std::string& f, const std::string& v) {
+    auto renderField = [](::tour::SceneRenderSettings& r, const std::string& f, const std::string& v) {
         if (f == "bloomEnabled")
             r.bloomEnabled = StrFloat(v, r.bloomEnabled ? 1.0f : 0.0f) != 0.0f;
         else if (f == "bloomIntensity")
@@ -1550,7 +1550,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
         // (The renderer QUALITY knobs are session-only state — never
         // render.* keys; unknown fields fall through ignored.)
     };
-    ::tour::transformhierarchy::SceneRenderSettings render = scene.defaultRenderSettings;
+    ::tour::SceneRenderSettings render = scene.defaultRenderSettings;
     bool haveRender = false;
 
     for (const auto& [key, val] : doc.editorSettings) {
@@ -1611,7 +1611,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
                     nodeVols.push_back({volCluster, volCur});
                 inVol = true;
                 volCluster = uint32_t(StrFloat(val, -1.0f));
-                volCur = ::tour::transformhierarchy::EnvVolume{};
+                volCur = ::tour::EnvVolume{};
             } else if (inVol) {
                 if (field == "mask") {
                     const int m = int(StrFloat(val, 0.0f));
@@ -1649,7 +1649,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
         const uint32_t wn = PageToWorld(entry.node);
         if (wn == UINT32_MAX || wn >= scene.hierarchy.size())
             continue; // dangling volume: drop (never fatal)
-        ::tour::transformhierarchy::EnvVolume vol = entry.vol;
+        ::tour::EnvVolume vol = entry.vol;
         vol.blendWeight = std::clamp(vol.blendWeight, 0.0f, 1.0f);
         if (!(vol.blendRadius >= 0.0f))
             vol.blendRadius = 0.0f;
@@ -1700,7 +1700,7 @@ void EditorApp::LoadDefaultCameraFromDoc(const smvk::tour::Doc& doc) {
     m_defaultCameraNode = UINT32_MAX;
     if (!m_world)
         return;
-    ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
+    ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     for (const auto& [key, val] : doc.editorSettings) {
         if (key != "camera.default" || val.empty())
             continue;

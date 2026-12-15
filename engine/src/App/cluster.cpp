@@ -571,11 +571,11 @@ bool smvk::WorldPage::SampleAnimationPose(float dt) {
         }
         // A scene mutation must pass through the journal-producing API;
         // direct localTransform writes can leave GPU-scene mirrors stale.
-        if (!tour::transformhierarchy::SetLocalTransform(
-                m_hierarchy, ::tour::transformhierarchy::MakeNodeHandle(m_hierarchy, t.joint), local))
+        if (!tour::SetLocalTransform(
+                m_hierarchy, ::tour::MakeNodeHandle(m_hierarchy, t.joint), local))
             return false;
     }
-    ::tour::transformhierarchy::recalculateGlobalTransforms(m_hierarchy);
+    ::tour::recalculateGlobalTransforms(m_hierarchy);
     return true;
 }
 

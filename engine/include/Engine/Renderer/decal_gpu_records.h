@@ -6,7 +6,7 @@
 #include <Engine/Rendergraph/forwardplus.h>
 namespace tour::gpu_records {
 // ForwardPlusDecal is a WORLD-space, frame-packaged GPU descriptor.
-// The WorldPage ::tour::transformhierarchy::SceneDecal remains the authored host abstraction.
+// The WorldPage ::tour::SceneDecal remains the authored host abstraction.
 using Decals = smvk::table::RawTable<smvk::ForwardPlusDecal,
                                     smvk::limits::MaxFramesInFlight>;
 static_assert(sizeof(smvk::ForwardPlusDecal)==128);

@@ -2028,7 +2028,7 @@ void EditorApp::DrawMenuBar() {
             DraftCreateCamera();
         if (ImGui::MenuItem("Audio source", nullptr, false, canCreate)) {
             // An emitter association (the AudioSource node type): a
-            // plain transform + the node-local ::tour::transformhierarchy::SceneAudioSource
+            // plain transform + the node-local ::tour::SceneAudioSource
             // payload (volume/spatial distances + sound slots —
             // asset refs, never playing voices). Persisted as
             // createAudioSource + tabulated setAudioAttr/
@@ -2050,7 +2050,7 @@ void EditorApp::DrawMenuBar() {
             // A named bare transform (no mesh/light/pool) — a game
             // code anchor: spawn points, trigger zones, patrol
             // markers. Tour: createNode -at transform; the runtime
-            // finds it by NAME (::tour::transformhierarchy::findNodeByName).
+            // finds it by NAME (::tour::findNodeByName).
             DraftCreateLocator();
         }
         if (ImGui::MenuItem("Terrain...", nullptr, false, canCreate)) {

@@ -3,7 +3,7 @@
 #pragma once
 // Incremental, World-owned local Scene HIERARCHY instances.
 // Scene authoring assets are immutable inputs; only the one runtime Scene
-// acquires nodes. ::tour::transformhierarchy::NodeHandle generations survive unrelated tile retirement.
+// acquires nodes. ::tour::NodeHandle generations survive unrelated tile retirement.
 // AssetLease records are independent of the tree: removing one instance only
 // releases its own references, not assets held by another instance.
 //
@@ -28,7 +28,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::transformhierarchy {
+namespace tour {
 
 // Explicit local Scene -> already-resident World resource indices.
 // A direct instance does not own a WorldPage or assume that source indices
@@ -47,9 +47,9 @@ struct WorldSceneInstance {
     uint64_t mapId = 0;
     uint64_t sceneAssetId = 0;
     uint64_t region = 0;
-    ::tour::transformhierarchy::NodeHandle root = ::tour::transformhierarchy::kNodeInvalidHandle;
+    ::tour::NodeHandle root = ::tour::kNodeInvalidHandle;
     // Dense source slots to live runtime handles; dead source slots = invalid.
-    std::vector<::tour::transformhierarchy::NodeHandle> sourceNodes;
+    std::vector<::tour::NodeHandle> sourceNodes;
     std::vector<asset::AssetLease> assets;
 };
 
@@ -78,9 +78,9 @@ class WorldSceneInstances {
     // The caller acquires all assets before this call (AssetResidency's
     // AcquireAll is atomic), and publishes render bindings separately after
     // the root is valid. No scene-level GPU resources are embedded here.
-    uint64_t Instantiate(::tour::transformhierarchy::TransformHierarchy& target,
+    uint64_t Instantiate(::tour::TransformHierarchy& target,
                          RegionRegistry& regions,
-                         const ::tour::transformhierarchy::TransformHierarchy& source,
+                         const ::tour::TransformHierarchy& source,
                          uint64_t sceneAssetId,
                          const glm::dmat4& frame,
                          std::vector<asset::AssetLease> assets,
@@ -120,30 +120,30 @@ class WorldSceneInstances {
         // resource index; validate explicitly to avoid an unsafe cast.
         const auto validRow =
             [&](uint32_t node, uint32_t sourceIndex, const std::vector<uint32_t>* remap) {
-                return remap && node < source.hierarchy.size() && ::tour::transformhierarchy::IsLiveSlot(source, node) &&
+                return remap && node < source.hierarchy.size() && ::tour::IsLiveSlot(source, node) &&
                        sourceIndex < remap->size() && (*remap)[sourceIndex] != UINT32_MAX;
             };
-        for (const ::tour::transformhierarchy::MeshRow& row : t.meshes)
+        for (const ::tour::MeshRow& row : t.meshes)
             if (!bindings || !validRow(row.node, row.mesh, &bindings->mesh)) {
                 err = "Scene mesh resource binding unresolved";
                 return 0;
             }
-        for (const ::tour::transformhierarchy::MaterialRow& row : t.materials)
+        for (const ::tour::MaterialRow& row : t.materials)
             if (!bindings || !validRow(row.node, row.material, &bindings->material)) {
                 err = "Scene material resource binding unresolved";
                 return 0;
             }
-        for (const ::tour::transformhierarchy::LightRow& row : t.lights)
+        for (const ::tour::LightRow& row : t.lights)
             if (!bindings || !validRow(row.node, row.light, &bindings->light)) {
                 err = "Scene light resource binding unresolved";
                 return 0;
             }
-        for (const ::tour::transformhierarchy::CameraRow& row : t.cameras)
+        for (const ::tour::CameraRow& row : t.cameras)
             if (!bindings || !validRow(row.node, row.camera, &bindings->camera)) {
                 err = "Scene camera resource binding unresolved";
                 return 0;
             }
-        for (const ::tour::transformhierarchy::DecalRow& row : t.decals)
+        for (const ::tour::DecalRow& row : t.decals)
             if (!bindings || !validRow(row.node, row.decal, &bindings->decal)) {
                 err = "Scene decal resource binding unresolved";
                 return 0;
@@ -152,7 +152,7 @@ class WorldSceneInstances {
         // Validate all parents, cycles, depths, and source transforms before
         // modifying target. The source can contain retired node slots.
         const size_t n = source.hierarchy.size();
-        if (n >= ::tour::transformhierarchy::kNodeSlotCountMax) {
+        if (n >= ::tour::kNodeSlotCountMax) {
             err = "Scene source slot count exceeds handle limit";
             return 0;
         }
@@ -160,7 +160,7 @@ class WorldSceneInstances {
         std::vector<uint8_t> visit(n, 0);
         size_t live = 0;
         for (uint32_t i = 0; i < n; ++i) {
-            if (!::tour::transformhierarchy::IsLiveSlot(source, i))
+            if (!::tour::IsLiveSlot(source, i))
                 continue;
             ++live;
             if (i >= source.localTransform.size()) {
@@ -180,12 +180,12 @@ class WorldSceneInstances {
                 }
         }
         for (uint32_t i = 0; i < n; ++i) {
-            if (!::tour::transformhierarchy::IsLiveSlot(source, i))
+            if (!::tour::IsLiveSlot(source, i))
                 continue;
             std::vector<uint32_t> chain;
             int current = int(i);
             while (current >= 0) {
-                if (size_t(current) >= n || !::tour::transformhierarchy::IsLiveSlot(source, uint32_t(current))) {
+                if (size_t(current) >= n || !::tour::IsLiveSlot(source, uint32_t(current))) {
                     err = "Scene parent points outside live hierarchy";
                     return 0;
                 }
@@ -204,7 +204,7 @@ class WorldSceneInstances {
                 chain.pop_back();
                 const int parent = source.hierarchy[slot].parent;
                 depth[slot] = parent < 0 ? 1 : depth[size_t(parent)] + 1;
-                if (depth[slot] >= ::tour::transformhierarchy::MAX_NODE_LEVEL) {
+                if (depth[slot] >= ::tour::MAX_NODE_LEVEL) {
                     err = "Scene hierarchy exceeds World level limit";
                     return 0;
                 }
@@ -215,7 +215,7 @@ class WorldSceneInstances {
         const size_t size = target.hierarchy.size();
         const size_t reuse = target.nodeFreeList.size();
         const size_t growth = needed > reuse ? needed - reuse : 0;
-        if (size >= ::tour::transformhierarchy::kNodeSlotCountMax - 1 || growth > ::tour::transformhierarchy::kNodeSlotCountMax - 1 - size ||
+        if (size >= ::tour::kNodeSlotCountMax - 1 || growth > ::tour::kNodeSlotCountMax - 1 - size ||
             (target.nodeSlotBudget &&
              growth > target.nodeSlotBudget - std::min(size, target.nodeSlotBudget))) {
             err = "World instance would exceed scene node budget";
@@ -225,7 +225,7 @@ class WorldSceneInstances {
         std::vector<uint32_t> order;
         order.reserve(live);
         for (uint32_t i = 0; i < n; ++i)
-            if (::tour::transformhierarchy::IsLiveSlot(source, i))
+            if (::tour::IsLiveSlot(source, i))
                 order.push_back(i);
         std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
             return depth[a] < depth[b] || (depth[a] == depth[b] && a < b);
@@ -236,16 +236,16 @@ class WorldSceneInstances {
         instance.mapId = activeMap_;
         instance.sceneAssetId = sceneAssetId;
         instance.assets = std::move(assets);
-        instance.sourceNodes.assign(n, ::tour::transformhierarchy::kNodeInvalidHandle);
+        instance.sourceNodes.assign(n, ::tour::kNodeInvalidHandle);
         const int root = addNode(target, -1, 0, false);
-        instance.root = ::tour::transformhierarchy::MakeNodeHandle(target, ::tour::transformhierarchy::NodeId(root));
+        instance.root = ::tour::MakeNodeHandle(target, ::tour::NodeId(root));
         target.localTransform[size_t(root)] = glm::mat4(frame);
         target.localTransformDouble[size_t(root)] = frame;
         target.localTransformFloatShadow[size_t(root)] = glm::mat4(frame);
-        ::tour::transformhierarchy::setNodeName(target, root, "SceneInstance");
+        ::tour::setNodeName(target, root, "SceneInstance");
         const uint64_t region = regions.Register(target, instance.root, RegionKind::PrefabInstance);
         if (!region) {
-            ::tour::transformhierarchy::deleteSceneNodes(target, {uint32_t(root)});
+            ::tour::deleteSceneNodes(target, {uint32_t(root)});
             err = "failed to register incremental scene root";
             return 0;
         }
@@ -254,17 +254,17 @@ class WorldSceneInstances {
             const int sourceParent = source.hierarchy[src].parent;
             const int parent =
                 sourceParent < 0 ? root
-                                 : int(::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[size_t(sourceParent)]));
+                                 : int(::tour::NodeHandleSlot(instance.sourceNodes[size_t(sourceParent)]));
             const int dst = addNode(target, parent, depth[src], false);
-            instance.sourceNodes[src] = ::tour::transformhierarchy::MakeNodeHandle(target, ::tour::transformhierarchy::NodeId(dst));
+            instance.sourceNodes[src] = ::tour::MakeNodeHandle(target, ::tour::NodeId(dst));
             target.localTransform[size_t(dst)] = source.localTransform[src];
             target.localTransformDouble[size_t(dst)] = src < source.localTransformDouble.size()
                                                            ? source.localTransformDouble[src]
                                                            : glm::dmat4(source.localTransform[src]);
             target.localTransformFloatShadow[size_t(dst)] = target.localTransform[size_t(dst)];
-            const std::string name = ::tour::transformhierarchy::getNodeName(source, int(src));
+            const std::string name = ::tour::getNodeName(source, int(src));
             if (!name.empty())
-                ::tour::transformhierarchy::setNodeName(target, dst, name);
+                ::tour::setNodeName(target, dst, name);
             if (src < source.staticRoot.size())
                 target.staticRoot[size_t(dst)] = source.staticRoot[src];
             if (src < source.noLightmap.size())
@@ -279,49 +279,49 @@ class WorldSceneInstances {
                 target.castsVolumetricShadow[size_t(dst)] = source.castsVolumetricShadow[src];
         }
         if (bindings) {
-            for (const ::tour::transformhierarchy::MeshRow& row : t.meshes)
+            for (const ::tour::MeshRow& row : t.meshes)
                 SetMesh(target,
-                        ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
+                        ::tour::NodeHandleSlot(instance.sourceNodes[row.node]),
                         bindings->mesh[row.mesh]);
-            for (const ::tour::transformhierarchy::MaterialRow& row : t.materials)
+            for (const ::tour::MaterialRow& row : t.materials)
                 SetMaterial(target,
-                            ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
+                            ::tour::NodeHandleSlot(instance.sourceNodes[row.node]),
                             bindings->material[row.material]);
-            for (const ::tour::transformhierarchy::LightRow& row : t.lights)
+            for (const ::tour::LightRow& row : t.lights)
                 SetLight(target,
-                         ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
+                         ::tour::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->light[row.light]);
-            for (const ::tour::transformhierarchy::CameraRow& row : t.cameras)
+            for (const ::tour::CameraRow& row : t.cameras)
                 SetCamera(target,
-                          ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
+                          ::tour::NodeHandleSlot(instance.sourceNodes[row.node]),
                           bindings->camera[row.camera]);
-            for (const ::tour::transformhierarchy::DecalRow& row : t.decals)
+            for (const ::tour::DecalRow& row : t.decals)
                 SetDecal(target,
-                         ::tour::transformhierarchy::NodeHandleSlot(instance.sourceNodes[row.node]),
+                         ::tour::NodeHandleSlot(instance.sourceNodes[row.node]),
                          bindings->decal[row.decal]);
         }
         // Only the new subtree is marked; no ResolveAndFixup_pages(),
         // source Scene copy, location-table rebuild, or unrelated ID remap.
-        ::tour::transformhierarchy::RebuildStaticCache(target);
-        ::tour::transformhierarchy::markAsChanged(target, root);
-        ::tour::transformhierarchy::recalculateGlobalTransforms(target);
+        ::tour::RebuildStaticCache(target);
+        ::tour::markAsChanged(target, root);
+        ::tour::recalculateGlobalTransforms(target);
         ++nextId_;
         const uint64_t id = instance.id;
         instances_.emplace(id, std::move(instance));
         return id;
     }
 
-    bool Retire(::tour::transformhierarchy::TransformHierarchy& target, RegionRegistry& regions, uint64_t id) {
+    bool Retire(::tour::TransformHierarchy& target, RegionRegistry& regions, uint64_t id) {
         auto it = instances_.find(id);
         if (it == instances_.end())
             return false;
-        if (!::tour::transformhierarchy::NodeHandleValid(target, it->second.root))
+        if (!::tour::NodeHandleValid(target, it->second.root))
             return false;
         if (!regions.Unregister(it->second.region))
             return false;
-        // ::tour::transformhierarchy::deleteSceneNodes only retires our root and descendants.
+        // ::tour::deleteSceneNodes only retires our root and descendants.
         // Surviving instance node slots (and their generations) never move.
-        ::tour::transformhierarchy::deleteSceneNodes(target, {::tour::transformhierarchy::NodeHandleSlot(it->second.root)});
+        ::tour::deleteSceneNodes(target, {::tour::NodeHandleSlot(it->second.root)});
         instances_.erase(it); // releases the instance's asset leases
         return true;
     }
@@ -332,4 +332,4 @@ class WorldSceneInstances {
     std::map<uint64_t, WorldSceneInstance> instances_;
 };
 
-} // namespace tour::transformhierarchy
+} // namespace tour

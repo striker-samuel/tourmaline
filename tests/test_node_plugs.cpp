@@ -5,11 +5,11 @@
 #include <cassert>
 #include <cmath>
 
-using namespace tour::transformhierarchy;
-namespace plugs = tour::transformhierarchy::plugs;
+using namespace tour;
+namespace plugs = tour::plugs;
 
 int main() {
-    ::tour::transformhierarchy::TransformHierarchy scene;
+    ::tour::TransformHierarchy scene;
     const uint32_t a = uint32_t(addNode(scene, -1, 0));
     const uint32_t b = uint32_t(addNode(scene, -1, 0));
     const uint32_t c = uint32_t(addNode(scene, -1, 0));
@@ -17,7 +17,7 @@ int main() {
     assert(SetPhysicsBody(scene, b, ScenePhysicsBody{}));
     assert(SetPhysicsBody(scene, c, ScenePhysicsBody{}));
     assert(SetTriggerVolume(scene, b, SceneTriggerVolume{}));
-    assert(SetGiVolume(scene, a, ::tour::transformhierarchy::SceneGiVolume{}));
+    assert(SetGiVolume(scene, a, ::tour::SceneGiVolume{}));
     assert(plugs::Find("physics.mass")->kind == plugs::Kind::Number);
     assert(plugs::Find("trigger.tag")->kind == plugs::Kind::String);
     assert(!plugs::Find("no.such.attribute"));

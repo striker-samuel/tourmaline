@@ -12,7 +12,7 @@
 
 namespace engine::worldpartition {
 
-EnvGridExtent ComputeEnvGridExtent(const ::tour::transformhierarchy::TransformHierarchy& scene,
+EnvGridExtent ComputeEnvGridExtent(const ::tour::TransformHierarchy& scene,
                                    const EnvGridBounds& sceneBounds) {
     // ---- The seed: the mesh scene bounds (degenerate/no bounds — a flat
     // or mesh-less scene — falls to the 1 km default window around the
@@ -34,14 +34,14 @@ EnvGridExtent ComputeEnvGridExtent(const ::tour::transformhierarchy::TransformHi
     const float infExtent = 0.5f * float(kEnvTileMaxDim) * kEnvTileSize;
     // The env rows' LOOK blocks are irrelevant to the extent - only
     // each node's zone shape (transform + volume knobs) is.
-    for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
-        const ::tour::transformhierarchy::NodeId node = envRow.node;
+    for (const ::tour::EnvRow& envRow : scene.tables.envs) {
+        const ::tour::NodeId node = envRow.node;
         if (node >= scene.globalTransform.size())
             continue;
         uint32_t infMask = 0;
         float blendWeight = 1.0f;
         bool enabled = true;
-        if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+        if (const ::tour::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
             infMask = vit->volume.infMask;
             blendWeight = vit->volume.blendWeight;
             enabled = vit->volume.enabled;
@@ -138,7 +138,7 @@ bool WorldEnvTiles::LoadCooked(glm::vec2 min,
     return true;
 }
 
-bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& scene,
+bool WorldEnvTiles::Build(const ::tour::TransformHierarchy& scene,
                           glm::vec2 gridMin,
                           uint32_t dimX,
                           uint32_t dimZ,
@@ -199,18 +199,18 @@ bool WorldEnvTiles::Build(const ::tour::transformhierarchy::TransformHierarchy& 
         };
         std::vector<NodeZone> nodeZones;
         nodeZones.reserve(scene.tables.envs.size());
-        for (const ::tour::transformhierarchy::EnvRow& envRow : scene.tables.envs) {
-            const ::tour::transformhierarchy::NodeId node = envRow.node;
-            const tour::transformhierarchy::SceneEnv& env = envRow.environment;
+        for (const ::tour::EnvRow& envRow : scene.tables.envs) {
+            const ::tour::NodeId node = envRow.node;
+            const tour::SceneEnv& env = envRow.environment;
             if (node >= scene.globalTransform.size())
                 continue;
-            // ::tour::transformhierarchy::EnvVolume shape knobs (absent row = the legacy defaults).
+            // ::tour::EnvVolume shape knobs (absent row = the legacy defaults).
             uint32_t infMask = 0;
             float priority = env.zonePriority;
             float blendWeight = 1.0f;
             float blendRadius = 0.0f;
             bool enabled = true;
-            if (const ::tour::transformhierarchy::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
+            if (const ::tour::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
                 infMask = vit->volume.infMask;
                 priority = vit->volume.priority; // volume row wins
                 blendWeight = vit->volume.blendWeight;

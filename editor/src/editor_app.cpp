@@ -1264,7 +1264,7 @@ bool EditorApp::TryLoadGiVolumes() {
     namespace fs = std::filesystem;
     // The HARD identification (no stems, no manifests): each authored
     // GI volume carries its baked .givolume ON THE LIVE SCENE
-    // (::tour::transformhierarchy::SceneGiVolume::bakeSource — the tour's giAsset givolume record, resolved
+    // (::tour::SceneGiVolume::bakeSource — the tour's giAsset givolume record, resolved
     // by ReplayTourDoc and kept current by the bake flows' stamp
     // read-back). Volumes without a binding = authored but never baked
     // (honest miss, named per volume). The binding paths are
@@ -1277,7 +1277,7 @@ bool EditorApp::TryLoadGiVolumes() {
         std::string path;
     };
     std::vector<Bound> bound;
-    for (const ::tour::transformhierarchy::GiVolumeRow& row : m_world->m_hierarchy.tables.giVolumes)
+    for (const ::tour::GiVolumeRow& row : m_world->m_hierarchy.tables.giVolumes)
         if (!row.volume.bakeSource.empty())
             bound.push_back({row.node, row.volume.bakeSource});
     if (bound.empty()) {
@@ -1829,7 +1829,7 @@ bool EditorApp::SelectionBounds(glm::vec3& outCenter, float& outRadius) {
         for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
              c = m_world->m_hierarchy.hierarchy[c].nextSibling)
             stack.push_back(uint32_t(c));
-        const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
+        const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
         if (!meshRow)
             continue;
         smvk::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
@@ -1905,7 +1905,7 @@ bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
             for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
                  c = m_world->m_hierarchy.hierarchy[c].nextSibling)
                 stack.push_back(uint32_t(c));
-            const ::tour::transformhierarchy::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
+            const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
             if (!meshRow)
                 continue;
             smvk::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);

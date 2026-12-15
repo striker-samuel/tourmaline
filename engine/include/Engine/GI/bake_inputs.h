@@ -136,7 +136,7 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster);
 // color, sky I + color — the EnvForBake set; exposure is a view setting,
 // not a bake input; fog is not traced by bakes). Folded into EVERY unit
 // hash.
-std::string BakeEnvHash(const ::tour::transformhierarchy::TransformHierarchy& scene);
+std::string BakeEnvHash(const ::tour::TransformHierarchy& scene);
 
 // Every static-marked AUTHORED light (the bake light set), sorted by node
 // id: flags/type/transform/color/intensity/range/cones/cookie. Also
@@ -184,7 +184,7 @@ struct GiVolumeBakeConfigHashInputs {
 };
 std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
                                  const WorldPage& cluster,
-                                 const ::tour::transformhierarchy::SceneGiVolume& def,
+                                 const ::tour::SceneGiVolume& def,
                                  const glm::mat4& nodeGlobal,
                                  const GiVolumeBakeConfigHashInputs& cfg);
 
@@ -289,7 +289,7 @@ inline GiVolumeBakeConfigHashInputs CanonicalGiVolumeCfgHash(bool maskTransmissi
 // cubemapSize/cubemapRays are the authoring surface; the cook's capture
 // stage bakes with the merged node values). Bounces + albedo are the
 // capture-stage defaults (textured transport, --cubemap-bounces 5).
-inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const ::tour::transformhierarchy::SceneExportSettings& es) {
+inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const ::tour::SceneExportSettings& es) {
     CubemapBakeConfigHashInputs c{};
     c.size = es.cubemapSize;
     c.rays = es.cubemapRays;

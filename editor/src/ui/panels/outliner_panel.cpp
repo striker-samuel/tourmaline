@@ -234,7 +234,7 @@ void EditorApp::DrawSceneOutliner() {
     if (m_worldSelected)
         selName = "World";
     else if (m_selected != UINT32_MAX)
-        selName = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(m_selected));
+        selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
     ImGui::TextDisabled("nodes: %zu%s  selected: %s",
                         m_world->m_hierarchy.hierarchy.size(),
                         m_deletedNodes.empty()
@@ -266,7 +266,7 @@ void EditorApp::DrawSceneOutliner() {
                 continue; // deleted (Maya delete): out of the live scene
             if (InDisabledRefSubtree(n))
                 continue; // disabled reference tree: not shown, not read
-            const std::string name = ::tour::transformhierarchy::getNodeName(m_world->m_hierarchy, int(n));
+            const std::string name = ::tour::getNodeName(m_world->m_hierarchy, int(n));
             if (name.find(m_filterBuf) == std::string::npos)
                 continue;
             m_outlinerOrder.push_back(n); // visible-row order (shift-range)
@@ -286,7 +286,7 @@ void EditorApp::DrawSceneOutliner() {
                           (IsLocatorNode(m_world->m_hierarchy, n) && !IsRefPlaceholder(n)) ? " [locator]"
                                                                                      : "",
                           IsRefPlaceholder(n) ? " [ref]" : "",
-                          !::tour::transformhierarchy::IsVisibleNode(m_world->m_hierarchy, int(n)) ? " [hidden]" : "");
+                          !::tour::IsVisibleNode(m_world->m_hierarchy, int(n)) ? " [hidden]" : "");
             const bool meshNode = FindMesh(m_world->m_hierarchy, n) != nullptr;
             const bool giNode = FindGiVolume(m_world->m_hierarchy, n) != nullptr;
             const IconType rowIcon =
@@ -351,8 +351,8 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
     if (m_deletedNodes.contains(node))
         return;                      // deleted (Maya delete): out of the live scene
     m_outlinerOrder.push_back(node); // visible-row order (shift-range)
-    const ::tour::transformhierarchy::TransformHierarchy& scene = m_world->m_hierarchy;
-    const std::string name = ::tour::transformhierarchy::getNodeName(scene, int(node));
+    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    const std::string name = ::tour::getNodeName(scene, int(node));
     const bool hasMesh = FindMesh(scene, node) != nullptr;
     const bool sel = IsSelected(node);
     ImGui::PushID(int(node));
@@ -364,14 +364,14 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
         flags |= ImGuiTreeNodeFlags_Leaf;
     if (expandSet && expandSet->contains(node))
         ImGui::SetNextItemOpen(true);
-    const ::tour::transformhierarchy::SceneLight* nodeLight = FindNodeLight(node);
+    const ::tour::SceneLight* nodeLight = FindNodeLight(node);
     char lightTag[16] = "";
     if (nodeLight) {
         std::snprintf(lightTag,
                       sizeof(lightTag),
                       " [%s]",
-                      nodeLight->type == ::tour::transformhierarchy::SceneLight::Type::Directional ? "sun"
-                      : nodeLight->type == ::tour::transformhierarchy::SceneLight::Type::Spot      ? "spot"
+                      nodeLight->type == ::tour::SceneLight::Type::Directional ? "sun"
+                      : nodeLight->type == ::tour::SceneLight::Type::Spot      ? "spot"
                                                                          : "point");
     }
     char label[300];
@@ -383,15 +383,15 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
                   (FindCubemap(scene, node) != nullptr) ? " [cube]" : "",
                   (FindCamera(scene, node) != nullptr) ? " [camera]" : "",
                   (FindExport(scene, node) != nullptr) ? " [export]" : "",
-                  ::tour::transformhierarchy::IsNoLightmapNode(scene, int(node)) ? " [noLM]" : "",
-                  ::tour::transformhierarchy::IsLightmapNode(scene, int(node)) ? " [LM]" : "",
-                  ::tour::transformhierarchy::IsDitherCloseupNode(scene, int(node)) ? " [dither]" : "",
-                  ::tour::transformhierarchy::IsStaticSubtreeRoot(scene, int(node)) ? " [static]" : "",
+                  ::tour::IsNoLightmapNode(scene, int(node)) ? " [noLM]" : "",
+                  ::tour::IsLightmapNode(scene, int(node)) ? " [LM]" : "",
+                  ::tour::IsDitherCloseupNode(scene, int(node)) ? " [dither]" : "",
+                  ::tour::IsStaticSubtreeRoot(scene, int(node)) ? " [static]" : "",
                   IsEnvNode(node) ? " [env]" : "",
                   (IsLocatorNode(scene, node) && !IsRefPlaceholder(node)) ? " [locator]" : "",
                   IsRefPlaceholder(node) ? " [ref]" : "",
-                  !::tour::transformhierarchy::IsVisibleNode(scene, int(node))
-                      ? (::tour::transformhierarchy::IsHiddenNode(scene, int(node)) ? " [hidden]" : " [hidden*]")
+                  !::tour::IsVisibleNode(scene, int(node))
+                      ? (::tour::IsHiddenNode(scene, int(node)) ? " [hidden]" : " [hidden*]")
                       : "");
     const IconType rowIcon =
         FindGiVolume(scene, node) != nullptr
