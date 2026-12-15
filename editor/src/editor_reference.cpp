@@ -45,8 +45,8 @@ void EditorApp::StartReferenceRender() {
         return;
     CancelReferenceRender();
 
-    auto scene = std::make_shared<tour::gi::GiTraceScene>();
-    tour::gi::GiSceneBuildOptions opts{};
+    auto scene = std::make_shared<tour::GiTraceScene>();
+    tour::GiSceneBuildOptions opts{};
     engine::FrameUniforms frame{};
     ApplyEnvToFrame(frame, opts.env);
     // A CPU reference is always a fully lit material evaluation, even
@@ -68,20 +68,20 @@ void EditorApp::StartReferenceRender() {
             if (!source || source->empty())
                 continue;
             const std::span<const uint8_t> bytes(*source);
-            if (auto avg = tour::gi::GiAverageKtxTexel(bytes))
+            if (auto avg = tour::GiAverageKtxTexel(bytes))
                 opts.texelAvg[handle.index()] = *avg;
-            if (auto data = tour::gi::GiDecodeKtxTexelData(bytes, tour::gi::kGiBakeTexelMaxDim))
+            if (auto data = tour::GiDecodeKtxTexelData(bytes, tour::kGiBakeTexelMaxDim))
                 opts.texelData[handle.index()] = std::move(*data);
         }
     }
     std::string error;
-    tour::gi::ExtractTraceSceneFromWorld(*m_world, opts, *scene, error);
+    tour::ExtractTraceSceneFromWorld(*m_world, opts, *scene, error);
     if (!error.empty()) {
         m_referenceStatus = "Reference extraction: " + error;
         return;
     }
 
-    tour::renderer::ReferenceCamera camera{};
+    tour::ReferenceCamera camera{};
     BoundCameraPose pose{};
     if (BoundCameraPoseFor(m_activeVp, pose)) {
         camera.position = pose.eye;
@@ -97,7 +97,7 @@ void EditorApp::StartReferenceRender() {
         camera.fovYDeg = cam.fovYDeg;
         camera.orthoHalfHeight = cam.type == EditorCam::Type::Orthographic ? cam.orthoHalfH : 0.0f;
     }
-    tour::renderer::ReferenceRenderSettings settings{};
+    tour::ReferenceRenderSettings settings{};
     settings.width = settings.height = uint32_t(std::clamp(m_referenceResolution, 64, 1024));
     settings.samplesPerPixel = uint32_t(std::clamp(m_referenceSpp, 1, 1024));
     settings.maxBounces = uint32_t(std::clamp(m_referenceBounces, 0, 16));
@@ -117,7 +117,7 @@ void EditorApp::StartReferenceRender() {
     m_referenceJob = std::async(
         std::launch::async, [this, scene = std::move(scene), camera, settings]() mutable {
             scene->Finalize();
-            return tour::renderer::ReferenceSceneRenderer::Render(
+            return tour::ReferenceSceneRenderer::Render(
                 *scene, camera, settings, &m_referenceCancel, &m_referenceRows);
         });
 }

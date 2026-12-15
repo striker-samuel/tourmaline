@@ -3,7 +3,7 @@
 #include <Engine/Placement/brush_primitives.h>
 #include <cmath>
 #include <iostream>
-using namespace tour::placement::brush;
+using namespace tour::brush;
 int main() {
     int failed = 0;
     const auto check = [&](bool condition, const char* label) {

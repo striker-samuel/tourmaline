@@ -163,7 +163,7 @@ class ProjectScenes {
     // load acquires authored shape instances; unload releases those handles.
     // Attach before LoadScene/LoadSceneAdditive; the registry must outlive
     // this ProjectScenes service.
-    void SetShapeScene(tour::renderer::ShapeScene* shapes) {
+    void SetShapeScene(tour::ShapeScene* shapes) {
         m_shapes = shapes;
     }
     [[nodiscard]] bool Valid() const {
@@ -307,7 +307,7 @@ class ProjectScenes {
         tour::WorldPage* cluster = nullptr; // dead after RemoveScene
         std::vector<uint64_t> ownedAssets;
         struct ShapeAttachment {
-            tour::renderer::ShapeInstanceHandle handle;
+            tour::ShapeInstanceHandle handle;
             glm::mat4 localTransform{1.0f};
         };
         std::vector<ShapeAttachment> shapes;
@@ -332,7 +332,7 @@ class ProjectScenes {
 
     smvk::ResourceManager* m_boundResources = nullptr;
     tour::TextureStreamer* m_boundTextures = nullptr;
-    tour::renderer::ShapeScene* m_shapes = nullptr;
+    tour::ShapeScene* m_shapes = nullptr;
     ProjectRuntime& m_runtime;
     smvk::OverlayVfs& m_vfs;
     std::string m_openError; // non-empty = the ctor's pak pass failed

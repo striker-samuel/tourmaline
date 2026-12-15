@@ -3,7 +3,7 @@
 
 #include <Engine/Placement/placement_ids.h>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 StableID MakeStableID(uint64_t graphSeed,
@@ -64,4 +64,4 @@ ChannelHash HashChannel(StableID id, RandomChannel channel) {
     return ChannelHash{lo, hi};
 }
 
-} // namespace tour::placement
+} // namespace tour

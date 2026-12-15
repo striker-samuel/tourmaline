@@ -90,19 +90,19 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx) {
         staticVertexFmtHeap.m_staticIndexBuffer.valid()) {
         return;
     }
-    // The budgets come from mem::config::Runtime() (the compile-time
+    // The budgets come from tour::config::Runtime() (the compile-time
     // defaults + the TOURMALINE_MEM_STATIC_VERTEX_MB /
     // TOURMALINE_MEM_STATIC_INDEX_MB /
     // TOURMALINE_MEM_STATIC_LIGHTMAP_MB program-entry overrides) — read
     // AT ALLOCATION TIME. The old code parsed the env overrides into
     // the runtime config but still allocated the hardcoded 512 MiB
     // values, so the overrides silently did nothing.
-    const uint64_t vertexHeapBytes = mem::config::Runtime().staticVertexHeap;
-    const uint64_t indexHeapBytes = mem::config::Runtime().staticIndexHeap;
+    const uint64_t vertexHeapBytes = tour::config::Runtime().staticVertexHeap;
+    const uint64_t indexHeapBytes = tour::config::Runtime().staticIndexHeap;
     // The OPTIONAL lightmap stream's own (much smaller) budget: carved
     // only for meshes with chart data — lightmaps are deprecated, so
     // this heap is usually empty.
-    const uint64_t lightmapHeapBytes = mem::config::Runtime().staticLightmapHeap;
+    const uint64_t lightmapHeapBytes = tour::config::Runtime().staticLightmapHeap;
     // With the 16-byte shading stream the position stream (12 B) is the
     // binding constraint (the old 24-byte shading stream was).
     const uint64_t maxVertices = std::min(vertexHeapBytes / sizeof(smvk::PackedVertexPosition),

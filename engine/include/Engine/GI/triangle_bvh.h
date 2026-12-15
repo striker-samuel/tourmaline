@@ -29,7 +29,7 @@
 
 #include <glm/glm.hpp>
 
-namespace tour::gi {
+namespace tour {
 // (self-sufficient: no smvk types referenced - no bridge needed)
 
 class TriangleBvh {
@@ -136,12 +136,12 @@ class TriangleBvh {
     std::unique_ptr<EmbreeContext> embree_;
 };
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk {} // namespace smvk
 namespace smvk::gi {
-using ::tour::gi::TriangleBvh;
+using ::tour::TriangleBvh;
 } // namespace smvk::gi

@@ -25,7 +25,7 @@ struct World;
 struct LightCookieBake;
 } // namespace tour
 
-namespace tour::gi {
+namespace tour {
 
 // Result of baking one fixture self-occlusion cookie for a spot light.
 struct LightCookieBakeResult {
@@ -52,11 +52,11 @@ bool BakeSpotLightCookie(World& world,
                          LightCookieBakeResult& out,
                          std::string& err);
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit): the smvk::gi aliases keep
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::BakeSpotLightCookie;
-using ::tour::gi::LightCookieBakeResult;
+using ::tour::BakeSpotLightCookie;
+using ::tour::LightCookieBakeResult;
 } // namespace smvk::gi

@@ -404,7 +404,7 @@ struct WorldPage {
     }
     bool SampleAnimation(float dt, std::vector<glm::mat4>& outPalette);
     // Same pose update with frame-backed output storage for renderer use.
-    bool SampleAnimation(float dt, tour::mem::FrameVector<glm::mat4>& outPalette);
+    bool SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette);
     bool SampleAnimationPose(float dt);
     // ANIMATOR-DRIVEN pose (World::Update flushes a live animator's
     // evaluated joint locals into this scene and sets this): the

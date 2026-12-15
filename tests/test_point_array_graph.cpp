@@ -6,7 +6,7 @@
 #include <limits>
 #include <string>
 
-using namespace tour::placement::point_graph;
+using namespace tour::point_graph;
 
 int main() {
     const PointArray original = {

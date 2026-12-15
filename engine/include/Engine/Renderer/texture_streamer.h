@@ -184,7 +184,7 @@ class TextureStreamer {
                            float,
                            std::hash<uint32_t>,
                            std::equal_to<uint32_t>,
-                           tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
+                           tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
     void RequestMipsByDistance(const FrameMinDistanceMap& minDistBySlot,
                                float viewportHeightPx,
                                float fovYRad,
@@ -209,7 +209,7 @@ class TextureStreamer {
         uint32_t fullMips = 0; // 0 = slot holds no streamed texture
     };
     std::vector<TextureSlotMeta> BuildSlotMeta() const;
-    void BuildSlotMeta(tour::mem::FrameVector<TextureSlotMeta>& out) const;
+    void BuildSlotMeta(tour::FrameVector<TextureSlotMeta>& out) const;
     // Bumped on every register/unregister (NOT on retargets — the
     // slot->texture mapping is retarget-stable, only the slot set
     // changes). Consumers re-upload their meta table when this moves.

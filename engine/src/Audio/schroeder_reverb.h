@@ -49,7 +49,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace tour::audio {
+namespace tour {
 
 // The SchroederReverbNode's configurable shape.
 struct SchroederReverbConfig {
@@ -112,4 +112,4 @@ void SchroederReverbSetRt60(SchroederReverbNode* node, float seconds);
 void SchroederReverbSetDamping(SchroederReverbNode* node, float zeroToOne);
 void SchroederReverbSetWet(SchroederReverbNode* node, float zeroToOne);
 
-} // namespace tour::audio
+} // namespace tour

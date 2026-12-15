@@ -17,11 +17,11 @@
 #include <string>
 #include <vector>
 
-namespace tour::gi {
+namespace tour {
 class GiTraceScene;
 }
 
-namespace tour::renderer {
+namespace tour {
 
 struct ReferenceCamera {
     glm::vec3 position{0.0f, 1.0f, 5.0f};
@@ -63,11 +63,11 @@ class ReferenceSceneRenderer {
     // Cancel may be flipped from another thread; a cancelled image is
     // deliberately returned empty, never a partially complete artifact.
     // completedRows is optional and can be polled during an async render.
-    static ReferenceImage Render(const gi::GiTraceScene& scene,
+    static ReferenceImage Render(const tour::GiTraceScene& scene,
                                  const ReferenceCamera& camera,
                                  const ReferenceRenderSettings& settings,
                                  const std::atomic_bool* cancel = nullptr,
                                  std::atomic<uint32_t>* completedRows = nullptr);
 };
 
-} // namespace tour::renderer
+} // namespace tourer

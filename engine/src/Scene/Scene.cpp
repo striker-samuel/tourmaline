@@ -50,11 +50,11 @@ void TransformHierarchy::ReserveNodeCapacity(size_t slots) {
     // These are bound before the first allocation and remain valid until
     // process teardown. Other std::vector streams are reserved below.
     if (!hierarchy.capacity())
-        hierarchy.SetLinearBacking(tour::mem::ProcessAllocator());
+        hierarchy.SetLinearBacking(tour::ProcessAllocator());
     if (!localTransform.capacity())
-        localTransform.SetLinearBacking(tour::mem::ProcessAllocator());
+        localTransform.SetLinearBacking(tour::ProcessAllocator());
     if (!globalTransform.capacity())
-        globalTransform.SetLinearBacking(tour::mem::ProcessAllocator());
+        globalTransform.SetLinearBacking(tour::ProcessAllocator());
     hierarchy.reserve(slots);
     localTransform.reserve(slots);
     globalTransform.reserve(slots);

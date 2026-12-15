@@ -281,7 +281,7 @@ bool EditorApp::Initialize() {
         return false;
     }
 
-    m_imgui = tour::mem::MakeProcess<smvk::ImGuiOverlay>();
+    m_imgui = tour::MakeProcess<smvk::ImGuiOverlay>();
     smvk::ImGuiOverlayDesc imguiDesc{};
     // Use the repository's existing polished medium-weight UI face,
     // staged exe-relative for the editor only (game UI is unchanged).
@@ -771,7 +771,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         // load does) — correct content with a hitch, never the pink
         // error texture. Cooked runs keep the default (refuse + pink).
         streamCfg.allowRetargetTranscode = true;
-        m_textureStreamer = tour::mem::MakeProcess<tour::TextureStreamer>(*m_context, streamCfg);
+        m_textureStreamer = tour::MakeProcess<tour::TextureStreamer>(*m_context, streamCfg);
     }
     // The thumbnails' bindings reference the OLD world's cluster texture
     // views — the fresh world below orphans them (see TextureThumb).
@@ -785,7 +785,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // the prefab boundary applies unsaved source poses to the new world.
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
-    m_world = tour::mem::MakeProcess<tour::World>();
+    m_world = tour::MakeProcess<tour::World>();
     tour::WorldPage& cluster = m_world->LoadPage(*m_context);
     // CPU geometry mirror (the editor's picking/UV/placement source):
     // every mesh this import lands keeps a retained MeshData

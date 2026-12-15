@@ -2376,9 +2376,9 @@ bool ImportMeshSource(const std::filesystem::path& gltfPath,
     // (the global is null). Leading `::tour` — inside smvk::assets the bare
     // `tour` is the `::tour::asset` alias (tour.h).
     if (LastImportedBakedPlacement) {
-        if (const ::tour::placement::BakedPlacementAsset* baked = LastImportedBakedPlacement()) {
+        if (const ::tour::BakedPlacementAsset* baked = LastImportedBakedPlacement()) {
             std::vector<uint8_t> blob;
-            if (!::tour::placement::SerializeBakedPlacement(*baked, blob))
+            if (!::tour::SerializeBakedPlacement(*baked, blob))
                 return giveUp("baked placement serialization failed");
             const std::filesystem::path sidecar =
                 gltfPath.parent_path() / (gltfPath.stem().string() + ".baked_placement");

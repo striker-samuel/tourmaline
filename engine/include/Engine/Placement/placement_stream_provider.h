@@ -21,7 +21,7 @@
 
 #include <Engine/WorldPartition/WorldPartition.h>
 
-namespace tour::placement {
+namespace tour {
 
 class PlacementStreamProvider final : public engine::worldpartition::IWorldStreamProvider {
   public:
@@ -129,4 +129,4 @@ class PlacementStreamProvider final : public engine::worldpartition::IWorldStrea
     CommitCallback commit_;
 };
 
-} // namespace tour::placement
+} // namespace tour

@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::mem {
+namespace tour {
 
 template <typename T> class ArenaFlatArray {
     static_assert(std::is_trivially_copyable_v<T>,
@@ -172,7 +172,7 @@ template <typename T> class ArenaFlatArray {
         if (size_ == capacity_) {
             const size_t maxCount = std::numeric_limits<size_t>::max() / sizeof(T);
             if (size_ == maxCount)
-                tour::mem::ReportOomAndCrash("ArenaFlatArray", 1, size_, maxCount);
+                tour::ReportOomAndCrash("ArenaFlatArray", 1, size_, maxCount);
             const size_t grown =
                 capacity_ > maxCount / 2 ? maxCount : std::max<size_t>(8, capacity_ * 2);
             Reserve(grown);
@@ -182,9 +182,9 @@ template <typename T> class ArenaFlatArray {
 
     // Scene node streams may use the existing process linear allocator
     // instead of creating private arena chunks. Must be set before growth.
-    void SetLinearBacking(tour::mem::LinearAllocator& backing) {
+    void SetLinearBacking(tour::LinearAllocator& backing) {
         if (size_ || capacity_)
-            tour::mem::ReportOomAndCrash("ArenaFlatArray late backing", size_, capacity_, 0);
+            tour::ReportOomAndCrash("ArenaFlatArray late backing", size_, capacity_, 0);
         linearBacking_ = &backing;
     }
     void reserve(size_t requested) {
@@ -195,10 +195,10 @@ template <typename T> class ArenaFlatArray {
         if (requested <= capacity_)
             return;
         if (external_)
-            tour::mem::ReportOomAndCrash(
+            tour::ReportOomAndCrash(
                 "ArenaFlatArray external capacity", requested, size_, capacity_);
         if (requested > std::numeric_limits<size_t>::max() / sizeof(T))
-            tour::mem::ReportOomAndCrash("ArenaFlatArray",
+            tour::ReportOomAndCrash("ArenaFlatArray",
                                          requested,
                                          capacity_,
                                          std::numeric_limits<size_t>::max() / sizeof(T));
@@ -226,11 +226,11 @@ template <typename T> class ArenaFlatArray {
 
   private:
     smvk::Arena arena_{4096};
-    tour::mem::LinearAllocator* linearBacking_ = nullptr;
+    tour::LinearAllocator* linearBacking_ = nullptr;
     T* data_ = nullptr;
     size_t size_ = 0;
     size_t capacity_ = 0;
     bool external_ = false;
 };
 
-} // namespace tour::mem
+} // namespace tour

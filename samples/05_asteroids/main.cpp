@@ -154,8 +154,8 @@ class AsteroidsDemo final : public app::GameBehaviour {
     float m_accumulator = 0.0f;
     bool m_thrust = false;
     bool m_startQueued = false;
-    std::array<tour::audio::ClipHandle, 5> m_clips{};
-    tour::audio::VoiceHandle m_musicVoice{};
+    std::array<tour::ClipHandle, 5> m_clips{};
+    tour::VoiceHandle m_musicVoice{};
     bool m_audioOwned = false;
     int m_pixelIndex = 0;
     bool m_scanlines = true;

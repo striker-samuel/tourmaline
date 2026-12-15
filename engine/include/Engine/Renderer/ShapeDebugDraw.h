@@ -11,7 +11,7 @@
 #include <glm/glm.hpp>
 #include <string>
 
-namespace tour::renderer {
+namespace tour {
 
 inline bool AppendShapeDebug(const tour::ShapeAsset& shape,
                              const glm::mat4& worldFromLocal,
@@ -55,4 +55,4 @@ inline bool AppendShapeDebug(const tour::ShapeAsset& shape,
     return true;
 }
 
-} // namespace tour::renderer
+} // namespace tourer

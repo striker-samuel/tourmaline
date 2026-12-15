@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 float ValueNoise2D(float x, float z, uint64_t seed) {
@@ -125,4 +125,4 @@ std::vector<float> EvaluateProgram(const PlacementProgram& prog,
     return v;
 }
 
-} // namespace tour::placement
+} // namespace tour

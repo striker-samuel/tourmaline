@@ -21,9 +21,9 @@
 
 #include <mutex>
 
-namespace tour::mem {
+namespace tour {
 class LinearAllocator; // the streaming staging buffer's reserved-memory allocator
-} // namespace tour::mem
+} // namespace tour
 
 namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
@@ -678,7 +678,7 @@ class PakWriter {
     // linear allocator (commit-on-demand, mmap-like), rewound via Mark/Reset
     // each flush. Peak memory is O(largest blob + flushThreshold_), never
     // O(pak). Lazily created on BeginFile.
-    std::unique_ptr<tour::mem::LinearAllocator> flushAlloc_;
+    std::unique_ptr<tour::LinearAllocator> flushAlloc_;
     size_t flushMark_ = 0;  // the buffer's rewind mark for the current cycle
     uint64_t written_ = 0;  // bytes already flushed to the file
     std::string streamErr_; // first streaming I/O error (sticky)

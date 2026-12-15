@@ -11,7 +11,7 @@
 #include <glm/glm.hpp>
 #include <vector>
 
-namespace tour::placement::brush {
+namespace tour::brush {
 
 enum class Shape : uint8_t { Disk, Ball, SphereShell, Box };
 enum class Falloff : uint8_t { Constant, Linear, Smooth };
@@ -129,4 +129,4 @@ inline void Stroke(const glm::vec3& from,
     for (uint32_t i = 0; i <= steps; ++i)
         emit(glm::mix(from, to, float(i) / float(steps)), i);
 }
-} // namespace tour::placement::brush
+} // namespace tour::brush

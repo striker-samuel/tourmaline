@@ -332,7 +332,7 @@ int main() {
     // partition commit callback (no GPU dependency in this test). ----
     {
         wp::WorldPartition p;
-        tour::placement::PlacementStreamProvider placement;
+        tour::PlacementStreamProvider placement;
         placement.SetFrameSource(true, glm::vec4(-256.0f, -256.0f, 256.0f, 256.0f));
         int commits = 0;
         size_t receivedRects = 0;

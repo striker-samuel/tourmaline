@@ -2757,7 +2757,7 @@ bool WorldRenderer::onAttach() {
                     return false;
             }
             if (!m_gpuPlacementDraw)
-                m_gpuPlacementDraw = new tour::placement::PlacementDrawPrograms();
+                m_gpuPlacementDraw = new tour::PlacementDrawPrograms();
             if (rt->viewBudget < m_swapchain->framesInFlight() ||
                 !m_gpuPlacementDraw->Ensure(*m_context) ||
                 !rt->SeedIndirect(*m_context,
@@ -2766,7 +2766,7 @@ bool WorldRenderer::onAttach() {
                                   m_gpuPlacementSeeds,
                                   m_gpuPlacementSeedCount))
                 return false;
-            tour::placement::DependencyVersions deps{};
+            tour::DependencyVersions deps{};
             deps.terrain = m_gpuPlacementTerrainRevision;
             rt->BeginFrame(*m_context, *m_rendergraph, rects, rectCount, deps);
             return true;
@@ -3385,7 +3385,7 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
     const auto& cooked = m_world->BakedPlacementCookedData();
     m_bakedPlacementInstances.clear();
     for (size_t i = 0; i < refs.size() && i < cooked.size(); ++i) {
-        auto rt = std::make_unique<tour::placement::BakedPlacementRuntime>();
+        auto rt = std::make_unique<tour::BakedPlacementRuntime>();
         if (!rt->Configure(cooked[i], refs[i].slotBudget))
             continue;
         // Re-resolve each prototype's mesh URI against the WORLD's current mesh
@@ -3395,7 +3395,7 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
         // source mesh is not resident yet (the tile defers to a later frame).
         tour::World* world = m_world;
         rt->resolveSurface = [world](const std::string& uri,
-                                     tour::placement::BakedSurfaceRef& ref) {
+                                     tour::BakedSurfaceRef& ref) {
             if (uri.empty())
                 return false;
             for (const tour::World::MeshLocation& loc : world->meshLocations) {
@@ -4925,8 +4925,8 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
             std::vector<uint16_t> octaAtlas;
             uint32_t atlasCols = 0, atlasRows = 0;
             cv.volume.PackGpuOctahedral(octaAtlas, atlasCols, atlasRows);
-            const uint32_t atlasW = atlasCols * tour::gi::kGiOctRes;
-            const uint32_t atlasH = atlasRows * tour::gi::kGiOctRes;
+            const uint32_t atlasW = atlasCols * tour::kGiOctRes;
+            const uint32_t atlasH = atlasRows * tour::kGiOctRes;
             smvk::ImageCreateInfo oci{};
             oci.type = smvk::ImageType::Image2D;
             oci.extent = {atlasW, atlasH, 1};
@@ -4956,13 +4956,13 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
             std::vector<uint16_t> specAtlas;
             uint32_t specCols = 0, specRows = 0;
             cv.volume.PackGpuOctahedralSpecular(specAtlas, specCols, specRows);
-            const uint32_t specW = specCols * tour::gi::kGiOctRes;
-            const uint32_t layerH = specRows * tour::gi::kGiOctRes;
+            const uint32_t specW = specCols * tour::kGiOctRes;
+            const uint32_t layerH = specRows * tour::kGiOctRes;
             const size_t layerHalfs = size_t(specW) * layerH * 4;
             // One 2D texture per roughness slice: the stacked 4-slice atlas
             // exceeds the 2D texture dimension limit for dense volumes
             // (bistro is 4.4M voxels -> a single 32768 x 34528 image).
-            for (uint32_t s = 0; s < tour::gi::kGiSpecRoughLevels; ++s) {
+            for (uint32_t s = 0; s < tour::kGiSpecRoughLevels; ++s) {
                 smvk::ImageCreateInfo sci{};
                 sci.type = smvk::ImageType::Image2D;
                 sci.extent = {specW, layerH, 1};
@@ -5344,10 +5344,10 @@ bool WorldRenderer::BuildGiVolumeSetFromPaths(const std::vector<std::string>& li
         // geometry + source byte hash (a stale/misaligned mask would skew
         // the coverage correlation). Absent / mismatched = UINT32_MAX.
         if (ok && !m_giClassVolume.empty()) {
-            tour::gi::GiVolumeClassFile cls;
+            tour::GiVolumeClassFile cls;
             std::string cerr2;
-            if (tour::gi::ReadClassVolume(m_giClassVolume, cls, cerr2)) {
-                const uint64_t volHash = tour::gi::Fnv1a64(volBytes.data(), volBytes.size());
+            if (tour::ReadClassVolume(m_giClassVolume, cls, cerr2)) {
+                const uint64_t volHash = tour::Fnv1a64(volBytes.data(), volBytes.size());
                 const bool geomMatch = cls.dims[0] == cv.volume.dims[0] &&
                                        cls.dims[1] == cv.volume.dims[1] &&
                                        cls.dims[2] == cv.volume.dims[2] &&
@@ -7176,7 +7176,7 @@ WorldRenderer::FrameBindlessMap WorldRenderer::BuildPoolToBindlessMap() const {
     FrameBindlessMap byPool{0,
                             std::hash<uint32_t>{},
                             std::equal_to<uint32_t>{},
-                            tour::mem::LinearAllocatorSTL<Entry>{&tour::mem::FrameAllocator()}};
+                            tour::LinearAllocatorSTL<Entry>{&tour::FrameAllocator()}};
     static const bool s_texUriDump = [] {
         return std::getenv("TOURMALINE_TEX_URI_DUMP") != nullptr;
     }();
@@ -7638,7 +7638,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                                float,
                                std::hash<uint32_t>,
                                std::equal_to<uint32_t>,
-                               tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
+                               tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
         const glm::vec3 eye = m_cameraPositioner.cameraPosition_;
         // Demand is keyed by BINDLESS slot, but MaterialValues.textures store
         // POOL indices (see UpdateMaterials: pool==bindless only holds by
@@ -7718,8 +7718,8 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
             0,
             std::hash<uint32_t>{},
             std::equal_to<uint32_t>{},
-            tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, float>>{
-                &tour::mem::FrameAllocator()}};
+            tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>{
+                &tour::FrameAllocator()}};
         minDistMap.reserve(denseCount);
         for (uint32_t d = 0; d < denseCount; ++d) {
             const float v = minDist[d];
@@ -7766,16 +7766,16 @@ void WorldRenderer::UpdateGeometryStreaming() {
     // Touches first: everything served this frame is idle-clock
     // fresh (a level in use never evicts).
     {
-        tour::mem::FrameVector<std::pair<uint32_t, uint32_t>> drawn{
-            tour::mem::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{
-                &tour::mem::FrameAllocator()}};
+        tour::FrameVector<std::pair<uint32_t, uint32_t>> drawn{
+            tour::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{
+                &tour::FrameAllocator()}};
         m_world->ConsumeLodDrawn(drawn);
         for (const auto& [mesh, level] : drawn)
             m_geometryStreamer.NoteTouch(mesh, level, frame);
     }
 
-    tour::mem::FrameVector<std::pair<uint32_t, uint32_t>> demand{
-        tour::mem::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<std::pair<uint32_t, uint32_t>> demand{
+        tour::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{&tour::FrameAllocator()}};
     m_world->ConsumeLodDemand(demand);
     bool dirty = false;
     uint64_t bytesThisFrame = 0;
@@ -7908,14 +7908,14 @@ void WorldRenderer::UpdateGfxTextureDemand(uint32_t frameIndex) {
     SMVK_PROFILE_STREAM("TextureMeta_RebuildUpload");
     // Typed copy (streamer -> gfx layouts are deliberately decoupled;
     // the loop is the trust boundary).
-    tour::mem::FrameVector<smvk::TextureStreamer::TextureSlotMeta> slots{
-        tour::mem::LinearAllocatorSTL<smvk::TextureStreamer::TextureSlotMeta>{
-            &tour::mem::FrameAllocator()}};
+    tour::FrameVector<smvk::TextureStreamer::TextureSlotMeta> slots{
+        tour::LinearAllocatorSTL<smvk::TextureStreamer::TextureSlotMeta>{
+            &tour::FrameAllocator()}};
     m_textureStreamer->BuildSlotMeta(slots);
-    tour::mem::FrameVector<smvk::gfx::TextureMeta> meta(
+    tour::FrameVector<smvk::gfx::TextureMeta> meta(
         slots.size(),
         smvk::gfx::TextureMeta{},
-        tour::mem::LinearAllocatorSTL<smvk::gfx::TextureMeta>{&tour::mem::FrameAllocator()});
+        tour::LinearAllocatorSTL<smvk::gfx::TextureMeta>{&tour::FrameAllocator()});
     for (size_t i = 0; i < slots.size(); ++i) {
         meta[i].longSide = slots[i].longSide;
         meta[i].fullMips = slots[i].fullMips;
@@ -9080,8 +9080,8 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
     using fp_clk = std::chrono::steady_clock;
     const bool fpBench = m_host.BenchMeasuring();
     const auto fpT0 = fp_clk::now();
-    tour::mem::FrameVector<smvk::ForwardPlusLight> lights{
-        tour::mem::LinearAllocatorSTL<smvk::ForwardPlusLight>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<smvk::ForwardPlusLight> lights{
+        tour::LinearAllocatorSTL<smvk::ForwardPlusLight>{&tour::FrameAllocator()}};
     lights.reserve(FP_MAX_LIGHTS);
     // NOTE: m_debugLights is filled AFTER the phase-1 sort below (the
     // marker list then matches the GPU buffer order — labels read as
@@ -9199,8 +9199,8 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 m_spotShadowMaxDistance,
                 budget,
                 proj11,
-                tour::mem::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
-                    &tour::mem::FrameAllocator()});
+                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
+                    &tour::FrameAllocator()});
             const int32_t atlasIdx = m_viewportResources.spotShadows.BindlessIndex(*m_context);
             // EVSM: lights address the blurred moments (1-frame lag);
             // tile descriptors are layout-identical (the moment atlas
@@ -9218,11 +9218,11 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                     : -1;
             const int32_t sampleIdx = (evsmIdx >= 0) ? evsmIdx : atlasIdx;
             if (atlasIdx >= 0 && !selected.empty()) {
-                tour::mem::FrameVector<smvk::GpuCascadeDescription> tiles(
+                tour::FrameVector<smvk::GpuCascadeDescription> tiles(
                     selected.size(),
                     smvk::GpuCascadeDescription{},
-                    tour::mem::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
-                        &tour::mem::FrameAllocator()});
+                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
+                        &tour::FrameAllocator()});
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& sl = lights[selected[k].lightIndex];
                     if (m_spotLightLiSPSM) {
@@ -9320,8 +9320,8 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 m_pointShadowMaxDistance,
                 budget,
                 proj11,
-                tour::mem::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
-                    &tour::mem::FrameAllocator()});
+                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
+                    &tour::FrameAllocator()});
             const int32_t atlasIdx = m_viewportResources.spotShadows.BindlessIndex(*m_context);
             if (atlasIdx >= 0 && !selected.empty()) {
                 // Face tiles sample the same atlas kind the spots do:
@@ -9333,11 +9333,11 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                                                                                        currentFrame)
                                    : -1;
                 const int32_t sampleIdx = (evsmIdx >= 0) ? evsmIdx : atlasIdx;
-                tour::mem::FrameVector<smvk::GpuCascadeDescription> tiles(
+                tour::FrameVector<smvk::GpuCascadeDescription> tiles(
                     selected.size() * 6u,
                     smvk::GpuCascadeDescription{},
-                    tour::mem::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
-                        &tour::mem::FrameAllocator()});
+                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
+                        &tour::FrameAllocator()});
                 const uint32_t faceBase0 = m_spotShadowCount;
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& pl = lights[selected[k].lightIndex];
@@ -9466,9 +9466,9 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
         if (probeEntries > 0 && lights.size() + probeEntries <= FP_MAX_LIGHTS) {
             SMVK_PROFILE_RENDER("Lights_UploadProbes");
             SMVK_PROFILE_TAG("probes", probeEntries);
-            tour::mem::FrameVector<smvk::ForwardPlusLight> gpu{
-                tour::mem::LinearAllocatorSTL<smvk::ForwardPlusLight>{
-                    &tour::mem::FrameAllocator()}};
+            tour::FrameVector<smvk::ForwardPlusLight> gpu{
+                tour::LinearAllocatorSTL<smvk::ForwardPlusLight>{
+                    &tour::FrameAllocator()}};
             gpu.reserve(probeEntries);
             for (uint32_t i = 0; i < probeEntries; ++i) {
                 const CubemapProbeGpu& pr = m_cubemapProbes[i];
@@ -11879,21 +11879,21 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             const auto* vs = rt.VisSet(int32_t(s), f.placementFlight);
             if (!vs)
                 continue;
-            const tour::placement::PlacementVsPush tail{
+            const tour::PlacementVsPush tail{
                 vs->VisibleAddress(*self->m_context),
                 rt.pass.TileInstancesAddress(*self->m_context, uint32_t(s)),
                 f.renderViewsAddress,
                 f.mainRenderView,
                 0u};
-            cmd.PushConstants(tour::placement::kPlacementVsPushOffset,
+            cmd.PushConstants(tour::kPlacementVsPushOffset,
                               sizeof(tail),
                               &tail,
                               smvk::ShaderStage::All);
             for (uint32_t proto = 0; proto < self->m_gpuPlacementSeedCount; ++proto)
                 cmd.DrawIndexedIndirect(vs->IndirectBuffer(),
-                                        uint64_t(proto) * tour::placement::kPlacementIndirectStride,
+                                        uint64_t(proto) * tour::kPlacementIndirectStride,
                                         1,
-                                        tour::placement::kPlacementIndirectStride);
+                                        tour::kPlacementIndirectStride);
         }
     }
     if (self->m_bakedPlacementReady && self->m_gpuPlacementDraw) {
@@ -11915,22 +11915,22 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 const uint32_t protoCount = brt.TileProtoCount(int32_t(s));
                 if (protoCount == 0)
                     continue;
-                const tour::placement::PlacementVsPush tail{
+                const tour::PlacementVsPush tail{
                     vs->VisibleAddress(*self->m_context),
                     brt.pass.TileInstancesAddress(*self->m_context, uint32_t(s)),
                     f.renderViewsAddress,
                     f.mainRenderView,
                     0u};
-                cmd.PushConstants(tour::placement::kPlacementVsPushOffset,
+                cmd.PushConstants(tour::kPlacementVsPushOffset,
                                   sizeof(tail),
                                   &tail,
                                   smvk::ShaderStage::All);
                 for (uint32_t proto = 0; proto < protoCount; ++proto)
                     cmd.DrawIndexedIndirect(vs->IndirectBuffer(),
                                             uint64_t(proto) *
-                                                tour::placement::kPlacementIndirectStride,
+                                                tour::kPlacementIndirectStride,
                                             1,
-                                            tour::placement::kPlacementIndirectStride);
+                                            tour::kPlacementIndirectStride);
             }
         }
     }
@@ -11954,9 +11954,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             smvk::kMeshParticlesVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
         for (uint32_t bin = 0; bin < mp.protoTableCount; ++bin)
             cmd.DrawIndexedIndirect(mp.IndirectHandle(),
-                                    uint64_t(bin) * tour::placement::kPlacementIndirectStride,
+                                    uint64_t(bin) * tour::kPlacementIndirectStride,
                                     1,
-                                    tour::placement::kPlacementIndirectStride);
+                                    tour::kPlacementIndirectStride);
     }
 
     cmd.BindRenderPipeline(wireTwinOf(self->m_resources.mainProgram),
@@ -12946,7 +12946,7 @@ void WorldRenderer::DumpDeferredShadows(uint32_t frameIndex) {
     const auto frameWords = [](size_t count) -> std::span<uint32_t> {
         if (count == 0)
             return {};
-        return {static_cast<uint32_t*>(tour::mem::FrameAllocator().Allocate(
+        return {static_cast<uint32_t*>(tour::FrameAllocator().Allocate(
                     count * sizeof(uint32_t), alignof(uint32_t))),
                 count};
     };
@@ -14436,12 +14436,12 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
 // PaneMask redraw always draw the same geometry. Distance-sorted only
 // when the caller blends back-to-front; the pane pass passes false
 // (its Max blend is order-independent).
-tour::mem::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::CollectTransparentDraws(
+tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::CollectTransparentDraws(
     const smvk::RenderView& cullView,
     bool sortBackToFront,
     std::optional<glm::vec3> sortCamPos) {
-    tour::mem::FrameVector<TransparentDrawItem> draws{
-        tour::mem::LinearAllocatorSTL<TransparentDrawItem>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<TransparentDrawItem> draws{
+        tour::LinearAllocatorSTL<TransparentDrawItem>{&tour::FrameAllocator()}};
     if (m_hideTransparent)
         return draws;
     // Sort camera: the main positioner by default; multiview secondary
@@ -14502,12 +14502,12 @@ tour::mem::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::Collec
     return draws;
 }
 
-tour::mem::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::
+tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::
     CollectGpuSceneTransparentDraws(const smvk::RenderView& cullView,
                                     bool sortBackToFront,
                                     const glm::vec3& sortCamPos) {
-    tour::mem::FrameVector<TransparentDrawItem> draws{
-        tour::mem::LinearAllocatorSTL<TransparentDrawItem>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<TransparentDrawItem> draws{
+        tour::LinearAllocatorSTL<TransparentDrawItem>{&tour::FrameAllocator()}};
     if (m_hideTransparent || !m_world || m_gpuSceneTransparentSourceCount == 0 ||
         !m_gpuSceneRasterOwnership.GpuActive())
         return draws;
@@ -16558,8 +16558,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             return v > 0.0f ? v : smvk::kImpostorSwitchAngularRadius;
         }();
         uint32_t impostorSwapCount = 0;
-        tour::mem::FrameVector<smvk::RayTracingInstance> rtInstances{
-            tour::mem::LinearAllocatorSTL<smvk::RayTracingInstance>{&tour::mem::FrameAllocator()}};
+        tour::FrameVector<smvk::RayTracingInstance> rtInstances{
+            tour::LinearAllocatorSTL<smvk::RayTracingInstance>{&tour::FrameAllocator()}};
         // MaterialValues.tex stores pool IDs, NOT sampled descriptor
         // indices. Resolve before building micromaps so the alpha
         // compute bake accesses the same base-color texture as raster.
@@ -17644,7 +17644,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_gpuPlacementSeedCount > 0 && meshPs.Valid() &&
         m_meshParticleDraw.Ensure(*m_context,
                                   "content/shaders/meshparticles_draw.vert.hlsl.spv",
-                                  tour::placement::kPlacementUnlitPsPath)) {
+                                  tour::kPlacementUnlitPsPath)) {
         meshSimulationRun = meshPs.SeedIndirect(
             *m_context, *m_rendergraph, m_gpuPlacementSeeds, m_gpuPlacementSeedCount);
     }
@@ -20095,8 +20095,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                    renderViewsAddress,
                                                    mainRenderView,
                                                    m_cameraPositioner.cameraPosition_,
-                                                   tour::placement::kPlacementCullFrustum |
-                                                       tour::placement::kPlacementCullDistance);
+                                                   tour::kPlacementCullFrustum |
+                                                       tour::kPlacementCullDistance);
             m_gpuPlacementReady = true;
         }
     }
@@ -20113,11 +20113,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // is created on demand here too, so a baked-only host needs no
         // procedural runtime).
         if (!m_gpuPlacementDraw)
-            m_gpuPlacementDraw = new tour::placement::PlacementDrawPrograms();
+            m_gpuPlacementDraw = new tour::PlacementDrawPrograms();
         if (m_gpuPlacementDraw->Ensure(*m_context)) {
             const glm::vec3 cam = m_cameraPositioner.cameraPosition_;
             for (auto& inst : m_bakedPlacementInstances) {
-                tour::placement::BakedPlacementRuntime* brt = inst.runtime.get();
+                tour::BakedPlacementRuntime* brt = inst.runtime.get();
                 if (!brt->Valid()) {
                     if (brt->viewBudget < m_swapchain->framesInFlight())
                         brt->viewBudget = m_swapchain->framesInFlight();
@@ -20140,8 +20140,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                      renderViewsAddress,
                                      mainRenderView,
                                      cam,
-                                     tour::placement::kPlacementCullFrustum |
-                                         tour::placement::kPlacementCullDistance);
+                                     tour::kPlacementCullFrustum |
+                                         tour::kPlacementCullDistance);
                 m_bakedPlacementReady = true;
             }
         }
@@ -20161,7 +20161,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             cull.bins = meshPs.BinsAddress(*m_context);
             cull.renderViews = renderViewsAddress;
             cull.renderViewIndex = mainRenderView;
-            cull.cullFlags = tour::placement::kPlacementCullFrustum;
+            cull.cullFlags = tour::kPlacementCullFrustum;
             cull.binCount = m_gpuPlacementSeedCount;
             cull.maxParticles = meshPs.desc.maxParticles;
             cull.camPos = m_cameraPositioner.cameraPosition_;
@@ -20207,7 +20207,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_rendergraph->PassFrameData<MeshParticlesScatterFrame>(scatterPass);
             scatterFrame.push = scatter;
             scatterPass.SetRecordFn(&WorldRenderer::RecordMeshParticlesScatter, this);
-            tour::placement::PlacementDrawBuildPush build{};
+            tour::PlacementDrawBuildPush build{};
             build.bins = cull.bins;
             build.indirect = meshPs.IndirectAddress(*m_context);
             build.protoTable = m_context->GetBufferDeviceAddress(meshPs.protoTableBuffer);
@@ -20470,8 +20470,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (!c->EnsureSkinnedGpuData(*m_context))
                     continue;
             }
-            tour::mem::FrameVector<glm::mat4> palette{
-                tour::mem::LinearAllocatorSTL<glm::mat4>{&tour::mem::FrameAllocator()}};
+            tour::FrameVector<glm::mat4> palette{
+                tour::LinearAllocatorSTL<glm::mat4>{&tour::FrameAllocator()}};
             {
                 // Read the pose supplied by the application. Never advance
                 // animation cursors or write the world from a render.
@@ -22984,8 +22984,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // after gameplay update. Immediate debug producers and renderer-
     // retained ShapeScene instances share the native point/line pass.
     // A buffer per flight slot avoids overwriting in-flight GPU reads.
-    tour::mem::FrameVector<DebugDrawRange> debugDrawRanges{
-        tour::mem::LinearAllocatorSTL<DebugDrawRange>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<DebugDrawRange> debugDrawRanges{
+        tour::LinearAllocatorSTL<DebugDrawRange>{&tour::FrameAllocator()}};
     uint32_t debugDrawFlight = 0;
     const bool transientDebugDraw = m_debugDrawEnabled && static_cast<bool>(m_debugDrawSource);
     if ((transientDebugDraw || m_shapeScene.Size() != 0) &&
@@ -22997,8 +22997,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // debug drawing is disabled. Tessellation is cached at Add().
         m_shapeScene.AppendDraws(m_debugDrawCpu);
         if (!m_debugDrawCpu.Empty()) {
-            tour::mem::FrameVector<smvk::DebugLineVertex> vertices{
-                tour::mem::LinearAllocatorSTL<smvk::DebugLineVertex>{&tour::mem::FrameAllocator()}};
+            tour::FrameVector<smvk::DebugLineVertex> vertices{
+                tour::LinearAllocatorSTL<smvk::DebugLineVertex>{&tour::FrameAllocator()}};
             vertices.reserve(m_debugDrawCpu.Size() * 2 + m_debugDrawCpu.PointCount());
             for (const tour::DebugLine& line : m_debugDrawCpu.Lines()) {
                 // The existing shader takes a flat push color; coalesce
@@ -24737,9 +24737,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // m_passes.terrain gate kept baked probes invisible whenever the
     // heightfield was off, which is the default).
     if (m_cubemapEnabled && m_cubemapShowBalls && !m_cubemapProbes.empty()) {
-        tour::mem::FrameVector<smvk::probeball::ProbeBallRow> ballRows{
-            tour::mem::LinearAllocatorSTL<smvk::probeball::ProbeBallRow>{
-                &tour::mem::FrameAllocator()}};
+        tour::FrameVector<smvk::probeball::ProbeBallRow> ballRows{
+            tour::LinearAllocatorSTL<smvk::probeball::ProbeBallRow>{
+                &tour::FrameAllocator()}};
         ballRows.reserve(m_cubemapProbes.size());
         for (const CubemapProbeGpu& p : m_cubemapProbes) {
             smvk::probeball::ProbeBallRow row{};
@@ -24785,15 +24785,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // any bake exists. Rebuilt EVERY armed frame: the editor
             // moves/edits volumes live, and the upload is tiny.
             if (m_world && !m_world->m_hierarchy.tables.giVolumes.empty()) {
-                tour::mem::FrameVector<uint32_t> nodes{
-                    tour::mem::LinearAllocatorSTL<uint32_t>{&tour::mem::FrameAllocator()}};
+                tour::FrameVector<uint32_t> nodes{
+                    tour::LinearAllocatorSTL<uint32_t>{&tour::FrameAllocator()}};
                 nodes.reserve(m_world->m_hierarchy.tables.giVolumes.size());
                 for (const ::tour::GiVolumeRow& row : m_world->m_hierarchy.tables.giVolumes)
                     nodes.push_back(row.node);
                 std::sort(nodes.begin(), nodes.end());
-                tour::mem::FrameVector<smvk::giprobe::GiProbeInstance> rows{
-                    tour::mem::LinearAllocatorSTL<smvk::giprobe::GiProbeInstance>{
-                        &tour::mem::FrameAllocator()}};
+                tour::FrameVector<smvk::giprobe::GiProbeInstance> rows{
+                    tour::LinearAllocatorSTL<smvk::giprobe::GiProbeInstance>{
+                        &tour::FrameAllocator()}};
                 for (size_t ni = 0; ni < nodes.size() && ni < 8; ++ni) {
                     const uint32_t node = nodes[ni];
                     if (node >= m_world->m_hierarchy.globalTransform.size())

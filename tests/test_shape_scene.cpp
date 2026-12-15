@@ -12,7 +12,7 @@
 using namespace tour;
 
 int main() {
-    renderer::ShapeScene scene;
+    tour::ShapeScene scene;
     std::string error;
     const auto emptyRevision = scene.Revision();
     auto spline = tour::DefaultShapeAsset(tour::ShapeKind::Spline);

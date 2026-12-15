@@ -18,7 +18,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace tour::gi {
+namespace tour {
 
 namespace {
 
@@ -228,4 +228,4 @@ bool BakeSpotLightCookie(World& world,
     return true;
 }
 
-} // namespace tour::gi
+} // namespace tour

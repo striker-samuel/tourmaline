@@ -5,7 +5,7 @@
 
 #include <cmath>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 void CollectTileDrawSets(const PlacementSystem& sys,
@@ -41,4 +41,4 @@ void CollectTileDrawSets(const PlacementSystem& sys,
     });
 }
 
-} // namespace tour::placement
+} // namespace tour

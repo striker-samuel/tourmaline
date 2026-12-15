@@ -24,7 +24,7 @@
 #include <sys/mman.h> // mmap/mprotect/munmap (the VirtualAlloc-equivalent)
 #endif
 
-namespace tour::mem {
+namespace tour {
 
 [[noreturn]] void ReportOomAndCrash(std::string_view allocatorName,
                                     size_t requested,
@@ -166,4 +166,4 @@ void LinearAllocator::Reset(size_t mark) noexcept {
     offset_.store(mark, std::memory_order_relaxed);
 }
 
-} // namespace tour::mem
+} // namespace tour

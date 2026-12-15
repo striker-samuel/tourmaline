@@ -21,7 +21,7 @@
 
 #include "ktx.h"
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -1353,4 +1353,4 @@ void BuildTraceSceneFromWorld(World& world,
 // (cubemap_volume.cpp / regular_volume.cpp / lightmap.cpp).
 // ---------------------------------------------------------------------------
 
-} // namespace tour::gi
+} // namespace tour

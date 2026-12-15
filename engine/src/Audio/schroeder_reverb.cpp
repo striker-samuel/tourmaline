@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace tour::audio {
+namespace tour {
 
 namespace {
 
@@ -228,4 +228,4 @@ void SchroederReverbSetWet(SchroederReverbNode* node, float zeroToOne) {
         node->wetTarget = Clamp01(zeroToOne);
 }
 
-} // namespace tour::audio
+} // namespace tour

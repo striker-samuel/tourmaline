@@ -5,7 +5,7 @@
 
 #include <cstring>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 uint64_t HashCombine64(uint64_t acc, uint64_t lane) {
@@ -70,4 +70,4 @@ bool DeserializeCache(const uint8_t* data,
     return true;
 }
 
-} // namespace tour::placement
+} // namespace tour

@@ -192,15 +192,15 @@ int RunPakApp(PakAppConfig cfg) {
     int exitCode = EXIT_SUCCESS;
     // CLI memory-budget overrides (the --mem-* flags): applied BEFORE
     // InitMemory - the first allocator construction bakes
-    // tour::mem::config::Runtime() (a function-local static), so a late
+    // tour::config::Runtime() (a function-local static), so a late
     // apply would be silently ignored (alloc_config.h's contract). Unset
     // flags are 0: the TOURMALINE_MEM_* env / compile-time defaults stand.
-    tour::mem::config::ApplyMemCliOverrides(
+    tour::config::ApplyMemCliOverrides(
         {cfg.cli.memProcessMb, cfg.cli.memFrameMb, cfg.cli.memTransientMb});
     // Reserve linear-allocator virtual address space FIRST, before worker
     // threads, Vulkan, or asset loading (see Engine/Memory/memory.h). An
     // unsatisfiable reservation fails fast here with the OOM diagnostic.
-    tour::mem::InitMemory();
+    tour::InitMemory();
 
     // Node names are AUTHORING-ONLY (cluster_serializer.h's contract):
     // the runtime render lanes consume ZERO node names (the cooked
@@ -592,7 +592,7 @@ int RunPakApp(PakAppConfig cfg) {
                                  rendererRaw,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
-                                    -> tour::mem::LinearPtr<tour::World> {
+                                    -> tour::LinearPtr<tour::World> {
             // --project: every listed pak's preload joins here, the
             // backends mount in manifest order (adopted into the
             // SESSION's registry — the shared images) and the entry
@@ -601,7 +601,7 @@ int RunPakApp(PakAppConfig cfg) {
             // Multi-pak discovery: the same path, the entry picked
             // from the preloaded readers. --pak (single): the legacy
             // single-pak, index-based path.
-            tour::mem::LinearPtr<tour::World> world;
+            tour::LinearPtr<tour::World> world;
             std::string packedShapePlacements;
             std::shared_ptr<smvk::PakBackend> envPageBackend;
             std::string envPakPath;
@@ -1104,7 +1104,7 @@ int RunPakApp(PakAppConfig cfg) {
         app.Shutdown();
         exitCode = EXIT_FAILURE;
     }
-    tour::mem::ShutdownMemory(); // footprint report (used/committed/reserved)
+    tour::ShutdownMemory(); // footprint report (used/committed/reserved)
     return exitCode;
 }
 

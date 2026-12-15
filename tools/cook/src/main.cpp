@@ -515,16 +515,16 @@ std::vector<uint8_t> ReadLooseBakeFile(const std::string& contentDir, const std:
 // then joins the part's mesh URI fragment ("mesh.N/prim.M") against that
 // part's base URI. Returns false for an out-of-range mesh/surface (refuses the
 // whole asset — never a partial cook).
-bool CookBakedPlacementForParts(const ::tour::placement::BakedPlacementAsset& baked,
+bool CookBakedPlacementForParts(const ::tour::BakedPlacementAsset& baked,
                                 const smvk::assets::MeshAsset* const* partAssets,
                                 const smvk::WorldPage* const* partClusters,
                                 const std::string* partBaseUris,
                                 size_t partCount,
                                 float tileSize,
-                                ::tour::placement::BakedPlacementCooked& out,
+                                ::tour::BakedPlacementCooked& out,
                                 size_t* skipped = nullptr) {
     auto resolve =
-        [&](uint64_t /*meshKey*/, uint32_t surfaceIndex, ::tour::placement::BakedSurfaceRef& ref) {
+        [&](uint64_t /*meshKey*/, uint32_t surfaceIndex, ::tour::BakedSurfaceRef& ref) {
             uint32_t local = surfaceIndex;
             for (size_t pi = 0; pi < partCount; ++pi) {
                 const smvk::assets::MeshAsset& meshAsset = *partAssets[pi];
@@ -552,7 +552,7 @@ bool CookBakedPlacementForParts(const ::tour::placement::BakedPlacementAsset& ba
             }
             return false;
         };
-    return ::tour::placement::CookBakedPlacement(baked, tileSize, resolve, out, skipped);
+    return ::tour::CookBakedPlacement(baked, tileSize, resolve, out, skipped);
 }
 
 // Resolves the baked placement's render prototypes against the rebuilt cluster
@@ -561,12 +561,12 @@ bool CookBakedPlacementForParts(const ::tour::placement::BakedPlacementAsset& ba
 // range + bounds (the mesh URI fragment "mesh.N/prim.M" is the join key).
 // meshKey is the asset's project MeshKey (0 here — the cook runs before the
 // project catalog resolves it).
-bool CookBakedPlacementForCluster(const ::tour::placement::BakedPlacementAsset& baked,
+bool CookBakedPlacementForCluster(const ::tour::BakedPlacementAsset& baked,
                                   const smvk::assets::MeshAsset& meshAsset,
                                   const smvk::WorldPage& cluster,
                                   const std::string& meshBaseUri,
                                   float tileSize,
-                                  ::tour::placement::BakedPlacementCooked& out,
+                                  ::tour::BakedPlacementCooked& out,
                                   size_t* skipped = nullptr) {
     const smvk::assets::MeshAsset* assets[1] = {&meshAsset};
     const smvk::WorldPage* clusters[1] = {&cluster};
@@ -4763,8 +4763,8 @@ int Run(const CookArgs& c) {
                 auto sidecarBytes = vfs.TryRead(fp.sidecarVfs);
                 if (!sidecarBytes || sidecarBytes->empty())
                     continue; // this family carried no PointInstancer
-                ::tour::placement::BakedPlacementAsset baked;
-                if (!::tour::placement::DeserializeBakedPlacement(
+                ::tour::BakedPlacementAsset baked;
+                if (!::tour::DeserializeBakedPlacement(
                         sidecarBytes->data(), sidecarBytes->size(), baked)) {
                     tool::err() << "Baked placement sidecar parse failed: '" << fp.sidecarVfs
                                 << "'\n";
@@ -4804,7 +4804,7 @@ int Run(const CookArgs& c) {
                 }
                 if (!allResolved)
                     continue;
-                ::tour::placement::BakedPlacementCooked cooked;
+                ::tour::BakedPlacementCooked cooked;
                 size_t skipped = 0;
                 if (!CookBakedPlacementForParts(baked,
                                                 assetPtrs.data(),
@@ -4819,7 +4819,7 @@ int Run(const CookArgs& c) {
                     continue;
                 }
                 std::vector<uint8_t> cookedBlob;
-                if (!::tour::placement::SerializeBakedPlacementCooked(cooked, cookedBlob)) {
+                if (!::tour::SerializeBakedPlacementCooked(cooked, cookedBlob)) {
                     tool::err() << "Baked placement cooked serialize failed\n";
                     continue;
                 }
@@ -4962,13 +4962,13 @@ int Run(const CookArgs& c) {
                     smvk::vfs::Join(smvk::vfs::BaseDir(artPath), stem + ".baked_placement");
                 if (auto sidecarBytes = vfs.TryRead(sidecarVfs)) {
                     if (!sidecarBytes->empty()) {
-                        ::tour::placement::BakedPlacementAsset baked;
-                        if (!::tour::placement::DeserializeBakedPlacement(
+                        ::tour::BakedPlacementAsset baked;
+                        if (!::tour::DeserializeBakedPlacement(
                                 sidecarBytes->data(), sidecarBytes->size(), baked)) {
                             tool::err()
                                 << "Baked placement sidecar parse failed: '" << sidecarVfs << "'\n";
                         } else {
-                            ::tour::placement::BakedPlacementCooked cooked;
+                            ::tour::BakedPlacementCooked cooked;
                             size_t skipped = 0;
                             if (!CookBakedPlacementForCluster(
                                     baked, meshAsset, *cluster, artPath, 64.0f, cooked, &skipped)) {
@@ -4976,7 +4976,7 @@ int Run(const CookArgs& c) {
                                             << "' (unresolved mesh/surface)\n";
                             } else {
                                 std::vector<uint8_t> cookedBlob;
-                                if (!::tour::placement::SerializeBakedPlacementCooked(cooked,
+                                if (!::tour::SerializeBakedPlacementCooked(cooked,
                                                                                       cookedBlob)) {
                                     tool::err() << "Baked placement cooked serialize failed\n";
                                 } else {

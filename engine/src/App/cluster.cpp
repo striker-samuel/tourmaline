@@ -586,7 +586,7 @@ bool smvk::WorldPage::SampleAnimation(float dt, std::vector<glm::mat4>& outPalet
     return true;
 }
 
-bool smvk::WorldPage::SampleAnimation(float dt, tour::mem::FrameVector<glm::mat4>& outPalette) {
+bool smvk::WorldPage::SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette) {
     if (!SampleAnimationPose(dt))
         return false;
     touranim::BuildSkinPalette(m_hierarchy, skeleton, outPalette);

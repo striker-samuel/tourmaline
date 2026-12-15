@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::renderer {
+namespace tour {
 
 struct ShapeInstanceHandle {
     uint32_t index = UINT32_MAX;
@@ -223,4 +223,4 @@ class ShapeScene {
     uint64_t revision_ = 1;
 };
 
-} // namespace tour::renderer
+} // namespace tourer

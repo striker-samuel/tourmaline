@@ -65,7 +65,7 @@
 
 #include <Engine/GI/sg.h>
 
-namespace tour::gi {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -512,27 +512,27 @@ inline uint64_t Fnv1a64(const uint8_t* data, size_t n) {
 // it is rendering — this reader only guarantees a well-formed file.
 bool ReadClassVolume(const std::string& path, GiVolumeClassFile& out, std::string& err);
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::BakeGiVolume;
-using ::tour::gi::ChooseGiVolumeGridLayout;
-using ::tour::gi::GiBakeProgress;
-using ::tour::gi::GiGridLayoutOptions;
-using ::tour::gi::GiGridLayoutResult;
-using ::tour::gi::GiVolume;
-using ::tour::gi::GiVolumeBakeConfig;
-using ::tour::gi::GiVolumeBakeStats;
-using ::tour::gi::GiVolumeBoxPlanes;
-using ::tour::gi::GiVolumeBoxPlanesRotated;
-using ::tour::gi::GiVolumeDef;
-using ::tour::gi::GiVolumeLayoutSeed;
-using ::tour::gi::GiVolumePlane;
-using ::tour::gi::GiVolumePlaneWeight;
-using ::tour::gi::GiVolumeSmoothStep;
-using ::tour::gi::kGiVolumeMaxDim;
-using ::tour::gi::kGiVolumeMaxPlanes;
+using ::tour::BakeGiVolume;
+using ::tour::ChooseGiVolumeGridLayout;
+using ::tour::GiBakeProgress;
+using ::tour::GiGridLayoutOptions;
+using ::tour::GiGridLayoutResult;
+using ::tour::GiVolume;
+using ::tour::GiVolumeBakeConfig;
+using ::tour::GiVolumeBakeStats;
+using ::tour::GiVolumeBoxPlanes;
+using ::tour::GiVolumeBoxPlanesRotated;
+using ::tour::GiVolumeDef;
+using ::tour::GiVolumeLayoutSeed;
+using ::tour::GiVolumePlane;
+using ::tour::GiVolumePlaneWeight;
+using ::tour::GiVolumeSmoothStep;
+using ::tour::kGiVolumeMaxDim;
+using ::tour::kGiVolumeMaxPlanes;
 } // namespace smvk::gi

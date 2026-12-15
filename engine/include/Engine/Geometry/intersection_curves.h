@@ -126,10 +126,10 @@ inline void AddUnique(std::vector<glm::vec3>& out, glm::vec3 p, float tol) {
             return;
     out.push_back(p);
 }
-inline float SignedHeight(const ::tour::placement::HeightfieldData& f, glm::vec3 p) {
+inline float SignedHeight(const ::tour::HeightfieldData& f, glm::vec3 p) {
     return p.y - f.sampleHeight(p.x, p.z);
 }
-inline void EdgeTerrainContacts(const ::tour::placement::HeightfieldData& f,
+inline void EdgeTerrainContacts(const ::tour::HeightfieldData& f,
                                 glm::vec3 a,
                                 glm::vec3 b,
                                 const BakeSettings& opt,
@@ -253,7 +253,7 @@ inline CurveSet StitchSegments(const std::vector<std::pair<glm::vec3, glm::vec3>
     return result;
 }
 
-inline CurveSet ExtractTerrainIntersection(const ::tour::placement::HeightfieldData& f,
+inline CurveSet ExtractTerrainIntersection(const ::tour::HeightfieldData& f,
                                            const TriangleSoup& mesh,
                                            const BakeSettings& opt = {}) {
     CurveSet result;
@@ -328,7 +328,7 @@ inline Polyline Resample(const Polyline& c, float maxStep) {
 }
 
 inline RibbonMesh BakeTerrainRibbon(const CurveSet& curves,
-                                    const ::tour::placement::HeightfieldData& terrain,
+                                    const ::tour::HeightfieldData& terrain,
                                     const BakeSettings& opt = {}) {
     RibbonMesh out;
     if (!terrain.valid() || opt.width <= 0 || opt.step <= 0)

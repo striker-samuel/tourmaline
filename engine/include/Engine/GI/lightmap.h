@@ -64,7 +64,7 @@ namespace smvk {
 using ::tour::MeshData;
 }
 
-namespace tour::gi {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -593,46 +593,46 @@ float LightmapCurvatureScale(const MeshData& upload,
                              float targetDegreesPerTexel,
                              float maxScale);
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::AppendXatlasLevelToAtlas;
-using ::tour::gi::BakeSgLightmapChunk;
-using ::tour::gi::BakeSgLightmapChunks;
-using ::tour::gi::CheckAtlasChunksForOverlap;
-using ::tour::gi::CheckXatlasLevelRectsForOverlap;
-using ::tour::gi::GenerateLightmapChartsXatlas;
-using ::tour::gi::GiBakeProgress;
-using ::tour::gi::kLightmapBc6hTextureCount;
-using ::tour::gi::kLightmapLayerCount;
-using ::tour::gi::kLightmapMaxLobes;
-using ::tour::gi::LightmapAxis;
-using ::tour::gi::LightmapCurvatureScale;
-using ::tour::gi::LightmapLobeCountValid;
-using ::tour::gi::LightmapSharpness;
-using ::tour::gi::RasterizeLightmapPackTexels;
-using ::tour::gi::RepackStatus;
-using ::tour::gi::RepackXatlasLevel;
-using ::tour::gi::SgLightmapAtlas;
-using ::tour::gi::SgLightmapBakeConfig;
-using ::tour::gi::SgLightmapBakeStats;
-using ::tour::gi::SgLightmapChartResult;
-using ::tour::gi::SgLightmapChunk;
-using ::tour::gi::SgLightmapChunkBatch;
-using ::tour::gi::SgLightmapCompression;
-using ::tour::gi::SgLightmapDiffuse;
-using ::tour::gi::SgLightmapFitAccumulator;
-using ::tour::gi::SgLightmapIrradianceFitted;
-using ::tour::gi::SgLightmapSpecular;
-using ::tour::gi::SgLightmapTexel;
-using ::tour::gi::SgLightmapTransferStats;
-using ::tour::gi::SgLightmapXatlasLevel;
-using ::tour::gi::SgLightmapXatlasMeshInput;
-using ::tour::gi::SgLightmapXatlasMeshOutput;
-using ::tour::gi::SgLightmapXatlasOptions;
-using ::tour::gi::StitchSgLightmapSeams;
-using ::tour::gi::TransferLightmapCharts;
+using ::tour::AppendXatlasLevelToAtlas;
+using ::tour::BakeSgLightmapChunk;
+using ::tour::BakeSgLightmapChunks;
+using ::tour::CheckAtlasChunksForOverlap;
+using ::tour::CheckXatlasLevelRectsForOverlap;
+using ::tour::GenerateLightmapChartsXatlas;
+using ::tour::GiBakeProgress;
+using ::tour::kLightmapBc6hTextureCount;
+using ::tour::kLightmapLayerCount;
+using ::tour::kLightmapMaxLobes;
+using ::tour::LightmapAxis;
+using ::tour::LightmapCurvatureScale;
+using ::tour::LightmapLobeCountValid;
+using ::tour::LightmapSharpness;
+using ::tour::RasterizeLightmapPackTexels;
+using ::tour::RepackStatus;
+using ::tour::RepackXatlasLevel;
+using ::tour::SgLightmapAtlas;
+using ::tour::SgLightmapBakeConfig;
+using ::tour::SgLightmapBakeStats;
+using ::tour::SgLightmapChartResult;
+using ::tour::SgLightmapChunk;
+using ::tour::SgLightmapChunkBatch;
+using ::tour::SgLightmapCompression;
+using ::tour::SgLightmapDiffuse;
+using ::tour::SgLightmapFitAccumulator;
+using ::tour::SgLightmapIrradianceFitted;
+using ::tour::SgLightmapSpecular;
+using ::tour::SgLightmapTexel;
+using ::tour::SgLightmapTransferStats;
+using ::tour::SgLightmapXatlasLevel;
+using ::tour::SgLightmapXatlasMeshInput;
+using ::tour::SgLightmapXatlasMeshOutput;
+using ::tour::SgLightmapXatlasOptions;
+using ::tour::StitchSgLightmapSeams;
+using ::tour::TransferLightmapCharts;
 } // namespace smvk::gi

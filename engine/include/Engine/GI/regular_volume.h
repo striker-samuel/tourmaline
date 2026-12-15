@@ -35,7 +35,7 @@
 
 #include <Engine/GI/sg.h>
 
-namespace tour::gi {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -127,16 +127,16 @@ bool BakeSgRegularVolume(const GiTraceScene& scene,
                          SgRegularBakeStats& stats,
                          GiBakeProgress progress = nullptr);
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::BakeSgRegularVolume;
-using ::tour::gi::GiBakeProgress;
-using ::tour::gi::SgRegularBakeConfig;
-using ::tour::gi::SgRegularBakeStats;
-using ::tour::gi::SgRegularObb;
-using ::tour::gi::SgRegularVolume;
+using ::tour::BakeSgRegularVolume;
+using ::tour::GiBakeProgress;
+using ::tour::SgRegularBakeConfig;
+using ::tour::SgRegularBakeStats;
+using ::tour::SgRegularObb;
+using ::tour::SgRegularVolume;
 } // namespace smvk::gi

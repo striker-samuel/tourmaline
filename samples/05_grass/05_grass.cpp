@@ -104,7 +104,7 @@ class GrassApp final : public smvk::App {
             m_rendergraph->AddExternalBuffer(m_views.Buffer(), "grass render view slab");
         if (m_viewsLogical.empty() || !ImportSwapViews())
             return false;
-        m_runtime = new tour::placement::PlacementWorldRuntime();
+        m_runtime = new tour::PlacementWorldRuntime();
         m_runtime->layer = &m_layer;
         m_runtime->hfield = &m_hfield;
         m_runtime->masks = &m_maskGrid;
@@ -184,23 +184,23 @@ class GrassApp final : public smvk::App {
                 px[i + 3] = 255;
             }
         }
-        m_maskGrid = tour::placement::WorldMaskGrid{&m_maskTiles, 2u, kDemoMaskRes};
+        m_maskGrid = tour::WorldMaskGrid{&m_maskTiles, 2u, kDemoMaskRes};
         if (!m_hfield.valid() || !m_maskGrid.Valid())
             return false;
 
         m_layer.programId = 0x4752415353ull; // "GRASS"
         m_layer.program.graphSeed = 0x127ab98ull;
         m_layer.program.nodeId = 1;
-        m_layer.program.instrs = {tour::placement::FieldInstr{
-            .op = tour::placement::FieldOp::EcotopeMask, .params = {0.0f, 0.0f, 0.0f, 0.0f}}};
+        m_layer.program.instrs = {tour::FieldInstr{
+            .op = tour::FieldOp::EcotopeMask, .params = {0.0f, 0.0f, 0.0f, 0.0f}}};
         m_layer.program.acceptIndex = 0;
-        m_layer.domainKind = tour::placement::DomainKind::Heightfield;
+        m_layer.domainKind = tour::DomainKind::Heightfield;
         m_layer.config.candidatesPerTile = kTileSize * kTileSize * m_density;
         m_layer.config.densityScale = 1.0f;
         m_layer.config.minScale = 0.70f;
         m_layer.config.maxScale = 1.3f;
         m_layer.config.minSpacing = 0.0f; // dense: no grass-to-grass exclusion
-        tour::placement::Prototype blade{};
+        tour::Prototype blade{};
         blade.weight = 1.0f;
         blade.boundsMin = glm::vec3(-0.08f, 0.0f, -0.03f);
         blade.boundsMax = glm::vec3(0.08f, 0.95f, 0.03f);
@@ -372,8 +372,8 @@ class GrassApp final : public smvk::App {
                                    m_views.DeviceAddress(*m_context, fb.frameIndex),
                                    mainView,
                                    eye,
-                                   tour::placement::kPlacementCullFrustum |
-                                       tour::placement::kPlacementCullDistance);
+                                   tour::kPlacementCullFrustum |
+                                       tour::kPlacementCullDistance);
 
         auto& pass = m_rendergraph->AddPass("MillionGrassBlades");
         pass.SetOffset(0, 0);
@@ -414,11 +414,11 @@ class GrassApp final : public smvk::App {
 
     smvk::terrain::TerrainHField m_hfield{};
     decltype(m_hfield.tiles) m_maskTiles{};
-    tour::placement::WorldMaskGrid m_maskGrid{};
-    tour::placement::PlacementSystem::LayerBinding m_layer{};
-    tour::placement::DependencyVersions m_deps{};
-    tour::placement::PlacementWorldRuntime* m_runtime = nullptr;
-    tour::placement::PlacementDrawPrograms m_draw{};
+    tour::WorldMaskGrid m_maskGrid{};
+    tour::PlacementSystem::LayerBinding m_layer{};
+    tour::DependencyVersions m_deps{};
+    tour::PlacementWorldRuntime* m_runtime = nullptr;
+    tour::PlacementDrawPrograms m_draw{};
     smvk::Holder<smvk::ShaderModuleHandle> m_groundVsModule{};
     smvk::ShaderProgram m_groundProgram{};
     smvk::Surface m_groundSurface{};
@@ -462,21 +462,21 @@ class GrassApp final : public smvk::App {
             const auto* vis = self->m_runtime->VisSet(int32_t(i), f.frameIndex);
             if (!vis)
                 continue;
-            const tour::placement::PlacementVsPush push{
+            const tour::PlacementVsPush push{
                 vis->VisibleAddress(*self->m_context),
                 self->m_runtime->pass.TileInstancesAddress(*self->m_context, i),
                 self->m_views.DeviceAddress(*self->m_context, f.frameIndex),
                 f.mainView,
                 0u};
-            cmd.PushConstants(tour::placement::kPlacementVsPushOffset,
+            cmd.PushConstants(tour::kPlacementVsPushOffset,
                               sizeof(push),
                               &push,
                               smvk::ShaderStage::All);
             cmd.DrawIndexedIndirect(
-                vis->IndirectBuffer(), 0, 1, tour::placement::kPlacementIndirectStride);
+                vis->IndirectBuffer(), 0, 1, tour::kPlacementIndirectStride);
         }
     }
-    tour::placement::PlacementIndirectCmd m_seed{};
+    tour::PlacementIndirectCmd m_seed{};
     smvk::RenderViewSet m_views{};
     smvk::LogicalBufferHandle m_viewsLogical{};
     smvk::WorldPage* m_cluster = nullptr;

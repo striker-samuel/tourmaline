@@ -40,7 +40,7 @@
 #include <Engine/Placement/placement_point.h>
 #include <Engine/Rendergraph/placement_pass.h>
 
-namespace tour::placement {
+namespace tour {
 
 // Shared empty URI for the "no identity recorded" fallback in the re-resolution
 // path (the runtime borrows the cooked protoUris, which may be shorter than
@@ -884,21 +884,21 @@ inline void BakedPlacementRuntime::SelectTiles(const glm::vec4* interests,
         outSrc.push_back(ranked[i].idx);
 }
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit): smvk::placement aliases.
 namespace smvk::placement {
-using ::tour::placement::BakedDrawDistance;
-using ::tour::placement::BakedPlacementCooked;
-using ::tour::placement::BakedPlacementRuntime;
-using ::tour::placement::BakedPlacementTile;
-using ::tour::placement::BakedProtoGeometry;
-using ::tour::placement::BakedSurfaceRef;
-using ::tour::placement::BucketBakedPlacement;
-using ::tour::placement::CookBakedPlacement;
-using ::tour::placement::DeserializeBakedPlacementCooked;
-using ::tour::placement::kBakedPixelBudget;
-using ::tour::placement::kBakedReferenceProjection;
-using ::tour::placement::ResolveBakedPrototypes;
-using ::tour::placement::SerializeBakedPlacementCooked;
+using ::tour::BakedDrawDistance;
+using ::tour::BakedPlacementCooked;
+using ::tour::BakedPlacementRuntime;
+using ::tour::BakedPlacementTile;
+using ::tour::BakedProtoGeometry;
+using ::tour::BakedSurfaceRef;
+using ::tour::BucketBakedPlacement;
+using ::tour::CookBakedPlacement;
+using ::tour::DeserializeBakedPlacementCooked;
+using ::tour::kBakedPixelBudget;
+using ::tour::kBakedReferenceProjection;
+using ::tour::ResolveBakedPrototypes;
+using ::tour::SerializeBakedPlacementCooked;
 } // namespace smvk::placement

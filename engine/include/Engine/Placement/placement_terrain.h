@@ -21,7 +21,7 @@
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 
-namespace tour::placement {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -265,32 +265,32 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                          EcotopeMaskData& out,
                          uint32_t halo = 0);
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::placement::BuildTerrainHeights;
-using ::tour::placement::BuildTerrainTileUpload;
-using ::tour::placement::BuildTerrainUpload;
-using ::tour::placement::BuildWorldTileDomain;
-using ::tour::placement::HarvestWorldEcotope;
-using ::tour::placement::HarvestWorldHeightfield;
-using ::tour::placement::kTerrainMaxTiles;
-using ::tour::placement::TerrainBrushBox;
-using ::tour::placement::TerrainBrushOp;
-using ::tour::placement::TerrainBrushStamp;
-using ::tour::placement::TerrainBrushTouchedTiles;
-using ::tour::placement::TerrainCopyBox;
-using ::tour::placement::TerrainGroupData;
-using ::tour::placement::TerrainParams;
-using ::tour::placement::TerrainRaycast;
-using ::tour::placement::TerrainTileOrigin;
-using ::tour::placement::TerrainTileRange;
-using ::tour::placement::TerrainWriteBox;
-using ::tour::placement::WorldMaskGrid;
-using ::tour::placement::WorldTileData;
-using ::tour::placement::WorldTileHaloMeters;
+using ::tour::BuildTerrainHeights;
+using ::tour::BuildTerrainTileUpload;
+using ::tour::BuildTerrainUpload;
+using ::tour::BuildWorldTileDomain;
+using ::tour::HarvestWorldEcotope;
+using ::tour::HarvestWorldHeightfield;
+using ::tour::kTerrainMaxTiles;
+using ::tour::TerrainBrushBox;
+using ::tour::TerrainBrushOp;
+using ::tour::TerrainBrushStamp;
+using ::tour::TerrainBrushTouchedTiles;
+using ::tour::TerrainCopyBox;
+using ::tour::TerrainGroupData;
+using ::tour::TerrainParams;
+using ::tour::TerrainRaycast;
+using ::tour::TerrainTileOrigin;
+using ::tour::TerrainTileRange;
+using ::tour::TerrainWriteBox;
+using ::tour::WorldMaskGrid;
+using ::tour::WorldTileData;
+using ::tour::WorldTileHaloMeters;
 } // namespace smvk::placement

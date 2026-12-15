@@ -2696,7 +2696,7 @@ void EditorApp::LaunchWysiwyg() {
     // hook (the onAttach gate keys on exactly this flag).
     engine::WorldRendererConfig cfg = engine::WorldRendererConfig::All();
     cfg.ui = false;
-    m_wysiwyg = tour::mem::MakeProcess<engine::WorldRenderer>(*this);
+    m_wysiwyg = tour::MakeProcess<engine::WorldRenderer>(*this);
     m_wysiwyg->Configure(cfg);
     // Build the same axis/ring/marker geometry as the legacy editor
     // path, but draw it in the live renderer's HDR/depth pass. The
@@ -3223,7 +3223,7 @@ bool EditorApp::EnsureTriangleEmbed() {
         return true;
     // The graph + target (persistent — never recreated, never claimed
     // through the target heap).
-    m_triangleGraph = tour::mem::MakeProcess<smvk::RenderGraph>(*m_context);
+    m_triangleGraph = tour::MakeProcess<smvk::RenderGraph>(*m_context);
     smvk::ImageCreateInfo ci{};
     ci.extent = {256, 256, 1};
     ci.format = smvk::Format::RGBA8_UNorm;

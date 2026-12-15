@@ -59,7 +59,7 @@ class App {
     // Platform input bridge (SDL3 translation + gamepad handle lifetime).
     // Owned here so handles close while SDL is alive; hosts never see it.
     std::unique_ptr<SdlInputBackend> m_sdlInput;
-    audio::AudioEngine m_audio{};
+    tour::AudioEngine m_audio{};
     // Session-owned gameplay RNG; reseed before attaching game elements.
     [[nodiscard]] RandomService& Random() noexcept {
         return m_random;
@@ -279,10 +279,10 @@ class App {
     // through the ElementFrame / onAttach host accessors; the graph and
     // world below are the HOST's own (EditorApp's scene world; the
     // rendergraph its own passes record into). Elements own theirs.
-    mem::LinearPtr<ResourceManager> m_context;
-    mem::LinearPtr<Swapchain> m_swapchain;
-    mem::LinearPtr<RenderGraph> m_rendergraph;
-    mem::LinearPtr<World> m_world;
+    tour::LinearPtr<ResourceManager> m_context;
+    tour::LinearPtr<Swapchain> m_swapchain;
+    tour::LinearPtr<RenderGraph> m_rendergraph;
+    tour::LinearPtr<World> m_world;
     // Live instance reachable from the static FatalErrorCallback (one App per
     // process; set in InitializeGraphicsCore) so the handler can reach the
     // window for the error dialog.

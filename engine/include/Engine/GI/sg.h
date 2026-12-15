@@ -37,7 +37,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/packing.hpp>
 
-namespace tour::gi {
+namespace tour {
 // (self-sufficient: no smvk types referenced - no bridge needed)
 // ---------------------------------------------------------------------------
 // Fixed SG basis
@@ -257,31 +257,31 @@ inline float SgProbeUnpackVis(const SgProbeGpu& p, uint32_t k) {
     return UnpackHalf(uint16_t(p.vis[k >> 1] >> ((k & 1) * 16)));
 }
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::kSgBasis;
-using ::tour::gi::kSgChebTermCount;
-using ::tour::gi::kSgCosCheb;
-using ::tour::gi::kSgLobeCount;
-using ::tour::gi::kSgProbeFlagValid;
-using ::tour::gi::kSgSharpness;
-using ::tour::gi::PackHalf;
-using ::tour::gi::SgBasisValue;
-using ::tour::gi::SgDiffuseIrradiance;
-using ::tour::gi::SgEvaluate;
-using ::tour::gi::SgFitAccumulator;
-using ::tour::gi::SgFitLobes;
-using ::tour::gi::SgKernelProduct;
-using ::tour::gi::SgProbeGpu;
-using ::tour::gi::SgProbePackAmps;
-using ::tour::gi::SgProbePackVis;
-using ::tour::gi::SgProbeUnpackAmp;
-using ::tour::gi::SgProbeUnpackVis;
-using ::tour::gi::SgSelfEnergy;
-using ::tour::gi::SgSpecular;
-using ::tour::gi::UnpackHalf;
+using ::tour::kSgBasis;
+using ::tour::kSgChebTermCount;
+using ::tour::kSgCosCheb;
+using ::tour::kSgLobeCount;
+using ::tour::kSgProbeFlagValid;
+using ::tour::kSgSharpness;
+using ::tour::PackHalf;
+using ::tour::SgBasisValue;
+using ::tour::SgDiffuseIrradiance;
+using ::tour::SgEvaluate;
+using ::tour::SgFitAccumulator;
+using ::tour::SgFitLobes;
+using ::tour::SgKernelProduct;
+using ::tour::SgProbeGpu;
+using ::tour::SgProbePackAmps;
+using ::tour::SgProbePackVis;
+using ::tour::SgProbeUnpackAmp;
+using ::tour::SgProbeUnpackVis;
+using ::tour::SgSelfEnergy;
+using ::tour::SgSpecular;
+using ::tour::UnpackHalf;
 } // namespace smvk::gi

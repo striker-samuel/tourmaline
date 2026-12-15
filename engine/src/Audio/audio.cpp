@@ -33,7 +33,7 @@
 #include <sched.h>
 #endif
 
-namespace tour::audio {
+namespace tour {
 
 int LogicalCoreCount() {
     int n = SDL_GetNumLogicalCPUCores();
@@ -2239,4 +2239,4 @@ bool AudioInstance::playing() const {
     return playing;
 }
 
-} // namespace tour::audio
+} // namespace tour

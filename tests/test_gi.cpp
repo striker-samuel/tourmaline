@@ -187,7 +187,7 @@ void TestSgMeanMatchedCubeAmps() {
         }
         glm::vec3 amps[kSgLobeCount];
         acc.Solve(amps);
-        tour::gi::SgMatchMeanRadiance(amps, constant);
+        tour::SgMatchMeanRadiance(amps, constant);
         glm::vec3 integratedMean(0.0f);
         bool valid = true;
         for (const glm::vec3& a : amps) {
@@ -200,7 +200,7 @@ void TestSgMeanMatchedCubeAmps() {
               "sg cube amps conserve directional mean");
     }
     glm::vec3 zeros[kSgLobeCount] = {};
-    tour::gi::SgMatchMeanRadiance(zeros, constant);
+    tour::SgMatchMeanRadiance(zeros, constant);
     bool allZero = true;
     for (const glm::vec3& a : zeros)
         allZero &= glm::all(glm::equal(a, glm::vec3(0.0f)));
@@ -1181,7 +1181,7 @@ void TestGiVolume() {
             // The bake's mean-preservation step (#134): the fitted amps
             // are rescaled to carry the samples' directional mean
             // exactly, so the identity reference must apply it too.
-            tour::gi::SgMatchMeanRadiance(refAmps, meanSky);
+            tour::SgMatchMeanRadiance(refAmps, meanSky);
             // Center probe of the baked grid.
             const uint32_t cx = baked.dims[0] / 2;
             const uint32_t cy = baked.dims[1] / 2;
@@ -3133,7 +3133,7 @@ void TestTraceSceneFromWorld() {
 // tolerance band (the TestBc6hCodec convention: 0.12x relative).
 void TestGiOctahedralPack() {
     using namespace smvk::gi;
-    using tour::gi::kGiOctRes;
+    using tour::kGiOctRes;
     GiVolume vol;
     vol.gridMin = glm::vec3(0.0f);
     vol.spacing = 0.5f;
@@ -3188,9 +3188,9 @@ void TestGiOctahedralPack() {
 // lobe amplitudes (the property that keeps spatial interpolation exact).
 void TestGiOctahedralSpecularPack() {
     using namespace smvk::gi;
-    using tour::gi::kGiOctRes;
-    using tour::gi::kGiSpecRoughLevels;
-    using tour::gi::kGiSpecRoughness;
+    using tour::kGiOctRes;
+    using tour::kGiSpecRoughLevels;
+    using tour::kGiSpecRoughness;
     GiVolume vol;
     vol.gridMin = glm::vec3(0.0f);
     vol.spacing = 0.5f;

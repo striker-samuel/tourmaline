@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tour::render {
+namespace tour {
 
 enum class RenderTargetFormat : uint8_t { Rgba8, Rgba16Float };
 enum class RenderTargetUpdate : uint8_t { EveryFrame, OnDemand };
@@ -69,4 +69,4 @@ inline bool ValidRenderTargetDesc(const RenderTargetDesc& desc) {
     return desc.width > 0 && desc.height > 0;
 }
 
-} // namespace tour::render
+} // namespace tour

@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 namespace {
 
@@ -128,4 +128,4 @@ void PromotionRegistry::clear() {
     entityToId_.clear();
 }
 
-} // namespace tour::placement
+} // namespace tour

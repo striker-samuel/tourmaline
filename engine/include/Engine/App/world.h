@@ -164,11 +164,11 @@ struct World {
     // auto-loads each cooked cloud and drives its PR03 chain — no per-app
     // runtime wiring.
     void LoadBakedPlacements(const tour::PakReader& reader);
-    [[nodiscard]] const std::vector<tour::placement::BakedPlacementRef>& BakedPlacementRefs()
+    [[nodiscard]] const std::vector<tour::BakedPlacementRef>& BakedPlacementRefs()
         const noexcept {
         return bakedPlacementRefs;
     }
-    [[nodiscard]] const std::vector<tour::placement::BakedPlacementCooked>&
+    [[nodiscard]] const std::vector<tour::BakedPlacementCooked>&
     BakedPlacementCookedData() const noexcept {
         return bakedPlacementCooked;
     }
@@ -594,10 +594,10 @@ struct World {
     std::vector<MaterialLocation> materialLocations;
     // Prespecified baked placement instancers (the authored PointInstancer
     // clouds) registered by the world loader; the renderer auto-loads them.
-    std::vector<tour::placement::BakedPlacementRef> bakedPlacementRefs;
+    std::vector<tour::BakedPlacementRef> bakedPlacementRefs;
     // The loaded cooked clouds, parallel to bakedPlacementRefs (the renderer's
     // runtimes borrow these — they must outlive the renderer).
-    std::vector<tour::placement::BakedPlacementCooked> bakedPlacementCooked;
+    std::vector<tour::BakedPlacementCooked> bakedPlacementCooked;
     // The fallback material for renderable surfaces that carry no material
     // row (Caldera strips materials). A world index into materialLocations,
     // resolved once by ResolveAndFixup_pages from the cooked

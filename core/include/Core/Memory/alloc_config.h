@@ -38,7 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace tour::mem::config {
+namespace tour::config {
 
 inline constexpr size_t kKiB = size_t(1) << 10;
 inline constexpr size_t kMiB = size_t(1) << 20;
@@ -217,7 +217,7 @@ const RuntimeConfig& Runtime();
 // ---------------------------------------------------------------------------
 // CLI-ARG overrides (the App's --mem-* flags)
 // ---------------------------------------------------------------------------
-// Hosts apply these AFTER arg parsing and BEFORE tour::mem::InitMemory()
+// Hosts apply these AFTER arg parsing and BEFORE tour::InitMemory()
 // / the first Runtime() call — the config is a function-local static that
 // BAKES on first use, so a late apply is silently ignored (RunPakApp's
 // apply site sits directly above its InitMemory call for exactly that
@@ -233,41 +233,41 @@ struct MemCliOverrides {
 };
 void ApplyMemCliOverrides(const MemCliOverrides& o);
 
-} // namespace tour::mem::config
+} // namespace tour::config
 
 // COMPAT (the boundary audit): the allocator CONFIG block is engine-
-// owned and lives in tour::mem::config; the smvk aliases keep the
+// owned and lives in tour::config; the smvk aliases keep the
 // existing call sites compiling through the migration.
 namespace smvk::mem::config {
-using ::tour::mem::config::ApplyMemCliOverrides;
-using ::tour::mem::config::kAppArenaBlock;
-using ::tour::mem::config::kBulkRingCapacity;
-using ::tour::mem::config::kCommitQuantum;
-using ::tour::mem::config::kDefaultAlign;
-using ::tour::mem::config::kFrameArenaBlock;
-using ::tour::mem::config::kFrameReserve;
-using ::tour::mem::config::kGiB;
-using ::tour::mem::config::kKiB;
-using ::tour::mem::config::kMaxThreadPoolQueueSlots;
-using ::tour::mem::config::kMiB;
-using ::tour::mem::config::kNumPoolShards;
-using ::tour::mem::config::kProcessReserve;
-using ::tour::mem::config::kReadbackStagingMax;
-using ::tour::mem::config::kReadbackStagingMin;
-using ::tour::mem::config::kShardCapacity;
-using ::tour::mem::config::kShardedMaxSize;
-using ::tour::mem::config::kStagingRingPerThread;
-using ::tour::mem::config::kStaticIndexHeap;
-using ::tour::mem::config::kStaticLightmapHeap;
-using ::tour::mem::config::kStaticVertexHeap;
-using ::tour::mem::config::kStreamBinCount;
-using ::tour::mem::config::kStreamerTotalBudget;
-using ::tour::mem::config::kStreamMaxPendingPerBin;
-using ::tour::mem::config::kTargetHeapBlock;
-using ::tour::mem::config::kThreadPoolQueueSlots;
-using ::tour::mem::config::kTransientReserve;
-using ::tour::mem::config::kUploadFlushThreshold;
-using ::tour::mem::config::MemCliOverrides;
-using ::tour::mem::config::Runtime;
-using ::tour::mem::config::RuntimeConfig;
+using ::tour::config::ApplyMemCliOverrides;
+using ::tour::config::kAppArenaBlock;
+using ::tour::config::kBulkRingCapacity;
+using ::tour::config::kCommitQuantum;
+using ::tour::config::kDefaultAlign;
+using ::tour::config::kFrameArenaBlock;
+using ::tour::config::kFrameReserve;
+using ::tour::config::kGiB;
+using ::tour::config::kKiB;
+using ::tour::config::kMaxThreadPoolQueueSlots;
+using ::tour::config::kMiB;
+using ::tour::config::kNumPoolShards;
+using ::tour::config::kProcessReserve;
+using ::tour::config::kReadbackStagingMax;
+using ::tour::config::kReadbackStagingMin;
+using ::tour::config::kShardCapacity;
+using ::tour::config::kShardedMaxSize;
+using ::tour::config::kStagingRingPerThread;
+using ::tour::config::kStaticIndexHeap;
+using ::tour::config::kStaticLightmapHeap;
+using ::tour::config::kStaticVertexHeap;
+using ::tour::config::kStreamBinCount;
+using ::tour::config::kStreamerTotalBudget;
+using ::tour::config::kStreamMaxPendingPerBin;
+using ::tour::config::kTargetHeapBlock;
+using ::tour::config::kThreadPoolQueueSlots;
+using ::tour::config::kTransientReserve;
+using ::tour::config::kUploadFlushThreshold;
+using ::tour::config::MemCliOverrides;
+using ::tour::config::Runtime;
+using ::tour::config::RuntimeConfig;
 } // namespace smvk::mem::config

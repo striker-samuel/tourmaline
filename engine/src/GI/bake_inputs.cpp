@@ -12,7 +12,7 @@
 #include <limits>
 #include <sstream>
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -613,4 +613,4 @@ bool ParseCaptureReach(const uint8_t* data, size_t size, CaptureReachFile& out) 
     return p == end;
 }
 
-} // namespace tour::gi
+} // namespace tour

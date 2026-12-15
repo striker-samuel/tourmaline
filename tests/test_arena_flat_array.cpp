@@ -7,7 +7,7 @@
 #include <vector>
 
 int main() {
-    tour::mem::ArenaFlatArray<uint32_t> rows;
+    tour::ArenaFlatArray<uint32_t> rows;
     uint32_t initial[] = {1, 2};
     rows.Assign(std::span<const uint32_t>(initial));
     assert(rows.size() == 2 && rows[1] == 2);
@@ -25,10 +25,10 @@ int main() {
     assert(rows.size() == 4 && rows[3] == 11);
     assert(rows.begin() != rows.end());
     // Copy/move must preserve scene values and transfer storage safely.
-    tour::mem::ArenaFlatArray<uint32_t> copied(rows);
+    tour::ArenaFlatArray<uint32_t> copied(rows);
     assert(copied.size() == rows.size() && copied.data() != rows.data());
     assert(copied[0] == rows[0]);
-    tour::mem::ArenaFlatArray<uint32_t> moved(std::move(copied));
+    tour::ArenaFlatArray<uint32_t> moved(std::move(copied));
     assert(copied.empty() && copied.data() == nullptr);
     assert(moved.size() == rows.size());
     std::vector<uint32_t> standard = moved;

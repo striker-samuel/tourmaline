@@ -22,7 +22,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tour::gi {
+namespace tour {
 // (self-sufficient: no smvk types referenced - no bridge needed)
 // One image: halves = w*h RGB half patterns (row-major), w and h must
 // be multiples of 4. out receives (w/4)*(h/4)*16 block bytes.
@@ -31,13 +31,13 @@ void Bc6hEncodeImage(const uint16_t* halves, uint32_t w, uint32_t h, std::vector
 // Decode one BC6H image (every mode; out = w*h*3 half patterns).
 void Bc6hDecodeImage(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<uint16_t>& out);
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk {} // namespace smvk
 namespace smvk::gi {
-using ::tour::gi::Bc6hDecodeImage;
-using ::tour::gi::Bc6hEncodeImage;
+using ::tour::Bc6hDecodeImage;
+using ::tour::Bc6hEncodeImage;
 } // namespace smvk::gi

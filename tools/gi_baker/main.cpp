@@ -1669,7 +1669,7 @@ int Run(Args& args) {
                 }
                 std::vector<uint8_t> fileBytes((std::istreambuf_iterator<char>(fin)),
                                                std::istreambuf_iterator<char>());
-                const uint64_t h = tour::gi::Fnv1a64(fileBytes.data(), fileBytes.size());
+                const uint64_t h = tour::Fnv1a64(fileBytes.data(), fileBytes.size());
                 std::fstream fs(args.classVolume, std::ios::in | std::ios::out | std::ios::binary);
                 if (!fs) {
                     tool::err() << "class-volume: cannot open " << args.classVolume

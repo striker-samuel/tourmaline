@@ -20,7 +20,7 @@
 #include <glm/glm.hpp>
 #include <Engine/Graph/graph.h>
 
-namespace tour::placement::point_graph {
+namespace tour::point_graph {
 
 struct Point {
     glm::vec3 position{0.0f};
@@ -214,4 +214,4 @@ inline bool Evaluate(const Program& program,
     return true;
 }
 
-} // namespace tour::placement::point_graph
+} // namespace tour::point_graph

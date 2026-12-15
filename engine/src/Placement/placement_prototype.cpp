@@ -3,7 +3,7 @@
 
 #include <Engine/Placement/placement_prototype.h>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 void PrototypeTable::add(Prototype p) {
@@ -43,4 +43,4 @@ uint32_t SelectBySlope(const PrototypeTable& table,
     return pick < table.size() ? pick : 0;
 }
 
-} // namespace tour::placement
+} // namespace tour

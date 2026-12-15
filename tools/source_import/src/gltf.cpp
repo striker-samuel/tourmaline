@@ -951,8 +951,8 @@ bool (*UsdFileAsModel)(tinygltf::Model&,
 
 // The baked-placement accessors (the USD PointInstancer expansion), same
 // indirection: null in the runtime/cookers, set by usd_import's registrar.
-const tour::placement::BakedPlacementAsset* (*LastImportedBakedPlacement)() = nullptr;
-tour::placement::BakedPlacementAsset* (*MutableLastImportedBakedPlacement)() = nullptr;
+const tour::BakedPlacementAsset* (*LastImportedBakedPlacement)() = nullptr;
+tour::BakedPlacementAsset* (*MutableLastImportedBakedPlacement)() = nullptr;
 
 bool LoadModelFromSourceFile(tinygltf::Model& model,
                              const char* filename,

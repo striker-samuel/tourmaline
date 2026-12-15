@@ -560,7 +560,7 @@ bool PakWriter::BeginFile(const std::string& path, std::string* err) {
     // Production's 512 MiB threshold retains the existing 256 MiB slack.
     const size_t slack = std::min(kBlobSlack, std::max(flushThreshold_, kAlign));
     flushAlloc_ =
-        std::make_unique<tour::mem::LinearAllocator>("PakStreamBuffer", flushThreshold_ + slack);
+        std::make_unique<tour::LinearAllocator>("PakStreamBuffer", flushThreshold_ + slack);
     flushAlloc_->EnsureInitialized();
     flushMark_ = flushAlloc_->Mark();
     return true;

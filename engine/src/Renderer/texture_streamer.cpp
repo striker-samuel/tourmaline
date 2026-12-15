@@ -253,7 +253,7 @@ std::vector<TextureStreamer::TextureSlotMeta> TextureStreamer::BuildSlotMeta() c
     }
     return meta;
 }
-void TextureStreamer::BuildSlotMeta(tour::mem::FrameVector<TextureSlotMeta>& meta) const {
+void TextureStreamer::BuildSlotMeta(tour::FrameVector<TextureSlotMeta>& meta) const {
     std::lock_guard<std::mutex> lock(mutex_);
     meta.clear();
     for (const auto& [key, e] : entries_) {
@@ -538,8 +538,8 @@ void TextureStreamer::Update(uint32_t frameIndex) {
         uint32_t deficit;
     };
     // Update is render-thread-only, within the renderer's frame scratch lifetime.
-    tour::mem::FrameVector<Candidate> upgrades{
-        tour::mem::LinearAllocatorSTL<Candidate>{&tour::mem::FrameAllocator()}};
+    tour::FrameVector<Candidate> upgrades{
+        tour::LinearAllocatorSTL<Candidate>{&tour::FrameAllocator()}};
     for (auto& [key, e] : entries_) {
         (void)key;
         if (e.errorPinned)
@@ -598,8 +598,8 @@ void TextureStreamer::Update(uint32_t frameIndex) {
     uint64_t total = residentTotal();
     if (total > config_.budgetBytes) {
         SMVK_PROFILE_STREAM("TexStreamer_Downgrades");
-        tour::mem::FrameVector<Entry*> cands{
-            tour::mem::LinearAllocatorSTL<Entry*>{&tour::mem::FrameAllocator()}};
+        tour::FrameVector<Entry*> cands{
+            tour::LinearAllocatorSTL<Entry*>{&tour::FrameAllocator()}};
         for (auto& [key, e] : entries_) {
             (void)key;
             if (e.errorPinned)

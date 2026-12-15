@@ -7,7 +7,7 @@
 #include <cmath>
 #include <unordered_map>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 namespace {
 
@@ -684,4 +684,4 @@ void ComputeTileBounds(PlacementTile& tile) {
     tile.boundsMax = mx;
 }
 
-} // namespace tour::placement
+} // namespace tour

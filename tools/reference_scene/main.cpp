@@ -41,7 +41,7 @@ glm::vec3 Csv3(const std::string& s) {
     }
     return {v[0], v[1], v[2]};
 }
-void LoadScene(const std::string& path, tour::gi::GiTraceScene& scene) {
+void LoadScene(const std::string& path, tour::GiTraceScene& scene) {
     std::ifstream in(path);
     if (!in)
         throw std::runtime_error("cannot open scene " + path);
@@ -64,7 +64,7 @@ void LoadScene(const std::string& path, tour::gi::GiTraceScene& scene) {
             scene.uvs.push_back({x.at(0).get<float>(), x.at(1).get<float>()});
     }
     for (const auto& x : j.at("materials")) {
-        tour::gi::GiTraceMaterial m{};
+        tour::GiTraceMaterial m{};
         m.baseColor = Vec3(x.at("baseColor"));
         m.metallic = std::clamp(x.value("metallic", 0.0f), 0.0f, 1.0f);
         m.roughness = std::clamp(x.value("roughness", 1.0f), 0.04f, 1.0f);
@@ -84,7 +84,7 @@ void LoadScene(const std::string& path, tour::gi::GiTraceScene& scene) {
         scene.skyExponent = e.value("skyExponent", 2.0f);
         if (e.contains("spots")) {
             for (const auto& s : e.at("spots")) {
-                tour::gi::GiTraceSpot spot{};
+                tour::GiTraceSpot spot{};
                 spot.position = Vec3(s.at("position"));
                 spot.direction =
                     glm::normalize(Vec3(s.value("direction", json::array({0.0f, -1.0f, 0.0f}))));
@@ -112,8 +112,8 @@ void LoadScene(const std::string& path, tour::gi::GiTraceScene& scene) {
 
 int main(int argc, char** argv) {
     try {
-        tour::renderer::ReferenceCamera camera{};
-        tour::renderer::ReferenceRenderSettings opts{};
+        tour::ReferenceCamera camera{};
+        tour::ReferenceRenderSettings opts{};
         std::string input, output;
         for (int i = 1; i < argc; ++i) {
             const std::string k = argv[i];
@@ -161,9 +161,9 @@ int main(int argc, char** argv) {
         }
         if (input.empty() || output.empty())
             throw std::runtime_error("--scene and --output are required (see --help)");
-        tour::gi::GiTraceScene scene;
+        tour::GiTraceScene scene;
         LoadScene(input, scene);
-        auto image = tour::renderer::ReferenceSceneRenderer::Render(scene, camera, opts);
+        auto image = tour::ReferenceSceneRenderer::Render(scene, camera, opts);
         auto rgba = image.ToRgba8(opts.exposure);
         std::filesystem::path dest(output);
         if (!dest.parent_path().empty())

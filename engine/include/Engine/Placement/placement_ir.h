@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace tour::placement {
+namespace tour {
 
 // Keep in sync with placement_field.hlsli (same numeric values).
 enum class FieldOp : uint32_t {
@@ -92,20 +92,20 @@ inline FieldInstr OpMul(uint32_t a, uint32_t b) {
     return i;
 }
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::placement::FieldInstr;
-using ::tour::placement::FieldOp;
-using ::tour::placement::OpAdd;
-using ::tour::placement::OpConst;
-using ::tour::placement::OpMul;
-using ::tour::placement::PlacementCapability_BakeOnly;
-using ::tour::placement::PlacementCapability_CPU;
-using ::tour::placement::PlacementCapability_GPU;
-using ::tour::placement::PlacementProgram;
+using ::tour::FieldInstr;
+using ::tour::FieldOp;
+using ::tour::OpAdd;
+using ::tour::OpConst;
+using ::tour::OpMul;
+using ::tour::PlacementCapability_BakeOnly;
+using ::tour::PlacementCapability_CPU;
+using ::tour::PlacementCapability_GPU;
+using ::tour::PlacementProgram;
 } // namespace smvk::placement

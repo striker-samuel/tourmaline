@@ -12,7 +12,7 @@
 
 #include <embree4/rtcore.h>
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -435,4 +435,4 @@ float TriangleBvh::ClosestDistance(const glm::vec3& point, glm::vec3* outClosest
     return SafeSqrt(bestDistSq);
 }
 
-} // namespace tour::gi
+} // namespace tour

@@ -9,7 +9,7 @@
 
 #include <Engine/GI/sg.h> // UnpackHalf
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -73,4 +73,4 @@ void Bc6hDecodeImage(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<
     }
 }
 
-} // namespace tour::gi
+} // namespace tour

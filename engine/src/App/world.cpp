@@ -101,11 +101,11 @@ void World::LoadBakedPlacements(const PakReader& reader) {
             family = family.substr(0, family.size() - suffix.size()) + ".geometry";
         try {
             const auto bytes = reader.Payload(*e);
-            tour::placement::BakedPlacementCooked cooked;
-            if (!tour::placement::DeserializeBakedPlacementCooked(
+            tour::BakedPlacementCooked cooked;
+            if (!tour::DeserializeBakedPlacementCooked(
                     bytes.data(), bytes.size(), cooked))
                 continue;
-            tour::placement::BakedPlacementRef ref;
+            tour::BakedPlacementRef ref;
             ref.familyPath = std::move(family);
             bakedPlacementRefs.push_back(std::move(ref));
             bakedPlacementCooked.push_back(std::move(cooked));

@@ -20,9 +20,7 @@ namespace tinygltf {
 class Model;
 }
 namespace tour {
-namespace placement {
 struct BakedPlacementAsset;
-}
 } // namespace tour
 
 namespace source_import {
@@ -35,8 +33,8 @@ struct UsdAdapterApi {
                                std::vector<std::string>&) = nullptr;
     // The baked placement asset (PointInstancer expansion) the last .usd
     // import produced; null when the adapter is absent / no instancer.
-    const tour::placement::BakedPlacementAsset* (*lastBakedPlacement)() = nullptr;
-    tour::placement::BakedPlacementAsset* (*mutableBakedPlacement)() = nullptr;
+    const tour::BakedPlacementAsset* (*lastBakedPlacement)() = nullptr;
+    tour::BakedPlacementAsset* (*mutableBakedPlacement)() = nullptr;
 };
 
 // Dynamically loads the adapter DLL (`usd_import.dll` /

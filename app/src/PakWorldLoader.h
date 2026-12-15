@@ -42,7 +42,7 @@ class ProjectRuntime; // the content session (ProjectRuntime.h)
 // uses — the overlay keeps its protocol role (the engine hands the
 // world-source callback a vfs; hosts mount their paks into it),
 // the CONTENT reads ride the session.
-tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
+tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                                int sceneIndex,
                                                smvk::ResourceManager& ctx,
                                                smvk::OverlayVfs& contentVfs,
@@ -61,7 +61,7 @@ tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
 // unrelated fallback scene). `preloads` is manifest order;
 // `entryPakIndex` indexes into it; `session` is the launch's content
 // session (REQUIRED — every content read on this path rides it).
-tour::mem::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
+tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                                    size_t entryPakIndex,
                                                    const std::string& entrySceneName,
                                                    smvk::ResourceManager& ctx,

@@ -3144,7 +3144,7 @@ void TestBakedPlacement() {
         rotId,
         0,
         104,
-        tour::placement::BakedPointFlag::NeedsGeometryBake); // skipped
+        tour::BakedPointFlag::NeedsGeometryBake); // skipped
 
     size_t skipped = 0;
     std::vector<BakedPlacementTile> tiles = BucketBakedPlacement(asset, 16.0f, &skipped);

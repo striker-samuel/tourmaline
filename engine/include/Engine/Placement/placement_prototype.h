@@ -13,7 +13,7 @@
 
 #include <glm/glm.hpp>
 
-namespace tour::placement {
+namespace tour {
 
 struct Prototype {
     std::string assetUri;         // resolves via World::meshLocations / WorldPage URIs
@@ -70,14 +70,14 @@ uint32_t SelectBySlope(const PrototypeTable& table,
                        uint32_t vegProto,
                        uint32_t rockProto);
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::placement::Prototype;
-using ::tour::placement::PrototypeTable;
-using ::tour::placement::SelectBySlope;
+using ::tour::Prototype;
+using ::tour::PrototypeTable;
+using ::tour::SelectBySlope;
 } // namespace smvk::placement

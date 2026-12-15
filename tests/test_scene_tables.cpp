@@ -685,9 +685,9 @@ int main() {
         // generic audio-room fades remain unchanged. Verify GI weight
         // matches the rotated OBB membership independent of fades.
         {
-            tour::gi::GiVolumeDef def;
+            tour::GiVolumeDef def;
             def.planes =
-                tour::gi::GiVolumeBoxPlanesRotated(rb.center, rb.axes, rb.half, inFade, outFade);
+                tour::GiVolumeBoxPlanesRotated(rb.center, rb.axes, rb.half, inFade, outFade);
             bool parity = true;
             for (const glm::vec3 p : {glm::vec3(0, 2, 0),
                                       glm::vec3(4.9f, 2, 0),

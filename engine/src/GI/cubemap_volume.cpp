@@ -19,7 +19,7 @@
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/platform.h>
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -1980,4 +1980,4 @@ bool BakeGiVolume(const GiTraceScene& scene,
     return true;
 }
 
-} // namespace tour::gi
+} // namespace tour

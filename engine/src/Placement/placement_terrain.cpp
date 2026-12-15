@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 HeightfieldData BuildTerrainHeights(const TerrainParams& params) {
@@ -545,4 +545,4 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     return true;
 }
 
-} // namespace tour::placement
+} // namespace tour

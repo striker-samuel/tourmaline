@@ -38,7 +38,7 @@
 #include <memory>
 #include <utility>
 
-namespace tour::mem {
+namespace tour {
 
 LinearAllocator& ProcessAllocator();
 LinearAllocator& FrameAllocator();
@@ -78,21 +78,21 @@ template <typename T, typename... Args> [[nodiscard]] LinearPtr<T> MakeProcess(A
     return MakeLinear<T>(ProcessAllocator(), std::forward<Args>(args)...);
 }
 
-} // namespace tour::mem
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the memory
 // subsystem is ENGINE-OWNED and lives in tour::mem; these smvk::mem
 // aliases keep the existing call sites compiling through the consumer
 // migration. RETIRE them as call sites move to tour::mem.
 namespace smvk::mem {
-using ::tour::mem::DumpStats;
-using ::tour::mem::FrameAllocator;
-using ::tour::mem::InitMemory;
-using ::tour::mem::LinearDeleter;
-using ::tour::mem::LinearPtr;
-using ::tour::mem::MakeLinear;
-using ::tour::mem::MakeProcess;
-using ::tour::mem::ProcessAllocator;
-using ::tour::mem::ShutdownMemory;
-using ::tour::mem::TransientAllocator;
+using ::tour::DumpStats;
+using ::tour::FrameAllocator;
+using ::tour::InitMemory;
+using ::tour::LinearDeleter;
+using ::tour::LinearPtr;
+using ::tour::MakeLinear;
+using ::tour::MakeProcess;
+using ::tour::ProcessAllocator;
+using ::tour::ShutdownMemory;
+using ::tour::TransientAllocator;
 } // namespace smvk::mem

@@ -69,7 +69,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::gi {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -300,28 +300,28 @@ inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const ::tour::SceneEx
     return c;
 }
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::BakeCellGrid;
-using ::tour::gi::BakeEnvHash;
-using ::tour::gi::BakeInputHash;
-using ::tour::gi::BakeLightsHash;
-using ::tour::gi::BakeRegionHash;
-using ::tour::gi::BuildBakeCellGrid;
-using ::tour::gi::CanonicalCubemapCfgHash;
-using ::tour::gi::CanonicalGiVolumeCfgHash;
-using ::tour::gi::CaptureReachFile;
-using ::tour::gi::CellId;
-using ::tour::gi::CubemapBakeConfigHashInputs;
-using ::tour::gi::CubemapBakeUnitHash;
-using ::tour::gi::GiVolumeBakeConfigHashInputs;
-using ::tour::gi::GiVolumeBakeUnitHash;
-using ::tour::gi::kBakeAlgorithmRevision;
-using ::tour::gi::ParseCaptureReach;
-using ::tour::gi::RecordCaptureReach;
-using ::tour::gi::SerializeCaptureReach;
+using ::tour::BakeCellGrid;
+using ::tour::BakeEnvHash;
+using ::tour::BakeInputHash;
+using ::tour::BakeLightsHash;
+using ::tour::BakeRegionHash;
+using ::tour::BuildBakeCellGrid;
+using ::tour::CanonicalCubemapCfgHash;
+using ::tour::CanonicalGiVolumeCfgHash;
+using ::tour::CaptureReachFile;
+using ::tour::CellId;
+using ::tour::CubemapBakeConfigHashInputs;
+using ::tour::CubemapBakeUnitHash;
+using ::tour::GiVolumeBakeConfigHashInputs;
+using ::tour::GiVolumeBakeUnitHash;
+using ::tour::kBakeAlgorithmRevision;
+using ::tour::ParseCaptureReach;
+using ::tour::RecordCaptureReach;
+using ::tour::SerializeCaptureReach;
 } // namespace smvk::gi

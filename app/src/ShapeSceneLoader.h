@@ -18,7 +18,7 @@ namespace app {
 
 inline bool LoadPackedShapePlacements(const std::string& placementText,
                                       ProjectRuntime& runtime,
-                                      tour::renderer::ShapeScene& shapes,
+                                      tour::ShapeScene& shapes,
                                       std::string& error,
                                       const glm::mat4& sceneFrame = glm::mat4(1.0f)) {
     tour::Doc doc;
@@ -26,7 +26,7 @@ inline bool LoadPackedShapePlacements(const std::string& placementText,
         error = "invalid packed shape placements: " + error;
         return false;
     }
-    std::vector<tour::renderer::ShapeInstanceHandle> created;
+    std::vector<tour::ShapeInstanceHandle> created;
     for (const auto& placement : doc.shapePlacements) {
         if (!placement.enabled)
             continue;

@@ -124,11 +124,11 @@
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/godrays.h>
 
-namespace tour::placement {
+namespace tour {
 struct PlacementWorldRuntime;
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
-} // namespace tour::placement
+} // namespace tour
 
 namespace engine {
 
@@ -2569,15 +2569,15 @@ class WorldRenderer : public IRenderer {
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
-    tour::placement::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
-    tour::placement::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
+    tour::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
+    tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
-    tour::placement::PlacementIndirectCmd m_gpuPlacementSeeds[8]{};
+    tour::PlacementIndirectCmd m_gpuPlacementSeeds[8]{};
     uint32_t m_gpuPlacementSeedCount = 0;
     float m_gpuPlacementRadius = 64.0f;
     uint64_t m_gpuPlacementTerrainRevision = 0;
     bool m_gpuPlacementReady = false;
-    tour::placement::PlacementStreamProvider m_placementStreamProvider;
+    tour::PlacementStreamProvider m_placementStreamProvider;
     // Baked placement (the authored PointInstancer cloud): a static, host-
     // owned runtime fed the pre-bucketed tiles + resolved proto geometry.
     // No terrain deps / regeneration — the renderer only uploads resident
@@ -2585,7 +2585,7 @@ class WorldRenderer : public IRenderer {
     // runtime per prespecified baked placement cloud (each .geometry family
     // that carried a PointInstancer).
     struct BakedPlacementInstance {
-        std::unique_ptr<tour::placement::BakedPlacementRuntime> runtime;
+        std::unique_ptr<tour::BakedPlacementRuntime> runtime;
         float interestRadius = 64.0f;
     };
     std::vector<BakedPlacementInstance> m_bakedPlacementInstances;
@@ -3226,7 +3226,7 @@ class WorldRenderer : public IRenderer {
     tour::DebugDrawList m_debugDrawCpu;
     // Persistent authored curve/point instances live independently of the
     // immediate-mode debug producer and its visibility toggle.
-    tour::renderer::ShapeScene m_shapeScene;
+    tour::ShapeScene m_shapeScene;
     bool m_debugDrawEnabled = false;
     // Same-frame game HUD, composited before UiComposite; no backend API in games.
     std::function<void(tour::GameUiRenderer&, smvk::Extent2D)> m_extraGameUi;
@@ -3265,10 +3265,10 @@ class WorldRenderer : public IRenderer {
     // Retained world-space spline and point-cloud instances. Updates retain
     // their handles until explicitly removed or the renderer is destroyed.
     // Kept independent of SetDebugDrawEnabled().
-    [[nodiscard]] tour::renderer::ShapeScene& Shapes() {
+    [[nodiscard]] tour::ShapeScene& Shapes() {
         return m_shapeScene;
     }
-    [[nodiscard]] const tour::renderer::ShapeScene& Shapes() const {
+    [[nodiscard]] const tour::ShapeScene& Shapes() const {
         return m_shapeScene;
     }
     void SetDebugDrawEnabled(bool enabled) {
@@ -3289,8 +3289,8 @@ class WorldRenderer : public IRenderer {
     // BeginFrame -> cull/compaction/indirect, and consumes the commands
     // in Main. The source meshes MUST already live in the static vertex
     // heap; seeds are their absolute indexed-draw ranges. Off by default.
-    void SetGpuPlacementRuntime(tour::placement::PlacementWorldRuntime* runtime,
-                                const tour::placement::PlacementIndirectCmd* seeds,
+    void SetGpuPlacementRuntime(tour::PlacementWorldRuntime* runtime,
+                                const tour::PlacementIndirectCmd* seeds,
                                 uint32_t seedCount,
                                 float interestRadius = 64.0f) {
         m_gpuPlacementRuntime = runtime;
@@ -3303,7 +3303,7 @@ class WorldRenderer : public IRenderer {
     // The renderer takes ownership of the runtime (its bucketed tiles + resolved
     // BakedProtoGeometry) and records the per-tile cull chain + draw. The source
     // meshes must already live in the static vertex heap (resolved ranges).
-    void SetBakedPlacementRuntime(std::unique_ptr<tour::placement::BakedPlacementRuntime> runtime,
+    void SetBakedPlacementRuntime(std::unique_ptr<tour::BakedPlacementRuntime> runtime,
                                   float interestRadius = 64.0f) {
         if (!runtime)
             return;
@@ -3389,7 +3389,7 @@ class WorldRenderer : public IRenderer {
                            uint32_t,
                            std::hash<uint32_t>,
                            std::equal_to<uint32_t>,
-                           tour::mem::LinearAllocatorSTL<std::pair<const uint32_t, uint32_t>>>;
+                           tour::LinearAllocatorSTL<std::pair<const uint32_t, uint32_t>>>;
     FrameBindlessMap BuildPoolToBindlessMap() const;
 
     // Procedural Forward+ demo lights (no scene nodes; see UpdateForwardPlusLights).
@@ -3528,7 +3528,7 @@ class WorldRenderer : public IRenderer {
         uint32_t materialId;
         float dist2;
     };
-    tour::mem::FrameVector<TransparentDrawItem> CollectTransparentDraws(
+    tour::FrameVector<TransparentDrawItem> CollectTransparentDraws(
         const smvk::RenderView& cullView,
         bool sortBackToFront,
         std::optional<glm::vec3> sortCamPos = std::nullopt);
@@ -3537,7 +3537,7 @@ class WorldRenderer : public IRenderer {
     // view and ordered back-to-front for the sorted BLEND backend. This is
     // the single submission path for GPU Scene-owned transparent geometry;
     // CollectTransparentDraws skips exactly these sources.
-    tour::mem::FrameVector<TransparentDrawItem> CollectGpuSceneTransparentDraws(
+    tour::FrameVector<TransparentDrawItem> CollectGpuSceneTransparentDraws(
         const smvk::RenderView& cullView,
         bool sortBackToFront,
         const glm::vec3& sortCamPos);
@@ -3773,7 +3773,7 @@ class WorldRenderer : public IRenderer {
     ParticleDemo m_particleDemo{};
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
-    tour::placement::PlacementDrawPrograms m_meshParticleDraw;
+    tour::PlacementDrawPrograms m_meshParticleDraw;
     bool m_meshParticlesReady = false;
     float m_meshParticleTailSeconds = 0.0f; // simulate until last emitted particle expires
     bool m_spriteParticlesSubmitted = false;
@@ -3947,7 +3947,7 @@ class WorldRenderer : public IRenderer {
         glm::vec4 boxMaxPad{0.0f};    // xyz = depth-fitted box max (world), w = pad
     };
     static_assert(sizeof(CubemapProbeGpu) == 64);
-    tour::mem::ArenaFlatArray<CubemapProbeGpu>
+    tour::ArenaFlatArray<CubemapProbeGpu>
         m_cubemapProbes; // cached probe rows (<= 32 appended)
     void LoadCubemaps();
     // ---- Cubemap probe streaming (distance residency) -----------------
@@ -4006,14 +4006,14 @@ class WorldRenderer : public IRenderer {
     }
     uint32_t m_spotShadowCount = 0;    // shadowed spots this frame (tiles used)
     int32_t m_spotShadowMapIndex = -1; // bindless spot atlas, -1 = none
-    tour::mem::ArenaFlatArray<smvk::GpuCascadeDescription>
+    tour::ArenaFlatArray<smvk::GpuCascadeDescription>
         m_spotShadowTiles; // spot tiles this frame (feed the spot RenderViews)
     // Point-light shadows (six cube-face tiles per light, same atlas):
     // frame numbering is spots first, faces after, so the combined tile
     // index of face f of light k is m_spotShadowCount + k*6 + f.
     uint32_t m_pointShadowLightCount = 0; // shadowed points this frame
     uint32_t m_pointShadowTileCount = 0;  // 6 * light count (face tiles used)
-    tour::mem::ArenaFlatArray<smvk::GpuCascadeDescription>
+    tour::ArenaFlatArray<smvk::GpuCascadeDescription>
         m_pointShadowTiles; // face tiles this frame (feed the face RenderViews, CubemapFace order
                             // per light)
     // Total local-light shadow tiles this frame (spots + point faces): the
@@ -4183,7 +4183,7 @@ class WorldRenderer : public IRenderer {
         smvk::MeshParticlesScatterPush push{};
     };
     struct MeshParticlesBuildFrame {
-        tour::placement::PlacementDrawBuildPush push{};
+        tour::PlacementDrawBuildPush push{};
     };
     struct SdsmFrame {
         smvk::ShaderProgram* program = nullptr;
@@ -4405,7 +4405,7 @@ class WorldRenderer : public IRenderer {
     uint64_t m_casterFitBoundsRevision = 0;
     // Per-flight stats buffers + the readback plumbing (own ticket).
     smvk::Holder<smvk::BufferHandle> m_sdsmStatsBuffers[2]{};
-    tour::mem::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmStatsBytes; readback destination
+    tour::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmStatsBytes; readback destination
     uint64_t m_sdsmReadbackTicket = 0;                     // own 1-in-flight async ticket
     uint32_t m_sdsmReadbackSlot = 0;                       // flight slot the ticket copies
     bool m_sdsmStatsArmed = false;                         // the stats pass ran this frame
@@ -4517,10 +4517,10 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::BufferHandle> m_selectionLineBuffer;
     // Temporary debug-line uploads are isolated by frame-in-flight.
     std::vector<smvk::Holder<smvk::BufferHandle>> m_debugDrawGpuLines;
-    tour::mem::ArenaFlatArray<uint32_t> m_debugDrawGpuCapacity;
+    tour::ArenaFlatArray<uint32_t> m_debugDrawGpuCapacity;
     // Last retained-shape revision uploaded to each flight's buffer;
     // 0 is invalid/uninitialized. Transient game debug streams bypass cache.
-    tour::mem::ArenaFlatArray<uint64_t> m_debugDrawGpuRevisions;
+    tour::ArenaFlatArray<uint64_t> m_debugDrawGpuRevisions;
 
     // ProjectLit family fallback diagnostic (see MaterialUsesProjectLit):
     // the "family modules not loaded" report fires once per session, not
@@ -5141,8 +5141,8 @@ class WorldRenderer : public IRenderer {
         uint32_t dbgSpotClip = 0;
     };
     DsStats m_dsStats{};
-    tour::mem::ArenaFlatArray<uint32_t> m_dsZBinStaging; // 4 * kDsZBinCount
-    tour::mem::ArenaFlatArray<uint32_t> m_dsMaskStaging; // per-TileGroup mask entries
+    tour::ArenaFlatArray<uint32_t> m_dsZBinStaging; // 4 * kDsZBinCount
+    tour::ArenaFlatArray<uint32_t> m_dsMaskStaging; // per-TileGroup mask entries
     // Light count captured at phase-1 upload time (telemetry reference
     // for the async counter readback; see UpdateReadbacks).
     uint32_t m_dsReadbackLightCount = 0;
@@ -5190,7 +5190,7 @@ class WorldRenderer : public IRenderer {
     glm::vec2 m_currJitterUV{0.0f};
     glm::vec2 m_prevJitterUV{0.0f};
     glm::vec2 m_jitterDeltaUV{0.0f};
-    tour::mem::ArenaFlatArray<glm::mat4> m_prevGlobalTransforms; // last frame's node transforms
+    tour::ArenaFlatArray<glm::mat4> m_prevGlobalTransforms; // last frame's node transforms
     // Motion vectors are a DEBUG VIEW now (ViewMode::MotionVectors, the
     // V key / combo / env) — the tonemap's debug view renders them and
     // REPLACES the scene composite; the old "overlay" checkbox is
@@ -6198,7 +6198,7 @@ class WorldRenderer : public IRenderer {
     std::array<uint32_t, smvk::kDsCounterCount> m_pendingDsCounters{};
     // Gfx draw-level demand download destination (sized to the live slot
     // count at submit time; kDemandNoReport entries are skipped at poll).
-    tour::mem::ArenaFlatArray<uint32_t> m_pendingGfxDemand;
+    tour::ArenaFlatArray<uint32_t> m_pendingGfxDemand;
     // GPU-scene LOD demand feedback (the work selector's DemandEntry stream):
     // the GPU-selected drawn/desired LODs, read back with the same async
     // no-stall ticket discipline and consumed into World::lodDemand_ /
@@ -6246,11 +6246,11 @@ class WorldRenderer : public IRenderer {
     // flight slice.
     uint32_t m_filterAuditCounterWord = 0;
     uint32_t m_filterAuditKeptStride = 0;
-    tour::mem::ArenaFlatArray<uint32_t> m_filterAuditVerdicts; // cullState words (runtime-sized)
-    tour::mem::ArenaFlatArray<uint32_t> m_filterAuditKept[2];  // per parity region, live slots
-    tour::mem::ArenaFlatArray<uint32_t> m_filterAuditIndirect; // 5 words per slot
-    tour::mem::ArenaFlatArray<uint32_t> m_filterAuditBatches;  // 4 words per slot
-    tour::mem::ArenaFlatArray<uint32_t> m_filterAuditMeshes;   // drawConstants[].mesh snapshot
+    tour::ArenaFlatArray<uint32_t> m_filterAuditVerdicts; // cullState words (runtime-sized)
+    tour::ArenaFlatArray<uint32_t> m_filterAuditKept[2];  // per parity region, live slots
+    tour::ArenaFlatArray<uint32_t> m_filterAuditIndirect; // 5 words per slot
+    tour::ArenaFlatArray<uint32_t> m_filterAuditBatches;  // 4 words per slot
+    tour::ArenaFlatArray<uint32_t> m_filterAuditMeshes;   // drawConstants[].mesh snapshot
     // Streamer slot-meta epoch last uploaded into the gfx filter (0 = none
     // yet; register/unregister bumps it — retargets never do).
     uint64_t m_gfxMetaEpochUploaded = 0;

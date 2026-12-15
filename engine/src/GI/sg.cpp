@@ -7,7 +7,7 @@
 #include <cmath>
 #include <limits>
 
-namespace tour::gi {
+namespace tour {
 // (migration compat) the moved block still spells the engine's smvk
 // types unqualified; qualify them as call sites migrate, then drop
 // this directive.
@@ -205,4 +205,4 @@ void SgFitLobes(std::span<const glm::vec3> dirs,
     acc.Solve(outAmps);
 }
 
-} // namespace tour::gi
+} // namespace tour

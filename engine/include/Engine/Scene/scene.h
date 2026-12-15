@@ -254,8 +254,8 @@ struct TransformHierarchy {
     // A World-level mesh/visibility binding change additionally requires
     // ResolveAndFixup_pages (rebuild drawItems + topology revision).
     // Direct writes to globalTransform bypass the GPU publication journal.
-    tour::mem::ArenaFlatArray<mat4> localTransform;  // indexed by node
-    tour::mem::ArenaFlatArray<mat4> globalTransform; // indexed by node
+    tour::ArenaFlatArray<mat4> localTransform;  // indexed by node
+    tour::ArenaFlatArray<mat4> globalTransform; // indexed by node
     // CPU-authoritative transforms, independent of the legacy float-facing ABI.
     std::vector<glm::dmat4> localTransformDouble, globalTransformDouble;
     std::vector<glm::mat4> localTransformFloatShadow;
@@ -270,7 +270,7 @@ struct TransformHierarchy {
     // Offline builds only need final transforms, never a GPU change journal.
     bool skipGpuSceneChangeJournal = false;
 
-    tour::mem::ArenaFlatArray<NodeLinks> hierarchy;
+    tour::ArenaFlatArray<NodeLinks> hierarchy;
 
     // ---- stable node slots (Epoch 6b, docs/scene_tables_migration.md) ----
     // The hierarchy/transform/flag/metadata vectors above are SLOT

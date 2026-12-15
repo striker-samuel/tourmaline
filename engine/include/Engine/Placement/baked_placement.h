@@ -34,7 +34,7 @@
 
 #include <Engine/Placement/placement_ids.h>
 
-namespace tour::placement {
+namespace tour {
 
 // ---------------------------------------------------------------------------
 // A render prototype: the smallest drawable unit — ONE (mesh, material, surface).
@@ -235,14 +235,14 @@ inline constexpr uint32_t kBakedPlacementVersion =
     return off == size;
 }
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT: the placement namespace alias, matching the sibling placement headers.
 namespace smvk::placement {
-using ::tour::placement::BakedPlacementAsset;
-using ::tour::placement::BakedPlacementPoint;
-using ::tour::placement::BakedPlacementRef;
-using ::tour::placement::BakedRenderPrototype;
-using ::tour::placement::DeserializeBakedPlacement;
-using ::tour::placement::SerializeBakedPlacement;
+using ::tour::BakedPlacementAsset;
+using ::tour::BakedPlacementPoint;
+using ::tour::BakedPlacementRef;
+using ::tour::BakedRenderPrototype;
+using ::tour::DeserializeBakedPlacement;
+using ::tour::SerializeBakedPlacement;
 } // namespace smvk::placement

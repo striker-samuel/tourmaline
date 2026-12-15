@@ -12,7 +12,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 
-namespace tour::placement {
+namespace tour {
 
 // "<stem>.geometry" -> "<stem>.baked_placement_cooked" (the pak blob path the
 // cook's BakedPlacementKind embed used).
@@ -40,9 +40,9 @@ namespace tour::placement {
     }
 }
 
-} // namespace tour::placement
+} // namespace tour
 
 namespace smvk::placement {
-using ::tour::placement::BakedPlacementSidecarPath;
-using ::tour::placement::LoadBakedPlacementFromPak;
+using ::tour::BakedPlacementSidecarPath;
+using ::tour::LoadBakedPlacementFromPak;
 } // namespace smvk::placement

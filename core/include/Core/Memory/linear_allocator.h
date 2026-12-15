@@ -27,7 +27,7 @@
 
 #include <Core/Memory/alloc_config.h>
 
-namespace tour::mem {
+namespace tour {
 
 // Logs "OOM in <name>: requested X, used Y / reserved Z" to stderr,
 // flushes, then aborts. [[noreturn]] — there is no recovery path.
@@ -142,10 +142,10 @@ class LinearAllocator {
     bool reserveFailed_ = false;
 };
 
-} // namespace tour::mem
+} // namespace tour
 // COMPAT (the boundary audit): LinearAllocator lives in tour::mem; the
 // smvk aliases keep call sites compiling through the migration.
 namespace smvk::mem {
-using ::tour::mem::LinearAllocator;
-using ::tour::mem::LinearStats;
+using ::tour::LinearAllocator;
+using ::tour::LinearStats;
 } // namespace smvk::mem

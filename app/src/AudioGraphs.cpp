@@ -16,12 +16,12 @@ namespace app {
 // handing anything to the mixer thread — pak reads + WAV decode never
 // touch the audio thread).
 struct AudioGraphs::Lane {
-    tour::audio::AudioEngine* engine = nullptr;
+    tour::AudioEngine* engine = nullptr;
     app::ProjectRuntime* session = nullptr;
     // The parsed doc per graph id (immutable + shared once parsed).
     std::map<uint64_t, std::shared_ptr<const tour::AudioGraphDoc>> docs;
     // The decoded clip per sound VFS path (shared across instances).
-    std::map<std::string, tour::audio::ClipHandle> clips;
+    std::map<std::string, tour::ClipHandle> clips;
 };
 
 AudioGraphs::AudioGraphs(app::ProjectRuntime& session, tour::App& host)
@@ -32,7 +32,7 @@ AudioGraphs::AudioGraphs(app::ProjectRuntime& session, tour::App& host)
 
 AudioGraphs::~AudioGraphs() = default;
 
-tour::audio::ClipHandle AudioGraphs::ResolveClip(void* user, const char* soundVfsPath) {
+tour::ClipHandle AudioGraphs::ResolveClip(void* user, const char* soundVfsPath) {
     auto* lane = static_cast<Lane*>(user);
     if (!lane || !lane->engine || !lane->session || !soundVfsPath)
         return {};
@@ -51,7 +51,7 @@ tour::audio::ClipHandle AudioGraphs::ResolveClip(void* user, const char* soundVf
                   << "\n";
         return {};
     }
-    const tour::audio::ClipHandle clip =
+    const tour::ClipHandle clip =
         lane->engine->LoadWavFromMemory(bytes->data(), bytes->size());
     if (!clip.valid()) {
         std::cerr << "[Audio] graph sound '" << path
@@ -62,13 +62,13 @@ tour::audio::ClipHandle AudioGraphs::ResolveClip(void* user, const char* soundVf
     return clip;
 }
 
-tour::audio::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* err) {
+tour::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* err) {
     const auto idHex = [](uint64_t v) {
         char b[32];
         std::snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(v));
         return std::string(b);
     };
-    const auto fail = [&](const std::string& m) -> tour::audio::AudioInstance {
+    const auto fail = [&](const std::string& m) -> tour::AudioInstance {
         if (err)
             *err = m;
         std::cerr << "[Audio] graph create failed: " << m << "\n";
@@ -110,7 +110,7 @@ tour::audio::AudioInstance AudioGraphs::create(uint64_t graphId, std::string* er
         return fail(createErr.empty() ? "the engine refused the instance create" : createErr);
     if (err)
         err->clear();
-    return tour::audio::AudioInstance(*m_lane->engine, handle);
+    return tour::AudioInstance(*m_lane->engine, handle);
 }
 
 } // namespace app

@@ -43,7 +43,7 @@
 #include <limits>
 #include <vector>
 
-namespace tour::placement {
+namespace tour {
 
 struct PlacementPassDesc {
     uint32_t maxInstancesPerTile = 65536; // per-slot append bound (capacity);
@@ -2869,27 +2869,27 @@ struct PlacementWorldRuntime {
     }
 };
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit): this rendergraph-side
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling.
 namespace smvk::placement {
-using ::tour::placement::PlacementConstraint;
-using ::tour::placement::PlacementCullPrograms;
-using ::tour::placement::PlacementDrawPrograms;
-using ::tour::placement::PlacementEcoMaskGpu;
-using ::tour::placement::PlacementGpuTiles;
-using ::tour::placement::PlacementGpuTileSlot;
-using ::tour::placement::PlacementHeightfieldGpu;
-using ::tour::placement::PlacementMeshGpu;
-using ::tour::placement::PlacementParamsGpu;
-using ::tour::placement::PlacementPass;
-using ::tour::placement::PlacementPassDesc;
-using ::tour::placement::PlacementPointCloudGpu;
-using ::tour::placement::PlacementProgramGpu;
-using ::tour::placement::PlacementScatterPrograms;
-using ::tour::placement::PlacementVisibleSet;
-using ::tour::placement::PlacementWorldRuntime;
-using ::tour::placement::ScatterBDAs;
+using ::tour::PlacementConstraint;
+using ::tour::PlacementCullPrograms;
+using ::tour::PlacementDrawPrograms;
+using ::tour::PlacementEcoMaskGpu;
+using ::tour::PlacementGpuTiles;
+using ::tour::PlacementGpuTileSlot;
+using ::tour::PlacementHeightfieldGpu;
+using ::tour::PlacementMeshGpu;
+using ::tour::PlacementParamsGpu;
+using ::tour::PlacementPass;
+using ::tour::PlacementPassDesc;
+using ::tour::PlacementPointCloudGpu;
+using ::tour::PlacementProgramGpu;
+using ::tour::PlacementScatterPrograms;
+using ::tour::PlacementVisibleSet;
+using ::tour::PlacementWorldRuntime;
+using ::tour::ScatterBDAs;
 } // namespace smvk::placement

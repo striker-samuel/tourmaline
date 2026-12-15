@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include <Engine/Renderer/render_target_selection.h>
 #include <cassert>
-using namespace tour::render;
+using namespace tour;
 int main() {
     const auto a = tour::PackNodeHandle(7, 1);
     const auto recycled = tour::PackNodeHandle(7, 2);

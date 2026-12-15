@@ -9,12 +9,12 @@
 
 int main() {
     using namespace tour;
-    gi::GiTraceScene scene;
+    tour::GiTraceScene scene;
     scene.positions = {{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
     scene.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
     scene.indices = {0, 1, 2};
     scene.triMaterial = {0};
-    gi::GiTraceMaterial mat{};
+    tour::GiTraceMaterial mat{};
     mat.albedo = {0, 0, 0};
     mat.baseColor = {0, 0, 0};
     mat.emissive = {8, 2, 1};
@@ -23,17 +23,17 @@ int main() {
     scene.sunIntensity = 0;
     scene.Finalize();
 
-    renderer::ReferenceCamera camera{};
+    tour::ReferenceCamera camera{};
     camera.position = {0, 0, 2};
     camera.forward = {0, 0, -1};
-    renderer::ReferenceRenderSettings opts{};
+    tour::ReferenceRenderSettings opts{};
     opts.width = 32;
     opts.height = 32;
     opts.samplesPerPixel = 8;
     opts.maxBounces = 0;
     opts.threads = 1;
     std::atomic<uint32_t> progress{0};
-    auto first = renderer::ReferenceSceneRenderer::Render(scene, camera, opts, nullptr, &progress);
+    auto first = tour::ReferenceSceneRenderer::Render(scene, camera, opts, nullptr, &progress);
     assert(progress.load() == opts.height);
     assert(first.linearRadiance.size() == size_t(opts.width) * opts.height);
     assert(first.linearRadiance[16 * opts.width + 16].r > 7.9f);
@@ -43,7 +43,7 @@ int main() {
     assert(ldr[(16 * opts.width + 16) * 4 + 3] == 255);
 
     opts.threads = 4;
-    const auto multi = renderer::ReferenceSceneRenderer::Render(scene, camera, opts);
+    const auto multi = tour::ReferenceSceneRenderer::Render(scene, camera, opts);
     assert(first.linearRadiance.size() == multi.linearRadiance.size());
     for (size_t i = 0; i < first.linearRadiance.size(); ++i) {
         const auto& a = first.linearRadiance[i];
@@ -52,15 +52,15 @@ int main() {
     }
     opts.threads = 1;
     camera.orthoHalfHeight = 1.0f;
-    const auto ortho = renderer::ReferenceSceneRenderer::Render(scene, camera, opts);
+    const auto ortho = tour::ReferenceSceneRenderer::Render(scene, camera, opts);
     assert(ortho.linearRadiance[16 * opts.width + 16].r > 7.9f);
     std::atomic_bool cancelled{true};
-    assert(renderer::ReferenceSceneRenderer::Render(scene, camera, opts, &cancelled)
+    assert(tour::ReferenceSceneRenderer::Render(scene, camera, opts, &cancelled)
                .linearRadiance.empty());
     opts.width = 0;
     bool rejected = false;
     try {
-        (void)renderer::ReferenceSceneRenderer::Render(scene, camera, opts);
+        (void)tour::ReferenceSceneRenderer::Render(scene, camera, opts);
     } catch (const std::invalid_argument&) {
         rejected = true;
     }

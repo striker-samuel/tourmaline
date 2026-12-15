@@ -277,7 +277,7 @@ void ApplyCookedStaticFlags(tour::World& world, const std::string& pakName) {
     }
 }
 
-tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
+tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                                int sceneIndex,
                                                smvk::ResourceManager& ctx,
                                                smvk::OverlayVfs& contentVfs,
@@ -309,7 +309,7 @@ tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
         if (!reader.BlobsOfKind(smvk::PakAssetKind::Terrain).empty()) {
             std::cerr << "[App] no scenes: terrain-only pak, loading "
                          "terrain without a scene\n";
-            auto world = tour::mem::MakeProcess<tour::World>();
+            auto world = tour::MakeProcess<tour::World>();
             world->ConfigureSceneNodeBudget(nodeBudget);
             std::string terrErr;
             if (!world->LoadTerrainFromPak(reader, terrErr)) {
@@ -338,7 +338,7 @@ tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     std::cerr << "[App] loading entry scene[" << sceneIndex << "] '"
               << scenes[size_t(sceneIndex)].name << "' (" << scenes.size()
               << " scene(s) total)...\n";
-    auto world = tour::mem::MakeProcess<tour::World>();
+    auto world = tour::MakeProcess<tour::World>();
     world->ConfigureSceneNodeBudget(nodeBudget);
     // The WORLD MANIFEST (the fixed-size scene-list table): the camera-driven
     // page streamer indexes it by OFFSET (each row's AABB is the distance
@@ -420,7 +420,7 @@ tour::mem::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     return world;
 }
 
-tour::mem::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
+tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                                    size_t entryPakIndex,
                                                    const std::string& entrySceneName,
                                                    smvk::ResourceManager& ctx,
@@ -524,7 +524,7 @@ tour::mem::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> prelo
         return th;
     };
 
-    auto world = tour::mem::MakeProcess<tour::World>();
+    auto world = tour::MakeProcess<tour::World>();
     world->ConfigureSceneNodeBudget(nodeBudget);
     // The WORLD MANIFEST (the fixed-size scene-list table): the camera-driven
     // page streamer indexes it by OFFSET (each row's AABB is the distance

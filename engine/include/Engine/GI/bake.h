@@ -72,7 +72,7 @@ using ::tour::World;
 using ::tour::WorldPage;
 } // namespace smvk
 
-namespace tour::gi {
+namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -611,25 +611,25 @@ std::optional<GiTraceTexelData> GiDecodeKtxTexelData(std::span<const uint8_t> kt
 // (regular_volume.h), BakeSgLightmapChunks (lightmap.h).
 // ---------------------------------------------------------------------------
 
-} // namespace tour::gi
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::gi::BuildTraceSceneFromCluster;
-using ::tour::gi::BuildTraceSceneFromWorld;
-using ::tour::gi::CollectStaticBakeLights;
-using ::tour::gi::ExtractTraceSceneFromWorld;
-using ::tour::gi::GiAverageKtxTexel;
-using ::tour::gi::GiDecodeKtxTexelData;
-using ::tour::gi::GiSceneBuildOptions;
-using ::tour::gi::GiStaticLightCounts;
-using ::tour::gi::GiTraceMaterial;
-using ::tour::gi::GiTraceScene;
-using ::tour::gi::GiTraceSpot;
-using ::tour::gi::GiTraceTexelData;
-using ::tour::gi::kGiBakeTexelMaxDim;
-using ::tour::gi::kMaskWeaveTransmittance;
-using ::tour::gi::Pcg32;
+using ::tour::BuildTraceSceneFromCluster;
+using ::tour::BuildTraceSceneFromWorld;
+using ::tour::CollectStaticBakeLights;
+using ::tour::ExtractTraceSceneFromWorld;
+using ::tour::GiAverageKtxTexel;
+using ::tour::GiDecodeKtxTexelData;
+using ::tour::GiSceneBuildOptions;
+using ::tour::GiStaticLightCounts;
+using ::tour::GiTraceMaterial;
+using ::tour::GiTraceScene;
+using ::tour::GiTraceSpot;
+using ::tour::GiTraceTexelData;
+using ::tour::kGiBakeTexelMaxDim;
+using ::tour::kMaskWeaveTransmittance;
+using ::tour::Pcg32;
 } // namespace smvk::gi

@@ -16,7 +16,7 @@
 
 #include <Engine/Placement/placement_ids.h>
 
-namespace tour::placement {
+namespace tour {
 
 // CPU authoring/bake representation. Parallel arrays, same length.
 struct PlacementPoints {
@@ -101,15 +101,15 @@ struct PlacementRef {
     float tileSize = 64.0f; // world meters per runtime tile
 };
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::placement::PlacementPoints;
-using ::tour::placement::PlacementRef;
-using ::tour::placement::QuatFromYaw;
-using ::tour::placement::RenderInstance;
+using ::tour::PlacementPoints;
+using ::tour::PlacementRef;
+using ::tour::QuatFromYaw;
+using ::tour::RenderInstance;
 } // namespace smvk::placement

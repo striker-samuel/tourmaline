@@ -57,13 +57,13 @@ class AudioGraphs {
     // AudioInstance + `err` on any failure — a wrong-kind id, an
     // unparsable graph or an unresolvable sound all fail LOUDLY with
     // the named path.
-    [[nodiscard]] tour::audio::AudioInstance create(uint64_t graphId, std::string* err = nullptr);
+    [[nodiscard]] tour::AudioInstance create(uint64_t graphId, std::string* err = nullptr);
 
   private:
     // The doc + clip caches + the resolver context (the engine's
     // AudioClipResolver is a plain function pointer + user data).
     struct Lane;
-    static tour::audio::ClipHandle ResolveClip(void* user, const char* soundVfsPath);
+    static tour::ClipHandle ResolveClip(void* user, const char* soundVfsPath);
 
     app::ProjectRuntime& m_session;
     tour::App& m_host;

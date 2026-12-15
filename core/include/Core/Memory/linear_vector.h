@@ -28,7 +28,7 @@
 
 #include <Core/Memory/linear_allocator.h>
 
-namespace tour::mem {
+namespace tour {
 
 template <typename T> struct LinearAllocatorSTL {
     using value_type = T;
@@ -67,13 +67,13 @@ template <typename T> using TransientVector = std::vector<T, LinearAllocatorSTL<
 // while live; reclaimed per-element). Identical layout to TransientVector.
 template <typename T> using UploadInFlightVector = std::vector<T, LinearAllocatorSTL<T>>;
 
-} // namespace tour::mem
+} // namespace tour
 // COMPAT (the boundary audit): LinearAllocatorSTL + the arena vectors
 // live in tour::mem; the smvk aliases keep call sites compiling.
 namespace smvk::mem {
-using ::tour::mem::FrameVector;
-using ::tour::mem::LinearAllocatorSTL;
-using ::tour::mem::ProcessVector;
-using ::tour::mem::TransientVector;
-using ::tour::mem::UploadInFlightVector;
+using ::tour::FrameVector;
+using ::tour::LinearAllocatorSTL;
+using ::tour::ProcessVector;
+using ::tour::TransientVector;
+using ::tour::UploadInFlightVector;
 } // namespace smvk::mem

@@ -52,19 +52,19 @@ struct EmitterKeyHash {
 
 struct EmitterState {
     bool autoplayed = false; // playOnLoad fired for this scene life
-    tour::audio::VoiceHandle autoplayVoice{};
+    tour::VoiceHandle autoplayVoice{};
     float lastVolume = -1.0f;      // change detection (mixer commands
     float lastPan = 0.0f;          // only on real changes)
     bool warnedUnresolved = false; // one log per dead sound id
 };
 
 struct CachedClip {
-    tour::audio::ClipHandle clip{};
+    tour::ClipHandle clip{};
     bool pinned = false; // an explicit PrefetchSound pin
 };
 
 struct ActiveVoice {
-    tour::audio::VoiceHandle voice{};
+    tour::VoiceHandle voice{};
     EmitterKey emitter{}; // stops when the emitter dies
     float gainMul = 1.0f; // PlaySound's gain multiplier
 };
@@ -260,7 +260,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         return true;
     }
 
-    tour::audio::VoiceHandle Play(tour::World& world,
+    tour::VoiceHandle Play(tour::World& world,
                                   uint32_t mergedNode,
                                   uint64_t soundId,
                                   float gain,
@@ -293,16 +293,16 @@ class AudioRuntimeElement final : public engine::IAppElement {
         // The ROUTE: spatial emitters ride the environmental bus
         // (listener-driven rooms reverber them); 2D sources stay
         // direct (music/UI never unintentionally reverberate).
-        const tour::audio::AudioRoute route = row->source.spatial
-                                                  ? tour::audio::AudioRoute::WorldSfx
-                                                  : tour::audio::AudioRoute::Direct;
-        tour::audio::VoiceHandle voice = m_host.m_audio.Play(cached.clip, vol, false, 1.0f, route);
+        const tour::AudioRoute route = row->source.spatial
+                                                  ? tour::AudioRoute::WorldSfx
+                                                  : tour::AudioRoute::Direct;
+        tour::VoiceHandle voice = m_host.m_audio.Play(cached.clip, vol, false, 1.0f, route);
         if (voice.valid())
             m_voices.push_back(ActiveVoice{voice, key, std::max(gain, 0.0f)});
         return voice;
     }
 
-    void Stop(tour::audio::VoiceHandle voice) {
+    void Stop(tour::VoiceHandle voice) {
         if (!voice.valid())
             return;
         m_host.m_audio.Stop(voice);
@@ -370,7 +370,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
     // Sound bytes -> a mixer clip (the pak's Sound blob through the
     // runtime façade). Cached by id; failures leave the cache empty so
     // the next play retries.
-    bool DecodeClip(uint64_t soundId, tour::audio::ClipHandle& out, std::string& err) {
+    bool DecodeClip(uint64_t soundId, tour::ClipHandle& out, std::string& err) {
         std::string rErr;
         auto bytes = m_scenes->Runtime().ReadAsset(soundId, rErr);
         if (!bytes || bytes->empty()) {
@@ -436,8 +436,8 @@ class AudioRuntimeElement final : public engine::IAppElement {
                                             std::clamp(def->volume * slot.gain, 0.0f, 1.0f),
                                             slot.loop,
                                             1.0f,
-                                            def->spatial ? tour::audio::AudioRoute::WorldSfx
-                                                         : tour::audio::AudioRoute::Direct);
+                                            def->spatial ? tour::AudioRoute::WorldSfx
+                                                         : tour::AudioRoute::Direct);
                     if (state.autoplayVoice.valid())
                         std::cerr << "[Audio] autoplay: node " << mergedNode << " -> sound 0x"
                                   << std::hex << slot.soundId << std::dec
@@ -475,7 +475,7 @@ class AudioRuntimeElement final : public engine::IAppElement {
         }
         // Change-detected mixer commands (no per-frame command spam
         // when nothing moved).
-        auto apply = [&](tour::audio::VoiceHandle voice, float mul) {
+        auto apply = [&](tour::VoiceHandle voice, float mul) {
             if (!voice.valid())
                 return;
             const float v = std::clamp(vol * mul, 0.0f, 1.0f);
@@ -573,13 +573,13 @@ class AudioRuntimeElement final : public engine::IAppElement {
         constexpr float kEps = 1e-3f;
         if (std::fabs(wet - m_envTarget.wet) > kEps || std::fabs(rt60 - m_envTarget.rt60) > kEps ||
             std::fabs(damping - m_envTarget.damping) > kEps) {
-            m_envTarget = tour::audio::EnvironmentReverb{wet, rt60, damping};
+            m_envTarget = tour::EnvironmentReverb{wet, rt60, damping};
             m_host.m_audio.SetEnvironmentReverb(m_envTarget);
         }
     }
 
     // The last-applied environmental target (change detection).
-    tour::audio::EnvironmentReverb m_envTarget{};
+    tour::EnvironmentReverb m_envTarget{};
 
     // The content session this layer resolves through. THE SHARED LANE (the consolidated
     // content architecture): a --project launch builds ONE session up front (RunPakApp — the
@@ -683,17 +683,17 @@ bool ReleaseSound(uint64_t soundId) {
     return inst ? inst->Release(soundId) : false;
 }
 
-tour::audio::VoiceHandle PlaySound(tour::World& world,
+tour::VoiceHandle PlaySound(tour::World& world,
                                    uint32_t emitterNode,
                                    uint64_t soundId,
                                    float gain,
                                    std::string* err) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
     AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
-    return inst ? inst->Play(world, emitterNode, soundId, gain, err) : tour::audio::VoiceHandle{};
+    return inst ? inst->Play(world, emitterNode, soundId, gain, err) : tour::VoiceHandle{};
 }
 
-void StopSound(tour::audio::VoiceHandle voice) {
+void StopSound(tour::VoiceHandle voice) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
     AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
     if (inst)

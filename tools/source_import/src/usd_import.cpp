@@ -100,7 +100,7 @@ void DecomposeBakedTransform(const GfMatrix4d& localM,
         rotation[0] = rotation[1] = rotation[2] = 0.0f;
         rotation[3] = 1.0f;
         scale = glm::vec3(1.0f);
-        flags |= tour::placement::BakedPointFlag::NeedsGeometryBake;
+        flags |= tour::BakedPointFlag::NeedsGeometryBake;
         return;
     }
     // Position in Tourmaline meters (apply the basis to the source translation).
@@ -125,13 +125,13 @@ void DecomposeBakedTransform(const GfMatrix4d& localM,
     // not a renderable case).
     const bool mirrored = localM.GetDeterminant3() < 0.0;
     if (mirrored)
-        flags |= tour::placement::BakedPointFlag::NeedsGeometryBake;
+        flags |= tour::BakedPointFlag::NeedsGeometryBake;
     // Relative scale tolerance: the Factor decomposition leaves ~1e-3 float
     // noise on ~1.9x scales; a genuine non-uniform scale is a real authored
     // difference, not that noise.
     const double smax = std::max({std::abs(s[0]), std::abs(s[1]), std::abs(s[2])});
     if (std::abs(s[0] - s[1]) > smax * 1e-3 || std::abs(s[1] - s[2]) > smax * 1e-3)
-        flags |= tour::placement::BakedPointFlag::NonUniformScale;
+        flags |= tour::BakedPointFlag::NonUniformScale;
 }
 
 struct BufferBuilder {
@@ -309,7 +309,7 @@ struct Converter {
     // points + a render-prototype table, serialized into the source scene and
     // rendered through the placement instanced-draw chain instead of flattened
     // per-instance nodes.
-    tour::placement::BakedPlacementAsset bakedPlacement;
+    tour::BakedPlacementAsset bakedPlacement;
     // The USD -> Tourmaline basis (meters-per-unit scale + Z-up -> Y-up), the
     // same transform the __usd_to_tourmaline_basis root node applies. Set by
     // LoadUsdFileAsModel before the hierarchy walk; ReadPointInstancer folds it
@@ -803,7 +803,7 @@ struct Converter {
             const auto it = renderProtoMap.find(key);
             if (it != renderProtoMap.end())
                 return it->second;
-            tour::placement::BakedRenderPrototype rp;
+            tour::BakedRenderPrototype rp;
             rp.meshKey = uint64_t(
                 mesh); // temporary: the tinygltf mesh index; DeriveNativeAssets resolves it
             rp.materialId = uint32_t(material);
@@ -854,16 +854,16 @@ struct Converter {
                     const int material =
                         pr < int(gm.primitives.size()) ? gm.primitives[size_t(pr)].material : -1;
                     const uint32_t rpId = renderProtoFor(leaf.mesh, material, pr);
-                    tour::placement::BakedPlacementPoint pt;
+                    tour::BakedPlacementPoint pt;
                     pt.scale = glm::vec3(1.0f);
                     DecomposeBakedTransform(
                         localM, basisXf, pt.position, pt.rotation, pt.scale, pt.flags);
                     pt.renderPrototypeId = rpId;
-                    pt.stableId.w[0] = tour::placement::SplitMix32(instSeed ^ uint32_t(i));
+                    pt.stableId.w[0] = tour::SplitMix32(instSeed ^ uint32_t(i));
                     pt.stableId.w[1] =
-                        tour::placement::SplitMix32(instSeed ^ uint32_t(leafIdx) ^ 0x9e3779b9u);
+                        tour::SplitMix32(instSeed ^ uint32_t(leafIdx) ^ 0x9e3779b9u);
                     pt.stableId.w[2] =
-                        tour::placement::SplitMix32(instSeed ^ uint32_t(pr) ^ 0x85ebca6bu);
+                        tour::SplitMix32(instSeed ^ uint32_t(pr) ^ 0x85ebca6bu);
                     pt.stableId.w[3] = 0u;
                     pt.reserved = 0;
                     bakedPlacement.points.push_back(pt);
@@ -1006,9 +1006,9 @@ struct Converter {
 // it through the LastImportedBakedPlacement dispatch pointer (the fixed
 // UsdFileAsModel dispatch signature has no out-param for it). Single-threaded
 // import path.
-static tour::placement::BakedPlacementAsset g_bakedPlacement;
+static tour::BakedPlacementAsset g_bakedPlacement;
 
-static const tour::placement::BakedPlacementAsset* BakedPlacementImpl() {
+static const tour::BakedPlacementAsset* BakedPlacementImpl() {
     return g_bakedPlacement.empty() ? nullptr : &g_bakedPlacement;
 }
 
@@ -1017,7 +1017,7 @@ static const tour::placement::BakedPlacementAsset* BakedPlacementImpl() {
 // within the .geometry asset). The importer records the tinygltf index + the
 // primitive as temporaries; DeriveNativeAssets rewrites surfaceIndex once the
 // cluster's URI -> blob map exists.
-static tour::placement::BakedPlacementAsset* MutableBakedPlacementImpl() {
+static tour::BakedPlacementAsset* MutableBakedPlacementImpl() {
     return &g_bakedPlacement;
 }
 
@@ -1129,9 +1129,9 @@ bool LoadUsdFileAsModel(tinygltf::Model& model,
     if (!g_bakedPlacement.points.empty()) {
         uint32_t needsBake = 0, nonUniform = 0;
         for (const auto& p : g_bakedPlacement.points) {
-            if (p.flags & tour::placement::BakedPointFlag::NeedsGeometryBake)
+            if (p.flags & tour::BakedPointFlag::NeedsGeometryBake)
                 ++needsBake;
-            if (p.flags & tour::placement::BakedPointFlag::NonUniformScale)
+            if (p.flags & tour::BakedPointFlag::NonUniformScale)
                 ++nonUniform;
         }
         fprintf(stderr,

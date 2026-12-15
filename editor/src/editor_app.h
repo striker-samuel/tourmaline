@@ -1819,7 +1819,7 @@ class EditorApp : public tour::App {
     // World object — edits show live, per frame; the renderer relaunches
     // on scene swap and bake completion (its GI/cubemap loaders run at
     // attach).
-    tour::mem::LinearPtr<engine::WorldRenderer> m_wysiwyg;
+    tour::LinearPtr<engine::WorldRenderer> m_wysiwyg;
     float m_wysiwygShaderTime = 0.0f;
     uint32_t m_wysiwygParticleTick = 0;
     // The full WorldRenderer is required for baked-GI inspection: the
@@ -1964,7 +1964,7 @@ class EditorApp : public tour::App {
     // chain's per-extent target recreation". If the churn death
     // reproduces here too, the embed seam itself is the trigger; if not,
     // the world chain's churn is.
-    tour::mem::LinearPtr<smvk::RenderGraph> m_triangleGraph{};
+    tour::LinearPtr<smvk::RenderGraph> m_triangleGraph{};
     smvk::Holder<smvk::ImageHandle> m_triangleImage{};
     smvk::Holder<smvk::ImageViewHandle> m_triangleView{};
     smvk::LogicalImageViewHandle m_triangleLogical{};
@@ -2410,7 +2410,7 @@ class EditorApp : public tour::App {
         std::string path;               // absolute source .tour identity
         uint64_t sourceFingerprint = 0; // byte fingerprint at last successful load/save
         smvk::tour::Doc document, saved;
-        tour::mem::LinearPtr<tour::World> world;
+        tour::LinearPtr<tour::World> world;
         std::vector<glm::mat4> savedLocals;
         std::vector<PrefabSnapshot> undo, redo;
         std::unordered_map<uint32_t, glm::mat4> parentOriginal;
@@ -2443,7 +2443,7 @@ class EditorApp : public tour::App {
     bool m_prefabRequestClose = false;
     bool m_showPrefabWindow = false;
     bool m_prefabDocked = true; // share the central stage with parent world
-    tour::mem::LinearPtr<engine::WorldRenderer> m_prefabRenderer;
+    tour::LinearPtr<engine::WorldRenderer> m_prefabRenderer;
     bool m_prefabRendererValid = false;
     bool m_prefabRendererRenderable = false;
     ImVec2 m_prefabRectMin{0, 0}, m_prefabRectMax{0, 0};
@@ -3374,7 +3374,7 @@ class EditorApp : public tour::App {
     // uint32_t m_uvWinLinesCap = 0;
 
     // ---- imgui ----
-    tour::mem::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
+    tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
 
     // ---- texture streaming (cheap initial mips, distance demand upgrades) ----
     // Streaming: tail-resident uploads upgraded by camera-distance demand
@@ -3390,7 +3390,7 @@ class EditorApp : public tour::App {
         Full = 2,
     };
     TexMode m_texMode = TexMode::Streaming;
-    tour::mem::LinearPtr<tour::TextureStreamer> m_textureStreamer;
+    tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
     bool m_textureStreamingEnabled = true;
     // RHI pool index (what MaterialValues::textures stores) -> live RHI
     // handle for demand requests. Rebuilt on every scene load; empty for
@@ -3541,7 +3541,7 @@ class EditorApp : public tour::App {
     // camera sampling run off the UI thread. A finished frame is saved as
     // a PNG plus a scene-linear HDR PFM. The cache is a normal asset-sidecar
     // image, displayed with AssetSidecarThumb in the Reference dock window.
-    std::future<tour::renderer::ReferenceImage> m_referenceJob;
+    std::future<tour::ReferenceImage> m_referenceJob;
     std::atomic_bool m_referenceCancel{false};
     std::atomic<uint32_t> m_referenceRows{0};
     bool m_referenceRunning = false;

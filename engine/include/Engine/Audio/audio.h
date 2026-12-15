@@ -36,9 +36,9 @@
 //
 // Instances (engine-owned registries, generational handles — see
 // smvk::AudioInstanceHandle):
-//   tour::audio::AudioEngine& ae = app.m_audio;
+//   tour::AudioEngine& ae = app.m_audio;
 //   auto h = ae.CreateInstance(doc, ResolveClip, &ctx, &err);
-//   tour::audio::AudioInstance inst(ae, h);   // the facade
+//   tour::AudioInstance inst(ae, h);   // the facade
 //   inst.play();                              // the default cue
 //   inst.set("wind", 0.75f);                  // an exposed parameter
 //   inst.crossFade(stormOrdinal, 2.0f);       // an authored cue
@@ -50,7 +50,7 @@
 // mixer thread.
 //
 // Usage (the legacy voice lane):
-//   tour::audio::AudioEngine audio;
+//   tour::AudioEngine audio;
 //   audio::Config cfg; cfg.dedicatedCore = -1; // last core
 //   if (audio.Init(cfg)) {
 //       auto clip = audio.LoadWav("content/audio/shot.wav");
@@ -68,7 +68,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::audio {
+namespace tour {
 
 struct Config {
     int sampleRate = 48000;
@@ -390,7 +390,7 @@ int PinCurrentThreadToCore(int core);
 /// Logical CPU count (wraps SDL_GetNumLogicalCPUCores without needing SDL headers).
 int LogicalCoreCount();
 
-} // namespace tour::audio
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the audio
 // subsystem is ENGINE-OWNED and lives in tour::audio; these smvk::
@@ -400,10 +400,10 @@ int LogicalCoreCount();
 // aliases: new surface is tour::-only from day one, never a new R7
 // row.)
 namespace smvk::audio {
-using ::tour::audio::AudioEngine;
-using ::tour::audio::ClipHandle;
-using ::tour::audio::Config;
-using ::tour::audio::LogicalCoreCount;
-using ::tour::audio::PinCurrentThreadToCore;
-using ::tour::audio::VoiceHandle;
+using ::tour::AudioEngine;
+using ::tour::ClipHandle;
+using ::tour::Config;
+using ::tour::LogicalCoreCount;
+using ::tour::PinCurrentThreadToCore;
+using ::tour::VoiceHandle;
 } // namespace smvk::audio

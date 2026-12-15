@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <thread>
 
-namespace tour::renderer {
+namespace tour {
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
@@ -67,7 +67,7 @@ bool ReferenceImage::WritePfm(const std::string& filename) const {
     return bool(out);
 }
 
-ReferenceImage ReferenceSceneRenderer::Render(const gi::GiTraceScene& scene,
+ReferenceImage ReferenceSceneRenderer::Render(const tour::GiTraceScene& scene,
                                               const ReferenceCamera& camera,
                                               const ReferenceRenderSettings& settings,
                                               const std::atomic_bool* cancel,
@@ -119,7 +119,7 @@ ReferenceImage ReferenceSceneRenderer::Render(const gi::GiTraceScene& scene,
                     // Independent per-pixel/per-sample seeds make output
                     // invariant under work-stealing and thread count.
                     const uint64_t pixel = uint64_t(y) * settings.width + x;
-                    gi::Pcg32 rng(Hash64(uint64_t(settings.seed) ^ Hash64(pixel) ^ Hash64(sample)));
+                    tour::Pcg32 rng(Hash64(uint64_t(settings.seed) ^ Hash64(pixel) ^ Hash64(sample)));
                     const float jx = settings.samplesPerPixel == 1 ? 0.5f : rng.Float();
                     const float jy = settings.samplesPerPixel == 1 ? 0.5f : rng.Float();
                     const float sx = (2.0f * (float(x) + jx) / settings.width - 1.0f) * aspect;
@@ -155,4 +155,4 @@ ReferenceImage ReferenceSceneRenderer::Render(const gi::GiTraceScene& scene,
         return {}; // Never expose partial frames.
     return result;
 }
-} // namespace tour::renderer
+} // namespace tourer

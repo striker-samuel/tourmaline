@@ -3,7 +3,7 @@
 
 #include <Engine/Placement/placement_override.h>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 namespace {
 
@@ -110,4 +110,4 @@ size_t ApplyExclusions(std::vector<RenderInstance>& instances,
     return w;
 }
 
-} // namespace tour::placement
+} // namespace tour

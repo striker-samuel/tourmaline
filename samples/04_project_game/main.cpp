@@ -28,7 +28,7 @@ static_assert(project::compiled_shaders::project_lit_frag_hlsl.stage ==
 static_assert(!project::compiled_shaders::project_lit_frag_hlsl.path.empty());
 
 #include <Engine/App/world.h>
-#include <Engine/Audio/audio.h> // tour::audio::AudioInstance (the graph facade)
+#include <Engine/Audio/audio.h> // tour::AudioInstance (the graph facade)
 
 #include <cmath>
 #include <cstddef>
@@ -123,7 +123,7 @@ class ProjectGame final : public app::GameBehaviour {
     float m_time = 0.0f;
 
     // ---- the audio-graph demo state ---------------------------------
-    tour::audio::AudioInstance m_forest{};
+    tour::AudioInstance m_forest{};
     bool m_storm = false;
     float m_audioTime = 0.0f;
 

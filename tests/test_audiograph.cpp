@@ -262,11 +262,11 @@ float RmsOf(const std::vector<float>& buf) {
 
 // The clip resolver over a fixed path -> bytes table.
 struct ResolverCtx {
-    tour::audio::AudioEngine* engine = nullptr;
-    std::vector<std::pair<std::string, tour::audio::ClipHandle>> table;
+    tour::AudioEngine* engine = nullptr;
+    std::vector<std::pair<std::string, tour::ClipHandle>> table;
 };
 
-tour::audio::ClipHandle ResolveClip(void* user, const char* path) {
+tour::ClipHandle ResolveClip(void* user, const char* path) {
     auto* ctx = static_cast<ResolverCtx*>(user);
     if (!ctx || !path)
         return {};
@@ -277,7 +277,7 @@ tour::audio::ClipHandle ResolveClip(void* user, const char* path) {
 }
 
 void TestInstances() {
-    using namespace tour::audio;
+    using namespace tour;
     AudioEngine audio;
     Config cfg{};
     cfg.deviceless = true; // deterministic offline rendering
@@ -413,7 +413,7 @@ void TestInstances() {
 // PR 3). All deterministic through the deviceless offline lane.
 // ---------------------------------------------------------------------------
 void TestReverb() {
-    using namespace tour::audio;
+    using namespace tour;
 
     // The grammar: the node flags + the bounded shape + the param
     // vocabulary.
@@ -656,7 +656,7 @@ void TestReverb() {
 // tail outlives the one-shot dry source. All offline/deterministic.
 // ---------------------------------------------------------------------------
 void TestWorldBus() {
-    using namespace tour::audio;
+    using namespace tour;
     // RAW MINIAUDIO ISOLATION FIRST: the stock sound->group->endpoint
     // configuration, outside AudioEngine (a diagnostic pin — if this
     // is silent, the bus design must change; if it rings, the engine's
@@ -925,7 +925,7 @@ void TestWorldBus() {
                 ma_node_graph* graph = ma_engine_get_node_graph(&eng);
                 ma_sound_group group;
                 ma_splitter_node split;
-                tour::audio::SchroederReverbNode reverb;
+                tour::SchroederReverbNode reverb;
                 ma_sound_group wetGain;
                 bool ok = true;
                 {
@@ -934,12 +934,12 @@ void TestWorldBus() {
                         ok = false;
                 }
                 if (ok) {
-                    tour::audio::SchroederReverbConfig rc;
+                    tour::SchroederReverbConfig rc;
                     rc.channels = 2;
                     rc.sampleRate = 48000;
                     rc.wet = 1.0f;
                     rc.wetOnly = true;
-                    if (!tour::audio::SchroederReverbInit(graph, rc, &reverb))
+                    if (!tour::SchroederReverbInit(graph, rc, &reverb))
                         ok = false;
                     else
                         ma_node_attach_output_bus(&reverb.base, 0, (ma_node*)&wetGain, 0);
@@ -998,7 +998,7 @@ void TestWorldBus() {
                 ma_node_detach_all_output_buses(&split.base);
                 ma_splitter_node_uninit(&split, nullptr);
                 ma_node_detach_all_output_buses(&reverb.base);
-                tour::audio::SchroederReverbUninit(&reverb);
+                tour::SchroederReverbUninit(&reverb);
                 ma_node_detach_all_output_buses((ma_node*)&wetGain);
                 ma_sound_group_uninit(&wetGain);
             }

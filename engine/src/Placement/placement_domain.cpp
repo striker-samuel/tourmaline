@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace tour::placement {
+namespace tour {
 using namespace ::smvk;
 
 DomainSample GridDomain::sample(StableID id, uint32_t candidateIndex) const {
@@ -202,4 +202,4 @@ DomainSample HeightfieldDomain::sample(StableID id) const {
     return s;
 }
 
-} // namespace tour::placement
+} // namespace tour

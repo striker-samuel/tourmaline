@@ -65,19 +65,19 @@ int main() {
         std::string error;
         auto cloud = tour::DefaultShapeAsset(tour::ShapeKind::PointCloud);
         glm::mat4 moved = glm::translate(glm::mat4(1.0f), glm::vec3(3, 4, 5));
-        CHECK(tour::renderer::AppendShapeDebug(cloud, moved, green, draw, error));
+        CHECK(tour::AppendShapeDebug(cloud, moved, green, draw, error));
         CHECK(draw.PointCount() == cloud.points.size());
         CHECK(draw.Points()[0].position == glm::vec3(3, 4, 5));
         CHECK(draw.Size() == 0);
         draw.Clear();
         auto spline = tour::DefaultShapeAsset(tour::ShapeKind::Spline);
         spline.segments = 4;
-        CHECK(tour::renderer::AppendShapeDebug(spline, moved, green, draw, error));
+        CHECK(tour::AppendShapeDebug(spline, moved, green, draw, error));
         CHECK(draw.Size() == 8);
         CHECK(draw.Lines()[0].a == glm::vec3(2, 4, 5));
         CHECK(draw.Lines()[7].b == glm::vec3(4, 4, 5));
         draw.Clear();
-        CHECK(!tour::renderer::AppendShapeDebug(
+        CHECK(!tour::AppendShapeDebug(
             tour::DefaultShapeAsset(tour::ShapeKind::Box),
             moved,
             green,
@@ -137,7 +137,7 @@ int main() {
     {
         std::string error;
         auto cloud = tour::DefaultShapeAsset(tour::ShapeKind::PointCloud);
-        CHECK(!tour::renderer::AppendShapeDebug(cloud, glm::mat4(1.0f), green, draw, error));
+        CHECK(!tour::AppendShapeDebug(cloud, glm::mat4(1.0f), green, draw, error));
         CHECK(draw.PointCount() == tour::DebugDrawList::MaxPoints);
         CHECK(draw.DroppedPoints() == 2); // refusal does not partially append
     }

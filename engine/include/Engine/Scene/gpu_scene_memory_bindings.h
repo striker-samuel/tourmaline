@@ -90,4 +90,4 @@ struct GpuView {
               gLeafMember + 4}}};
 }
 
-} // namespace tour::memory
+} // namespace tourory

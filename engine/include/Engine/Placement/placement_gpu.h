@@ -20,7 +20,7 @@
 #include <Engine/Placement/placement_ir.h>
 #include <Engine/Placement/placement_point.h>
 
-namespace tour::placement {
+namespace tour {
 
 // Output buffer views (HLSL: vk::BufferPointer, see placement_tile.cs.hlsl).
 struct PlacementInstanceBuffer {
@@ -504,49 +504,49 @@ struct PlacementDrawBuildPush {
 static_assert(sizeof(PlacementDrawBuildPush) == 32,
               "PlacementDrawBuildPush moved — update placement_drawbuild.cs.hlsl");
 
-} // namespace tour::placement
+} // namespace tour
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::placement::GpuFieldInstr;
-using ::tour::placement::kPlacementConMaxCells;
-using ::tour::placement::kPlacementConMaxInstances;
-using ::tour::placement::kPlacementCullAlive;
-using ::tour::placement::kPlacementCullDistance;
-using ::tour::placement::kPlacementCullFrustum;
-using ::tour::placement::kPlacementDrawBuildCsPath;
-using ::tour::placement::kPlacementFlag_HasNormals;
-using ::tour::placement::kPlacementFlag_HasUVs;
-using ::tour::placement::kPlacementIndirectStride;
-using ::tour::placement::kPlacementMaxFieldInstrs;
-using ::tour::placement::kPlacementMaxProtos;
-using ::tour::placement::kPlacementMaxTileInstances;
-using ::tour::placement::kPlacementPointTileCsPath;
-using ::tour::placement::kPlacementScatterDomain_Heightfield;
-using ::tour::placement::kPlacementScatterDomain_Mesh;
-using ::tour::placement::kPlacementScatterDomain_PointCloud;
-using ::tour::placement::kPlacementTileCsPath;
-using ::tour::placement::kPlacementTileThreads;
-using ::tour::placement::PlacementBinsGpu;
-using ::tour::placement::PlacementConParams;
-using ::tour::placement::PlacementConPush;
-using ::tour::placement::PlacementCountGpu;
-using ::tour::placement::PlacementCullPush;
-using ::tour::placement::PlacementDispatchGroups;
-using ::tour::placement::PlacementDomainParams;
-using ::tour::placement::PlacementDrawBuildPush;
-using ::tour::placement::PlacementEcoView;
-using ::tour::placement::PlacementIndirectCmd;
-using ::tour::placement::PlacementInstanceBuffer;
-using ::tour::placement::PlacementProgramView;
-using ::tour::placement::PlacementProtoRow;
-using ::tour::placement::PlacementScatterPush;
-using ::tour::placement::PlacementScatterVisPush;
-using ::tour::placement::PlacementTilePush;
-using ::tour::placement::ProgramIsGpuEvaluable;
-using ::tour::placement::ProgramUsesEcotopeMask;
-using ::tour::placement::ValidateProgramForGpu;
+using ::tour::GpuFieldInstr;
+using ::tour::kPlacementConMaxCells;
+using ::tour::kPlacementConMaxInstances;
+using ::tour::kPlacementCullAlive;
+using ::tour::kPlacementCullDistance;
+using ::tour::kPlacementCullFrustum;
+using ::tour::kPlacementDrawBuildCsPath;
+using ::tour::kPlacementFlag_HasNormals;
+using ::tour::kPlacementFlag_HasUVs;
+using ::tour::kPlacementIndirectStride;
+using ::tour::kPlacementMaxFieldInstrs;
+using ::tour::kPlacementMaxProtos;
+using ::tour::kPlacementMaxTileInstances;
+using ::tour::kPlacementPointTileCsPath;
+using ::tour::kPlacementScatterDomain_Heightfield;
+using ::tour::kPlacementScatterDomain_Mesh;
+using ::tour::kPlacementScatterDomain_PointCloud;
+using ::tour::kPlacementTileCsPath;
+using ::tour::kPlacementTileThreads;
+using ::tour::PlacementBinsGpu;
+using ::tour::PlacementConParams;
+using ::tour::PlacementConPush;
+using ::tour::PlacementCountGpu;
+using ::tour::PlacementCullPush;
+using ::tour::PlacementDispatchGroups;
+using ::tour::PlacementDomainParams;
+using ::tour::PlacementDrawBuildPush;
+using ::tour::PlacementEcoView;
+using ::tour::PlacementIndirectCmd;
+using ::tour::PlacementInstanceBuffer;
+using ::tour::PlacementProgramView;
+using ::tour::PlacementProtoRow;
+using ::tour::PlacementScatterPush;
+using ::tour::PlacementScatterVisPush;
+using ::tour::PlacementTilePush;
+using ::tour::ProgramIsGpuEvaluable;
+using ::tour::ProgramUsesEcotopeMask;
+using ::tour::ValidateProgramForGpu;
 } // namespace smvk::placement

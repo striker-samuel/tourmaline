@@ -347,7 +347,7 @@ void PrintUsage(const char* prog) {
 int main(int argc, const char* argv[]) {
     // Reserve linear-allocator virtual address space FIRST (see
     // Engine/Memory/memory.h) — before any subsystem init.
-    tour::mem::InitMemory();
+    tour::InitMemory();
     // Mute the periodic engine dashboards ([GfxProbe]/[GfxFilter]
     // view + dispatch, [exposure] record/download — SMVK_TRACE_LOG):
     // the editor's terminal is interactive and these every-N-frame
@@ -510,6 +510,6 @@ int main(int argc, const char* argv[]) {
         std::cin.get();
         return EXIT_FAILURE;
     }
-    tour::mem::ShutdownMemory(); // footprint report (used/committed/reserved)
+    tour::ShutdownMemory(); // footprint report (used/committed/reserved)
     return EXIT_SUCCESS;
 }

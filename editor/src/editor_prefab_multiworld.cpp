@@ -260,7 +260,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         m_prefab.error = "Cannot parse prefab: " + err;
         return false;
     }
-    auto newWorld = tour::mem::MakeProcess<tour::World>();
+    auto newWorld = tour::MakeProcess<tour::World>();
     tour::WorldPage& cluster = newWorld->LoadPage(*m_context);
     cluster.SetRetainUploads(true);
     addNode(cluster.m_hierarchy, -1, 0);
@@ -691,7 +691,7 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
     if (!m_prefab.world || !m_showPrefabWindow)
         return;
     if (!m_prefabRenderer) {
-        auto renderer = tour::mem::MakeProcess<engine::WorldRenderer>(*this);
+        auto renderer = tour::MakeProcess<engine::WorldRenderer>(*this);
         engine::WorldRendererConfig cfg = engine::WorldRendererConfig::All();
         cfg.ui = false;
         renderer->Configure(cfg);

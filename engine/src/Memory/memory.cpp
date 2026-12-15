@@ -14,7 +14,7 @@
 #include <cstring>
 #include <limits>
 
-namespace tour::mem {
+namespace tour {
 
 namespace {
 
@@ -239,4 +239,4 @@ void DumpStats(std::FILE* out) {
     std::fflush(out);
 }
 
-} // namespace tour::mem
+} // namespace tour
