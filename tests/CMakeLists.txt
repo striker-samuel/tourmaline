@@ -1861,3 +1861,10 @@ add_executable(ProceduralBatchRegistryTests test_gpu_scene_procedural_batches.cp
 target_include_directories(ProceduralBatchRegistryTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
 set_target_properties(ProceduralBatchRegistryTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME procedural_batch_registry_tests COMMAND ProceduralBatchRegistryTests)
+
+# Offline adaptive spatial leaf bake and conservative PVS proof contract.
+add_executable(GpuSceneLeafBakeTests test_gpu_scene_leaf_bake.cpp)
+target_include_directories(GpuSceneLeafBakeTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+target_compile_features(GpuSceneLeafBakeTests PRIVATE cxx_std_20)
+set_target_properties(GpuSceneLeafBakeTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME gpu_scene_leaf_bake_tests COMMAND GpuSceneLeafBakeTests)
