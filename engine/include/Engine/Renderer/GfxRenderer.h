@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// App-side filtered renderer: owns one gfx::State (plain data) plus the
+// App-side filtered renderer: owns one tour::State (plain data) plus the
 // filtered VS program, and concentrates all GeometryFX wiring that would
 // otherwise sprawl across main.cpp (registration, per-frame main-view
 // filtering, material-range indirect draws).
@@ -381,7 +381,7 @@ struct GfxRenderer : public smvk::IFrameRenderer {
         const SelfModuleSet& which);
 
     // Static geometry registration + the world->gfx mesh identity moved to
-    // the canonical gpu_scene_static surface (tour::gfx::RegisterWorldMeshes
+    // the canonical gpu_scene_static surface (tour::RegisterWorldMeshes
     // / UploadStaticData / GfxMeshForLod on StaticGeometry); this renderer
     // keeps only the consume side.
 

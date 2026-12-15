@@ -92,7 +92,7 @@ struct TileGenConfig {
 };
 
 // Renderer-agnostic transient draw (no RHI/gfx dependency here).
-// The app layer maps these to gfx::PushDraw or direct draws per frame.
+// The app layer maps these to tour::PushDraw or direct draws per frame.
 struct TransientDraw {
     glm::vec3 position{0.0f};
     glm::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f}; // quaternion (xyzw)
@@ -226,7 +226,7 @@ class PlacementSystem {
     // Transient per-frame feed: visible resident tiles → draws.
     // frustumTest(center, radius) returns true when kept; LOD pick via callback.
     // Scene is NEVER touched — output is a scratch vector the caller maps
-    // to gfx::PushDraw / direct draws and discards.
+    // to tour::PushDraw / direct draws and discards.
     void pushVisibleDraws(uint64_t programId,
                           const std::function<bool(const glm::vec3&, float)>& frustumTest,
                           std::vector<TransientDraw>& out) const;

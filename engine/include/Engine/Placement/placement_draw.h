@@ -40,7 +40,7 @@
 namespace tour {
 
 // VS tail push offset: the main pass' unused prevModel scratch
-// (bytes 192..224), same overlay precedent as gfx::kFilteredVsPushOffset.
+// (bytes 192..224), same overlay precedent as tour::kFilteredVsPushOffset.
 inline constexpr uint32_t kPlacementVsPushOffset = 192;
 
 // The debug re-test bit (VS-only): re-run the legacy guard-based

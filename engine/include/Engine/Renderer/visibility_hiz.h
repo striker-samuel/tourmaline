@@ -5,7 +5,7 @@
 // Renderer-neutral reversed-Z hierarchical depth-pyramid storage contract.
 // Both the GfxFilter cluster culler and the GPU-scene instance culler consume
 // this format: mip 0 is full-resolution depth and higher mips MIN-reduce.
-// Ownership, layout, and flight-buffer allocation do not depend on gfx::State.
+// Ownership, layout, and flight-buffer allocation do not depend on tour::State.
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <algorithm>

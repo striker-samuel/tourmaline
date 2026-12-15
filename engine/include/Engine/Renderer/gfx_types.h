@@ -88,7 +88,6 @@
 // The smvk::gfx namespace ALIAS at the bottom keeps every
 // smvk::gfx::* spelling resolving.
 namespace tour {
-namespace gfx {
 
 // Must match gfxfilter.hlsli GFX_CULL_*.
 typedef enum CullFlagBits {
@@ -165,7 +164,7 @@ static constexpr uint32_t kThreadsPerCluster = 128;
 //
 // THE SURVIVOR RING STAYS SEPARATELY BUDGETED (the dynamic-capacity
 // cutover's contract, docs/gfx_dynamic_capacity_gpu_default.md): draws and
-// candidate slots are runtime page-planned capacities (tour::gfx::
+// candidate slots are runtime page-planned capacities (tour::
 // PlanViewCapacity; the declared fail-closed ceilings live in
 // gfx_dynamic_capacity.h), but the filtered-index survivor ring keeps this
 // compile-time cap — growing it means growing the static index monoblock,
@@ -184,10 +183,10 @@ static constexpr uint32_t kMaxViews = 64; // mirrors kMaxRenderViews
 // the cullState counter/diag words sit at the RUNTIME suffix
 // (View::drawCapacity + 0..4) carried to the shaders through the pushes
 // — never a compile-time macro. The fail-closed ceilings survive as
-// tour::gfx::kDeclaredMaxDraws / kDeclaredMaxCandidates.)
+// tour::kDeclaredMaxDraws / kDeclaredMaxCandidates.)
 
 // GPU cluster entry (4x uvec4) moved to gpu_scene_static.h as
-// tour::gfx::ClusterConstants.
+// tour::ClusterConstants.
 
 // Per-draw frame entry. Must match HLSL GfxDraw (112 bytes).
 struct alignas(16) Draw {
@@ -376,8 +375,8 @@ struct Stats {
 // Plain state (no methods). Single instance lives in the app renderer.
 // ---------------------------------------------------------------------------
 
-// WorldPage / Mesh moved to gpu_scene_static.h (tour::gfx::Cluster /
-// tour::gfx::Mesh) — the render sidecar references them from StaticGeometry.
+// WorldPage / Mesh moved to gpu_scene_static.h (tour::Cluster /
+// tour::Mesh) — the render sidecar references them from StaticGeometry.
 
 struct View {
     glm::vec3 eye{0.0f};
@@ -434,14 +433,14 @@ struct View {
     uint64_t filteredAllocBits[smvk::limits::MaxFramesInFlight] = {};
     // RUNTIME per-(view, flight) capacities (the dynamic-capacity cutover,
     // docs/gfx_dynamic_capacity_gpu_default.md): every ring above is sized
-    // by these — page-planned from the frame's exact counts (tour::gfx::
+    // by these — page-planned from the frame's exact counts (tour::
     // PlanViewCapacity) at FinalizeView, GROW-ONLY (a smaller frame just
     // leaves the tail unused; a resize churns allocations + zero-fills).
     // The cullState slice's counter/diag words sit at the RUNTIME suffix
     // drawCapacity + 0..4 (carried to the shaders through the pushes —
     // never a compile-time macro), and the kept ring's parity regions
     // stride by candidateCapacity words. Fail-closed ceilings:
-    // tour::gfx::kDeclaredMaxDraws / kDeclaredMaxCandidates.
+    // tour::kDeclaredMaxDraws / kDeclaredMaxCandidates.
     uint32_t drawCapacity[smvk::limits::MaxFramesInFlight] = {};
     uint32_t candidateCapacity[smvk::limits::MaxFramesInFlight] = {};
 };
@@ -451,16 +450,6 @@ struct View {
 // layout (BDA style, no storage images / samplers needed). Mip 0 mirrors
 // the depth texture 1:1; mip k dims are max(1, ceil(dim / 2^k)) - i.e.
 // repeated dst = max((src + 1u) >> 1, 1u), clamped 2x2 covers odd edges.
-// Backwards-compatible names: the storage and mip layout are now owned
-// by the renderer-neutral visibility subsystem, not by gfx::State.
-inline constexpr uint32_t kHizMaxMips = tour::kHizMaxMips;
-using HizResources = tour::HizResources;
-using tour::HzbMipCount;
-using tour::HzbMipDims;
-using tour::HzbMipOffsetFloats;
-using tour::HzbReduce2x2;
-using tour::HzbTotalFloats;
-
 // Per-cluster screen-space footprint (T4). Pure-CPU mirror of the filter
 // CS math (same formulas, same conservatism); the shader duplicates them
 // in HLSL (see gfxfilter.cs.hlsl ClusterOcclusion).
@@ -484,8 +473,6 @@ ClusterFootprint ProjectClusterFootprint(const glm::vec3& worldCenter,
 
 // Compute push. Must match HLSL HzbPush in hzb.hlsli (48 bytes).
 // srcMip = kHizSrcDepth copies mip 0 from the depth texture instead.
-inline constexpr uint32_t kHizSrcDepth = tour::kHizSrcDepth;
-using HzbPush = tour::HzbPush;
 static_assert(sizeof(HzbPush) == 48);
 
 // Single-dispatch SPD HZB build (hzb_spd.cs.hlsl): one 256-lane
@@ -496,7 +483,6 @@ static_assert(sizeof(HzbPush) == 48);
 // identical output is the A/B + verify contract).
 // counter = THIS frame-in-flight's slice of the counter ring (the
 // caller resolves BDA + 16 * frameIndex at call time).
-using HzbSpdPush = tour::HzbSpdPush;
 static_assert(sizeof(HzbSpdPush) == 104);
 
 // Per-view temporal visibility sidecar (Alan Wake 2 style). Deliberately
@@ -648,7 +634,7 @@ void Destroy(State& s, smvk::RenderGraph& rg);
 
 // Mesh registration (RegisterMeshFromUpload/FromCooked), UploadStaticData
 // and ResetStaticRegistrations moved to gpu_scene_static.h (they operate on
-// tour::gfx::StaticGeometry — the static registration half — not State).
+// tour::StaticGeometry — the static registration half — not State).
 [[nodiscard]] inline uint32_t ClusterCount(const State& s) {
     return (uint32_t)s.clusters.size();
 }
@@ -733,7 +719,7 @@ void PushAndDispatchHiz(State& s,
 // Env-switch setter (call ONCE at startup; GfxRenderer::Ensure reads
 // TOURMALINE_HIZ_SPD / TOURMALINE_HIZ_SPD_VERIFY).
 void SetHizSpd(State& s, bool live, bool verify);
-// Best-effort module load (gfx::Ensure calls it like the cull-chain
+// Best-effort module load (tour::Ensure calls it like the cull-chain
 // programs; failure keeps the per-mip path).
 bool EnsureHizSpdShaders(State& s, smvk::ResourceManager& ctx, const char* csPath = kHizSpdCsPath);
 // Compute pass shell for the ONE-dispatch build: the whole pyramid in a
@@ -875,7 +861,6 @@ static_assert(sizeof(FilteredMotionPrevTail) == 16);
     return s.viewCount;
 }
 
-} // namespace gfx
 } // namespace tour
 
 // The smvk::gfx = ::tour::gfx namespace alias is declared in

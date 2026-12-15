@@ -14,7 +14,7 @@ namespace editor {
 void EditorApp::UpdateParticleSourcePreview() {
     if (!m_wysiwyg || !m_wysiwygValid || !m_world)
         return;
-    using namespace tour::particles;
+    using namespace tour;
     auto provider = [this](const std::string& type,
                            int selector,
                            std::vector<Point>& points,
@@ -85,21 +85,21 @@ void EditorApp::DrawParticleSourcePanel() {
 
     ImGui::TextDisabled("Typed points → filters → emitter. Saved with the current scene.");
     if (ImGui::Button("Painted points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::particles::kPainted);
+        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPainted);
         m_particleSourceGraph.Connect(id, 2);
         m_particleSourceSelected = id;
         AutosaveTour();
     }
     ImGui::SameLine();
     if (ImGui::Button("Terrain points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::particles::kHeightfield);
+        const uint32_t id = m_particleSourceGraph.AddSource(tour::kHeightfield);
         m_particleSourceGraph.Connect(id, 2);
         m_particleSourceSelected = id;
         AutosaveTour();
     }
     ImGui::SameLine();
     if (ImGui::Button("Placement points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::particles::kPlacement);
+        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPlacement);
         m_particleSourceGraph.Connect(id, 2);
         m_particleSourceSelected = id;
         AutosaveTour();
@@ -118,8 +118,8 @@ void EditorApp::DrawParticleSourcePanel() {
         const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
         bool edited = false;
         ImGui::SeparatorText("Inspector");
-        if (type == tour::particles::kPainted || type == tour::particles::kHeightfield ||
-            type == tour::particles::kPlacement) {
+        if (type == tour::kPainted || type == tour::kHeightfield ||
+            type == tour::kPlacement) {
             edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
             if (ImGui::Button("Insert height filter")) {
                 const uint32_t source = m_particleSourceSelected;
@@ -136,16 +136,16 @@ void EditorApp::DrawParticleSourcePanel() {
                 m_particleSourceSelected = filter;
                 edited = true;
             }
-        } else if (type == tour::particles::kHeightFilter) {
+        } else if (type == tour::kHeightFilter) {
             edited |= ImGui::DragFloat("Minimum world Y", &attrs.minY, 0.1f);
             edited |= ImGui::DragFloat("Maximum world Y", &attrs.maxY, 0.1f);
-        } else if (type == tour::particles::kEmitter) {
+        } else if (type == tour::kEmitter) {
             int renderMode = int(attrs.renderMode);
             if (ImGui::Combo("Particle render type", &renderMode, "Billboard\0Mesh instances\0")) {
                 attrs.renderMode = uint32_t(renderMode);
                 edited = true;
             }
-            if (attrs.renderMode == tour::particles::kMeshRender) {
+            if (attrs.renderMode == tour::kMeshRender) {
                 int meshBin = int(attrs.meshId);
                 if (ImGui::SliderInt(
                         "Mesh prototype bin", &meshBin, 0, int(smvk::kMeshParticlesMaxBins) - 1)) {
@@ -186,7 +186,7 @@ void EditorApp::SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const {
     for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
         const auto& a = m_particleSourceGraph.attrs.at(id);
         doc.editorSettings.emplace_back("particle.source.node." + std::to_string(id),
-                                        tour::particles::SerializeAttributes(node.type, a));
+                                        tour::SerializeAttributes(node.type, a));
     }
     for (const auto& [id, link] : m_particleSourceGraph.topology.links) {
         doc.editorSettings.emplace_back("particle.source.link." + std::to_string(id),
@@ -207,9 +207,9 @@ void EditorApp::SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const {
 
 void EditorApp::LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc) {
     m_surfaceStrokes.clear();
-    m_particleSourceGraph = tour::particles::Graph::Default();
+    m_particleSourceGraph = tour::Graph::Default();
     m_particleSourceSelected = 1;
-    tour::particles::Graph loaded;
+    tour::Graph loaded;
     bool foundGraph = false;
     for (const auto& [key, value] : doc.editorSettings) {
         const std::string nodePrefix = "particle.source.node.";
@@ -218,10 +218,10 @@ void EditorApp::LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc) {
             if (key.rfind(nodePrefix, 0) == 0) {
                 const uint32_t id = uint32_t(std::stoul(key.substr(nodePrefix.size())));
                 std::string type;
-                tour::particles::Attributes attributes;
-                if (!id || !tour::particles::ParseAttributes(value, type, attributes))
+                tour::Attributes attributes;
+                if (!id || !tour::ParseAttributes(value, type, attributes))
                     continue;
-                loaded.topology.nodes[id] = tour::particles::Graph::MakeNode(id, type);
+                loaded.topology.nodes[id] = tour::Graph::MakeNode(id, type);
                 loaded.attrs[id] = attributes;
                 foundGraph = true;
             } else if (key.rfind(linkPrefix, 0) == 0) {

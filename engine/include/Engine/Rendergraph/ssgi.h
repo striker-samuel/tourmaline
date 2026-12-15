@@ -210,7 +210,7 @@ struct Ssgi {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t mipCount = 0;
-        uint32_t mipOffsets[gfx::kHizMaxMips] = {};
+        uint32_t mipOffsets[tour::kHizMaxMips] = {};
 
         [[nodiscard]] bool Valid() const {
             return !buffer.empty() && !logical.empty() && mipCount != 0;
@@ -236,7 +236,7 @@ struct Ssgi {
             if (mipCount < 2)
                 return 0;
             uint32_t dw = 0, dh = 0;
-            gfx::HzbMipDims(width, height, 1, dw, dh);
+            tour::HzbMipDims(width, height, 1, dw, dh);
             return dw;
         }
 
@@ -262,7 +262,7 @@ struct Ssgi {
         bool Ensure(ResourceManager& ctx, RenderGraph& rg, uint32_t w, uint32_t h) {
             if (w == 0 || h == 0)
                 return false;
-            const uint32_t wantMips = gfx::HzbMipCount(w, h);
+            const uint32_t wantMips = tour::HzbMipCount(w, h);
             if (width == w && height == h && mipCount == wantMips && !buffer.empty() &&
                 !logical.empty() && !counterBuffer.empty() && !counterLogical.empty())
                 return true;
@@ -271,10 +271,10 @@ struct Ssgi {
             height = h;
             mipCount = wantMips;
             for (uint32_t m = 0; m < wantMips; ++m)
-                mipOffsets[m] = gfx::HzbMipOffsetFloats(w, h, m);
-            for (uint32_t m = wantMips; m < gfx::kHizMaxMips; ++m)
+                mipOffsets[m] = tour::HzbMipOffsetFloats(w, h, m);
+            for (uint32_t m = wantMips; m < tour::kHizMaxMips; ++m)
                 mipOffsets[m] = 0;
-            const uint32_t totalFloats = gfx::HzbTotalFloats(w, h);
+            const uint32_t totalFloats = tour::HzbTotalFloats(w, h);
             // Shader-side array cap (hzb.hlsli HZB_MAX_FLOATS): 4K-class
             // targets fit; beyond it the shader reads/writes OOB
             // (diagnosed loudly).
@@ -378,8 +378,8 @@ struct Ssgi {
             }
             const uint32_t mip = m;
             // (mipOffsets captured by value — kHizMaxMips is small)
-            uint32_t offsets[gfx::kHizMaxMips];
-            for (uint32_t k = 0; k < gfx::kHizMaxMips; ++k)
+            uint32_t offsets[tour::kHizMaxMips];
+            for (uint32_t k = 0; k < tour::kHizMaxMips; ++k)
                 offsets[k] = hzb.mipOffsets[k];
             HzbMipFrame& frame = rg.PassFrameData<HzbMipFrame>(hzbPass);
             frame.program = const_cast<ShaderProgram*>(&hzbProgram);
@@ -389,7 +389,7 @@ struct Ssgi {
             frame.fromDepth = fromDepth;
             frame.width = width;
             frame.height = height;
-            for (uint32_t k = 0; k < gfx::kHizMaxMips; ++k)
+            for (uint32_t k = 0; k < tour::kHizMaxMips; ++k)
                 frame.offsets[k] = offsets[k];
             hzbPass.SetRecordFn(&RecordHzbMip);
         }
@@ -400,7 +400,7 @@ struct Ssgi {
     // LDS cascade for mips 0..6, completion counter + last-group tail
     // for mips 7+ (see the shader header for the protocol + the release/
     // acquire barriers; a rendergraph barrier cannot order INSIDE one
-    // dispatch). Same buffer, same gfx::HzbMipOffsetFloats offsets, same
+    // dispatch). Same buffer, same tour::HzbMipOffsetFloats offsets, same
     // clamped-2x2 footprints as AddHzbMipPasses — byte-identical output
     // is the A/B contract (TOURMALINE_HZB_SPD_VERIFY compares the two
     // paths every frame while armed).
@@ -460,8 +460,8 @@ struct Ssgi {
         const uint32_t groupX = (width + 63u) / 64u;
         const uint32_t groupY = (height + 63u) / 64u;
         // (mipOffsets captured by value — kHizMaxMips is small)
-        uint32_t offsets[gfx::kHizMaxMips];
-        for (uint32_t k = 0; k < gfx::kHizMaxMips; ++k)
+        uint32_t offsets[tour::kHizMaxMips];
+        for (uint32_t k = 0; k < tour::kHizMaxMips; ++k)
             offsets[k] = hzb.mipOffsets[k];
         HzbSpdFrame& frame = rg.PassFrameData<HzbSpdFrame>(pass);
         frame.program = const_cast<ShaderProgram*>(&spdProgram);
@@ -473,7 +473,7 @@ struct Ssgi {
         frame.mipCount = mipCount;
         frame.groupX = groupX;
         frame.groupY = groupY;
-        for (uint32_t k = 0; k < gfx::kHizMaxMips; ++k)
+        for (uint32_t k = 0; k < tour::kHizMaxMips; ++k)
             frame.offsets[k] = offsets[k];
         pass.SetRecordFn(&RecordHzbSpd);
     }
@@ -541,14 +541,14 @@ struct Ssgi {
         uint32_t depthBindlessIndex = 0;
         bool fromDepth = false;
         uint32_t width = 0, height = 0;
-        uint32_t offsets[gfx::kHizMaxMips]{};
+        uint32_t offsets[tour::kHizMaxMips]{};
     };
     static void RecordHzbMip(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const HzbMipFrame& f = fc.rg->FrameData().Get<HzbMipFrame>(pd.frameSlot);
         uint32_t dw = 0, dh = 0, sw = 0, sh = 0;
-        gfx::HzbMipDims(f.width, f.height, f.mip, dw, dh);
-        gfx::HzbMipDims(f.width, f.height, f.fromDepth ? 0u : f.mip - 1u, sw, sh);
-        gfx::HzbPush push{};
+        tour::HzbMipDims(f.width, f.height, f.mip, dw, dh);
+        tour::HzbMipDims(f.width, f.height, f.fromDepth ? 0u : f.mip - 1u, sw, sh);
+        tour::HzbPush push{};
         push.hzb = f.hzbAddr;
         push.dstMip = f.mip;
         push.dstWidth = dw;
@@ -556,7 +556,7 @@ struct Ssgi {
         push.dstOffset = f.offsets[f.mip];
         push.depthTextureIndex = f.depthBindlessIndex;
         if (f.fromDepth) {
-            push.srcMip = gfx::kHizSrcDepth;
+            push.srcMip = tour::kHizSrcDepth;
             push.srcWidth = f.width;
             push.srcHeight = f.height;
             push.srcOffset = 0;
@@ -578,19 +578,19 @@ struct Ssgi {
         uint32_t width = 0, height = 0;
         uint32_t mipCount = 0;
         uint32_t groupX = 0, groupY = 0;
-        uint32_t offsets[gfx::kHizMaxMips]{};
+        uint32_t offsets[tour::kHizMaxMips]{};
     };
     static void RecordHzbSpd(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const HzbSpdFrame& f = fc.rg->FrameData().Get<HzbSpdFrame>(pd.frameSlot);
         ::smvk::profiler::GpuPassScope spdScope("SsgiHzbSPD", __FILE__, __LINE__);
-        gfx::HzbSpdPush push{};
+        tour::HzbSpdPush push{};
         push.hzb = f.hzbAddr;
         push.counter = f.counterAddr;
         push.width = f.width;
         push.height = f.height;
         push.mipCount = f.mipCount;
         push.depthTextureIndex = f.depthBindlessIndex;
-        for (uint32_t k = 0; k < gfx::kHizMaxMips; ++k)
+        for (uint32_t k = 0; k < tour::kHizMaxMips; ++k)
             push.mipOffsets[k] = f.offsets[k];
         push.groupCount = f.groupX * f.groupY;
         cmd.BindComputePipeline(*f.program);

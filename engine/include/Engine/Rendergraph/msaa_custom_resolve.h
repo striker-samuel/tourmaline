@@ -28,9 +28,9 @@ struct MsaaCustomResolve {
             // The unified shader library reader (the ShaderSwap.h
             // pattern): validates the SPIR-V magic at read time.
             if (vs.empty())
-                vs = ctx.CreateShaderModule(shaders::Read(kVs), "msaaResolveVert");
+                vs = ctx.CreateShaderModule(tour::Read(kVs), "msaaResolveVert");
             if (ps.empty())
-                ps = ctx.CreateShaderModule(shaders::Read(kPs), "msaaResolveFrag");
+                ps = ctx.CreateShaderModule(tour::Read(kPs), "msaaResolveFrag");
         } catch (...) {
             return false;
         }

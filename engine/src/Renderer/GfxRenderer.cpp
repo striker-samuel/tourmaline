@@ -467,7 +467,7 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
     }
     // Verify shadow (TOURMALINE_HIZ_SPD_VERIFY): the SPD twin into
     // this flight's hizVerify slice from the SAME seed depth the
-    // per-mip path above consumed; gfx::VerifyHizSpd byte-compares
+    // per-mip path above consumed; tour::VerifyHizSpd byte-compares
     // the two post-Execute. Both builds read the depth view and
     // write disjoint buffers — the graph orders them freely.
     if (gfx.hizSpdVerify && spdProgramOk && spdExtentOk && spdCounterOk &&

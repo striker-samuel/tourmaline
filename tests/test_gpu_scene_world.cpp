@@ -143,14 +143,14 @@ int main() {
     // A Gfx mesh registration is only legal for one indexed command when
     // its cooked cluster index intervals are contiguous and in order.
     {
-        std::vector<tour::gfx::Mesh> meshes;
-        std::vector<tour::gfx::Cluster> clusters;
-        meshes.emplace_back(tour::gfx::Mesh{0, 2});
-        tour::gfx::Cluster first{};
+        std::vector<tour::Mesh> meshes;
+        std::vector<tour::Cluster> clusters;
+        meshes.emplace_back(tour::Mesh{0, 2});
+        tour::Cluster first{};
         first.mesh = 0;
         first.indexOffset = 0;
         first.triCount = 2;
-        tour::gfx::Cluster second{};
+        tour::Cluster second{};
         second.mesh = 0;
         second.indexOffset = 6;
         second.triCount = 3;
@@ -172,7 +172,7 @@ int main() {
 
         // Native registration-time physical ranges need no GfxFilter
         // cluster scan and become visible only after index upload.
-        const std::array<tour::gfx::IndexedRange, 1> packed{{{0u, 15u}}};
+        const std::array<tour::IndexedRange, 1> packed{{{0u, 15u}}};
         IndexedGeometryTables native{};
         native.meshCount = 1u;
         native.indexBase = 16u;
@@ -202,7 +202,7 @@ int main() {
         mesh.geometry.vertexCount = 32u;
         mesh.geometry.indexCount = 9u;
         mesh.geometry.surfaces.push_back(tour::Surface{40u, 9u, 64});
-        tour::gfx::IndexedRange physical{};
+        tour::IndexedRange physical{};
         CHECK(ResolveWorldSurfaceIndexedRange(mesh, 0u, 128u, 128u, physical));
         CHECK(physical.firstIndex == 40u && physical.indexCount == 9u &&
               physical.vertexOffset == 64);
@@ -230,7 +230,7 @@ int main() {
         // all-or-nothing helper returns the surface count only when every
         // range is representable.
         mesh.geometry.surfaces.push_back(tour::Surface{49u, 3u, 64});
-        std::array<tour::gfx::IndexedRange, kMaxSubmeshesPerLod> ranges{};
+        std::array<tour::IndexedRange, kMaxSubmeshesPerLod> ranges{};
         CHECK(ResolveWorldSurfaceIndexedRanges(mesh, 128u, 128u, ranges) == 2u);
         CHECK(ranges[0].firstIndex == 40u && ranges[0].indexCount == 9u);
         CHECK(ranges[1].firstIndex == 49u && ranges[1].indexCount == 3u &&
@@ -243,7 +243,7 @@ int main() {
     // World-only resident surfaces through a suffix. One conflicting Gfx
     // alias tombstones its descriptor instead of drawing wrong geometry.
     {
-        std::vector<tour::gfx::IndexedRange> native(2);
+        std::vector<tour::IndexedRange> native(2);
         std::vector<uint8_t> conflicts(2, 0u);
         // `hasNativeSuffix` reports whether a World-only surface (no Gfx
         // meshlet id) was admitted to the suffix — the "native-only" tail the
@@ -251,8 +251,8 @@ int main() {
         // of task/mesh compatibility (a native-suffix id does NOT disable the
         // task/mesh path), so keep the polarity on the native-suffix fact.
         bool hasNativeSuffix = false;
-        const tour::gfx::IndexedRange first{40u, 9u, 64};
-        const tour::gfx::IndexedRange different{80u, 6u, 96};
+        const tour::IndexedRange first{40u, 9u, 64};
+        const tour::IndexedRange different{80u, 6u, 96};
         CHECK(RegisterNativeIndexedRange(native, conflicts, first, 0u, hasNativeSuffix) == 0u);
         CHECK(RegisterNativeIndexedRange(native, conflicts, first, 0u, hasNativeSuffix) == 0u);
         CHECK(!hasNativeSuffix);
@@ -266,7 +266,7 @@ int main() {
         CHECK(nativeOnly == 2u && native.size() == 3u && hasNativeSuffix);
         CHECK(native[nativeOnly].vertexOffset == 64);
         CHECK(RegisterNativeIndexedRange(
-                  native, conflicts, tour::gfx::IndexedRange{}, InvalidIndex, hasNativeSuffix) ==
+                  native, conflicts, tour::IndexedRange{}, InvalidIndex, hasNativeSuffix) ==
               InvalidIndex);
         native.resize(kMaxRasterDrawGroups);
         CHECK(RegisterNativeIndexedRange(
@@ -282,8 +282,8 @@ int main() {
             db.lods.Insert(Lod{sub.slot, 1u, 0.0f, LodFlagResident | LodFlagFilterable});
         const auto mesh = db.meshes.Insert(Mesh{lod.slot, 1u, 1u, MeshFlagCompleteBounds});
         CHECK(bool(sub) && bool(lod) && bool(mesh));
-        std::array<tour::gfx::Mesh, 2> gfxMeshes{tour::gfx::Mesh{0, 1}, tour::gfx::Mesh{1, 1}};
-        std::array<tour::gfx::Cluster, 2> clusters{};
+        std::array<tour::Mesh, 2> gfxMeshes{tour::Mesh{0, 1}, tour::Mesh{1, 1}};
+        std::array<tour::Cluster, 2> clusters{};
         clusters[0].mesh = 0;
         clusters[0].indexOffset = 0;
         clusters[0].triCount = 2;
@@ -309,7 +309,7 @@ int main() {
 
         // Switching descriptor discovery to the native registration table
         // preserves persistent identity, alias slots and upload revisions.
-        const std::array<tour::gfx::IndexedRange, 2> registered{{{0u, 6u}, {6u, 6u}}};
+        const std::array<tour::IndexedRange, 2> registered{{{0u, 6u}, {6u, 6u}}};
         IndexedGeometryTables nativeTables = tables;
         nativeTables.nativeRanges = registered.data();
         nativeTables.nativeRangeCount = uint32_t(registered.size());
@@ -411,7 +411,7 @@ int main() {
 
         // Native ranges for geometry IDs 3 and 4; both resolve through the
         // persistent registry into two distinct per-surface descriptors.
-        const std::array<tour::gfx::IndexedRange, 5> ranges{{
+        const std::array<tour::IndexedRange, 5> ranges{{
             {0u, 0u, 0},
             {0u, 0u, 0},
             {0u, 0u, 0},

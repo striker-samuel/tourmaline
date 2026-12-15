@@ -2388,7 +2388,7 @@ class EditorApp : public tour::App {
     std::vector<surface::Stroke> m_surfaceStrokes;
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
-    tour::particles::Graph m_particleSourceGraph = tour::particles::Graph::Default();
+    tour::Graph m_particleSourceGraph = tour::Graph::Default();
     uint32_t m_particleSourceSelected = 1;
     std::string m_particleSourceError;
     bool m_showParticleSourcePanel = false;

@@ -3155,7 +3155,7 @@ class WorldRenderer : public IRenderer {
     // Physically resident World::Surface index/vertex ranges, indexed by
     // the current registration ID. These are the indexed raster authority;
     // GfxRenderer's cluster index heap is only an optional meshlet source.
-    std::vector<tour::gfx::IndexedRange> m_gpuScenePhysicalIndexedRanges;
+    std::vector<tour::IndexedRange> m_gpuScenePhysicalIndexedRanges;
     // Revision-local IDs for World base mesh + selected resident LOD, one
     // entry per authored SURFACE. Multi-surface meshes (several primitive
     // ranges) register each surface under its own native suffix ID; the
@@ -4035,7 +4035,7 @@ class WorldRenderer : public IRenderer {
     // are allocated, from mainRenderView + the sun's direction; see
     // MakeCasterContributionView). Consumed by BOTH caster paths: the
     // direct item-level cull (RecordShadowCastersDirect) and the indirect
-    // mesh-bound discard (gfx::BeginShadowView's contributionView).
+    // mesh-bound discard (tour::BeginShadowView's contributionView).
     smvk::RenderView m_casterContributionView{};
     bool m_casterContributionViewValid = false;
     // LiSPSM (Light Space Perspective Shadow Maps) for spotlights: warp the

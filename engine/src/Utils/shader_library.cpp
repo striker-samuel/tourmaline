@@ -38,7 +38,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Vfs/vfs.h>
 
-namespace tour::shaders {
+namespace tour {
 
 // Forward: the lock-free mount core (defined with the other library
 // entries below) — InitLocked runs under Lib().mtx and must not go
@@ -311,4 +311,4 @@ std::vector<char> Read(const std::string& path) {
     return std::vector<char>(bytes.begin(), bytes.end());
 }
 
-} // namespace tour::shaders
+} // namespace tour

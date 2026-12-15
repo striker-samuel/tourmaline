@@ -1187,7 +1187,7 @@ struct World {
     // (one float4 per chart: xy = scale, zw = offset, so atlasUv =
     // chartUv * xy + zw). The runtime uploads this once per scene
     // into a GPU buffer; each draw's chart offset (see
-    // gfx::Draw::lmChartOffset, GfxDraw.misc2.x) is its mesh's base
+    // tour::Draw::lmChartOffset, GfxDraw.misc2.x) is its mesh's base
     // into the table, and the vertex shader fetches
     // xforms[base + chartId]. Rebuilt by RebuildLightmapChartTable()
     // at the end of ResolveAndFixup_pages(); lmChartVersion bumps

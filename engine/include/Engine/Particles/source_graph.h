@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace tour::particles {
+namespace tour {
 
 inline constexpr const char* kPainted = "particle.source.painted";
 inline constexpr const char* kHeightfield = "particle.source.heightfield";
@@ -302,4 +302,4 @@ inline bool ParseAttributes(const std::string& text, std::string& type, Attribut
     a = parsed;
     return true;
 }
-} // namespace tour::particles
+} // namespace tour

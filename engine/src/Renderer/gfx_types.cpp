@@ -19,7 +19,7 @@
 #include <numeric>
 #include <utility>
 
-namespace tour::gfx {
+namespace tour {
 
 // (migration compat) this TU still spells the smvk RHI names
 // unqualified (Holder/BufferHandle/ShaderProgram/ResourceManager/...),
@@ -300,13 +300,13 @@ static bool CreateSlotBuffers(ResourceManager& ctx, RenderGraph& rg, View& v) {
 // THE DYNAMIC-CAPACITY GROW STEP (the cutover's runtime leg). FinalizeView
 // calls this per (view, flight) with the frame's EXACT counts, after
 // BuildBatches, before any upload or pass recording: plan through
-// tour::gfx::PlanViewCapacity and grow every coupled ring that is too
+// tour::PlanViewCapacity and grow every coupled ring that is too
 // small (logical rebind included). Grow-only — a smaller frame leaves the
 // tail unused; shrinking would churn allocations and zero-fills for zero
 // steady-state benefit.
 //
 // Contract (docs/gfx_dynamic_capacity_gpu_default.md):
-//   - A count beyond a DECLARED bound (tour::gfx::kDeclaredMaxDraws /
+//   - A count beyond a DECLARED bound (tour::kDeclaredMaxDraws /
 //     kDeclaredMaxCandidates) or an allocation failure is a LOUD FATAL:
 //     no silent drop, no partial-frame fallback. The retired fixed-cap
 //     fatals (kMaxDraws / kMaxBatchSlots) are this check's ancestors; the
@@ -612,9 +612,6 @@ ClusterFootprint ProjectClusterFootprint(const glm::vec3& worldCenter,
     f.behindCamera = false;
     return f;
 }
-
-// SPD completion-ring layout is shared with all visibility builders.
-static constexpr uint32_t kHizSpdCounterSliceBytes = tour::kHizSpdCounterSliceBytes;
 
 bool EnsureHiz(State& s,
                ResourceManager& ctx,
@@ -991,7 +988,7 @@ void VerifyHizSpd(State& s, ResourceManager& ctx, uint32_t view) {
 
 // Registration (RegisterMeshFromUpload/FromCooked, ResetStaticRegistrations,
 // UploadStaticData + the AppendCluster/FinishMesh helpers) moved to
-// gpu_scene_static.cpp (they operate on tour::gfx::StaticGeometry).
+// gpu_scene_static.cpp (they operate on tour::StaticGeometry).
 
 // ---------------------------------------------------------------------------
 // Per-frame views
@@ -1293,4 +1290,4 @@ void DumpHzb(State& s, ResourceManager& ctx, uint32_t view) {
     }
 }
 
-} // namespace tour::gfx
+} // namespace tour

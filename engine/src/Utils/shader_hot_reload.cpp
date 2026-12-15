@@ -162,8 +162,8 @@ bool CompileAndLand(const std::string& sourceText,
     // VALIDATION: the SPIR-V magic must be sane before the bytes land
     // (a corrupt blob would surface at the library's read gate — this
     // catches it at the source, with the diagnostic).
-    if (shaders::DetectBytecode(reinterpret_cast<const uint8_t*>(spirv.data()), spirv.size()) !=
-        shaders::Bytecode::Spirv) {
+    if (tour::DetectBytecode(reinterpret_cast<const uint8_t*>(spirv.data()), spirv.size()) !=
+        tour::Bytecode::Spirv) {
         out.status = Status::Failed;
         out.diagnostic = "the compiled output failed SPIR-V"
                          " validation (truncated or wrong backend)";

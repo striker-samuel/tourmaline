@@ -28,7 +28,6 @@ struct CookedMeshlets;
 } // namespace smvk
 
 namespace tour {
-namespace gfx {
 
 // Clusters (meshlets) cap: the mesh-shader workgroup covers a WHOLE meshlet,
 // so a cluster bigger than this would drop geometry (see meshlet.h's
@@ -172,7 +171,6 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world);
     return worldMesh < s.worldMeshMap.size() && s.worldMeshMap[worldMesh] != UINT32_MAX;
 }
 
-} // namespace gfx
 } // namespace tour
 
 // COMPAT: the static-geometry registration lives in tour::gfx; the namespace
@@ -180,5 +178,5 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world);
 // gpu_scene_raster_geometry) resolving while call sites migrate to the
 // gpu_scene_static surface. Retire it as consumers move off it.
 namespace smvk {
-namespace gfx = ::tour::gfx;
+namespace gfx = ::tour;
 }

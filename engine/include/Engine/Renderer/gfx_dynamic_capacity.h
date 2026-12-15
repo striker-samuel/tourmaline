@@ -11,7 +11,7 @@
 #include <limits>
 #include <numeric>
 
-namespace tour::gfx {
+namespace tour {
 
 struct DynamicCapacity {
     uint32_t draws = 0;
@@ -161,4 +161,4 @@ inline constexpr uint32_t kDispatchAxisGroups = 65535u;
     return true;
 }
 
-} // namespace tour::gfx
+} // namespace tour

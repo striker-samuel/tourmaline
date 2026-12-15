@@ -223,7 +223,7 @@ void TestFreeListInvariants() {
 } // namespace
 
 void TestParticleSourceGraph() {
-    using namespace tour::particles;
+    using namespace tour;
     auto g = Graph::Default();
     auto provider =
         [](const std::string& type, int selector, std::vector<Point>& points, std::string& error) {
@@ -261,7 +261,7 @@ void TestParticleSourceGraph() {
 }
 
 void TestMeshParticleSourceCompilation() {
-    using namespace tour::particles;
+    using namespace tour;
     auto graph = Graph::Default();
     graph.attrs[2].renderMode = kMeshRender;
     graph.attrs[2].meshId = 3;
@@ -315,7 +315,7 @@ void TestMeshParticleSourceCompilation() {
 }
 
 void TestParticleSourceTopologyRegressions() {
-    using namespace tour::particles;
+    using namespace tour;
     // Multiple registered providers may fan into the same emitter sink.
     Graph graph = Graph::Default();
     const uint32_t custom = graph.AddSource("particle.source.mesh");

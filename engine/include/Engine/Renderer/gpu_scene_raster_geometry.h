@@ -42,7 +42,7 @@ namespace tour::gpu_scene {
                                                           uint32_t surfaceIndex,
                                                           uint64_t indexWordCapacity,
                                                           uint64_t vertexCapacity,
-                                                          tour::gfx::IndexedRange& out) noexcept {
+                                                          tour::IndexedRange& out) noexcept {
     out = {};
     if (mesh.geometry.topology != smvk::PrimitiveTopology::TriangleList ||
         surfaceIndex >= mesh.geometry.surfaces.size())
@@ -66,7 +66,7 @@ namespace tour::gpu_scene {
     const tour::StaticMesh& mesh,
     uint64_t indexWordCapacity,
     uint64_t vertexCapacity,
-    std::span<tour::gfx::IndexedRange> out) noexcept {
+    std::span<tour::IndexedRange> out) noexcept {
     const uint32_t count = static_cast<uint32_t>(mesh.geometry.surfaces.size());
     if (mesh.geometry.topology != smvk::PrimitiveTopology::TriangleList || count == 0u ||
         count > out.size() || count > kMaxSubmeshesPerLod)
@@ -89,9 +89,9 @@ namespace tour::gpu_scene {
 // task/mesh path owns them. `hasNativeSuffix` is reported so the frame can
 // submit the indexed-raster prepass alongside the task/mesh prepass only
 // when such geometry actually exists.
-[[nodiscard]] inline uint32_t RegisterNativeIndexedRange(std::vector<tour::gfx::IndexedRange>& rows,
+[[nodiscard]] inline uint32_t RegisterNativeIndexedRange(std::vector<tour::IndexedRange>& rows,
                                                          std::span<uint8_t> conflicting,
-                                                         const tour::gfx::IndexedRange& physical,
+                                                         const tour::IndexedRange& physical,
                                                          uint32_t gfxId,
                                                          bool& hasNativeSuffix) {
     if (!physical.indexCount)
@@ -119,19 +119,19 @@ namespace tour::gpu_scene {
 }
 
 // The static GfxFilter geometry tables this publisher reads: a narrow
-// pointer+count VIEW, never the whole gfx::State. Engine-facing headers do not
+// pointer+count VIEW, never the whole tour::State. Engine-facing headers do not
 // carry RHI implementation state (the R8 boundary guard in
 // tests/test_architecture.cpp); the WorldRenderer narrows its live state here.
 struct IndexedGeometryTables {
-    const tour::gfx::Mesh* meshes = nullptr;
+    const tour::Mesh* meshes = nullptr;
     uint32_t meshCount = 0;
-    const tour::gfx::Cluster* clusters = nullptr;
+    const tour::Cluster* clusters = nullptr;
     uint32_t clusterCount = 0;
     uint32_t indexBase = 0; // absolute firstIndex base of the index heap
     // Native registration-time indexed descriptors, published by the static
     // geometry owner after a successful index-heap upload. When supplied,
     // use these instead of reconstructing ranges from GfxFilter clusters.
-    const tour::gfx::IndexedRange* nativeRanges = nullptr;
+    const tour::IndexedRange* nativeRanges = nullptr;
     uint32_t nativeRangeCount = 0;
     // Physical index words in this upload's region, not total heap size.
     uint32_t nativeIndexWordCount = 0;
@@ -184,7 +184,7 @@ struct IndexedGeometryTables {
     }
     if (meshIndex >= tables.meshCount || !tables.meshes || !tables.clusters)
         return false;
-    const tour::gfx::Mesh& mesh = tables.meshes[meshIndex];
+    const tour::Mesh& mesh = tables.meshes[meshIndex];
     if (mesh.clusterCount == 0 || mesh.clusterStart > tables.clusterCount ||
         mesh.clusterCount > tables.clusterCount - mesh.clusterStart)
         return false;

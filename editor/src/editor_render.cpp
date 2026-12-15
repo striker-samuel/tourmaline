@@ -54,7 +54,7 @@ constexpr uint32_t kMaxMaterials = engine::renderer::limits::MaxMaterials;
 constexpr uint32_t kMaxLights = engine::renderer::limits::MaxSimultaneousLights;
 
 std::vector<char> LoadSpv(const char* path) {
-    return tour::shaders::Read(path);
+    return tour::Read(path);
 }
 } // namespace
 
@@ -1811,7 +1811,7 @@ void EditorApp::RecordInsetPass(smvk::LogicalImageViewHandle swapView, uint32_t 
 // ---- meshlet debug view (F4) -------------------------------------------
 // Expansion of every cooked meshlet into one shared UINT32 index buffer
 // of monoblock-absolute vertex ids (mesh-local ids + the mesh's
-// baseVertex, same rebase gfx::RegisterMeshFromCooked performs), with a
+// baseVertex, same rebase tour::RegisterMeshFromCooked performs), with a
 // per-meshlet draw range so each meshlet gets a flat stable color from
 // the meshdebug program (App's F3 view, editor port without the GPU
 // filter). Meshes without cooked meshlets draw their normal surfaces in

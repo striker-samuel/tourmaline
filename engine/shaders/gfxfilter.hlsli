@@ -38,7 +38,7 @@
 // vk::BufferPointer needs complete fixed-size types, so the arrays below
 // are declared at these sizes and the RUNTIME buffer, sized by the C++
 // planner, may be anything up to them). They are ALSO the fail-closed CPU
-// ceilings (C++ mirrors tour::gfx::kDeclaredMaxDraws /
+// ceilings (C++ mirrors tour::kDeclaredMaxDraws /
 // kDeclaredMaxCandidates, gfx_dynamic_capacity.h — keep all three in
 // lockstep): the runtime capacity NEVER exceeds them (a scene needing
 // more is a loud fatal), so dynamic indexing always stays inside the

@@ -68,7 +68,7 @@ int main(int argc, const char* argv[]) {
                      "interactive runs belong in App.\n";
         return EXIT_FAILURE;
     }
-    tour::shaders::Init();
+    tour::Init();
     // Unlike the viewer, no audio/gameplay sample extensions are attached.
     return app::RunPakApp(std::move(cfg));
 }

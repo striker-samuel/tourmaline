@@ -17,7 +17,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Renderer/gpu_scene_static.h> // tour::gfx::kMaxMeshes (streamer budget)
+#include <Engine/Renderer/gpu_scene_static.h> // tour::kMaxMeshes (streamer budget)
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/texture_loader.h>
@@ -390,7 +390,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
         // at coarse detail while the representation issues are worked through.
         const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
                                     ? uint32_t(world->meshLocations.size())
-                                    : tour::gfx::kMaxMeshes;
+                                    : tour::kMaxMeshes;
         streamer->SetMaxLoadedMeshes(budget);
         // Configurable geometry memory budget (resident VERTICES). 0 = auto
         // (85% of the static vertex arena). The vertex stride is 16 B (the
@@ -594,7 +594,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
         // at coarse detail while the representation issues are worked through.
         const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
                                     ? uint32_t(world->meshLocations.size())
-                                    : tour::gfx::kMaxMeshes;
+                                    : tour::kMaxMeshes;
         streamer->SetMaxLoadedMeshes(budget);
         // Configurable geometry memory budget (resident VERTICES). 0 = auto
         // (85% of the static vertex arena). The vertex stride is 16 B (the

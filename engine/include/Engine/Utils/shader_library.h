@@ -34,7 +34,6 @@
 
 namespace tour {
 
-namespace shaders {
 
 // The compiled-bytecode format (validated on every read).
 enum class Bytecode : uint8_t {
@@ -91,7 +90,6 @@ void Shutdown();
                            std::string& provider,
                            std::string& err);
 
-} // namespace shaders
 
 } // namespace tour
 
@@ -100,7 +98,7 @@ void Shutdown();
 // primitive) and lives in tour::shaders. The namespace ALIAS keeps
 // every existing smvk::shaders:: spelling resolving (a true alias —
 // no per-name enumeration needed); retire it as call sites migrate.
-// Canonical NEW code writes tour::shaders::Read(...).
+// Canonical NEW code writes tour::Read(...).
 namespace smvk {
-namespace shaders = ::tour::shaders;
+namespace shaders = ::tour;
 }

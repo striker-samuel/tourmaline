@@ -317,10 +317,10 @@ struct PlanarReflections {
             return true;
         try {
             if (vsModule.empty())
-                vsModule = ctx.CreateShaderModule(shaders::Read(kPlanarReflectionVs),
+                vsModule = ctx.CreateShaderModule(tour::Read(kPlanarReflectionVs),
                                                   "planarReflectionVS");
             if (psModule.empty())
-                psModule = ctx.CreateShaderModule(shaders::Read(kPlanarReflectionPs),
+                psModule = ctx.CreateShaderModule(tour::Read(kPlanarReflectionPs),
                                                   "planarReflectionPS");
         } catch (...) {
             return false; // optional feature: no shader deployment, no pass
@@ -339,10 +339,10 @@ struct PlanarReflections {
         try {
             if (captureVsModule.empty())
                 captureVsModule = ctx.CreateShaderModule(
-                    shaders::Read("content/shaders/default.vert.hlsl.spv"), "planarCaptureVS");
+                    tour::Read("content/shaders/default.vert.hlsl.spv"), "planarCaptureVS");
             if (capturePsModule.empty())
                 capturePsModule = ctx.CreateShaderModule(
-                    shaders::Read("content/shaders/planar_capture.frag.hlsl.spv"),
+                    tour::Read("content/shaders/planar_capture.frag.hlsl.spv"),
                     "planarCapturePS");
         } catch (...) {
             return false;
@@ -365,14 +365,14 @@ struct PlanarReflections {
         try {
             if (terrainVs.empty())
                 terrainVs = ctx.CreateShaderModule(
-                    shaders::Read("content/shaders/terrain.vert.hlsl.spv"), "planarTerrainVS");
+                    tour::Read("content/shaders/terrain.vert.hlsl.spv"), "planarTerrainVS");
             if (terrainFarVs.empty())
                 terrainFarVs = ctx.CreateShaderModule(
-                    shaders::Read("content/shaders/terrainfar.vert.hlsl.spv"),
+                    tour::Read("content/shaders/terrainfar.vert.hlsl.spv"),
                     "planarTerrainFarVS");
             if (terrainPs.empty())
                 terrainPs = ctx.CreateShaderModule(
-                    shaders::Read("content/shaders/planar_terrain.frag.hlsl.spv"),
+                    tour::Read("content/shaders/planar_terrain.frag.hlsl.spv"),
                     "planarTerrainPS");
         } catch (...) {
             return false;

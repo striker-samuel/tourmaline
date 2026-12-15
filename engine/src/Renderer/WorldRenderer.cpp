@@ -15672,7 +15672,7 @@ void WorldRenderer::RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly) {
                     ++skipTooManySurfaces;
                 continue;
             }
-            std::array<tour::gfx::IndexedRange, tour::gpu_scene::kMaxSubmeshesPerLod> physical{};
+            std::array<tour::IndexedRange, tour::gpu_scene::kMaxSubmeshesPerLod> physical{};
             // All-or-nothing: one unrepresentable surface drops the whole LOD
             // back to the direct path instead of skipping a primitive.
             if (tour::gpu_scene::ResolveWorldSurfaceIndexedRanges(
@@ -15733,11 +15733,11 @@ void WorldRenderer::RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly) {
 
 // Narrow GfxFilter's static geometry state into the pointer+count view the
 // GPU-scene indexed-geometry publisher consumes. The narrowing lives HERE, in
-// engine implementation code, so the public header carries no RHI/gfx::State
+// engine implementation code, so the public header carries no RHI/tour::State
 // exposure (the R8 boundary guard in tests/test_architecture.cpp).
 static tour::gpu_scene::IndexedGeometryTables GpuSceneIndexedTables(
-    const tour::gfx::State& gfx,
-    std::span<const tour::gfx::IndexedRange> physical) {
+    const tour::State& gfx,
+    std::span<const tour::IndexedRange> physical) {
     tour::gpu_scene::IndexedGeometryTables tables;
     tables.meshes = gfx.meshes.data();
     tables.meshCount = uint32_t(physical.size());
@@ -26173,7 +26173,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // The culling pyramid's twin (TOURMALINE_HIZ_SPD_VERIFY — the
     // gfx filter's MIN HZB over the seed depth): same contract, the
-    // compare lives in gfx::VerifyHizSpd (GfxRenderer::VerifyHizSpd).
+    // compare lives in tour::VerifyHizSpd (GfxRenderer::VerifyHizSpd).
     if (m_gfxRenderer.HizSpdVerifyArmed()) {
         m_gfxRenderer.ClearHizSpdVerifyArmed();
         m_host.WaitForDeviceIdle();

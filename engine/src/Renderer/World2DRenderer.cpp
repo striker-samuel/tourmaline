@@ -132,10 +132,10 @@ bool World2DRenderer::EnsureShaders(smvk::ResourceManager& ctx) {
         return true;
     try {
         if (m_vs.empty())
-            m_vs = ctx.CreateShaderModule(shaders::Read("content/shaders/world2d.vert.hlsl.spv"),
+            m_vs = ctx.CreateShaderModule(tour::Read("content/shaders/world2d.vert.hlsl.spv"),
                                           "world2dVS");
         if (m_fs.empty())
-            m_fs = ctx.CreateShaderModule(shaders::Read("content/shaders/world2d.frag.hlsl.spv"),
+            m_fs = ctx.CreateShaderModule(tour::Read("content/shaders/world2d.frag.hlsl.spv"),
                                           "world2dPS");
     } catch (...) {
         return false;

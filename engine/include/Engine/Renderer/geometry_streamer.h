@@ -52,7 +52,7 @@
 //   OUT: stage 5 (cascade-specific LOD demand) - RETIRED BY OWNER
 //        DECISION, not deferred: the GPU-driven shadow path already
 //        prunes per-view work at the MESLET/cluster level
-//        (gfx::BuildShadowList culls each view's draw list against
+//        (tour::BuildShadowList culls each view's draw list against
 //        that view's planes + the contribution sweep), and the node
 //        LOD is error-driven, so far cascades naturally receive
 //        mostly-far (already-coarse) geometry. Per-cascade LOD floors

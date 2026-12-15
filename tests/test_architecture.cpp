@@ -55,7 +55,7 @@
 //       regex form): the concrete RHI implementation vocabulary in
 //       the ENGINE-facing public headers - ResourceManager*/
 //       Swapchain*/RenderGraph*/Framebuffer* pointer types,
-//       LinearPtr<RHI-type> app members, gfx::State, and the App
+//       LinearPtr<RHI-type> app members, tour::State, and the App
 //       RHI getters. Per-(file,token) baseline, exact both ways:
 //       today's exposure is frozen; any NEW or GROWN occurrence is a
 //       review event (a deliberate baseline addition), any retired
@@ -846,7 +846,7 @@ int main() {
     }
     // R8: RHI IMPLEMENTATION-STATE EXPOSURE in the engine-facing
     // public headers (the App ownership getters + LinearPtr members,
-    // ElementFrame's Framebuffer*, GfxRenderer's gfx::State, and the
+    // ElementFrame's Framebuffer*, GfxRenderer's tour::State, and the
     // raw RHI pointer types the renderer passes around). The RHI's own
     // headers are excluded. Every (file, token) count below is the
     // frozen current state: growth or a new site is a review event,
@@ -866,7 +866,7 @@ int main() {
             {"LinearPtr<ResourceManager>", "LinearPtr<ResourceManager>"},
             {"LinearPtr<Swapchain>", "LinearPtr<Swapchain>"},
             {"LinearPtr<RenderGraph>", "LinearPtr<RenderGraph>"},
-            {"gfx::State", "gfx::State"},
+            {"tour::State", "tour::State"},
             {"ResourceManager*", "\\bResourceManager[ \\t]*\\*"},
             {"Swapchain*", "\\bSwapchain[ \\t]*\\*"},
             {"RenderGraph*", "\\bRenderGraph[ \\t]*\\*"},
@@ -897,7 +897,6 @@ int main() {
             {"Renderer/GeometryBackendTypes.h", 7, 1}, // ResourceManager*
             {"Renderer/GeometryBackendTypes.h", 9, 1}, // RenderGraph*
             {"Renderer/geometry_upload.h", 7, 1},
-            {"Renderer/WorldRenderer.h", 6, 1}, // gfx::State (material table)
             {"Renderer/WorldRenderer.h", 7, 1},
             {"Renderer/WorldRenderer.h", 8, 6},
             // DebugUiFrame (the host-owned UI service seam, #248): the
@@ -906,7 +905,8 @@ int main() {
             // exposure, reviewed at the gate.
             {"Renderer/WorldRenderer.h", 9, 1},
             {"Renderer/WorldRenderer.h", 10, 1},
-            {"Renderer/GfxRenderer.h", 6, 2}, // gfx member + State()
+            // GfxRenderer.h gfx::State rows retired: tour::gfx flattened to
+            // tour, so the gfx::State token no longer matches.
             {"Rendergraph/mipchain.h", 9, 1},
             {"Rendergraph/renderer.h", 7, 1},
             {"Rendergraph/renderer.h", 9, 1},

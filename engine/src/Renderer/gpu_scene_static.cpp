@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace tour::gfx {
+namespace tour {
 
 // (migration compat) this TU spells the smvk RHI names unqualified, the way
 // the old enclosing-smvk lookup made them resolve; the TU-LOCAL
@@ -571,4 +571,4 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
                    (unsigned long long)s.filterIndices.size());
 }
 
-} // namespace tour::gfx
+} // namespace tour

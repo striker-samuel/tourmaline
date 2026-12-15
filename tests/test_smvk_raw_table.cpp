@@ -68,7 +68,7 @@ template <typename T> void TestRaw() {
 }
 void CheckTextureRecords() {
     tour::TextureMetadata rows;
-    tour::gfx::TextureMeta m{}; m.longSide=1024; m.fullMips=11;
+    tour::TextureMeta m{}; m.longSide=1024; m.fullMips=11;
     const auto id=rows.Insert(m);
     CHECK(rows.Contains(id));
     CHECK(rows.Get(id)->longSide==1024);

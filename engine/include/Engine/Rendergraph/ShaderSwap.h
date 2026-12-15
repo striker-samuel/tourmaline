@@ -42,7 +42,7 @@ namespace smvk {
                                            std::vector<ShaderModuleHandle>& retired) {
     Holder<ShaderModuleHandle> fresh;
     try {
-        fresh = ctx.CreateShaderModule(shaders::Read(path), debugName);
+        fresh = ctx.CreateShaderModule(tour::Read(path), debugName);
     } catch (...) {
         return false; // last-known-good: the standing module stays
     }

@@ -8,7 +8,7 @@ namespace tour {
 // TextureMeta is addressed by BINDLESS slot in existing shaders. Stable
 // record handles and bindless indices differ: a future producer must keep an
 // explicit mapping rather than assume generation slots == descriptor slots.
-using TextureMetadata = smvk::table::RawTable<tour::gfx::TextureMeta,
+using TextureMetadata = smvk::table::RawTable<tour::TextureMeta,
                                               smvk::limits::MaxFramesInFlight>;
-static_assert(sizeof(tour::gfx::TextureMeta) == 8);
+static_assert(sizeof(tour::TextureMeta) == 8);
 }

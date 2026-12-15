@@ -69,7 +69,7 @@ int main(int argc, const char* argv[]) {
     const engine::RunConfig run = engine::RunConfig::Parse();
     run.Log();
     engine::RunConfig::WarnUnknown();
-    tour::shaders::Init();
+    tour::Init();
 
     app::PakAppConfig cfg;
     cfg.run = run;

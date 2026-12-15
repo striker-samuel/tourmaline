@@ -186,10 +186,10 @@ bool GameUiRenderer::EnsureShaders(smvk::ResourceManager& ctx) {
         return true;
     try {
         if (m_vs.empty())
-            m_vs = ctx.CreateShaderModule(shaders::Read("content/shaders/gameui.vert.hlsl.spv"),
+            m_vs = ctx.CreateShaderModule(tour::Read("content/shaders/gameui.vert.hlsl.spv"),
                                           "gameuiVS");
         if (m_fs.empty())
-            m_fs = ctx.CreateShaderModule(shaders::Read(m_fragmentShaderPath), "gameuiPS");
+            m_fs = ctx.CreateShaderModule(tour::Read(m_fragmentShaderPath), "gameuiPS");
     } catch (...) {
         return false;
     }
