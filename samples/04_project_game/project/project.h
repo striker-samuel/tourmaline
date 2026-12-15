@@ -27,40 +27,109 @@ using Id = std::uint64_t;
 // are a different thing entirely - Engine/Scene/entity_handle.h).
 // Implicit Id() conversion keeps the raw-id call sites
 // working; the types make cross-kind misuse a compile error.
-struct SceneKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct TextureKey { Id id = 0; constexpr operator Id() const { return id; } };
-// LUTs are project textures under luts/: they share the stable
-// texture catalog identity, but have their own typed key.
-struct LutKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct MeshKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct SoundKey { Id id = 0; constexpr operator Id() const { return id; } };
-// PROJECT-AUTHORED shader assets (the 0x5xxx range - compiled .spv the project OWNS, distinct from the ENGINE-NATIVE set engine-shaders.pak carries).
-struct ShaderKey { Id id = 0; constexpr operator Id() const { return id; } };
+struct SceneKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct TextureKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct MeshKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct SoundKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+// PROJECT-AUTHORED shader assets (the 0x5xxx range - compiled .spv the project OWNS, distinct from
+// the ENGINE-NATIVE set engine-shaders.pak carries).
+struct ShaderKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
 // GI bake SETS (the 0x6xxx range - a .givolumemanifest:
 // a baked lighting set of one or more GI volumes, loadable
 // through AssetManager::LoadGI - the runtime can blend two
 // resident sets, see docs/content_as_code.md).
-struct GiKey { Id id = 0; constexpr operator Id() const { return id; } };
+struct GiKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
 // AUTHORED AUDIO GRAPHS (the 0x7xxx range - a .audiograph:
 // the audio system's node-graph + cue asset,
 // docs/audio_graph.md - loadable through the audio facade
 // into a runtime AudioInstance handle).
-struct SpriteSetKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct StateMachineKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct NavMeshKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct ShapeKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct AudioGraphKey { Id id = 0; constexpr operator Id() const { return id; } };
+struct SpriteSetKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct StateMachineKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct NavMeshKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct ShapeKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct AudioGraphKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
 // ONE CUE of an authored audio graph: the (graph id, cue
 // ordinal) pair (the ordinal indexes the authored file's
 // cue list - project::audiocues::* below). A different
 // thing from a KEY: this names WHICH CUE, the graph key
 // names WHICH ASSET.
-struct AudioCueKey { Id graph = 0; std::uint32_t cue = 0; constexpr operator bool() const { return graph != 0; } };
+struct AudioCueKey {
+    Id graph = 0;
+    std::uint32_t cue = 0;
+    constexpr operator bool() const {
+        return graph != 0;
+    }
+};
 // (SkeletonKey / AnimationClipKey arrive with their catalog
 // buckets - the .anim asset identity kinds; the HANDLE types
 // they pair with are already in entity_handle.h.)
-struct SkeletonKey { Id id = 0; constexpr operator Id() const { return id; } };
-struct AnimationClipKey { Id id = 0; constexpr operator Id() const { return id; } };
+struct SkeletonKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
+struct AnimationClipKey {
+    Id id = 0;
+    constexpr operator Id() const {
+        return id;
+    }
+};
 
 inline constexpr Id ProjectId = 0xa100902eULL;
 inline constexpr std::string_view Name = "GameProject";
@@ -74,58 +143,49 @@ inline constexpr std::string_view Name = "GameProject";
 // paks, entry scene) - a texture repixel keeps it; the EOF
 // metadata at the bottom of this file carries the new file
 // hash instead.
-inline constexpr std::uint64_t Generation = 12ULL;
-inline constexpr std::uint64_t GeneratedAt = 1797335896ULL;
+inline constexpr std::uint64_t Generation = 10ULL;
+inline constexpr std::uint64_t GeneratedAt = 1793967263ULL;
 inline constexpr std::string_view ContentHash = "b829ad750b0e2cec";
 
 namespace scenes {
-    inline constexpr SceneKey game{0x1000ULL};
+inline constexpr SceneKey game{0x1000ULL};
 }
 
 namespace textures {
-    inline constexpr TextureKey stone{0x2000ULL};
-}
-
-namespace luts {
+inline constexpr TextureKey stone{0x2000ULL};
 }
 
 namespace meshes {
-    inline constexpr MeshKey game_2{0x3001ULL};
+inline constexpr MeshKey game_2{0x3001ULL};
 }
 
 namespace sounds {
-    inline constexpr SoundKey bells{0x4000ULL};
+inline constexpr SoundKey bells{0x4000ULL};
 }
 
-namespace shaders {
-}
+namespace shaders {}
 
-namespace gi {
-}
+namespace gi {}
 
 namespace audiographs {
-    inline constexpr AudioGraphKey forest{0x7000ULL};
+inline constexpr AudioGraphKey forest{0x7000ULL};
 }
 
-namespace spritesets {
-}
+namespace spritesets {}
 
-namespace statemachines {
-}
+namespace statemachines {}
 
-namespace navmeshes {
-}
+namespace navmeshes {}
 
-namespace shapes {
-}
+namespace shapes {}
 
 // The authored audio-graph CUES (docs/audio_graph.md):
 // each constant bundles (graph id, cue ordinal) - the
 // ordinal indexes the authored file's cue list. Feed
 // these to the audio facade's PlayCue/CrossFade.
 namespace audiocues {
-    inline constexpr AudioCueKey forest_calm {0x7000ULL, 0u};
-    inline constexpr AudioCueKey forest_storm{0x7000ULL, 1u};
+inline constexpr AudioCueKey forest_calm{0x7000ULL, 0u};
+inline constexpr AudioCueKey forest_storm{0x7000ULL, 1u};
 } // namespace audiocues
 
 // Runtime packages (plan/mount order).
@@ -136,25 +196,25 @@ struct Pak {
 
 inline constexpr std::array Paks = {
     Pak{"shared", "shared.pak"},
-    Pak{"world",  "game.pak"},
+    Pak{"world", "game.pak"},
 };
 
 // The asset KIND enum - the values are an ABI (the runtime's
 // catalog-fingerprint fold + the .tapp validation agree on
 // these bytes; zero is Nil, real kinds start at one).
 enum class AssetKind : std::uint8_t {
-    Nil          = 0,
-    Scene        = 1,
-    Texture      = 2,
-    Mesh         = 3,
-    Sound        = 4,
-    Shader       = 5,
-    Gi           = 6,
-    AudioGraph   = 7,
-    SpriteSet    = 8,
-    StateMachine = 9,
-    NavMesh      = 10,
-    Shape        = 11,
+    Nil = 0,
+    Scene = 10,
+    Mesh = 20,
+    Shape = 21,
+    Texture = 41,
+    Shader = 42,
+    SpriteSet = 43,
+    Gi = 63,
+    Sound = 100,
+    AudioGraph = 101,
+    StateMachine = 121,
+    NavMesh = 122,
 };
 
 // The FLAT TYPED CATALOG: plain compile-time POD records -
@@ -173,11 +233,11 @@ struct AssetDesc {
 };
 
 inline constexpr std::array Assets = {
-    AssetDesc{scenes::game,        AssetKind::Scene,      "content/scenes/game.tour",             ""},
-    AssetDesc{textures::stone,     AssetKind::Texture,    "content/models/game/shared/stone.png", ""},
-    AssetDesc{meshes::game_2,      AssetKind::Mesh,       "content/models/game/game.geometry",    ""},
-    AssetDesc{sounds::bells,       AssetKind::Sound,      "content/audio/bells.wav",              ""},
-    AssetDesc{audiographs::forest, AssetKind::AudioGraph, "content/audio/forest.audiograph",      ""},
+    AssetDesc{scenes::game, AssetKind::Scene, "content/scenes/game.tour", ""},
+    AssetDesc{meshes::game_2, AssetKind::Mesh, "content/models/game/game.geometry", ""},
+    AssetDesc{textures::stone, AssetKind::Texture, "content/models/game/shared/stone.png", ""},
+    AssetDesc{sounds::bells, AssetKind::Sound, "content/audio/bells.wav", ""},
+    AssetDesc{audiographs::forest, AssetKind::AudioGraph, "content/audio/forest.audiograph", ""},
 };
 
 // The SYMBOL-NAME table (compile-time query metadata; the
@@ -186,8 +246,8 @@ inline constexpr std::array Assets = {
 // are untouched; only MatchAssets reads this.
 inline constexpr std::array AssetSymbols = {
     std::string_view("game"),
-    std::string_view("stone"),
     std::string_view("game_2"),
+    std::string_view("stone"),
     std::string_view("bells"),
     std::string_view("forest"),
 };
@@ -199,7 +259,7 @@ inline constexpr std::array AssetSymbols = {
 // rows; ProjectRuntime::AttachCompiledCatalog compares them,
 // so a compiled game and its deployed content can never
 // silently disagree.
-inline constexpr std::uint64_t CatalogFingerprint = 0x284380f03692325eULL;
+inline constexpr std::uint64_t CatalogFingerprint = 0x75c770a5b56b0fc9ULL;
 
 // Compile-time lookup over the flat table (a constexpr
 // linear walk - the tables are tiny and the query is
@@ -227,7 +287,7 @@ constexpr bool Contains(Id id) {
 // reused. A runtime load of a retired id fails (the
 // compiled catalog carries no row for it).
 namespace retired {
-    inline constexpr MeshKey game{0x3000ULL};
+inline constexpr MeshKey game{0x3000ULL};
 }
 
 inline constexpr std::array RetiredIds = {
@@ -238,7 +298,8 @@ inline constexpr std::array RetiredIds = {
 // compiled row ever names one.
 constexpr bool IsRetired(Id id) {
     for (Id r : RetiredIds)
-        if (r == id) return true;
+        if (r == id)
+            return true;
     return false;
 }
 constexpr bool IsActive(Id id) {
@@ -247,76 +308,79 @@ constexpr bool IsActive(Id id) {
 
 // The catalog carrier + the compile-time query binding.
 struct AssetCatalog {
-    static constexpr auto Rows() { return Assets; }
-    static constexpr auto Symbols() { return AssetSymbols; }
+    static constexpr auto Rows() {
+        return Assets;
+    }
+    static constexpr auto Symbols() {
+        return AssetSymbols;
+    }
 };
-template<typename Key,
+template <
+    typename Key,
     ::project_pipeline::query::FixedString Pattern,
-    ::project_pipeline::query::MatchField Field
-        = ::project_pipeline::query::MatchField::Symbol>
+    ::project_pipeline::query::MatchField Field = ::project_pipeline::query::MatchField::Symbol>
 consteval auto MatchAssets() {
-    return ::project_pipeline::query::MatchAssetsImpl<
-        Key, Pattern, Field, AssetCatalog>();
+    return ::project_pipeline::query::MatchAssetsImpl<Key, Pattern, Field, AssetCatalog>();
 }
 
 } // namespace project
 
 // The kind traits (MatchAssets' typed filter).
-template<>
-struct project_pipeline::query::AssetTraits<project::SceneKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Scene; }
+template <> struct project_pipeline::query::AssetTraits<project::SceneKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Scene;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::TextureKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Texture; }
+template <> struct project_pipeline::query::AssetTraits<project::TextureKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Texture;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::MeshKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Mesh; }
+template <> struct project_pipeline::query::AssetTraits<project::MeshKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Mesh;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::SoundKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Sound; }
+template <> struct project_pipeline::query::AssetTraits<project::SoundKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Sound;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::ShaderKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Shader; }
+template <> struct project_pipeline::query::AssetTraits<project::ShaderKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Shader;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::GiKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Gi; }
+template <> struct project_pipeline::query::AssetTraits<project::GiKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Gi;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::AudioGraphKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::AudioGraph; }
+template <> struct project_pipeline::query::AssetTraits<project::AudioGraphKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::AudioGraph;
+    }
 };
 
-template<>
-struct project_pipeline::query::AssetTraits<project::SpriteSetKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::SpriteSet; }
+template <> struct project_pipeline::query::AssetTraits<project::SpriteSetKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::SpriteSet;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::StateMachineKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::StateMachine; }
+template <> struct project_pipeline::query::AssetTraits<project::StateMachineKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::StateMachine;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::NavMeshKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::NavMesh; }
+template <> struct project_pipeline::query::AssetTraits<project::NavMeshKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::NavMesh;
+    }
 };
-template<>
-struct project_pipeline::query::AssetTraits<project::ShapeKey> {
-    static constexpr bool Matches(project::AssetKind k)
-        { return k == project::AssetKind::Shape; }
+template <> struct project_pipeline::query::AssetTraits<project::ShapeKey> {
+    static constexpr bool Matches(project::AssetKind k) {
+        return k == project::AssetKind::Shape;
+    }
 };
 
 // Optional build-generated local shader reflection catalog.
@@ -334,26 +398,26 @@ struct project_pipeline::query::AssetTraits<project::ShapeKey> {
 // only what mtime+size say moved. An unknown version reads
 // as absent (a fresh scan, never a stale-cache reuse).
 //
-// generator generation=12 timestamp=1797335896
+// generator generation=10 timestamp=1793967263
 // catalog hash=b829ad750b0e2cec
 //
 // [assets]
 // asset 0x1000 path="content/scenes/game.tour" pak="world"
-//   mtime_s=1795651338 size=850 hash=fnv1a64:55364a9f54647ee5
+//   mtime_s=1793701544 size=757 hash=fnv1a64:b7b17d694f5a47b5
 // asset 0x2000 path="content/models/game/shared/stone.png" pak="shared"
-//   mtime_s=1794424151 size=73 hash=fnv1a64:c602ab332a5e2cb5
+//   mtime_s=1793447799 size=73 hash=fnv1a64:c602ab332a5e2cb5
 // asset 0x3001 path="content/models/game/game.geometry" pak="world"
-//   mtime_s=1797335895 size=7346 hash=fnv1a64:489685170f0dee2a
+//   mtime_s=1793967263 size=7582 hash=fnv1a64:5a338ff3a16333c6
 // asset 0x4000 path="content/audio/bells.wav" pak="shared"
-//   mtime_s=1794424151 size=384044 hash=fnv1a64:d88bc55f9707fc73
+//   mtime_s=1793452759 size=57644 hash=fnv1a64:72f371a17d324d66
 // asset 0x7000 path="content/audio/forest.audiograph" pak="shared"
-//   mtime_s=1794424151 size=1642 hash=fnv1a64:8c44802aff122764
+//   mtime_s=1793623253 size=1550 hash=fnv1a64:611f86fe650f7eff
 //
 // [paks]
-// pak file=""
-//   mtime_s=-1 size=0 state=missing
-// pak file=""
-//   mtime_s=-1 size=0 state=missing
+// pak file="shared-84eb45c16e76f776.pak"
+//   mtime_s=1793701499 size=59734 hash=fnv1a64:84eb45c16e76f776 state=verified
+// pak file="game-0be231047c5eb76d.pak"
+//   mtime_s=1793701499 size=10236 hash=fnv1a64:0be231047c5eb76d state=stale
 //
 // TOURMALINE-METADATA-END 1
 // =====================================================================

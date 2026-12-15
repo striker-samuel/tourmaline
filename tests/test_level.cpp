@@ -114,7 +114,7 @@ int main() {
         // u64 right after the offset column). Locate it by rebuilding with
         // a known shape instead: 1 sub, hand-forge the size huge.
         std::vector<uint8_t> forge;
-        forge.insert(forge.end(), {0x4C, 0x56, 0x4C, 0x31}); // LVL1 LE
+        forge.insert(forge.end(), {0x4C, 0x56, 0x4C, 0x32}); // LVL2 LE
         const char* n = "x";
         uint32_t nlen = 1;
         forge.insert(forge.end(), (const uint8_t*)&nlen, (const uint8_t*)&nlen + 4);
@@ -123,7 +123,7 @@ int main() {
         forge.insert(forge.end(), (const uint8_t*)&sklen, (const uint8_t*)&sklen + 4);
         uint32_t count = 1;
         forge.insert(forge.end(), (const uint8_t*)&count, (const uint8_t*)&count + 4);
-        uint32_t kind = 1;
+        uint32_t kind = static_cast<uint32_t>(PakAssetKind::Scene);
         forge.insert(forge.end(), (const uint8_t*)&kind, (const uint8_t*)&kind + 4);
         uint32_t klen = 1;
         forge.insert(forge.end(), (const uint8_t*)&klen, (const uint8_t*)&klen + 4);
@@ -133,7 +133,7 @@ int main() {
         forge.insert(forge.end(), (const uint8_t*)&size, (const uint8_t*)&size + 8);
         forge.push_back(0xAB);
         Check(!ParseLevelBlob(forge, lv), "level.reject-oversize");
-        // Bad kind (0 or > 10): reuse the forge with kind=99.
+        // Bad kind (reserved gap): reuse the forge with kind=99.
         forge.clear();
         forge.insert(forge.end(), {0x4C, 0x56, 0x4C, 0x31});
         forge.insert(forge.end(), (const uint8_t*)&nlen, (const uint8_t*)&nlen + 4);

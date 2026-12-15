@@ -56,16 +56,16 @@ struct KindRows {
 std::array<KindRows, 11> Kinds(const ProjectCatalog& c) {
     return {{
         {"SCENE", "TOUR_C_KIND_SCENE", &c.scenes},
-        {"TEXTURE", "TOUR_C_KIND_TEXTURE", &c.textures},
         {"MESH", "TOUR_C_KIND_MESH", &c.meshes},
-        {"SOUND", "TOUR_C_KIND_SOUND", &c.sounds},
+        {"SHAPE", "TOUR_C_KIND_SHAPE", &c.shapes},
+        {"TEXTURE", "TOUR_C_KIND_TEXTURE", &c.textures},
         {"SHADER", "TOUR_C_KIND_SHADER", &c.shaders},
-        {"GI", "TOUR_C_KIND_GI", &c.gi},
-        {"AUDIOGRAPH", "TOUR_C_KIND_AUDIOGRAPH", &c.audiographs},
         {"SPRITESET", "TOUR_C_KIND_SPRITESET", &c.spritesets},
+        {"GI", "TOUR_C_KIND_GI", &c.gi},
+        {"SOUND", "TOUR_C_KIND_SOUND", &c.sounds},
+        {"AUDIOGRAPH", "TOUR_C_KIND_AUDIOGRAPH", &c.audiographs},
         {"STATEMACHINE", "TOUR_C_KIND_STATEMACHINE", &c.statemachines},
         {"NAVMESH", "TOUR_C_KIND_NAVMESH", &c.navmeshes},
-        {"SHAPE", "TOUR_C_KIND_SHAPE", &c.shapes},
     }};
 }
 

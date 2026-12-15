@@ -52,9 +52,9 @@ class DiffTests(unittest.TestCase):
 
     def manifest(self, folder, pak_name, payload=b"same", scene="main"):
         (folder / pak_name).write_bytes(pak_bytes([
-            (11, "audio/signal.wav", payload),
-            (15, "#ids", ids_blob([(0x1001, 1, "world.tour", scene),
-                                   (0x1002, 2, "textures/base.ktx", "")]))]))
+            (pak_browser.KIND_BY_NAME["Sound"], "audio/signal.wav", payload),
+            (pak_browser.KIND_BY_NAME["Identity"], "#ids", ids_blob([(0x1001, pak_browser.CATALOG_KIND_BY_NAME["scene"], "world.tour", scene),
+                                   (0x1002, pak_browser.CATALOG_KIND_BY_NAME["texture"], "textures/base.ktx", "")]))]))
         release = folder / "game.tapp"
         release.write_text(f"appmanifest 2\nentry {pak_name} {scene}\n[paks]\n{pak_name}\n")
         return release
