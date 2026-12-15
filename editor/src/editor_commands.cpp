@@ -7688,7 +7688,11 @@ uint32_t EditorApp::EnsureDefaultMaterial() {
     return worldIdx;
 }
 
-bool EditorApp::PaintTerrainAt(const glm::vec3& origin, const glm::vec3& dir) {
+bool EditorApp::PaintTerrainAt(const glm::vec3& origin,
+                               const glm::vec3& dir,
+                               float strengthScale,
+                               float radiusScale,
+                               bool penEraser) {
     const uint32_t group = TerrainGroupOf(m_selected);
     if (group == UINT32_MAX)
         return false;
@@ -7700,16 +7704,21 @@ bool EditorApp::PaintTerrainAt(const glm::vec3& origin, const glm::vec3& dir) {
     if (!smvk::placement::TerrainRaycast(it->second.data.heights, origin, dir, 5000.0f, t))
         return false;
     const glm::vec3 hit = origin + dir * t;
+    int op = std::clamp(m_paintOp, 0, 3);
+    if (penEraser && op == 0)
+        op = 1;
+    else if (penEraser && op == 1)
+        op = 0;
     static const char* kOps[] = {"raise", "lower", "flatten", "smooth"};
     EditCmd c{};
     c.verb = EditVerb::TerrainPaint;
     c.node = group;
-    c.terrainOp = kOps[std::clamp(m_paintOp, 0, 3)];
-    c.vec4 = glm::vec4(hit.x, hit.z, m_paintRadius, 0.0f);
+    c.terrainOp = kOps[op];
+    c.vec4 = glm::vec4(hit.x, hit.z, m_paintRadius * std::clamp(radiusScale, 0.05f, 4.0f), 0.0f);
     // Flatten pulls toward the height under the cursor (intuitive default).
-    if (m_paintOp == 2)
+    if (op == 2)
         c.vec4.w = it->second.data.heights.sampleHeight(hit.x, hit.z);
-    c.number = double(m_paintStrength);
+    c.number = double(m_paintStrength * std::clamp(strengthScale, 0.0f, 4.0f));
     Do(c);
     return true;
 }

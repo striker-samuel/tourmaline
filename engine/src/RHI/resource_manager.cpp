@@ -298,6 +298,15 @@ bool ResourceManager::DownloadDataFromImage(ImageHandle src,
                                             size_t size) {
     return impl_->vulkan.DownloadDataFromImage(src, currentLayout, out, size);
 }
+uint64_t ResourceManager::SubmitDepthPixelDownload(ImageHandle src,
+                                                   ImageLayout currentLayout,
+                                                   uint32_t x,
+                                                   uint32_t y) {
+    return impl_->vulkan.SubmitDepthPixelDownload(src, currentLayout, x, y);
+}
+bool ResourceManager::PollDepthPixelDownload(uint64_t ticket, float& depth) {
+    return impl_->vulkan.PollDepthPixelDownload(ticket, depth);
+}
 bool ResourceManager::RecordSnapshotImageCopy(void* nativeCmd,
                                               ImageHandle src,
                                               BufferHandle dst,

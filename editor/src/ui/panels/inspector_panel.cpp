@@ -87,7 +87,8 @@ void EditorApp::DrawInspector() {
         DrawWorldPanel();
         return;
     }
-    if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size()) {
+    if (!m_world || m_selected == UINT32_MAX ||
+        m_selected >= m_world->m_hierarchy.hierarchy.size()) {
         ImGui::TextDisabled("Nothing selected.");
         ImGui::TextWrapped(
             "Click a mesh in the viewport or pick a node in the outliner. "
@@ -807,10 +808,13 @@ void EditorApp::DrawInspector() {
                         64.0f,
                         "%.2f",
                         "The per-stamp height delta scale");
+            ImGui::Checkbox("Pen pressure to strength", &m_penPressureToStrength);
+            ImGui::SameLine();
+            ImGui::Checkbox("Pen pressure to radius", &m_penPressureToRadius);
             DrawBrushPresetControls(false);
             if (attr::Check("Paint mode",
                             &m_paintTerrain,
-                            "While on, LMB in a 3D viewport paints the "
+                            "While on, a mouse or pen in a 3D viewport paints the "
                             "selected terrain instead of picking. Each stamp "
                             "is one undoable command; paint persists as tour "
                             "terrainPaint verbs (deterministic replay).")) {

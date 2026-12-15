@@ -6,5 +6,9 @@ repos:
         entry: clang-format -i --style=file
         language: system
         files: \.(c|cc|cpp|cxx|h|hh|hpp|hxx)$
-        exclude: ^(external/|build/|out/|third_party/)
+        # Generated catalogs are excluded: <Name>_ids emits them width-aligned
+        # (AGENTS.md, "The generated project.h") and every build overwrites
+        # hand edits, so formatting one reformats text the generator will
+        # rewrite - pure churn, and the width alignment is the contract.
+        exclude: ^(external/|build/|out/|third_party/|samples/[^/]+/project/project[^/]*\.h$|templates/[^/]+/project/project[^/]*\.h$)
         require_serial: true

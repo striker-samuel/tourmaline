@@ -498,10 +498,8 @@ class Input {
                 pen_.id = e.penId;
                 pen_.inProximity = true;
             }
-            if (e.type != input::EventType::PenAxis) {
-                pen_.x = e.x;
-                pen_.y = e.y;
-            }
+            pen_.x = e.x;
+            pen_.y = e.y;
             if (e.type == input::EventType::PenDown) {
                 penPressed_ |= !pen_.down;
                 pen_.down = true;

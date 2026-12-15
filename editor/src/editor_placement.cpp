@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <sstream>
+#include <utility>
 
 namespace editor::placement {
 namespace {
@@ -833,47 +834,78 @@ uint64_t EditorDoc::addGraph(const std::string& name) {
     active = id;
     return id;
 }
+namespace {
+std::string SerializeSnapshot(const EditorDoc& doc);
+}
 void EditorDoc::pushUndo() {
-    std::string snap;
-    for (const auto& [gid, g] : graphs) {
-        snap += "G " + std::to_string(gid) + " " + g.name + "\n";
-        snap += SerializeGraph(g);
-    }
-    snap += "A " + std::to_string(active) + "\n";
-    if (!undoStack.empty() && undoPos >= 0 && undoStack[(size_t)undoPos] == snap)
-        return; // no change
-    undoStack.resize((size_t)(undoPos + 1));
-    undoStack.push_back(snap);
-    if (undoStack.size() > 50)
+    std::string snap = SerializeSnapshot(*this);
+    // Widget activation can call pushUndo before the user changes anything;
+    // keep the redo branch intact for that no-op case. A real branch is
+    // discarded here when its before-state differs from the current entry.
+    if (undoPos >= 0 && undoPos < (int)undoStack.size() && undoStack[(size_t)undoPos] == snap)
+        return;
+    if (undoPos + 1 < (int)undoStack.size())
+        undoStack.resize((size_t)(undoPos + 1));
+    undoStack.push_back(std::move(snap));
+    if (undoStack.size() > 50) {
         undoStack.erase(undoStack.begin());
+        --undoPos;
+    }
     undoPos = (int)undoStack.size() - 1;
 }
 namespace {
-// Restores snapshot text (G/A envelope + per-graph SerializeGraph blocks)
-// into graphs/active/nextGraph. Returns false on corrupt input (leaves
-// outputs untouched).
+std::string SnapshotFloat(float value) {
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%.9g", (double)value);
+    return buffer;
+}
+
+std::string SerializeSnapshot(const EditorDoc& doc) {
+    std::string snap;
+    for (const auto& [gid, graph] : doc.graphs) {
+        snap += "G " + std::to_string(gid) + " " + graph.name + "\n";
+        snap += SerializeGraph(graph);
+    }
+    snap += "A " + std::to_string(doc.active) + "\n";
+    for (const auto& [gid, stamps] : doc.paintStamps)
+        for (const PaintStamp& stamp : stamps)
+            snap += "T " + std::to_string(gid) + " " + SnapshotFloat(stamp.x) + " " +
+                    SnapshotFloat(stamp.z) + " " + SnapshotFloat(stamp.radius) + " " +
+                    SnapshotFloat(stamp.opacity) + " " + (stamp.erase ? "1\n" : "0\n");
+    return snap;
+}
+
+// Restores snapshot text (G/A envelope, graph blocks and T paint stamps)
+// into the full placement document. Returns false on corrupt input and
+// leaves outputs untouched.
 bool RestoreSnapshot(const std::string& snap,
                      std::map<uint64_t, GraphDoc>& graphs,
+                     std::map<uint64_t, std::vector<PaintStamp>>& paintStamps,
                      uint64_t& active,
                      uint64_t& nextGraph) {
     std::map<uint64_t, GraphDoc> g;
+    std::map<uint64_t, std::vector<PaintStamp>> stamps;
     uint64_t act = 0;
+    bool hasActive = false;
     std::istringstream in(snap);
     std::string line, block;
     uint64_t gid = 0;
     bool inGraph = false;
-    auto flush = [&]() {
+    auto flush = [&]() -> bool {
         if (!inGraph)
-            return;
+            return true;
         GraphDoc d;
-        if (ParseGraph(block, d))
-            g[gid] = d;
+        if (!ParseGraph(block, d))
+            return false;
+        g[gid] = std::move(d);
         block.clear();
         inGraph = false;
+        return true;
     };
     while (std::getline(in, line)) {
         if (line.rfind("G ", 0) == 0) {
-            flush();
+            if (!flush())
+                return false;
             std::istringstream h(line.substr(2));
             if (!(h >> gid))
                 return false;
@@ -884,21 +916,37 @@ bool RestoreSnapshot(const std::string& snap,
             block = "N " + nm + "\n"; // ParseGraph expects the N-name line
             inGraph = true;
         } else if (line.rfind("A ", 0) == 0) {
-            flush();
+            if (!flush())
+                return false;
             try {
                 act = std::stoull(line.substr(2));
             } catch (...) {
                 return false;
             }
+            hasActive = true;
+        } else if (line.rfind("T ", 0) == 0) {
+            if (!flush())
+                return false;
+            std::istringstream row(line.substr(2));
+            uint64_t gid = 0;
+            PaintStamp stamp;
+            int erase = 0;
+            if (!(row >> gid >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
+                (erase != 0 && erase != 1))
+                return false;
+            stamp.erase = erase != 0;
+            stamps[gid].push_back(stamp);
         } else if (inGraph && !line.empty()) {
             block += line + "\n";
         }
     }
-    flush();
-    if (g.empty())
+    if (!flush())
+        return false;
+    if (!hasActive)
         return false;
     graphs = g;
-    active = g.contains(act) ? act : g.begin()->first;
+    paintStamps = std::move(stamps);
+    active = g.contains(act) ? act : (g.empty() ? 0 : g.begin()->first);
     uint64_t mx = 0;
     for (const auto& [id, d] : graphs)
         mx = std::max(mx, id);
@@ -907,14 +955,37 @@ bool RestoreSnapshot(const std::string& snap,
 }
 } // namespace
 bool EditorDoc::undo() {
+    if (undoStack.empty()) {
+        undoStack.push_back(SerializeSnapshot(*this));
+        undoPos = 0;
+        return false;
+    }
+
+    // pushUndo() is called before each edit, so the live post-edit state is
+    // not in the stack yet. Capture it here as the redo state, then restore
+    // the immediately preceding snapshot.
+    const std::string current = SerializeSnapshot(*this);
+    if (undoPos < 0 || undoPos >= (int)undoStack.size())
+        undoPos = (int)undoStack.size() - 1;
+    if (undoStack[(size_t)undoPos] != current) {
+        undoStack.resize((size_t)(undoPos + 1));
+        undoStack.push_back(current);
+        if (undoStack.size() > 50) {
+            undoStack.erase(undoStack.begin());
+            --undoPos;
+        }
+        undoPos = (int)undoStack.size() - 1;
+    }
     if (undoPos <= 0)
         return false;
     std::map<uint64_t, GraphDoc> g;
+    std::map<uint64_t, std::vector<PaintStamp>> stamps;
     uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos - 1)], g, a, ng))
+    if (!RestoreSnapshot(undoStack[(size_t)(undoPos - 1)], g, stamps, a, ng))
         return false;
     --undoPos;
     graphs = g;
+    paintStamps = std::move(stamps);
     active = a;
     nextGraph = ng;
     preview.dirty = true;
@@ -926,11 +997,13 @@ bool EditorDoc::redo() {
     if (undoPos + 1 >= (int)undoStack.size())
         return false;
     std::map<uint64_t, GraphDoc> g;
+    std::map<uint64_t, std::vector<PaintStamp>> stamps;
     uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos + 1)], g, a, ng))
+    if (!RestoreSnapshot(undoStack[(size_t)(undoPos + 1)], g, stamps, a, ng))
         return false;
     ++undoPos;
     graphs = g;
+    paintStamps = std::move(stamps);
     active = a;
     nextGraph = ng;
     preview.dirty = true;

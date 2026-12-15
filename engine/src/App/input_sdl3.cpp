@@ -274,6 +274,8 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, input::Event& out) {
         out.penId = static_cast<input::PenId>(src.paxis.which);
         out.penAxis = static_cast<input::PenAxis>(src.paxis.axis);
         out.penValue = src.paxis.value;
+        out.x = src.paxis.x;
+        out.y = src.paxis.y;
         return true;
     case SDL_EVENT_PEN_BUTTON_DOWN:
     case SDL_EVENT_PEN_BUTTON_UP:

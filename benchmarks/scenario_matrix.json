@@ -2,7 +2,9 @@
   "schema_version": 1,
   "scenarios": [
     "sponza-atrium",
-    "bistro-gi-atrium"
+    "bistro-gi-atrium",
+    "sponza-grid32-overlook",
+    "bistro-grid32-overlook"
   ],
   "setups": [
     {
@@ -17,6 +19,14 @@
       "mode": "bench",
       "env": {
         "TOURMALINE_MESH": "0"
+      }
+    },
+    {
+      "name": "release-legacy-direct",
+      "exe": "out/build/x64-Release/App",
+      "mode": "bench",
+      "env": {
+        "TOURMALINE_GPU_SCENE_RASTER": "0"
       }
     }
   ]

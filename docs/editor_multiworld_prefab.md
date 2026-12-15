@@ -12,7 +12,7 @@ Open a parent \`.tour\` scene, then choose any of these routes:
 
 The second window initially docks **beside** the parent world's central stage (when there is enough room and the editor is in the single viewport layout). Use **Float pane** to detach it; **Dock pane** to return. The parent and prefab viewports are independent and both remain visible. Small windows and quad view use a floating prefab window.
 
-The prefab window has its **own** scene hierarchy, selected node, orbit camera, editable local TRS, undo/redo, Save and Revert controls. The parent editor's outliner, selection, scene undo stack, camera and source document are untouched.
+The prefab window has its **own** scene hierarchy, selected node, orbit camera, editable local TRS, undo/redo, Save and Revert controls. The parent editor's outliner, selection, scene undo stack, camera and source document are untouched. Only nodes owned by the opened source page are editable in this pane; nested reference content is read-only here and can be opened as its own prefab.
 
 ## Ownership and renderer lifecycle
 
@@ -47,13 +47,13 @@ The in-memory preview is explicitly **not** a parent \`.tour\` command, so savin
 
 For safety, each touched parent node records an original pose and the exact last preview pose. If the parent edits that node independently, the preview stops claiming it and never rolls it back later. If there are explicit instance TRS overrides, those win. The headless policy lives in \`editor/src/editor_prefab_sync.h\` and has CPU regression coverage.
 
-**Definition Save** writes the *prefab source* \`.tour\` only, via a same-directory staging file and atomic replacement. On success the displayed pose is the new saved baseline. A subsequent Revert restores that saved state; Save does not write a parent instance override.
+**Definition Save** writes the *prefab source* \`.tour\` only, via a same-directory staging file and atomic replacement. It compares a byte fingerprint from load against the current source both before staging and immediately before replacement; a concurrent external edit blocks the save instead of being overwritten. On success the displayed pose is the new saved baseline. A subsequent Revert restores that saved state; Save does not write a parent instance override.
 
 ## UI and authoring
 
 - In the prefab pane, select a source node from its own hierarchy.
 - Edit **Translate**, **Rotate (XYZ degrees)** or **Scale** with ImGui drag controls. Edits synchronize live during dragging, not only when Save is clicked.
-- On drag completion, append the corresponding existing \`smvk::tour::Verb::SetTranslate\`, \`SetRotate\`, or \`SetScale\` command in the prefab's source document (cluster-space index and stable name).
+- On drag completion, append the corresponding existing \`smvk::tour::Verb::SetTranslate\`, \`SetRotate\`, or \`SetScale\` command in the prefab's source document (resolved source-page cluster index and stable name).
 - Undo/Redo capture isolated source document + source local transform snapshots, then reapply or revert live changes across matching parent occurrences.
 - Revert restores the saved source and every previewed parent node still at the pose this editor had written. Closing a clean prefab releases its GPU World. A successful Save preserves the new source pose in all affected parent occurrences.
 

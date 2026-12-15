@@ -34,18 +34,18 @@
 // Engine/Renderer/static_vertex_heap.h (the RHI handles + a CPU arena
 // replacing the VmaVirtualBlocks — the whole load stack now compiles
 // against both backends).
-#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/ray_tracing_tlas_policy.h>
+#include <Engine/Renderer/static_vertex_heap.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <span>
 #include <string_view>
-#include <array>
-#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -953,7 +953,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     [[nodiscard]] bool SupportsOpacityMicromaps() const;
     [[nodiscard]] bool BuildOpacityMicromaps(std::span<const RayTracingInstance> uniqueGeometry);
     [[nodiscard]] bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
-                                            bool allowTlasRefit, uint64_t textureRevision);
+                                            bool allowTlasRefit,
+                                            uint64_t textureRevision);
     [[nodiscard]] bool RayTracingWorldReady() const {
         return rtWorldReady_;
     }
@@ -1070,6 +1071,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // does not write sync states back; Undefined would discard the
     // contents on transition). Transitions to TRANSFER_SRC and back.
     bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    uint64_t SubmitDepthPixelDownload(ImageHandle src,
+                                      ImageLayout currentLayout,
+                                      uint32_t x,
+                                      uint32_t y);
+    bool PollDepthPixelDownload(uint64_t ticket, float& depth);
     // Record a non-blocking RGBA8 image -> device-local capture-buffer copy
     // in the rendergraph's own command buffer. The caller must declare
     // TransferSrcOptimal/TransferRead on the image through graph hints;
@@ -1368,6 +1374,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // screenshots) must not clobber these bytes.
     BufferHandle m_asyncStaging{};
     VkDeviceSize m_asyncStagingSize = 0;
+    BufferHandle m_depthPixelStaging{};
+    TimelinePoint m_depthPixelTicket{};
+    Format m_depthPixelFormat = Format::Undefined;
+    VkDeviceSize m_depthPixelBytes = 0;
     uint64_t m_asyncReadbackTicket = 0; // 0 = slot free
     VkSemaphore m_asyncReadbackSemaphore = VK_NULL_HANDLE;
     VkDeviceSize m_asyncReadbackBytes = 0;

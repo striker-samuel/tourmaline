@@ -587,6 +587,12 @@ class EditorApp : public tour::App {
                                     float mouseX,
                                     float mouseY,
                                     smvk::Extent2D extent) const;
+    bool UnprojectViewportDepthPoint(float x,
+                                     float y,
+                                     float depth,
+                                     const glm::mat4& viewProj,
+                                     glm::vec2 viewportSize,
+                                     glm::vec3& point) const;
     // Screen-space gizmo-marker pick (lights, GI volume centers, cubemap
     // pins — nodes with no mesh to raycast): nearest marker within the
     // pixel threshold, X-ray semantics (wins over mesh hits). Honors the
@@ -628,6 +634,18 @@ class EditorApp : public tour::App {
         // node falls back to orbit until it comes back).
         int boundNode = -1;
     };
+
+    struct BrushPointerInput {
+        int viewport = 0;
+        float screenX = 0.0f, screenY = 0.0f;
+        float x = 0.0f, y = 0.0f; // viewport-local pixels
+        float pressure = 1.0f;
+        bool pen = false;
+        bool eraser = false;
+        bool inViewport = false;
+        bool pressed = false, held = false, released = false;
+    };
+    BrushPointerInput GetBrushPointerInput() const;
     std::vector<EditorCam> m_editorCams; // Persp + Top + Side + Front defaults
     EditorViewport m_viewports[kMaxViewports];
     int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
@@ -877,6 +895,13 @@ class EditorApp : public tour::App {
     // ---- UI (editor_ui.cpp) ----
     void DrawUI(smvk::Extent2D targetExtent);
     void DrawMenuBar();
+    void DrawCommandPalette();
+    void RunCommandPaletteAction(int action);
+    bool m_commandPaletteOpen = false;
+    bool m_commandPaletteRequest = false;
+    char m_commandPaletteFilter[128]{};
+    std::string m_commandPaletteLastFilter;
+    int m_commandPaletteSelected = 0;
     void DrawIntersectionToolsWindow();
     // ---- tool topbar (tabbed toolbar below the menu bar) --------------
     // Ribbon-lite: a tab strip of TOOL TYPES (Select / Transform /
@@ -1369,20 +1394,49 @@ class EditorApp : public tour::App {
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
+    bool m_penPressureToStrength = true;
+    bool m_penPressureToRadius = true;
     bool m_paintScatter = false;
     bool m_eraseScatter = false;
     float m_scatterBrushRadius = 10.0f;
     float m_scatterBrushStrength = 0.8f;
     float m_scatterBrushSpacing = 0.25f;
     glm::vec2 m_scatterPaintLast{-1e9f, -1e9f};
-    bool PaintScatterAt(const glm::vec3& origin, const glm::vec3& dir);
+    glm::vec3 m_scatterScreenPoint{0.0f};
+    int m_scatterScreenPointViewport = -1;
+    bool m_scatterScreenPointValid = false;
+    glm::vec2 m_scatterDepthSamplePixel{-1e9f, -1e9f};
+    int m_scatterDepthSampleViewport = -1;
+    uint64_t m_scatterDepthSampleFrame = 0;
+    bool m_scatterDepthHasSample = false;
+    bool m_scatterDepthCacheValid = false;
+    uint64_t m_scatterDepthTicket = 0;
+    int m_scatterDepthPendingViewport = -1;
+    glm::vec2 m_scatterDepthPendingPixel{0.0f};
+    glm::vec2 m_scatterDepthPendingViewportSize{0.0f};
+    glm::mat4 m_scatterDepthPendingViewProj{1.0f};
+    float m_scatterDepthPendingStrengthScale = 1.0f;
+    float m_scatterDepthPendingRadiusScale = 1.0f;
+    bool m_scatterDepthPendingEraser = false;
+    bool m_scatterStrokeReleasePending = false;
+    bool m_scatterStrokeDirty = false;
+    bool PaintScatterAt(const glm::vec3& hit,
+                        float strengthScale = 1.0f,
+                        float radiusScale = 1.0f,
+                        bool penEraser = false);
+    void StampScatterHit(const glm::vec3& hit, float strengthScale, float radiusScale, bool eraser);
+    void ResolveScatterDepthSample();
     void EnsureScatterMaskGraph();
     char m_terrainPresetName[64] = "Custom Terrain";
     char m_scatterPresetName[64] = "Custom Scatter";
     // Shared .brushpreset asset picker for sculpting and PlacementGraph.
     void DrawBrushPresetControls(bool scatter);
     glm::vec2 m_paintLast{-1e9f, -1e9f}; // world XZ of last drag stamp
-    bool PaintTerrainAt(const glm::vec3& origin, const glm::vec3& dir);
+    bool PaintTerrainAt(const glm::vec3& origin,
+                        const glm::vec3& dir,
+                        float strengthScale = 1.0f,
+                        float radiusScale = 1.0f,
+                        bool penEraser = false);
     // ---- material editor (right-dock tab) ----
     // Lists materials + their textures; textures can be added as file
     // path refs (KTX2 loaded into the cluster texture pool, path kept
@@ -2329,28 +2383,17 @@ class EditorApp : public tour::App {
     // meshes (>200k tris).
     bool ExtractPlacementMesh(uint32_t worldNode, smvk::placement::PlacementMeshData& out) const;
     placement::EditorDoc m_placement;
-    // Fast viewport surface-sketching. The sample points are stored in
-    // the hit object\'s local coordinates and keyed by persisted UUID.
-    bool m_surfaceBrushEnabled = false;
-    bool m_surfaceDrawing = false;
-    int m_surfaceViewport = 0;
-    float m_surfaceSpacingPx = 12.0f;
-    glm::vec2 m_surfaceLastPx{-1e9f};
-    surface::Mode m_surfaceMode = surface::Mode::Spline;
-    surface::Stroke m_surfaceActive;
+    // Legacy surface samples load for existing PointCloud graphs, but no
+    // mesh-surface brush authoring state or input path remains.
     std::vector<surface::Stroke> m_surfaceStrokes;
-    std::vector<surface::Stroke> m_surfaceRedo;
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
     tour::particles::Graph m_particleSourceGraph = tour::particles::Graph::Default();
     uint32_t m_particleSourceSelected = 1;
     std::string m_particleSourceError;
+    bool m_showParticleSourcePanel = false;
+    void DrawParticleSourcePanel();
     void UpdateParticleSourcePreview();
-    void SurfaceBrushSample(int viewport, float x, float y);
-    void SurfaceBrushFinish();
-    void SurfaceBrushInput(int viewport, float x, float y, bool pressed, bool held, bool allowed);
-    void DrawSurfaceBrushPanel();
-    void DrawSurfaceBrushOverlay();
     void SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const;
     void LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc);
     // ---- parallel .tour prefab edit session ----
@@ -2364,7 +2407,8 @@ class EditorApp : public tour::App {
         std::vector<glm::mat4> locals;
     };
     struct PrefabWorldSession {
-        std::string path; // absolute source .tour identity
+        std::string path;               // absolute source .tour identity
+        uint64_t sourceFingerprint = 0; // byte fingerprint at last successful load/save
         smvk::tour::Doc document, saved;
         tour::mem::LinearPtr<tour::World> world;
         std::vector<glm::mat4> savedLocals;
@@ -2375,6 +2419,7 @@ class EditorApp : public tour::App {
         uint32_t selected = UINT32_MAX; // prefab-local, never parent id
         uint32_t dragNode = UINT32_MAX;
         int dragField = -1;
+        char filter[128]{};
         glm::vec3 focus{0.0f};
         float yaw = 0.6f, pitch = -0.3f, distance = 7.0f;
         bool dirty = false;
@@ -3208,6 +3253,7 @@ class EditorApp : public tour::App {
     smvk::ShaderProgram m_wireProgram{};        // selected highlight overlay
     smvk::ShaderProgram m_lineProgram{};        // gizmo/AABB lines
     smvk::DepthTarget m_depth{};
+    bool m_depthSampleReady = false;
     // Preview HDR + tonemapper (the "washed out colors" fix): the editor
     // used to write the tonemap-chain shaders' RAW output straight to the
     // LDR swapchain - the lit body emits raw-lux HDR radiance (sun 10000

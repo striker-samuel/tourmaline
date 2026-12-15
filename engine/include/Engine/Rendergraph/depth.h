@@ -44,6 +44,7 @@ struct DepthDesc {
     const char* name = "renderDepth";
     const char* viewName = "renderDepthView";
     const char* logicalName = "renderDepthLogical";
+    bool transferSrc = false;
     const char* stencilViewName = "renderDepthStencilView";
     const char* stencilLogicalName = "renderDepthStencilLogical";
     // Target-heap use window (design-A interval aliasing, see
@@ -112,7 +113,7 @@ struct DepthTarget {
         // TransferSrc: debug stage dumps (TOURMALINE_SSR_DUMP) — armed dumps
         // only (DownloadDataFromImage needs it on the source image).
         ci.usage = ImageUsage::DepthStencilAttachment | ImageUsage::Sampled;
-        if (DebugImageDumpArmed())
+        if (d.transferSrc || DebugImageDumpArmed())
             ci.usage |= ImageUsage::TransferSrc;
         ci.mipLevels = 1;
         ci.arrayLayers = 1;

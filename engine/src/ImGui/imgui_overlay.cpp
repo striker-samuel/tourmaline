@@ -13,6 +13,7 @@
 #include <backends/imgui_impl_sdl3.h>
 #include <imgui.h>
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
@@ -21,6 +22,64 @@
 namespace smvk {
 
 namespace {
+
+struct OverlayPenState {
+    SDL_PenID id = 0;
+    SDL_WindowID windowId = 0;
+    float x = 0.0f, y = 0.0f;
+    bool inProximity = false;
+    bool down = false;
+    bool eraser = false;
+    bool barrelDown = false;
+};
+
+OverlayPenState g_overlayPen;
+
+void SetOverlayPenPosition(SDL_WindowID windowId, float x, float y) {
+    g_overlayPen.windowId = windowId;
+    g_overlayPen.x = x;
+    g_overlayPen.y = y;
+    if (!(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable))
+        return;
+    SDL_Window* window = SDL_GetWindowFromID(windowId);
+    if (!window)
+        return;
+    int windowX = 0, windowY = 0;
+    SDL_GetWindowPosition(window, &windowX, &windowY);
+    g_overlayPen.x += float(windowX);
+    g_overlayPen.y += float(windowY);
+}
+
+void QueueOverlayPenButtons() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, g_overlayPen.inProximity && g_overlayPen.down);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right,
+                           g_overlayPen.inProximity && g_overlayPen.barrelDown);
+}
+
+void ApplyOverlayPenPosition() {
+    if (!g_overlayPen.inProximity)
+        return;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMouseSourceEvent(ImGuiMouseSource_Pen);
+    io.AddMousePosEvent(g_overlayPen.x, g_overlayPen.y);
+}
+
+bool IsPenEvent(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_PEN_PROXIMITY_IN:
+    case SDL_EVENT_PEN_PROXIMITY_OUT:
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_PEN_UP:
+    case SDL_EVENT_PEN_BUTTON_DOWN:
+    case SDL_EVENT_PEN_BUTTON_UP:
+    case SDL_EVENT_PEN_MOTION:
+    case SDL_EVENT_PEN_AXIS:
+        return true;
+    default:
+        return false;
+    }
+}
 
 // Non-capturing record function for the ImGui overlay pass (static compiled
 // ABI). The ImGuiOverlay (config) owns the draw-data + backend; Render records
@@ -81,6 +140,7 @@ bool ImGuiOverlay::Init(ResourceManager& ctx,
     }
     imguiCtx_ = imguiCtx;
     ImGui::SetCurrentContext(imguiCtx);
+    g_overlayPen = {};
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     // The HOST owns the keyboard (editor modal keys, placement-graph Del).
@@ -151,6 +211,7 @@ void ImGuiOverlay::Shutdown() {
     if (!initialized_)
         return;
     ImGui::SetCurrentContext(reinterpret_cast<ImGuiContext*>(imguiCtx_));
+    g_overlayPen = {};
     // The backend seam owns the wait-idle + the graphics backend shutdown
     // + its pool/heap teardown + the paired SDL3 platform shutdown.
     ui::ShutdownBackend(*ctx_);
@@ -169,6 +230,7 @@ void ImGuiOverlay::NewFrame(Extent2D targetExtent) {
     ImGui::SetCurrentContext(reinterpret_cast<ImGuiContext*>(imguiCtx_));
     ui::NewFrameBackend();
     ImGui_ImplSDL3_NewFrame();
+    ApplyOverlayPenPosition(); // SDL's mouse fallback must not replace the hovering pen.
     // Map ImGui screen-space draw data onto the actual render target size
     // (separated UI pass target != window size when ui scale != 1 or on
     // HiDPI). 1.92 also uses this as the font rasterizer density.
@@ -347,7 +409,77 @@ float ImGuiOverlay::GetWindowDpiScale() const {
 }
 
 bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
-    return ImGui_ImplSDL3_ProcessEvent(static_cast<const SDL_Event*>(sdlEvent));
+    const SDL_Event& event = *static_cast<const SDL_Event*>(sdlEvent);
+    const bool backendHandled = ImGui_ImplSDL3_ProcessEvent(&event);
+    if (!ImGui::GetCurrentContext() || !IsPenEvent(event.type))
+        return backendHandled;
+
+    switch (event.type) {
+    case SDL_EVENT_PEN_PROXIMITY_IN:
+        g_overlayPen = {};
+        g_overlayPen.id = event.pproximity.which;
+        g_overlayPen.inProximity = true;
+        g_overlayPen.eraser = (event.pproximity.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+        g_overlayPen.down = (event.pproximity.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+        g_overlayPen.barrelDown = (event.pproximity.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        QueueOverlayPenButtons();
+        return true;
+    case SDL_EVENT_PEN_PROXIMITY_OUT:
+        if (g_overlayPen.id == event.pproximity.which) {
+            g_overlayPen.inProximity = false;
+            g_overlayPen.down = false;
+            g_overlayPen.barrelDown = false;
+            QueueOverlayPenButtons();
+        }
+        return true;
+    case SDL_EVENT_PEN_MOTION:
+        g_overlayPen.id = event.pmotion.which;
+        g_overlayPen.inProximity = true;
+        g_overlayPen.down = (event.pmotion.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+        g_overlayPen.eraser = (event.pmotion.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+        g_overlayPen.barrelDown = (event.pmotion.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        SetOverlayPenPosition(event.pmotion.windowID, event.pmotion.x, event.pmotion.y);
+        QueueOverlayPenButtons();
+        ApplyOverlayPenPosition();
+        return true;
+    case SDL_EVENT_PEN_AXIS:
+        g_overlayPen.id = event.paxis.which;
+        g_overlayPen.inProximity = true;
+        g_overlayPen.down = (event.paxis.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+        g_overlayPen.eraser = (event.paxis.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+        g_overlayPen.barrelDown = (event.paxis.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        SetOverlayPenPosition(event.paxis.windowID, event.paxis.x, event.paxis.y);
+        QueueOverlayPenButtons();
+        ApplyOverlayPenPosition();
+        return true;
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_PEN_UP:
+        g_overlayPen.id = event.ptouch.which;
+        g_overlayPen.inProximity = true;
+        g_overlayPen.down = event.type == SDL_EVENT_PEN_DOWN;
+        g_overlayPen.eraser =
+            event.ptouch.eraser || (event.ptouch.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+        g_overlayPen.barrelDown = (event.ptouch.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        SetOverlayPenPosition(event.ptouch.windowID, event.ptouch.x, event.ptouch.y);
+        QueueOverlayPenButtons();
+        ApplyOverlayPenPosition();
+        return true;
+    case SDL_EVENT_PEN_BUTTON_DOWN:
+    case SDL_EVENT_PEN_BUTTON_UP:
+        g_overlayPen.id = event.pbutton.which;
+        g_overlayPen.inProximity = true;
+        g_overlayPen.down = (event.pbutton.pen_state & SDL_PEN_INPUT_DOWN) != 0;
+        g_overlayPen.eraser = (event.pbutton.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
+        g_overlayPen.barrelDown = event.pbutton.button == 1
+                                      ? event.type == SDL_EVENT_PEN_BUTTON_DOWN
+                                      : (event.pbutton.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        SetOverlayPenPosition(event.pbutton.windowID, event.pbutton.x, event.pbutton.y);
+        QueueOverlayPenButtons();
+        ApplyOverlayPenPosition();
+        return true;
+    default:
+        return backendHandled;
+    }
 }
 
 void ImGuiOverlay::ApplyDpiScale(float scale) {

@@ -114,7 +114,7 @@ enum class NodeKind : int {
                       // Reads the layer's EcotopeMaskData — a maskless layer
                       // REFUSES GPU evaluation (never a silent zero density).
                       // (appended: kind ints are serialized)
-    PointCloud = 22,  // domain: the Surface Brush's parented point samples
+    PointCloud = 22,  // domain: legacy parented point samples from older scenes
                       // i[0] = source stroke index (-1 means all painted strokes)
                       // append-only ID: never renumber serialized node kinds
     Count = 23,

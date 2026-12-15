@@ -171,7 +171,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         int source = n.i[0];
         if (attr::IntBox("Stroke index",
                          &source,
-                         "-1 uses all Surface Brush strokes; 0+ chooses one stroke")) {
+                         "-1 uses all legacy painted samples; 0+ chooses one stroke")) {
             m_placement.pushUndo();
             n.i[0] = std::max(-1, source);
             MarkPlacementDirty();
@@ -507,11 +507,15 @@ void EditorApp::DrawPlacementGraph() {
             MarkPlacementDirty();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_placement.undo())
+        if (ImGui::Button("Undo") && m_placement.undo()) {
             MarkPlacementDirty();
+            AutosaveTour();
+        }
         ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_placement.redo())
+        if (ImGui::Button("Redo") && m_placement.redo()) {
             MarkPlacementDirty();
+            AutosaveTour();
+        }
         ImGui::SameLine();
         if (ImGui::Button("Refresh"))
             MarkPlacementDirty();
@@ -538,18 +542,23 @@ void EditorApp::DrawPlacementGraph() {
             ImGui::SameLine();
             ImGui::DragFloat(
                 "Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f, "%.2f radius");
-            auto& strokes = m_placement.paintStamps[m_placement.active];
-            if (ImGui::Button("Undo scatter stamp") && !strokes.empty()) {
-                strokes.pop_back();
+            ImGui::Checkbox("Pen pressure to strength##scatter", &m_penPressureToStrength);
+            ImGui::SameLine();
+            ImGui::Checkbox("Pen pressure to radius##scatter", &m_penPressureToRadius);
+            if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
                 MarkPlacementDirty();
+                AutosaveTour();
             }
             ImGui::SameLine();
+            auto& strokes = m_placement.paintStamps[m_placement.active];
             if (ImGui::Button("Clear scatter mask") && !strokes.empty()) {
+                m_placement.pushUndo();
                 strokes.clear();
                 MarkPlacementDirty();
+                AutosaveTour();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("%zu strokes | LMB in viewport, Esc via toggle", strokes.size());
+            ImGui::TextDisabled("%zu stamps | mouse or pen in viewport", strokes.size());
         }
         if (!doc) {
             ImGui::TextDisabled("No graph: create one to start scattering.");

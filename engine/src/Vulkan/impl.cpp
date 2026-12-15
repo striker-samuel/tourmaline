@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -3912,6 +3913,7 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
     destroy(this, m_engineGlobalsBuffer);
     destroy(this, m_readbackStaging);
     destroy(this, m_asyncStaging);
+    destroy(this, m_depthPixelStaging);
 
     // Flush, not Process: queued tasks may reference the swapchain timeline
     // semaphore, which ~VulkanSwapchain already destroyed (member order).
@@ -6426,6 +6428,148 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
     std::memcpy(out, mapped, outSize);
     UnmapBuffer(m_readbackStaging);
     return true;
+}
+
+uint64_t smvk::VulkanResourceManager::SubmitDepthPixelDownload(ImageHandle src,
+                                                               ImageLayout currentLayout,
+                                                               uint32_t x,
+                                                               uint32_t y) {
+    if (src.empty() || m_depthPixelTicket.valid())
+        return 0;
+    auto srcImg = images_.get(src);
+    if (!srcImg || srcImg->vkImage == VK_NULL_HANDLE || x >= srcImg->extent.width ||
+        y >= srcImg->extent.height || (srcImg->usage & ImageUsage::TransferSrc) == ImageUsage::None)
+        return 0;
+
+    size_t bytes = 0;
+    switch (srcImg->format) {
+    case Format::D16_UNorm:
+        bytes = sizeof(uint16_t);
+        break;
+    case Format::D24_UNorm_S8_UInt:
+    case Format::D32_Float:
+    case Format::D32_Float_S8_UInt:
+        bytes = sizeof(uint32_t);
+        break;
+    default:
+        return 0;
+    }
+    if (toVkFormat(srcImg->format) == VK_FORMAT_UNDEFINED)
+        return 0;
+    if (m_depthPixelStaging.empty()) {
+        Holder<BufferHandle> staging =
+            CreateBuffer(sizeof(uint32_t), BufferType_Staging, "depth pixel readback");
+        if (staging.empty())
+            return 0;
+        m_depthPixelStaging = staging.release();
+    }
+    auto stagingBuf = buffers_.get(m_depthPixelStaging);
+    if (!stagingBuf || stagingBuf->vkBuffer == VK_NULL_HANDLE)
+        return 0;
+
+    // The editor samples the completed viewport from the preceding frame.
+    // Queue ordering places this one-pixel copy after that frame's depth
+    // writes; the returned timeline ticket keeps the UI thread nonblocking.
+    FlushUploads();
+    const VkImageLayout tracked = ToVkImageLayout(currentLayout);
+    constexpr VkImageAspectFlags copyAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    const VkImageAspectFlags transitionAspect =
+        (srcImg->format == Format::D24_UNorm_S8_UInt || srcImg->format == Format::D32_Float_S8_UInt)
+            ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
+            : VK_IMAGE_ASPECT_DEPTH_BIT;
+    const VkImageSubresourceRange range{transitionAspect, 0, 1, 0, 1};
+    const bool needTransition =
+        tracked != VK_IMAGE_LAYOUT_GENERAL && tracked != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    auto han = m_submitter->acquire();
+    auto cmd = m_submitter->GetCommandBuffer(han);
+    if (needTransition) {
+        ImageBarrier(cmd,
+                     srcImg->vkImage,
+                     tracked,
+                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     range,
+                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                     VK_ACCESS_2_TRANSFER_READ_BIT,
+                     VK_QUEUE_FAMILY_IGNORED,
+                     VK_QUEUE_FAMILY_IGNORED);
+    }
+    VkBufferImageCopy region{};
+    region.imageSubresource = {copyAspect, 0, 0, 1};
+    region.imageOffset = {int32_t(x), int32_t(y), 0};
+    region.imageExtent = {1, 1, 1};
+    vkCmdCopyImageToBuffer(cmd,
+                           srcImg->vkImage,
+                           needTransition ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : tracked,
+                           stagingBuf->vkBuffer,
+                           1,
+                           &region);
+    if (needTransition) {
+        ImageBarrier(cmd,
+                     srcImg->vkImage,
+                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     tracked,
+                     range,
+                     VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                     VK_ACCESS_2_TRANSFER_READ_BIT,
+                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                     VK_QUEUE_FAMILY_IGNORED,
+                     VK_QUEUE_FAMILY_IGNORED);
+    }
+    BufferBarrier(cmd,
+                  stagingBuf->vkBuffer,
+                  0,
+                  bytes,
+                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_HOST_BIT,
+                  VK_ACCESS_2_HOST_READ_BIT);
+    const TimelinePoint submitted = m_submitter->submit(han);
+    if (!submitted.valid())
+        return 0;
+    m_depthPixelTicket = submitted;
+    m_depthPixelFormat = srcImg->format;
+    m_depthPixelBytes = static_cast<VkDeviceSize>(bytes);
+    // Direct RHI submissions must participate in the same retirement gate
+    // as rendergraph submissions so an extent change cannot free the source
+    // depth image before this readback has finished.
+    m_lastGraphicsSemaphore = submitted.semaphore;
+    m_lastGraphicsValue = submitted.value;
+    return submitted.value;
+}
+
+bool smvk::VulkanResourceManager::PollDepthPixelDownload(uint64_t ticket, float& depth) {
+    depth = 0.0f;
+    if (ticket == 0 || !m_depthPixelTicket.valid() || ticket != m_depthPixelTicket.value ||
+        m_depthPixelStaging.empty() || m_depthPixelBytes == 0)
+        return false;
+    uint64_t completed = 0;
+    if (vkGetSemaphoreCounterValue(device_, m_depthPixelTicket.semaphore, &completed) !=
+            VK_SUCCESS ||
+        completed < ticket)
+        return false;
+    InvalidateStagingRange(m_depthPixelStaging, 0, m_depthPixelBytes);
+    const void* mapped = MapBuffer(m_depthPixelStaging);
+    if (!mapped)
+        return false;
+    if (m_depthPixelFormat == Format::D16_UNorm) {
+        uint16_t value = 0;
+        std::memcpy(&value, mapped, sizeof(value));
+        depth = float(value) / 65535.0f;
+    } else if (m_depthPixelFormat == Format::D24_UNorm_S8_UInt) {
+        uint32_t value = 0;
+        std::memcpy(&value, mapped, sizeof(value));
+        depth = float(value & 0x00ffffffu) / 16777215.0f;
+    } else {
+        std::memcpy(&depth, mapped, sizeof(depth));
+    }
+    UnmapBuffer(m_depthPixelStaging);
+    m_depthPixelTicket = {};
+    m_depthPixelFormat = Format::Undefined;
+    m_depthPixelBytes = 0;
+    return std::isfinite(depth);
 }
 
 bool smvk::VulkanResourceManager::EnsureReadbackStaging(VkDeviceSize size) {

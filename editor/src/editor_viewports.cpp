@@ -169,6 +169,46 @@ inline bool OverlayPointVisible(const glm::vec4& clip) {
 
 } // namespace
 
+EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
+    BrushPointerInput out;
+    const auto& pen = m_input.pen();
+    out.pen = pen.inProximity;
+    out.eraser = out.pen && pen.eraser;
+    out.pressure = out.pen ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
+    out.pressed =
+        out.pen ? m_input.isPenPressed() : m_input.isMouseButtonPressed(TOUR_MOUSE_BUTTON_LEFT);
+    out.held = out.pen ? pen.down : m_input.isMouseButtonHeld(TOUR_MOUSE_BUTTON_LEFT);
+    out.released = m_input.isPenReleased() ||
+                   (!out.pen && m_input.isMouseButtonReleased(TOUR_MOUSE_BUTTON_LEFT));
+    out.screenX = out.pen ? pen.x : float(m_input.getMouseX());
+    out.screenY = out.pen ? pen.y : float(m_input.getMouseY());
+
+    if (out.pen) {
+        // A stylus can paint in any visible viewport, even if the mouse
+        // pointer is parked over a different panel or viewport.
+        for (int i = 0; i < ViewportCount(); ++i) {
+            const ViewportRect& rect = m_viewports[i].rect;
+            if (rect.w <= 0.0f || rect.h <= 0.0f)
+                continue;
+            if (out.screenX >= rect.x && out.screenY >= rect.y && out.screenX < rect.x + rect.w &&
+                out.screenY < rect.y + rect.h) {
+                out.viewport = i;
+                out.inViewport = true;
+                break;
+            }
+        }
+    } else {
+        out.viewport = std::clamp(m_activeVp, 0, ViewportCount() - 1);
+        const ViewportRect& rect = m_viewports[out.viewport].rect;
+        out.inViewport = out.screenX >= rect.x && out.screenY >= rect.y &&
+                         out.screenX < rect.x + rect.w && out.screenY < rect.y + rect.h;
+    }
+    const ViewportRect& rect = m_viewports[out.viewport].rect;
+    out.x = out.screenX - rect.x;
+    out.y = out.screenY - rect.y;
+    return out;
+}
+
 bool EditorApp::IsSelected(uint32_t node) const {
     return std::find(m_selection.begin(), m_selection.end(), node) != m_selection.end();
 }
@@ -580,19 +620,20 @@ void EditorApp::DrawViewportChrome() {
     // World-space brush footprint for terrain and scatter painting. Use
     // the same scene raycast as stamping, not a fixed pixel-size cursor.
     if (m_world && (m_paintTerrain || m_paintScatter)) {
-        const int index = m_activeVp;
+        const BrushPointerInput pointer = GetBrushPointerInput();
+        const int index = pointer.viewport;
         const EditorViewport& brushVp = m_viewports[index];
         const ViewportRect& rect = brushVp.rect;
-        const float x = float(m_input.getMouseX()) - rect.x;
-        const float y = float(m_input.getMouseY()) - rect.y;
-        if (x >= 0 && y >= 0 && x < rect.w && y < rect.h) {
+        if (pointer.inViewport) {
             const smvk::Extent2D ext{uint32_t(rect.w), uint32_t(rect.h)};
             glm::vec3 origin;
-            const glm::vec3 dir = MouseRay(x, y, ext, brushVp.viewProj, origin);
+            const glm::vec3 dir = MouseRay(pointer.x, pointer.y, ext, brushVp.viewProj, origin);
             glm::vec3 center{};
             bool found = false;
             const smvk::placement::HeightfieldData* field = nullptr;
-            float radius = m_paintTerrain ? m_paintRadius : m_scatterBrushRadius;
+            const float pressureRadius =
+                pointer.pen && m_penPressureToRadius ? 0.05f + 0.95f * pointer.pressure : 1.0f;
+            float radius = (m_paintTerrain ? m_paintRadius : m_scatterBrushRadius) * pressureRadius;
             if (m_paintScatter) {
                 if (m_placement.preview.domainKind == smvk::placement::DomainKind::Heightfield &&
                     m_placement.preview.terrainField.width > 1)
@@ -604,10 +645,17 @@ void EditorApp::DrawViewportChrome() {
                     field = &it->second.data.heights;
             }
             float t = 0;
-            if (field && smvk::placement::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
+            if (m_paintScatter &&
+                m_placement.preview.domainKind == smvk::placement::DomainKind::MeshSurface &&
+                m_scatterScreenPointValid && m_scatterScreenPointViewport == index) {
+                center = m_scatterScreenPoint;
+                found = true;
+            } else if (field && smvk::placement::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
                 center = origin + dir * t;
                 found = true;
-            } else if (m_paintScatter && std::fabs(dir.y) > 1e-5f) {
+            } else if (m_paintScatter &&
+                       m_placement.preview.domainKind == smvk::placement::DomainKind::Grid &&
+                       std::fabs(dir.y) > 1e-5f) {
                 const float h = m_placement.preview.domainKind == smvk::placement::DomainKind::Grid
                                     ? m_placement.preview.grid.origin.y
                                     : 0.0f;
@@ -638,6 +686,12 @@ void EditorApp::DrawViewportChrome() {
                                     m_paintScatter ? IM_COL32(96, 235, 168, 235)
                                                    : IM_COL32(255, 190, 80, 235),
                                     2.0f);
+                }
+                if (pointer.pen) {
+                    const ImVec2 cursor = ImVec2(pointer.screenX + 14.0f, pointer.screenY + 10.0f);
+                    char pressure[32];
+                    std::snprintf(pressure, sizeof(pressure), "%.0f%%", pointer.pressure * 100.0f);
+                    dl->AddText(cursor, IM_COL32(238, 241, 245, 230), pressure);
                 }
                 dl->PopClipRect();
             }
@@ -794,7 +848,6 @@ void EditorApp::DrawViewportChrome() {
     DrawBakeDensityOverlay();
     DrawOctreePreviewOverlay();
     DrawPlacementOverlay();
-    DrawSurfaceBrushOverlay();
 }
 
 // X-ray preview of the convex GI volumes (probes-only pivot): each

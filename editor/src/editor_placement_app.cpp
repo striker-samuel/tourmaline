@@ -126,7 +126,7 @@ bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
         }
     }
     if (out.positions.empty()) {
-        error = "PointCloud has no painted points. Draw a Surface Brush stroke first.";
+        error = "PointCloud has no legacy painted samples.";
         return false;
     }
     return true;
@@ -237,52 +237,52 @@ void EditorApp::EnsureScatterMaskGraph() {
 // World-space stamps are stored sparsely (one line each in the .tour).
 // Both GPU and CPU placement use the EcotopeMask instruction; this is its
 // deterministic editor-side backing texture.
-bool EditorApp::PaintScatterAt(const glm::vec3& origin, const glm::vec3& dir) {
+bool EditorApp::PaintScatterAt(const glm::vec3& hit,
+                               float strengthScale,
+                               float radiusScale,
+                               bool penEraser) {
     GraphDoc* graph = m_placement.current();
     if (!graph || !m_placement.preview.compiled.ok)
-        return false;
-    glm::vec3 hit{};
-    bool found = false;
-    const auto& cr = m_placement.preview.compiled;
-    if (cr.domainKind == smvk::placement::DomainKind::Heightfield &&
-        m_placement.preview.terrainField.width > 1) {
-        float t = 0.0f;
-        if (smvk::placement::TerrainRaycast(
-                m_placement.preview.terrainField, origin, dir, 5000.0f, t)) {
-            hit = origin + dir * t;
-            found = true;
-        }
-    }
-    if (!found && cr.domainKind == smvk::placement::DomainKind::MeshSurface) {
-        const auto& vp = m_viewports[m_activeVp].rect;
-        if (auto pick = PickNode(m_activeVp,
-                                 float(m_input.getMouseX()) - vp.x,
-                                 float(m_input.getMouseY()) - vp.y,
-                                 smvk::Extent2D{uint32_t(vp.w), uint32_t(vp.h)})) {
-            hit = origin + dir * pick->t;
-            found = true;
-        }
-    }
-    if (!found && std::fabs(dir.y) > 1e-5f) {
-        const float planeY =
-            cr.domainKind == smvk::placement::DomainKind::Grid ? cr.grid.origin.y : 0.0f;
-        const float t = (planeY - origin.y) / dir.y;
-        if (t > 0.0f) {
-            hit = origin + dir * t;
-            found = true;
-        }
-    }
-    if (!found)
         return false;
     auto& strokes = m_placement.paintStamps[m_placement.active];
     if (strokes.size() >= 8192) {
         Log("Scatter paint: stroke cap reached.");
         return false;
     }
-    strokes.push_back(
-        PaintStamp{hit.x, hit.z, m_scatterBrushRadius, m_scatterBrushStrength, m_eraseScatter});
+    if (m_scatterPaintLast.x < -1e8f)
+        m_placement.pushUndo(); // one history item per continuous brush stroke
+    strokes.push_back(PaintStamp{hit.x,
+                                 hit.z,
+                                 std::clamp(m_scatterBrushRadius * radiusScale, 0.5f, 256.0f),
+                                 std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
+                                 m_eraseScatter || penEraser});
+    m_scatterStrokeDirty = true;
     MarkPlacementDirty();
     return true;
+}
+
+void EditorApp::StampScatterHit(const glm::vec3& hit,
+                                float strengthScale,
+                                float radiusScale,
+                                bool eraser) {
+    const glm::vec2 xz(hit.x, hit.z);
+    const float spacing =
+        std::max(m_scatterBrushRadius * radiusScale * m_scatterBrushSpacing, 0.1f);
+    if (m_scatterPaintLast.x < -1e8f) {
+        if (PaintScatterAt(hit, strengthScale, radiusScale, eraser))
+            m_scatterPaintLast = xz;
+        return;
+    }
+    const glm::vec3 previous(m_scatterPaintLast.x, hit.y, m_scatterPaintLast.y);
+    const float distance = glm::length(glm::vec2(hit.x, hit.z) - m_scatterPaintLast);
+    const uint32_t steps = std::min(uint32_t(std::floor(distance / spacing)), 512u);
+    for (uint32_t step = 1; step <= steps; ++step) {
+        const float t = std::min(float(step) * spacing / distance, 1.0f);
+        const glm::vec3 stamp = glm::mix(previous, hit, t);
+        if (!PaintScatterAt(stamp, strengthScale, radiusScale, eraser))
+            break;
+        m_scatterPaintLast = glm::vec2(stamp.x, stamp.z);
+    }
 }
 
 // Rebuild a bounded per-graph mask using compact world-space stamps.
@@ -524,6 +524,22 @@ void EditorApp::SavePlacementToDoc(smvk::tour::Doc& doc) const {
         }
         for (const auto& [lid, l] : g.links)
             put(base + ".link." + std::to_string(lid), SerializeLink(l));
+    }
+    for (const auto& [gid, stamps] : m_placement.paintStamps) {
+        const std::string base = "place.paint." + std::to_string(gid) + ".";
+        for (size_t i = 0; i < stamps.size(); ++i) {
+            const PaintStamp& stamp = stamps[i];
+            char value[128];
+            std::snprintf(value,
+                          sizeof(value),
+                          "%.9g %.9g %.9g %.9g %d",
+                          (double)stamp.x,
+                          (double)stamp.z,
+                          (double)stamp.radius,
+                          (double)stamp.opacity,
+                          stamp.erase ? 1 : 0);
+            put(base + std::to_string(i), value);
+        }
     }
     SaveSurfaceBrushToDoc(doc);
     put("place.ui.active", std::to_string(m_placement.active));

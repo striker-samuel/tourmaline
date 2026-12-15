@@ -56,6 +56,10 @@
 //
 // Unknown verbs, -attr or -interp values warn-and-skip (forward
 // compatibility = edit compatibility across versions, same as .tour).
+//
+// A fully commented reference document (all three channels, all three
+// splines, multiple clips, the shortest-path quaternion rule and the
+// optional/required flags) lives at docs/examples/sample.anim.
 
 #include <cstdint>
 #include <span>

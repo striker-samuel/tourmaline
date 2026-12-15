@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <source_import/gltf.h>
 #include <string>
@@ -67,6 +68,35 @@ bool SameSource(const std::string& a, const std::string& b) {
         return fs::path(a).lexically_normal() == fs::path(b).lexically_normal();
     const fs::path y = fs::weakly_canonical(fs::path(b), ec);
     return !ec && x == y;
+}
+bool FingerprintFile(const fs::path& path, uint64_t& fingerprint) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        return false;
+    uint64_t hash = 14695981039346656037ull;
+    char bytes[65536];
+    while (input) {
+        input.read(bytes, sizeof(bytes));
+        const std::streamsize count = input.gcount();
+        for (std::streamsize i = 0; i < count; ++i) {
+            hash ^= static_cast<uint8_t>(bytes[i]);
+            hash *= 1099511628211ull;
+        }
+    }
+    if (!input.eof())
+        return false;
+    fingerprint = hash;
+    return true;
+}
+uint32_t PrefabSourceNode(const tour::World& world, uint32_t mergedNode) {
+    if (world.pages.empty() || world.pageMergedNodes.empty())
+        return UINT32_MAX;
+    const auto& mapping = world.pageMergedNodes.front();
+    const auto& source = world.pages.front()->m_hierarchy;
+    for (uint32_t local = 0; local < mapping.size(); ++local)
+        if (mapping[local] == mergedNode && IsLiveSlot(source, local))
+            return local;
+    return UINT32_MAX;
 }
 } // namespace
 
@@ -219,6 +249,11 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         m_prefab.error = "Prefab sources must be existing .tour files.";
         return false;
     }
+    uint64_t sourceFingerprint = 0;
+    if (!FingerprintFile(path, sourceFingerprint)) {
+        m_prefab.error = "Cannot read prefab source bytes.";
+        return false;
+    }
     smvk::tour::Doc doc;
     std::string err;
     if (!smvk::tour::LoadTour(path, doc, err)) {
@@ -271,6 +306,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
     m_prefab.path = path;
+    m_prefab.sourceFingerprint = sourceFingerprint;
     m_prefab.document = doc;
     m_prefab.saved = doc;
     m_prefab.world = std::move(newWorld);
@@ -354,6 +390,7 @@ void EditorApp::ClosePrefabWorld() {
     m_prefabAnimationSource.clear();
     m_prefab.world.reset();
     m_prefab.path.clear();
+    m_prefab.sourceFingerprint = 0;
     m_prefabRectFresh = false;
     m_prefabCanvasSize = ImVec2(0, 0);
     m_prefabRequestClose = false;
@@ -524,6 +561,12 @@ void EditorApp::RevertPrefab() {
 bool EditorApp::SavePrefab() {
     if (!m_prefab.world || m_prefab.path.empty())
         return false;
+    uint64_t currentFingerprint = 0;
+    if (m_prefab.sourceFingerprint == 0 || !FingerprintFile(m_prefab.path, currentFingerprint) ||
+        currentFingerprint != m_prefab.sourceFingerprint) {
+        m_prefab.error = "Prefab source changed on disk. Close and reopen it before saving.";
+        return false;
+    }
     std::string err;
     // Upgrade UUID-less legacy nodes only on an EXPLICIT successful Save.
     // Use the cluster-local -> merged map, never the fragile node-1
@@ -534,7 +577,7 @@ bool EditorApp::SavePrefab() {
         std::string uuid;
     };
     std::vector<MintedUuid> minted;
-    if (m_prefab.world->pages.size() == 1 && m_prefab.world->pageMergedNodes.size() == 1) {
+    if (!m_prefab.world->pages.empty() && !m_prefab.world->pageMergedNodes.empty()) {
         const TransformHierarchy& scene = m_prefab.world->m_hierarchy;
         const auto& mapping = m_prefab.world->pageMergedNodes[0];
         const auto missing = prefab_sync::LegacyIdentityCandidates(mapping, [&](uint32_t n) {
@@ -561,6 +604,14 @@ bool EditorApp::SavePrefab() {
         std::error_code cleanup;
         fs::remove(staging, cleanup);
         m_prefab.error = "Saving prefab: " + err;
+        return false;
+    }
+    uint64_t beforeReplaceFingerprint = 0;
+    if (!FingerprintFile(destination, beforeReplaceFingerprint) ||
+        beforeReplaceFingerprint != m_prefab.sourceFingerprint) {
+        std::error_code cleanup;
+        fs::remove(staging, cleanup);
+        m_prefab.error = "Prefab source changed while saving. Reopen it before retrying.";
         return false;
     }
     std::error_code replaceError;
@@ -591,6 +642,8 @@ bool EditorApp::SavePrefab() {
     m_prefab.document = std::move(candidate);
     m_prefab.saved = m_prefab.document;
     m_prefab.savedLocals = m_prefab.world->m_hierarchy.localTransform;
+    if (!FingerprintFile(destination, m_prefab.sourceFingerprint))
+        m_prefab.sourceFingerprint = 0;
     // A successful source save means that preview poses are now the
     // durable source state. Future Revert must restore THIS version.
     prefab_sync::Commit(m_prefab.parentOriginal, m_prefab.parentApplied);
@@ -603,6 +656,8 @@ bool EditorApp::PrefabSetTRS(uint32_t node,
                              const glm::vec3& rotation,
                              const glm::vec3& scale) {
     if (!m_prefab.world || !Finite(translation) || !Finite(rotation) || !Finite(scale))
+        return false;
+    if (PrefabSourceNode(*m_prefab.world, node) == UINT32_MAX)
         return false;
     TransformHierarchy& source = m_prefab.world->m_hierarchy;
     if (node == 0 || node >= source.localTransform.size() || !IsLiveSlot(source, node))
@@ -842,17 +897,25 @@ void EditorApp::DrawPrefabWindow() {
                               "The current scene is snapshotted; File > Save prefab & return "
                               "restores it without losing pending changes.");
         ImGui::SameLine();
+        ImGui::BeginDisabled(!m_prefab.dirty);
         if (ImGui::Button("Save prefab"))
             SavePrefab();
+        ImGui::EndDisabled();
         ImGui::SameLine();
+        ImGui::BeginDisabled(m_prefab.undo.empty());
         if (ImGui::Button("Undo"))
             PrefabUndo();
+        ImGui::EndDisabled();
         ImGui::SameLine();
+        ImGui::BeginDisabled(m_prefab.redo.empty());
         if (ImGui::Button("Redo"))
             PrefabRedo();
+        ImGui::EndDisabled();
         ImGui::SameLine();
+        ImGui::BeginDisabled(!m_prefab.dirty);
         if (ImGui::Button("Revert unsaved"))
             RevertPrefab();
+        ImGui::EndDisabled();
         ImGui::Separator();
         if (m_prefabAnimationPreview) {
             ImGui::SeparatorText("Animation preview");
@@ -925,10 +988,9 @@ void EditorApp::DrawPrefabWindow() {
         ImGui::BeginChild("##prefabInspector", ImVec2(-1, panelH), true);
         ImGui::TextDisabled("Prefab nodes (not parent instances)");
         const TransformHierarchy& source = m_prefab.world->m_hierarchy;
-        static char filter[128] = {};
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint(
-            "##prefabFilter", "Filter prefab nodes...", filter, sizeof(filter));
+            "##prefabFilter", "Filter prefab nodes...", m_prefab.filter, sizeof(m_prefab.filter));
         if (ImGui::BeginChild("##prefabTree", ImVec2(-1, 190), true)) {
             // Match the main Outliner's parent/child structure, expand
             // arrows, selection highlighting and filtered flat results.
@@ -965,12 +1027,12 @@ void EditorApp::DrawPrefabWindow() {
                 }
                 ImGui::PopID();
             };
-            if (filter[0]) {
+            if (m_prefab.filter[0]) {
                 for (uint32_t i = 1; i < source.hierarchy.size(); ++i) {
                     if (!IsLiveSlot(source, i))
                         continue;
                     std::string name = getNodeName(source, int(i));
-                    if (name.find(filter) == std::string::npos)
+                    if (name.find(m_prefab.filter) == std::string::npos)
                         continue;
                     ImGui::PushID(int(i));
                     if (ImGui::Selectable((name.empty() ? "(node)" : name).c_str(),
@@ -991,7 +1053,9 @@ void EditorApp::DrawPrefabWindow() {
         }
         ImGui::EndChild();
         const uint32_t node = m_prefab.selected;
-        if (node < source.localTransform.size() && IsLiveSlot(source, node)) {
+        const uint32_t sourceNode = PrefabSourceNode(*m_prefab.world, node);
+        if (node < source.localTransform.size() && IsLiveSlot(source, node) &&
+            sourceNode != UINT32_MAX) {
             glm::vec3 t, r, sc;
             if (ReadTrs(source.localTransform[node], t, r, sc)) {
                 ImGui::Text("Node %u", node);
@@ -1016,7 +1080,7 @@ void EditorApp::DrawPrefabWindow() {
                     if (ImGui::IsItemDeactivatedAfterEdit() && m_prefab.dragNode == node &&
                         m_prefab.dragField == field) {
                         smvk::tour::Command cmd;
-                        cmd.node = node - 1; // single-cluster mapping
+                        cmd.node = sourceNode;
                         cmd.name = getNodeName(source, int(node));
                         cmd.uuid = GetNodeUuid(source, node); // persist stable target identity
                         cmd.verb = field == 0   ? smvk::tour::Verb::SetTranslate
@@ -1035,7 +1099,10 @@ void EditorApp::DrawPrefabWindow() {
                 editField(1, "Rotate", r, .6f);
                 editField(2, "Scale", sc, .012f);
             }
-        } else
+        } else if (node < source.localTransform.size() && IsLiveSlot(source, node))
+            ImGui::TextDisabled("Nested reference content is read-only here.\n"
+                                "Open it as its own prefab to edit its source.");
+        else
             ImGui::TextDisabled("Select a node to edit.");
         ImGui::Separator();
         ImGui::TextWrapped("RMB drag: orbit | wheel: zoom. "

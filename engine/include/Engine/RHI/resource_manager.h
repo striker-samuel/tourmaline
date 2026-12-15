@@ -23,9 +23,8 @@ namespace smvk {
 // True when an opt-in debug image dump is armed via env: TOURMALINE_SSR_DUMP
 // or TOURMALINE_EVSM_DUMP present with a frame number >= 0 (the same arm
 // condition the SceneRenderer one-shot dumps use). Dump readback goes
-// through ResourceManager::DownloadDataFromImage, which needs TransferSrc
-// on the source image; render targets add that usage flag only when this
-// returns true, so the normal path keeps the leanest usage set.
+// through the image readback helpers. TransferSrc is enabled on targets
+// only for explicit sampling/dump use so the normal path keeps lean usage.
 bool DebugImageDumpArmed();
 
 // Hardware ray-query input: one opaque triangle surface in the static
@@ -232,6 +231,14 @@ class ResourceManager {
     // TRANSFER_SRC and back, so the layout is preserved. out must hold
     // width * height * bytes-per-texel bytes.
     bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    // Nonblocking one-texel depth readback for screen-space editor tools.
+    // Poll on later frames; currentLayout must be the image's actual layout.
+    // Reversed-Z remains the caller's interpretation.
+    uint64_t SubmitDepthPixelDownload(ImageHandle src,
+                                      ImageLayout currentLayout,
+                                      uint32_t x,
+                                      uint32_t y);
+    bool PollDepthPixelDownload(uint64_t ticket, float& depth);
     // Scoped snapshot capture (#148): record a NON-BLOCKING RGBA8
     // image -> device-local capture-buffer copy into the rendergraph's
     // own command buffer (nativeCmd). The caller declares the

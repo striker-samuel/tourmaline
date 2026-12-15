@@ -235,6 +235,27 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     return best;
 }
 
+bool EditorApp::UnprojectViewportDepthPoint(float x,
+                                            float y,
+                                            float depth,
+                                            const glm::mat4& viewProj,
+                                            glm::vec2 viewportSize,
+                                            glm::vec3& point) const {
+    if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f || !(depth > 1e-7f && depth <= 1.0f))
+        return false;
+
+    // The editor uses reversed-Z: clear is 0 and the near plane is 1.
+    // Unproject the sampled depth value with this viewport's own projection;
+    // no CPU triangle walk or mesh topology is involved in brush placement.
+    const float nx = x / viewportSize.x * 2.0f - 1.0f;
+    const float ny = y / viewportSize.y * 2.0f - 1.0f;
+    const glm::vec4 world = glm::inverse(viewProj) * glm::vec4(nx, ny, depth, 1.0f);
+    if (std::fabs(world.w) <= 1e-7f)
+        return false;
+    point = glm::vec3(world) / world.w;
+    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+}
+
 // Choose a world-space anchor near a strong scene-depth discontinuity.
 // Sample a small pixel cross around the cursor using the editor's exact
 // mesh picker; this works without a synchronous GPU depth-buffer readback.

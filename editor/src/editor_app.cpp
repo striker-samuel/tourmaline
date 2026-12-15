@@ -72,9 +72,9 @@ bool EditorApp::SceneEmpty() const {
     // cameras — a sourceless tour with no bound references). With pak
     // opens gone (paks run in the App), every non-empty editor scene is
     // definition-backed by construction.
-    return !m_world ||
-           (m_world->m_hierarchy.tables.meshes.empty() && m_world->m_hierarchy.tables.lights.empty() &&
-            m_world->m_hierarchy.tables.cameras.empty());
+    return !m_world || (m_world->m_hierarchy.tables.meshes.empty() &&
+                        m_world->m_hierarchy.tables.lights.empty() &&
+                        m_world->m_hierarchy.tables.cameras.empty());
 }
 
 bool EditorApp::OpenScene(const std::string& path) {
@@ -377,6 +377,20 @@ bool EditorApp::Initialize() {
 
 void EditorApp::Shutdown() {
     StopGamePlay(); // game state dies before authored scene
+    if (m_scatterDepthTicket != 0) {
+        WaitForDeviceIdle();
+        if (m_discardOnExit) {
+            float discardedDepth = 0.0f;
+            if (m_context->PollDepthPixelDownload(m_scatterDepthTicket, discardedDepth))
+                m_scatterDepthTicket = 0;
+        } else {
+            ResolveScatterDepthSample();
+            if (m_scatterStrokeDirty) {
+                AutosaveTour();
+                m_scatterStrokeDirty = false;
+            }
+        }
+    }
     // Flush the working tour to the project .tour on exit (per-edit
     // saves went to the %APPDATA% autosave) — same contract as
     // CloseScene, so closing the editor never loses edits. The explicit
@@ -993,8 +1007,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     ResetMeshletDebug(); // cooked meshlets are per-scene
     // WorldPage base for tour id translation (single-cluster scenes only).
     m_clusterBase = UINT32_MAX;
-    if (m_world->pages.size() == 1 &&
-        m_world->m_hierarchy.hierarchy.size() == 1 + m_world->pages[0]->m_hierarchy.hierarchy.size())
+    if (m_world->pages.size() == 1 && m_world->m_hierarchy.hierarchy.size() ==
+                                          1 + m_world->pages[0]->m_hierarchy.hierarchy.size())
         m_clusterBase = 1;
     // Map the reference placeholder CLUSTER ids -> world ids (cluster
     // base just became valid). Root references carry a -1 sentinel (no

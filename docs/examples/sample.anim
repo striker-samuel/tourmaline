@@ -1,0 +1,207 @@
+// ===========================================================================
+// sample.anim -- a hand-authored .tourAnim 1 reference document
+// ---------------------------------------------------------------------------
+// .anim files are ASCII skeletal-animation clips (the ".tourAnim" grammar,
+// Maya .ma flavor). They are NOT blob stores: the skeleton stays in the
+// source glTF and this file only records per-joint spline tracks of
+// (time, value) keys on top of it. The importer emits one of these per glTF
+// animation as "<stem>.anim<index>_<name>.anim"; the editor and tools can
+// also author them by hand.
+//
+// Playback model (runtime, not part of this file):
+//   - every clip is sampled in SECONDS (fps is only the authoring rate)
+//   - Animator::Play(clip, loop) / CrossFade(clip, seconds) / SetSpeed()
+//   - a looping clip wraps at `duration`; a one-shot clamps at the last key
+//   - each animator owns its own playback state and blends layers
+//   - a track REPLACES the joint's whole channel; an untracked joint or
+//     channel keeps the BIND/REST pose captured when the animator attached
+//
+// Grammar (one verb per line, terminated with ';' by convention):
+//   source -p "<path>" [-fingerprint "<advisory>"];
+//   clip -name "<name>" -duration <seconds> -fps <rate>;
+//   track -joint <cluster node id> [-name "<joint>"] -attr <a> -interp <i>;
+//     <t> <x> <y> <z> [<w>];            one key per line
+//
+//   -attr:   translate | rotate | scale
+//   -interp: step | linear | catmullrom   (default: linear)
+//
+// Key values:
+//   translate  3 floats, engine units (metres), ABSOLUTE local translation
+//   scale      3 floats, ABSOLUTE local scale
+//   rotate     4 floats, UNIT QUATERNION in xyzw order (w is the LAST value)
+//
+// Rules the loader enforces (per-line problems are warn-and-skip or
+// warn-and-clamp; the only hard error is a file with no clips at all):
+//   - key times must strictly ascend; a non-ascending key is dropped
+//   - rotate keys are normalized, then sign-fixed to the previous key so
+//     linear interpolation always takes the SHORTEST path
+//   - sampling clamps before the first and after the last key
+//   - a duration shorter than the last key time is clamped up to it
+//   - unknown verbs / -attr / -interp values warn and are skipped, which is
+//     the forward-compatibility contract (same as .tour)
+//   - a line's comment runs from the LAST double-slash on it, so a quoted
+//     path containing a double-slash (a URL) would be truncated -- use
+//     relative paths
+//
+// The first line below is only a convention: it is a COMMENT. The loader
+// does not parse or reject a version number.
+// .tourAnim 1 - reference sample: idle / walk / attack
+// ===========================================================================
+
+
+// ---------------------------------------------------------------------------
+// source -- which asset the joint ids below belong to
+// ---------------------------------------------------------------------------
+// `-joint` ids are CLUSTER-space glTF node ids (import-deterministic, the
+// same id space .tour verbs address). They MUST match the source skeleton;
+// a clip is never retargeted automatically. `-p` is the path the importer
+// recorded. `-fingerprint` is advisory (source size+mtime at save time) and
+// is ignored by this loader.
+//
+// This sample's illustrative rig:
+//   0 root      1 hips     2 spine    3 chest
+//   4 head      5 thigh_L  6 shin_L   7 thigh_R
+//   8 shin_R    9 arm_L   10 arm_R   11 hand_R
+source -p "content/models/robot.gltf" -fingerprint "size=1048576 mtime=1764547200";
+
+
+// ===========================================================================
+// CLIP 1 -- "idle": a looping breathing / look-around cycle
+// ===========================================================================
+// `clip` starts a new clip and owns every following `track` until the next
+// `clip` or `source`. One file may carry any number of clips.
+//   -name     display / identity name (quoted; spaces are allowed)
+//   -duration seconds; set it equal to the last key time for a seamless loop
+//   -fps      authoring rate only; playback is seconds-based
+clip -name "idle" -duration 4.0 -fps 30;
+
+// --- translate: hips bob (Catmull-Rom) -------------------------------------
+// The keys are the joint's FULL local translation, not offsets from bind.
+// Uniform Catmull-Rom runs through the keys with the first/last keys
+// duplicated at the ends. Dense key rates make it smooth; sparse keys can
+// overshoot, so prefer linear when in doubt.
+track -joint 1 -name "hips" -attr translate -interp catmullrom;
+  0.0  0.000 0.950 0.000;
+  1.0  0.000 0.972 0.000;
+  2.0  0.000 0.985 0.000;
+  3.0  0.000 0.972 0.000;
+  4.0  0.000 0.950 0.000;
+
+// --- rotate: spine sway (linear) -------------------------------------------
+// Quaternions are xyzw and unit length. Here: identity -> 2 deg about Y ->
+// identity. Linear rotate interpolates with shortest-path nlerp and
+// renormalizes, so the result is always a unit quaternion.
+track -joint 2 -name "spine" -attr rotate -interp linear;
+  0.0  0.00000  0.00000  0.00000  1.00000;   // identity
+  2.0  0.00000  0.01745  0.00000  0.99985;   // 2 deg about Y
+  4.0  0.00000  0.00000  0.00000  1.00000;   // back to identity
+
+// --- rotate: head look-around (Catmull-Rom) --------------------------------
+// Catmull-Rom is componentwise, then renormalized for rotate. Fine at 30 Hz
+// key rates; prefer linear when keys are sparse.
+track -joint 4 -name "head" -attr rotate -interp catmullrom;
+  0.0  0.00000  0.00000  0.00000  1.00000;
+  1.0  0.00000  0.08716  0.00000  0.99619;   // 10 deg about Y (look left)
+  2.0  0.00000  0.00000  0.00000  1.00000;
+  3.0  0.00000 -0.08716  0.00000  0.99619;   // 10 deg about Y (look right)
+  4.0  0.00000  0.00000  0.00000  1.00000;
+
+// --- scale: chest breathing (step) -----------------------------------------
+// `step` HOLDS the previous key until the next one (no interpolation). A
+// single-key track is simply constant for the whole clip.
+track -joint 3 -name "chest" -attr scale -interp step;
+  0.0  1.000 1.000 1.000;
+  2.0  1.020 0.980 1.020;
+
+
+// ===========================================================================
+// CLIP 2 -- "walk": a one-second looping leg cycle
+// ===========================================================================
+clip -name "walk" -duration 1.0 -fps 30;
+
+// --- rotate: left thigh (linear) -------------------------------------------
+// X-axis quaternion (sin(theta/2), 0, 0, cos(theta/2)): a -25..+25 deg swing.
+track -joint 5 -name "thigh_L" -attr rotate -interp linear;
+  0.00  -0.21644  0.00000  0.00000  0.97630;  // -25 deg
+  0.25   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  0.50   0.21644  0.00000  0.00000  0.97630;  // +25 deg
+  0.75   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  1.00  -0.21644  0.00000  0.00000  0.97630;  // -25 deg (loops to 0.00)
+
+// --- rotate: left shin (linear) --------------------------------------------
+// A knee only bends one way: 0 -> -40 -> 0 -> -10 -> 0 deg about X.
+track -joint 6 -name "shin_L" -attr rotate -interp linear;
+  0.00   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  0.25  -0.34202  0.00000  0.00000  0.93969;  // -40 deg
+  0.50   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  0.75  -0.08716  0.00000  0.00000  0.99619;  // -10 deg
+  1.00   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+
+// --- rotate: right thigh (linear) ------------------------------------------
+// The opposite phase of thigh_L. `-name` and `-interp` are OPTIONAL: the
+// name is verify-only (a mismatch warns but the id still applies) and the
+// default interpolation is linear. `-attr` is NOT optional -- the default
+// channel is translate, so always spell it.
+track -joint 7 -attr rotate;
+  0.00   0.21644  0.00000  0.00000  0.97630;  // +25 deg
+  0.25   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  0.50  -0.21644  0.00000  0.00000  0.97630;  // -25 deg
+  0.75   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  1.00   0.21644  0.00000  0.00000  0.97630;  // +25 deg (loops to 0.00)
+
+// --- translate: hips vertical bob (Catmull-Rom) ----------------------------
+track -joint 1 -name "hips" -attr translate -interp catmullrom;
+  0.00  0.000 0.950 0.000;
+  0.25  0.000 0.990 0.000;
+  0.50  0.000 0.950 0.000;
+  0.75  0.000 0.990 0.000;
+  1.00  0.000 0.950 0.000;
+
+
+// ===========================================================================
+// CLIP 3 -- "attack": a 0.75 s one-shot swing
+// ===========================================================================
+// Play it with loop = false: it clamps at the last key and the animator
+// retires the layer. Use CrossFade() to blend back into idle.
+clip -name "attack" -duration 0.75 -fps 30;
+
+// --- rotate: spine wind-up / strike / recover (Catmull-Rom) ----------------
+track -joint 2 -name "spine" -attr rotate -interp catmullrom;
+  0.00   0.00000  0.00000  0.00000  1.00000;  // identity
+  0.15  -0.13053  0.00000  0.00000  0.99144;  // -15 deg about X (wind up)
+  0.35   0.21644  0.00000  0.00000  0.97630;  // +25 deg about X (strike)
+  0.75   0.00000  0.00000  0.00000  1.00000;  // recover
+
+// --- rotate: right arm (step) ----------------------------------------------
+// `step` snaps between poses: identity until 0.15, 45 deg until 0.35, then
+// 90 deg for the rest of the clip. Snappy by design.
+track -joint 10 -name "arm_R" -attr rotate -interp step;
+  0.00   0.00000  0.00000  0.00000  1.00000;  //   0 deg
+  0.15   0.38268  0.00000  0.00000  0.92388;  //  45 deg about X
+  0.35   0.70711  0.00000  0.00000  0.70711;  //  90 deg about X
+
+// --- scale: hand grip (one key = constant) ---------------------------------
+track -joint 11 -name "hand_R" -attr scale -interp linear;
+  0.00  1.050 1.050 1.050;
+
+// --- rotate: head turn, shortest-path demo (linear) ------------------------
+// The second key is 330 deg about Y, i.e. the SAME orientation as -30 deg
+// but written in the opposite quaternion hemisphere (w is negative). The
+// loader sign-fixes it to its predecessor, so the turn is 30 deg the short
+// way -- never 330 deg the long way. This is why authored signs do not
+// matter for rotate.
+track -joint 4 -name "head" -attr rotate -interp linear;
+  0.00  0.00000  0.00000  0.00000  1.00000;   //   0 deg
+  0.75  0.00000  0.25882  0.00000 -0.96593;   // 330 deg about Y == -30 deg
+
+
+// ===========================================================================
+// What this format does NOT carry (v1)
+// ===========================================================================
+// - morph / blend-shape weights (the glTF importer skips them)
+// - additive or partial-weight tracks (blending is a runtime sample op)
+// - root-motion extraction flags, events/markers, or clip metadata
+// - a skeleton definition (it lives in the source glTF / .geometry)
+// - Eulers, degrees, or a static-transform convention (rotate is always a
+//   unit quaternion xyzw)
+// ===========================================================================

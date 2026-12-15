@@ -158,6 +158,38 @@
       "frames": 120
     },
     {
+      "id": "bistro-grid32-overlook",
+      "label": "Bistro 32x32 grid near-horizon (2.98M instances, task/mesh)",
+      "subsystem": "gfx-filter",
+      "notes": "The flat 32x32 Bistro stress grid (~2.98M mesh instances / ~9.1M scene nodes), framed with the engine's open-world near-horizon gaze so the task/mesh path stays engaged (462M drawn tris at ~1.5 s/frame): higher overlooks exceed the 699839 work-capacity and fall back to indexed raster (3-4x slower). Requires content/paks/bistro_grid.pak (a 32x32 bistro grid pak, NOT part of the fetched demo-content release). PERF NOTE: CPU-paced - the rendergraph execute phase dominates (~1.2-1.5 s/frame) and the cost tracks scene CONTENT count (the full ~3M draw-item walk), not visibility (culling is GPU-driven). Treat frame-time deltas as CPU-side regression signal. Frames are 60 (not 120) because each frame is ~1.5 s.",
+      "source_args": [
+        "--pak",
+        "content/paks/bistro_grid.pak",
+        "--scene",
+        "scene"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3.11475,
+          67.2062,
+          -12.7236
+        ],
+        "forward": [
+          0.0,
+          -0.06,
+          -1.0
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3.11475,67.2062,-12.7236",
+        "TOURMALINE_CAM_FWD": "0,-0.06,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
       "id": "bistro-fp-lights-off",
       "label": "Bistro Forward+ baseline (crowd off)",
       "subsystem": "forward+",
