@@ -117,7 +117,7 @@ ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
   are all valid implementations of identical logical tile IDs.
 - [x] Hook a synchronous runtime bridge to paged MapTile read + real
   ProjectScenes prefab activation, rollback, retirement and active Map switching.
-- [ ] Replace synchronous tile reads with async IO/decode, budgeted publication and GPU-fence-aware retirement; add telemetry. A separate Cluster-free direct World adapter is now available as the preferred host interface.
+- [ ] Replace synchronous tile reads with full async decode/publication, budgeted publication and GPU-fence-aware retirement; add telemetry. (The off-thread tile-read + scene-resolution worker landed for the direct path — `DirectMapSceneStreaming`, 28421019 — but the cooked-scene decoder, resource publisher and dependency prefetch remain open.) A separate Cluster-free direct World adapter is now available as the preferred host interface.
 - [ ] Verify multi-tile shared asset IDs and cross-pak dependency resolution.
 
 ### Epoch 4 — asset ownership independence

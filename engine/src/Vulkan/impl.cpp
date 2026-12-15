@@ -89,14 +89,10 @@ using smvk::VulkanFrameBuffer;
 using smvk::VulkanResourceManager;
 using smvk::VulkanSwapchain;
 
-#if 0 // TMP-DIAG: force validation on in Release (disabled, remove later)
-bool enableValidationLayers = true;
-#else
 #ifdef NDEBUG
 bool enableValidationLayers = false;
 #else
 bool enableValidationLayers = true;
-#endif
 #endif
 //
 // Startup and teardown are host-thread operations. Reject overlapping owners.

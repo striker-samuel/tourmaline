@@ -41,11 +41,13 @@ remain Cluster-backed**. The new asset lease ledger is independent of
 Clusters, but production page-backed upload/registration into these World
 location tables is NOT implemented by this PR.
 
-The MapSceneStreaming bridge from #231 still invokes ProjectScenes and
-the legacy Cluster deserializer. Replacing its loader requires a production
-CookedScene reader yielding immutable Scene + resource dependency IDs and
-the GPU upload/residency provider that produces WorldSceneResourceMap.
-Do not switch the bridge over until those dependencies exist.
+*(State at PR #232.)* The MapSceneStreaming bridge from #231 invoked
+ProjectScenes and the legacy Cluster deserializer. That is no longer the
+default: `MapSceneStreaming.h` now aliases the direct adapter, and the legacy
+adapter has its own explicit header. Replacing the loader required a
+production CookedScene reader yielding immutable Scene + resource dependency
+IDs and the GPU upload/residency provider that produces WorldSceneResourceMap.
+See `docs/map_streaming_integrator.md` for the current state.
 
 Static BVH cooking/consumption, eviction hysteresis, asynchronous IO,
 GPU scene direct instance publication, lightmap/LOD parity, and removal of

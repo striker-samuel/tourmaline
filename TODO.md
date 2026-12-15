@@ -1,6 +1,7 @@
 # TODO — active engineering backlog and historical audit log
 
-> **Current as of 2026-11-12 (`master`, through PR #338).** The checklists in
+> **Current as of 2026-12-15 (`master`, post PR-audit through #436 and the
+> R9 global-bridge retirement).** The checklists in
 > **Current priorities** below are the actionable backlog. The dated PR audit
 > entries and migrated `todo.txt` below are retained for provenance, **not**
 > independently authoritative current-state checklists. A merged PR establishes
@@ -15,9 +16,10 @@
 
 ## Current priorities — reconciled 2026-11-12
 
-### IN-FLIGHT — static compiled render graph (#401, `proposal/static-rendergraph-timelines`)
+### LANDED — static compiled render graph (#401, merged as 506cf596)
 
-Not merged to master yet. LANDED on the branch so far: the full
+Merged to master (merge 506cf596, `proposal/static-rendergraph-timelines`).
+LANDED: the full
 recording-function migration (every pass is a non-capturing `SetRecordFn`
 over per-flight slots; the legacy `SetRecordingFunc` path is removed), the
 Plan-driven executor (checkpoint B — `Execute` emits barriers from the
@@ -76,8 +78,11 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   hold several worlds). GI remains both finite authored `.givolume` sets AND
   an infinite logical tiled field (never a world-sized dense grid).
 - [ ] **GPU-driven sphere visibility hierarchy + multi-view (PARTIAL; #372).**
-  RFC LANDED (`docs/gpu_scene_visibility_hierarchy_proposal.md`); no
-  implementation. A GPU-resident balanced BVH4 sphere hierarchy replacing the
+  RFC LANDED (`docs/gpu_scene_visibility_hierarchy_proposal.md`). A flat
+  multi-view GPU classify/compact/fused path exists, but it is validation-only
+  (`engine/include/Engine/Renderer/gpu_visibility_runtime.h`), not the
+  production path. The GPU-resident balanced BVH4 sphere hierarchy replacing
+  the
   CPU visibility traversal and the fixed `kMaxRasterDrawGroups = 65535` raster
   geometry table (which today spills ~62% of the island's draw items to the
   legacy direct path). Byte-level layouts, VRAM cost models and rollout gates
@@ -148,9 +153,12 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   Authored Map identity, SMP8 packaging, scene tile providers, world-owned direct
   scene instances, leases, and the **default direct** `MapSceneStreaming`
   adapter LANDED. #272 supersedes the old claim that the default adapter still
-  calls `ProjectScenes::LoadClusterFromPak`. Complete host cooked-scene
+  calls `ProjectScenes::LoadClusterFromPak`. The off-thread tile read +
+  scene-resolution worker LANDED for the direct path (`DirectMapSceneStreaming`,
+  28421019). Still open: the host cooked-scene
   decoding/resource-component resolver, independent physical asset pools and
-  GPU-resident bindings, async IO/decode, dependency/byte/upload budgets,
+  GPU-resident bindings, full async decode/publication, dependency/byte/upload
+  budgets,
   predictive prefetch/hysteresis, cancellation-safe completion, transactional
   activation/retirement and GPU-fence-safe release. The opt-in legacy adapter
   remains for compatibility. See `docs/world_tile_streaming_epochs.md`,
