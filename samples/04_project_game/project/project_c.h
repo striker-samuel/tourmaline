@@ -4,15 +4,15 @@
 #include <Engine/Asset/catalog_c.h>
 
 #define TOUR_PROJECT_ID UINT64_C(0xa100902e)
-#define TOUR_PROJECT_GENERATION UINT64_C(10)
-#define TOUR_PROJECT_GENERATED_AT UINT64_C(1793967263)
-#define TOUR_PROJECT_CATALOG_FINGERPRINT UINT64_C(0x75c770a5b56b0fc9)
+#define TOUR_PROJECT_GENERATION UINT64_C(11)
+#define TOUR_PROJECT_GENERATED_AT UINT64_C(1797357846)
+#define TOUR_PROJECT_CATALOG_FINGERPRINT UINT64_C(0x4eaea264e867e4e3)
 #define TOUR_PROJECT_ENTRY_SCENE UINT64_C(0x1000)
 static const char tour_project_name[] = "GameProject";
 
 #define TOUR_PROJECT_SCENE_game UINT64_C(0x1000)
-#define TOUR_PROJECT_TEXTURE_stone UINT64_C(0x2000)
 #define TOUR_PROJECT_MESH_game_2 UINT64_C(0x3001)
+#define TOUR_PROJECT_TEXTURE_stone UINT64_C(0x2000)
 #define TOUR_PROJECT_SOUND_bells UINT64_C(0x4000)
 #define TOUR_PROJECT_AUDIOGRAPH_forest UINT64_C(0x7000)
 
@@ -30,11 +30,13 @@ static const tour_c_asset_desc tour_project_assets[] = {
     {UINT64_C(0x7000), TOUR_C_KIND_AUDIOGRAPH, "content/audio/forest.audiograph", ""},
 };
 
-static const tour_c_catalog tour_project_catalog = {TOUR_C_CATALOG_ABI_VERSION,
-                                                    tour_project_assets,
-                                                    5u,
-                                                    TOUR_PROJECT_CATALOG_FINGERPRINT,
-                                                    TOUR_PROJECT_ENTRY_SCENE};
+static const tour_c_catalog tour_project_catalog = {
+    TOUR_C_CATALOG_ABI_VERSION,
+    tour_project_assets,
+    5u,
+    TOUR_PROJECT_CATALOG_FINGERPRINT,
+    TOUR_PROJECT_ENTRY_SCENE
+};
 
 // Pak names/files are deployment selection, not identity.
 static const tour_c_package tour_project_paks[] = {
