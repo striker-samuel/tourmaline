@@ -13,6 +13,28 @@ static const bool s_gpuSceneShadows = [] {
     const char* e = std::getenv("TOURMALINE_GPU_SCENE_SHADOWS");
     return !e || std::strcmp(e, "0") != 0;
 }();
+// Experimental CPU/GPU work split and shadow-texel LOD. Defaults keep
+// the existing path until raster parity and GPU measurements are available.
+static const bool s_shadowTexelLod = [] {
+    const char* e = std::getenv("TOURMALINE_SHADOW_TEXEL_LOD");
+    return e && std::strcmp(e, "1") == 0;
+}();
+static const bool s_shadowCpuCascadeLeaves = [] {
+    const char* e = std::getenv("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
+    return e && std::strcmp(e, "1") == 0;
+}();
+const auto shadowTexelsPerWorldUnit = [&](const tour::gpu_scene::GpuSceneRenderView& view,
+                                          uint32_t cascadeIndex) {
+    const auto extent = m_viewportResources.directionalShadows.tileExtent;
+    // Default: the cascade builder's precomputed texel density (cheap).
+    // TOURMALINE_SHADOW_TEXEL_LOD=1: the projection-matrix-derived spectral
+    // bound, conservative under shear/non-orthogonality (the experimental
+    // alternative in this PR). Both feed lodProjection.w (ortho metric).
+    return s_shadowTexelLod ?
+        tour::gpu_scene::OrthographicTexelsPerWorldUnit(
+            view.raster.relativeViewProjection, extent.width, extent.height)
+        : m_cascadeTexelDensity[cascadeIndex];
+};
 // Swept-volume HZB occlusion for shadow casters (default OFF; =1 to enable).
 // Uses the PREVIOUS frame's main-view pyramid (the current frame's is built
 // after the shadow passes), so it is one frame stale — see the block below.
@@ -219,7 +241,7 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
 
         // Capacity overflow is *never* clamped: use the proven direct
         // path instead, so shadow coverage remains complete.
-        if (selected.Valid() && selected.candidateCount > 0) {
+        if (s_shadowCpuCascadeLeaves || (selected.Valid() && selected.candidateCount > 0)) {
         for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci) {
             const uint32_t sourceView = cascadeViewBase + ci;
             if (sourceView >= m_renderViews.Count())
@@ -243,9 +265,18 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
             tour::gpu_scene::ParallelWorkAddPush workAdd{};
             tour::gpu_scene::RasterWorkDrawBuildPush raster{};
             smvk::BufferHandle commands{};
-            const uint32_t candidates = selected.candidateCount;
+            // Optional exact per-cascade coarse selection: CPU rejects
+            // irrelevant leaves before allocating/scanning GPU candidates.
+            // Start from all tickets, not the shared camera-centric union.
+            const auto cascadeSelected = s_shadowCpuCascadeLeaves ?
+                tour::gpu_scene::SelectPassedInstanceRangesFrame(
+                    m_gpuSceneDatabase, batchSpan, frustum,
+                    tour::gpu_scene::CandidateMode::Frustum, 65536u, 1048560u) : selected;
+            if (!cascadeSelected.Valid() || cascadeSelected.candidateCount == 0u)
+                continue; // retain the established direct fallback
+            const uint32_t candidates = cascadeSelected.candidateCount;
             if (!validator.Prepare(*m_context, flight, m_gpuSceneDatabase, addresses,
-                                   selected, frustum, cull, false))
+                                   cascadeSelected, frustum, cull, false))
                 continue;
             cull.ownerGenerations = ownerMaskBda;
             cull.counts2.w = 1u;
@@ -305,7 +336,7 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
             workSelect.lodProjection =
                 glm::vec4(float(renderExtent.height),
                           glm::radians(kCameraFovYDegrees),
-                          m_lodEnabled ? 1.0f : 0.0f, 0.0f);
+                          m_lodEnabled ? 1.0f : 0.0f, shadowTexelsPerWorldUnit(packed, ci));
 
             auto& resources = m_gpuSceneCascadeFlights[ci][flight];
             if (resources.viewBuffer.empty()) {
@@ -467,13 +498,13 @@ if (s_gpuSceneVisibilityProd && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 continue;
             workSelect.lodEyeBudget =
                 glm::vec4(m_cameraPositioner.cameraPosition_, m_shadowLodPixelBudget);
-            // Shadow LOD uses the light-space texel footprint (x = texels per
-            // world unit for this cascade, w = ortho mode), NOT the main-view
+            // Shadow LOD uses the light-space texel footprint (w = texels per
+            // world unit for this cascade, 0 = perspective), NOT the main-view
             // pixel metric — so the budget is in shadow texels and actually
             // simplifies distant casters.
             workSelect.lodProjection =
-                glm::vec4(m_cascadeTexelDensity[ci], 1.0f,
-                          m_lodEnabled ? 1.0f : 0.0f, 1.0f);
+                glm::vec4(float(renderExtent.height), glm::radians(kCameraFovYDegrees),
+                          m_lodEnabled ? 1.0f : 0.0f, shadowTexelsPerWorldUnit(packed, ci));
             const uint64_t denseBda =
                 m_context->GetBufferDeviceAddress(validator.VerdictBuffer(flight));
             if (denseBda == 0)
@@ -665,13 +696,13 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
                 continue;
             workSelect.lodEyeBudget =
                 glm::vec4(m_cameraPositioner.cameraPosition_, m_shadowLodPixelBudget);
-            // Shadow LOD uses the light-space texel footprint (x = texels per
-            // world unit for this cascade, w = ortho mode), NOT the main-view
+            // Shadow LOD uses the light-space texel footprint (w = texels per
+            // world unit for this cascade, 0 = perspective), NOT the main-view
             // pixel metric — so the budget is in shadow texels and actually
             // simplifies distant casters.
             workSelect.lodProjection =
-                glm::vec4(m_cascadeTexelDensity[ci], 1.0f,
-                          m_lodEnabled ? 1.0f : 0.0f, 1.0f);
+                glm::vec4(float(renderExtent.height), glm::radians(kCameraFovYDegrees),
+                          m_lodEnabled ? 1.0f : 0.0f, shadowTexelsPerWorldUnit(packed, ci));
             const uint64_t denseBda =
                 m_context->GetBufferDeviceAddress(validator.VerdictBuffer(flight));
             if (denseBda == 0)
