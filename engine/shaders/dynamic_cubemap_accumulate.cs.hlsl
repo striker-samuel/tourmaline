@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+// Own push layout: define the pass guard so common.hlsli does not declare
+// the scene-wide `pc` block (a single entry may carry one push block).
+#define DYNAMIC_CUBEMAP_PASS
 #include "common.hlsli"
 #include "gpu_platform.hlsli"
 #include "dynamic_cubemap.hlsli"
