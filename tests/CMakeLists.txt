@@ -637,6 +637,12 @@ set_target_properties(WorldMapTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_map_tests COMMAND WorldMapTests)
 
+# Level authoring page address contract: standalone, no Vulkan/engine link.
+add_executable(LevelPageAddressTests test_level_page_address.cpp)
+target_include_directories(LevelPageAddressTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
+target_compile_features(LevelPageAddressTests PRIVATE cxx_std_20)
+add_test(NAME level_page_address_tests COMMAND LevelPageAddressTests)
+
 # Scene tile provider CPU-only residency contract.
 add_executable(SceneTileProviderTests test_scene_tile_provider.cpp)
 target_link_libraries(SceneTileProviderTests PRIVATE engine)
