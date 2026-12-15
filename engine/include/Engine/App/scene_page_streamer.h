@@ -140,7 +140,7 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
         // entry). Doing this before the load pass keeps the dense page slots
         // stable for the newly-appended pages below.
         for (uint32_t i = 0; i < manifest_.sceneCount; ++i) {
-            if (!loaded_[i] || i == entryScene_ || WithinRadius(i, cameraPos))
+            if (!loaded_[i] || i == entryScene_ || WithinEvictRadius(i, cameraPos))
                 continue;
             try {
                 world_.UnmergePage(*loaded_[i]);
@@ -302,6 +302,10 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
     }
 
     static constexpr uint32_t kMaxLoadsPerTick = 4;
+    // Evict only after a page moves 25% beyond the admission radius, so a
+    // page parked exactly at the boundary is not repeatedly unloaded/
+    // reloaded as the camera jitters across it.
+    static constexpr float kEvictRadiusMultiplier = 1.25f;
 
   private:
     struct PageRequest {
@@ -509,6 +513,23 @@ class ScenePageStreamer : public engine::worldpartition::IWorldStreamProvider {
                 return false;
         }
         return true;
+    }
+
+    // Eviction hysteresis: a page is evicted only once it leaves a radius
+    // kEvictRadiusMultiplier (25%) wider than admission, so a page parked at
+    // the radius boundary is not repeatedly unloaded/reloaded as the camera
+    // jitters across it. Purely distance-based — no directional bias — so a
+    // page that slips behind the camera stays resident until it is actually
+    // far away rather than thrashing on every look-around.
+    bool WithinEvictRadius(uint32_t sceneIndex, glm::vec3 cameraPos) const {
+        if (sceneIndex >= manifest_.sceneCount)
+            return false;
+        glm::vec3 mn, mx;
+        manifest_.Aabb(sceneIndex, mn, mx);
+        const glm::vec3 closest = glm::max(mn, glm::min(cameraPos, mx));
+        const float d2 = glm::dot(cameraPos - closest, cameraPos - closest);
+        const float r = radiusMeters_ * kEvictRadiusMultiplier;
+        return d2 <= r * r;
     }
 
     // Camera-facing pages load first (High); non-facing in-radius pages are
