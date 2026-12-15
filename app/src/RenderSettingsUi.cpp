@@ -1568,10 +1568,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (m_inputUi && m_inputUi->hasGamepad()) {
                         ImGui::Text("Gamepad: %s", m_inputUi->gamepadName(0).c_str());
                         ImGui::TextDisabled("LX %+.2f LY %+.2f  RX %+.2f RY %+.2f",
-                                            m_inputUi->gamepadAxis(0, input::GamepadAxis::LeftX),
-                                            m_inputUi->gamepadAxis(0, input::GamepadAxis::LeftY),
-                                            m_inputUi->gamepadAxis(0, input::GamepadAxis::RightX),
-                                            m_inputUi->gamepadAxis(0, input::GamepadAxis::RightY));
+                                            m_inputUi->gamepadAxis(0, tour::GamepadAxis::LeftX),
+                                            m_inputUi->gamepadAxis(0, tour::GamepadAxis::LeftY),
+                                            m_inputUi->gamepadAxis(0, tour::GamepadAxis::RightX),
+                                            m_inputUi->gamepadAxis(0, tour::GamepadAxis::RightY));
                         float dzMove = m_inputUi->stickDeadzone();
                         float dzLook = m_inputUi->lookDeadzone();
                         float dzTrig = m_inputUi->triggerDeadzone();

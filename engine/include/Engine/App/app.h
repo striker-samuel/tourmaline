@@ -109,7 +109,7 @@ class App {
     // Snapshot sequences collect input without requiring a sidecar tape.
     // An already configured replay or explicit recording remains active.
     bool ConfigureSnapshotInputCapture(std::string& error);
-    [[nodiscard]] const input::RecordedInputFrame* CurrentInputFrame() const {
+    [[nodiscard]] const tour::RecordedInputFrame* CurrentInputFrame() const {
         return m_inputTapeMode == InputTapeMode::Live ? nullptr
                                                       : m_inputTape.Frame(m_inputTapeFrame);
     }
@@ -314,7 +314,7 @@ class App {
     SDL_Window* window = nullptr;
     enum class InputTapeMode : uint8_t { Live, Record, Replay };
     InputTapeMode m_inputTapeMode = InputTapeMode::Live;
-    input::InputTape m_inputTape;
+    tour::InputTape m_inputTape;
     std::string m_inputTapePath;
     std::string m_inputTapeError;
     uint64_t m_inputTapeFrame = 0;
@@ -345,9 +345,9 @@ class App {
     virtual void OnFramebufferResized(int width, int height);
     // Backend-neutral input event tap (every event PollEvents pumps, after
     // the ImGui hook, before the Input consume). Hosts that need non-input
-    // events — e.g. the editor's OS drag-and-drop (input::EventType::FileDrop)
+    // events — e.g. the editor's OS drag-and-drop (tour::EventType::FileDrop)
     // — override this instead of duplicating the pump. Default: no-op.
-    virtual void OnInputEvent(const input::Event&) {}
+    virtual void OnInputEvent(const tour::Event&) {}
 #pragma endregion
 };
 

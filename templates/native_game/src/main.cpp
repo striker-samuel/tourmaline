@@ -29,13 +29,13 @@ class NativeGame final : public app::GameBehaviour {
     void onUpdate(app::Context& ctx, float dt) override {
         const auto& input = ctx.host().m_input;
         // The same Action is used for mouse, keyboard and CPU-only tests.
-        if (input.isKeyPressed(tour::input::Key::Num1))
+        if (input.isKeyPressed(tour::Key::Num1))
             m_state.apply(starter::Action::Offer);
-        if (input.isKeyPressed(tour::input::Key::Num2))
+        if (input.isKeyPressed(tour::Key::Num2))
             m_state.apply(starter::Action::Upgrade);
-        if (input.isKeyPressed(tour::input::Key::Num3))
+        if (input.isKeyPressed(tour::Key::Num3))
             m_state.apply(starter::Action::Defend);
-        if (input.isMouseButtonPressed(tour::input::MouseButton::Left) && m_uiSize.width &&
+        if (input.isMouseButtonPressed(tour::MouseButton::Left) && m_uiSize.width &&
             m_uiSize.height) {
             const auto buttons = starter::layout(m_uiSize);
             const glm::vec2 pos{float(input.getMouseX()), float(input.getMouseY())};

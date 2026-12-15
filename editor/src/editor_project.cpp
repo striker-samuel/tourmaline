@@ -644,14 +644,14 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
     return texPath.generic_string();
 }
 
-void EditorApp::OnInputEvent(const input::Event& e) {
+void EditorApp::OnInputEvent(const tour::Event& e) {
     // OS drag-and-drop (Windows Explorer -> the asset browser): collect
     // the FileDrop batch + the drop point (window coords; the LAST file's
     // point is the release point). The normalized event owns its path
     // string (the bridge copies it out of the native event); keep the copy
     // anyway — DrawAssetsPanel routes the batch next frame against its
     // rect (the only drop target — see HandleDroppedFiles).
-    if (e.type == input::EventType::FileDrop && !e.text.empty()) {
+    if (e.type == tour::EventType::FileDrop && !e.text.empty()) {
         m_pendingDropX = e.x;
         m_pendingDropY = e.y;
         m_pendingDropFiles.push_back(e.text);

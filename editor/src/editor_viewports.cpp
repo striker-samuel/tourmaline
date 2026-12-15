@@ -176,10 +176,10 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     out.eraser = out.pen && pen.eraser;
     out.pressure = out.pen ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
     out.pressed =
-        out.pen ? m_input.isPenPressed() : m_input.isMouseButtonPressed(::tour::input::TOUR_MOUSE_BUTTON_LEFT);
-    out.held = out.pen ? pen.down : m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT);
+        out.pen ? m_input.isPenPressed() : m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT);
+    out.held = out.pen ? pen.down : m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT);
     out.released = m_input.isPenReleased() ||
-                   (!out.pen && m_input.isMouseButtonReleased(::tour::input::TOUR_MOUSE_BUTTON_LEFT));
+                   (!out.pen && m_input.isMouseButtonReleased(::tour::TOUR_MOUSE_BUTTON_LEFT));
     out.screenX = out.pen ? pen.x : float(m_input.getMouseX());
     out.screenY = out.pen ? pen.y : float(m_input.getMouseY());
 

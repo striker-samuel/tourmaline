@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // SDL3 input translation. Keeps every SDL input type behind this boundary:
-// Input (and its consumers) only see input::Event and the engine enums.
+// Input (and its consumers) only see tour::Event and the engine enums.
 // Key ids are USB HID usages, which is also SDL's scancode numbering - the
 // static_asserts below pin that contract so a backend upgrade cannot
 // silently remap the engine's physical keys.
@@ -12,8 +12,8 @@
 namespace {
 
 #define TL_ASSERT_KEY(engineName, sdlName)                                                         \
-    static_assert(static_cast<uint16_t>(input::Key::engineName) == SDL_SCANCODE_##sdlName,         \
-                  "input::Key::" #engineName " must match SDL_SCANCODE_" #sdlName)
+    static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,         \
+                  "tour::Key::" #engineName " must match SDL_SCANCODE_" #sdlName)
 
 TL_ASSERT_KEY(A, A);
 TL_ASSERT_KEY(B, B);
@@ -124,9 +124,9 @@ TL_ASSERT_KEY(RightSuper, RGUI);
 #undef TL_ASSERT_KEY
 
 #define TL_ASSERT_PAD_BUTTON(engineName, sdlName)                                                  \
-    static_assert(static_cast<int>(input::GamepadButton::engineName) ==                            \
+    static_assert(static_cast<int>(tour::GamepadButton::engineName) ==                            \
                       SDL_GAMEPAD_BUTTON_##sdlName,                                                \
-                  "input::GamepadButton::" #engineName " must match SDL's layout")
+                  "tour::GamepadButton::" #engineName " must match SDL's layout")
 
 TL_ASSERT_PAD_BUTTON(South, SOUTH);
 TL_ASSERT_PAD_BUTTON(East, EAST);
@@ -158,8 +158,8 @@ TL_ASSERT_PAD_BUTTON(Misc6, MISC6);
 #undef TL_ASSERT_PAD_BUTTON
 
 #define TL_ASSERT_PAD_AXIS(engineName, sdlName)                                                    \
-    static_assert(static_cast<int>(input::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,  \
-                  "input::GamepadAxis::" #engineName " must match SDL's layout")
+    static_assert(static_cast<int>(tour::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,  \
+                  "tour::GamepadAxis::" #engineName " must match SDL's layout")
 
 TL_ASSERT_PAD_AXIS(LeftX, LEFTX);
 TL_ASSERT_PAD_AXIS(LeftY, LEFTY);
@@ -170,27 +170,27 @@ TL_ASSERT_PAD_AXIS(RightTrigger, RIGHT_TRIGGER);
 
 #undef TL_ASSERT_PAD_AXIS
 
-input::Key KeyFromScancode(SDL_Scancode scancode) {
+tour::Key KeyFromScancode(SDL_Scancode scancode) {
     const int v = static_cast<int>(scancode);
-    if (v < 0 || v >= input::KeyCount)
-        return input::Key::Unknown;
-    return static_cast<input::Key>(v);
+    if (v < 0 || v >= tour::KeyCount)
+        return tour::Key::Unknown;
+    return static_cast<tour::Key>(v);
 }
 
 uint16_t ModsFromSDL(SDL_Keymod mod) {
-    uint16_t m = input::ModifierNone;
+    uint16_t m = tour::ModifierNone;
     if (mod & SDL_KMOD_SHIFT)
-        m |= input::ModifierShift;
+        m |= tour::ModifierShift;
     if (mod & SDL_KMOD_CTRL)
-        m |= input::ModifierCtrl;
+        m |= tour::ModifierCtrl;
     if (mod & SDL_KMOD_ALT)
-        m |= input::ModifierAlt;
+        m |= tour::ModifierAlt;
     if (mod & SDL_KMOD_GUI)
-        m |= input::ModifierSuper;
+        m |= tour::ModifierSuper;
     if (mod & SDL_KMOD_CAPS)
-        m |= input::ModifierCapsLock;
+        m |= tour::ModifierCapsLock;
     if (mod & SDL_KMOD_NUM)
-        m |= input::ModifierNumLock;
+        m |= tour::ModifierNumLock;
     return m;
 }
 
@@ -203,91 +203,91 @@ smvk::SdlInputBackend::~SdlInputBackend() {
     gamepads_.clear();
 }
 
-bool smvk::SdlInputBackend::Translate(const SDL_Event& src, input::Event& out) {
-    out = input::Event{};
+bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
+    out = tour::Event{};
     switch (src.type) {
     case SDL_EVENT_QUIT:
-        out.type = input::EventType::Quit;
+        out.type = tour::EventType::Quit;
         return true;
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        out.type = input::EventType::WindowClose;
+        out.type = tour::EventType::WindowClose;
         return true;
     case SDL_EVENT_KEY_DOWN:
-        out.type = input::EventType::KeyDown;
+        out.type = tour::EventType::KeyDown;
         out.key = KeyFromScancode(src.key.scancode);
         out.repeat = src.key.repeat;
         out.mods = ModsFromSDL(src.key.mod);
         return true;
     case SDL_EVENT_KEY_UP:
-        out.type = input::EventType::KeyUp;
+        out.type = tour::EventType::KeyUp;
         out.key = KeyFromScancode(src.key.scancode);
         out.mods = ModsFromSDL(src.key.mod);
         return true;
     case SDL_EVENT_TEXT_INPUT:
-        out.type = input::EventType::TextInput;
+        out.type = tour::EventType::TextInput;
         if (src.text.text)
             out.text = src.text.text;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        out.type = input::EventType::MouseButtonDown;
-        out.mouseButton = static_cast<input::MouseButton>(src.button.button);
+        out.type = tour::EventType::MouseButtonDown;
+        out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
         return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        out.type = input::EventType::MouseButtonUp;
-        out.mouseButton = static_cast<input::MouseButton>(src.button.button);
+        out.type = tour::EventType::MouseButtonUp;
+        out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
         return true;
     case SDL_EVENT_MOUSE_MOTION:
-        out.type = input::EventType::MouseMotion;
+        out.type = tour::EventType::MouseMotion;
         out.x = src.motion.x;
         out.y = src.motion.y;
         out.xrel = src.motion.xrel;
         out.yrel = src.motion.yrel;
         return true;
     case SDL_EVENT_MOUSE_WHEEL:
-        out.type = input::EventType::MouseWheel;
+        out.type = tour::EventType::MouseWheel;
         out.x = src.wheel.x;
         out.y = src.wheel.y;
         return true;
     case SDL_EVENT_PEN_PROXIMITY_IN:
     case SDL_EVENT_PEN_PROXIMITY_OUT:
-        out.type = src.type == SDL_EVENT_PEN_PROXIMITY_IN ? input::EventType::PenProximityIn
-                                                          : input::EventType::PenProximityOut;
-        out.penId = static_cast<input::PenId>(src.pproximity.which);
+        out.type = src.type == SDL_EVENT_PEN_PROXIMITY_IN ? tour::EventType::PenProximityIn
+                                                          : tour::EventType::PenProximityOut;
+        out.penId = static_cast<tour::PenId>(src.pproximity.which);
         return true;
     case SDL_EVENT_PEN_DOWN:
     case SDL_EVENT_PEN_UP:
         out.type =
-            src.type == SDL_EVENT_PEN_DOWN ? input::EventType::PenDown : input::EventType::PenUp;
-        out.penId = static_cast<input::PenId>(src.ptouch.which);
+            src.type == SDL_EVENT_PEN_DOWN ? tour::EventType::PenDown : tour::EventType::PenUp;
+        out.penId = static_cast<tour::PenId>(src.ptouch.which);
         out.x = src.ptouch.x;
         out.y = src.ptouch.y;
         out.penEraser = src.ptouch.eraser;
         return true;
     case SDL_EVENT_PEN_MOTION:
-        out.type = input::EventType::PenMotion;
-        out.penId = static_cast<input::PenId>(src.pmotion.which);
+        out.type = tour::EventType::PenMotion;
+        out.penId = static_cast<tour::PenId>(src.pmotion.which);
         out.x = src.pmotion.x;
         out.y = src.pmotion.y;
         return true;
     case SDL_EVENT_PEN_AXIS:
-        out.type = input::EventType::PenAxis;
-        out.penId = static_cast<input::PenId>(src.paxis.which);
-        out.penAxis = static_cast<input::PenAxis>(src.paxis.axis);
+        out.type = tour::EventType::PenAxis;
+        out.penId = static_cast<tour::PenId>(src.paxis.which);
+        out.penAxis = static_cast<tour::PenAxis>(src.paxis.axis);
         out.penValue = src.paxis.value;
         out.x = src.paxis.x;
         out.y = src.paxis.y;
         return true;
     case SDL_EVENT_PEN_BUTTON_DOWN:
     case SDL_EVENT_PEN_BUTTON_UP:
-        out.type = src.type == SDL_EVENT_PEN_BUTTON_DOWN ? input::EventType::PenButtonDown
-                                                         : input::EventType::PenButtonUp;
-        out.penId = static_cast<input::PenId>(src.pbutton.which);
+        out.type = src.type == SDL_EVENT_PEN_BUTTON_DOWN ? tour::EventType::PenButtonDown
+                                                         : tour::EventType::PenButtonUp;
+        out.penId = static_cast<tour::PenId>(src.pbutton.which);
         out.x = src.pbutton.x;
         out.y = src.pbutton.y;
         out.penButton = src.pbutton.button;
         return true;
     case SDL_EVENT_GAMEPAD_ADDED: {
-        const input::GamepadId id = static_cast<input::GamepadId>(src.gdevice.which);
+        const tour::GamepadId id = static_cast<tour::GamepadId>(src.gdevice.which);
         for (const auto& gp : gamepads_)
             if (gp.id == id)
                 return false;
@@ -295,14 +295,14 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, input::Event& out) {
         if (!handle)
             return false;
         gamepads_.push_back({id, handle});
-        out.type = input::EventType::GamepadAdded;
+        out.type = tour::EventType::GamepadAdded;
         out.gamepadId = id;
         if (const char* name = SDL_GetGamepadName(handle))
             out.text = name;
         return true;
     }
     case SDL_EVENT_GAMEPAD_REMOVED: {
-        const input::GamepadId id = static_cast<input::GamepadId>(src.gdevice.which);
+        const tour::GamepadId id = static_cast<tour::GamepadId>(src.gdevice.which);
         for (auto it = gamepads_.begin(); it != gamepads_.end(); ++it) {
             if (it->id == id) {
                 if (it->handle)
@@ -311,30 +311,30 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, input::Event& out) {
                 break;
             }
         }
-        out.type = input::EventType::GamepadRemoved;
+        out.type = tour::EventType::GamepadRemoved;
         out.gamepadId = id;
         return true;
     }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        out.type = input::EventType::GamepadAxisMotion;
-        out.gamepadId = static_cast<input::GamepadId>(src.gaxis.which);
-        out.gamepadAxis = static_cast<input::GamepadAxis>(src.gaxis.axis);
+        out.type = tour::EventType::GamepadAxisMotion;
+        out.gamepadId = static_cast<tour::GamepadId>(src.gaxis.which);
+        out.gamepadAxis = static_cast<tour::GamepadAxis>(src.gaxis.axis);
         out.axis = static_cast<float>(src.gaxis.value) / 32767.0f;
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        out.type = input::EventType::GamepadButtonDown;
-        out.gamepadId = static_cast<input::GamepadId>(src.gbutton.which);
-        out.gamepadButton = static_cast<input::GamepadButton>(src.gbutton.button);
+        out.type = tour::EventType::GamepadButtonDown;
+        out.gamepadId = static_cast<tour::GamepadId>(src.gbutton.which);
+        out.gamepadButton = static_cast<tour::GamepadButton>(src.gbutton.button);
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        out.type = input::EventType::GamepadButtonUp;
-        out.gamepadId = static_cast<input::GamepadId>(src.gbutton.which);
-        out.gamepadButton = static_cast<input::GamepadButton>(src.gbutton.button);
+        out.type = tour::EventType::GamepadButtonUp;
+        out.gamepadId = static_cast<tour::GamepadId>(src.gbutton.which);
+        out.gamepadButton = static_cast<tour::GamepadButton>(src.gbutton.button);
         return true;
     case SDL_EVENT_DROP_FILE:
         if (!src.drop.data)
             return false;
-        out.type = input::EventType::FileDrop;
+        out.type = tour::EventType::FileDrop;
         out.text = src.drop.data;
         out.x = src.drop.x;
         out.y = src.drop.y;

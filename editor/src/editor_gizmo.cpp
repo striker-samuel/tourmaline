@@ -1079,7 +1079,7 @@ bool EditorApp::GizmoHandleInput() {
     const float mx = float(m_input.getMouseX()) - vp.x;
     const float my = float(m_input.getMouseY()) - vp.y;
     const bool shiftHeld =
-        m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_SHIFT);
+        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     // Gizmo origin = the PIVOT (Q quick menu): the node origin (as
     // before) or the selection's bounds center. LIVE while idle (the
     // drawn gizmo); the drag-start snapshot below anchors the drag.
@@ -1297,7 +1297,7 @@ bool EditorApp::GizmoHandleInput() {
     }
 
     // Continue drag (or finish on release).
-    if (!m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT)) {
+    if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
         m_gizmoDragging = false;
         // One undoable command for the whole gesture.
         EditCmd c{};
@@ -1612,7 +1612,7 @@ bool EditorApp::TransposeHandleInput() {
     }
     const glm::vec3 points[3] = {m_transposeA, (m_transposeA + m_transposeB) * 0.5f, m_transposeB};
     if (!m_transposeDrag) {
-        if (!m_input.isMouseButtonPressed(::tour::input::TOUR_MOUSE_BUTTON_LEFT))
+        if (!m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT))
             return false;
         int picked = -1;
         float nearest = 15.0f;
@@ -1627,7 +1627,7 @@ bool EditorApp::TransposeHandleInput() {
             return false; // preserve ordinary click/box selection
         m_transposeHandle = picked;
         const bool ctrl =
-            m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_CONTROL);
+            m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
         m_transposeDrag = picked == 0 ? 1 : (picked == 2 && ctrl ? 3 : 2);
         m_transposeMouseStart = mouse;
         m_transposeStartA = m_transposeA;
@@ -1636,7 +1636,7 @@ bool EditorApp::TransposeHandleInput() {
         ReadLocalTRS(m_selected, m_transposeBaseT, m_transposeBaseR, m_transposeBaseS);
         return true;
     }
-    if (!m_input.isMouseButtonHeld(::tour::input::TOUR_MOUSE_BUTTON_LEFT)) {
+    if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
         if (m_transposeDrag == 2) {
             glm::vec3 t, r, s;
             ReadLocalTRS(m_selected, t, r, s);
@@ -1703,7 +1703,7 @@ bool EditorApp::TransposeHandleInput() {
     const glm::mat4 invParent = glm::inverse(parentW);
     glm::vec3 t = m_transposeBaseT, r = m_transposeBaseR, s = m_transposeBaseS;
     const bool shift =
-        m_input.isKeyHeld(::tour::input::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::input::TOUR_KEY_RIGHT_SHIFT);
+        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     if (m_gizmoMode == GizmoMode::Translate) {
         glm::vec3 movement = deltaW;
         if (m_transposeHandle == 2) {

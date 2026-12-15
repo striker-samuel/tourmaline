@@ -222,14 +222,14 @@ bool tour::App::PollEvents() {
             window && e.window.windowID == SDL_GetWindowID(window)) {
             OnFramebufferResized(e.window.data1, e.window.data2);
         }
-        // Normalize at the bridge: hosts + Input see only input::Event.
-        input::Event inputEvent;
+        // Normalize at the bridge: hosts + Input see only tour::Event.
+        tour::Event inputEvent;
         if (m_sdlInput && m_sdlInput->Translate(e, inputEvent)) {
             // Only live OS close events survive replay; suppress all
             // physical gameplay input while the tape is authoritative.
             if (m_inputTapeMode == InputTapeMode::Replay) {
-                if (inputEvent.type == input::EventType::Quit ||
-                    inputEvent.type == input::EventType::WindowClose) {
+                if (inputEvent.type == tour::EventType::Quit ||
+                    inputEvent.type == tour::EventType::WindowClose) {
                     windowShouldClose_ = true;
                     m_replayOsClose = true;
                 }
@@ -266,7 +266,7 @@ bool tour::App::PollEvents() {
     // Held-Escape quit: the base host's game flow. The EDITOR overrides
     // AllowEscQuit to false — Esc must never kill an editing session
     // outright (it dismisses modals/popups via ImGui instead).
-    if (AllowEscQuit() && m_input.isKeyHeld(input::Key::Escape))
+    if (AllowEscQuit() && m_input.isKeyHeld(tour::Key::Escape))
         windowShouldClose_ = true;
     return !windowShouldClose_;
 }

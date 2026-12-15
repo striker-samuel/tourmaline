@@ -19,7 +19,6 @@
     } while (false)
 
 using namespace tour;
-using namespace tour::input;
 
 static Event KeyEvent(EventType type, Key key, uint16_t mods = 0) {
     Event e;

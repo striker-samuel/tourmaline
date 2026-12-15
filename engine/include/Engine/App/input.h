@@ -8,12 +8,12 @@
 //
 // THIS HEADER MUST NOT INCLUDE A PLATFORM BACKEND. The SDL3 translation
 // lives in engine/src/App/input_sdl3.cpp (Engine/App/input_sdl3.h) and
-// hands Input a normalized input::Event; hosts never spell an SDL type to
+// hands Input a normalized tour::Event; hosts never spell an SDL type to
 // read input. Physical KEY ids are USB HID keyboard usages (the same
 // numbering SDL exposes as scancodes), so the adapter can cast them after
 // a range check and the engine keeps a stable, hardware-defined key ABI.
 //
-// Call sites spell keys either as input::Key / input::MouseButton or as the
+// Call sites spell keys either as tour::Key / tour::MouseButton or as the
 // engine-owned TOUR_KEY_* / TOUR_MOUSE_BUTTON_* constants (same ids; see the
 // alias block below). No GLFW naming survives — this engine is SDL3-only.
 //
@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-namespace tour::input {
+namespace tour {
 
 // Physical key ids: USB HID usage page 0x07 (SDL scancode numbering).
 // Only the keys the engine names are listed; any other scancode value in
@@ -265,128 +265,128 @@ struct Event {
     std::string text;
 };
 
-} // namespace tour::input
+} // namespace tour
 
-namespace tour::input {
+namespace tour {
 
 // --- Engine key aliases ---
 // Short, engine-owned names for the physical key ids. These are NOT a
 // backend shim (there is no GLFW in the tree): TOUR_KEY_* is simply the
-// readable spelling of input::Key, kept as constant-expression ints so the
+// readable spelling of tour::Key, kept as constant-expression ints so the
 // existing int query API and the typed API accept the same names. New code
-// may use input::Key::A directly; both resolve to the same id.
+// may use tour::Key::A directly; both resolve to the same id.
 inline constexpr int TOUR_KEY_UNKNOWN = -1;
-inline constexpr int TOUR_KEY_SPACE = static_cast<int>(input::Key::Space);
-inline constexpr int TOUR_KEY_APOSTROPHE = static_cast<int>(input::Key::Apostrophe);
-inline constexpr int TOUR_KEY_COMMA = static_cast<int>(input::Key::Comma);
-inline constexpr int TOUR_KEY_MINUS = static_cast<int>(input::Key::Minus);
-inline constexpr int TOUR_KEY_PERIOD = static_cast<int>(input::Key::Period);
-inline constexpr int TOUR_KEY_SLASH = static_cast<int>(input::Key::Slash);
-inline constexpr int TOUR_KEY_0 = static_cast<int>(input::Key::Num0);
-inline constexpr int TOUR_KEY_1 = static_cast<int>(input::Key::Num1);
-inline constexpr int TOUR_KEY_2 = static_cast<int>(input::Key::Num2);
-inline constexpr int TOUR_KEY_3 = static_cast<int>(input::Key::Num3);
-inline constexpr int TOUR_KEY_4 = static_cast<int>(input::Key::Num4);
-inline constexpr int TOUR_KEY_5 = static_cast<int>(input::Key::Num5);
-inline constexpr int TOUR_KEY_6 = static_cast<int>(input::Key::Num6);
-inline constexpr int TOUR_KEY_7 = static_cast<int>(input::Key::Num7);
-inline constexpr int TOUR_KEY_8 = static_cast<int>(input::Key::Num8);
-inline constexpr int TOUR_KEY_9 = static_cast<int>(input::Key::Num9);
-inline constexpr int TOUR_KEY_SEMICOLON = static_cast<int>(input::Key::Semicolon);
-inline constexpr int TOUR_KEY_EQUAL = static_cast<int>(input::Key::Equal);
-inline constexpr int TOUR_KEY_A = static_cast<int>(input::Key::A);
-inline constexpr int TOUR_KEY_B = static_cast<int>(input::Key::B);
-inline constexpr int TOUR_KEY_C = static_cast<int>(input::Key::C);
-inline constexpr int TOUR_KEY_D = static_cast<int>(input::Key::D);
-inline constexpr int TOUR_KEY_E = static_cast<int>(input::Key::E);
-inline constexpr int TOUR_KEY_F = static_cast<int>(input::Key::F);
-inline constexpr int TOUR_KEY_G = static_cast<int>(input::Key::G);
-inline constexpr int TOUR_KEY_H = static_cast<int>(input::Key::H);
-inline constexpr int TOUR_KEY_I = static_cast<int>(input::Key::I);
-inline constexpr int TOUR_KEY_J = static_cast<int>(input::Key::J);
-inline constexpr int TOUR_KEY_K = static_cast<int>(input::Key::K);
-inline constexpr int TOUR_KEY_L = static_cast<int>(input::Key::L);
-inline constexpr int TOUR_KEY_M = static_cast<int>(input::Key::M);
-inline constexpr int TOUR_KEY_N = static_cast<int>(input::Key::N);
-inline constexpr int TOUR_KEY_O = static_cast<int>(input::Key::O);
-inline constexpr int TOUR_KEY_P = static_cast<int>(input::Key::P);
-inline constexpr int TOUR_KEY_Q = static_cast<int>(input::Key::Q);
-inline constexpr int TOUR_KEY_R = static_cast<int>(input::Key::R);
-inline constexpr int TOUR_KEY_S = static_cast<int>(input::Key::S);
-inline constexpr int TOUR_KEY_T = static_cast<int>(input::Key::T);
-inline constexpr int TOUR_KEY_U = static_cast<int>(input::Key::U);
-inline constexpr int TOUR_KEY_V = static_cast<int>(input::Key::V);
-inline constexpr int TOUR_KEY_W = static_cast<int>(input::Key::W);
-inline constexpr int TOUR_KEY_X = static_cast<int>(input::Key::X);
-inline constexpr int TOUR_KEY_Y = static_cast<int>(input::Key::Y);
-inline constexpr int TOUR_KEY_Z = static_cast<int>(input::Key::Z);
-inline constexpr int TOUR_KEY_LEFT_BRACKET = static_cast<int>(input::Key::LeftBracket);
-inline constexpr int TOUR_KEY_BACKSLASH = static_cast<int>(input::Key::Backslash);
-inline constexpr int TOUR_KEY_RIGHT_BRACKET = static_cast<int>(input::Key::RightBracket);
-inline constexpr int TOUR_KEY_GRAVE_ACCENT = static_cast<int>(input::Key::GraveAccent);
-inline constexpr int TOUR_KEY_ESCAPE = static_cast<int>(input::Key::Escape);
-inline constexpr int TOUR_KEY_ENTER = static_cast<int>(input::Key::Enter);
-inline constexpr int TOUR_KEY_TAB = static_cast<int>(input::Key::Tab);
-inline constexpr int TOUR_KEY_BACKSPACE = static_cast<int>(input::Key::Backspace);
-inline constexpr int TOUR_KEY_INSERT = static_cast<int>(input::Key::Insert);
-inline constexpr int TOUR_KEY_DELETE = static_cast<int>(input::Key::Delete);
-inline constexpr int TOUR_KEY_RIGHT = static_cast<int>(input::Key::Right);
-inline constexpr int TOUR_KEY_LEFT = static_cast<int>(input::Key::Left);
-inline constexpr int TOUR_KEY_DOWN = static_cast<int>(input::Key::Down);
-inline constexpr int TOUR_KEY_UP = static_cast<int>(input::Key::Up);
-inline constexpr int TOUR_KEY_PAGE_UP = static_cast<int>(input::Key::PageUp);
-inline constexpr int TOUR_KEY_PAGE_DOWN = static_cast<int>(input::Key::PageDown);
-inline constexpr int TOUR_KEY_HOME = static_cast<int>(input::Key::Home);
-inline constexpr int TOUR_KEY_END = static_cast<int>(input::Key::End);
-inline constexpr int TOUR_KEY_CAPS_LOCK = static_cast<int>(input::Key::CapsLock);
-inline constexpr int TOUR_KEY_SCROLL_LOCK = static_cast<int>(input::Key::ScrollLock);
-inline constexpr int TOUR_KEY_NUM_LOCK = static_cast<int>(input::Key::NumLock);
-inline constexpr int TOUR_KEY_PRINT_SCREEN = static_cast<int>(input::Key::PrintScreen);
-inline constexpr int TOUR_KEY_PAUSE = static_cast<int>(input::Key::Pause);
-inline constexpr int TOUR_KEY_F1 = static_cast<int>(input::Key::F1);
-inline constexpr int TOUR_KEY_F2 = static_cast<int>(input::Key::F2);
-inline constexpr int TOUR_KEY_F3 = static_cast<int>(input::Key::F3);
-inline constexpr int TOUR_KEY_F4 = static_cast<int>(input::Key::F4);
-inline constexpr int TOUR_KEY_F5 = static_cast<int>(input::Key::F5);
-inline constexpr int TOUR_KEY_F6 = static_cast<int>(input::Key::F6);
-inline constexpr int TOUR_KEY_F7 = static_cast<int>(input::Key::F7);
-inline constexpr int TOUR_KEY_F8 = static_cast<int>(input::Key::F8);
-inline constexpr int TOUR_KEY_F9 = static_cast<int>(input::Key::F9);
-inline constexpr int TOUR_KEY_F10 = static_cast<int>(input::Key::F10);
-inline constexpr int TOUR_KEY_F11 = static_cast<int>(input::Key::F11);
-inline constexpr int TOUR_KEY_F12 = static_cast<int>(input::Key::F12);
-inline constexpr int TOUR_KEY_KP_0 = static_cast<int>(input::Key::Keypad0);
-inline constexpr int TOUR_KEY_KP_1 = static_cast<int>(input::Key::Keypad1);
-inline constexpr int TOUR_KEY_KP_2 = static_cast<int>(input::Key::Keypad2);
-inline constexpr int TOUR_KEY_KP_3 = static_cast<int>(input::Key::Keypad3);
-inline constexpr int TOUR_KEY_KP_4 = static_cast<int>(input::Key::Keypad4);
-inline constexpr int TOUR_KEY_KP_5 = static_cast<int>(input::Key::Keypad5);
-inline constexpr int TOUR_KEY_KP_6 = static_cast<int>(input::Key::Keypad6);
-inline constexpr int TOUR_KEY_KP_7 = static_cast<int>(input::Key::Keypad7);
-inline constexpr int TOUR_KEY_KP_8 = static_cast<int>(input::Key::Keypad8);
-inline constexpr int TOUR_KEY_KP_9 = static_cast<int>(input::Key::Keypad9);
-inline constexpr int TOUR_KEY_KP_DECIMAL = static_cast<int>(input::Key::KeypadDecimal);
-inline constexpr int TOUR_KEY_KP_DIVIDE = static_cast<int>(input::Key::KeypadDivide);
-inline constexpr int TOUR_KEY_KP_MULTIPLY = static_cast<int>(input::Key::KeypadMultiply);
-inline constexpr int TOUR_KEY_KP_SUBTRACT = static_cast<int>(input::Key::KeypadSubtract);
-inline constexpr int TOUR_KEY_KP_ADD = static_cast<int>(input::Key::KeypadAdd);
-inline constexpr int TOUR_KEY_KP_ENTER = static_cast<int>(input::Key::KeypadEnter);
-inline constexpr int TOUR_KEY_KP_EQUAL = static_cast<int>(input::Key::KeypadEqual);
-inline constexpr int TOUR_KEY_LEFT_SHIFT = static_cast<int>(input::Key::LeftShift);
-inline constexpr int TOUR_KEY_LEFT_CONTROL = static_cast<int>(input::Key::LeftControl);
-inline constexpr int TOUR_KEY_LEFT_ALT = static_cast<int>(input::Key::LeftAlt);
-inline constexpr int TOUR_KEY_LEFT_SUPER = static_cast<int>(input::Key::LeftSuper);
-inline constexpr int TOUR_KEY_RIGHT_SHIFT = static_cast<int>(input::Key::RightShift);
-inline constexpr int TOUR_KEY_RIGHT_CONTROL = static_cast<int>(input::Key::RightControl);
-inline constexpr int TOUR_KEY_RIGHT_ALT = static_cast<int>(input::Key::RightAlt);
-inline constexpr int TOUR_KEY_RIGHT_SUPER = static_cast<int>(input::Key::RightSuper);
-inline constexpr int TOUR_KEY_MENU = static_cast<int>(input::Key::Menu);
-inline constexpr int TOUR_KEY_LAST = input::KeyCount;
-inline constexpr int TOUR_MOUSE_BUTTON_1 = static_cast<int>(input::MouseButton::Left);
-inline constexpr int TOUR_MOUSE_BUTTON_2 = static_cast<int>(input::MouseButton::Right);
-inline constexpr int TOUR_MOUSE_BUTTON_3 = static_cast<int>(input::MouseButton::Middle);
-inline constexpr int TOUR_MOUSE_BUTTON_4 = static_cast<int>(input::MouseButton::X1);
-inline constexpr int TOUR_MOUSE_BUTTON_5 = static_cast<int>(input::MouseButton::X2);
+inline constexpr int TOUR_KEY_SPACE = static_cast<int>(tour::Key::Space);
+inline constexpr int TOUR_KEY_APOSTROPHE = static_cast<int>(tour::Key::Apostrophe);
+inline constexpr int TOUR_KEY_COMMA = static_cast<int>(tour::Key::Comma);
+inline constexpr int TOUR_KEY_MINUS = static_cast<int>(tour::Key::Minus);
+inline constexpr int TOUR_KEY_PERIOD = static_cast<int>(tour::Key::Period);
+inline constexpr int TOUR_KEY_SLASH = static_cast<int>(tour::Key::Slash);
+inline constexpr int TOUR_KEY_0 = static_cast<int>(tour::Key::Num0);
+inline constexpr int TOUR_KEY_1 = static_cast<int>(tour::Key::Num1);
+inline constexpr int TOUR_KEY_2 = static_cast<int>(tour::Key::Num2);
+inline constexpr int TOUR_KEY_3 = static_cast<int>(tour::Key::Num3);
+inline constexpr int TOUR_KEY_4 = static_cast<int>(tour::Key::Num4);
+inline constexpr int TOUR_KEY_5 = static_cast<int>(tour::Key::Num5);
+inline constexpr int TOUR_KEY_6 = static_cast<int>(tour::Key::Num6);
+inline constexpr int TOUR_KEY_7 = static_cast<int>(tour::Key::Num7);
+inline constexpr int TOUR_KEY_8 = static_cast<int>(tour::Key::Num8);
+inline constexpr int TOUR_KEY_9 = static_cast<int>(tour::Key::Num9);
+inline constexpr int TOUR_KEY_SEMICOLON = static_cast<int>(tour::Key::Semicolon);
+inline constexpr int TOUR_KEY_EQUAL = static_cast<int>(tour::Key::Equal);
+inline constexpr int TOUR_KEY_A = static_cast<int>(tour::Key::A);
+inline constexpr int TOUR_KEY_B = static_cast<int>(tour::Key::B);
+inline constexpr int TOUR_KEY_C = static_cast<int>(tour::Key::C);
+inline constexpr int TOUR_KEY_D = static_cast<int>(tour::Key::D);
+inline constexpr int TOUR_KEY_E = static_cast<int>(tour::Key::E);
+inline constexpr int TOUR_KEY_F = static_cast<int>(tour::Key::F);
+inline constexpr int TOUR_KEY_G = static_cast<int>(tour::Key::G);
+inline constexpr int TOUR_KEY_H = static_cast<int>(tour::Key::H);
+inline constexpr int TOUR_KEY_I = static_cast<int>(tour::Key::I);
+inline constexpr int TOUR_KEY_J = static_cast<int>(tour::Key::J);
+inline constexpr int TOUR_KEY_K = static_cast<int>(tour::Key::K);
+inline constexpr int TOUR_KEY_L = static_cast<int>(tour::Key::L);
+inline constexpr int TOUR_KEY_M = static_cast<int>(tour::Key::M);
+inline constexpr int TOUR_KEY_N = static_cast<int>(tour::Key::N);
+inline constexpr int TOUR_KEY_O = static_cast<int>(tour::Key::O);
+inline constexpr int TOUR_KEY_P = static_cast<int>(tour::Key::P);
+inline constexpr int TOUR_KEY_Q = static_cast<int>(tour::Key::Q);
+inline constexpr int TOUR_KEY_R = static_cast<int>(tour::Key::R);
+inline constexpr int TOUR_KEY_S = static_cast<int>(tour::Key::S);
+inline constexpr int TOUR_KEY_T = static_cast<int>(tour::Key::T);
+inline constexpr int TOUR_KEY_U = static_cast<int>(tour::Key::U);
+inline constexpr int TOUR_KEY_V = static_cast<int>(tour::Key::V);
+inline constexpr int TOUR_KEY_W = static_cast<int>(tour::Key::W);
+inline constexpr int TOUR_KEY_X = static_cast<int>(tour::Key::X);
+inline constexpr int TOUR_KEY_Y = static_cast<int>(tour::Key::Y);
+inline constexpr int TOUR_KEY_Z = static_cast<int>(tour::Key::Z);
+inline constexpr int TOUR_KEY_LEFT_BRACKET = static_cast<int>(tour::Key::LeftBracket);
+inline constexpr int TOUR_KEY_BACKSLASH = static_cast<int>(tour::Key::Backslash);
+inline constexpr int TOUR_KEY_RIGHT_BRACKET = static_cast<int>(tour::Key::RightBracket);
+inline constexpr int TOUR_KEY_GRAVE_ACCENT = static_cast<int>(tour::Key::GraveAccent);
+inline constexpr int TOUR_KEY_ESCAPE = static_cast<int>(tour::Key::Escape);
+inline constexpr int TOUR_KEY_ENTER = static_cast<int>(tour::Key::Enter);
+inline constexpr int TOUR_KEY_TAB = static_cast<int>(tour::Key::Tab);
+inline constexpr int TOUR_KEY_BACKSPACE = static_cast<int>(tour::Key::Backspace);
+inline constexpr int TOUR_KEY_INSERT = static_cast<int>(tour::Key::Insert);
+inline constexpr int TOUR_KEY_DELETE = static_cast<int>(tour::Key::Delete);
+inline constexpr int TOUR_KEY_RIGHT = static_cast<int>(tour::Key::Right);
+inline constexpr int TOUR_KEY_LEFT = static_cast<int>(tour::Key::Left);
+inline constexpr int TOUR_KEY_DOWN = static_cast<int>(tour::Key::Down);
+inline constexpr int TOUR_KEY_UP = static_cast<int>(tour::Key::Up);
+inline constexpr int TOUR_KEY_PAGE_UP = static_cast<int>(tour::Key::PageUp);
+inline constexpr int TOUR_KEY_PAGE_DOWN = static_cast<int>(tour::Key::PageDown);
+inline constexpr int TOUR_KEY_HOME = static_cast<int>(tour::Key::Home);
+inline constexpr int TOUR_KEY_END = static_cast<int>(tour::Key::End);
+inline constexpr int TOUR_KEY_CAPS_LOCK = static_cast<int>(tour::Key::CapsLock);
+inline constexpr int TOUR_KEY_SCROLL_LOCK = static_cast<int>(tour::Key::ScrollLock);
+inline constexpr int TOUR_KEY_NUM_LOCK = static_cast<int>(tour::Key::NumLock);
+inline constexpr int TOUR_KEY_PRINT_SCREEN = static_cast<int>(tour::Key::PrintScreen);
+inline constexpr int TOUR_KEY_PAUSE = static_cast<int>(tour::Key::Pause);
+inline constexpr int TOUR_KEY_F1 = static_cast<int>(tour::Key::F1);
+inline constexpr int TOUR_KEY_F2 = static_cast<int>(tour::Key::F2);
+inline constexpr int TOUR_KEY_F3 = static_cast<int>(tour::Key::F3);
+inline constexpr int TOUR_KEY_F4 = static_cast<int>(tour::Key::F4);
+inline constexpr int TOUR_KEY_F5 = static_cast<int>(tour::Key::F5);
+inline constexpr int TOUR_KEY_F6 = static_cast<int>(tour::Key::F6);
+inline constexpr int TOUR_KEY_F7 = static_cast<int>(tour::Key::F7);
+inline constexpr int TOUR_KEY_F8 = static_cast<int>(tour::Key::F8);
+inline constexpr int TOUR_KEY_F9 = static_cast<int>(tour::Key::F9);
+inline constexpr int TOUR_KEY_F10 = static_cast<int>(tour::Key::F10);
+inline constexpr int TOUR_KEY_F11 = static_cast<int>(tour::Key::F11);
+inline constexpr int TOUR_KEY_F12 = static_cast<int>(tour::Key::F12);
+inline constexpr int TOUR_KEY_KP_0 = static_cast<int>(tour::Key::Keypad0);
+inline constexpr int TOUR_KEY_KP_1 = static_cast<int>(tour::Key::Keypad1);
+inline constexpr int TOUR_KEY_KP_2 = static_cast<int>(tour::Key::Keypad2);
+inline constexpr int TOUR_KEY_KP_3 = static_cast<int>(tour::Key::Keypad3);
+inline constexpr int TOUR_KEY_KP_4 = static_cast<int>(tour::Key::Keypad4);
+inline constexpr int TOUR_KEY_KP_5 = static_cast<int>(tour::Key::Keypad5);
+inline constexpr int TOUR_KEY_KP_6 = static_cast<int>(tour::Key::Keypad6);
+inline constexpr int TOUR_KEY_KP_7 = static_cast<int>(tour::Key::Keypad7);
+inline constexpr int TOUR_KEY_KP_8 = static_cast<int>(tour::Key::Keypad8);
+inline constexpr int TOUR_KEY_KP_9 = static_cast<int>(tour::Key::Keypad9);
+inline constexpr int TOUR_KEY_KP_DECIMAL = static_cast<int>(tour::Key::KeypadDecimal);
+inline constexpr int TOUR_KEY_KP_DIVIDE = static_cast<int>(tour::Key::KeypadDivide);
+inline constexpr int TOUR_KEY_KP_MULTIPLY = static_cast<int>(tour::Key::KeypadMultiply);
+inline constexpr int TOUR_KEY_KP_SUBTRACT = static_cast<int>(tour::Key::KeypadSubtract);
+inline constexpr int TOUR_KEY_KP_ADD = static_cast<int>(tour::Key::KeypadAdd);
+inline constexpr int TOUR_KEY_KP_ENTER = static_cast<int>(tour::Key::KeypadEnter);
+inline constexpr int TOUR_KEY_KP_EQUAL = static_cast<int>(tour::Key::KeypadEqual);
+inline constexpr int TOUR_KEY_LEFT_SHIFT = static_cast<int>(tour::Key::LeftShift);
+inline constexpr int TOUR_KEY_LEFT_CONTROL = static_cast<int>(tour::Key::LeftControl);
+inline constexpr int TOUR_KEY_LEFT_ALT = static_cast<int>(tour::Key::LeftAlt);
+inline constexpr int TOUR_KEY_LEFT_SUPER = static_cast<int>(tour::Key::LeftSuper);
+inline constexpr int TOUR_KEY_RIGHT_SHIFT = static_cast<int>(tour::Key::RightShift);
+inline constexpr int TOUR_KEY_RIGHT_CONTROL = static_cast<int>(tour::Key::RightControl);
+inline constexpr int TOUR_KEY_RIGHT_ALT = static_cast<int>(tour::Key::RightAlt);
+inline constexpr int TOUR_KEY_RIGHT_SUPER = static_cast<int>(tour::Key::RightSuper);
+inline constexpr int TOUR_KEY_MENU = static_cast<int>(tour::Key::Menu);
+inline constexpr int TOUR_KEY_LAST = tour::KeyCount;
+inline constexpr int TOUR_MOUSE_BUTTON_1 = static_cast<int>(tour::MouseButton::Left);
+inline constexpr int TOUR_MOUSE_BUTTON_2 = static_cast<int>(tour::MouseButton::Right);
+inline constexpr int TOUR_MOUSE_BUTTON_3 = static_cast<int>(tour::MouseButton::Middle);
+inline constexpr int TOUR_MOUSE_BUTTON_4 = static_cast<int>(tour::MouseButton::X1);
+inline constexpr int TOUR_MOUSE_BUTTON_5 = static_cast<int>(tour::MouseButton::X2);
 inline constexpr int TOUR_MOUSE_BUTTON_6 = 6;
 inline constexpr int TOUR_MOUSE_BUTTON_7 = 7;
 inline constexpr int TOUR_MOUSE_BUTTON_8 = 8;
@@ -397,8 +397,8 @@ inline constexpr int TOUR_MOUSE_BUTTON_MIDDLE = TOUR_MOUSE_BUTTON_3;
 
 class Input {
   public:
-    static constexpr int KeyCount = input::KeyCount;
-    static constexpr int MouseButtonCount = input::MouseButtonCount;
+    static constexpr int KeyCount = tour::KeyCount;
+    static constexpr int MouseButtonCount = tour::MouseButtonCount;
 
     enum class Action : uint8_t {
         MoveForward,
@@ -444,55 +444,55 @@ class Input {
     // --- Backend-neutral event ingestion (called by App::PollEvents with
     // events produced by the platform adapter) ---
     // Returns true when the window should close (QUIT / window-close).
-    bool onEvent(const input::Event& e) {
+    bool onEvent(const tour::Event& e) {
         switch (e.type) {
-        case input::EventType::Quit:
+        case tour::EventType::Quit:
             quitRequested = true;
             return true;
-        case input::EventType::WindowClose:
+        case tour::EventType::WindowClose:
             quitRequested = true;
             return true;
-        case input::EventType::KeyDown:
+        case tour::EventType::KeyDown:
             if (!e.repeat)
                 onKey(e.key, true, e.mods);
             else
                 keyMods = static_cast<int>(e.mods);
             return false;
-        case input::EventType::KeyUp:
+        case tour::EventType::KeyUp:
             onKey(e.key, false, e.mods);
             return false;
-        case input::EventType::TextInput:
+        case tour::EventType::TextInput:
             textInput += e.text;
             return false;
-        case input::EventType::MouseButtonDown:
+        case tour::EventType::MouseButtonDown:
             onMouseButton(static_cast<int>(e.mouseButton), true, 0);
             return false;
-        case input::EventType::MouseButtonUp:
+        case tour::EventType::MouseButtonUp:
             onMouseButton(static_cast<int>(e.mouseButton), false, 0);
             return false;
-        case input::EventType::MouseMotion:
+        case tour::EventType::MouseMotion:
             onCursorMove(static_cast<double>(e.x), static_cast<double>(e.y), e.xrel, e.yrel);
             return false;
-        case input::EventType::MouseWheel:
+        case tour::EventType::MouseWheel:
             onScroll(static_cast<double>(e.x), static_cast<double>(e.y));
             return false;
-        case input::EventType::PenProximityIn:
+        case tour::EventType::PenProximityIn:
             pen_ = {};
             pen_.id = e.penId;
             pen_.inProximity = true;
             return false;
-        case input::EventType::PenProximityOut:
+        case tour::EventType::PenProximityOut:
             if (pen_.inProximity && pen_.id == e.penId) {
                 penReleased_ |= pen_.down;
                 pen_ = {};
             }
             return false;
-        case input::EventType::PenDown:
-        case input::EventType::PenUp:
-        case input::EventType::PenMotion:
-        case input::EventType::PenAxis:
-        case input::EventType::PenButtonDown:
-        case input::EventType::PenButtonUp: {
+        case tour::EventType::PenDown:
+        case tour::EventType::PenUp:
+        case tour::EventType::PenMotion:
+        case tour::EventType::PenAxis:
+        case tour::EventType::PenButtonDown:
+        case tour::EventType::PenButtonUp: {
             if (!pen_.inProximity || pen_.id != e.penId) {
                 pen_ = {};
                 pen_.id = e.penId;
@@ -500,43 +500,43 @@ class Input {
             }
             pen_.x = e.x;
             pen_.y = e.y;
-            if (e.type == input::EventType::PenDown) {
+            if (e.type == tour::EventType::PenDown) {
                 penPressed_ |= !pen_.down;
                 pen_.down = true;
                 pen_.eraser = e.penEraser;
-            } else if (e.type == input::EventType::PenUp) {
+            } else if (e.type == tour::EventType::PenUp) {
                 penReleased_ |= pen_.down;
                 pen_.down = false;
                 pen_.eraser = e.penEraser;
                 pen_.axes[0] = 0.0f;
-            } else if (e.type == input::EventType::PenAxis) {
+            } else if (e.type == tour::EventType::PenAxis) {
                 const int axisIndex = static_cast<int>(e.penAxis);
-                if (axisIndex >= 0 && axisIndex < input::PenAxisCount)
+                if (axisIndex >= 0 && axisIndex < tour::PenAxisCount)
                     pen_.axes[axisIndex] = e.penValue;
-            } else if ((e.type == input::EventType::PenButtonDown ||
-                        e.type == input::EventType::PenButtonUp) &&
+            } else if ((e.type == tour::EventType::PenButtonDown ||
+                        e.type == tour::EventType::PenButtonUp) &&
                        e.penButton >= 1 && e.penButton <= 8) {
                 const uint8_t mask = static_cast<uint8_t>(1u << (e.penButton - 1));
-                if (e.type == input::EventType::PenButtonDown)
+                if (e.type == tour::EventType::PenButtonDown)
                     pen_.buttons |= mask;
                 else
                     pen_.buttons &= static_cast<uint8_t>(~mask);
             }
             return false;
         }
-        case input::EventType::GamepadAdded:
+        case tour::EventType::GamepadAdded:
             addGamepad(e.gamepadId, e.text);
             return false;
-        case input::EventType::GamepadRemoved:
+        case tour::EventType::GamepadRemoved:
             removeGamepad(e.gamepadId);
             return false;
-        case input::EventType::GamepadAxisMotion:
+        case tour::EventType::GamepadAxisMotion:
             onGamepadAxis(e.gamepadId, e.gamepadAxis, e.axis);
             return false;
-        case input::EventType::GamepadButtonDown:
+        case tour::EventType::GamepadButtonDown:
             onGamepadButton(e.gamepadId, e.gamepadButton, true);
             return false;
-        case input::EventType::GamepadButtonUp:
+        case tour::EventType::GamepadButtonUp:
             onGamepadButton(e.gamepadId, e.gamepadButton, false);
             return false;
         default:
@@ -558,7 +558,7 @@ class Input {
         }
         keyMods = mods;
     }
-    void onKey(input::Key key, bool down, uint16_t mods = 0) {
+    void onKey(tour::Key key, bool down, uint16_t mods = 0) {
         onKey(static_cast<int>(key), down, static_cast<int>(mods));
     }
 
@@ -610,13 +610,13 @@ class Input {
     bool isKeyReleased(int key) const {
         return validKey(key) && keysReleased[key];
     }
-    bool isKeyHeld(input::Key key) const {
+    bool isKeyHeld(tour::Key key) const {
         return isKeyHeld(static_cast<int>(key));
     }
-    bool isKeyPressed(input::Key key) const {
+    bool isKeyPressed(tour::Key key) const {
         return isKeyPressed(static_cast<int>(key));
     }
-    bool isKeyReleased(input::Key key) const {
+    bool isKeyReleased(tour::Key key) const {
         return isKeyReleased(static_cast<int>(key));
     }
     bool anyKeyPressed() const {
@@ -636,13 +636,13 @@ class Input {
     bool isMouseButtonReleased(int button) const {
         return validMouseButton(button) && mouseReleased[button];
     }
-    bool isMouseButtonHeld(input::MouseButton button) const {
+    bool isMouseButtonHeld(tour::MouseButton button) const {
         return isMouseButtonHeld(static_cast<int>(button));
     }
-    bool isMouseButtonPressed(input::MouseButton button) const {
+    bool isMouseButtonPressed(tour::MouseButton button) const {
         return isMouseButtonPressed(static_cast<int>(button));
     }
-    bool isMouseButtonReleased(input::MouseButton button) const {
+    bool isMouseButtonReleased(tour::MouseButton button) const {
         return isMouseButtonReleased(static_cast<int>(button));
     }
 
@@ -686,10 +686,10 @@ class Input {
 
     // --- Pen (one active stylus; no synthesized mouse clicks) ---
     struct PenState {
-        input::PenId id = 0;
+        tour::PenId id = 0;
         bool inProximity = false, down = false, eraser = false;
         float x = 0.0f, y = 0.0f;
-        std::array<float, input::PenAxisCount> axes{};
+        std::array<float, tour::PenAxisCount> axes{};
         uint8_t buttons = 0;
         float pressure() const {
             return axes[0];
@@ -716,12 +716,12 @@ class Input {
 
     // --- Gamepad ---
     struct GamepadState {
-        input::GamepadId id = 0;
+        tour::GamepadId id = 0;
         std::string name; // device name at open time (for UI status)
-        std::array<float, input::GamepadAxisCount> axes{};
-        std::array<bool, input::GamepadButtonCount> btnDown{};
-        std::array<bool, input::GamepadButtonCount> btnPressed{};
-        std::array<bool, input::GamepadButtonCount> btnReleased{};
+        std::array<float, tour::GamepadAxisCount> axes{};
+        std::array<bool, tour::GamepadButtonCount> btnDown{};
+        std::array<bool, tour::GamepadButtonCount> btnPressed{};
+        std::array<bool, tour::GamepadButtonCount> btnReleased{};
         void beginFrame() {
             btnPressed.fill(false);
             btnReleased.fill(false);
@@ -748,14 +748,14 @@ class Input {
             return gp->name;
         return "Controller " + std::to_string(index + 1);
     }
-    float gamepadAxis(int index, input::GamepadAxis axis) const {
+    float gamepadAxis(int index, tour::GamepadAxis axis) const {
         const GamepadState* gp = gamepad(index);
-        if (!gp || axis < input::GamepadAxis::LeftX || axis >= input::GamepadAxis::Count)
+        if (!gp || axis < tour::GamepadAxis::LeftX || axis >= tour::GamepadAxis::Count)
             return 0.0f;
         const bool isTrigger =
-            axis == input::GamepadAxis::LeftTrigger || axis == input::GamepadAxis::RightTrigger;
+            axis == tour::GamepadAxis::LeftTrigger || axis == tour::GamepadAxis::RightTrigger;
         const bool isRight =
-            axis == input::GamepadAxis::RightX || axis == input::GamepadAxis::RightY;
+            axis == tour::GamepadAxis::RightX || axis == tour::GamepadAxis::RightY;
         const float dz = isTrigger ? triggerDeadzone_ : (isRight ? lookDeadzone_ : stickDeadzone_);
         float v = gp->axes[static_cast<int>(axis)];
         // Small dead-zone so resting sticks/triggers read exactly 0.
@@ -766,7 +766,7 @@ class Input {
     // Legacy numeric overload: SDL_GamepadAxis values map 1:1 to the engine
     // enum, so external hosts that still spell backend constants keep working.
     float gamepadAxis(int index, int axis) const {
-        return gamepadAxis(index, static_cast<input::GamepadAxis>(axis));
+        return gamepadAxis(index, static_cast<tour::GamepadAxis>(axis));
     }
     // Radial stick pair with rescaling: inside the deadzone reads (0,0);
     // the ring just outside maps near 0 and full deflection stays 1.
@@ -777,8 +777,8 @@ class Input {
         const GamepadState* gp = gamepad(index);
         if (!gp)
             return;
-        const input::GamepadAxis ax = left ? input::GamepadAxis::LeftX : input::GamepadAxis::RightX;
-        const input::GamepadAxis ay = left ? input::GamepadAxis::LeftY : input::GamepadAxis::RightY;
+        const tour::GamepadAxis ax = left ? tour::GamepadAxis::LeftX : tour::GamepadAxis::RightX;
+        const tour::GamepadAxis ay = left ? tour::GamepadAxis::LeftY : tour::GamepadAxis::RightY;
         const float dz = left ? stickDeadzone_ : lookDeadzone_;
         const float x = gp->axes[static_cast<int>(ax)];
         const float y = gp->axes[static_cast<int>(ay)];
@@ -790,10 +790,10 @@ class Input {
         outY = y * s;
     }
     // Trigger 0..1 with deadzone cut + rescale (triggers only).
-    float gamepadTrigger(int index, input::GamepadAxis axis) const {
+    float gamepadTrigger(int index, tour::GamepadAxis axis) const {
         const GamepadState* gp = gamepad(index);
         if (!gp ||
-            (axis != input::GamepadAxis::LeftTrigger && axis != input::GamepadAxis::RightTrigger))
+            (axis != tour::GamepadAxis::LeftTrigger && axis != tour::GamepadAxis::RightTrigger))
             return 0.0f;
         float v = std::fmin(1.0f, std::fmax(0.0f, gp->axes[static_cast<int>(axis)]));
         if (v <= triggerDeadzone_)
@@ -822,31 +822,31 @@ class Input {
     float triggerDeadzone() const {
         return triggerDeadzone_;
     }
-    bool gamepadButtonHeld(int index, input::GamepadButton b) const {
+    bool gamepadButtonHeld(int index, tour::GamepadButton b) const {
         const GamepadState* gp = gamepad(index);
-        return gp && b >= input::GamepadButton::South && b < input::GamepadButton::Count &&
+        return gp && b >= tour::GamepadButton::South && b < tour::GamepadButton::Count &&
                gp->btnDown[static_cast<int>(b)];
     }
-    bool gamepadButtonPressed(int index, input::GamepadButton b) const {
+    bool gamepadButtonPressed(int index, tour::GamepadButton b) const {
         const GamepadState* gp = gamepad(index);
-        return gp && b >= input::GamepadButton::South && b < input::GamepadButton::Count &&
+        return gp && b >= tour::GamepadButton::South && b < tour::GamepadButton::Count &&
                gp->btnPressed[static_cast<int>(b)];
     }
     // Legacy numeric overloads (SDL_GamepadButton ordering, see above).
     bool gamepadButtonHeld(int index, int b) const {
-        return gamepadButtonHeld(index, static_cast<input::GamepadButton>(b));
+        return gamepadButtonHeld(index, static_cast<tour::GamepadButton>(b));
     }
     bool gamepadButtonPressed(int index, int b) const {
-        return gamepadButtonPressed(index, static_cast<input::GamepadButton>(b));
+        return gamepadButtonPressed(index, static_cast<tour::GamepadButton>(b));
     }
 
     // Combined keyboard + left-stick move vector (x = strafe right+, y = forward+).
     void moveVector(float& outX, float& outY) const {
-        outX = (isKeyHeld(input::Key::D) ? 1.0f : 0.0f) - (isKeyHeld(input::Key::A) ? 1.0f : 0.0f);
-        outY = (isKeyHeld(input::Key::W) ? 1.0f : 0.0f) - (isKeyHeld(input::Key::S) ? 1.0f : 0.0f);
+        outX = (isKeyHeld(tour::Key::D) ? 1.0f : 0.0f) - (isKeyHeld(tour::Key::A) ? 1.0f : 0.0f);
+        outY = (isKeyHeld(tour::Key::W) ? 1.0f : 0.0f) - (isKeyHeld(tour::Key::S) ? 1.0f : 0.0f);
         if (hasGamepad()) {
-            outX += gamepadAxis(0, input::GamepadAxis::LeftX);
-            outY -= gamepadAxis(0, input::GamepadAxis::LeftY);
+            outX += gamepadAxis(0, tour::GamepadAxis::LeftX);
+            outY -= gamepadAxis(0, tour::GamepadAxis::LeftY);
         }
     }
     // Combined mouse + right-stick look deltas (pixels + stick*sensitivity).
@@ -854,8 +854,8 @@ class Input {
         outDX = static_cast<float>(mouseDeltaX);
         outDY = static_cast<float>(mouseDeltaY);
         if (hasGamepad()) {
-            outDX += gamepadAxis(0, input::GamepadAxis::RightX) * stickSensitivity / 60.0f;
-            outDY += gamepadAxis(0, input::GamepadAxis::RightY) * stickSensitivity / 60.0f;
+            outDX += gamepadAxis(0, tour::GamepadAxis::RightX) * stickSensitivity / 60.0f;
+            outDY += gamepadAxis(0, tour::GamepadAxis::RightY) * stickSensitivity / 60.0f;
         }
     }
 
@@ -863,7 +863,7 @@ class Input {
     void BindAction(Action a, int scancode) {
         actionKeys_[static_cast<size_t>(a)].push_back(scancode);
     }
-    void BindAction(Action a, input::Key key) {
+    void BindAction(Action a, tour::Key key) {
         BindAction(a, static_cast<int>(key));
     }
     void ClearAction(Action a) {
@@ -891,18 +891,18 @@ class Input {
     void SetDefaultBindings() {
         for (auto& v : actionKeys_)
             v.clear();
-        BindAction(Action::MoveForward, input::Key::W);
-        BindAction(Action::MoveBack, input::Key::S);
-        BindAction(Action::MoveLeft, input::Key::A);
-        BindAction(Action::MoveRight, input::Key::D);
-        BindAction(Action::MoveUp, input::Key::E);
-        BindAction(Action::MoveUp, input::Key::Space);
-        BindAction(Action::MoveDown, input::Key::Q);
-        BindAction(Action::Sprint, input::Key::LeftShift);
-        BindAction(Action::Sprint, input::Key::RightShift);
-        BindAction(Action::Crouch, input::Key::LeftControl);
-        BindAction(Action::UiCancel, input::Key::Escape);
-        BindAction(Action::UiConfirm, input::Key::Enter);
+        BindAction(Action::MoveForward, tour::Key::W);
+        BindAction(Action::MoveBack, tour::Key::S);
+        BindAction(Action::MoveLeft, tour::Key::A);
+        BindAction(Action::MoveRight, tour::Key::D);
+        BindAction(Action::MoveUp, tour::Key::E);
+        BindAction(Action::MoveUp, tour::Key::Space);
+        BindAction(Action::MoveDown, tour::Key::Q);
+        BindAction(Action::Sprint, tour::Key::LeftShift);
+        BindAction(Action::Sprint, tour::Key::RightShift);
+        BindAction(Action::Crouch, tour::Key::LeftControl);
+        BindAction(Action::UiCancel, tour::Key::Escape);
+        BindAction(Action::UiConfirm, tour::Key::Enter);
     }
 
   private:
@@ -913,7 +913,7 @@ class Input {
         return b >= 0 && b < MouseButtonCount;
     }
 
-    void addGamepad(input::GamepadId id, const std::string& name) {
+    void addGamepad(tour::GamepadId id, const std::string& name) {
         for (const auto& g : gamepads_)
             if (g.id == id)
                 return;
@@ -922,7 +922,7 @@ class Input {
         st.name = name;
         gamepads_.push_back(std::move(st));
     }
-    void removeGamepad(input::GamepadId id) {
+    void removeGamepad(tour::GamepadId id) {
         for (auto it = gamepads_.begin(); it != gamepads_.end(); ++it) {
             if (it->id == id) {
                 gamepads_.erase(it);
@@ -930,19 +930,19 @@ class Input {
             }
         }
     }
-    void onGamepadAxis(input::GamepadId id, input::GamepadAxis axis, float value) {
+    void onGamepadAxis(tour::GamepadId id, tour::GamepadAxis axis, float value) {
         for (auto& g : gamepads_) {
-            if (g.id == id && axis >= input::GamepadAxis::LeftX &&
-                axis < input::GamepadAxis::Count) {
+            if (g.id == id && axis >= tour::GamepadAxis::LeftX &&
+                axis < tour::GamepadAxis::Count) {
                 g.axes[static_cast<int>(axis)] = value;
                 return;
             }
         }
     }
-    void onGamepadButton(input::GamepadId id, input::GamepadButton button, bool down) {
+    void onGamepadButton(tour::GamepadId id, tour::GamepadButton button, bool down) {
         for (auto& g : gamepads_) {
-            if (g.id == id && button >= input::GamepadButton::South &&
-                button < input::GamepadButton::Count) {
+            if (g.id == id && button >= tour::GamepadButton::South &&
+                button < tour::GamepadButton::Count) {
                 const int b = static_cast<int>(button);
                 if (down) {
                     if (!g.btnDown[b])
@@ -985,10 +985,8 @@ class Input {
     std::array<std::vector<int>, static_cast<size_t>(Action::Count)> actionKeys_;
 };
 
-} // namespace tour::input
+} // namespace tour
 
-// GLOBAL compat aliases (the migration bridge - retire with the call
-// sites; the boundary scanner guards against NEW globals, these are
-// the tracked pre-existing set).
-namespace input = tour::input;
-using tour::input::Input;
+// GLOBAL compat alias (the migration bridge - retire with the call
+// sites; the boundary scanner guards against NEW globals).
+using tour::Input;

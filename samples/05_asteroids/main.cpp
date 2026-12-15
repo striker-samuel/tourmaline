@@ -89,24 +89,24 @@ class AsteroidsDemo final : public app::GameBehaviour {
     }
 
     void onUpdate(app::Context& ctx, float dt) override {
-        const tour::input::Input& keys = ctx.host().m_input;
+        const tour::Input& keys = ctx.host().m_input;
         asteroids::Input in{};
-        in.left = keys.isKeyHeld(tour::input::Key::Left);
-        in.right = keys.isKeyHeld(tour::input::Key::Right);
-        in.thrust = keys.isKeyHeld(tour::input::Key::Up);
-        in.fire = keys.isKeyHeld(tour::input::Key::Space);
+        in.left = keys.isKeyHeld(tour::Key::Left);
+        in.right = keys.isKeyHeld(tour::Key::Right);
+        in.thrust = keys.isKeyHeld(tour::Key::Up);
+        in.fire = keys.isKeyHeld(tour::Key::Space);
         m_thrust = in.thrust;
-        if (keys.isKeyPressed(tour::input::Key::Num5)) {
+        if (keys.isKeyPressed(tour::Key::Num5)) {
             m_pixelIndex = (m_pixelIndex + 1) % 4;
             std::printf("[Asteroids] pixel grid: %u\n", PixelGrid());
         }
-        if (keys.isKeyPressed(tour::input::Key::Num6))
+        if (keys.isKeyPressed(tour::Key::Num6))
             m_scanlines = !m_scanlines;
         const auto wasState = m_game.state();
         const int oldScore = m_game.score(), oldLives = m_game.lives();
         const int oldWave = m_game.wave();
         const size_t oldBullets = m_game.bullets().size();
-        m_startQueued |= keys.isKeyPressed(tour::input::Key::Enter);
+        m_startQueued |= keys.isKeyPressed(tour::Key::Enter);
         // Deterministic 120 Hz logic, bounded catch-up after window stalls.
         m_accumulator = std::min(m_accumulator + std::max(dt, 0.0f), 0.1f);
         bool first = true;

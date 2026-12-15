@@ -19,7 +19,7 @@
 #include <string_view>
 #include <vector>
 
-namespace tour::input {
+namespace tour {
 
 struct RecordedInputFrame {
     uint64_t tick = 0;
@@ -328,4 +328,4 @@ class InputTape {
     std::vector<RecordedInputFrame> frames_;
 };
 
-} // namespace tour::input
+} // namespace tour
