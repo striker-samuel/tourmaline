@@ -845,9 +845,24 @@ void EditorApp::DrawAssetsPanel() {
                     // FOLDER of its bakes, mirroring the glTF-with-manifest
                     // presentation; without refs it stays a plain openable
                     // file (the legacy behavior).
-                    std::vector<std::string> refs;
-                    tourBakeRefs(p.generic_string(), refs);
-                    isTour = std::any_of(refs.begin(), refs.end(), visibleBakeRef);
+                    // Cache the bake-refs lookup: LoadTour parses the whole
+                    // .tour (multi-MB scene files), which must not run every
+                    // frame just to pick the folder-vs-file icon. Re-parse
+                    // only when the file's mtime changes.
+                    std::error_code mtec;
+                    const auto mt = fs::last_write_time(p, mtec);
+                    const uint64_t mtTicks = mtec ? 0u : uint64_t(mt.time_since_epoch().count());
+                    const std::string abs = p.generic_string();
+                    const auto refsIt = m_assetsTourHasRefs.find(abs);
+                    if (refsIt == m_assetsTourHasRefs.end() || refsIt->second.first != mtTicks) {
+                        std::vector<std::string> refs;
+                        tourBakeRefs(abs, refs);
+                        const bool has = std::any_of(refs.begin(), refs.end(), visibleBakeRef);
+                        m_assetsTourHasRefs[abs] = {mtTicks, has};
+                        isTour = has;
+                    } else {
+                        isTour = refsIt->second.second;
+                    }
                     if (isTour)
                         icon = IconType::Folder;
                 } else if (e == ".geometry" || e == ".mesh")
