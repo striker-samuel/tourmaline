@@ -18,11 +18,13 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -170,6 +172,15 @@ struct FileWatcher::Impl {
     std::atomic<bool> running{false};
     std::atomic<bool> overflowed{false};
     std::thread thread;
+
+    // Rebuild synchronization: Add*() posts a rebuild and WAITS for the
+    // thread to arm the new watch before returning (the Windows CI flake's
+    // root cause was a write landing in the post-rebuild window, before the
+    // thread armed the new watch - no event at all). The thread bumps the
+    // generation after each rebuild; Add* waits for the bump.
+    std::mutex rebuildMtx;
+    std::condition_variable rebuildCv;
+    uint64_t rebuildGeneration = 0;
 
     // Registered roots (normalized). `dir` roots watch RECURSIVELY;
     // `file` roots watch the file's parent dir and report only that
@@ -348,7 +359,15 @@ struct FileWatcher::Impl {
             }
         };
         std::string err;
+        auto bumpRebuild = [&]() {
+            {
+                std::lock_guard<std::mutex> lock(rebuildMtx);
+                ++rebuildGeneration;
+            }
+            rebuildCv.notify_all();
+        };
         rebuild(err);
+        bumpRebuild();
         while (running.load()) {
             DWORD bytes = 0;
             ULONG_PTR key = 0;
@@ -370,6 +389,7 @@ struct FileWatcher::Impl {
                 break;
             if (key == kRebuildKey) {
                 rebuild(err);
+                bumpRebuild();
                 continue;
             }
             if (key == kDirKey && ovl) {
@@ -699,6 +719,16 @@ bool FileWatcher::AddDirectory(const std::string& dir, std::string& err) {
     if (m_impl->running.load()) {
 #ifdef _WIN32
         PostQueuedCompletionStatus(m_impl->iocp, 0, Impl::kRebuildKey, nullptr);
+        // Wait for the thread to arm the new root (the add-race fix:
+        // a write landing in the post-rebuild window produced NO event
+        // at all - the watch did not exist yet). Bounded so a wedged
+        // thread can never hang a caller.
+        {
+            std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
+            const uint64_t before = m_impl->rebuildGeneration;
+            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500),
+                                       [&] { return m_impl->rebuildGeneration != before; });
+        }
 #else
         // ARM INLINE on the caller thread BEFORE the wake: the watch
         // must exist when THIS call returns — a write landing in the
@@ -732,6 +762,12 @@ bool FileWatcher::AddFile(const std::string& file, std::string& err) {
     if (m_impl->running.load()) {
 #ifdef _WIN32
         PostQueuedCompletionStatus(m_impl->iocp, 0, Impl::kRebuildKey, nullptr);
+        {
+            std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
+            const uint64_t before = m_impl->rebuildGeneration;
+            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500),
+                                       [&] { return m_impl->rebuildGeneration != before; });
+        }
 #else
         // ARM INLINE (the AddDirectory add-race fix's twin): the
         // parent-dir watch exists when this call returns.
