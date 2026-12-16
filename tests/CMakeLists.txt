@@ -683,6 +683,12 @@ add_test(NAME world_entity_tests COMMAND WorldEntityTests)
 # permanent headless physics regression when the integration lands.
 add_executable(PhysicsJoltTests test_physics_jolt.cpp)
 
+# The directory-wide -UNDEBUG keeps test assertions live. Jolt's headers
+# also use NDEBUG to select their ABI, so match the Release library's
+# configuration without disabling assertions in the test runner.
+target_compile_definitions(PhysicsJoltTests PRIVATE
+    $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:JPH_NO_DEBUG>)
+
 target_link_libraries(PhysicsJoltTests
     PRIVATE
         Jolt
