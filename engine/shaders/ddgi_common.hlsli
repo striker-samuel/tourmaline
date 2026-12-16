@@ -4,6 +4,8 @@
 
 static const uint DDGI_IRR_RES = 8;
 static const uint DDGI_DIST_RES = 16;
+static const uint DDGI_CASCADE_COUNT = 2;
+static const uint DDGI_MAX_BAKED_PAGES = 512;
 // Each history record ends with the offset used to trace that probe.
 static const uint DDGI_IRR_BINS = DDGI_IRR_RES * DDGI_IRR_RES;
 static const uint DDGI_IRR_STRIDE = DDGI_IRR_BINS + 1;
@@ -18,13 +20,13 @@ struct DdgiRayBuffer { DdgiRay values[1]; };
 struct DdgiIrrBuffer { float4 values[1]; };
 struct DdgiDistanceBuffer { float2 values[1]; };
 // Per-probe candidate relocation offset (xyz = world offset, w = 0).
-// Hardware RT writes it before tracing; SDF uses zero offsets.
+// The relocation pass writes it before tracing.
 struct DdgiRelocationBuffer { float4 values[1]; };
 // Per-TLAS-instance compact material (published by BuildRayTracingWorld,
-// indexed by the TLAS instance custom index).
+// indexed by CommittedInstanceIndex in accepted-instance order).
 struct RayMaterial {
-    float4 albedoEmissive; // rgb = flat baseColor, w = emissive scalar
-    float4 pbr;            // x = metallic, y = roughness
+    float4 albedoEmissive; // rgb = base factor, w = emissive scalar
+    float4 pbr;            // xy = metallic/roughness factors, zw = map codes
     uint firstIndex;       // absolute index-buffer offset (hit-normal fetch)
     uint baseVertex;       // absolute vertex offset (hit-normal fetch)
     uint2 pad;             // explicit tail pad -> fixed 48-byte stride
@@ -56,20 +58,22 @@ struct DdgiVolumeDesc {
 };
 struct DdgiVolumeDescBuffer { DdgiVolumeDesc values[1]; };
 // The lit shader's DDGI sampling params (mirror of smvk::ddgi::DdgiParams,
-// 48 bytes) — reached through FrameUniforms::ddgiParams.Get().
+// 176 bytes) — reached through FrameUniforms::ddgiParams.Get(). The two
+// camera-following descriptors are per-flight data; baked pages remain a
+// separate immutable descriptor table.
 struct DdgiParams {
-    GPU_PTR_READ(DdgiVolumeDescBuffer) volumes;
+    DdgiVolumeDesc volumes[DDGI_CASCADE_COUNT];
     uint volumeCount;
     uint slot;
     float strength;
     uint enabled;
     uint debug;
     float crossFade;
-    // Baked DDGI pages (immutable, fixed world-space VolumeDesc[]; both
-    // history slots point at the same never-written buffer -> slot 0).
+    // Both history slots point at the same fixed world-space snapshot.
     GPU_PTR_READ(DdgiVolumeDescBuffer) bakedPages;
     uint bakedPageCount;
     uint bakedEnabled;
+    uint2 padding;
 };
 
 

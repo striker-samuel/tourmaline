@@ -70,6 +70,3 @@ struct MeshPlanRef {
                                          size_t pakCount);
 
 } // namespace tour
-
-namespace smvk {
-} // namespace smvk

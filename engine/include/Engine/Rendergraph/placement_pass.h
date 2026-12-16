@@ -30,8 +30,8 @@
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -2870,9 +2870,3 @@ struct PlacementWorldRuntime {
 };
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit): this rendergraph-side
-// placement header's declarations live in tour::placement; the smvk::
-// placement aliases keep the existing call sites compiling.
-namespace smvk::placement {
-} // namespace smvk::placement

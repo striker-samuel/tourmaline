@@ -342,13 +342,17 @@ def main(argv=None):
         # Resolution-scaling results compare per resolution: a regression at
         # ANY studied resolution fails the comparison (scaling behavior is
         # exactly what these runs exist to protect).
-        if "resolutions" in a and "resolutions" in b:
+        if ("resolutions" in a) != ("resolutions" in b):
+            parser.error("cannot compare a resolution sweep with a single run")
+        if "resolutions" in a:
             la = [r["label"] for r in a["resolutions"]]
             lb = [r["label"] for r in b["resolutions"]]
             if la != lb:
                 parser.error("resolution lists differ; compare identical --resolutions runs")
             rows, worst = [], -100.0
             for ra, rb in zip(a["resolutions"], b["resolutions"]):
+                if any(ra.get(k) != rb.get(k) for k in ("width", "height", "render_scale", "environment")):
+                    parser.error("effective resolution settings differ; compare matching runs only")
                 old, new = ra["summary"]["median_ms"], rb["summary"]["median_ms"]
                 change = (new / old - 1) * 100
                 worst = max(worst, change)

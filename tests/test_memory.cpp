@@ -61,22 +61,30 @@ bool IsAligned(const void* p, size_t align) {
 
 void TestConfig() {
     using namespace tour::config;
-    Check(::tour::config::kAppArenaBlock > 0 && ::tour::config::kFrameArenaBlock > 0, "memory.config.arena-blocks-nonzero");
-    Check(::tour::config::kProcessReserve > 0 && ::tour::config::kFrameReserve > 0 && ::tour::config::kTransientReserve > 0,
+    Check(::tour::config::kAppArenaBlock > 0 && ::tour::config::kFrameArenaBlock > 0,
+          "memory.config.arena-blocks-nonzero");
+    Check(::tour::config::kProcessReserve > 0 && ::tour::config::kFrameReserve > 0 &&
+              ::tour::config::kTransientReserve > 0,
           "memory.config.reserves-nonzero");
-    Check(::tour::config::kCommitQuantum >= 4096 && (::tour::config::kCommitQuantum % 4096) == 0, "memory.config.quantum-is-pages");
-    Check(::tour::config::kAppArenaBlock % 4096 == 0 && ::tour::config::kFrameArenaBlock % 4096 == 0,
+    Check(::tour::config::kCommitQuantum >= 4096 && (::tour::config::kCommitQuantum % 4096) == 0,
+          "memory.config.quantum-is-pages");
+    Check(::tour::config::kAppArenaBlock % 4096 == 0 &&
+              ::tour::config::kFrameArenaBlock % 4096 == 0,
           "memory.config.arena-blocks-are-pages");
-    Check(::tour::config::kProcessReserve % ::tour::config::kCommitQuantum == 0 && ::tour::config::kFrameReserve % ::tour::config::kCommitQuantum == 0 &&
+    Check(::tour::config::kProcessReserve % ::tour::config::kCommitQuantum == 0 &&
+              ::tour::config::kFrameReserve % ::tour::config::kCommitQuantum == 0 &&
               ::tour::config::kTransientReserve % ::tour::config::kCommitQuantum == 0,
           "memory.config.reserves-divisible-by-quantum");
     // Epoch 6: staging/readback sizes centralized, sane, and ordered.
-    Check(::tour::config::kStagingRingPerThread > 0 && ::tour::config::kBulkRingCapacity >= ::tour::config::kStagingRingPerThread &&
+    Check(::tour::config::kStagingRingPerThread > 0 &&
+              ::tour::config::kBulkRingCapacity >= ::tour::config::kStagingRingPerThread &&
               ::tour::config::kStreamerTotalBudget >= ::tour::config::kStagingRingPerThread,
           "memory.config.staging-sizes-ordered");
-    Check(::tour::config::kUploadFlushThreshold > 0 && ::tour::config::kUploadFlushThreshold <= ::tour::config::kBulkRingCapacity,
+    Check(::tour::config::kUploadFlushThreshold > 0 &&
+              ::tour::config::kUploadFlushThreshold <= ::tour::config::kBulkRingCapacity,
           "memory.config.flush-threshold-sane");
-    Check(::tour::config::kReadbackStagingMin > 0 && ::tour::config::kReadbackStagingMin <= ::tour::config::kReadbackStagingMax,
+    Check(::tour::config::kReadbackStagingMin > 0 &&
+              ::tour::config::kReadbackStagingMin <= ::tour::config::kReadbackStagingMax,
           "memory.config.readback-range-sane");
     Check(::tour::config::kDefaultAlign >= alignof(void*), "memory.config.align-sane");
     // ::tour::config::Runtime sizes (program-entry TOURMALINE_MEM_* overrides): always sane,
@@ -274,8 +282,7 @@ void TestTransientVector() {
     // Models ThreadUploadState scratch: plain-data vectors on the transient
     // allocator grow with contents intact and never touch malloc.
     tour::LinearAllocator transient("test-transient", 1 * 1024 * 1024, 64 * 1024);
-    tour::TransientVector<uint32_t> ranges{
-        tour::LinearAllocatorSTL<uint32_t>{&transient}};
+    tour::TransientVector<uint32_t> ranges{tour::LinearAllocatorSTL<uint32_t>{&transient}};
     for (uint32_t i = 0; i < 512; ++i)
         ranges.push_back(i * 16);
     bool ok = ranges.size() == 512 && ranges.front() == 0 && ranges.back() == 511 * 16;
@@ -294,8 +301,7 @@ void TestUploadInFlightSplit() {
     // per-element erase reclaims logically, and a "hasPending" guard
     // blocks the rewind a frame boundary would otherwise do.
     tour::LinearAllocator backing("test-inflight", 1 * 1024 * 1024, 64 * 1024);
-    tour::UploadInFlightVector<uint64_t> pending{
-        tour::LinearAllocatorSTL<uint64_t>{&backing}};
+    tour::UploadInFlightVector<uint64_t> pending{tour::LinearAllocatorSTL<uint64_t>{&backing}};
     // Frame 1 submits 3 ranges; frame 2 retires 1 (fence arrived).
     pending.push_back(0);
     pending.push_back(100);
@@ -333,11 +339,9 @@ void TestThreadPoolResidency() {
     // Direct check: allocate a sentinel from each and confirm disjoint.
     void* proc = tour::ProcessAllocator().Allocate(16, 16);
     void* trans = tour::TransientAllocator().Allocate(16, 16);
-    Check(tour::ProcessAllocator().Contains(proc) &&
-              !tour::ProcessAllocator().Contains(trans),
+    Check(tour::ProcessAllocator().Contains(proc) && !tour::ProcessAllocator().Contains(trans),
           "memory.pool.process-residency-disjoint");
-    Check(tour::TransientAllocator().Contains(trans) &&
-              !tour::TransientAllocator().Contains(proc),
+    Check(tour::TransientAllocator().Contains(trans) && !tour::TransientAllocator().Contains(proc),
           "memory.pool.transient-disjoint");
     (void)pool;
 }
@@ -631,6 +635,14 @@ int main() {
     // the env/compile-time path.
     tour::config::ApplyMemCliOverrides({0, 512, 0});
     TestConfig();
+    {
+        smvk::Arena small(64);
+        for (size_t size : {63u, 64u, 65u}) {
+            auto* p = static_cast<unsigned char*>(small.Allocate(size, 256));
+            Check(reinterpret_cast<uintptr_t>(p) % 256 == 0, "arena.overaligned-block-boundary");
+            p[size - 1] = 1;
+        }
+    }
     TestBump();
     TestCreate();
     TestMarkReset();

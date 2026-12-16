@@ -41,6 +41,3 @@ namespace tour {
 }
 
 } // namespace tour
-
-namespace smvk::placement {
-} // namespace smvk::placement

@@ -885,7 +885,3 @@ inline void BakedPlacementRuntime::SelectTiles(const glm::vec4* interests,
 }
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit): smvk::placement aliases.
-namespace smvk::placement {
-} // namespace smvk::placement

@@ -52,8 +52,8 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/RHI/swapchain.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/platform.h>             // readFile (the exe-relative fallback)
 
@@ -156,8 +156,7 @@ int main() {
     smvk::Holder<smvk::ShaderModuleHandle> csModule, vsModule, psModule;
     smvk::ShaderProgram csProgram{}, drawProgram{};
     {
-        std::vector<char> code =
-            tour::Read("content/shaders/rhitest_indirect_write.cs.hlsl.spv");
+        std::vector<char> code = tour::Read("content/shaders/rhitest_indirect_write.cs.hlsl.spv");
         Check(!code.empty(), "rhi.shader.cs.present");
         if (code.empty())
             return 1;
@@ -210,9 +209,9 @@ int main() {
                               0);
     }
 
-    // ---- the index stream: the CLEAN-upload leg (uploaded once, never
-    // rewritten - the pattern production uses for static meshes). Its
-    // consumer is the draw's index fetch.
+    // Two uploads to the same storage range before one flush. The final
+    // indices must win over the degenerate triangle and feed the draw
+    // without an intervening graphics acquire.
     smvk::Holder<smvk::BufferHandle> indexBuf;
     smvk::LogicalBufferHandle indexL{};
     {
@@ -221,6 +220,14 @@ int main() {
         Check(!indexBuf.empty(), "rhi.index.buffer");
         indexL = rg.AddExternalBuffer(indexBuf, "rhi test indices");
         Check(!indexL.empty(), "rhi.index.logical");
+        const uint32_t initial[3] = {0, 0, 0};
+        rm.UploadDataToBuffer(indexBuf,
+                              initial,
+                              sizeof(initial),
+                              smvk::PipelineStageBit_AllGraphics,
+                              smvk::AccessFlags::IndexRead,
+                              0,
+                              0);
         const uint32_t indices[3] = {0, 1, 2};
         rm.UploadDataToBuffer(indexBuf,
                               indices,

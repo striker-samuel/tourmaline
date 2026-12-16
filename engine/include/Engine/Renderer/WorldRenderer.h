@@ -128,6 +128,7 @@ namespace tour {
 struct PlacementWorldRuntime;
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
+struct DdgiBakeFingerprintCache;
 } // namespace tour
 
 namespace tour {
@@ -5377,11 +5378,9 @@ class WorldRenderer : public IRenderer {
     // the resident baked far field where valid, never add to it.
     // m_ddgiWriteSlot ping-pongs the history buffers, m_ddgiUpdateIndex
     // rotates the ray set, m_ddgiReset clears history on the first frame
-    // and after a world/grid change. The GPU VolumeDesc list (the lit
-    // shader's lookup) mirrors m_ddgiVolumeDescs.
-    smvk::Holder<smvk::BufferHandle> m_ddgiVolumeDescBuf;
+    // and after a world/grid change. Dynamic VolumeDesc values are embedded
+    // in the per-flight DdgiParams slab.
     std::vector<smvk::ddgi::VolumeDesc> m_ddgiVolumeDescs;
-    uint64_t m_ddgiVolumeDescBda = 0;
     float m_ddgiStrength = 1.0f; // blend strength (0 = baked/sky, 1 = full DDGI)
     // Live-tunable quality/control knobs (UI sliders/checkboxes, env-seeded):
     // E_indirect feedback scale, direct-sun scale, trace-all, temporal blend.
@@ -5425,44 +5424,36 @@ class WorldRenderer : public IRenderer {
     // probe fields GPU-baked by the interactive bake and persisted to disk.
     // Loaded from gi/<scene>.ddgimanifest (the same bake-payload channel as
     // the regular grids); both VolumeDesc history slots point at the same
-    // never-written buffer. They carry DDGI-mode diffuse on non-RT devices
+    // published data. They carry DDGI-mode diffuse on non-RT devices
     // (the dynamic field needs ray queries) and are the far-field base. ----
     struct BakedDdgiPage {
         smvk::ddgi::BakePageHeader header;
-        uint64_t irradianceAddress = 0; // BDA into the shared immutable pool
-        uint64_t distanceAddress = 0;   // BDA into the shared immutable pool
     };
     std::vector<BakedDdgiPage> m_ddgiBakedPages;
-    // Shared immutable pools: ONE irradiance buffer + ONE distance buffer, with
-    // each page appended at index*stride. The page byte stride is scene-fixed
-    // (dims/spacing are constant), so the whole set is 2 buffers instead of 2
-    // per page — the per-page scheme exhausted the buffer-handle pool ~110 pages
-    // into the 270-page bistro bake, silently dropping the far pages.
-    smvk::Holder<smvk::BufferHandle> m_ddgiBakedIrrPool;
-    smvk::Holder<smvk::BufferHandle> m_ddgiBakedDistPool;
-    uint64_t m_ddgiBakedIrrPoolBda = 0;
-    uint64_t m_ddgiBakedDistPoolBda = 0;
-    size_t m_ddgiBakedIrrStride = 0;    // bytes per page (fixed)
-    size_t m_ddgiBakedDistStride = 0;   // bytes per page (fixed)
-    size_t m_ddgiBakedPoolCapacity = 0; // pages the pools currently hold
+    // Append pools in bounded chunks so existing device addresses stay valid
+    // when the editor registers additional pages.
+    struct DdgiPagePool {
+        smvk::Holder<smvk::BufferHandle> irradiance, distance;
+        uint64_t irrBda = 0, distBda = 0;
+        size_t first = 0, count = 0;
+    };
+    std::vector<DdgiPagePool> m_ddgiPagePools;
     smvk::Holder<smvk::BufferHandle> m_ddgiBakedPageDescBuf;
-    size_t m_ddgiBakedPageDescBufBytes = 0;
-    std::vector<smvk::ddgi::VolumeDesc> m_ddgiBakedPageDescs;
     uint64_t m_ddgiBakedPageDescBda = 0;
     bool m_ddgiBakedPagesLoaded = false;
-    bool m_ddgiBakedPagesEnabled = true; // UI toggle
-    // Grow the shared pools to hold `capacity` pages (monotonic; re-allocs the
-    // buffers, so call BEFORE pages are appended/referenced).
-    bool EnsureBakedPagePools(size_t irrStride, size_t distStride, size_t capacity);
+    bool m_ddgiBakedPagesEnabled = true;
     void LoadBakedDdgiPages();
+    void FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& header);
+    std::shared_ptr<DdgiBakeFingerprintCache> m_ddgiBakeFingerprintCache;
+    void UploadDdgiParams(uint32_t flight, bool dynamicReady);
     // ---- Interactive DDGI page baking (ddgi_bake_pages.h +
-    // ddgi_bake_service.h). The renderer owns the GPU side: a bounded pool of
-    // working Volumes, a per-frame iteration budget, and the async-download +
+    // ddgi_bake_service.h). The renderer owns one working volume,
+    // a per-frame iteration budget, and the blocking readback +
     // immutable-publish pipeline. The editor owns the CPU side (page
     // registration + dirty invalidation via RegisterBakePage /
     // InvalidateBakeRegion / InvalidateBakeAll). One page iteration records a
     // full fixed-grid trace/blend into the frame's rendergraph; a converged
-    // page downloads its history through the async buffer-download API and is
+    // page downloads its history through the synchronous buffer-download API and is
     // published as an immutable snapshot (never sampled mid-write). ----
     smvk::ddgi::BakePageQueue m_ddgiBakeQueue;
     bool m_ddgiBakeEnabled = false;
@@ -5476,11 +5467,10 @@ class WorldRenderer : public IRenderer {
     // Single reusable working volume (the bounded pool; bake is serialized,
     // one page's download pipeline at a time).
     smvk::ddgi::Volume m_ddgiBakeVolume;
+    uint64_t m_ddgiBakeTopology = 0;
     smvk::ddgi::BakePageKey m_ddgiBakeKey{}; // page currently being baked
-    uint64_t m_ddgiBakeRevision = 1;         // revision of the in-flight page
-    // Download pipeline (single in-flight slot).
-    bool m_ddgiBakePendingDownload = false;
-    uint64_t m_ddgiBakeDownloadTicket = 0;
+    // Final iteration remains in flight until the synchronous readback succeeds.
+    std::optional<smvk::ddgi::BakePageQueue::Job> m_ddgiBakePendingDownload;
     uint32_t m_ddgiBakeDownloadSlot = 0; // history slot to download
     std::vector<uint8_t> m_ddgiBakeDownloadIrr;
     std::vector<uint8_t> m_ddgiBakeDownloadDist;
@@ -5501,13 +5491,15 @@ class WorldRenderer : public IRenderer {
     bool BakeEnabled() const {
         return m_ddgiBakeEnabled;
     }
-    // Coarse progress proxy for the UI: 1 while a page download is pending or
-    // in flight, 0 otherwise (the queue keeps no public pending count).
     bool BakeBusy() const {
-        return m_ddgiBakePendingDownload || m_ddgiBakeDownloadTicket != 0;
+        return m_ddgiBakePendingDownload.has_value() || (m_ddgiBakeEnabled && BakePendingCount());
     }
     void SetBakeIterations(uint32_t iterations) {
-        m_ddgiBakeIterations = iterations > 0 ? iterations : 1u;
+        const uint32_t count = iterations > 0 ? iterations : 1u;
+        if (count != m_ddgiBakeIterations) {
+            m_ddgiBakeIterations = count;
+            InvalidateBakeAll();
+        }
     }
     uint32_t BakeIterations() const {
         return m_ddgiBakeIterations;
@@ -5522,7 +5514,7 @@ class WorldRenderer : public IRenderer {
     }
     // Host dir the editor sets for persisting baked pages (empty = in-memory
     // only, nothing written). Pages land as <dir>/<x>_<y>_<z>.ddgipage plus a
-    // <dir>/ddgimanifest the cooker folds into gi/<scene>.ddgimanifest.
+    // <dir>/ddgimanifest. Packaging these files is still a separate step.
     void SetBakeOutputDir(const std::string& dir) {
         m_ddgiBakeOutputDir = dir;
     }
@@ -5532,10 +5524,10 @@ class WorldRenderer : public IRenderer {
                         uint64_t rayMaterials,
                         uint64_t positions,
                         uint64_t indices);
-    void PublishBakedPage(smvk::ddgi::BakePageKey key,
-                          const smvk::ddgi::BakePageHeader& hdr,
+    bool PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
                           const uint8_t* irr,
-                          const uint8_t* dist);
+                          const uint8_t* dist,
+                          size_t expectedPages);
     void WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
                         const uint8_t* irr,
                         const uint8_t* dist);
@@ -5573,8 +5565,7 @@ class WorldRenderer : public IRenderer {
     uint32_t m_ssProbesBlurIndex = UINT32_MAX;
     uint32_t m_ssProbesTileCountX = 0, m_ssProbesTileCountY = 0;
     uint32_t m_ssProbesUpdateIndex = 0;
-    bool m_ssProbesReady = false;
-    bool m_ssProbesRtBackend = true; // trace backend: TLAS/BLAS inline ray query (SDF removed)
+    void PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent);
     // Quality knobs: power-of-two tile size (8/16/32/64/128) and the amortized
     // per-frame update divisor (1 = full every frame, 4 = a quarter per frame).
     uint32_t m_ssProbesTilePx = 32;
@@ -6190,14 +6181,10 @@ class WorldRenderer : public IRenderer {
     uint32_t m_pendingReadbackSlot = 0;
     bool m_pendingReadbackHasExposure = false;
     bool m_pendingReadbackHasDs = false;
-    bool m_pendingReadbackHasGfxDemand = false;
     bool m_pendingReadbackHasGfxKept = false;
     bool m_pendingReadbackHasGpuSceneDemand = false;
     std::array<uint32_t, smvk::kExposureBinCount> m_pendingExposureBins{};
     std::array<uint32_t, smvk::kDsCounterCount> m_pendingDsCounters{};
-    // Gfx draw-level demand download destination (sized to the live slot
-    // count at submit time; kDemandNoReport entries are skipped at poll).
-    tour::ArenaFlatArray<uint32_t> m_pendingGfxDemand;
     // GPU-scene LOD demand feedback (the work selector's DemandEntry stream):
     // the GPU-selected drawn/desired LODs, read back with the same async
     // no-stall ticket discipline and consumed into World::lodDemand_ /
@@ -6250,20 +6237,10 @@ class WorldRenderer : public IRenderer {
     tour::ArenaFlatArray<uint32_t> m_filterAuditIndirect; // 5 words per slot
     tour::ArenaFlatArray<uint32_t> m_filterAuditBatches;  // 4 words per slot
     tour::ArenaFlatArray<uint32_t> m_filterAuditMeshes;   // drawConstants[].mesh snapshot
-    // Streamer slot-meta epoch last uploaded into the gfx filter (0 = none
-    // yet; register/unregister bumps it — retargets never do).
-    uint64_t m_gfxMetaEpochUploaded = 0;
-    // Last consume's reported-slot count (telemetry).
-    uint32_t m_gfxDemandReported = 0;
     // CPU demand + budget tick. streamFrame must be monotonic (NOT the
     // swapchain slot); call once per RenderFrame after UpdateMaterials.
     void UpdateTextureStreaming(const FrameUniforms& frameData, smvk::Extent2D renderExtent);
     void UpdateGeometryStreaming();
-    // Gfx-filter demand wiring (once per frame, before AppendPasses records
-    // the filter): this frame's materials BDA slice + mip bias into the
-    // gfx state, and the per-slot meta table when the streamer's epoch
-    // moved (register/unregister only).
-    void UpdateGfxTextureDemand(uint32_t frameIndex);
     // True when this frame may meter exposure (auto + pass + lit view).
     // Shared by the histogram download and the batched feedback pairing.
     bool ExposureMeteringActive() const;
@@ -6271,12 +6248,8 @@ class WorldRenderer : public IRenderer {
     // path; the old sync UpdateAutoExposure — a full-graphics-backlog
     // stall per frame — was replaced by UpdateReadbacks and removed).
     void AdaptExposureFromBins(const std::array<uint32_t, smvk::kExposureBinCount>& bins);
-    // Combined GPU->CPU readback tick (replaces the lone UpdateAutoExposure
-    // call): on GPU-feedback frames the histogram + feedback + DS-counter
-    // downloads share ONE submit + wait; otherwise the existing single
-    // download runs. Always clears the feedback slice afterwards
-    // (download-before-clear).
-    void UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame);
+    // Exposure, LOD demand and culling counters share a non-blocking ticket.
+    void UpdateReadbacks(uint32_t frameSlot);
 };
 
 } // namespace tour

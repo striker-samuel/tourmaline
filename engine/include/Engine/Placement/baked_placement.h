@@ -63,7 +63,7 @@ struct BakedPlacementPoint {
     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // 16 quaternion (xyzw)
     glm::vec3 scale{1.0f};                        // 12 (UNIFORM — validated at import; see flags)
     uint32_t renderPrototypeId = 0;               // 4  index into the asset's renderPrototypes
-    ::tour::StableID stableId{};                          // 16 (4x32) — authored identity
+    ::tour::StableID stableId{};                  // 16 (4x32) — authored identity
     uint32_t flags = 0;                           // 4  see PointFlag below
     uint32_t reserved = 0;                        // 4
 };
@@ -236,7 +236,3 @@ inline constexpr uint32_t kBakedPlacementVersion =
 }
 
 } // namespace tour
-
-// COMPAT: the placement namespace alias, matching the sibling placement headers.
-namespace smvk::placement {
-} // namespace smvk::placement

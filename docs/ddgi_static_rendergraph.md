@@ -1,6 +1,6 @@
 # DDGI on the static render graph — implementation roadmap
 
-Status: proposed implementation sequence, not a claim of a functioning renderer. Each stage is independently reviewable; the integrator owns build, GPU verification and sign-off. Base: proposal/static-rendergraph-timelines.
+This historical roadmap records the original proposal on `proposal/static-rendergraph-timelines`. The current renderer uses two scrolling cascades, TLAS relocation before tracing, and a separate [fixed-page bake](ddgi_interactive_baking.md). See [current behavior and validation](ddgi_correctness_validation.md) for implemented paths and outstanding GPU checks.
 
 ## 1. Contract and scope
 Start with one fixed axis-aligned world-space volume, 16 x 8 x 16 probes, 128 rays/probe, 8 x 8 directional irradiance bins and 16 x 16 distance-moment bins. Use linear HDR, metres, and a deterministic rotating spherical Fibonacci sequence. Disabled by default; no change to baked GI, AO, SSR or SSGI when disabled. Require SupportsRayQueries(), a valid scene TLAS, and valid shader/resources; otherwise use existing diffuse ambient. No change to specular IBL. Treat these initial settings as tuning values, not performance promises.

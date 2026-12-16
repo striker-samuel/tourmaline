@@ -95,10 +95,7 @@ glm::vec2 TerrainTileOrigin(const TerrainGroupData& g, uint32_t tx, uint32_t tz)
 // a one-sample tile would divide by w-1 == 0 for its UVs). UVs are
 // per-tile [0,1] (tile-local planar, standard for per-tile
 // material/layer assignment).
-bool BuildTerrainTileUpload(const TerrainGroupData& g,
-                            uint32_t tx,
-                            uint32_t tz,
-                            MeshData& out);
+bool BuildTerrainTileUpload(const TerrainGroupData& g, uint32_t tx, uint32_t tz, MeshData& out);
 
 // ---- Height painting (deterministic, no RNG) -----------------------------
 enum class TerrainBrushOp : uint8_t {
@@ -266,10 +263,3 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                          uint32_t halo = 0);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
-// placement header's declarations live in tour::placement; the smvk::
-// placement aliases keep the existing call sites compiling through the
-// consumer migration.
-namespace smvk::placement {
-} // namespace smvk::placement

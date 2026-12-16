@@ -4,6 +4,14 @@
 
 project(AssetTests)
 
+# Several suites use assert() both to invoke operations and to check
+# their results. Keep those checks active in Release CI as well.
+if(MSVC)
+    add_compile_options(/UNDEBUG)
+else()
+    add_compile_options(-UNDEBUG)
+endif()
+
 # GPU-free count/data enumeration regressions.
 add_executable(VulkanLoaderEnumerationTests test_vulkan_loader_enumeration.cpp)
 target_include_directories(VulkanLoaderEnumerationTests PRIVATE
@@ -1165,6 +1173,7 @@ add_executable(PakHostTests test_pak_host.cpp
 	# Runtime.cpp's Context lazily builds the audio-graph service
 	# (AudioGraphs) — the ctor/dtor live here, not the apphost lib.
 	../app/src/AudioGraphs.cpp
+	../app/src/AudioRuntime.cpp
 	../app/src/Runtime.cpp
 )
 

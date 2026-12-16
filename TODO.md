@@ -24,7 +24,8 @@ LANDED: the full
 recording-function migration (every pass is a non-capturing `SetRecordFn`
 over per-flight slots; the legacy `SetRecordingFunc` path is removed), the
 Plan-driven executor (checkpoint B — `Execute` emits barriers from the
-compiled timeline at batch boundaries), the bounded compiled-permutation
+compiled timeline before each access group's first recorded pass, even
+when parallel batches interleave), the bounded compiled-permutation
 cache + load prewarm (`planCache_` keyed by `GraphKey`,
 `RenderGraph::PrewarmCompiledGraph(bool)`, wired to the WorldRenderer's first
 rendered frame), the build-once analysis/prepare/barrier caches, and the
@@ -84,13 +85,11 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   (`engine/include/Engine/Renderer/gpu_visibility_runtime.h`), not the
   production path. #431 adds cooked spatial leaves, a conservative PVS proof
   primitive, and authored HLOD recipe/fusion foundations; none is adopted by
-  the production visibility path. The GPU-resident balanced BVH4 sphere
-  hierarchy replacing the CPU visibility traversal and the fixed
-  `kMaxRasterDrawGroups = 65535` raster geometry table (which today spills
-  ~62% of the island's draw items to the
-  legacy direct path). Byte-level layouts, VRAM cost models and rollout gates
-  are specified in the RFC; keep #371's shader integration and measured
-  regression in view.
+  production visibility path. Integrate the GPU-resident BVH4 sphere
+  hierarchy and measure fallback rates on current content. The ~62% island
+  spill was measured with the old 65,535-group table. The current limit is
+  524,288 (`gpu_scene_raster.h`). Recheck #371's shader regression and the
+  RFC's VRAM and rollout gates on hardware.
 - [ ] **Pak-precounted linear PSO bins + per-flight scene layout (PARTIAL; #365).**
   CPU-only histogram/prefix/scatter contract + frame-flight descriptor
   `LANDED` (`pak_linear_pso_bins.h`, `gpu_scene_pipeline_registry.h`,
@@ -112,37 +111,30 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   fence-safe retirement on Vulkan.
   Generation-aware descriptor-slot recycling **LANDED**: retired keys tombstone
   (zeroed row) for `MaxFramesInFlight`, then their slots are reused, so the
-  `rows_` array no longer grows to the 65,535 cap. Validate eviction,
+  `rows_` array can reuse retired slots. Validate eviction,
   re-registration, multiple flights, and streaming on Vulkan. See
   `docs/gpu_scene_persistent_geometry.md`.
 - [ ] **GPU-scene raster/culling parity (PARTIAL; #280, #282–#293, #299).**
-  Eligible static GPU-scene raster is default ON (#280); dynamic GfxFilter
-  draw/candidate capacities LANDED. GPU projected-error resident LOD selection
-  (#286), double-sided indexed bins (#287), eligible alpha-masked bins (#292),
+  Eligible static GPU-scene raster is default ON (#280). GPU projected-error
+  resident LOD selection (#286), double-sided indexed bins (#287),
+  eligible alpha-masked bins (#292),
   temporal seed/remainder + Hi-Z, and final-visibility kept-bit history (#299)
   LANDED. Still prove hardware image correctness across masked A2C, shadows,
   G-buffer, multi-flight/temporal transitions, sparse LOD residency, hysteresis,
   motion stability, material revisions, and mixed legacy/GPU ownership.
   #299 reports 117/117 ctests and pinned static-camera capture parity; that
-  does not close the wider device/scene matrix. Keep GfxFilter/legacy fallback
-  for unsupported and failed-admission sources. Remaining legacy-admission
-  sources (the direct-path spill; the one-shot
-  `[GpuScene] ... spill to the legacy direct path` log reports the count):
-  - GPU-skinned meshes (no GPU-scene deformed-geometry fetch yet),
-  - masked/blended layered materials (opaque 2–4-layer materials now GPU-scene eligible; per-layer coverage remains a deferred nice-to-have),
-  - ProjectLit-family materials (`MaterialProjectFamily`) — LANDED: eight
-    raster classes (bit 2 = family); ProjectLit materials bin into classes
-    4-7 with the project lit FS, admitted only when that program is loaded
-    (never rendered with StandardLit),
-  - material instances (`materialInstance != 0`) and per-material userData —
-    LANDED: the resolved userData is baked into Instance.userData (128-byte
-    row) and forwarded to the lit location-9 input; a change re-runs the
-    topology reconciliation (a dedicated material-state revision path that
-    avoids the full rebuild is the remaining optimization),
-  - multi-surface meshes (`surfaces.size() != 1`) — LANDED: one Submesh row
-    per primitive range, one descriptor per surface, all-or-nothing
-    admission (a single unresolvable surface keeps the whole instance on the
-    direct path),
+  does not close the wider device/scene matrix.
+
+  Already admitted are ProjectLit materials when their program is loaded
+  (classes 4–7), material instances with resolved `Instance.userData`, and
+  multi-surface meshes when every surface resolves. A material-state update
+  still triggers topology reconciliation. Consider a separate revision only
+  if that rebuild proves expensive.
+
+  Keep direct draws for failed admission. Remaining cases include
+
+  - GPU-skinned meshes without a deformed-geometry fetch,
+  - masked or blended layered materials (opaque 2–4-layer materials are eligible),
   - packed-vertex lightmapped meshes (chart-xform/lightmap stream),
   - closeup-dither nodes (`IsDitherCloseupNode`) — partial: the instance
     flag + vertex varying already exist; remaining = mask/depth pipeline
@@ -168,14 +160,13 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   remains for compatibility. See `docs/world_tile_streaming_epochs.md`,
   `docs/map_streaming_integrator.md` and
   `docs/incremental_world_scene_instances.md`.
-- [ ] **Distant packed-grid sky-only output (#234; regression status
-  UNVERIFIED on current master).** Reproduce near/far cases on Vulkan with
-  synchronized *complete* indirect-command and counter readback, determine
-  whether the regression remains after newer GPU-scene default/admission and
-  GfxFilter capacity changes, fix only the confirmed cause, then rerun
-  visually valid `TOURMALINE_MESH=0`/mesh and grid/grid32 captures.
-  Historical sky-plus-sliver timings are not full-scene benchmarks.
-  See `docs/renderer/gfxfilter_far_view_investigation.md`.
+- [ ] **Reproduce distant packed-grid sky-only output (#234).** The original
+  investigation predates the current GPU-scene path. Read it with
+  `git show 01d65a42:docs/renderer/gfxfilter_far_view_investigation.md`.
+  Capture near and far Vulkan views with synchronized, complete
+  indirect-command and counter readback. Compare indexed (`TOURMALINE_MESH=0`)
+  and mesh rendering on grid and grid32. Keep sky-only timings out of
+  full-scene benchmarks. Confirm the regression before proposing a fix.
 - [ ] **Cooked static mesh BVHs and spatial integrity (#231/#232/#431).**
   #431 landed deterministic count-bounded GLF1 spatial leaves, a bounded
   parser/writer, conservative certified-rectangle PVS proof primitives, and
@@ -275,7 +266,7 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
 
 The sections below are an **audit trail at their stated commit/date**, not
 the current priority ordering. Older “remaining” and “not implemented”
-claims can be superseded by the dated 2026-11-12 status above. Preserve
+claims can be superseded by the current priorities above. Preserve
 historical failure diagnoses, test evidence and engineering decisions rather
 than blindly deleting them.
 

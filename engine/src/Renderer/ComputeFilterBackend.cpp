@@ -7,14 +7,10 @@
 namespace tour {
 
 bool ComputeFilterBackend::Initialize(GeometryBackendResources& resources) {
-    // The filter/seed/remainder shaders and their push-constant / draw-record /
-    // cluster ABIs were retired; recovery is a port (historical revision must
-    // be pinned), not a from-scratch rewrite. Report unavailable until that
-    // port lands — the registry keeps this backend gated off.
+    // Shader sources are restored. The host dispatch and draw-record
+    // bindings still need to be adapted to this backend.
     (void)resources;
-    std::fprintf(stderr,
-                 "[ComputeFilterBackend] not available: the retired filter shaders "
-                 "have not been recovered/ported yet\n");
+    std::fprintf(stderr, "[ComputeFilterBackend] unavailable: filter dispatch is not integrated\n");
     return false;
 }
 

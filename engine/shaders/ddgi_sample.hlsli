@@ -124,7 +124,7 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
 {
     if (params.enabled == 0u || params.volumeCount == 0u)
         return 0.0f;
-    const DdgiVolumeDesc d = params.volumes.Get().values[min(params.volumeCount, 128u) - 1u];
+    const DdgiVolumeDesc d = params.volumes[min(params.volumeCount, DDGI_CASCADE_COUNT) - 1u];
     const float3 halfExtent = max(0.5f * (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing, 1e-4f);
     const float3 center = float3(d.originX, d.originY, d.originZ) + halfExtent;
     const float3 edge = abs(worldPos - center) / halfExtent;
@@ -152,9 +152,9 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
     if (params.enabled == 0u || params.volumeCount == 0u)
         return r;
 
-    const uint count = min(params.volumeCount, 128u);
+    const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
-    const DdgiVolumeDesc dFine = params.volumes.Get().values[0];
+    const DdgiVolumeDesc dFine = params.volumes[0];
     const float3 halfExtent = max(0.5f * (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing, 1e-4f);
     const float3 center = float3(dFine.originX, dFine.originY, dFine.originZ) + halfExtent;
     const float3 edge = abs(worldPos - center) / halfExtent;
@@ -190,7 +190,7 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
     [loop]
     for (uint v = 0; v < count; ++v)
     {
-        const DdgiVolumeDesc d = params.volumes.Get().values[v];
+        const DdgiVolumeDesc d = params.volumes[v];
         const float3 vmin = float3(d.originX, d.originY, d.originZ);
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
         if (all(worldPos >= vmin) && all(worldPos <= vmax)) {
@@ -217,11 +217,8 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
     return r;
 }
 
-// Sample the IMMUTABLE baked-page field (non-RT DDGI fallback / far-field
-// base). A baked page is a fixed world-space VolumeDesc whose two history
-// slots both point at the same never-written buffer, so slot 0 is always the
-// published snapshot. The first page containing worldPos wins (pages are
-// disjoint world cells).
+// Sample the published world-space pages. Both slots address the same
+// snapshot. At shared boundaries the first valid page wins.
 DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
                                       float3 geomN, float3 N)
 {
@@ -230,7 +227,7 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
     r.valid = 0.0;
     if (params.bakedEnabled == 0u || params.bakedPageCount == 0u)
         return r;
-    const uint count = min(params.bakedPageCount, 128u);
+    const uint count = min(params.bakedPageCount, DDGI_MAX_BAKED_PAGES);
     [loop]
     for (uint v = 0; v < count; ++v)
     {
@@ -265,13 +262,16 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
                                     float3 geomN, float3 N)
 {
     DdgiCascadeDebug d = (DdgiCascadeDebug)0;
+    const DdgiSampleResult baked = DdgiSampleBakedPages(params, worldPos, geomN, N);
+    d.baked = baked.irradiance;
+    d.bakedW = baked.valid;
     if (params.enabled == 0u || params.volumeCount == 0u)
         return d;
 
     const float outerW = DdgiOuterWeight(params, cameraPos, worldPos);
 
     // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
-    const DdgiVolumeDesc dFine = params.volumes.Get().values[0];
+    const DdgiVolumeDesc dFine = params.volumes[0];
     const float3 halfExtent = max(
         0.5f * (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing, 1e-4f);
     const float3 center = float3(dFine.originX, dFine.originY, dFine.originZ) + halfExtent;
@@ -282,27 +282,30 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     const float fadeEnd = saturate(fadeStart + 0.6f);
     const float t = smoothstep(fadeStart, fadeEnd, dist);
 
-    DdgiSampleResult fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
+    DdgiSampleResult fine = (DdgiSampleResult)0;
+    const float3 fineMin = float3(dFine.originX, dFine.originY, dFine.originZ);
+    const float3 fineMax = fineMin + (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing;
+    if (all(worldPos >= fineMin) && all(worldPos <= fineMax))
+        fine = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
     DdgiSampleResult coarse;
     coarse.irradiance = float3(0.0, 0.0, 0.0);
     coarse.valid = 0.0;
     if (params.volumeCount >= 2u)
     {
-        const DdgiVolumeDesc dCoarse = params.volumes.Get().values[1];
+        const DdgiVolumeDesc dCoarse = params.volumes[1];
         const float3 vmin = float3(dCoarse.originX, dCoarse.originY, dCoarse.originZ);
         const float3 vmax =
             vmin + (float3(dCoarse.dimX, dCoarse.dimY, dCoarse.dimZ) - 1.0f) * dCoarse.spacing;
         if (all(worldPos >= vmin) && all(worldPos <= vmax))
             coarse = DdgiSampleVolume(dCoarse, params.slot, worldPos, geomN, N);
     }
-    DdgiSampleResult baked = DdgiSampleBakedPages(params, worldPos, geomN, N);
-
     d.fine = fine.irradiance;
     d.coarse = coarse.irradiance;
-    d.baked = baked.irradiance;
-    d.fineW = (1.0f - t) * outerW * fine.valid;
-    d.coarseW = t * outerW * coarse.valid;
-    d.bakedW = (1.0f - outerW) * baked.valid;
+    // A single valid cascade owns the live contribution. If both are
+    // missing, the baked page still covers the pixel even near the camera.
+    d.fineW = (coarse.valid > 0.0f ? 1.0f - t : 1.0f) * outerW * fine.valid;
+    d.coarseW = (fine.valid > 0.0f ? t : 1.0f) * outerW * coarse.valid;
+    d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid;
     return d;
 }
 

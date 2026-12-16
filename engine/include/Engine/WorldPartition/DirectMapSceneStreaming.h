@@ -199,9 +199,12 @@ class DirectMapSceneStreaming {
             results.swap(done_);
         }
         for (LoadResult& r : results) {
-            inFlight_.erase(r.tile);
             if (r.generation != generation_)
                 continue; // stale: a rebind/unbind aborted this tile mid-flight
+            const auto flight = inFlight_.find(r.tile);
+            if (flight == inFlight_.end() || flight->second != r.ticket)
+                continue; // a later request owns this tile
+            inFlight_.erase(flight);
             // Interest may have dropped while the worker was reading: the
             // provider cancels the ticket + releases the reservation in its
             // RetireFrame, so drop the result without paying instantiate.

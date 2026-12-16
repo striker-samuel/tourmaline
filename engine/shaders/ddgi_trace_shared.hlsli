@@ -3,6 +3,26 @@
 #include "common.hlsli"
 #include "ddgi_common.hlsli"
 
+// Compact diffuse proxy shared by both ray-query paths. The coarsest
+// resident mip approximates each material without per-hit UV fetches.
+// Factor-only assets keep their original response. In particular, a white
+// metallic factor on a mapped material is a multiplier, not a pure metal.
+void RayHitMaterial(RayMaterial mat, out float3 baseColor, out float metallic) {
+    baseColor = max(mat.albedoEmissive.rgb, 0.0f);
+    metallic = mat.pbr.x;
+    const uint base = uint(mat.pbr.z);
+    const uint mr = uint(mat.pbr.w);
+    if (base != 0u)
+        baseColor *= textures[NonUniformResourceIndex(base - 1u)]
+                         .SampleLevel(samplers[0], float2(0.5f, 0.5f), 16.0f).rgb;
+    if ((mr >> 2u) != 0u) {
+        const float4 sampleMR = textures[NonUniformResourceIndex((mr >> 2u) - 1u)]
+                                    .SampleLevel(samplers[0], float2(0.5f, 0.5f), 16.0f);
+        metallic *= MaterialChannelSample(sampleMR, int(mr & 3u));
+    }
+    metallic = saturate(metallic);
+}
+
 float3 DdgiSkyRadiance(FrameUniforms frame, float3 direction) {
     // Miss: evaluate the environment radiance in this direction. Sky up,
     // ground down, scaled by the UNGATED sky scale (ground.w =

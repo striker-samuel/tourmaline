@@ -282,12 +282,9 @@ bool CollectAssetFingerprints(const Project& project,
                               std::vector<AssetFingerprint>& out,
                               std::string& err);
 
-// The ids pass's pak discovery in `pakDir` (the publish dir): the
-// published appmanifest(s) name the live content-addressed pak files,
-// joined to the catalog's pak ids through the manifest's [ids] rows
-// (stable ids — never file-name guessing). `assets` are the CURRENT
-// asset fingerprints (the staleness witness). Computes the cook state
-// per the PakFingerprint rules.
+// Discover published files through their own #ids tables. Results follow
+// catalog.paks order. A refresh preserves verification only when the last
+// verified file, its bytes, ownership and source fingerprints still match.
 bool DiscoverPakFingerprints(const std::string& pakDir,
                              const ProjectCatalog& catalog,
                              const std::vector<AssetFingerprint>& assets,

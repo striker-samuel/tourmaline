@@ -58,10 +58,3 @@ inline float UniformScaleFromId(StableID id, float minS, float maxS) {
 float ValueNoise2D(float x, float z, uint64_t seed);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
-// placement header's declarations live in tour::placement; the smvk::
-// placement aliases keep the existing call sites compiling through the
-// consumer migration.
-namespace smvk::placement {
-} // namespace smvk::placement

@@ -35,6 +35,7 @@
 
 #include "AssetManager.h"
 #include "AssetStore.h"
+#include "AudioRuntime.h"
 #include "DeployCheck.h"
 #include "Host.h"
 #include "PakPreload.h"
@@ -47,8 +48,10 @@
 
 #include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
 
-#include <Engine/App/world_page.h>
+#include <Engine/App/Element.h>
+#include <Engine/App/app.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/pak.h>
@@ -654,9 +657,8 @@ void TestProjectRuntime() {
             {0x3000, smvk::kCatalogKindMesh, "content/models/s/rock.geometry", ""},
             {0x1000, smvk::kCatalogKindScene, "content/scenes/s.tour", ""},
         };
-        w.AddBlob(tour::PakAssetKind::Identity,
-                  tour::kPakAssetIdsPath,
-                  tour::WriteAssetIdsBlob(idRows));
+        w.AddBlob(
+            tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "shared.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -861,10 +863,12 @@ void TestProjectScenes() {
     // same VFS surface as textures; the façade's ReadAsset serves
     // them and the audio manager decodes them).
     const std::string wavPath = "content/audio/bells.wav";
-    const std::vector<uint8_t> wav = {
-        'R', 'I',  'F', 'F', 0x18, 0,   0,   0,    'W',  'A', 'V', 'E', 'f',  'm',  't', ' ', 0x10,
-        0,   0,    0,   1,   0,    1,   0,   0x80, 0xBB, 0,   0,   0,   0x77, 0xA1, 0,   0,   2,
-        0,   0x10, 0,   'd', 'a',  't', 'a', 4,    0,    0,   0,   1,   2,    3,    4};
+    // 48 kHz mono PCM, 1024 nonzero 16-bit samples.
+    std::vector<uint8_t> wav = {'R', 'I', 'F',  'F',  0x24, 8,   0,   0,    'W', 'A', 'V',
+                                'E', 'f', 'm',  't',  ' ',  16,  0,   0,    0,   1,   0,
+                                1,   0,   0x80, 0xBB, 0,    0,   0,   0x77, 1,   0,   2,
+                                0,   16,  0,    'd',  'a',  't', 'a', 0,    8,   0,   0};
+    wav.resize(44 + 2048, 0x20);
     // one.pak: a single named scene ("Church") + a texture + a sound.
     // two.pak: TWO scenes — the multi-scene refusal without a recorded
     // name.
@@ -900,9 +904,8 @@ void TestProjectScenes() {
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, wavPath, ""},
         };
-        w.AddBlob(tour::PakAssetKind::Identity,
-                  tour::kPakAssetIdsPath,
-                  tour::WriteAssetIdsBlob(idRows));
+        w.AddBlob(
+            tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "one.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -917,9 +920,8 @@ void TestProjectScenes() {
         const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1001, smvk::kCatalogKindScene, "content/scenes/two.tour", ""},
         };
-        w.AddBlob(tour::PakAssetKind::Identity,
-                  tour::kPakAssetIdsPath,
-                  tour::WriteAssetIdsBlob(idRows));
+        w.AddBlob(
+            tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "two.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -1055,6 +1057,55 @@ void TestProjectScenes() {
         Check(wavBytes && *wavBytes == wav && sErr.empty(), "pscenes.facade-reads-sound-bytes");
     }
 
+    // The host can issue imperative audio calls before the first element
+    // update. Drive the actual lazy session and mixer without a device.
+    {
+        tour::App host;
+        tour::Config cfg{};
+        cfg.deviceless = true;
+        if (host.m_audio.Init(cfg)) {
+            tour::World world;
+            auto audio = app::MakeAudioRuntime(
+                host, tapp.generic_string(), std::make_shared<tour::World*>(&world), nullptr);
+            tour::SceneAudioSource def{};
+            def.spatial = false;
+            def.volume = 1.0f;
+            def.playOnLoad = false;
+            const auto emitter = world.SpawnAudioSource(glm::mat4(1.0f), UINT32_MAX, def);
+            const auto node = world.AudioSourceNode(emitter);
+            std::string audioErr;
+            Check(app::PrefetchSound(0x4000, audioErr) && app::PrefetchSound(0x4000, audioErr),
+                  "audio.prefetch-twice-before-update");
+            Check(app::ReleaseSound(0x4000) && app::ReleaseSound(0x4000) &&
+                      !app::ReleaseSound(0x4000),
+                  "audio.pins-balanced");
+            Check(!app::PlaySound(world, UINT32_MAX, 0x4000).valid(), "audio.reject-unmapped-node");
+            const auto voice = app::PlaySound(world, node, 0x4000, 1.0f, &audioErr);
+            Check(voice.valid() && audioErr.empty(), "audio.play-before-update");
+            // The emitter's authored sound list is empty. Only the queued
+            // voice keeps the decoded clip live across this update.
+            audio->onUpdate(0.0f);
+            std::vector<float> samples(2048);
+            const auto audible = [&] {
+                std::fill(samples.begin(), samples.end(), 0.0f);
+                return host.m_audio.PumpOffline(samples.data(), 1024) &&
+                       std::any_of(samples.begin(), samples.end(), [](float v) { return v != 0; });
+            };
+            Check(audible(), "audio.queued-voice-keeps-clip");
+            app::StopSound(voice);
+            def.playOnLoad = true;
+            def.sounds.push_back(tour::AudioSoundRef{"Bells", wavPath, 0x4000, 1.0f, true});
+            Check(app::PrefetchSound(0x4000, audioErr), "audio.pin-before-autoplay");
+            Check(bool(world.SpawnAudioSource(glm::mat4(1.0f), UINT32_MAX, def)),
+                  "audio.spawn-autoplay-source");
+            audio->onUpdate(0.0f);
+            Check(audible(), "audio.autoplay-cached-clip");
+            Check(app::ReleaseSound(0x4000), "audio.release-after-autoplay");
+        } else {
+            Check(false, "audio.offline-init");
+        }
+    }
+
     // --- the id->scene join ---
     {
         std::string tErr;
@@ -1122,7 +1173,8 @@ void TestProjectScenes() {
     // An imported/additive scene node is also a World node. The runtime
     // TRS API must not depend on World::AddNode game-node registration.
     {
-        const ::tour::NodeHandle imported = ::tour::MakeNodeHandle(world.m_hierarchy, ::tour::NodeId(0));
+        const ::tour::NodeHandle imported =
+            ::tour::MakeNodeHandle(world.m_hierarchy, ::tour::NodeId(0));
         const glm::vec3 moved(7.f, 8.f, 9.f);
         Check(imported != ::tour::kNodeInvalidHandle && world[imported].SetPosition(moved) &&
                   glm::distance(glm::vec3(world.m_hierarchy.localTransform[0][3]), moved) < 1e-4f,
@@ -1198,6 +1250,10 @@ void TestProjectScenes() {
     {
         std::vector<uint64_t> released;
         std::string rErr;
+        tour::World otherWorld;
+        Check(!scenes.RemoveScene(h1, otherWorld, rErr, &released) && !rErr.empty() &&
+                  scenes.IsLoaded(h1) && released.empty() && world.lightLocations.size() == 2,
+              "pscenes.wrong-world-preserves-instance");
         Check(scenes.RemoveScene(h1, world, rErr, &released) && rErr.empty(), "pscenes.remove");
         Check(!scenes.IsLoaded(h1) && scenes.LoadedSceneCount() == 1 &&
                   world.lightLocations.size() == 1,
@@ -1461,9 +1517,8 @@ void TestAssetManager() {
             {0x3002, smvk::kCatalogKindMesh, "content/models/ghost.geometry", ""},
             {0x6000, smvk::kCatalogKindGi, "content/gi/day.givolumemanifest", ""},
         };
-        w.AddBlob(tour::PakAssetKind::Identity,
-                  tour::kPakAssetIdsPath,
-                  tour::WriteAssetIdsBlob(idRows));
+        w.AddBlob(
+            tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
         std::ofstream f(tmp / "one.pak", std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
@@ -1644,12 +1699,12 @@ void TestAssetManager() {
         Check(world[gameNode].SetPosition(testPosition) &&
                   world[gameNode].SetRotation(testRotation) &&
                   world[gameNode].SetScale(testScale) &&
-                  glm::distance(glm::vec3(world.m_hierarchy.localTransform[gameSlot][3]), testPosition) <
-                      1e-4f,
+                  glm::distance(glm::vec3(world.m_hierarchy.localTransform[gameSlot][3]),
+                                testPosition) < 1e-4f,
               "am.world-node-local-trs-setters");
         Check(!world[gameNode].SetScale(glm::vec3(std::numeric_limits<float>::infinity())) &&
-                  glm::distance(glm::vec3(world.m_hierarchy.localTransform[gameSlot][3]), testPosition) <
-                      1e-4f,
+                  glm::distance(glm::vec3(world.m_hierarchy.localTransform[gameSlot][3]),
+                                testPosition) < 1e-4f,
               "am.world-node-rejects-nonfinite-scale");
         Check(world[gameNode].SetMesh(tree) && FindMesh(world.m_hierarchy, gameSlot) &&
                   FindMesh(world.m_hierarchy, gameSlot)->mesh == assets.MeshWorldIndex(tree),

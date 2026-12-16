@@ -54,16 +54,8 @@
 
 #include <glm/glm.hpp>
 
-// (moved: MeshData is ENGINE-OWNED/tour::, Engine/Renderer/
-// mesh.h — the smvk fwd decl became a using-declaration so it cannot
-// collide with mesh.h's compat re-export)
 namespace tour {
 struct MeshData;
-}
-namespace smvk {
-}
-
-namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
 // using-directive (R6-gated).
 
@@ -344,10 +336,6 @@ bool StitchSgLightmapSeams(std::span<const SgLightmapChunkBatch> batches,
 // for the shader unpack; the lobe count rides the draw ring.
 // Transmissive (Blend) meshes get no charts (they stay runtime-lit).
 
-// MeshData is forward-declared at smvk:: scope above (the gi
-// namespace deliberately does NOT redeclare it — a local forward would
-// shadow tour::MeshData inside this namespace).
-
 struct SgLightmapChartResult {
     // Per chart: rect size in texels (incl. margins) and the bake points
     // (world position/normal + chart-rect-local uv per covered texel).
@@ -593,9 +581,3 @@ float LightmapCurvatureScale(const MeshData& upload,
                              float maxScale);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
-// header's declarations live in tour::gi; the smvk::gi aliases keep the
-// existing call sites compiling through the consumer migration.
-namespace smvk::gi {
-} // namespace smvk::gi

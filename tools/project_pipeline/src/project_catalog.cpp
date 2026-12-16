@@ -1766,8 +1766,8 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
                 ::smvk::PakPager pager(pakPath);
                 if (!pager.Valid())
                     continue; // corrupt/foreign: names nothing
-                const ::tour::PakTocEntry* entry = pager.Reader().Find(
-                    ::tour::PakAssetKind::Identity, ::tour::kPakAssetIdsPath);
+                const ::tour::PakTocEntry* entry =
+                    pager.Reader().Find(::tour::PakAssetKind::Identity, ::tour::kPakAssetIdsPath);
                 if (!entry)
                     continue; // a legacy/asset-only pak: no rows
                 std::string perr;
@@ -1777,8 +1777,17 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
                 std::vector<::tour::PakAssetIdRow> rows;
                 if (!::tour::ParseAssetIdsBlob(page.bytes(), rows, perr))
                     continue;
-                for (const ::tour::PakAssetIdRow& row : rows)
-                    pakFileByAssetId[row.id] = e.path().filename().generic_string();
+                const std::string file = e.path().filename().generic_string();
+                for (const ::tour::PakAssetIdRow& row : rows) {
+                    // A publish directory can contain older releases. Prefer
+                    // the last stamped file, then break ties deterministically.
+                    auto& selected = pakFileByAssetId[row.id];
+                    if (selected.empty() ||
+                        (prev.paks.contains(file) && !prev.paks.contains(selected)) ||
+                        (prev.paks.contains(file) == prev.paks.contains(selected) &&
+                         file < selected))
+                        selected = file;
+                }
             }
         }
     }
@@ -1786,6 +1795,9 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
     std::map<std::string, std::vector<const AssetFingerprint*>> byPak;
     for (const AssetFingerprint& f : assets)
         byPak[f.pak].push_back(&f);
+    std::map<std::string, size_t> previousCounts;
+    for (const auto& [id, asset] : prev.assets)
+        ++previousCounts[asset.pak];
     // 2) per catalog pak (plan order — deterministic): resolve the
     //    published file, fingerprint it (ALWAYS from bytes — the pak's
     //    content hash backs the state claim, never an mtime+size
@@ -1825,28 +1837,19 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
             out.push_back(std::move(f));
             continue;
         }
-        // The cook-state rules (a CLAIM, never a content proof — only
-        // the recipe build's re-stamp says verified from knowledge):
-        //   stale if (a) an asset of the pak is UNPUBLISHED (no
-        //          identity row in any published pak — the pak cannot
-        //          contain it),
-        //          (b) an asset's fingerprint CHANGED since the last
-        //              generation (no previous record counts as
-        //              changed: a first-ever run claims nothing), or
-        //          (c) a source is NEWER than the pak file.
-        bool stale = false;
+        // A catalog refresh can only preserve a successful cook's claim.
+        // Comparing sources alone would turn a second stale refresh green.
+        const auto old = prev.paks.find(f.file);
+        bool stale = old == prev.paks.end() || old->second.state != "verified" || f.hash.empty() ||
+                     old->second.hash != f.hash || old->second.size != f.size ||
+                     previousCounts[pakId] != byPak[pakId].size();
         for (const AssetFingerprint* a : byPak[pakId]) {
-            if (!pakFileByAssetId.count(a->id)) {
-                stale = true; // (a)
-                break;
-            }
+            const auto published = pakFileByAssetId.find(a->id);
             const auto pa = prev.assets.find(a->id);
-            if (pa == prev.assets.end() || pa->second.hash != a->hash) {
-                stale = true; // (b)
-                break;
-            }
-            if (a->mtime > f.mtime) {
-                stale = true; // (c)
+            if (published == pakFileByAssetId.end() || published->second != f.file ||
+                pa == prev.assets.end() || pa->second.pak != pakId || pa->second.path != a->path ||
+                a->hash.empty() || pa->second.hash != a->hash || a->mtime > f.mtime) {
+                stale = true;
                 break;
             }
         }

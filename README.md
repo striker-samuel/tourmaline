@@ -36,7 +36,7 @@ The framework is under active development. APIs and asset formats are evolving, 
 
 - **Vulkan renderer:** Custom resource management, bindless descriptors, render graph, GPU synchronization, and HLSL shaders compiled to SPIR-V with DXC.
 - **GPU-driven geometry:** Hierarchical-Z occlusion, GPU culling/filtering, meshlets, LOD chains, skinning, and geometry/texture streaming paths.
-- **Lighting and effects:** Clustered Forward+ lighting; directional, spot, EVSM, and experimental deferred shadows; SSR, ambient occlusion, volumetrics, exposure, bloom, depth of field, motion blur, and SMAA. A probe-based dynamic diffuse GI (**DDGI**) path is present but **not a working implementation** — see [Current limitations](#current-limitations). Optional DLSS-SR/Reflex integration is available on supported Windows/NVIDIA setups.
+- **Lighting and effects** include clustered Forward+ lighting, directional, spot, EVSM and experimental deferred shadows, SSR, ambient occlusion, volumetrics, exposure, bloom, depth of field, motion blur and SMAA. Probe-based dynamic diffuse GI (**DDGI**) is [experimental](#current-limitations). Optional DLSS-SR/Reflex integration is available on supported Windows/NVIDIA setups.
 - **Authored worlds:** A Maya-inspired, text-based `.tour` scene overlay with references, overrides, editable nodes, and replayable operations. `.tourAnim` provides skeletal clips.
 - **Content as code:** `Project.exe` resolves `.tourrecipe` builds, cooks and verifies multiple `.pak` files, publishes a `.tapp` runtime manifest, and generates a typed, `constexpr` `project.h` catalog of persistent asset IDs.
 - **C++-first runtime:** Scene loading by asset ID, additive scene instances, asset prefetch, typed generational handles for mesh instances/animators/audio emitters, and scene-aware spatial audio. Game code owns the gameplay objects.
@@ -290,7 +290,7 @@ The example scenario requires `content/paks/bistro.pak` in that build directory;
 
 **Build the editor and tools (optional):** from the repository root, run `cmake --build <build-dir> --target Editor EditorLauncher Project`, then start `EditorLauncher` from the build directory (or `Editor --project <project-dir>`). The editor **requires** `--project` when launched directly; the launcher handles project selection. Editor rendering/authoring is experimental. [Optional statically linked game callbacks](docs/editor_game_entry.md) do not automatically create a full game simulation viewport.
 
-**Inspect published content without launching Vulkan:** the current headless inspection CLI is `tools/tourinfo.py`, which supports SMP8 `.pak` archives and appmanifest v2 `.tapp` files. Metadata queries and deep stored-CRC validation do not require Vulkan or Qt; decoding compressed LZ4 payloads additionally requires Python `lz4`:
+**Inspect published content without launching Vulkan:** the current headless inspection CLI is `tools/tourinfo.py`, which supports SMPA `.pak` archives and appmanifest v2 `.tapp` files. Metadata queries and deep stored-CRC validation do not require Vulkan or Qt; decoding compressed LZ4 payloads additionally requires Python `lz4`:
 
 ```bash
 python tools/tourinfo.py summary out/build/linux-Release/content/paks/sponza_10.tapp --json
@@ -298,7 +298,7 @@ python tools/tourinfo.py assets out/build/linux-Release/content/paks/sponza_10.t
 python tools/tourinfo.py validate out/build/linux-Release/content/paks/sponza_10.tapp --deep --json
 ```
 
-Use the equivalent Windows build path when applicable. `validate --deep` walks stored payload CRCs. The older `pak_browser.py --cli-dump` / `--cli-validate` commands are still available, and its optional GUI needs PyQt6. See the [headless CLI manual](docs/agent_cli_tools.md#tourinfo-package-explorer) and [SMP8 inspection](docs/pak_vnext.md#inspecting-smp8-paks-and-tapp-manifests).
+Use the equivalent Windows build path when applicable. `validate --deep` walks stored payload CRCs. The older `pak_browser.py --cli-dump` / `--cli-validate` commands are still available, and its optional GUI needs PyQt6. See the [headless CLI manual](docs/agent_cli_tools.md#tourinfo-package-explorer) and [SMPA inspection](docs/pak_vnext.md#inspecting-smpa-paks-and-tapp-manifests).
 
 **Run tests (optional):** configure a separate build directory with `-DBUILD_TESTING=ON` (the demo recipes above disable tests for a smaller build), then:
 
@@ -357,7 +357,7 @@ Tourmaline is still a research-and-development engine. In particular:
 
 - **No API or asset-format stability guarantee.** Breaking changes can require recooking assets; legacy format readers are not a standing commitment.
 - **Terrain and GI are experimental.** Heightfields, placement, baked probes, and volume GI work for development scenes but are not production-hardened; visual defects or incomplete bakes are possible.
-- **DDGI (dynamic diffuse GI) is not a working implementation.** The probe-grid, ray-query-traced diffuse GI path is under heavy development and does not yet produce correct lighting. It is not enabled by default, requires a ray-query-capable GPU and a scene TLAS, and may be broken or removed at any moment.
+- **DDGI is experimental and disabled by default.** Dynamic tracing and page baking need hardware ray queries and a scene TLAS. Devices without ray queries can sample [baked pages](docs/ddgi_interactive_baking.md) when available. Coverage, temporal stability and lighting accuracy still need [GPU validation](docs/ddgi_correctness_validation.md).
 - **The editor is not a complete DCC replacement.** It has custom scene-authoring workflows, but its viewport is not identical to the full game renderer.
 - **Runtime systems are intentionally scoped.** Some asset kinds remain scene/cluster-internal; multiple independent animated instances do not yet have independent rendered palettes within one cluster.
 - **Jolt integration is incomplete.** The dependency and isolated simulation tests are present, not a full scene-driven physics runtime.
@@ -399,7 +399,7 @@ external/   Pinned submodules and fetched third-party dependencies
 - [`benchmarks/README.md`](benchmarks/README.md) — creating, reviewing, and replaying source-controlled benchmark scenarios.
 - [`docs/perf_harness.md`](docs/perf_harness.md) — agent-friendly benchmark measurements, comparison, Nsight GPU traces, and capture.
 - [`docs/gi_volume_perf_investigation.md`](docs/gi_volume_perf_investigation.md) — correctness-first GI-volume profiling plan.
-- [`docs/pak_vnext.md`](docs/pak_vnext.md) — SMP8 paging and integrity contract, plus pak/manifest browser CLI instructions.
+- [`docs/pak_vnext.md`](docs/pak_vnext.md) — SMPA paging and integrity contract, plus pak/manifest browser CLI instructions.
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — vendored dependencies and redistribution notices.
 
 ## Development and licensing

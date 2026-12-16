@@ -32,10 +32,3 @@ void Bc6hEncodeImage(const uint16_t* halves, uint32_t w, uint32_t h, std::vector
 void Bc6hDecodeImage(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<uint16_t>& out);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
-// header's declarations live in tour::gi; the smvk::gi aliases keep the
-// existing call sites compiling through the consumer migration.
-namespace smvk {} // namespace smvk
-namespace smvk::gi {
-} // namespace smvk::gi

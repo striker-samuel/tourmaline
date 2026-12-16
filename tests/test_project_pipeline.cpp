@@ -4234,6 +4234,7 @@ void TestProjectHeaderStamp() {
             Check(smvk::SaveAppManifest((dir / "thing.tapp").generic_string(), m, mErr),
                   "stamp.pak-manifest-saved");
         }
+        smvk::project::PakFingerprint cooked;
         // A first-ever run (no previous metadata): stale — it claims
         // nothing (only the recipe build's re-stamp verifies).
         {
@@ -4244,18 +4245,35 @@ void TestProjectHeaderStamp() {
                       out.size() == 1 && out[0].state == "stale" && out[0].file == pakName &&
                       !out[0].hash.empty(),
                   "stamp.pak-first-run-stale");
+            if (!out.empty())
+                cooked = out[0];
+            smvk::project::HeaderMetadata refreshed;
+            refreshed.present = true;
+            refreshed.assets[cur.id] = cur;
+            refreshed.paks[pakName] = cooked;
+            Check(smvk::project::DiscoverPakFingerprints(
+                      dir.generic_string(), pc, curs, refreshed, out, dErr) &&
+                      out.size() == 1 && out[0].state == "stale",
+                  "stamp.pak-refresh-cannot-promote");
+            cooked.state = "verified"; // stand in for a successful recipe cook
         }
         // The matching previous record: verified, preserved.
         {
             smvk::project::HeaderMetadata prev;
             prev.present = true;
             prev.assets[0x1000] = cur;
+            prev.paks[pakName] = cooked;
             std::vector<smvk::project::PakFingerprint> out;
             std::string dErr;
             Check(smvk::project::DiscoverPakFingerprints(
                       dir.generic_string(), pc, curs, prev, out, dErr) &&
                       out[0].state == "verified",
                   "stamp.pak-verified-preserved");
+            prev.paks[pakName].hash = "fnv1a64:aaaaaaaaaaaaaaaa";
+            Check(smvk::project::DiscoverPakFingerprints(
+                      dir.generic_string(), pc, curs, prev, out, dErr) &&
+                      out.size() == 1 && out[0].state == "stale",
+                  "stamp.pak-byte-change-demotes");
         }
         // A source hash change vs the previous record: stale.
         {
@@ -4264,6 +4282,7 @@ void TestProjectHeaderStamp() {
             smvk::project::AssetFingerprint old = cur;
             old.hash = "fnv1a64:aaaaaaaaaaaaaaaa";
             prev.assets[0x1000] = old;
+            prev.paks[pakName] = cooked;
             std::vector<smvk::project::PakFingerprint> out;
             std::string dErr;
             Check(smvk::project::DiscoverPakFingerprints(
@@ -4286,6 +4305,7 @@ void TestProjectHeaderStamp() {
             smvk::project::HeaderMetadata prev;
             prev.present = true;
             prev.assets[0x1000] = touched;
+            prev.paks[pakName] = cooked;
             const std::vector<smvk::project::AssetFingerprint> ts = {touched};
             std::vector<smvk::project::PakFingerprint> out;
             std::string dErr;
@@ -4312,6 +4332,7 @@ void TestProjectHeaderStamp() {
             prev.present = true;
             prev.assets[0x1000] = cur;
             prev.assets[0x2000] = stone;
+            prev.paks[pakName] = cooked;
             std::vector<smvk::project::PakFingerprint> out;
             std::string dErr;
             Check(smvk::project::DiscoverPakFingerprints(

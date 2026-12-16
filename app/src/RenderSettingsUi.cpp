@@ -318,18 +318,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                         (unsigned long long)total);
                         }
                     } else if (m_ambientMode == AmbientMode::SsProbes) {
-                        // Screen-space probes: a per-screen-tile surface cache
-                        // with temporal accumulation, traced through either the
-                        // SDF octree or the hardware TLAS/BLAS (see the trace
-                        // backend adapter).
-                        static const char* const kBackendNames[2] = {"SDF octree (coarse)",
-                                                                     "Hardware RT (TLAS/BLAS)"};
-                        int backend = m_ssProbesRtBackend ? 1 : 0;
-                        if (ImGui::Combo("Trace backend", &backend, kBackendNames, 2))
-                            m_ssProbesRtBackend = (backend == 1);
-                        if (m_ssProbesRtBackend && !(m_context && m_context->SupportsRayQueries()))
-                            ImGui::TextDisabled(
-                                "Hardware RT needs ray queries - falling back to SDF");
+                        ImGui::TextDisabled(m_context && m_context->SupportsRayQueries()
+                                                ? "Hardware ray queries"
+                                                : "Screen-space probes require ray queries");
                         static const char* const kTileNames[5] = {"Ultra (8px)",
                                                                   "High (16px)",
                                                                   "Medium (32px)",
@@ -1009,7 +1000,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Clipping (shadows only)",
                         "Clipping (highlights only)",
                         "DDGI irradiance (raw probe field)",
-                        "Static SDF scene (sphere trace)",
+                        "DDGI cascades",
+                        "DDGI baked irradiance (raw probe field)",
+                        "DDGI baked only (lit)",
                         "Screen-space probes irradiance",
                         "Screen-space probes (lattice + age)",
                     };
@@ -1063,6 +1056,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     };
                     // The combo count follows the arrays (the old hardcoded
                     // 20 once left appended modes existing but unselectable).
+                    static_assert(std::size(viewNames) == std::size(kComboViews));
                     constexpr int viewCount = static_cast<int>(std::size(kComboViews));
                     int view = 0;
                     for (int i = 0; i < viewCount; ++i)
@@ -1227,8 +1221,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // Cull-flag toggles write straight into the renderer
                     // config (takes effect next frame). FlipWinding
                     // default-off is pinned by gfxfilter_tests.
-                    bool b =
-                        (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Degenerate) != 0;
+                    bool b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Degenerate) != 0;
                     if (ImGui::Checkbox("Cull degenerate", &b))
                         m_gfxRenderer.config.cullFlags =
                             b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Degenerate
@@ -1252,22 +1245,18 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (ImGui::Checkbox("Flip winding (debug)", &b))
                         m_gfxRenderer.config.cullFlags =
                             b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_FlipWinding
-                              : m_gfxRenderer.config.cullFlags &
-                                    ~tour::CullFlagBit_FlipWinding;
-                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbSkipMasked) !=
-                        0;
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_FlipWinding;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbSkipMasked) != 0;
                     if (ImGui::Checkbox("Exclude MASK from HZB test", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags |
-                                    tour::CullFlagBit_HzbSkipMasked
-                              : m_gfxRenderer.config.cullFlags &
-                                    ~tour::CullFlagBit_HzbSkipMasked;
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_HzbSkipMasked
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_HzbSkipMasked;
                     // HZB occlusion CULL toggle: the occluder-depth fill +
                     // the pyramid are a FIXED COST; the flag gates only the
                     // filter's occlusion TEST.
                     {
-                        bool occ = (m_gfxRenderer.config.cullFlags &
-                                    tour::CullFlagBit_HzbOcclusion) != 0;
+                        bool occ =
+                            (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbOcclusion) != 0;
                         if (ImGui::Checkbox("HZB occlusion cull", &occ))
                             m_gfxRenderer.config.cullFlags =
                                 occ ? (m_gfxRenderer.config.cullFlags |
@@ -1286,8 +1275,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (ImGui::Checkbox("Contribution cull (T4)", &b))
                         m_gfxRenderer.config.cullFlags =
                             b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Contribution
-                              : m_gfxRenderer.config.cullFlags &
-                                    ~tour::CullFlagBit_Contribution;
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_Contribution;
                     {
                         float mc = m_gfxRenderer.MinContribution();
                         if (ImGui::SliderFloat("Min contribution px^2", &mc, 0.0f, 16.0f))
@@ -2008,8 +1996,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 (unsigned)m_gfxRenderer.LastMaterialRangeCount(),
                                 (unsigned)m_gfxRenderer.LastBatchCount());
                     {
-                        const bool occOn = (m_gfxRenderer.config.cullFlags &
-                                            tour::CullFlagBit_HzbOcclusion) != 0;
+                        const bool occOn =
+                            (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbOcclusion) != 0;
                         uint32_t hw = 0, hh = 0, hm = 0;
                         const uint32_t gfxSlot = m_gfxRenderer.LastSlot();
                         if (gfxSlot != smvk::RenderViewSet::kInvalidIndex &&
@@ -3024,7 +3012,8 @@ void WorldRenderer::DrawWorldMapWindow() {
             dl->AddQuad(p[0], p[1], p[2], p[3], col, isActive ? 3.0f : 1.5f);
             // Infinite X/Z faces: arrows from the edge midpoint
             // outward (Y-only infinities show as a Y tag below).
-            const uint32_t faceBits[4] = {::tour::kEnvInfNegX, ::tour::kEnvInfPosX, ::tour::kEnvInfNegZ, ::tour::kEnvInfPosZ};
+            const uint32_t faceBits[4] = {
+                ::tour::kEnvInfNegX, ::tour::kEnvInfPosX, ::tour::kEnvInfNegZ, ::tour::kEnvInfPosZ};
             const glm::vec2 edgeMid[4] = {c - ax, c + ax, c - az, c + az};
             const glm::vec2 edgeDir[4] = {-ax, ax, -az, az};
             for (int f = 0; f < 4; ++f) {
@@ -3055,7 +3044,8 @@ void WorldRenderer::DrawWorldMapWindow() {
                               sizeof(label),
                               "%u%s",
                               node,
-                              (infMask & (::tour::kEnvInfNegY | ::tour::kEnvInfPosY)) != 0 ? " Yinf" : "");
+                              (infMask & (::tour::kEnvInfNegY | ::tour::kEnvInfPosY)) != 0 ? " Yinf"
+                                                                                           : "");
                 dl->AddText(ImVec2(WX(c.x) + 4.0f, WZ(c.y) - 8.0f), col, label);
             }
         }

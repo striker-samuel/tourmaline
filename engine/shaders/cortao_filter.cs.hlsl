@@ -25,16 +25,23 @@ struct CortaoFilterPassPush {
 };
 GPU_PUSH(CortaoFilterPassPush, sp);
 
+// Both inputs use the full filter resolution. Shift the sample coordinates
+// by whole texels so the gather works without ImageGatherExtended.
+float2 CortaoGatherCoords(float2 texCoords, int2 offset) {
+    return texCoords + float2(offset) / float2(CortaoGetResolution(sp.packedResolution));
+}
+
 uint4 CortaoGatherPackedData(float2 texCoords, int2 offset) {
     const float4 v = textures[NonUniformResourceIndex(sp.packedTextureIndex)]
                          .Gather(samplers[NonUniformResourceIndex(sp.nearestBorderSampler)],
-                                 texCoords, offset);
+                                 CortaoGatherCoords(texCoords, offset));
     return asuint(v);
 }
 
 float4 CortaoGatherSSAO(float2 texCoords, int2 offset) {
     return textures[NonUniformResourceIndex(sp.occlusionInIndex)]
-        .Gather(samplers[NonUniformResourceIndex(sp.nearestBorderSampler)], texCoords, offset);
+        .Gather(samplers[NonUniformResourceIndex(sp.nearestBorderSampler)],
+                CortaoGatherCoords(texCoords, offset));
 }
 
 void CortaoWriteFilterOutput(int2 px, float ssao) {

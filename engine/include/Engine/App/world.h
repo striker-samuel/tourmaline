@@ -154,8 +154,7 @@ struct World {
             return;
         }
         if (!pages.empty() || !m_hierarchy.hierarchy.empty())
-            tour::CrashNodeBudget(
-                "late World budget", m_hierarchy.hierarchy.size(), slots);
+            tour::CrashNodeBudget("late World budget", m_hierarchy.hierarchy.size(), slots);
         m_hierarchy.ReserveNodeSlots(slots);
     }
 
@@ -164,12 +163,11 @@ struct World {
     // auto-loads each cooked cloud and drives its PR03 chain — no per-app
     // runtime wiring.
     void LoadBakedPlacements(const tour::PakReader& reader);
-    [[nodiscard]] const std::vector<tour::BakedPlacementRef>& BakedPlacementRefs()
-        const noexcept {
+    [[nodiscard]] const std::vector<tour::BakedPlacementRef>& BakedPlacementRefs() const noexcept {
         return bakedPlacementRefs;
     }
-    [[nodiscard]] const std::vector<tour::BakedPlacementCooked>&
-    BakedPlacementCookedData() const noexcept {
+    [[nodiscard]] const std::vector<tour::BakedPlacementCooked>& BakedPlacementCookedData()
+        const noexcept {
         return bakedPlacementCooked;
     }
 
@@ -206,8 +204,9 @@ struct World {
     // generation-checked REFUSAL (returns the invalid handle), never a
     // silent root spawn. Game nodes + their links live until the next
     // full legacy resolve (the documented game-node lifetime).
-    [[nodiscard]] ::tour::NodeHandle AddNode(const glm::mat4& localFrame = glm::mat4(1.0f),
-                                     ::tour::NodeHandle parent = ::tour::kNodeInvalidHandle);
+    [[nodiscard]] ::tour::NodeHandle AddNode(
+        const glm::mat4& localFrame = glm::mat4(1.0f),
+        ::tour::NodeHandle parent = ::tour::kNodeInvalidHandle);
     bool RemoveNode(::tour::NodeHandle node);
     // World-space identity, LOCAL-space TRS mutation. These accept any live
     // node in World::scene, including loaded/additive scene nodes; they do
@@ -287,13 +286,11 @@ struct World {
         }
         bool SetPhysicsBody(const tour::ScenePhysicsBody& body) const {
             return owner_.IsGameNode(handle_) &&
-                   tour::SetPhysicsBody(
-                       owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), body);
+                   tour::SetPhysicsBody(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), body);
         }
         bool SetAudioRoom(const tour::SceneAudioRoom& room) const {
             return owner_.IsGameNode(handle_) &&
-                   tour::SetAudioRoom(
-                       owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), room);
+                   tour::SetAudioRoom(owner_.m_hierarchy, ::tour::NodeHandleSlot(handle_), room);
         }
         bool SetTriggerVolume(const tour::SceneTriggerVolume& trigger) const {
             return owner_.IsGameNode(handle_) &&
@@ -338,13 +335,12 @@ struct World {
     uint64_t ActiveMapIdentity() const {
         return worldSceneInstances.ActiveMap();
     }
-    uint64_t InstantiateSceneHierarchy(
-        const ::tour::TransformHierarchy& source,
-        uint64_t sceneAssetId,
-        const glm::dmat4& placement,
-        std::vector<tour::AssetLease> assets,
-        std::string& err,
-        const tour::WorldSceneResourceMap* bindings = nullptr);
+    uint64_t InstantiateSceneHierarchy(const ::tour::TransformHierarchy& source,
+                                       uint64_t sceneAssetId,
+                                       const glm::dmat4& placement,
+                                       std::vector<tour::AssetLease> assets,
+                                       std::string& err,
+                                       const tour::WorldSceneResourceMap* bindings = nullptr);
     bool RetireSceneHierarchy(uint64_t instanceId);
 
     // BATCHED scene-mutation transaction (the streaming path). A tile's N
@@ -639,10 +635,11 @@ struct World {
         uint32_t generation = 1;
         bool alive = false;
         WorldPage* transformOwner = nullptr; // the dynamic cluster
-        ::tour::NodeId clusterNode = 0;              // durable transform node
-        ::tour::NodeId mergedNode = 0;               // resolved/mirrored node
+        ::tour::NodeId clusterNode = 0;      // durable transform node
+        ::tour::NodeId mergedNode = 0;       // resolved/mirrored node
         WorldPage* meshOwner = nullptr;      // the mesh's owning cluster
         WorldPageStaticMeshHandle mesh{};
+        WorldPage* materialOwner = nullptr; // handles are local to each page
         WorldPageMaterialHandle material{}; // empty = material-less
         uint32_t animatorSlot = UINT32_MAX;
         // The OPTIONAL material instance (the 32-bit userdata
@@ -776,9 +773,8 @@ struct World {
     // visibility. Gameplay code holds the handle and destroys it
     // EXPLICITLY (World::DestroyAudioSource); authored .tour
     // sources carry no handle (they die with their scene).
-    // `parent` (optional, UINT32_MAX = the world root) parents
-    // the durable node — the emitter pose resolves from the node's
-    // GLOBAL transform at use, so parenting applies like meshes.
+    // Only root spawns (parent == UINT32_MAX) are supported. A merged
+    // parent id cannot be stored as a durable dynamic-page relationship.
     smvk::AudioSourceHandle SpawnAudioSource(const glm::mat4& localFrame,
                                              ::tour::NodeId parent,
                                              const ::tour::SceneAudioSource& def);
@@ -808,7 +804,9 @@ struct World {
     // mirror rows resolve through world meshLocations, and the
     // resolve tail RE-MIRRORS them after every rebuild — the
     // binding is stored as the stable (owner cluster, pool handle)
-    // pair). `frame` is the entity node's local transform.
+    // pair). Removing the mesh owner retires the entity and its animator.
+    // Only root spawns (parent == UINT32_MAX) are supported. Other
+    // parents return an empty handle without creating any nodes.
     // SpawnMeshFromNode copies the source NODE's mesh + material
     // associations (the classic spawn-point instancing); empty
     // handle on a bad source.
@@ -1227,7 +1225,9 @@ struct World {
     // kLodSelectHysteresis): the node keeps its level while the
     // projected error stays inside the band, anchored on the cached
     // current level.
-    uint32_t LodIndexForNode(::tour::NodeId node, uint32_t worldMesh, const LodFrameInputs& inputs) const;
+    uint32_t LodIndexForNode(::tour::NodeId node,
+                             uint32_t worldMesh,
+                             const LodFrameInputs& inputs) const;
     // View distance used by LodIndexForNode: closest approach from the
     // eye to the instance's LOD0 world sphere (0 when inside/touching).
     // Node origins can sit meters from the visible surface (Sponza
@@ -1439,8 +1439,3 @@ struct World {
 };
 
 } // namespace tour
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the World is
-// ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
-// call sites compiling through the consumer migration.
-namespace smvk {
-} // namespace smvk

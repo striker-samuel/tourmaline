@@ -1258,9 +1258,7 @@ void EditorApp::SaveEnvToDoc(tour::Doc& doc) const {
     put("daynight.year", std::to_string(m_dayNight.year));
     put("daynight.month", std::to_string(m_dayNight.month));
     put("daynight.day", std::to_string(m_dayNight.day));
-    auto saveEnv = [&](const std::string& prefix,
-                       uint32_t clusterNode,
-                       const tour::SceneEnv& e) {
+    auto saveEnv = [&](const std::string& prefix, uint32_t clusterNode, const tour::SceneEnv& e) {
         if (clusterNode != UINT32_MAX)
             put(prefix + ".node", std::to_string(clusterNode));
         put(prefix + ".skyColor", Vec3Str(e.skyColor));
@@ -1299,8 +1297,7 @@ void EditorApp::SaveEnvToDoc(tour::Doc& doc) const {
     // Sceneless save (shouldn't happen — tours save scenes): struct
     // defaults stand in for the scene blocks.
     const tour::SceneEnv sceneDefault{};
-    const tour::SceneEnv& def =
-        m_world ? m_world->m_hierarchy.defaultEnvironment : sceneDefault;
+    const tour::SceneEnv& def = m_world ? m_world->m_hierarchy.defaultEnvironment : sceneDefault;
     saveEnv("env.default", UINT32_MAX, def);
     // Sort env nodes for deterministic files.
     std::vector<uint32_t> nodes;
@@ -1408,7 +1405,9 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
         return;
     auto& scene = m_world->m_hierarchy;
     m_dayNight = daynight::Settings{}; // avoid carrying settings into another scene
-                                       // Editor default for new/unauthored scene looks. Authored
+    m_bakeGiCookGuid.clear();
+    m_bakeCubemapGuid.clear();
+    // Editor default for new/unauthored scene looks. Authored
     // render.autoExposure from the tour is parsed below and wins.
     // Do not change ::tour::SceneRenderSettings' runtime/App default.
     scene.defaultRenderSettings.autoExposure = false;
@@ -1492,64 +1491,65 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
             e.skyboxUri = v;
     };
     // Render-settings keys (render.* — scene-level, the postfx look).
-    auto renderField = [](::tour::SceneRenderSettings& r, const std::string& f, const std::string& v) {
-        if (f == "bloomEnabled")
-            r.bloomEnabled = StrFloat(v, r.bloomEnabled ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "bloomIntensity")
-            r.bloomIntensity = StrFloat(v, r.bloomIntensity);
-        else if (f == "bloomThreshold")
-            r.bloomThreshold = StrFloat(v, r.bloomThreshold);
-        else if (f == "tonemapMode")
-            r.tonemapMode = uint32_t(StrFloat(v, float(r.tonemapMode)));
-        else if (f == "autoExposure")
-            r.autoExposure = StrFloat(v, r.autoExposure ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "manualExposure")
-            r.manualExposure = StrFloat(v, r.manualExposure);
-        else if (f == "exposureEvBias")
-            r.exposureEvBias = StrFloat(v, r.exposureEvBias);
-        else if (f == "exposureSpeedToDark")
-            r.exposureSpeedToDark = StrFloat(v, r.exposureSpeedToDark);
-        else if (f == "exposureSpeedToBright")
-            r.exposureSpeedToBright = StrFloat(v, r.exposureSpeedToBright);
-        else if (f == "exposureMin")
-            r.exposureMin = StrFloat(v, r.exposureMin);
-        else if (f == "exposureMax")
-            r.exposureMax = StrFloat(v, r.exposureMax);
-        else if (f == "aoMode")
-            r.aoMode = int(StrFloat(v, float(r.aoMode)));
-        else if (f == "aoRadius")
-            r.aoRadius = StrFloat(v, r.aoRadius);
-        else if (f == "aoBias")
-            r.aoBias = StrFloat(v, r.aoBias);
-        else if (f == "aoIntensity")
-            r.aoIntensity = StrFloat(v, r.aoIntensity);
-        else if (f == "aoMaxDistance")
-            r.aoMaxDistance = StrFloat(v, r.aoMaxDistance);
-        else if (f == "aoSsaoSamples")
-            r.aoSsaoSamples = int(StrFloat(v, float(r.aoSsaoSamples)));
-        else if (f == "aoBlurSharpness")
-            r.aoBlurSharpness = StrFloat(v, r.aoBlurSharpness);
-        else if (f == "aoSaoSamples")
-            r.aoSaoSamples = int(StrFloat(v, float(r.aoSaoSamples)));
-        else if (f == "aoSaoSpiralTurns")
-            r.aoSaoSpiralTurns = int(StrFloat(v, float(r.aoSaoSpiralTurns)));
-        else if (f == "ssrEnabled")
-            r.ssrEnabled = StrFloat(v, r.ssrEnabled ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "ssrIntensity")
-            r.ssrIntensity = StrFloat(v, r.ssrIntensity);
-        else if (f == "motionBlurEnabled")
-            r.motionBlurEnabled = StrFloat(v, r.motionBlurEnabled ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "dofEnabled")
-            r.dofEnabled = StrFloat(v, r.dofEnabled ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "aaMode")
-            r.aaMode = int(StrFloat(v, float(r.aaMode)));
-        else if (f == "cubemapEnabled")
-            r.cubemapEnabled = StrFloat(v, r.cubemapEnabled ? 1.0f : 0.0f) != 0.0f;
-        else if (f == "cubemapIntensity")
-            r.cubemapIntensity = StrFloat(v, r.cubemapIntensity);
-        // (The renderer QUALITY knobs are session-only state — never
-        // render.* keys; unknown fields fall through ignored.)
-    };
+    auto renderField =
+        [](::tour::SceneRenderSettings& r, const std::string& f, const std::string& v) {
+            if (f == "bloomEnabled")
+                r.bloomEnabled = StrFloat(v, r.bloomEnabled ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "bloomIntensity")
+                r.bloomIntensity = StrFloat(v, r.bloomIntensity);
+            else if (f == "bloomThreshold")
+                r.bloomThreshold = StrFloat(v, r.bloomThreshold);
+            else if (f == "tonemapMode")
+                r.tonemapMode = uint32_t(StrFloat(v, float(r.tonemapMode)));
+            else if (f == "autoExposure")
+                r.autoExposure = StrFloat(v, r.autoExposure ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "manualExposure")
+                r.manualExposure = StrFloat(v, r.manualExposure);
+            else if (f == "exposureEvBias")
+                r.exposureEvBias = StrFloat(v, r.exposureEvBias);
+            else if (f == "exposureSpeedToDark")
+                r.exposureSpeedToDark = StrFloat(v, r.exposureSpeedToDark);
+            else if (f == "exposureSpeedToBright")
+                r.exposureSpeedToBright = StrFloat(v, r.exposureSpeedToBright);
+            else if (f == "exposureMin")
+                r.exposureMin = StrFloat(v, r.exposureMin);
+            else if (f == "exposureMax")
+                r.exposureMax = StrFloat(v, r.exposureMax);
+            else if (f == "aoMode")
+                r.aoMode = int(StrFloat(v, float(r.aoMode)));
+            else if (f == "aoRadius")
+                r.aoRadius = StrFloat(v, r.aoRadius);
+            else if (f == "aoBias")
+                r.aoBias = StrFloat(v, r.aoBias);
+            else if (f == "aoIntensity")
+                r.aoIntensity = StrFloat(v, r.aoIntensity);
+            else if (f == "aoMaxDistance")
+                r.aoMaxDistance = StrFloat(v, r.aoMaxDistance);
+            else if (f == "aoSsaoSamples")
+                r.aoSsaoSamples = int(StrFloat(v, float(r.aoSsaoSamples)));
+            else if (f == "aoBlurSharpness")
+                r.aoBlurSharpness = StrFloat(v, r.aoBlurSharpness);
+            else if (f == "aoSaoSamples")
+                r.aoSaoSamples = int(StrFloat(v, float(r.aoSaoSamples)));
+            else if (f == "aoSaoSpiralTurns")
+                r.aoSaoSpiralTurns = int(StrFloat(v, float(r.aoSaoSpiralTurns)));
+            else if (f == "ssrEnabled")
+                r.ssrEnabled = StrFloat(v, r.ssrEnabled ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "ssrIntensity")
+                r.ssrIntensity = StrFloat(v, r.ssrIntensity);
+            else if (f == "motionBlurEnabled")
+                r.motionBlurEnabled = StrFloat(v, r.motionBlurEnabled ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "dofEnabled")
+                r.dofEnabled = StrFloat(v, r.dofEnabled ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "aaMode")
+                r.aaMode = int(StrFloat(v, float(r.aaMode)));
+            else if (f == "cubemapEnabled")
+                r.cubemapEnabled = StrFloat(v, r.cubemapEnabled ? 1.0f : 0.0f) != 0.0f;
+            else if (f == "cubemapIntensity")
+                r.cubemapIntensity = StrFloat(v, r.cubemapIntensity);
+            // (The renderer QUALITY knobs are session-only state — never
+            // render.* keys; unknown fields fall through ignored.)
+        };
     ::tour::SceneRenderSettings render = scene.defaultRenderSettings;
     bool haveRender = false;
 

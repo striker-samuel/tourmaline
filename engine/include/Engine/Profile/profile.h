@@ -161,13 +161,6 @@ struct GpuPassScope {
 
 } // namespace tour::profiler
 
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the
-// profiler is ENGINE-OWNED and lives in tour::profiler; these smvk::
-// aliases keep the existing call sites (incl. the macros below, which
-// spell ::smvk::profiler::) compiling through the consumer migration.
-namespace smvk::profiler {
-} // namespace smvk::profiler
-
 // Dynamic CPU+GPU scope for run-time strings (rendergraph pass names, ...).
 // Safe when Optick is disabled (expands to a no-op scope object).
 #define SMVK_CONCAT_IMPL(x, y) x##y

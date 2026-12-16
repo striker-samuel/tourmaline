@@ -1544,6 +1544,8 @@ void AudioEngine::PushCommand(Command&& c) {
     if (!mutex_)
         return;
     SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
+    if (c.type == Command::Type::Play)
+        liveVoiceIds_.push_back(c.voiceId);
     pending_.push_back(std::move(c));
     SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
 }
@@ -1784,20 +1786,27 @@ bool AudioEngine::PumpOffline(float* out, int frames) {
         if (v.inUse && !ma_sound_is_playing(&v.sound))
             core_->UninitVoice(v);
     }
-    {
-        SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
-        liveVoiceIds_.clear();
-        for (const Voice& v : core_->voices)
-            if (v.inUse)
-                liveVoiceIds_.push_back(v.id);
-        instancePlaying_.assign(core_->instances.size(), 0);
-        for (size_t i = 0; i < core_->instances.size(); ++i)
-            if (core_->instances[i])
-                instancePlaying_[i] = core_->instances[i]->playing ? 1 : 0;
-        SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
-    }
+    PublishPlaybackState();
     MixChunk(out, frames);
     return true;
+}
+
+void AudioEngine::PublishPlaybackState() {
+    SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
+    liveVoiceIds_.clear();
+    for (const Voice& v : core_->voices)
+        if (v.inUse)
+            liveVoiceIds_.push_back(v.id);
+    // Play can enqueue after DrainCommands swapped out this batch.
+    // Keep those voices live until their own batch has been consumed.
+    for (const Command& cmd : pending_)
+        if (cmd.type == Command::Type::Play)
+            liveVoiceIds_.push_back(cmd.voiceId);
+    instancePlaying_.assign(core_->instances.size(), 0);
+    for (size_t i = 0; i < core_->instances.size(); ++i)
+        if (core_->instances[i])
+            instancePlaying_[i] = core_->instances[i]->playing ? 1 : 0;
+    SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
 }
 
 // ===========================================================================
@@ -2078,19 +2087,7 @@ void AudioEngine::MixerLoop() {
             if (v.inUse && !ma_sound_is_playing(&v.sound))
                 core_->UninitVoice(v);
         }
-        // Publish the game-thread visibility snapshot.
-        {
-            SDL_LockMutex(static_cast<SDL_Mutex*>(mutex_));
-            liveVoiceIds_.clear();
-            for (const Voice& v : core_->voices)
-                if (v.inUse)
-                    liveVoiceIds_.push_back(v.id);
-            instancePlaying_.assign(core_->instances.size(), 0);
-            for (size_t i = 0; i < core_->instances.size(); ++i)
-                if (core_->instances[i])
-                    instancePlaying_[i] = core_->instances[i]->playing ? 1 : 0;
-            SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex_));
-        }
+        PublishPlaybackState();
         MixChunk(mix.data(), frames);
         if (stream && !paused_) {
             int queued = SDL_GetAudioStreamQueued(stream);

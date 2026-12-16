@@ -10,6 +10,8 @@
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
+#include <limits>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -46,26 +48,19 @@ void Arena::PushBlock(size_t bytes) {
 void* Arena::Allocate(size_t size, size_t align) {
     if (align < 8)
         align = 8;
+    if ((align & (align - 1)) != 0 || size > std::numeric_limits<size_t>::max() - (align - 1))
+        throw std::bad_alloc();
     ++allocationCount_;
     totalRequestedBytes_ += size;
-    // Dedicated block when the request cannot fit a default block.
-    if (size > blockSize_) {
-        PushBlock(size + align);
-        Block& big = blocks_.back();
-        uint8_t* p = big.data;
-        const size_t pad = (align - (reinterpret_cast<uintptr_t>(p) & (align - 1))) & (align - 1);
-        big.used = pad + size;
-        totalUsed_ += size;
-        peakUsedBytes_ = std::max(peakUsedBytes_, totalUsed_);
-        return p + pad;
-    }
-    // Bump inside the current block; chain a fresh one when full.
-    if (blocks_.empty() || BlockRemainder() < size + align) {
-        PushBlock(blockSize_);
-    }
+    // Both backing allocators can return a block below the requested
+    // alignment. Leave room for the worst-case prefix in a fresh block.
+    const size_t required = size + (align - 1);
+    if (blocks_.empty() || BlockRemainder() < required)
+        PushBlock(std::max(blockSize_, required));
     Block& cur = blocks_.back();
     uint8_t* p = cur.data + cur.used;
     const size_t pad = (align - (reinterpret_cast<uintptr_t>(p) & (align - 1))) & (align - 1);
+    assert(pad + size <= BlockRemainder());
     cur.used += pad + size;
     totalUsed_ += size;
     peakUsedBytes_ = std::max(peakUsedBytes_, totalUsed_);

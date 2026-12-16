@@ -142,6 +142,8 @@ static bool g_deviceFaultSupported = false;
 // mesh-shader gfx filter path (DrawMeshTasks); the compute+indexed CPU
 // fallback stays otherwise.
 static bool g_meshShaderSupported = false;
+static bool g_meshQueriesEnabled = false;
+static bool g_primitiveQueriesEnabled = false;
 // VK_EXT_mesh_shader device limits (VkPhysicalDeviceMeshShaderPropertiesEXT),
 // captured at device creation. The task-dispatch X/Y grid is sized from
 // maxTaskWorkGroupCount; the old hardcoded 1024x1024 silently zeroed the
@@ -236,8 +238,7 @@ namespace {
 // vectors die at scope end — never live across the frame boundary —
 // so the rewind is always safe (see mem::memory.h reset discipline).
 template <typename T> tour::FrameVector<T> MakeFrameScratchVec() {
-    return tour::FrameVector<T>{
-        tour::LinearAllocatorSTL<T>{&tour::FrameAllocator()}};
+    return tour::FrameVector<T>{tour::LinearAllocatorSTL<T>{&tour::FrameAllocator()}};
 }
 
 inline bool is_aligned4(uint32_t v) {
@@ -1714,7 +1715,7 @@ static VkImageLayout ToVkImageLayout(smvk::ImageLayout layout) {
         return VK_IMAGE_LAYOUT_UNDEFINED;
     }
 }
-static VkPipelineStageFlags2 ToVkStage(smvk::PipelineStage stage) {
+VkPipelineStageFlags2 smvk::ToVkStage(smvk::PipelineStage stage) {
     if (stage == smvk::PipelineStageBit_None)
         return VK_PIPELINE_STAGE_2_NONE;
     VkPipelineStageFlags2 out = 0;
@@ -1727,20 +1728,13 @@ static VkPipelineStageFlags2 ToVkStage(smvk::PipelineStage stage) {
         out |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     if (stage & smvk::PipelineStageBit_Compute)
         out |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    if (stage & smvk::PipelineStageBit_Geometry)
-        out |= VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT;
-    if (stage & smvk::PipelineStageBit_TessellationControl)
-        out |= VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT;
-    if (stage & smvk::PipelineStageBit_TessellationEvaluation)
-        out |= VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT;
-    if (stage & smvk::PipelineStageBit_Task)
+    // Broad RHI masks include optional stages. Device creation enables
+    // neither tessellation nor geometry shaders. Inline ray queries run in
+    // their calling shader stage and do not enable ray-tracing pipelines.
+    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Task))
         out |= VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT;
-    if (stage & smvk::PipelineStageBit_Mesh)
+    if (g_meshShaderSupported && (stage & smvk::PipelineStageBit_Mesh))
         out |= VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
-    if (stage & (smvk::PipelineStageBit_RayGeneration | smvk::PipelineStageBit_AnyHit |
-                 smvk::PipelineStageBit_ClosestHit | smvk::PipelineStageBit_Miss |
-                 smvk::PipelineStageBit_Intersection | smvk::PipelineStageBit_Callable))
-        out |= VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
     if (stage & smvk::PipelineStageBit_Transfer)
         out |= VK_PIPELINE_STAGE_2_TRANSFER_BIT;
     if (stage & smvk::PipelineStageBit_DrawIndirect)
@@ -2553,23 +2547,14 @@ int smvk::VulkanCore::CreateInstance() {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.ppEnabledExtensionNames = extensions.data();
 
-    VkValidationFeatureDisableEXT disabledValidationFeatures[1] = {
-        /*VK_VALIDATION_FEATURE_DISABLE_UNIQUE_HANDLES_EXT*/ // with this on debugNames break
-    };
-
-    VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
-        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
-#if 0 // TMP-DIAG: GPU-assisted validation (crashes the layer under the
-      // editor churn - GPU-AV's own instrumentation faults before the
-      // interesting errors surface; core+sync checks carry the hunt)
-		, VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT
-#endif
-    };
+    const VkValidationFeatureEnableEXT enabledValidationFeatures[] = {
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
 
     VkValidationFeaturesEXT validationFeatures{};
     validationFeatures.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
     validationFeatures.pNext = &debugCreateInfo;
-    validationFeatures.enabledValidationFeatureCount = 1;
+    validationFeatures.enabledValidationFeatureCount =
+        uint32_t(std::size(enabledValidationFeatures));
     validationFeatures.pEnabledValidationFeatures = enabledValidationFeatures;
     validationFeatures.disabledValidationFeatureCount = 0;
     validationFeatures.pDisabledValidationFeatures = nullptr;
@@ -2758,6 +2743,7 @@ bool smvk::VulkanCore::Init() {
                     enableMeshShader = true;
                     deviceMeshFeatures.taskShader = VK_TRUE;
                     deviceMeshFeatures.meshShader = VK_TRUE;
+                    deviceMeshFeatures.meshShaderQueries = supportedMesh.meshShaderQueries;
                 }
             }
             if (meshExtPresent && !meshKilled) {
@@ -2939,7 +2925,12 @@ bool smvk::VulkanCore::Init() {
                         return std::strcmp(e.extensionName,
                                            VK_EXT_PRIMITIVES_GENERATED_QUERY_EXTENSION_NAME) == 0;
                     });
-                if (pgqPresent) {
+                const bool transformFeedbackPresent =
+                    std::any_of(pgqExts.begin(), pgqExts.end(), [](const auto& e) {
+                        return std::strcmp(e.extensionName,
+                                           VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME) == 0;
+                    });
+                if (pgqPresent && transformFeedbackPresent) {
                     VkPhysicalDevicePrimitivesGeneratedQueryFeaturesEXT supportedPgq{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVES_GENERATED_QUERY_FEATURES_EXT,
                         nullptr};
@@ -3178,8 +3169,10 @@ bool smvk::VulkanCore::Init() {
                 enabledExtensions.push_back(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
             if (enableMeshShader)
                 enabledExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
-            if (enablePrimitivesGenQuery)
+            if (enablePrimitivesGenQuery) {
+                enabledExtensions.push_back(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
                 enabledExtensions.push_back(VK_EXT_PRIMITIVES_GENERATED_QUERY_EXTENSION_NAME);
+            }
             if (enableRayQueries) {
                 enabledExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
                 enabledExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
@@ -3261,6 +3254,8 @@ bool smvk::VulkanCore::Init() {
                 !vkCmdPipelineBarrier2 || !vkCmdBeginRendering || !vkCmdEndRendering)
                 throw std::runtime_error("Vulkan 1.3 device dispatch is incomplete");
             g_meshShaderSupported = enableMeshShader;
+            g_meshQueriesEnabled = enableMeshShader && deviceMeshFeatures.meshShaderQueries;
+            g_primitiveQueriesEnabled = enablePrimitivesGenQuery;
             g_rayQueriesSupported = enableRayQueries;
             g_opacityMicromapsSupported = enableOpacityMicromaps;
             std::fprintf(stderr,
@@ -3426,6 +3421,8 @@ inline smvk::VulkanCore::~VulkanCore() {
     g_fnVkGetQueueCheckpointDataNV = nullptr;
     g_deviceFaultSupported = false;
     g_meshShaderSupported = false;
+    g_meshQueriesEnabled = false;
+    g_primitiveQueriesEnabled = false;
     g_meshShaderLimits = {};
     g_rayQueriesSupported = false;
     g_opacityMicromapsSupported = false;
@@ -3530,21 +3527,25 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
             if (!(props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
                 continue;
             const auto size = props.memoryHeaps[i].size;
-            if (!size) continue;
-            const auto limit = capacity == size ? remaining :
-                static_cast<VkDeviceSize>(static_cast<long double>(remaining) * size / capacity);
+            if (!size)
+                continue;
+            const auto limit = capacity == size
+                                   ? remaining
+                                   : static_cast<VkDeviceSize>(static_cast<long double>(remaining) *
+                                                               size / capacity);
             heapLimits[i] = limit;
             remaining -= limit;
             capacity -= size;
         }
         allocatorCreateInfo.pHeapSizeLimit = heapLimits.data();
-        std::fprintf(stderr, "[Benchmark] VMA device-local limit=%llu MiB\n",
+        std::fprintf(stderr,
+                     "[Benchmark] VMA device-local limit=%llu MiB\n",
                      static_cast<unsigned long long>(requested / (1024 * 1024)));
     }
     VK_CHECK(vmaCreateAllocator(&allocatorCreateInfo, &m_allocator));
 
-    m_submitter = tour::ProcessAllocator().Create<Submitter>(
-        *core_, core_->indices.graphicsFamily.value());
+    m_submitter =
+        tour::ProcessAllocator().Create<Submitter>(*core_, core_->indices.graphicsFamily.value());
     if (core_->indices.transferFamily &&
         core_->indices.transferFamily.value() != core_->indices.graphicsFamily.value()) {
         m_transferSubmitter = tour::ProcessAllocator().Create<Submitter>(
@@ -3559,8 +3560,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
         const uint32_t computeFam =
             core_->indices.computeFamily.value_or(core_->indices.graphicsFamily.value());
         if (computeFam != core_->indices.graphicsFamily.value()) {
-            m_computeSubmitter =
-                tour::ProcessAllocator().Create<Submitter>(*core_, computeFam);
+            m_computeSubmitter = tour::ProcessAllocator().Create<Submitter>(*core_, computeFam);
         } else {
             // No dedicated compute queue: blur still records as compute
             // work, submitted on graphics (emulated async, still pipelined).
@@ -4506,6 +4506,54 @@ smvk::UploadStatus smvk::UploadStreamer::pollUpload(UploadTicket ticket) const n
     return state.Poll(ticket.sequence, completed);
 }
 
+// Keep later copies to the same range ordered inside a staging batch.
+// The graphics acquire alone cannot order writes on the transfer queue.
+void smvk::UploadStreamer::finishBufferCopy(ThreadUploadState& st,
+                                            const Buffer& dst,
+                                            VkDeviceSize offset,
+                                            VkDeviceSize bytes,
+                                            VkPipelineStageFlags2 stages,
+                                            VkAccessFlags2 access) {
+    constexpr auto transfer = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    constexpr auto write = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    const uint32_t src = m_transfer->queueFamilyIndex();
+    const uint32_t dest = m_graphics->queueFamilyIndex();
+    if (src == dest) {
+        BufferBarrier(st.curCmd,
+                      dst.vkBuffer,
+                      offset,
+                      bytes,
+                      transfer,
+                      write,
+                      stages | transfer,
+                      access | write);
+        return;
+    }
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask = transfer;
+    barrier.srcAccessMask = write;
+    barrier.srcQueueFamilyIndex = dst.isConcurrent ? VK_QUEUE_FAMILY_IGNORED : src;
+    barrier.dstQueueFamilyIndex = dst.isConcurrent ? VK_QUEUE_FAMILY_IGNORED : dest;
+    barrier.buffer = dst.vkBuffer;
+    barrier.offset = offset;
+    barrier.size = bytes;
+    // Exclusive ownership releases have no local destination scope.
+    if (dst.isConcurrent) {
+        barrier.dstStageMask = transfer;
+        barrier.dstAccessMask = write;
+    }
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(st.curCmd, &dep);
+
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    barrier.srcAccessMask = VK_ACCESS_2_NONE;
+    barrier.dstStageMask = stages;
+    barrier.dstAccessMask = access;
+    st.pendingBufferAcquires.push_back(barrier);
+}
+
 bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
                                         const void* data,
                                         size_t size,
@@ -4574,51 +4622,7 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
         ensureCmd(ust);
         VkBufferCopy region{0, dstOffset, size};
         vkCmdCopyBuffer(ust.curCmd, tmpBuf, dstBuf->vkBuffer, 1, &region);
-        // BufferBarrier forward
-        uint32_t srcFamily = m_transfer->queueFamilyIndex();
-        uint32_t dstFamily = m_graphics->queueFamilyIndex();
-        if (srcFamily != dstFamily) {
-            // Queue-family ownership transfer for EXCLUSIVE targets; CONCURRENT
-            // targets must use IGNORED families (specialisation barriers are
-            // only legal on queue-family-exclusive resources).
-            const uint32_t relSrc = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : srcFamily;
-            const uint32_t acqDst = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : dstFamily;
-            VkBufferMemoryBarrier2 rel{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                       nullptr,
-                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                       0,
-                                       0,
-                                       relSrc,
-                                       acqDst,
-                                       dstBuf->vkBuffer,
-                                       dstOffset,
-                                       size};
-            VkDependencyInfo dep{
-                VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 1, &rel, 0, nullptr};
-            vkCmdPipelineBarrier2(ust.curCmd, &dep);
-            VkBufferMemoryBarrier2 acq{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                       nullptr,
-                                       0,
-                                       0,
-                                       dstStages,
-                                       dstAccess,
-                                       relSrc,
-                                       acqDst,
-                                       dstBuf->vkBuffer,
-                                       dstOffset,
-                                       size};
-            ust.pendingBufferAcquires.push_back(acq);
-        } else {
-            BufferBarrier(ust.curCmd,
-                          dstBuf->vkBuffer,
-                          dstOffset,
-                          size,
-                          VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                          dstStages,
-                          dstAccess);
-        }
+        finishBufferCopy(ust, *dstBuf, dstOffset, size, dstStages, dstAccess);
         ust.hasPending = true;
         // defer staging destruction until transfer batch is submitted (use TimelinePoint)
         ust.pendingCleanups.push_back(
@@ -4645,51 +4649,7 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
     ensureCmd(ust);
     VkBufferCopy region{ringOff, dstOffset, size};
     vkCmdCopyBuffer(ust.curCmd, ust.ring.buffer, dstBuf->vkBuffer, 1, &region);
-    // BufferBarrier forward
-    uint32_t srcFamily = m_transfer->queueFamilyIndex();
-    uint32_t dstFamily = m_graphics->queueFamilyIndex();
-    if (srcFamily != dstFamily) {
-        // Queue-family ownership transfer for EXCLUSIVE targets; CONCURRENT
-        // targets must use IGNORED families (specialisation barriers are
-        // only legal on queue-family-exclusive resources).
-        const uint32_t relSrc = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : srcFamily;
-        const uint32_t acqDst = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : dstFamily;
-        VkBufferMemoryBarrier2 rel{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                   nullptr,
-                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                   0,
-                                   0,
-                                   relSrc,
-                                   acqDst,
-                                   dstBuf->vkBuffer,
-                                   dstOffset,
-                                   size};
-        VkDependencyInfo dep{
-            VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 1, &rel, 0, nullptr};
-        vkCmdPipelineBarrier2(ust.curCmd, &dep);
-        VkBufferMemoryBarrier2 acq{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                   nullptr,
-                                   0,
-                                   0,
-                                   dstStages,
-                                   dstAccess,
-                                   relSrc,
-                                   acqDst,
-                                   dstBuf->vkBuffer,
-                                   dstOffset,
-                                   size};
-        ust.pendingBufferAcquires.push_back(acq);
-    } else {
-        BufferBarrier(ust.curCmd,
-                      dstBuf->vkBuffer,
-                      dstOffset,
-                      size,
-                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      dstStages,
-                      dstAccess);
-    }
+    finishBufferCopy(ust, *dstBuf, dstOffset, size, dstStages, dstAccess);
     ust.hasPending = true;
     VulkanResourceManager::BufferGlobalSyncState st{};
     st.masks.stageMask = FromVkPipelineStage(dstStages);
@@ -4749,47 +4709,7 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
         // the matching acquire queued for the graphics follow-up submit.
         if (haveChunk) {
             const VkDeviceSize dstSpan = chunkDstMax - chunkDstMin;
-            const uint32_t srcFamily = m_transfer->queueFamilyIndex();
-            const uint32_t dstFamily = m_graphics->queueFamilyIndex();
-            if (srcFamily != dstFamily) {
-                const uint32_t relSrc = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : srcFamily;
-                const uint32_t acqDst = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : dstFamily;
-                VkBufferMemoryBarrier2 rel{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                           nullptr,
-                                           VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                           VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                           0,
-                                           0,
-                                           relSrc,
-                                           acqDst,
-                                           dstBuf->vkBuffer,
-                                           chunkDstMin,
-                                           dstSpan};
-                VkDependencyInfo dep{
-                    VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 1, &rel, 0, nullptr};
-                vkCmdPipelineBarrier2(ust.curCmd, &dep);
-                VkBufferMemoryBarrier2 acq{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                           nullptr,
-                                           0,
-                                           0,
-                                           dstStages,
-                                           dstAccess,
-                                           relSrc,
-                                           acqDst,
-                                           dstBuf->vkBuffer,
-                                           chunkDstMin,
-                                           dstSpan};
-                ust.pendingBufferAcquires.push_back(acq);
-            } else {
-                BufferBarrier(ust.curCmd,
-                              dstBuf->vkBuffer,
-                              chunkDstMin,
-                              dstSpan,
-                              VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                              VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                              dstStages,
-                              dstAccess);
-            }
+            finishBufferCopy(ust, *dstBuf, chunkDstMin, dstSpan, dstStages, dstAccess);
             // One non-coherent flush covering the chunk's ring span instead
             // of one per entry.
             if (chunkRingMin != std::numeric_limits<VkDeviceSize>::max())
@@ -4841,47 +4761,7 @@ void smvk::UploadStreamer::uploadBufferBulk(BufferHandle dst,
             ensureCmd(ust);
             VkBufferCopy region{0, c.dstOffset, c.size};
             vkCmdCopyBuffer(ust.curCmd, tmpBuf, dstBuf->vkBuffer, 1, &region);
-            const uint32_t srcFamily = m_transfer->queueFamilyIndex();
-            const uint32_t dstFamily = m_graphics->queueFamilyIndex();
-            if (srcFamily != dstFamily) {
-                const uint32_t relSrc = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : srcFamily;
-                const uint32_t acqDst = dstBuf->isConcurrent ? VK_QUEUE_FAMILY_IGNORED : dstFamily;
-                VkBufferMemoryBarrier2 rel{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                           nullptr,
-                                           VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                           VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                           0,
-                                           0,
-                                           relSrc,
-                                           acqDst,
-                                           dstBuf->vkBuffer,
-                                           c.dstOffset,
-                                           c.size};
-                VkDependencyInfo dep{
-                    VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 0, nullptr, 1, &rel, 0, nullptr};
-                vkCmdPipelineBarrier2(ust.curCmd, &dep);
-                VkBufferMemoryBarrier2 acq{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                           nullptr,
-                                           0,
-                                           0,
-                                           dstStages,
-                                           dstAccess,
-                                           relSrc,
-                                           acqDst,
-                                           dstBuf->vkBuffer,
-                                           c.dstOffset,
-                                           c.size};
-                ust.pendingBufferAcquires.push_back(acq);
-            } else {
-                BufferBarrier(ust.curCmd,
-                              dstBuf->vkBuffer,
-                              c.dstOffset,
-                              c.size,
-                              VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                              VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                              dstStages,
-                              dstAccess);
-            }
+            finishBufferCopy(ust, *dstBuf, c.dstOffset, c.size, dstStages, dstAccess);
             ust.hasPending = true;
             ust.pendingCleanups.push_back(
                 std::packaged_task<void()>([rm = m_rm, buf = tmpBuf, alloc = tmpAlloc] {
@@ -5372,11 +5252,24 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
     const bool needOwnership = crossQueue && !img->isConcurrent;
     const uint32_t relSrcF = needOwnership ? srcF : VK_QUEUE_FAMILY_IGNORED;
     const uint32_t acqDstF = needOwnership ? dstF : VK_QUEUE_FAMILY_IGNORED;
-    // Pre-copy: CURRENT -> TRANSFER_DST, ONCE for the whole batch
-    // (content-preserving — see the tracked-layout note above).
-    // ALL_COMMANDS + MEMORY_READ on the src side covers every prior
-    // reader of the other slots; other queues are already ordered by
-    // submitTransfer's timeline waits at ALL_COMMANDS.
+    // Concurrent atlases transition to shader-read on the graphics queue.
+    // Until this shard submits, another update to the same atlas sees the
+    // transfer layout. Reuse its deferred transition and order the copies.
+    // Look up after allocFromRing, which may have submitted the old batch.
+    bool pendingTransition = false;
+    if (crossQueue && img->isConcurrent) {
+        for (auto& pending : ust.pendingImageAcquires) {
+            if (pending.image != img->vkImage ||
+                pending.newLayout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                continue;
+            currentLayout = pending.oldLayout;
+            pending.dstStageMask |= dstStages;
+            pending.dstAccessMask |= dstAccess;
+            pendingTransition = true;
+            break;
+        }
+    }
+    // Preserve other atlas slots and cover preceding writes as well as reads.
     if (currentLayout == VK_IMAGE_LAYOUT_UNDEFINED)
         ImageBarrier(ust.curCmd,
                      img->vkImage,
@@ -5396,7 +5289,7 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                      fullRange,
                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                     VK_ACCESS_2_MEMORY_READ_BIT,
+                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
                      VK_QUEUE_FAMILY_IGNORED,
@@ -5418,10 +5311,8 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
                                           regions.data()};
         vkCmdCopyBufferToImage2(ust.curCmd, &copyInfo);
     }
-    // Post-copy: TRANSFER_DST -> SHADER_READ_ONLY, ONCE for the batch.
-    // No "remain transfer dst" mode — atlas pages are always published for
-    // sampling the same frame (the frame's main submit waits this batch).
-    if (crossQueue) {
+    // Publish the atlas once, after all region copies in this batch.
+    if (crossQueue && !pendingTransition) {
         if (needOwnership) {
             VkImageMemoryBarrier2 rel{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                                       nullptr,
@@ -5452,7 +5343,7 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
                                   img->vkImage,
                                   fullRange};
         ust.pendingImageAcquires.push_back(acq);
-    } else {
+    } else if (!crossQueue) {
         ImageBarrier(ust.curCmd,
                      img->vkImage,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -11399,6 +11290,8 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyTimestampPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountPools() {
     DestroyPrimitiveCountPools();
+    if (!g_meshQueriesEnabled)
+        return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT;
     info.queryCount = kPrimitiveCountSlots;
@@ -11415,6 +11308,7 @@ void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountPools() {
     }
 }
 void smvk::detail::vulkan::VulkanSwapchain::DestroyPrimitiveCountPools() {
+    std::fill_n(primitiveWritten_, smvk::limits::MaxFramesInFlight, 0u);
     for (uint32_t i = 0; i < smvk::limits::MaxFramesInFlight; ++i) {
         if (primitiveCountPools_[i] != VK_NULL_HANDLE) {
             vkDestroyQueryPool(device_, primitiveCountPools_[i], nullptr);
@@ -11427,6 +11321,8 @@ void smvk::detail::vulkan::VulkanSwapchain::DestroyPrimitiveCountPools() {
 }
 void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountRegularPools() {
     DestroyPrimitiveCountRegularPools();
+    if (!g_primitiveQueriesEnabled)
+        return;
     VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     info.queryType = VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT;
     info.queryCount = kPrimitiveCountSlots;
@@ -11444,6 +11340,7 @@ void smvk::detail::vulkan::VulkanSwapchain::CreatePrimitiveCountRegularPools() {
     }
 }
 void smvk::detail::vulkan::VulkanSwapchain::DestroyPrimitiveCountRegularPools() {
+    std::fill_n(regularWritten_, smvk::limits::MaxFramesInFlight, 0u);
     for (uint32_t i = 0; i < smvk::limits::MaxFramesInFlight; ++i) {
         if (primitiveCountRegularPools_[i] != VK_NULL_HANDLE) {
             vkDestroyQueryPool(device_, primitiveCountRegularPools_[i], nullptr);
@@ -11926,6 +11823,8 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     // completion). An unavailable result leaves the previous value.
     if (primitiveCountSupported_ && primitiveCountPools_[currentFrame_] != VK_NULL_HANDLE) {
         for (uint32_t s = 0; s < kPrimitiveCountSlots; ++s) {
+            if (!(primitiveWritten_[currentFrame_] & (1u << s)))
+                continue;
             uint64_t count = 0;
             const VkResult pr = vkGetQueryPoolResults(device_,
                                                       primitiveCountPools_[currentFrame_],
@@ -11944,6 +11843,8 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     if (primitiveCountRegularSupported_ &&
         primitiveCountRegularPools_[currentFrame_] != VK_NULL_HANDLE) {
         for (uint32_t s = 0; s < kPrimitiveCountSlots; ++s) {
+            if (!(regularWritten_[currentFrame_] & (1u << s)))
+                continue;
             uint64_t count = 0;
             const VkResult pr = vkGetQueryPoolResults(device_,
                                                       primitiveCountRegularPools_[currentFrame_],
@@ -12028,6 +11929,21 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     dep.imageMemoryBarrierCount = 1;
     dep.pImageMemoryBarriers = &barrierToColorAttachment;
     vkCmdPipelineBarrier2(commandBuffers[currentFrame_], &dep);
+
+    // Reset retired slots outside dynamic rendering. Only completed query
+    // pairs are read when this flight retires again.
+    static_assert(kPrimitiveCountSlots <= 32);
+    primitiveWritten_[currentFrame_] = regularWritten_[currentFrame_] = 0;
+    if (primitiveCountSupported_)
+        vkCmdResetQueryPool(commandBuffers[currentFrame_],
+                            primitiveCountPools_[currentFrame_],
+                            0,
+                            kPrimitiveCountSlots);
+    if (primitiveCountRegularSupported_)
+        vkCmdResetQueryPool(commandBuffers[currentFrame_],
+                            primitiveCountRegularPools_[currentFrame_],
+                            0,
+                            kPrimitiveCountSlots);
 
     // GPU frame timer: whole command buffer (all rendergraph passes).
     if (timestampPools_[currentFrame_] != VK_NULL_HANDLE) {
@@ -14261,10 +14177,8 @@ inline std::vector<BarrierTemplate> BuildBarrierTemplates(const smvk::rg::Plan& 
         const smvk::ImageLayout dstLayout = static_cast<smvk::ImageLayout>(b.after.layout);
         t.srcStage = ToVkStage(static_cast<smvk::PipelineStage>(b.before.stages));
         t.srcAccess = ToVkAccessLocal(static_cast<smvk::AccessFlags>(b.before.mask));
-        if (srcLayout == smvk::ImageLayout::Undefined) {
-            t.srcStage = VK_PIPELINE_STAGE_2_NONE;
-            t.srcAccess = VK_ACCESS_2_NONE;
-        }
+        // Every inter-group barrier has a real source access. Buffers use
+        // layout token zero and still need their producer's write scope.
         t.oldLayout = ToVkImageLayout(srcLayout);
         t.dstStage = ToVkStage(static_cast<smvk::PipelineStage>(b.after.stages));
         if (dstLayout == smvk::ImageLayout::ColorAttachmentOptimal)
@@ -14284,7 +14198,6 @@ inline std::vector<BarrierTemplate> BuildBarrierTemplates(const smvk::rg::Plan& 
 struct RenderGraph::CompiledBarrierCache {
     std::vector<BoundResource> bindings;
     std::vector<BarrierTemplate> templates;
-    std::unordered_map<uint64_t, std::vector<smvk::rg::Id>> importedByBatch;
 };
 } // namespace smvk
 
@@ -14816,6 +14729,8 @@ struct StageTimerCtx {
     bool supported = false;
 };
 struct PrimitiveCountCtx {
+    uint32_t* meshWritten = nullptr;
+    uint32_t* regularWritten = nullptr;
     VkQueryPool pool = VK_NULL_HANDLE;        // mesh (task/mesh path)
     VkQueryPool regularPool = VK_NULL_HANDLE; // regular (indexed path)
     bool supported = false;
@@ -14950,10 +14865,12 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         auto* pcSwap = static_cast<VulkanSwapchain*>(fb.swapchain->GetVulkanOpaque());
         if (pcSwap && pcSwap->PrimitiveCountSupported()) {
             primitiveCountCtx.pool = pcSwap->PrimitiveCountPool(fb.frameIndex);
+            primitiveCountCtx.meshWritten = &pcSwap->primitiveWritten_[fb.frameIndex];
             primitiveCountCtx.supported = primitiveCountCtx.pool != VK_NULL_HANDLE;
         }
         if (pcSwap && pcSwap->PrimitiveCountRegularSupported()) {
             primitiveCountCtx.regularPool = pcSwap->PrimitiveCountRegularPool(fb.frameIndex);
+            primitiveCountCtx.regularWritten = &pcSwap->regularWritten_[fb.frameIndex];
             primitiveCountCtx.supported =
                 primitiveCountCtx.supported || primitiveCountCtx.regularPool != VK_NULL_HANDLE;
         }
@@ -15105,7 +15022,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         planCache_.emplace(prep.key, planPtr);
     }
     const smvk::rg::Plan& plan = *planPtr;
-    // Cache the per-flight bindings + barrier templates + imported-boundary map
+    // Cache the per-flight bindings and barrier templates
     // (the Vulkan lowering of the cached plan + prep); recompute only when the
     // compiled state changed.
     std::shared_ptr<CompiledBarrierCache> barriers = barrierCache_;
@@ -15113,22 +15030,10 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         barriers = std::make_shared<CompiledBarrierCache>();
         barriers->bindings = ResolveResourceBindings(prep.identities, prep.handles, vctx);
         barriers->templates = BuildBarrierTemplates(plan);
-        // Imported boundary barriers: resource -> (section, queue, batch) of its
-        // FIRST group, emitted once from the frame-start imported sync state.
-        for (smvk::rg::Id id = 0; id < plan.timelines.size(); ++id) {
-            const auto& tl = plan.timelines[id];
-            if (tl.empty())
-                continue;
-            const uint64_t key = (uint64_t(tl[0].section) << 40) | (uint64_t(tl[0].queue) << 32) |
-                                 uint64_t(tl[0].firstBatch);
-            barriers->importedByBatch[key].push_back(id);
-        }
         barrierCache_ = barriers;
     }
     const std::vector<BoundResource>& resourceBindings = barriers->bindings;
     const std::vector<BarrierTemplate>& barrierTemplates = barriers->templates;
-    const std::unordered_map<uint64_t, std::vector<smvk::rg::Id>>& importedByBatch =
-        barriers->importedByBatch;
 
     // ---- Barrier debug tracing (TOURMALINE_BARRIER_TRACE, see helpers) ----
     const bool traceRg = RgTraceEnabled(fb.frameIndex);
@@ -15177,9 +15082,6 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         // into the already-submitted G1 CB.
     }
 
-    // Batch-boundary bookkeeping for Plan-driven barrier emission.
-    smvk::rg::Id prevSection = smvk::rg::Invalid;
-    smvk::rg::Id prevBatch = smvk::rg::Invalid;
     mark(lastExecPhaseMs_.barrierCompile);
     for (size_t pos = 0; pos < sorted.size(); ++pos) {
         const size_t sIdx = sorted[pos];
@@ -15352,17 +15254,12 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                              (unsigned long long)g2cVal);
             RgSerializeGate(RgSerializeMode().split, graphicsQueue_, GetQueueMutex(graphicsQueue_));
         }
-        // Plan-driven barriers (checkpoint B): emit at batch boundaries the
-        // precompiled inter-group barriers + the per-frame imported boundary
-        // barriers, then hand off to recording. The final sync state is set
-        // once at the end from each resource's last group.
+        // Record each group's transitions before its first pass in this
+        // command stream. The compiler's parallel batches can interleave.
         {
             SMVK_PROFILE_RENDER("RG_Barriers");
-            const smvk::rg::Id section = plan.passSection[pos];
-            const smvk::rg::Id batch = plan.passBatch[pos];
-            if (pos == 0 || section != prevSection || batch != prevBatch) {
-                prevSection = section;
-                prevBatch = batch;
+            const auto& step = plan.beforePass[pos];
+            if (!step.imports.empty() || !step.barriers.empty()) {
                 auto imgBarriers = MakeFrameScratchVec<VkImageMemoryBarrier2>();
                 auto bufBarriers = MakeFrameScratchVec<VkBufferMemoryBarrier2>();
                 auto imgBarrierSrcQ = MakeFrameScratchVec<uint32_t>();
@@ -15373,11 +15270,8 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                 bufBarrierSrcQ.reserve(4);
 
                 // (a) Imported boundary barriers (frame-start state -> first group).
-                const uint64_t ikey = (uint64_t(section) << 40) |
-                                      (uint64_t(passIsAsync ? 1u : 0u) << 32) | uint64_t(batch);
-                auto iit = importedByBatch.find(ikey);
-                if (iit != importedByBatch.end()) {
-                    for (smvk::rg::Id id : iit->second) {
+                if (!step.imports.empty()) {
+                    for (smvk::rg::Id id : step.imports) {
                         const smvk::rg::Access& after = plan.timelines[id][0].access;
                         const BoundResource& br = resourceBindings[id];
                         const bool isImage = (prep.identities[id] >> 32) == 0;
@@ -15453,11 +15347,9 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                     }
                 }
 
-                // (b) Plan inter-group barriers for this batch.
-                const auto& sec = plan.sections[section];
-                const auto& batches = passIsAsync ? sec.compute : sec.graphics;
-                if (batch < batches.size()) {
-                    for (smvk::rg::Id bidx : batches[batch].barriers) {
+                // (b) Inter-group barriers for this pass.
+                if (!step.barriers.empty()) {
+                    for (smvk::rg::Id bidx : step.barriers) {
                         const BarrierTemplate& t = barrierTemplates[bidx];
                         const BoundResource& br = resourceBindings[t.resource];
                         const bool isImage = (prep.identities[t.resource] >> 32) == 0;
@@ -15881,10 +15773,9 @@ void smvk::CommandBuffer::BeginPrimitiveCount(uint32_t slot) {
     if (!ctx || !ctx->supported || ctx->pool == VK_NULL_HANDLE ||
         slot >= VulkanSwapchain::kPrimitiveCountSlots)
         return;
-    // Reset then begin: the query is reset in-stream so each frame's
-    // begin/end is a self-contained measurement (no cross-frame reset).
+    if (*ctx->meshWritten & (1u << slot))
+        return;
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
-    vkCmdResetQueryPool(cmd, ctx->pool, slot, 1);
     vkCmdBeginQuery(cmd, ctx->pool, slot, 0);
 }
 void smvk::CommandBuffer::EndPrimitiveCount(uint32_t slot) {
@@ -15894,7 +15785,10 @@ void smvk::CommandBuffer::EndPrimitiveCount(uint32_t slot) {
     if (!ctx || !ctx->supported || ctx->pool == VK_NULL_HANDLE ||
         slot >= VulkanSwapchain::kPrimitiveCountSlots)
         return;
+    if (*ctx->meshWritten & (1u << slot))
+        return;
     vkCmdEndQuery(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), ctx->pool, slot);
+    *ctx->meshWritten |= 1u << slot;
 }
 void smvk::CommandBuffer::BeginPrimitiveCountRegular(uint32_t slot) {
     if (primitiveCountOpaque_ == nullptr)
@@ -15903,8 +15797,9 @@ void smvk::CommandBuffer::BeginPrimitiveCountRegular(uint32_t slot) {
     if (!ctx || !ctx->supported || ctx->regularPool == VK_NULL_HANDLE ||
         slot >= VulkanSwapchain::kPrimitiveCountSlots)
         return;
+    if (*ctx->regularWritten & (1u << slot))
+        return;
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
-    vkCmdResetQueryPool(cmd, ctx->regularPool, slot, 1);
     vkCmdBeginQuery(cmd, ctx->regularPool, slot, 0);
 }
 void smvk::CommandBuffer::EndPrimitiveCountRegular(uint32_t slot) {
@@ -15914,7 +15809,10 @@ void smvk::CommandBuffer::EndPrimitiveCountRegular(uint32_t slot) {
     if (!ctx || !ctx->supported || ctx->regularPool == VK_NULL_HANDLE ||
         slot >= VulkanSwapchain::kPrimitiveCountSlots)
         return;
+    if (*ctx->regularWritten & (1u << slot))
+        return;
     vkCmdEndQuery(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), ctx->regularPool, slot);
+    *ctx->regularWritten |= 1u << slot;
 }
 void smvk::CommandBuffer::BindRenderPipeline(ShaderProgram& shaderProgram,
                                              const VertexLayoutDesc& vertexFormat,

@@ -204,10 +204,7 @@ float SampleBlendShape(const BlendShapeTrack& track, double t);
 // Applies only this node's nonempty tracks to a caller-initialized palette.
 // Untracked weights retain the supplied defaults. Out-of-range targets or
 // invalid sample times fail before any writes. Later duplicate tracks win.
-bool SampleBlendShapePalette(const Clip& clip,
-                             uint32_t node,
-                             double t,
-                             std::span<float> weights);
+bool SampleBlendShapePalette(const Clip& clip, uint32_t node, double t, std::span<float> weights);
 
 // Shared text writer used by the native writer and source derivation.
 void WriteBlendShapeTracks(std::ostream& out, const Clip& clip);
@@ -237,10 +234,3 @@ void BuildSkinPalette(const tour::TransformHierarchy& scene,
 }
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit): the .tourAnim model is
-// ENGINE-OWNED and lives in tour::asset (with the .tour model). The
-// namespace alias keeps every existing tour:: spelling
-// resolving.
-namespace smvk {
-}

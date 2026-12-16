@@ -643,6 +643,8 @@ void EditorApp::CloseScene() {
     // save ran after m_world.reset(), making SaveTourTo a no-op.
     if (!TourTarget().empty())
         SaveTour();
+    m_bakeGiCookGuid.clear();
+    m_bakeCubemapGuid.clear();
     m_world.reset();
     // The material-page thumbnails' bindings reference the cluster's
     // texture views — the pool dies with the world (see TextureThumb).
@@ -1762,7 +1764,8 @@ void EditorApp::UpdateCamera(float dt) {
     const bool imguiEats =
         !sceneHovered || (m_imgui && m_imgui->WantsCaptureMouse() &&
                           !(m_uiMode && m_dockViewportHovered && m_viewports[m_activeVp].hovered));
-    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
+    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
+                     m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
     if (!imguiEats && !m_gizmoDragging) {
         if (alt) {
             if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) && !isOrtho) {

@@ -5,7 +5,7 @@
 
 // Screen-space probes (#410): for each screen tile, reconstruct the visible
 // surface from depth, trace a cosine-weighted hemisphere through the probe
-// trace adapter (SDF octree or hardware TLAS/BLAS, selected by SSPROBES_RT)
+// hardware ray-query adapter against the shared TLAS
 // with material hit lighting, and accumulate the diffuse irradiance into a
 // screen-space image the lit body samples. Temporal accumulation + motion
 // reprojection make it a persistent surface cache.

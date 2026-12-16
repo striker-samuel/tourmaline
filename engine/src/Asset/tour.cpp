@@ -1060,10 +1060,8 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
         f << "//Name: " << name << "\n";
         f << "//Last modified: " << stamp << "\n";
     }
-    // Bake-asset refs are written FIRST (right after the header) so the
-    // asset browser can read the head to learn a tour's bake refs without a
-    // full parse. The editorSettings loop at the tail skips them (already
-    // emitted here).
+    // Keep bake references at the head for readers that inspect only the
+    // prefix. The settings loop at the tail skips these keys.
     for (const auto& [k, v] : doc.editorSettings)
         if (k == "bake.gicook.guid" || k == "bake.cubemap.guid")
             f << "editorSet -k " << Quote(k) << " -v " << Quote(v) << ";\n";

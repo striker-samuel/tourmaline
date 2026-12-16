@@ -1875,19 +1875,10 @@ bool PakBackend::Exists(const VfsPath& path) const {
     const VfsPath n = vfs::Normalize(path);
     if (n.empty() || !reader_)
         return false;
-    // The VFS-addressable kinds (pak.h's interop contract): texture,
-    // sound, shader, audiograph, spriteset, statemachine, navmesh, sdf,
-    // shape and anim blobs (see PakServeVfsBytes for the per-kind bytes).
-    return reader_->Find(PakAssetKind::Texture, n) != nullptr ||
-           reader_->Find(PakAssetKind::Sound, n) != nullptr ||
-           reader_->Find(PakAssetKind::Shader, n) != nullptr ||
-           reader_->Find(PakAssetKind::AudioGraph, n) != nullptr ||
-           reader_->Find(PakAssetKind::SpriteSet, n) != nullptr ||
-           reader_->Find(PakAssetKind::StateMachine, n) != nullptr ||
-           reader_->Find(PakAssetKind::NavMesh, n) != nullptr ||
-           reader_->Find(PakAssetKind::Sdf, n) != nullptr ||
-           reader_->Find(PakAssetKind::Shape, n) != nullptr ||
-           reader_->Find(PakAssetKind::Anim, n) != nullptr;
+    for (const auto kind : kPakVfsKinds)
+        if (reader_->Find(kind, n))
+            return true;
+    return false;
 }
 
 std::optional<std::vector<uint8_t>> PakServeVfsBytes(PakAssetKind kind,
@@ -1906,11 +1897,9 @@ std::optional<std::vector<uint8_t>> PakServeVfsBytes(PakAssetKind kind,
         }
         return std::vector<uint8_t>(parsed.ktxBytes.begin(), parsed.ktxBytes.end());
     }
-    if (kind == PakAssetKind::Sound || kind == PakAssetKind::Shader ||
-        kind == PakAssetKind::AudioGraph || kind == PakAssetKind::SpriteSet ||
-        kind == PakAssetKind::StateMachine || kind == PakAssetKind::NavMesh ||
-        kind == PakAssetKind::Sdf || kind == PakAssetKind::Shape || kind == PakAssetKind::Anim)
-        return std::vector<uint8_t>(payload.begin(), payload.end());
+    for (const auto supported : kPakVfsKinds)
+        if (kind == supported)
+            return std::vector<uint8_t>(payload.begin(), payload.end());
     return std::nullopt;
 }
 
@@ -1920,16 +1909,7 @@ std::optional<std::vector<uint8_t>> PakBackend::TryRead(const VfsPath& path) con
         return std::nullopt;
     // The VFS-addressable kinds (pak.h's interop contract),
     // served through the shared per-kind helper.
-    for (const PakAssetKind kind : {PakAssetKind::Texture,
-                                    PakAssetKind::Sound,
-                                    PakAssetKind::Shader,
-                                    PakAssetKind::AudioGraph,
-                                    PakAssetKind::SpriteSet,
-                                    PakAssetKind::StateMachine,
-                                    PakAssetKind::NavMesh,
-                                    PakAssetKind::Sdf,
-                                    PakAssetKind::Shape,
-                                    PakAssetKind::Anim}) {
+    for (const auto kind : kPakVfsKinds) {
         const PakTocEntry* e = reader_->Find(kind, n);
         if (!e)
             continue;
@@ -1945,46 +1925,13 @@ std::vector<VfsPath> PakBackend::ListDir(const VfsPath& dir) const {
     const VfsPath n = vfs::Normalize(dir);
     const std::string prefix = n.empty() ? std::string{} : n + "/";
     // Every VFS-addressable kind lists (the overlay's union view).
-    std::vector<const PakTocEntry*> all;
-    all.reserve(reader_->BlobsOfKind(PakAssetKind::Texture).size() +
-                reader_->BlobsOfKind(PakAssetKind::Sound).size() +
-                reader_->BlobsOfKind(PakAssetKind::Shader).size() +
-                reader_->BlobsOfKind(PakAssetKind::AudioGraph).size() +
-                reader_->BlobsOfKind(PakAssetKind::SpriteSet).size() +
-                reader_->BlobsOfKind(PakAssetKind::StateMachine).size() +
-                reader_->BlobsOfKind(PakAssetKind::NavMesh).size() +
-                reader_->BlobsOfKind(PakAssetKind::Sdf).size() +
-                reader_->BlobsOfKind(PakAssetKind::Shape).size() +
-                reader_->BlobsOfKind(PakAssetKind::Anim).size());
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Texture))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Sound))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Shader))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::AudioGraph))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::SpriteSet))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::StateMachine))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::NavMesh))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Sdf))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Shape))
-        all.push_back(e);
-    for (const PakTocEntry* e : reader_->BlobsOfKind(PakAssetKind::Anim))
-        all.push_back(e);
-    for (const PakTocEntry* e : all) {
-        const std::string& p = e->path;
-        if (n.empty()) {
-            const size_t slash = p.find('/');
-            out.push_back(slash == std::string::npos ? p : p.substr(0, slash));
-        } else if (p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0) {
-            const std::string rest = p.substr(prefix.size());
-            const size_t slash = rest.find('/');
-            out.push_back(slash == std::string::npos ? p : prefix + rest.substr(0, slash));
+    for (const auto kind : kPakVfsKinds) {
+        for (const PakTocEntry* e : reader_->BlobsOfKind(kind)) {
+            const std::string& p = e->path;
+            if (p.size() <= prefix.size() || p.compare(0, prefix.size(), prefix) != 0)
+                continue;
+            const size_t slash = p.find('/', prefix.size());
+            out.push_back(p.substr(0, slash));
         }
     }
     std::sort(out.begin(), out.end());
@@ -1996,59 +1943,19 @@ std::optional<VfsStat> PakBackend::Stat(const VfsPath& path) const {
     const VfsPath n = vfs::Normalize(path);
     if (n.empty() || !reader_)
         return std::nullopt;
-    const PakTocEntry* e = reader_->Find(PakAssetKind::Texture, n);
-    if (e) {
-        PakTexturePayload payload;
-        if (!ParseTexturePayload(reader_->Payload(*e), payload))
-            return std::nullopt;
-        VfsStat s;
-        s.size = static_cast<uint64_t>(payload.ktxBytes.size());
-        s.backend = Name();
-        s.source = name_ + ":" + n;
-        return s;
-    }
-    e = reader_->Find(PakAssetKind::Sound, n);
-    if (e) {
-        VfsStat s;
-        s.size = static_cast<uint64_t>(reader_->Payload(*e).size());
-        s.backend = Name();
-        s.source = name_ + ":" + n;
-        return s;
-    }
-    e = reader_->Find(PakAssetKind::Shader, n);
-    if (e) {
-        VfsStat s;
-        s.size = static_cast<uint64_t>(reader_->Payload(*e).size());
-        s.backend = Name();
-        s.source = name_ + ":" + n;
-        return s;
-    }
-    e = reader_->Find(PakAssetKind::AudioGraph, n);
-    if (e) {
-        VfsStat s;
-        s.size = static_cast<uint64_t>(reader_->Payload(*e).size());
-        s.backend = Name();
-        s.source = name_ + ":" + n;
-        return s;
-    }
-    e = reader_->Find(PakAssetKind::SpriteSet, n);
-    if (e) {
-        VfsStat s;
-        s.size = static_cast<uint64_t>(reader_->Payload(*e).size());
-        s.backend = Name();
-        s.source = name_ + ":" + n;
-        return s;
-    }
-    for (const PakAssetKind kind : {PakAssetKind::StateMachine,
-                                    PakAssetKind::NavMesh,
-                                    PakAssetKind::Sdf,
-                                    PakAssetKind::Shape,
-                                    PakAssetKind::Anim}) {
-        e = reader_->Find(kind, n);
-        if (!e)
+    for (const auto kind : kPakVfsKinds) {
+        const auto* entry = reader_->Find(kind, n);
+        if (!entry)
             continue;
+        const auto payload = reader_->Payload(*entry);
         VfsStat s;
-        s.size = static_cast<uint64_t>(reader_->Payload(*e).size());
+        s.size = payload.size();
+        if (kind == PakAssetKind::Texture) {
+            PakTexturePayload texture;
+            if (!ParseTexturePayload(payload, texture))
+                return std::nullopt;
+            s.size = texture.ktxBytes.size();
+        }
         s.backend = Name();
         s.source = name_ + ":" + n;
         return s;

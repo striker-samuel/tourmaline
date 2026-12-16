@@ -36,6 +36,18 @@ class DdgiContractTests(unittest.TestCase):
         e = sum(c * radiance for c in cosines) * math.pi / sum(cosines)
         self.assertAlmostEqual(e, math.pi * radiance)
 
+    def test_ray_hit_material_maps(self):
+        # A metallic factor of one with a black metallic map is dielectric.
+        # Both tracing paths must resolve the map before computing diffuse.
+        shared = (SHADERS / "ddgi_trace_shared.hlsli").read_text(encoding="utf-8")
+        self.assertIn("metallic *= MaterialChannelSample(sampleMR, int(mr & 3u))", shared)
+        self.assertIn("NonUniformResourceIndex((mr >> 2u) - 1u)", shared)
+        self.assertIn("NonUniformResourceIndex(base - 1u)", shared)
+        for name in ("ddgi_trace.cs.hlsl", "ssprobes_trace.hlsli"):
+            trace = (SHADERS / name).read_text(encoding="utf-8")
+            self.assertIn("RayHitMaterial(", trace)
+            self.assertNotIn("saturate(mat.pbr.x)", trace)
+
     def test_history_offset_contract(self):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
         self.assertIn("DDGI_IRR_STRIDE = DDGI_IRR_BINS + 1", common)
@@ -52,7 +64,12 @@ class DdgiContractTests(unittest.TestCase):
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
         self.assertIn("float DdgiOuterWeight(", sample)
         self.assertIn("1.0f - smoothstep(", sample)
-        self.assertIn("ambient = lerp(ambient, ddgiAmbient, dynamicWeight)", lit)
+        self.assertIn("ddgiParams.enabled != 0u || ddgiParams.bakedEnabled != 0u", lit)
+        self.assertIn("ddgiTarget = lerp(ddgiTarget, ddgiAmbient, dynamicWeight)", lit)
+        self.assertIn("ambient = lerp(ambient, ddgiTarget, strength)", lit)
+        self.assertNotIn("ambient = pageAmbient;", lit)
+        debug = sample.split("DdgiCascadeDebug DdgiSampleCascades(", 1)[1]
+        self.assertLess(debug.index("d.bakedW = baked.valid;"), debug.index("return d;"))
         # The baked pages are the far-cascade base the dynamic field fades into.
         self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
         self.assertIn("ddgiParams.bakedEnabled != 0u", lit)

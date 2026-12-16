@@ -6,15 +6,12 @@
 // Lifecycle (docs/ddgi_interactive_baking.md "interactive page baking"):
 //   1. The bake service runs fixed-grid iterations on a bounded working
 //      Volume (ddgi_bake_service.h) until a page converges.
-//   2. After the GPU fence fires, the renderer downloads the finished page's
-//      history + relocation buffers through the ASYNC buffer-download API
-//      (ResourceManager::SubmitAsyncDownloadDataFromBuffers), never blocking.
-//   3. PackBakePage() serializes a fixed POD header + the three raw GPU
-//      buffer sections into one blob; the editor writes it to disk (VFS
-//      overlay) as the baked page payload.
-//   4. A non-RT device / far-cascade reader loads the blob, uploads the three
-//      sections verbatim into IMMUTABLE storage buffers (never the writable
-//      ping-pong history), and samples them through a page table.
+//   2. After the iteration graph retires, the renderer synchronously downloads
+//      the finished page's history (a background bake may block at publication).
+//   3. PackBakePage() serializes a fixed POD header and the raw sections.
+//      The renderer publishes the blob to the world and optionally to disk.
+//   4. The reader uploads irradiance and moments into separate page pools.
+//      Sampling uses the offsets already embedded in the irradiance records.
 //
 // The three data sections are the raw GPU bytes (irradiance = probeCount *
 // kIrrStride * sizeof(Irradiance), distance moments = probeCount *
@@ -41,13 +38,13 @@ struct BakePageHeader {
     uint32_t dims[3] = {};                // probes per axis
     uint32_t probeCount = 0;              // dims[0] * dims[1] * dims[2]
     uint64_t revision = 0;                // bake revision (dirty-page queue)
-    uint64_t sceneHash = 0;               // scene fingerprint (region cells)
+    uint64_t sceneHash = 0;               // scene fingerprint
     uint64_t envHash = 0;                 // environment fingerprint (sun/sky)
     uint64_t lightsHash = 0;              // light fingerprint
     uint64_t irradianceBytes = 0;         // probeCount * kIrrStride * sizeof(Irradiance)
     uint64_t distanceBytes = 0;           // probeCount * kDistanceBins * sizeof(DistanceMoments)
     uint64_t offsetBytes = 0;             // probeCount * 4 * sizeof(float)
-    uint64_t pad = 0;
+    uint64_t configHash = 0;              // formerly reserved, zero requires a rebake
 };
 
 // Fixed POD so the header is portable and mmap/read-friendly.
@@ -62,6 +59,19 @@ inline uint64_t BakePageHash64(std::string_view s) {
     return h;
 }
 
+inline bool ValidBakePageSizes(const BakePageHeader& h) {
+    uint32_t probes = 1;
+    for (const auto dim : h.dims) {
+        if (!dim || probes > UINT32_MAX / dim)
+            return false;
+        probes *= dim;
+    }
+    const uint64_t room = std::numeric_limits<size_t>::max() - sizeof(BakePageHeader);
+    return h.probeCount == probes && h.irradianceBytes <= room &&
+           h.distanceBytes <= room - h.irradianceBytes &&
+           h.offsetBytes <= room - h.irradianceBytes - h.distanceBytes;
+}
+
 inline uint64_t BakePagePayloadBytes(const BakePageHeader& h) {
     return h.irradianceBytes + h.distanceBytes + h.offsetBytes;
 }
@@ -74,11 +84,9 @@ inline bool PackBakePage(const BakePageHeader& h,
                          const void* offsets,
                          std::vector<uint8_t>& out) {
     if (h.magic != BakePageHeader::kMagic || h.version != BakePageHeader::kVersion ||
-        h.probeCount != h.dims[0] * h.dims[1] * h.dims[2] || h.probeCount == 0)
+        !ValidBakePageSizes(h))
         return false;
     const uint64_t total = BakePagePayloadBytes(h);
-    if (total > static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
-        return false;
     if ((h.irradianceBytes && !irradiance) || (h.distanceBytes && !distance) ||
         (h.offsetBytes && !offsets))
         return false;
@@ -109,7 +117,7 @@ inline bool UnpackBakePage(const uint8_t* data,
         return false;
     std::memcpy(&h, data, sizeof(BakePageHeader));
     if (h.magic != BakePageHeader::kMagic || h.version != BakePageHeader::kVersion ||
-        h.probeCount != h.dims[0] * h.dims[1] * h.dims[2] || h.probeCount == 0)
+        !ValidBakePageSizes(h))
         return false;
     const uint64_t total = BakePagePayloadBytes(h);
     if (total != size - sizeof(BakePageHeader))

@@ -236,9 +236,8 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         out.allocation = b.allocation;
         return true;
     };
-    // Publish the per-instance compact material for hit lighting (DDGI/SDF
-    // GI). Indexed by the TLAS instance custom index (0..accepted.size()-1),
-    // which is exactly the accepted-instance order below.
+    // Publish hit materials in TLAS order. Both ray-query shaders index
+    // this table with CommittedInstanceIndex.
     {
         if (rtMaterial_.buffer != VK_NULL_HANDLE)
             vmaDestroyBuffer(m_allocator, rtMaterial_.buffer, rtMaterial_.allocation);

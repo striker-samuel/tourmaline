@@ -368,6 +368,17 @@ void WorldFieldSystem::ComputeResidency(glm::vec3 interestPoint, uint64_t frame)
         ProactiveEvict(frame);
     }
 
+    // Both the drain and synchronous generation store pointers into the
+    // arena. Reserve before either can append, even when policy changed
+    // while jobs were running. Each payload starts on a 16-byte boundary.
+    size_t maxPayload = 0;
+    for (const FieldSlot& f : fields_)
+        if (f.alive && f.pool)
+            maxPayload = std::max<size_t>(maxPayload, f.pool->StoredBrickBytes());
+    const size_t syncLoads =
+        workPool_ ? 0 : std::min<size_t>(requestScratch_.size(), policy_.maxBrickLoadsPerFrame);
+    pendingArena_.reserve((inFlight_.size() + syncLoads) * ((maxPayload + 15u) & ~size_t(15u)));
+
     // ---- drain completed async generations FIRST (render thread) ----
     // Publishing frees slots + turns requests non-pending before the
     // dispatch below re-collects; stale results (source swapped mid-flight,
@@ -384,18 +395,6 @@ void WorldFieldSystem::ComputeResidency(glm::vec3 interestPoint, uint64_t frame)
     }
 
     // ---- request processing under budget ----
-    {
-        // Arena reserve: payloads must stay pointer-stable for this frame
-        // (pendingUploads_ points into it). Worst case = the async drain
-        // (up to maxInFlight) + this frame's dispatch (maxBrickLoads).
-        size_t maxPayload = 1;
-        for (const FieldSlot& f : fields_)
-            if (f.alive && f.pool)
-                maxPayload = std::max<size_t>(maxPayload, f.pool->StoredBrickBytes());
-        pendingArena_.reserve((size_t(policy_.maxInFlightBricks) + policy_.maxBrickLoadsPerFrame) *
-                              maxPayload);
-    }
-
     {
         // The budget'd generation pass: async dispatch (the pool path —
         // enqueue cost only here, the worker lambda carries its own
@@ -634,7 +633,7 @@ bool WorldFieldSystem::PickVictimAndRelease(uint32_t fieldId,
             if (e.phase != BrickPhase::Resident || e.key.fieldId != fieldId)
                 continue;
             const bool isCoarsest = (e.key.lod == coarsest);
-            if (isCoarsest != coarsePass)
+            if (policy_.protectCoarsestLod && isCoarsest != coarsePass)
                 continue;
             // Aged-out only: lastUseFrame is the last in-window frame, so
             // hysteresis-protected bricks (recently sampled regions) can
@@ -660,11 +659,17 @@ bool WorldFieldSystem::PickVictimAndRelease(uint32_t fieldId,
 
 void WorldFieldSystem::ProactiveEvict(uint64_t frame) {
     const uint64_t threshold = policy_.proactiveEvictFrames;
-    if (threshold == 0)
-        return;
     for (auto it = bricks_.begin(); it != bricks_.end();) {
         BrickEntry& e = it->second;
-        if (e.phase != BrickPhase::Resident || (frame - e.lastUseFrame) <= threshold) {
+        // Empty bricks own no physical slots. Keep recent misses across
+        // window jitter, but never retain the entire traversal history.
+        if (e.phase == BrickPhase::Absent &&
+            frame - e.lastUseFrame > policy_.evictHysteresisFrames) {
+            it = bricks_.erase(it);
+            continue;
+        }
+        if (threshold == 0 || e.phase != BrickPhase::Resident ||
+            (frame - e.lastUseFrame) <= threshold) {
             ++it;
             continue;
         }

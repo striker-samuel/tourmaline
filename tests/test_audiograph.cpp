@@ -382,6 +382,7 @@ void TestInstances() {
     // The legacy voice lane rides the SAME renderer.
     const auto voice = audio.Play(blipClip, 1.0f, false);
     Check(voice.valid(), "ag.inst.legacy-play");
+    Check(audio.IsVoicePlaying(voice), "ag.inst.queued-voice-is-live");
     audio.PumpOffline(buf.data(), 1024);
     Check(audio.IsVoicePlaying(voice), "ag.inst.legacy-playing");
     audio.Stop(voice);
@@ -434,9 +435,8 @@ void TestReverb() {
         Check(tour::ParseAudioGraphText(text, doc, err), "ag.reverb.parse");
         if (!err.empty())
             std::cout << "  (err: " << err << ")\n";
-        Check(doc.nodes[1].type == tour::AudioNodeType::Reverb &&
-                  doc.nodes[1].reverbWet == 0.28f && doc.nodes[1].reverbRt60 == 1.8f &&
-                  doc.nodes[1].reverbDamping == 0.6f,
+        Check(doc.nodes[1].type == tour::AudioNodeType::Reverb && doc.nodes[1].reverbWet == 0.28f &&
+                  doc.nodes[1].reverbRt60 == 1.8f && doc.nodes[1].reverbDamping == 0.6f,
               "ag.reverb.fields");
         // The bounded shape rejects.
         auto rejects = [&](const std::string& nodeLine, const char* name) {

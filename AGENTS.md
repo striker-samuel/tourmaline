@@ -191,10 +191,9 @@ are still required for actual re-simulation.
   `WorldPage::PromoteDeferredMeshLodFromPage` promotes deferred siblings
   from their ENTRY'S OWN BYTES through the pager (every range must FIT
   the page) with the promote tail SHARED with the image-pin lane.
-  `smvk::SetLodPageSource` (geometry_streamer.h) is the host-installed
-  seam — `World::PromoteLodLevel` consults it FIRST. Verified on sponza
-  with budget-driven churn. Stage 6 (disk-range streaming) remains the
-  noted TODO in geometry_streamer.h.
+  `tour::SetLodPageSource` (geometry_streamer.h) is the host-installed
+  seam that `World::PromoteLodLevel` consults first. Scene preload still
+  retains the pak image for borrowed spans and fallback promotion.
 
 - **PROJECT-DEFINED NODE SCHEMAS** (`engine/Scene/node_schema.h`):
   typed DATA associations on regular scene transform nodes, authored as
@@ -380,14 +379,13 @@ task/mesh or indexed raster over the survivors) → `ForwardPlus`
 (prepass+cull) → shadow atlases (CSM/spot/EVSM/deferred) → `Main` →
 motion/DoF/SSR/volumetric/exposure/bloom/tonemap/AA/UI → swapchain.
 
-## The static render graph (compiled once per permutation)
+## The static render graph (cached plans per permutation)
 
-The monolithic frame graph compiles ONCE per structural permutation into
-an immutable plan (passes → queue-local batches → whole-resource
-timelines → barrier templates → lifetimes). On a cache hit a frame only
-records fresh commands and patches per-flight bindings — no pass
-declaration rebuild, usage collection, sort, heap pack or hazard
-re-analysis.
+The frame graph caches immutable plans by structural permutation. Each
+plan groups passes into queue-local batches with resource timelines,
+barrier templates and lifetimes. On cache hits the Vulkan executor reuses
+the compiled plan. Renderers still reapply declarations to reusable passes
+and fill per-flight data. See checkpoint C in `TODO.md`.
 
 - **Compiler-side flattening** (implemented in
   `engine/include/Engine/Rendergraph/static_graph_compiler.h`, pinned by
@@ -409,7 +407,7 @@ re-analysis.
   addresses. Images and samplers bind through bindless descriptor
   indices, stored in typed records as needed. Unused slots are zero and
   never dereferenced.
-- **Per-flight patch**: static addresses resolve once after allocation;
+- **Proposed per-flight patch**: static addresses resolve once after allocation;
   the executor patches only dynamic addresses + descriptor indices (and
   imported boundary states) each flight. No per-frame name lookup, no
   binding-index allocation.
@@ -420,11 +418,11 @@ re-analysis.
   compatible 32-byte push range and stage flags; push once when the
   block is constant, or update a changed 8-byte slot for subsequent
   draws/dispatches. Never overwrite a record the GPU still reads.
-- **Status**: the CPU compiler (`smvk::rg::Compile`) and the flattening
-  are implemented and tested; the BDA push ABI and the Vulkan
-  executor/binder are the accepted design, not yet a runtime
-  implementation. DDGI plans to ride it (`docs/ddgi_static_rendergraph.md`
-  — keep BDA push structs aligned and assert size/offsets against HLSL).
+- **Status**: the CPU compiler (`smvk::rg::Compile`) and Vulkan plan
+  executor are live. The universal four-slot BDA binder remains a design
+  target. DDGI currently uses pass-specific push layouts
+  (`docs/ddgi_static_rendergraph.md`). Keep BDA push structs aligned and
+  assert sizes and offsets against HLSL.
 
 ## The generated project.h (content as code)
 
@@ -937,7 +935,7 @@ when the exposure is deliberate.
 - New scratch vectors: `FrameVector` (dies in scope) vs
   `UploadInFlightVector` (spans frames) — wrong choice is UAF or leak.
 - **Memory allocator policy** (the `tour::mem` memory core,
-  `core/include/Core/Memory/` + the `smvk::` compat aliases): engine scratch
+  `core/include/Core/Memory/`): engine scratch
   rides bump allocators, never per-iteration `std::vector`/`std::string`/
   `std::unordered_map` churn.
   - `LinearAllocator` — reserved-VM bump allocator with `Mark()`/`Reset()`

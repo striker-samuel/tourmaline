@@ -34,7 +34,6 @@
 
 namespace tour {
 
-
 // The compiled-bytecode format (validated on every read).
 enum class Bytecode : uint8_t {
     Spirv,   // SPIR-V (the Vulkan backend's module format)
@@ -90,14 +89,4 @@ void Shutdown();
                            std::string& provider,
                            std::string& err);
 
-
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the engine
-// shader library is ENGINE-OWNED (an asset/VFS service, not an RHI
-// primitive) and lives in tour::shaders. The namespace ALIAS keeps
-// every existing tour:: spelling resolving (a true alias —
-// no per-name enumeration needed); retire it as call sites migrate.
-// Canonical NEW code writes tour::Read(...).
-namespace smvk {
-}

@@ -13,8 +13,6 @@ namespace smvk::ddgi {
 
 // Explicit ownership; call Destroy only at a graph/resource retirement
 // boundary. The caller must establish cross-frame history and TLAS ordering.
-// SDF callers additionally own coverage, upload synchronization and residency.
-// WorldRenderer keeps selecting hardware RT until those are wired.
 struct Volume {
     struct Buffer {
         Holder<BufferHandle> storage;
@@ -45,7 +43,7 @@ struct Volume {
     Sizes sizes{};
     Buffer scratch;
     History history[2];
-    Buffer relocation; // per-probe float4 offset (SDF-assisted relocation)
+    Buffer relocation; // per-probe float4 offset (TLAS-assisted relocation)
     Holder<ShaderModuleHandle> traceModule, blendModule, relocateModule;
     ShaderProgram traceProgram{}, blendProgram{}, relocateProgram{};
     bool ready = false;

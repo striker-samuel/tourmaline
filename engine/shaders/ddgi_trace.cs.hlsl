@@ -77,12 +77,12 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         const bool frontFace = q.CommittedTriangleFrontFace();
         result.flags = frontFace ? 1 : 2;
         if (frontFace) {
-            // Compact per-instance material (flat baseColor, no texture).
             const uint instanceId = q.CommittedInstanceIndex();
             const RayMaterial mat = sp.rayMaterials.Get().items[instanceId];
-            const float3 baseColor = max(mat.albedoEmissive.rgb, 0.0f);
+            float3 baseColor;
+            float metallic;
+            RayHitMaterial(mat, baseColor, metallic);
             const float emissive = max(mat.albedoEmissive.w, 0.0f);
-            const float metallic = saturate(mat.pbr.x);
             const float3 diffuse = baseColor * (1.0f - metallic);
 
             const float3 hitPoint = origin + direction * result.distance;

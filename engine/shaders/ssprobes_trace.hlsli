@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "ddgi_common.hlsli"
+#include "ddgi_trace_shared.hlsli"
 
 // Screen-space probe trace adapter: one unified hit result, hardware TLAS/BLAS
 // inline ray query only (the SDF octree backend was removed).
@@ -19,7 +19,7 @@ RaytracingAccelerationStructure rayScene;
 // Hardware RT backend: inline ray query against the shared TLAS/BLAS with the
 // per-TLAS-instance compact material. No per-hit normal is exposed by the
 // inline query (CommittedTriangleVertexPositions is unavailable), so the
-// up-facing sky is the ambient normal proxy — the DDGI hardware-RT convention.
+// up-facing sky is the screen-space adapter's ambient normal proxy.
 SsProbeHit SsProbeTrace(GPU_PTR_READ(RayMaterialBuffer) rayMaterials,
                         float3 origin, float3 dir, float maxDist) {
     RayDesc ray;
@@ -34,9 +34,8 @@ SsProbeHit SsProbeTrace(GPU_PTR_READ(RayMaterialBuffer) rayMaterials,
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         const RayMaterial m = rayMaterials.Get().items[q.CommittedInstanceIndex()];
         result.valid = true;
-        result.baseColor = max(m.albedoEmissive.rgb, 0.0f);
+        RayHitMaterial(m, result.baseColor, result.metallic);
         result.emissive = max(m.albedoEmissive.w, 0.0f);
-        result.metallic = saturate(m.pbr.x);
         result.normal = float3(0.0f, 1.0f, 0.0f);
     }
     return result;

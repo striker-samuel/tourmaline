@@ -19,11 +19,11 @@
 #include <Engine/Memory/string_view.h>
 #include <Engine/Memory/uri_map.h>
 #include <Engine/Renderer/geometry_upload.h>
+#include <Engine/Renderer/gpu_scene_hlod_recipe.h>
+#include <Engine/Renderer/gpu_scene_leaf_bake.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/bvh.h>
-#include <Engine/Renderer/gpu_scene_leaf_bake.h>
-#include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 #include <Engine/smvk.h>
 
 namespace tour {
@@ -202,10 +202,9 @@ struct WorldPage {
     // asset, no GPU side. The pose resolves from the camera node's
     // global transform at use time.
     WorldPageCameraHandle CreateCamera(::tour::SceneCamera def);
-    // Authored/runtime decal look (see ::tour::TransformHierarchy::decalForNode + ::tour::SceneDecal):
-    // pure value asset, no GPU side (the textures resolve through the
-    // cluster pool at use). The shape resolves from the decal node's
-    // global transform at use time.
+    // Authored/runtime decal look (see ::tour::TransformHierarchy::decalForNode +
+    // ::tour::SceneDecal): pure value asset, no GPU side (the textures resolve through the cluster
+    // pool at use). The shape resolves from the decal node's global transform at use time.
     WorldPageDecalHandle CreateDecal(::tour::SceneDecal def);
 
     // Cooked GI bindings (named bake payloads): probe volumes
@@ -791,8 +790,3 @@ inline bool WorldPage::ResolveAssetRef<WorldPageTextureHandle>(
     return false;
 }
 } // namespace tour
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the WorldPage is
-// ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
-// call sites compiling through the consumer migration.
-namespace smvk {
-} // namespace smvk

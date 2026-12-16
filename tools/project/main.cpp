@@ -888,13 +888,13 @@ int main(int argc, const char* argv[]) {
                 mine = &f;
                 break;
             }
+        smvk::project::HeaderMetadata prev;
         if (mine) {
             std::cout << "  source " << e.path << "\n"
                       << "    mtime  " << mine->mtime << " size " << mine->size << "\n"
                       << "    hash  " << (mine->hash.empty() ? "(missing file)" : mine->hash)
                       << "\n";
             if (!headerOut.empty()) {
-                smvk::project::HeaderMetadata prev;
                 std::string mErr;
                 if (smvk::project::ReadProjectHeaderMetadata(headerOut, prev, mErr)) {
                     const auto pa = prev.assets.find(e.id);
@@ -916,31 +916,17 @@ int main(int argc, const char* argv[]) {
         }
         // Deployment: the owning pak's published file + cook state.
         std::vector<smvk::project::PakFingerprint> pakPrints;
-        if (!smvk::project::DiscoverPakFingerprints(effectivePakDir,
-                                                    catalog,
-                                                    prints,
-                                                    smvk::project::HeaderMetadata{},
-                                                    pakPrints,
-                                                    err)) {
+        if (!smvk::project::DiscoverPakFingerprints(
+                effectivePakDir, catalog, prints, prev, pakPrints, err)) {
             std::cerr << "pak discovery: " << err << "\n";
             return 1;
         }
         const smvk::project::PakFingerprint* pf = nullptr;
-        {
-            // The published name is either the plain output ("thing
-            // .pak", the legacy form) or its content-addressed form
-            // ("thing-<digest>.pak") — match on the output's STEM.
-            const std::string want = owner ? owner->output : e.pak;
-            const std::string stem = want.substr(
-                0, want.rfind(".pak") == std::string::npos ? want.size() : want.rfind(".pak"));
-            for (const auto& f : pakPrints) {
-                const std::string n = std::filesystem::path(f.file).stem().generic_string();
-                // "thing" (plain) or "thing-<digest>" (addressed).
-                if (n == stem || (n.size() > stem.size() + 1 &&
-                                  n.compare(0, stem.size() + 1, stem + "-") == 0)) {
-                    pf = &f;
-                    break;
-                }
+        // Discovery emits one record per catalog pak in plan order.
+        for (size_t i = 0; i < catalog.paks.size() && i < pakPrints.size(); ++i) {
+            if (catalog.paks[i].first == e.pak) {
+                pf = &pakPrints[i];
+                break;
             }
         }
         if (pf && !pf->file.empty()) {
@@ -949,9 +935,8 @@ int main(int argc, const char* argv[]) {
                       << "    hash  " << (pf->hash.empty() ? "(unreadable)" : pf->hash) << "\n"
                       << "    state " << pf->state << "\n";
             if (pf->state == "stale")
-                std::cout << "    (an asset of this pak is unpublished,"
-                             " changed since the last generation, or newer"
-                             " than the pak — rebuild with 'build')\n";
+                std::cout << "    (no matching verified cook in the supplied header,"
+                             " or the pak or its sources changed)\n";
             else if (pf->state == "missing")
                 std::cout << "    (no published pak found — build"
                              " first)\n";

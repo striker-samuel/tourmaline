@@ -79,10 +79,3 @@ template <typename T, typename... Args> [[nodiscard]] LinearPtr<T> MakeProcess(A
 }
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the memory
-// subsystem is ENGINE-OWNED and lives in tour::mem; these smvk::mem
-// aliases keep the existing call sites compiling through the consumer
-// migration. RETIRE them as call sites move to tour::mem.
-namespace smvk::mem {
-} // namespace smvk::mem

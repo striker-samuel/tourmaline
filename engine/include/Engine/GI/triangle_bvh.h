@@ -137,10 +137,3 @@ class TriangleBvh {
 };
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
-// header's declarations live in tour::gi; the smvk::gi aliases keep the
-// existing call sites compiling through the consumer migration.
-namespace smvk {} // namespace smvk
-namespace smvk::gi {
-} // namespace smvk::gi

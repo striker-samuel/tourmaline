@@ -90,6 +90,9 @@ int main() {
             kStone,
             tour::BuildTexturePayload(kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxBase)));
         w.AddBlob(tour::PakAssetKind::Sound, kBell, wav);
+        w.AddBlob(tour::PakAssetKind::Sound, kStone, wav);
+        w.AddBlob(tour::PakAssetKind::SpriteSet, "extra/atlas", std::vector<uint8_t>{1});
+        w.AddBlob(tour::PakAssetKind::Sdf, "extra/field", std::vector<uint8_t>{2});
         // THE PER-PAK IDENTITY TABLE (the "#ids" registry blob): the
         // record source — the paks are the authority (the manifest's
         // [ids] mirror died with appmanifest 2).
@@ -99,9 +102,8 @@ int main() {
             {0x3000, smvk::kCatalogKindMesh, "content/models/tree.geometry", ""},
             {0x4000, smvk::kCatalogKindSound, kBell, ""},
         };
-        w.AddBlob(tour::PakAssetKind::Identity,
-                  tour::kPakAssetIdsPath,
-                  tour::WriteAssetIdsBlob(idRows));
+        w.AddBlob(
+            tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, tour::WriteAssetIdsBlob(idRows));
         WritePak(tmp / "base.pak", w.Finalize());
     }
     {
@@ -242,6 +244,19 @@ int main() {
     // adopted backend yet — this read rides THE PAGER LANE (the SMP8
     // light mount + one positional page read; no whole-image preload).
     Check(reg.SetProviderEnabled("mod", false), "cr.disable-mod");
+    const auto checkVfs = [&] {
+        std::string readErr;
+        const auto typed = reg.Read(smvk::kCatalogKindSound, kStone, readErr);
+        Check(typed && *typed == wav, "cr.same-path-preserves-kind");
+        const auto atlas = reg.ReadPath("extra/atlas", readErr);
+        const auto field = reg.ReadPath("extra/field", readErr);
+        Check(atlas && *atlas == std::vector<uint8_t>{1} && field &&
+                  *field == std::vector<uint8_t>{2},
+              "cr.extra-vfs-kinds");
+        Check(reg.ListPathsUnder("extra") == std::vector<std::string>{"extra/atlas", "extra/field"},
+              "cr.extra-vfs-list");
+    };
+    checkVfs();
     {
         std::string idErr;
         auto idBytes = reg.Read(0x2000, idErr);
@@ -263,6 +278,7 @@ int main() {
         Check(bool(backend), "cr.backend-open");
         Check(reg.AdoptBackend("base.pak", backend), "cr.adopt-backend");
         Check(reg.HasBackend("base.pak"), "cr.has-backend");
+        checkVfs();
         std::string rErr;
         auto bytes = reg.Read(0x2000, rErr);
         Check(bytes && *bytes == ktxBase && rErr.empty(), "cr.base-wins-via-backend-lane");

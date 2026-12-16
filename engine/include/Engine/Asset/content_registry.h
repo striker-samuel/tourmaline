@@ -323,13 +323,12 @@ class ContentRegistry {
     // records openError ONCE and answers null from then on. Null when
     // the archive fails the light mount.
     [[nodiscard]] smvk::PakPager* PagerOf(ContentProvider& p);
-    // The bytes for `norm` through this provider (kind fixed, or any
-    // VFS-addressable kind when kind == nullptr). Empty optional on a
+    // The bytes for the resolved (kind, path) pair. Empty optional on a
     // miss (err EMPTY — the caller composes the no-provider form);
     // err filled on a real failure (a corrupt page names its path).
     std::optional<std::vector<uint8_t>> ReadThrough(ContentProvider& p,
                                                     const std::string& norm,
-                                                    const tour::PakAssetKind* kind,
+                                                    tour::PakAssetKind kind,
                                                     std::string& err);
     // The internal resolution core (both public forms feed it):
     // `record` may be null (path-only — `pathKind` is then the byte

@@ -22,6 +22,12 @@
 > recovery is shader-side only — the C++ filter/seed/remainder dispatch is not
 > yet ported; the backend reports unavailable until it is.
 
+> **Texture streaming (2026-12-16)** uses CPU screen coverage. The renderer
+> no longer allocates, clears or downloads the filter's texture feedback ring.
+> Restore that work only alongside a dispatch that publishes texture demand.
+> Initialize each flight slot once before first use and read it back only
+> after publication. GPU-scene mesh LOD feedback is independent.
+
 The external plan is nine epochs. Target architecture:
 
 - **Static geometry** — GPU-scene registration, culling, LOD, and

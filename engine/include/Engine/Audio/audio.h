@@ -171,6 +171,7 @@ class AudioEngine {
     // apply the volume and drop the pan.
     void SetVoicePan(VoiceHandle voice, float pan);
     void SetVoiceSpatial(VoiceHandle voice, float volume, float pan);
+    // Includes queued starts until the mixer publishes their first result.
     bool IsVoicePlaying(VoiceHandle voice) const;
 
     // The constant-power stereo pan pair for a pan value in [-1,+1]
@@ -300,6 +301,7 @@ class AudioEngine {
 
     void MixerLoop();
     void DrainCommands();
+    void PublishPlaybackState();
     void MixChunk(float* out, int frames);
     friend void RunMixerLoop(AudioEngine* engine);
     bool OpenDeviceStream();

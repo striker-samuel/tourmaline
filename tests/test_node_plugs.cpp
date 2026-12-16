@@ -41,6 +41,7 @@ int main() {
     // Per-instance endpoints: one destination source, type safety,
     // downstream dependency propagation, and cycle prevention.
     plugs::Graph graph;
+    assert(graph.Evaluate(scene));
     assert(graph.Connect({{a, "physics.mass"}, {b, "physics.mass"}}));
     assert(graph.Connect({{b, "physics.mass"}, {c, "physics.mass"}}));
     assert(!graph.Connect({{c, "physics.mass"}, {a, "physics.mass"}}));
@@ -57,5 +58,19 @@ int main() {
     graph.Disconnect({c, "physics.mass"});
     assert(graph.Connections().size() == 1);
     assert(graph.Evaluate(scene));
+
+    // Out-of-order edges can require more than one pass. Finish exactly
+    // when the final edge is consumed, including independent branches.
+    plugs::Graph reversed;
+    assert(reversed.Connect({{b, "physics.mass"}, {c, "physics.mass"}}));
+    assert(reversed.Connect({{a, "physics.mass"}, {b, "physics.mass"}}));
+    assert(reversed.Connect({{a, "node.static"}, {c, "node.static"}}));
+    assert(plugs::Write(scene, a, "physics.mass", plugs::Value::Number(3.0)));
+    assert(reversed.Evaluate(scene));
+    assert(plugs::Read(scene, c, "physics.mass", value) && value == plugs::Value::Number(3.0));
+
+    plugs::Graph missing;
+    assert(missing.Connect({{b, "trigger.tag"}, {c, "trigger.tag"}}));
+    assert(!missing.Evaluate(scene));
     return 0;
 }

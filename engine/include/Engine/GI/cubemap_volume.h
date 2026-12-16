@@ -513,9 +513,3 @@ inline uint64_t Fnv1a64(const uint8_t* data, size_t n) {
 bool ReadClassVolume(const std::string& path, GiVolumeClassFile& out, std::string& err);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
-// header's declarations live in tour::gi; the smvk::gi aliases keep the
-// existing call sites compiling through the consumer migration.
-namespace smvk::gi {
-} // namespace smvk::gi

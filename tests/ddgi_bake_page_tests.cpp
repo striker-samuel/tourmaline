@@ -11,6 +11,16 @@
 using namespace smvk::ddgi;
 
 int main() {
+    // Both endpoints of the live hysteresis slider must survive a rebuild.
+    Grid grid{};
+    Sizes sizes{};
+    grid.hysteresis = 0.0f;
+    assert(CalculateSizes(grid, 128u << 20, sizes));
+    grid.hysteresis = 1.0f;
+    assert(CalculateSizes(grid, 128u << 20, sizes));
+    grid.hysteresis = 1.1f;
+    assert(!CalculateSizes(grid, 128u << 20, sizes));
+
     // A 2x2x2 page (8 probes).
     constexpr uint32_t probes = 8;
     const size_t irrBytes = probes * kIrrStride * sizeof(Irradiance);
@@ -43,6 +53,7 @@ int main() {
     h.sceneHash = BakePageHash64("abc123");
     h.envHash = BakePageHash64("sun:0.9:sky:0.5");
     h.lightsHash = BakePageHash64("lights:static");
+    h.configHash = BakePageHash64("transport:v1");
     h.irradianceBytes = irrBytes;
     h.distanceBytes = distBytes;
     h.offsetBytes = offBytes;
@@ -79,18 +90,20 @@ int main() {
     // Truncated blob fails unpack.
     assert(!UnpackBakePage(blob.data(), blob.size() - 1, out, oIr, oDist, oOff));
 
-    // A mismatched probeCount fails unpack even with the right magic.
-    uint8_t tampered[sizeof(BakePageHeader)];
-    std::memcpy(tampered, &h, sizeof(BakePageHeader));
-    auto* th = reinterpret_cast<BakePageHeader*>(tampered);
-    th->probeCount = 9;
-    std::vector<uint8_t> tamperedBlob(sizeof(BakePageHeader) + irrBytes + distBytes + offBytes);
-    std::memcpy(tamperedBlob.data(), tampered, sizeof(BakePageHeader));
-    std::memcpy(tamperedBlob.data() + sizeof(BakePageHeader), irr.data(), irrBytes);
-    std::memcpy(tamperedBlob.data() + sizeof(BakePageHeader) + irrBytes, dist.data(), distBytes);
-    std::memcpy(
-        tamperedBlob.data() + sizeof(BakePageHeader) + irrBytes + distBytes, off.data(), offBytes);
-    assert(!UnpackBakePage(tamperedBlob.data(), tamperedBlob.size(), out, oIr, oDist, oOff));
+    // Reject invalid counts even if wrapping arithmetic would produce
+    // the expected dimensions or total payload size.
+    const auto reject = [&](const BakePageHeader& invalid) {
+        std::memcpy(blob.data(), &invalid, sizeof(invalid));
+        assert(!UnpackBakePage(blob.data(), blob.size(), out, oIr, oDist, oOff));
+    };
+    reject(badProbes);
+    bad = h;
+    bad.dims[0] = (1u << 30) + 2;
+    reject(bad);
+    bad = h;
+    bad.irradianceBytes = UINT64_MAX;
+    bad.distanceBytes += irrBytes + 1;
+    reject(bad);
 
     return 0;
 }

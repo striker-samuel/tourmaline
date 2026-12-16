@@ -42,9 +42,10 @@ struct RayTracingInstance {
     uint32_t opacityTextureIndex = UINT32_MAX;
     float opacityFactor = 1.0f;
     float opacityCutoff = 0.5f;
-    // Compact per-instance material for hit lighting (DDGI + SDF GI):
-    // albedoEmissive.xyz = flat baseColor, .w = emissive scalar
-    // (emissiveStrength * luma(emissiveFactor)); pbr.x = metallic.
+    // Compact hit material for DDGI and screen-space probes. RGB holds
+    // the base factor, W the emissive scalar. pbr.xy are metallic and
+    // roughness factors. Optional numeric pbr.z = base slot + 1 and
+    // pbr.w = ((metallic slot + 1) << 2) | channel. Zero omits a map.
     std::array<float, 4> albedoEmissive{1.0f, 1.0f, 1.0f, 0.0f};
     std::array<float, 4> pbr{0.0f, 1.0f, 0.0f, 0.0f};
 };

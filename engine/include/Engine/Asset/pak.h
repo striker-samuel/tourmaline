@@ -106,7 +106,8 @@ namespace tour {
 // blobs (e.g. bakery-appended textures) keep the full-resident path.
 // A breaking change to any of this bumps the magic below (never a
 // version field); content recooks from zero.
-inline constexpr uint32_t kPakMagic = 0x41504D53;       // "SMPA" LE (v10: +LOD shadowOnly; +semantic kind ranges)
+inline constexpr uint32_t kPakMagic =
+    0x41504D53; // "SMPA" LE (v10: +LOD shadowOnly; +semantic kind ranges)
 inline constexpr uint32_t kPakFooterMagic = 0x414D504B; // "KPMA" LE
 // The per-pak MESH PLAN blob's reserved TOC path (SMP8): the cooked
 // family -> member join (see PakMeshPlanFamily). A fixed reserved
@@ -207,9 +208,9 @@ enum class PakAssetKind : uint32_t {
     // terrain/meta (see Rendergraph/terrain_meta.h). Stored UNCOMPRESSED
     // or LZ4 like any other blob (height RGBA8 deltas compress well).
     Terrain = 80,
-    MapManifest = 81,     // cooked world-wide Map ID, tile count and persistent placement index
-    MapTile = 82,         // cooked Map tile placement pages (logical world-cell content, not VFS)
-    EnvTile = 83,         // cooked immutable 64m environment-volume candidate page (not VFS)
+    MapManifest = 81, // cooked world-wide Map ID, tile count and persistent placement index
+    MapTile = 82,     // cooked Map tile placement pages (logical world-cell content, not VFS)
+    EnvTile = 83,     // cooked immutable 64m environment-volume candidate page (not VFS)
 
     // Audio.
     // SOUND (the audio asset kind): one blob per .wav sound asset,
@@ -236,9 +237,9 @@ enum class PakAssetKind : uint32_t {
     AudioGraph = 101,
 
     // Animation and gameplay.
-    Anim = 120,            // VFS-addressable authored .anim clip (raw tourAnim text)
-    StateMachine = 121,    // immutable authored gameplay transition graph
-    NavMesh = 122,         // immutable precomputed navigation triangles
+    Anim = 120,         // VFS-addressable authored .anim clip (raw tourAnim text)
+    StateMachine = 121, // immutable authored gameplay transition graph
+    NavMesh = 122,      // immutable precomputed navigation triangles
 
     // Package metadata.
     // PLAN (SMP8, the cooked mesh-plan join): ONE blob per pak at the
@@ -333,11 +334,18 @@ struct PakTocEntry {
 
 uint64_t PakHashPath(const std::string& normalizedPath);
 uint32_t PakCrc32(const void* data, size_t size);
-// The shared VFS serve shape (PakBackend::TryRead + the PAGER lane of
-// ProjectRuntime::ReadAsset): the kind-appropriate bytes for a
-// TEXTURE / SOUND / SHADER entry's payload (texture: the envelope's
-// embedded .ktx2; sound + shader: the raw payload). Nullopt on a
-// malformed texture envelope.
+// Shared lookup order for untyped VFS reads and directory enumeration.
+inline constexpr PakAssetKind kPakVfsKinds[] = {PakAssetKind::Texture,
+                                                PakAssetKind::Sound,
+                                                PakAssetKind::Shader,
+                                                PakAssetKind::AudioGraph,
+                                                PakAssetKind::SpriteSet,
+                                                PakAssetKind::StateMachine,
+                                                PakAssetKind::NavMesh,
+                                                PakAssetKind::Sdf,
+                                                PakAssetKind::Shape,
+                                                PakAssetKind::Anim};
+// Textures unwrap to .ktx2 bytes. Other VFS kinds serve their raw payload.
 std::optional<std::vector<uint8_t>> PakServeVfsBytes(PakAssetKind kind,
                                                      std::span<const uint8_t> payload,
                                                      const std::string& path);
@@ -874,10 +882,3 @@ class PakBackend final : public smvk::IVfsBackend {
 };
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the pak
-// format is ENGINE-OWNED and lives in tour::asset; the smvk aliases
-// keep the existing call sites compiling through the consumer
-// migration.
-namespace smvk {
-} // namespace smvk

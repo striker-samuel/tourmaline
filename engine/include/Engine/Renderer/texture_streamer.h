@@ -312,11 +312,3 @@ class TextureStreamer {
 };
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the
-// TextureStreamer family lives in tour; the smvk aliases keep the
-// existing call sites (WorldRenderer's demand loop, the pak loaders,
-// the editor's stats panels, the cooker's digest parity) compiling
-// through the consumer migration. Retire as call sites move.
-namespace smvk {
-} // namespace smvk

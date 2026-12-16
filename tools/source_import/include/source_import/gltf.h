@@ -122,13 +122,8 @@ std::string TextureConversionHash(const void* data, size_t size, bool srgb);
 #include <functional>
 #include <map>
 
-// (moved: the TextureStreamer is ENGINE-OWNED and lives in tour; the
-// smvk using-declaration keeps the tour::TextureStreamer* spellings in
-// this header + the importer resolving)
 namespace tour {
 class TextureStreamer;
-}
-namespace smvk {
 }
 
 struct SourceSceneImporter {

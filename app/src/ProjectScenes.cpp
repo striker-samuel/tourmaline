@@ -15,8 +15,8 @@
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h> // NormalizeAssetUri
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/pak.h>
@@ -523,6 +523,14 @@ bool ProjectScenes::RemoveScene(SceneHandle scene,
     SceneInstance* inst = Instance(scene);
     if (!inst || !inst->loaded) {
         err = "stale or unknown scene handle " + HexId(scene.value) + " (already removed?)";
+        return false;
+    }
+    if (inst->owner != &world) {
+        err = "cannot remove a scene belonging to a different world";
+        return false;
+    }
+    if (inst->cluster && world.worldSceneInstances.Count() != 0) {
+        err = "cannot remove a scene during direct World instance lifetime";
         return false;
     }
     // Retained shape handles belong to this scene instance, not to the

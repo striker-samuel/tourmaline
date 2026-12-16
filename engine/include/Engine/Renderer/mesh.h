@@ -594,16 +594,6 @@ static_assert(sizeof(DebugLineVertex) == 12);
 
 } // namespace tour
 
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the
-// renderer data model lives in tour; the smvk re-exports keep the
-// unqualified spellings inside smvk-scope code (the Vulkan backend,
-// the rendergraph passes, the layout contract below) and every
-// smvk::-qualified consumer (WorldRenderer, the editor, the tools,
-// the tests) resolving. Retire as call sites migrate; the R7
-// architecture gate baselines this block.
-namespace smvk {
-} // namespace smvk
-
 // Engine-owned vertex layout definitions now live in Renderer/vertex_layouts.h.
 namespace smvk {
 
@@ -763,10 +753,3 @@ struct MeshData {
 void AllocateStaticVertexFmt(smvk::ResourceManager& ctx);
 
 } // namespace tour
-
-// COMPAT tail (the second half of the data-model re-export: these
-// five are declared in the tour block above, so their using rows
-// belong here — after the definitions; the R7 gate counts the whole
-// file's total).
-namespace smvk {
-} // namespace smvk

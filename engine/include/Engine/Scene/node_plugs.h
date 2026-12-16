@@ -115,7 +115,10 @@ inline bool ValidValue(std::string_view path, const Value& v) {
     const Descriptor* d = Find(path);
     return d && d->kind == v.kind && (v.kind != Kind::Number || std::isfinite(v.number));
 }
-inline bool Read(const ::tour::TransformHierarchy& scene, uint32_t node, std::string_view key, Value& out) {
+inline bool Read(const ::tour::TransformHierarchy& scene,
+                 uint32_t node,
+                 std::string_view key,
+                 Value& out) {
     if (node >= scene.hierarchy.size() || !Find(key))
         return false;
     auto boolean = [&](bool v) {
@@ -217,7 +220,10 @@ inline bool Read(const ::tour::TransformHierarchy& scene, uint32_t node, std::st
     }
     return false;
 }
-inline bool Write(::tour::TransformHierarchy& scene, uint32_t node, std::string_view key, const Value& v) {
+inline bool Write(::tour::TransformHierarchy& scene,
+                  uint32_t node,
+                  std::string_view key,
+                  const Value& v) {
     if (node >= scene.hierarchy.size() || !ValidValue(key, v))
         return false;
     if (key == "node.visibility") {
@@ -444,8 +450,9 @@ class Graph {
         // Resolve edges by repeatedly consuming those with no pending
         // inbound dependency. Cycles cannot be added through Connect().
         std::vector<bool> done(edges_.size(), false);
-        for (size_t pass = 0; pass < edges_.size(); ++pass) {
-            bool progress = false;
+        size_t remaining = edges_.size();
+        while (remaining) {
+            const size_t before = remaining;
             for (size_t i = 0; i < edges_.size(); ++i) {
                 if (done[i])
                     continue;
@@ -463,9 +470,9 @@ class Graph {
                     !Write(scene, e.destination.node, e.destination.plug, v))
                     return false;
                 done[i] = true;
-                progress = true;
+                --remaining;
             }
-            if (!progress)
+            if (remaining == before)
                 return false;
         }
         return true;

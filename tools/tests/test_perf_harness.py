@@ -142,6 +142,16 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 mod.main(["compare", "--baseline", str(a), "--candidate", str(b)])
 
+            candidate = result([1.0, 1.5, 2.2, 4.0])
+            candidate["resolutions"][0]["environment"] = {"TOURMALINE_AA": "off"}
+            b.write_text(json.dumps(candidate))
+            with self.assertRaises(SystemExit):
+                mod.main(["compare", "--baseline", str(a), "--candidate", str(b)])
+            candidate["summary"] = candidate.pop("resolutions")[0]["summary"]
+            b.write_text(json.dumps(candidate))
+            with self.assertRaises(SystemExit):
+                mod.main(["compare", "--baseline", str(a), "--candidate", str(b)])
+
     def test_cull_baseline_compare(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

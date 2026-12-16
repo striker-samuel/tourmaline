@@ -53,8 +53,3 @@ bool BakeSpotLightCookie(World& world,
                          std::string& err);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit): the smvk::gi aliases keep
-// existing call sites compiling through the consumer migration.
-namespace smvk::gi {
-} // namespace smvk::gi

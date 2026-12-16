@@ -1,4 +1,18 @@
-# Implementation status — source cross-check (2026-11-11)
+# Implementation status
+
+## Current source review — 2026-12-16
+
+See the [active backlog](../TODO.md) for remaining implementation and hardware checks.
+
+| Area | Current behavior | Verification boundary |
+| --- | --- | --- |
+| Render graph | The [Vulkan executor](../engine/src/Vulkan/impl.cpp) consumes compiled barrier plans and caches permutations. | Renderers still reapply pass declarations. Full permutation prewarming remains open. |
+| Geometry | [LOD promotion](../engine/src/App/world.cpp) can read one sibling through the pak pager. [ComputeFilter](../engine/src/Renderer/ComputeFilterBackend.cpp) has shader sources. | Scene preload still pins pak images. ComputeFilter dispatch remains unavailable. |
+| Content | [SMPA](pak_vnext.md) uses per-pak identities and appmanifest v2. Catalog-only refresh can preserve or demote verified cook state. | A fresh cook establishes verification. Older pak formats require recooking. |
+| Runtime | [Mesh entities](entities_and_animators.md) retire with their source page. Mesh and audio spawns accept root placement only. | An asset reference can retain page storage after gameplay handles expire. |
+| Lighting | [DDGI](ddgi_correctness_validation.md) has dynamic and baked sampling paths. Screen-space probes require current-frame ray-tracing resources. | Shader compilation and CPU contract tests leave GPU synchronization and image quality unverified. |
+
+## Historical source cross-check — 2026-11-11
 
 This is a **source-level** comparison of documentation with public interfaces, implementation files, and CMake targets on `master`. It is **not** a full compilation, GPU runtime validation, or claim that every design note in `docs/` is implemented.
 

@@ -1,4 +1,4 @@
-// Bake the knight rig's deform-joint constraints + reset the bind pose.
+// Reset the knight rig's bind poses at frame 1.
 //
 // The knight rig uses two joint layers:
 //   - FK/control joints (hipSwinger_M, ...) drive the animation.
@@ -8,11 +8,9 @@
 // .bindPose matrix) instead of their EVALUATED constrained pose, so the
 // skinned region sits offset from where the mesh was actually skinned.
 //
-// This script:
-//   1. bakes the constraint-driven animation into keyframes (bakeResults),
-//   2. resets the bind pose to the evaluated pose at frame 1 (dagPose).
-// After it, export the skeleton (Maya -> FBX -> Blender -> glTF -> Import.exe)
-// and the deform joints carry the correct bind pose + animation.
+// This script resets every nonempty dagPose using its own members at
+// frame 1. It leaves animation constraints intact. Configure the exporter
+// to bake those constraints when exporting animated joints.
 //
 // Usage:
 //   mayabatch.exe -file tools/maya/bake_constraints.mel
@@ -35,18 +33,8 @@ for ($s in $skins) {
 }
 print ("total skin joints (with dupes): " + size($allJoints) + "\n");
 
-// Bake the constraint-driven animation into keyframes on the joints.
-// NOTE: full bakeResults over all 596 joints generates ~1.3M keyframes and
-// corrupts a plain .ma/.mb save. The static offset only needs the bind pose
-// reset below; bake the animation only if the exporter does not bake
-// constraints itself.
-//select -r $allJoints;
-//bakeResults -t "1:376" $allJoints;
-//print "baked animation\n";
-
-// Reset the bind poses to the evaluated (constrained) pose at frame 1.
-// Only reset the poses that actually contain these joints; the _M rig's
-// bindPose1-4 belong to a different joint set and would error.
+// A full bakeResults pass over 596 joints produced about 1.3M keys and
+// caused save failures on this rig. Only reset the evaluated bind poses.
 string $poses[] = `ls -type dagPose`;
 for ($p in $poses) {
     string $members[] = `dagPose -q -m $p`;

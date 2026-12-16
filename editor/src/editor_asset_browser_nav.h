@@ -36,12 +36,11 @@ inline bool AssetBrowserAtProjectRoot(const std::string& projectRoot,
 }
 
 // Collection folders are project-wide views, not children of every
-// directory. Expanded glTF/tour views also have their own contents.
+// directory. An expanded glTF view has its own contents.
 inline bool ShowAssetBrowserCollectionFolders(const std::string& projectRoot,
                                               const std::string& currentDir,
-                                              bool gltfExpanded,
-                                              bool tourExpanded) {
-    return AssetBrowserAtProjectRoot(projectRoot, currentDir) && !gltfExpanded && !tourExpanded;
+                                              bool gltfExpanded) {
+    return AssetBrowserAtProjectRoot(projectRoot, currentDir) && !gltfExpanded;
 }
 
 // A directory or collection change invalidates the complete selection,

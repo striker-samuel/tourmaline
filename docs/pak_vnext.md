@@ -3,8 +3,8 @@
 # Pak vNext: SMPA (the paged format)
 
 **Status:** landed — the container layer of the consolidated content
-architecture. Phases 5 (the async pak pager, `engine/Asset/pak_pager.h`)
-and 6 (the compiled static plans, `engine/Asset/asset_plan.h`) are ALSO
+architecture. Phases 5 (the async pak pager, [pak_pager.h](../engine/include/Engine/Asset/pak_pager.h))
+and 6 (the compiled static plans, [asset_plan.h](../engine/include/Engine/Asset/asset_plan.h)) are ALSO
 landed on top of the primitives defined here; the remaining open work
 is the subset/pak-grouped mesh fast path + the permanent shared mesh
 store (see the follow-ups at the end).

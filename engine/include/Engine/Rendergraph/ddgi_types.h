@@ -18,14 +18,10 @@ inline constexpr uint32_t kDistanceBins = kDistanceResolution * kDistanceResolut
 inline constexpr uint32_t kMaxProbes = 32768;
 inline constexpr uint32_t kMaxRays = 512;
 
-// ---- Multi-volume (per-world-subcell) layout. Each occupied 64 m world
-// subcell owns ONE probe volume: a dense grid over the subcell's XZ
-// footprint + the local geometry's Y range. The lit shader walks the
-// VolumeDesc list (a GPU buffer published through FrameUniforms) to find
-// the volume containing a world point. The trace/blend passes carry each
-// volume's grid + BDAs in their OWN push block; VolumeDesc is the lit
-// shader's lookup table. ----
-inline constexpr uint32_t kDdgiMaxVolumes = 128;
+// Baked pages are a bounded streamed-world data set, separate from the small
+// camera-following dynamic cascade array. Keep this in sync with
+// DDGI_MAX_BAKED_PAGES in ddgi_common.hlsli.
+inline constexpr uint32_t kDdgiMaxBakedPages = 512;
 
 // ---- Camera-following cascades (two levels, both scroll with the camera).
 // Fine (near): fixed dense spacing. Coarse (far): spacing distance-fitted
@@ -45,9 +41,9 @@ inline constexpr float kDdgiCoarseReachCells = 7.5f;
 
 // GPU descriptor of one probe volume (mirrored in ddgi_common.hlsli as
 // DdgiVolumeDesc; 64 bytes, 16-aligned). Carries BOTH history-slot BDAs —
-// the lit shader picks the published slot via DdgiParams::slot, so
-// the descriptor list is uploaded ONCE per world (no per-frame re-upload
-// hazard on the persistent buffer).
+// the lit shader picks the published slot via DdgiParams::slot. The two
+// dynamic descriptors are embedded in the per-flight DdgiParams slab so
+// camera-following origins need no separate shared-buffer upload.
 struct alignas(16) VolumeDesc {
     uint64_t irradiance[2] = {}; // per-history-slot irradiance BDAs
     uint64_t distance[2] = {};   // per-history-slot distance-moment BDAs
@@ -63,27 +59,27 @@ static_assert(sizeof(VolumeDesc) == 64 && offsetof(VolumeDesc, dims) == 48);
 // FrameUniforms::ddgiParams.Get(). Kept OUT of the monolithic FrameUniforms
 // (a 6-field growth there would recompile every shader and bloat the
 // per-flight uniform buffer; the single BDA fits the struct's tail pad).
-// Mirrored in ddgi_common.hlsli as DdgiParams (48 bytes).
+// Mirrored in ddgi_common.hlsli as DdgiParams (176 bytes).
 struct alignas(16) DdgiParams {
-    uint64_t volumes = 0;     // 0  VolumeDesc[] BDA (0 = off)
-    uint32_t volumeCount = 0; // 8  live dynamic volumes
-    uint32_t slot = 0;        // 12 published history slot (0/1)
-    float strength = 0.0f;    // 16 blend strength (0..1)
-    uint32_t enabled = 0;     // 20 1 = sample + blend (dynamic)
-    uint32_t debug = 0;       // 24 1 = flat irradiance view
-    // 28 fine->coarse cross-fade start, as a fraction of the fine cascade's
+    VolumeDesc volumes[kDdgiCascadeCount] = {}; // 0 two per-flight dynamic descriptors
+    uint32_t volumeCount = 0;                   // 128 live dynamic volumes
+    uint32_t slot = 0;                          // 132 published history slot (0/1)
+    float strength = 0.0f;                      // 136 blend strength (0..1)
+    uint32_t enabled = 0;                       // 140 1 = sample + blend (dynamic)
+    uint32_t debug = 0;                         // 144 1 = flat irradiance view
+    // 148 fine->coarse cross-fade start, as a fraction of the fine cascade's
     // reach (the fade ends at crossFade + 0.4). Mirrored in ddgi_common.hlsli.
     float crossFade = 0.45f;
-    // Baked DDGI pages (ddgi_bake_page.h): immutable, fixed world-space
-    // VolumeDesc[] — both history slots point at the same never-written
-    // buffer, so slot 0 is always the published snapshot. Sampled on non-RT
+    // Baked DDGI pages (ddgi_bake_page.h): fixed world-space VolumeDesc[].
+    // Both history slots point at the same snapshot, replaced only on
+    // publication of a completed rebake. Sampled on non-RT
     // devices (bakedEnabled=1 when the dynamic field can't run) and as the
     // far-field base. 0 = none loaded.
-    uint64_t bakedPages = 0;     // 32 baked VolumeDesc[] BDA
-    uint32_t bakedPageCount = 0; // 40 loaded baked pages
-    uint32_t bakedEnabled = 0;   // 44 1 = sample baked pages (non-RT fallback)
+    uint64_t bakedPages = 0;     // 152 baked VolumeDesc[] BDA
+    uint32_t bakedPageCount = 0; // 160 loaded baked pages
+    uint32_t bakedEnabled = 0;   // 164 1 = sample baked pages (non-RT fallback)
 };
-static_assert(sizeof(DdgiParams) == 48);
+static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152);
 
 struct Grid {
     float origin[3] = {};
@@ -91,7 +87,7 @@ struct Grid {
     uint32_t dims[3] = {16, 8, 16};
     uint32_t rays = 128;
     float maxDistance = 20.0f;
-    float hysteresis = 0.95f;
+    float hysteresis = 0.95f; // 1 keeps valid history, new probes still initialize
     // Quality/control knobs (TOURMALINE_DDGI_*): E_indirect feedback scale,
     // direct-sun scale, and trace-all (1 = re-trace every probe each frame,
     // disabling the rotating 1/4 subset).
@@ -127,7 +123,7 @@ inline bool CalculateSizes(const Grid& g, size_t byteBudget, Sizes& out) {
     out = {};
     if (!std::isfinite(g.spacing) || g.spacing <= 0 || !std::isfinite(g.maxDistance) ||
         g.maxDistance <= 0.001f || g.maxDistance > 1.0e8f || !std::isfinite(g.hysteresis) ||
-        g.hysteresis < 0 || g.hysteresis >= 1 || g.rays == 0 || g.rays > kMaxRays)
+        g.hysteresis < 0 || g.hysteresis > 1 || g.rays == 0 || g.rays > kMaxRays)
         return false;
     uint64_t count = 1;
     for (unsigned i = 0; i < 3; ++i) {
@@ -162,9 +158,10 @@ struct TracePush {
     // gathers multi-bounce color (the lit shader's walk, read-only).
     uint64_t oldIrr = 0, oldDistance = 0;
     // Per-TLAS-instance compact material (albedo/emissive/metallic) for hit
-    // lighting: float4 albedoEmissive + float4 pbr per instance.
+    // lighting. Each 48-byte entry holds two float4s, geometry offsets
+    // and padding. See RayMaterial in ddgi_common.hlsli.
     uint64_t rayMaterials = 0;
-    // Per-probe relocation offset (float4, written by the SDF relocation).
+    // Per-probe relocation offset (float4, written by the TLAS relocation pass).
     uint64_t relocation = 0;
     // Previous-frame grid origin (camera-following scroll): the OLD history
     // was written at the old origin, so E_indirect sampling must map hit
@@ -178,8 +175,7 @@ struct TracePush {
     uint32_t reset = 0;
     uint32_t pad_ = 0;
     // Static vertex-position + triangle-index monoblock BDAs for the hardware
-    // RT hit-normal fetch (the same buffers the BLAS references). Unused by
-    // the SDF backend (zero there).
+    // RT hit-normal fetch (the same buffers the BLAS references).
     uint64_t positions = 0, indices = 0;
     // Tuning knobs: E_indirect feedback scale, direct-sun scale, trace-all.
     float indirectScale = 0.5f;

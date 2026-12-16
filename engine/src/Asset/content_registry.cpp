@@ -407,7 +407,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::Read(uint64_t id, std::stri
         return std::nullopt; // err composed by ResolveInternal
     // The resolution borrows const views; our own storage is mutable
     // (Read lazily opens provider pagers) — the contained const_cast.
-    return ReadThrough(*const_cast<ContentProvider*>(r.provider), record->path, &pakKind, err);
+    return ReadThrough(*const_cast<ContentProvider*>(r.provider), record->path, pakKind, err);
 }
 
 std::optional<std::vector<uint8_t>> ContentRegistry::Read(uint8_t kind,
@@ -429,7 +429,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::Read(uint8_t kind,
     Resolution r = ResolveInternal(Find(kind, norm), kind, norm, err);
     if (!r.provider)
         return std::nullopt;
-    return ReadThrough(*const_cast<ContentProvider*>(r.provider), norm, &pakKind, err);
+    return ReadThrough(*const_cast<ContentProvider*>(r.provider), norm, pakKind, err);
 }
 
 std::optional<std::vector<uint8_t>> ContentRegistry::ReadPath(const std::string& path,
@@ -448,17 +448,10 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadPath(const std::string&
         for (ContentProvider& p : *list) {
             if (!p.enabled)
                 continue;
-            for (const tour::PakAssetKind kind : {tour::PakAssetKind::Texture,
-                                                  tour::PakAssetKind::Sound,
-                                                  tour::PakAssetKind::Shader,
-                                                  tour::PakAssetKind::AudioGraph,
-                                                  tour::PakAssetKind::StateMachine,
-                                                  tour::PakAssetKind::NavMesh,
-                                                  tour::PakAssetKind::Shape,
-                                                  tour::PakAssetKind::Anim}) {
+            for (const auto kind : tour::kPakVfsKinds) {
                 if (!ProviderServes(p, norm, kind))
                     continue;
-                return ReadThrough(p, norm, &kind, err);
+                return ReadThrough(p, norm, kind, err);
             }
         }
     }
@@ -592,14 +585,7 @@ std::vector<std::string> ContentRegistry::ListPathsUnder(const std::string& pref
     const auto addPakReader = [&](const PakReader& reader) {
         // The VFS-addressable kinds (pak.h's interop contract) — the
         // same set PakBackend::ListDir unions.
-        for (const PakAssetKind kind : {PakAssetKind::Texture,
-                                        PakAssetKind::Sound,
-                                        PakAssetKind::Shader,
-                                        PakAssetKind::AudioGraph,
-                                        PakAssetKind::StateMachine,
-                                        PakAssetKind::NavMesh,
-                                        PakAssetKind::Shape,
-                                        PakAssetKind::Anim}) {
+        for (const auto kind : tour::kPakVfsKinds) {
             for (const PakTocEntry* e : reader.BlobsOfKind(kind)) {
                 const std::string& p = e->path;
                 if (p.size() <= prefixSlash.size() ||
@@ -714,43 +700,26 @@ bool ContentRegistry::ProviderServes(ContentProvider& p,
 
 std::optional<std::vector<uint8_t>> ContentRegistry::ReadThrough(ContentProvider& p,
                                                                  const std::string& norm,
-                                                                 const tour::PakAssetKind* kind,
+                                                                 tour::PakAssetKind kind,
                                                                  std::string& err) {
     err.clear();
     if (p.type == ContentProvider::Type::Loose)
         return p.loose ? p.loose->TryRead(norm) : std::nullopt;
-    // The resident backend serves through its VFS surface (the
-    // kind-appropriate bytes for the entry — PakBackend::TryRead).
-    if (p.backend)
-        return p.backend->TryRead(norm);
+    // The provider was chosen for this exact kind. An untyped lookup
+    // could return a different entry at the same path after adoption.
+    if (p.backend) {
+        const auto& reader = p.backend->Reader();
+        const auto* entry = reader.Find(kind, norm);
+        if (!entry)
+            return std::nullopt;
+        return tour::PakServeVfsBytes(kind, reader.Payload(*entry), norm);
+    }
     smvk::PakPager* pager = PagerOf(p);
     if (!pager) {
         err = "the content pak '" + p.name + "' failed: " + p.openError;
         return std::nullopt;
     }
-    // The pager lane: the entry by kind (or any VFS-addressable
-    // kind for the path-only form), ONE positional page read.
-    const tour::PakTocEntry* entry = nullptr;
-    tour::PakAssetKind found = tour::PakAssetKind::Texture;
-    if (kind) {
-        entry = pager->Reader().Find(*kind, norm);
-        found = *kind;
-    } else {
-        for (const tour::PakAssetKind probe : {tour::PakAssetKind::Texture,
-                                               tour::PakAssetKind::Sound,
-                                               tour::PakAssetKind::Shader,
-                                               tour::PakAssetKind::AudioGraph,
-                                               tour::PakAssetKind::StateMachine,
-                                               tour::PakAssetKind::NavMesh,
-                                               tour::PakAssetKind::Shape,
-                                               tour::PakAssetKind::Anim}) {
-            entry = pager->Reader().Find(probe, norm);
-            if (entry) {
-                found = probe;
-                break;
-            }
-        }
-    }
+    const auto* entry = pager->Reader().Find(kind, norm);
     if (!entry)
         return std::nullopt; // a miss: the caller composes the form
     std::string perr;
@@ -759,7 +728,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadThrough(ContentProvider
         err = perr; // a corrupt page names its path — loud + terminal
         return std::nullopt;
     }
-    return tour::PakServeVfsBytes(found, page.bytes(), norm);
+    return tour::PakServeVfsBytes(kind, page.bytes(), norm);
 }
 
 uint64_t ContentRegistry::PathKey(uint8_t kind, const std::string& norm) const {

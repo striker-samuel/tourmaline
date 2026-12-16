@@ -14,9 +14,8 @@ bool GeometryBackendRegistry::IsAvailable(GeometryBackendKind kind) noexcept {
     case GeometryBackendKind::GpuSceneIndexed:
         return true;
     // Task/mesh needs mesh-shader support + its own adapter (the
-    // WorldRenderer path is not yet wrapped). ComputeFilter is constructible
-    // but its retired shaders have not been recovered/ported yet. Both
-    // report unavailable until their adapters land.
+    // WorldRenderer path is not yet wrapped). ComputeFilter has shader
+    // sources and a constructible adapter, but no host dispatch yet.
     case GeometryBackendKind::GpuSceneTaskMesh:
     case GeometryBackendKind::ComputeFilter:
         return false;

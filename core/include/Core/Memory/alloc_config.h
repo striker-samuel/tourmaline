@@ -234,9 +234,3 @@ struct MemCliOverrides {
 void ApplyMemCliOverrides(const MemCliOverrides& o);
 
 } // namespace tour::config
-
-// COMPAT (the boundary audit): the allocator CONFIG block is engine-
-// owned and lives in tour::config; the smvk aliases keep the
-// existing call sites compiling through the migration.
-namespace smvk::mem::config {
-} // namespace smvk::mem::config

@@ -254,8 +254,9 @@ bool smvk::VulkanResourceManager::BuildOpacityMicromaps(
         OmmPush push{ indexes->deviceAddress, shading->deviceAddress,
             input.dataAddress, g.firstIndex, g.baseVertex, g.indexCount / 3u,
             g.opacityTextureIndex, g.opacityFactor, g.opacityCutoff };
+        // The shared layout declares one overlapping range for every stage.
         vkCmdPushConstants(cmd, defaultPipeLayout,
-            VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+            VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (push.triangleCount + 63u) / 64u, 1, 1);
         // The compute writes become visible to the micromap builder's
         // specialized read access, not merely to another shader load.

@@ -171,10 +171,3 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world);
 }
 
 } // namespace tour
-
-// COMPAT: the static-geometry registration lives in tour::gfx; the namespace
-// ALIAS keeps the existing tour::* spellings (GfxRenderer, WorldRenderer,
-// gpu_scene_raster_geometry) resolving while call sites migrate to the
-// gpu_scene_static surface. Retire it as consumers move off it.
-namespace smvk {
-}

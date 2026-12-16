@@ -756,6 +756,12 @@ struct UploadStreamer {
     bool ensureShardRing(ThreadUploadState& st);
     VkDeviceSize allocFromRing(ThreadUploadState& st, VkDeviceSize size, VkDeviceSize alignment);
     void ensureCmd(ThreadUploadState& st);
+    void finishBufferCopy(ThreadUploadState& st,
+                          const Buffer& dst,
+                          VkDeviceSize offset,
+                          VkDeviceSize bytes,
+                          VkPipelineStageFlags2 stages,
+                          VkAccessFlags2 access);
     void recordSubmittedRange(ThreadUploadState& st);
     void submitState(ThreadUploadState& st, bool waitOldestIfFull = true);
     // Submit a transfer-queue batch. When the upload queue is distinct
@@ -1402,8 +1408,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // from the handle index (index / ::tour::config::kShardCapacity), matching the pool
     // shard that owns the object. Writes only touch the owning thread's
     // shard; Snapshot/Commit iterate all shards when quiescent.
-    std::unordered_map<uint64_t, ImageGlobalSyncState> imageSyncShards_[::tour::config::kNumPoolShards];
-    std::unordered_map<uint64_t, BufferGlobalSyncState> bufferSyncShards_[::tour::config::kNumPoolShards];
+    std::unordered_map<uint64_t, ImageGlobalSyncState>
+        imageSyncShards_[::tour::config::kNumPoolShards];
+    std::unordered_map<uint64_t, BufferGlobalSyncState>
+        bufferSyncShards_[::tour::config::kNumPoolShards];
     static uint32_t SyncShard(uint32_t globalIndex) noexcept {
         return globalIndex / ::tour::config::kShardCapacity;
     }
@@ -1716,6 +1724,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // query per slot per flight, read back on frame retire (slot validity
     // in primitiveCountValid_). Populated alongside the timestamp pools.
     VkQueryPool primitiveCountPools_[smvk::limits::MaxFramesInFlight]{};
+    uint32_t primitiveWritten_[smvk::limits::MaxFramesInFlight]{};
     bool primitiveCountSupported_ = false;
     uint64_t lastPrimitiveCounts_[kPrimitiveCountSlots] = {};
     bool primitiveCountValid_[kPrimitiveCountSlots] = {};
@@ -1725,6 +1734,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // Regular (vertex-shader) primitive-count query pools for the indexed
     // path. Same slot readback contract as the mesh query above.
     VkQueryPool primitiveCountRegularPools_[smvk::limits::MaxFramesInFlight]{};
+    uint32_t regularWritten_[smvk::limits::MaxFramesInFlight]{};
     bool primitiveCountRegularSupported_ = false;
     uint64_t lastPrimitiveCountsRegular_[kPrimitiveCountSlots] = {};
     bool primitiveCountValidRegular_[kPrimitiveCountSlots] = {};
@@ -2023,6 +2033,8 @@ bool SupportsMultiDrawIndirect();
 // (taskShader + meshShader features). Gates the mesh-shader gfx
 // filter path; the compute+indexed CPU fallback stays otherwise.
 bool SupportsMeshShaders();
+// Shared by resource uploads and render-graph barrier lowering.
+VkPipelineStageFlags2 ToVkStage(PipelineStage stage);
 uint32_t GetVkTransferQueueFamily();
 
 }; // namespace smvk

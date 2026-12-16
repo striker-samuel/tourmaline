@@ -2,9 +2,13 @@
 
 > **Current status (2026-12-16):** the architecture was accepted and the core
 > compiled graph, Plan-driven executor, cache/prewarm, and declaration reuse
-> landed in #401 (`506cf596`). Renderer declaration/update separation, ASAP
-> scheduling, warming additional permutations, and full GPU validation remain
-> open; see the active checklist in `TODO.md`. The 32-byte BDA push ABI and
+> landed in #401 (`506cf596`). The executor records passes in topological order.
+> Independent chains may revisit a batch, so `Plan::beforePass` schedules each
+> import or transition once, before the first recorded pass of its access group.
+> The batch schedule below remains the target for ASAP reordering.
+> Renderer declaration/update separation, ASAP scheduling, warming additional
+> permutations and full GPU validation remain open. See the active checklist
+> in `TODO.md`. The 32-byte BDA push ABI and
 > Vulkan binder are still design, not runtime implementation.
 
 Status at the original RFC review: architecture decisions supplied by

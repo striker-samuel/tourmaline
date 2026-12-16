@@ -60,13 +60,14 @@ struct EmitterState {
 
 struct CachedClip {
     tour::ClipHandle clip{};
-    bool pinned = false; // an explicit PrefetchSound pin
+    uint32_t pins = 0; // one per successful ProjectScenes::Prefetch
 };
 
 struct ActiveVoice {
     tour::VoiceHandle voice{};
     EmitterKey emitter{}; // stops when the emitter dies
     float gainMul = 1.0f; // PlaySound's gain multiplier
+    uint64_t soundId = 0;
 };
 
 class AudioRuntimeElement final : public tour::IAppElement {
@@ -139,7 +140,6 @@ class AudioRuntimeElement final : public tour::IAppElement {
             return;
         if (!EnsureScenes())
             return;
-        app::ProjectScenes& scenes = *m_scenes;
         const ListenerPose listener = ResolveListener();
         // The ENVIRONMENTAL ROOM evaluation (docs/audio_graph.md): the
         // listener's coverage over every authored audio room drives the
@@ -170,7 +170,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
                 continue;
             const EmitterKey key{e.owner, e.clusterNode};
             liveEmitters.insert(key);
-            const ::tour::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+            const ::tour::AudioSourceRow* row =
+                FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
             if (row)
                 UpdateEmitter(*world, key, &row->source, e.mergedNode, listener);
         }
@@ -188,13 +189,14 @@ class AudioRuntimeElement final : public tour::IAppElement {
                     ++it;
             }
         }
-        // Drop voices whose emitters vanished (the same test — the
-        // ACTIVE list, not the autoplay slots).
+        // A one-shot may finish while its emitter is still alive.
         {
             auto it = m_voices.begin();
             while (it != m_voices.end()) {
                 if (liveEmitters.count(it->emitter) == 0) {
                     m_host.m_audio.Stop(it->voice);
+                    it = m_voices.erase(it);
+                } else if (!m_host.m_audio.IsVoicePlaying(it->voice)) {
                     it = m_voices.erase(it);
                 } else
                     ++it;
@@ -206,6 +208,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
         // ProjectScenes'; this is the decoded side).
         {
             std::unordered_set<uint64_t> referenced;
+            for (const ActiveVoice& voice : m_voices)
+                referenced.insert(voice.soundId);
             for (size_t ci = 0; ci < world->pages.size(); ++ci) {
                 tour::WorldPage* cluster = world->pages[ci].get();
                 if (!cluster)
@@ -218,14 +222,15 @@ class AudioRuntimeElement final : public tour::IAppElement {
             for (const tour::World::AudioSourceEntity& e : world->audioEntities) {
                 if (!e.alive || !e.owner)
                     continue;
-                const ::tour::AudioSourceRow* row = FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
+                const ::tour::AudioSourceRow* row =
+                    FindAudioSource(e.owner->m_hierarchy, e.clusterNode);
                 if (row)
                     for (const ::tour::AudioSoundRef& s : row->source.sounds)
                         if (s.soundId != 0)
                             referenced.insert(s.soundId);
             }
             for (auto& [id, cached] : m_clips) {
-                if (cached.pinned || referenced.count(id) != 0)
+                if (cached.pins || referenced.count(id) != 0)
                     continue;
                 if (cached.clip.valid())
                     m_host.m_audio.UnloadClip(cached.clip);
@@ -238,14 +243,16 @@ class AudioRuntimeElement final : public tour::IAppElement {
     // ---- the imperative surface --------------------------------------
 
     bool Prefetch(uint64_t soundId, std::string& err) {
+        if (!EnsureScenes()) {
+            err = "audio scene service is unavailable";
+            return false;
+        }
         CachedClip& cached = m_clips[soundId];
         if (!cached.clip.valid() && !DecodeClip(soundId, cached.clip, err))
             return false;
-        cached.pinned = true;
-        // The byte-side pin rides ProjectScenes' counter (the pak-side
-        // ownership-aware prefetch; a missing scene layer is fine —
-        // the decoded pin above is the playback guarantee).
-        (void)m_scenes->Prefetch(soundId, err);
+        if (!m_scenes->Prefetch(soundId, err))
+            return false;
+        ++cached.pins;
         return true;
     }
 
@@ -253,18 +260,22 @@ class AudioRuntimeElement final : public tour::IAppElement {
         if (!EnsureScenes())
             return false;
         auto it = m_clips.find(soundId);
-        if (it == m_clips.end() || !it->second.pinned)
+        if (it == m_clips.end() || !it->second.pins || !m_scenes->Release(soundId))
             return false;
-        it->second.pinned = false;
-        (void)m_scenes->Release(soundId);
+        --it->second.pins;
         return true;
     }
 
     tour::VoiceHandle Play(tour::World& world,
-                                  uint32_t mergedNode,
-                                  uint64_t soundId,
-                                  float gain,
-                                  std::string* err) {
+                           uint32_t mergedNode,
+                           uint64_t soundId,
+                           float gain,
+                           std::string* err) {
+        if (!EnsureScenes()) {
+            if (err)
+                *err = "audio scene service is unavailable";
+            return {};
+        }
         // Resolve the emitter: any live row whose merged node matches
         // (authored via pageMergedNodes, spawned via the registry).
         const EmitterKey key = FindEmitterByMergedNode(world, mergedNode);
@@ -293,12 +304,11 @@ class AudioRuntimeElement final : public tour::IAppElement {
         // The ROUTE: spatial emitters ride the environmental bus
         // (listener-driven rooms reverber them); 2D sources stay
         // direct (music/UI never unintentionally reverberate).
-        const tour::AudioRoute route = row->source.spatial
-                                                  ? tour::AudioRoute::WorldSfx
-                                                  : tour::AudioRoute::Direct;
+        const tour::AudioRoute route =
+            row->source.spatial ? tour::AudioRoute::WorldSfx : tour::AudioRoute::Direct;
         tour::VoiceHandle voice = m_host.m_audio.Play(cached.clip, vol, false, 1.0f, route);
         if (voice.valid())
-            m_voices.push_back(ActiveVoice{voice, key, std::max(gain, 0.0f)});
+            m_voices.push_back(ActiveVoice{voice, key, std::max(gain, 0.0f), soundId});
         return voice;
     }
 
@@ -389,12 +399,13 @@ class AudioRuntimeElement final : public tour::IAppElement {
     }
 
     EmitterKey FindEmitterByMergedNode(tour::World& world, uint32_t mergedNode) const {
+        if (mergedNode >= world.m_hierarchy.hierarchy.size())
+            return EmitterKey{nullptr, 0};
         for (size_t ci = 0; ci < world.pages.size(); ++ci) {
             tour::WorldPage* cluster = world.pages[ci].get();
-            if (!cluster)
+            if (!cluster || cluster->isDynamic || ci >= world.pageMergedNodes.size())
                 continue;
-            const auto& merged = ci < world.pageMergedNodes.size() ? world.pageMergedNodes[ci]
-                                                                   : std::vector<uint32_t>{};
+            const auto& merged = world.pageMergedNodes[ci];
             for (const ::tour::AudioSourceRow& row : cluster->m_hierarchy.tables.audioSources) {
                 const uint32_t m = row.node < merged.size() ? merged[row.node] : UINT32_MAX;
                 if (m == mergedNode)
@@ -415,7 +426,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
                        const ::tour::SceneAudioSource* def,
                        uint32_t mergedNode,
                        const ListenerPose& listener) {
-        if (!def || mergedNode == UINT32_MAX || mergedNode >= world.m_hierarchy.globalTransform.size())
+        if (!def || mergedNode == UINT32_MAX ||
+            mergedNode >= world.m_hierarchy.globalTransform.size())
             return;
         EmitterState& state = m_emitters[key];
         const glm::vec3 pos = glm::vec3(world.m_hierarchy.globalTransform[mergedNode][3]);
@@ -428,16 +440,15 @@ class AudioRuntimeElement final : public tour::IAppElement {
             if (slot.soundId != 0) {
                 std::string err;
                 CachedClip& cached = m_clips[slot.soundId];
-                if (!cached.clip.valid() && DecodeClip(slot.soundId, cached.clip, err)) {
+                if (cached.clip.valid() || DecodeClip(slot.soundId, cached.clip, err)) {
                     // Spatial emitters ride the environmental bus (the
                     // listener's room coverage reverber them).
-                    state.autoplayVoice =
-                        m_host.m_audio.Play(cached.clip,
-                                            std::clamp(def->volume * slot.gain, 0.0f, 1.0f),
-                                            slot.loop,
-                                            1.0f,
-                                            def->spatial ? tour::AudioRoute::WorldSfx
-                                                         : tour::AudioRoute::Direct);
+                    state.autoplayVoice = m_host.m_audio.Play(
+                        cached.clip,
+                        std::clamp(def->volume * slot.gain, 0.0f, 1.0f),
+                        slot.loop,
+                        1.0f,
+                        def->spatial ? tour::AudioRoute::WorldSfx : tour::AudioRoute::Direct);
                     if (state.autoplayVoice.valid())
                         std::cerr << "[Audio] autoplay: node " << mergedNode << " -> sound 0x"
                                   << std::hex << slot.soundId << std::dec
@@ -482,7 +493,8 @@ class AudioRuntimeElement final : public tour::IAppElement {
             m_host.m_audio.SetVoiceSpatial(voice, v, pan);
         };
         if (state.autoplayVoice.valid()) {
-            const ::tour::AudioSoundRef* slot = !def->sounds.empty() ? &def->sounds.front() : nullptr;
+            const ::tour::AudioSoundRef* slot =
+                !def->sounds.empty() ? &def->sounds.front() : nullptr;
             apply(state.autoplayVoice, slot ? slot->gain : 1.0f);
             // Retire a finished one-shot autoplay (looping ones stay).
             if (!m_host.m_audio.IsVoicePlaying(state.autoplayVoice))
@@ -517,8 +529,7 @@ class AudioRuntimeElement final : public tour::IAppElement {
             tour::WorldPage* cluster = world.pages[ci].get();
             if (!cluster || cluster->isDynamic)
                 continue; // authored rooms only (v1)
-            for (const tour::AudioRoomRow& row :
-                 cluster->m_hierarchy.tables.audioRooms)
+            for (const tour::AudioRoomRow& row : cluster->m_hierarchy.tables.audioRooms)
                 if (row.room.enabled)
                     rooms.push_back({cluster, ci, row.node, &row.room});
         }
@@ -550,8 +561,7 @@ class AudioRuntimeElement final : public tour::IAppElement {
             if (m == UINT32_MAX || m >= world.m_hierarchy.globalTransform.size())
                 continue;
             const tour::SpatialVolumeBox box =
-                tour::VolumeBoxFromGlobalTransform(
-                    world.m_hierarchy.globalTransform[m]);
+                tour::VolumeBoxFromGlobalTransform(world.m_hierarchy.globalTransform[m]);
             if (!box.Valid())
                 continue; // degenerate/flat: covers nothing
             anyShape = true;
@@ -617,13 +627,14 @@ class AudioRuntimeElement final : public tour::IAppElement {
                 m_rt = std::make_shared<ProjectRuntime>(std::move(*rt));
             }
         }
-        m_scenes = std::make_unique<ProjectScenes>(*m_rt, m_vfs);
-        if (!m_scenes->Valid()) {
+        auto scenes = std::make_unique<ProjectScenes>(*m_rt, m_vfs);
+        if (!scenes->Valid()) {
             m_sceneInitFailed = true;
-            std::cerr << "[Audio] the project's paks did not open: " << m_scenes->OpenError()
+            std::cerr << "[Audio] the project's paks did not open: " << scenes->OpenError()
                       << " - the audio layer no-ops\n";
             return false;
         }
+        m_scenes = std::move(scenes);
         if (m_session)
             std::cerr << "[Audio] session shared with the launch (" << m_rt->PakNames().size()
                       << " pak provider(s),"
@@ -655,16 +666,16 @@ class AudioRuntimeElement final : public tour::IAppElement {
 } // namespace
 
 std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
-                                                      const std::string& tappPath,
-                                                      std::shared_ptr<tour::World*> worldHandle,
-                                                      tour::WorldRenderer* renderer) {
+                                                    const std::string& tappPath,
+                                                    std::shared_ptr<tour::World*> worldHandle,
+                                                    tour::WorldRenderer* renderer) {
     return std::make_shared<AudioRuntimeElement>(host, tappPath, std::move(worldHandle), renderer);
 }
 
 std::shared_ptr<tour::IAppElement> MakeAudioRuntime(tour::App& host,
-                                                      std::shared_ptr<ProjectRuntime> session,
-                                                      std::shared_ptr<tour::World*> worldHandle,
-                                                      tour::WorldRenderer* renderer) {
+                                                    std::shared_ptr<ProjectRuntime> session,
+                                                    std::shared_ptr<tour::World*> worldHandle,
+                                                    tour::WorldRenderer* renderer) {
     return std::make_shared<AudioRuntimeElement>(
         host, std::move(session), std::move(worldHandle), renderer);
 }
@@ -684,10 +695,10 @@ bool ReleaseSound(uint64_t soundId) {
 }
 
 tour::VoiceHandle PlaySound(tour::World& world,
-                                   uint32_t emitterNode,
-                                   uint64_t soundId,
-                                   float gain,
-                                   std::string* err) {
+                            uint32_t emitterNode,
+                            uint64_t soundId,
+                            float gain,
+                            std::string* err) {
     std::lock_guard<std::mutex> lock(AudioRuntimeElement::SingletonMutex());
     AudioRuntimeElement* inst = AudioRuntimeElement::Instance();
     return inst ? inst->Play(world, emitterNode, soundId, gain, err) : tour::VoiceHandle{};

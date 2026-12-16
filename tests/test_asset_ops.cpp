@@ -353,16 +353,13 @@ void TestVirtualFolderLocation() {
     Check(!editor::AssetBrowserAtProjectRoot(root, root + "/content"), "browser.content.not-root");
     Check(!editor::AssetBrowserAtProjectRoot("", ""), "browser.no-project.not-root");
 
-    Check(editor::ShowAssetBrowserCollectionFolders(root, root, false, false),
-          "browser.virtual.root");
-    Check(!editor::ShowAssetBrowserCollectionFolders(root, root + "/content", false, false),
+    Check(editor::ShowAssetBrowserCollectionFolders(root, root, false), "browser.virtual.root");
+    Check(!editor::ShowAssetBrowserCollectionFolders(root, root + "/content", false),
           "browser.virtual.content-hidden");
-    Check(!editor::ShowAssetBrowserCollectionFolders(root, root + "/content/models", false, false),
+    Check(!editor::ShowAssetBrowserCollectionFolders(root, root + "/content/models", false),
           "browser.virtual.nested-hidden");
-    Check(!editor::ShowAssetBrowserCollectionFolders(root, root, true, false),
+    Check(!editor::ShowAssetBrowserCollectionFolders(root, root, true),
           "browser.virtual.gltf-expanded-hidden");
-    Check(!editor::ShowAssetBrowserCollectionFolders(root, root, false, true),
-          "browser.virtual.tour-expanded-hidden");
 }
 
 void TestAssetBrowserHiddenArtifacts() {

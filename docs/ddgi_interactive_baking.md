@@ -1,63 +1,58 @@
 # Interactive DDGI page baking
 
 ## Runtime
-The current change uses existing resident convex/regular baked GI as the last
-cascade. Fine and coarse dynamic fields replace (not add to) the base, and the
-outer dynamic cascade fades to that base at all faces and its radial limit.
-The baked source must be loaded and enabled. Sky is the last fallback. The
-existing Baked mode remains the RT-independent mode.
 
-## GPU baking foundation
-`ddgi_bake_pages.h` provides a renderer-independent dirty-page queue; the
-`ddgi_bake_service.h` adapter records a full fixed-world DDGI iteration
-using the existing trace/blend passes. A page is a bounded Volume; do not
-allocate all world pages as dynamic scratch. Reuse a bounded pool of working
-volumes and retain separate immutable published page payloads.
+In DDGI mode the two scrolling cascades blend into published world-space
+pages at the outer grid faces. Devices without ray queries can read pages
+and fall back to sky IBL when none are loaded. Tracing and baking require
+a ready TLAS and hardware ray queries.
 
-Suggested initial editor tuning (not benchmark results): 8x8x8 probes per page,
-2 m spacing, 64 rays per iteration, one page iteration per frame; tune against
-GPU timestamps, with pause during camera interaction if over budget. Use the
-same lattice spacing and shared border coordinates for neighboring pages.
+The strength slider blends the existing diffuse ambient with the combined
+page and live field. Zero preserves the original ambient on both device
+paths. Raw irradiance and cascade debug views show coverage independently
+of strength, including on devices that can only sample published pages.
 
-## Integration (shipped)
-- **Editor dirty bounds** — `EditorApp::AutosaveTour` (the universal scene-changed
-  signal every `Do`/`PushDone`/`Undo`/`Redo` funnels through) invalidates the bake.
-  Coarse (all registered pages) for now; the per-node old+new world-AABB expansion
-  via `bake_inputs.h` is the follow-up.
-- **Work pool + fence completion** — one fixed-grid iteration per frame into a
-  single reusable working `Volume`; a converged page downloads its history
-  through `SubmitAsyncDownloadDataFromBuffers` (which submits behind the graphics
-  timeline point), so completion is fence-gated.
-- **Immutable publication** — `PublishBakedPage` uploads a converged page into
-  fresh, never-rewritten buffers and swaps it into the baked-page descriptor list,
-  replacing any same-key page. The dynamic ping-pong history is never sampled.
-- **Persistence + non-RT loading** — `ddgi_bake_page.h` (versioned world-space
-  page payload + `BakePageHash64` scene/env digests); the bake driver writes
-  `<x>_<y>_<z>.ddgipage` blobs + `ddgimanifest`; `LoadBakedDdgiPages` loads them
-  as immutable buffers and `DdgiSampleBakedPages` samples them on non-RT devices
-  (`bakedEnabled` fallback in `default_lit_body.hlsli`).
-- **Page table + reader** — the baked pages are a second `DdgiVolumeDesc[]`
-  published through `DdgiParams.bakedPages/bakedPageCount/bakedEnabled`.
-- **Editor UI** — GI panel: enable toggle, "Register scene pages" (scene AABB →
-  page keys), idle/baking progress. `SetBakeOutputDir` selects the persistence
-  target (empty = in-memory only).
+## Editor and scheduling
 
-## Remaining / follow-up (not required for the foundation to run)
-- Cross-page border/bounce continuity: adjacent pages share the border probe
-  plane, but each page's border probes are traced independently (E_indirect +
-  relocation differ), so the seam needs either a shared-lattice redesign or
-  cross-page blending — deferred (research).
-- Cook fold into the pak: the bake driver writes `.ddgipage` blobs + a manifest
-  to the bake output dir and injects them into the runtime dynamic cluster; the
-  full PAK embedding (so pages survive a restart) still needs the cook pipeline
-  to stage `gi/<scene>.ddgimanifest` + the page blobs.
-- GPU verification test (bake -> async download -> publish on a real device)
-  and editor frame-time / bake-convergence measurement.
+- Use the GI panel to register the scene bounds, select the iteration budget
+  and enable baking. The renderer processes one full iteration each frame.
+  One working volume stays on the same page until convergence. Its grid
+  has 8 × 8 × 8 probes at 2 m spacing, with 64 rays per probe per iteration.
+- `EditorApp::InvalidateBakeForEdit` approximates transform edits with a
+  buffered world-space sphere. The renderer expands the region for probe
+  reach. Other edits and unknown bounds invalidate the queue. Exact old
+  and new bounds for long moves remain open.
+- After the last iteration, `DownloadDataFromBuffers` blocks until the copy
+  completes. An intervening edit discards that result. Recording, download
+  or allocation failures leave work pending. Progress counts published
+  pages, independent of optional disk output.
+- Loaded and registered pages share a limit of 512 unique keys. A warning
+  reports partial coverage. Pool growth appends buffer pairs, keeping
+  earlier addresses valid. Both slots of a page descriptor point to its
+  published data, separate from the working volume.
 
-Shipped since the foundation: per-node dirty-AABB expansion for transform
-edits (material/light/global fall back to invalidate-all), budget + dirty-page
-counters in the editor UI, and page injection into the world's dynamic cluster
-on publish.
+## Persistence and compatibility
+
+`WriteBakedPage` injects the page and manifest into the world. Setting
+`SetBakeOutputDir` or `TOURMALINE_DDGI_BAKE` also requests disk output
+as `<x>_<y>_<z>.ddgipage` and `ddgimanifest`. The loader reads
+`gi/<scene>.ddgimanifest` and its listed paths from world bake payloads.
+Staging these files in a cooked pak remains open.
+
+The 120-byte page header uses its former reserved word for the transport
+configuration fingerprint. **Rebake pages with missing fingerprints.**
+The loader checks the grid, nearby mesh and material data, environment,
+static lights, ray settings and algorithm revision. Iteration count is a
+quality setting. Worlds that discard CPU mesh uploads contribute mesh
+identity, bounds and counts instead of full vertex and index bytes.
+Changing geometry while preserving that metadata can escape detection.
+
+## Open work
+
+- Neighboring pages trace shared border probes independently. Check seams
+  and cross-page feedback before relying on continuity.
+- Measure frame time during readback, convergence, page lookup cost and
+  GPU memory use. See [validation](ddgi_correctness_validation.md).
 
 The adapter remains a foundation, not a complete editor service or a new cooked
 asset format. The current DDGI transport uses compact material approximations.

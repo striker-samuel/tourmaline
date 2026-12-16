@@ -68,7 +68,3 @@ template <typename T> using TransientVector = std::vector<T, LinearAllocatorSTL<
 template <typename T> using UploadInFlightVector = std::vector<T, LinearAllocatorSTL<T>>;
 
 } // namespace tour
-// COMPAT (the boundary audit): LinearAllocatorSTL + the arena vectors
-// live in tour::mem; the smvk aliases keep call sites compiling.
-namespace smvk::mem {
-} // namespace smvk::mem

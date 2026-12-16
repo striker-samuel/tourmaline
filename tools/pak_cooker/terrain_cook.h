@@ -13,8 +13,6 @@
 namespace tour {
 struct WorldPage;
 }
-namespace smvk {
-}
 
 #include <Engine/Asset/pak.h>
 

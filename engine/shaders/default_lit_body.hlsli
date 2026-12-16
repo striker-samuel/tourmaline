@@ -1740,16 +1740,19 @@ float envVis = 1.0f;
     // diffuse owner at a time: DDGI composes over the existing slice,
     // never adds a second full term. Skipped for blend materials (no
     // diffuse lobe) and for points outside/without a valid probe.
-    // ddgiDebug (FrameUniforms) = 1 renders the raw probe irradiance E
+    // DdgiParams.debug = 1 renders the raw probe irradiance E
     // (HDR, no albedo) so the field is directly visible — magenta = the
     // point is outside every volume / no valid probe (sky fallback).
     // ---------------------------------------------------------------
     const DdgiParams ddgiParams = frame.ddgiParams.Get();
-    if (ddgiParams.enabled != 0u)
+    if (ddgiParams.enabled != 0u || ddgiParams.bakedEnabled != 0u)
     {
+        // With no live cascades the guarded samplers return zero coverage.
+        // Apply strength once, after choosing the probe field at this pixel.
         const DdgiSampleResult ddgi =
             DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, N);
-        const float dynamicWeight = saturate(ddgiParams.strength) *
+        const float strength = saturate(ddgiParams.strength);
+        const float dynamicWeight =
             DdgiOuterWeight(ddgiParams, frame.cameraPos, IN.worldPos) * ddgi.valid;
         if (ddgiParams.debug == 1u)
         {
@@ -1785,10 +1788,9 @@ float envVis = 1.0f;
                     valid = 1.0f;
                 }
             }
-            else if (giSource != 0u)
+            if (valid == 0.0f && giSource != 0u)
             {
-                // No baked pages: keep the old regular baked-GI base so the
-                // far region still reads (matches the previous behaviour).
+                // The regular baked-GI base also covers gaps between pages.
                 E = bakedE;
                 valid = 1.0f;
             }
@@ -1831,6 +1833,7 @@ float envVis = 1.0f;
         }
         if (!isBlendMat)
         {
+            float3 ddgiTarget = ambient;
             // Far cascade: the baked pages (when present) are the base the
             // dynamic field fades into at the coarse cascade's outer faces.
             // Near the camera dynamicWeight -> 1 and the dynamic field wins;
@@ -1842,7 +1845,7 @@ float envVis = 1.0f;
                 if (page.valid > 0.0f)
                 {
                     const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
-                    ambient = pageAmbient;
+                    ddgiTarget = pageAmbient;
                 }
             }
             // debug==4 (DdgiBakedOnly): force the baked field to be the SOLE
@@ -1851,7 +1854,7 @@ float envVis = 1.0f;
             if (dynamicWeight > 0.0f && ddgiParams.debug != 4u)
             {
                 const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
-                ambient = lerp(ambient, ddgiAmbient, dynamicWeight);
+                ddgiTarget = lerp(ddgiTarget, ddgiAmbient, dynamicWeight);
 
                 // DDGI rough-specular fallback: an uncovered pixel (no cubemap
                 // probe) would mirror the UNOCCLUDED analytic sky — far too bright
@@ -1871,31 +1874,18 @@ float envVis = 1.0f;
                             const float3 ddgiSpecCol = ddgiSpec.irradiance / PI
                                 * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
                             ambientSpec = lerp(ambientSpec, ddgiSpecCol,
-                                dynamicWeight * roughW);
+                                strength * dynamicWeight * roughW);
                         }
                     }
                 }
             }
-        }
-
-    }
-    else if (ddgiParams.bakedEnabled != 0u)
-    {
-        // Non-RT DDGI fallback: no hardware ray queries, so the dynamic field
-        // never ran (enabled==0). Sample the IMMUTABLE baked-page field as the
-        // diffuse owner instead — the same one-owner, strength-weighted blend.
-        const DdgiSampleResult page =
-            DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
-        if (!isBlendMat && page.valid > 0.0f)
-        {
-            const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
-            ambient = lerp(ambient, pageAmbient, saturate(ddgiParams.strength));
+            ambient = lerp(ambient, ddgiTarget, strength);
         }
     }
 
     // ---------------------------------------------------------------
     // Screen-adaptive screen-space probes (#410): the lit body samples the tile-grid
-    // irradiance image traced through the SDF, as the diffuse ambient owner.
+    // irradiance image traced with hardware ray queries as the diffuse ambient owner.
     // The image stores E (the cosine-weighted hemispherical irradiance), so
     // the diffuse term is kD * baseColor * E/pi, the DDGI convention.
     // ssProbesDebug = 1 renders the raw field (HDR, no albedo), the DDGI debug

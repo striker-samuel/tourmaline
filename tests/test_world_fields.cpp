@@ -645,6 +645,33 @@ static void TestResidencyChurnAndSeams() {
 // 5) Hysteresis protection + coarsest-LOD last-resort liveness
 // ---------------------------------------------------------------------------
 static void TestEvictionPolicy() {
+    // Unprotected single-LOD demand eviction must work without the
+    // proactive sweep. Negative cache entries age out independently.
+    for (bool empty : {false, true}) {
+        wf::WorldFieldSystem sys;
+        wf::WorldFieldStreamingPolicy policy{};
+        policy.maxBrickLoadsPerFrame = 8;
+        policy.proactiveEvictFrames = 0;
+        policy.evictHysteresisFrames = 1;
+        policy.protectCoarsestLod = false;
+        sys.SetStreamingPolicy(policy);
+        wf::WorldFieldDesc d{};
+        d.name = "SingleLod";
+        d.lodCount = 1;
+        d.tableDimX = d.tableDimY = d.tableDimZ = 2;
+        d.poolSlotsX = d.poolSlotsY = d.poolSlotsZ = 1;
+        LinearFieldSource source;
+        source.emptyBelowY = false;
+        source.emptyLod0 = empty;
+        sys.SetBrickSource(sys.RegisterField(d), &source);
+        sys.ComputeResidency(glm::vec3(0.0f), 1);
+        sys.ComputeResidency(glm::vec3(5000.0f), 3);
+        if (empty)
+            Check(sys.Stats().absentBricks == 8, "policy.negative-cache-expires");
+        else
+            Check(sys.Stats().evictions == 1, "policy.single-lod-demand-evicts");
+    }
+
     // ---- Hysteresis: aged-out-but-within-hysteresis residents are never
     // demand-evicted (requests skip gracefully instead); past it they are.
     {

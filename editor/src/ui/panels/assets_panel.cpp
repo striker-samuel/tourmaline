@@ -83,7 +83,6 @@ void EditorApp::DrawAssetsPanel() {
     const auto navigateAssetDirectory = [&](const std::string& path) {
         m_assetsDir = path;
         m_assetsExpandGltf.clear();
-        m_assetsExpandTour.clear();
         m_assetsFilter = 0;
         clearAssetSelection();
     };
@@ -212,15 +211,6 @@ void EditorApp::DrawAssetsPanel() {
         SameLineIfFits(btn.c_str());
         if (ImGui::SmallButton(btn.c_str())) {
             m_assetsExpandGltf.clear();
-            clearAssetSelection();
-        }
-    }
-    if (!m_assetsExpandTour.empty()) {
-        const std::string stem = fs::path(m_assetsExpandTour).stem().string();
-        const std::string btn = stem + " X##expandtour";
-        SameLineIfFits(btn.c_str());
-        if (ImGui::SmallButton(btn.c_str())) {
-            m_assetsExpandTour.clear();
             clearAssetSelection();
         }
     }
@@ -487,11 +477,6 @@ void EditorApp::DrawAssetsPanel() {
     // also feed the bake-asset collections below (kept in scope: the
     // collection branch reads them).
     std::unordered_map<std::string, std::string> guidByAbs;
-    // The reverse map (guid -> abs path): the .tour folder view resolves
-    // its bake refs (the tour's editorSet bake.*.guid keys) through the
-    // assetdb — moves/renames heal through the rescan.
-    std::unordered_map<std::string, std::string> absByGuid;
-    std::unordered_map<std::string, std::string> kindByGuid;
     std::vector<smvk::cache::AssetRecord> assetRows;
     if (m_assetDb.IsOpen()) {
         std::string derr;
@@ -499,58 +484,9 @@ void EditorApp::DrawAssetsPanel() {
             for (const auto& r : assetRows) {
                 const std::string abs = m_assetDb.ResolvePath(r.path);
                 guidByAbs[abs] = r.guid;
-                absByGuid[r.guid] = abs;
-                kindByGuid[r.guid] = r.kind;
             }
         }
     }
-    // A .tour with only hidden bake references remains a normal scene
-    // tile (not a folder containing just a back button + itself).
-    const auto visibleBakeRef = [&](const std::string& guid) {
-        const auto path = absByGuid.find(guid);
-        if (path == absByGuid.end())
-            return false;
-        const auto kind = kindByGuid.find(guid);
-        if (HideAssetBrowserFile(path->second, kind == kindByGuid.end() ? "" : kind->second))
-            return false;
-        std::error_code ec;
-        return fs::is_regular_file(path->second, ec) && !ec;
-    };
-    // The tour's bake-asset references (RecordBakeAssetsFromCook writes
-    // them; SaveEnvToDoc persists them into the tour): the editorSet
-    // guids the .tour folder view resolves through the assetdb. Tolerant
-    // — an unreadable/unref'd tour presents as a plain openable file.
-    auto tourBakeRefs = [](const std::string& tourAbs, std::vector<std::string>& out) {
-        // SaveTour writes the two bake-ref editorSet lines FIRST (right after
-        // the 2-line header), so read the head instead of the whole file. The
-        // guid is the value up to its first ';' (the value is ';'-padded).
-        std::ifstream f(tourAbs, std::ios::binary);
-        if (!f)
-            return;
-        constexpr size_t kHead = 4 * 1024;
-        std::string head;
-        head.resize(kHead);
-        f.read(head.data(), static_cast<std::streamsize>(head.size()));
-        head.resize(static_cast<size_t>(f.gcount()));
-        for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
-            size_t pos = 0;
-            while ((pos = head.find(key, pos)) != std::string::npos) {
-                const size_t v = head.find("-v", pos);
-                if (v == std::string::npos)
-                    break;
-                const size_t q = head.find('"', v + 2);
-                if (q == std::string::npos)
-                    break;
-                const size_t e = head.find(';', q + 1);
-                if (e == std::string::npos)
-                    break;
-                const std::string guid = head.substr(q + 1, e - q - 1);
-                if (!guid.empty() && guid.find('"') == std::string::npos)
-                    out.push_back(guid);
-                pos = e;
-            }
-        }
-    };
     // Entries: directories first, then files, both by name (skip
     // .meta sidecars + dotfiles).
     // FRAME-ARENA STRINGS (the App's pattern — Memory/arena.h): the
@@ -567,7 +503,6 @@ void EditorApp::DrawAssetsPanel() {
         bool dir = false;
         IconType icon{};
         bool gltf = false; // .gltf with a manifest: presents as folder
-        bool tour = false; // is a .tour file (bake-refs check deferred to open)
         bool back = false; // the expanded view's ".." tile
         // Drag-drop payload kinds ("" = not draggable).
         bool dragMesh = false;
@@ -601,8 +536,7 @@ void EditorApp::DrawAssetsPanel() {
         };
         if (m_assetsFilter != 0) {
             // The active collection view's leave tile (".." -> All).
-            // (The expanded glTF/tour views build their own back tiles
-            // in their branches below — no second one here.)
+            // The expanded glTF view builds its own back tile.
             Entry back{};
             back.name = "..";
             back.abs = put("vfolder://up");
@@ -610,10 +544,8 @@ void EditorApp::DrawAssetsPanel() {
             back.back = true;
             back.icon = IconType::Folder;
             dirs.push_back(back);
-        } else if (ShowAssetBrowserCollectionFolders(m_projectRoot,
-                                                     m_assetsDir,
-                                                     !m_assetsExpandGltf.empty(),
-                                                     !m_assetsExpandTour.empty())) {
+        } else if (ShowAssetBrowserCollectionFolders(
+                       m_projectRoot, m_assetsDir, !m_assetsExpandGltf.empty())) {
             // Only the project root shows collection tiles; keep them
             // ahead of real directories in the stable sort below.
             for (const VFolderDef& v : kVFolders) {
@@ -641,7 +573,6 @@ void EditorApp::DrawAssetsPanel() {
     // A glTF's derived assets (its manifest children), for BOTH the
     // expanded view and the collection filters.
     const std::string expandGltf = m_assetsExpandGltf;
-    const std::string expandTour = m_assetsExpandTour;
     auto manifestChildren =
         [&](const std::string& gltfAbs, int kindFilter, std::vector<Entry>& out) {
             smvk::assets::AssetManifest man;
@@ -776,45 +707,6 @@ void EditorApp::DrawAssetsPanel() {
         src.icon = IconType::Model;
         src.gltf = false; // inside the folder, double-click opens the source
         files.push_back(src);
-    } else if (!expandTour.empty()) {
-        // Expanded .tour: the SAME folder presentation, over the tour's
-        // BAKE ASSETS — the refs (RecordBakeAssetsFromCook) resolve
-        // through the assetdb (moves/renames heal through the rescan).
-        // The tour itself stays listed as the source tile: double-click
-        // OPENS it (isOpenable — the tour remains openable from the
-        // browser, nested inside its own folder view).
-        Entry back{};
-        back.name = "..";
-        back.abs = put(expandTour);
-        back.dir = true;
-        back.back = true;
-        back.icon = IconType::Folder;
-        dirs.push_back(back);
-        std::vector<std::string> bakeRefs;
-        tourBakeRefs(expandTour, bakeRefs);
-        for (const std::string& guid : bakeRefs) {
-            if (!visibleBakeRef(guid))
-                continue; // hidden or unavailable bake artifact
-            const auto git = absByGuid.find(guid);
-            std::error_code fec;
-            if (!fs::is_regular_file(git->second, fec) || fec)
-                continue;
-            Entry t{};
-            t.name = put(fs::path(git->second).filename().generic_string());
-            t.abs = put(git->second);
-            t.icon = (t.name.size() > 13 &&
-                      t.name.Str().compare(t.name.size() - 13, 13, ".cubemanifest") == 0)
-                         ? IconType::Env
-                         : IconType::GI;
-            files.push_back(std::move(t));
-        }
-        // The source itself: a plain openable .tour tile (double-click
-        // opens the scene — see the tile handler's isOpenable branch).
-        Entry src{};
-        src.name = put(fs::path(expandTour).filename().string());
-        src.abs = put(expandTour);
-        src.icon = IconTypeFor(src.name.Str(), false);
-        files.push_back(src);
     } else {
         for (fs::directory_iterator it(m_assetsDir, ec), end; !ec && it != end; it.increment(ec)) {
             if (ec)
@@ -828,7 +720,6 @@ void EditorApp::DrawAssetsPanel() {
             if (name.empty() || name[0] == '.')
                 continue;
             bool isGltf = false;
-            bool isTour = false;
             bool dragMesh = false;
             bool dragMaterial = false;
             IconType icon = IconTypeFor(name, isDir);
@@ -853,12 +744,6 @@ void EditorApp::DrawAssetsPanel() {
                     isGltf = smvk::assets::LoadAssetManifest(p.generic_string(), man, merr);
                     if (isGltf)
                         icon = IconType::Folder;
-                } else if (e == ".tour") {
-                    // A .tour lists as a plain openable file. Its bake-refs
-                    // check would need a full LoadTour parse (multi-MB scene
-                    // files) just to pick a folder icon, so it is deferred to
-                    // the double-click handler below.
-                    isTour = true; // mark "is a .tour file", not "has bake refs"
                 } else if (e == ".geometry" || e == ".mesh")
                     dragMesh = true;
                 else if (e == ".material")
@@ -870,7 +755,6 @@ void EditorApp::DrawAssetsPanel() {
                             isDir,
                             icon,
                             isGltf,
-                            isTour,
                             false, // back
                             dragMesh,
                             dragMaterial});
@@ -1102,10 +986,8 @@ void EditorApp::DrawAssetsPanel() {
                     m_assetsAnchor = e.abs.Str();
                 }
                 if (e.back) {
-                    // Leave the expanded glTF/tour folder OR the canon
-                    // collection view (".." -> All).
+                    // Leave the expanded glTF folder or collection view.
                     m_assetsExpandGltf.clear();
-                    m_assetsExpandTour.clear();
                     m_assetsFilter = 0;
                     clearAssetSelection();
                 } else if (e.gltf) {
@@ -1114,20 +996,6 @@ void EditorApp::DrawAssetsPanel() {
                     // .mesh asset; the glTF is the container/source).
                     m_assetsExpandGltf = e.abs.Str();
                     clearAssetSelection();
-                } else if (e.tour) {
-                    // Deferred bake-refs check: the listing never parses
-                    // tours, so resolve the clicked tour's bake refs now
-                    // (one LoadTour) to decide expand-vs-open.
-                    std::vector<std::string> refs;
-                    tourBakeRefs(e.abs.Str(), refs);
-                    if (std::any_of(refs.begin(), refs.end(), visibleBakeRef)) {
-                        m_assetsExpandTour = e.abs.Str();
-                        clearAssetSelection();
-                    } else if (!m_cookRunning) {
-                        OpenAnySceneFile(e.abs.Str());
-                    } else {
-                        Log("Assets: a cook is running - wait for it to finish.");
-                    }
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
                 } else if (isOpenable(e.abs.Str())) {
@@ -1306,7 +1174,6 @@ void EditorApp::DrawAssetsPanel() {
                     retarget(m_assetsAnchor);
                     retarget(m_assetsDir);
                     retarget(m_assetsExpandGltf);
-                    retarget(m_assetsExpandTour);
                     for (auto& path : m_assetsSelSet)
                         retarget(path);
                     m_assetInspectPath.clear();

@@ -11,7 +11,7 @@ using namespace tour;
 
 int main() {
     // Availability: the two live backends are constructible; the task/mesh
-    // adapter and the compute-filter shaders are not yet adapted/ported.
+    // adapter and the restored compute-filter shaders still need runtime wiring.
     assert(GeometryBackendRegistry::IsAvailable(GeometryBackendKind::CpuIndirect));
     assert(GeometryBackendRegistry::IsAvailable(GeometryBackendKind::GpuSceneIndexed));
     assert(!GeometryBackendRegistry::IsAvailable(GeometryBackendKind::GpuSceneTaskMesh));

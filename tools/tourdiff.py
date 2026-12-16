@@ -156,11 +156,11 @@ def main(argv=None):
                       + (f"  [{row['path']}]" if row.get("id") else ""))
             print(f"{sum(v for k, v in counts.items() if k != 'unchanged')} change(s)", file=sys.stderr)
         return 1 if has_diff else 0
+    except BrokenPipeError:
+        return 0
     except (tourinfo.InspectionError, DiffError, OSError, ValueError) as exc:
         print(f"tourdiff: {exc}", file=sys.stderr)
         return 2
-    except BrokenPipeError:
-        return 0
 
 
 if __name__ == "__main__":

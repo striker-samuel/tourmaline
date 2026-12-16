@@ -10,13 +10,15 @@ it.**
 
 ```
 MeshKey asset = project::meshes::Knight;      // which ASSET (project.h)
-MeshEntityHandle instance = world.SpawnMeshFromNode(rig, frame, parent);  // which INSTANCE
+MeshEntityHandle instance = world.SpawnMeshFromNode(rig, frame, UINT32_MAX);
 ```
 
-Handles are 64-bit generational (`EntityHandle<Tag>`), zero = invalid,
-destroy bumps the generation (stale copies fail validation forever),
-and they **survive scene rebuilds** — the resolve remaps the internal
-NodeId, never the handle.
+Handles are 64-bit generational values (`EntityHandle<Tag>`). Zero is
+invalid. A scene rebuild remaps the internal NodeId while the owning page
+is present. Destruction advances the generation and invalidates old handles.
+
+Mesh and audio spawning currently accepts only a root parent
+(`UINT32_MAX`). Passing another parent returns an empty handle.
 
 ## Mesh entities
 
@@ -31,10 +33,15 @@ handle)** pair, and the merged-scene rows are MIRRORS that the resolve tail
 re-establishes after every rebuild. `MeshEntityMeshIndex(handle)`
 resolves the current world index; `DestroyMesh` drops the rows + nodes.
 
+Detaching or unloading the mesh's source page retires the dependent mesh
+and its animator, even when a separate asset reference keeps the page in
+memory. If only a separate material page leaves, the mesh survives with
+its default material. Material handles are local to the page that owns them.
+
 `SpawnMesh(MeshKey)` — the typed-key lane — is LANDED end to end:
 `app::AssetManager::LoadMesh(project::meshes::X)` acquires the mesh's
 owning-scene carrier (the AssetStore), and
-`app::AssetManager::SpawnMesh(handle, frame, parent)` resolves the
+`app::AssetManager::SpawnMesh(handle, frame, UINT32_MAX)` resolves the
 handle's CURRENT world mesh row (fresh; a parked carrier has none) into
 the engine's row-driven `World::SpawnMesh(worldMeshIndex, ...)` — the
 shared spawn core behind `SpawnMeshFromNode`. Game code drives the

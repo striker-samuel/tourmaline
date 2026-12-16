@@ -82,8 +82,6 @@
 namespace tour {
 struct WorldPage;
 }
-namespace smvk {
-} // namespace smvk
 
 // (namespace/RHI boundary audit) the old GLOBAL `struct Scene;` fwd is
 // GONE: it declared a ::Scene distinct from tour::Scene and
@@ -95,10 +93,10 @@ inline constexpr int kTourVersion = 1;
 
 // Cook settings interchange is GONE: the export settings are a SCENE
 // NODE now (createNode -at exportSettings + setExportAttr verbs, the
-// payload in ::tour::TransformHierarchy::exportForNode / ::tour::SceneExportSettings — the WorldSettings
-// pattern). The old `cook` block + TourCook struct died with it: Cook.exe
-// reads the settings off the replayed scene (CLI flags still win); the
-// editor authors them on the auto-seeded singleton node.
+// payload in ::tour::TransformHierarchy::exportForNode / ::tour::SceneExportSettings — the
+// WorldSettings pattern). The old `cook` block + TourCook struct died with it: Cook.exe reads the
+// settings off the replayed scene (CLI flags still win); the editor authors them on the auto-seeded
+// singleton node.
 
 // Maya file node (the editor's image definition, promoted to a cooked
 // record): a texture source OUTSIDE the DAG with its sampling intent.
@@ -188,201 +186,201 @@ enum class Verb : uint8_t {
     SetNoLightmap,    // flag
     SetLightmap,      // flag (bake opt-in; default off, see ::tour::TransformHierarchy::lightmap)
     SetDitherCloseup, // flag (subtree dither on camera closeup)
-    SetVisibility,    // flag: hidden self state (hierarchical, see ::tour::TransformHierarchy::hidden)
+    SetVisibility, // flag: hidden self state (hierarchical, see ::tour::TransformHierarchy::hidden)
     SetCastsVolumetricShadow, // flag: the coarse fog-tile caster mark
                               // (self flag, see ::tour::TransformHierarchy::castsVolumetricShadow)
     SetIgnoreSdfBake,         // flag: SELF mark (per mesh node) excluding the node's
                               // mesh from the static-SDF sidecar bake (see
                               // ::tour::TransformHierarchy::ignoreSdfBake)
-    SetStatic,                // flag: static-subtree ROOT mark (::tour::TransformHierarchy::staticRoot —
-                              // frozen transforms after the initial build, mega-mesh
-                              // collapse eligibility; see Scene/static_merge.h)
-    Parent,                   // node2 = new parent (cluster node id)
-    CreateLight,              // node = PARENT cluster id; text = light name;
-                              // vec = local position; vec4 = (typeFloat [1=point,
-                              // 2=spot], intensity [cd], range [m, 0=inf],
-                              // innerConeDeg); number = outerConeDeg; flag =
-                              // static bake-only; node2 = shadow request (0/1)
-    SetLightAttr,             // node = target cluster id, or a created-light ref
-                              // (kCreateLightRefBase | k — see below); text = attr
-                              // ("color","intensity","range","inner","outer",
-                              // "static","shadow","name"); vec4 = color value;
-                              // number = scalar (cone angles in DEGREES); flag =
-                              // flag value; name = new name (attr "name" only)
-    CreateTerrain,            // node = PARENT cluster id; text = terrain name;
-                              // vec = local position (group origin corner); vec4 =
-                              // (size[m], res[samples/side], height[m], freq[1/m]);
-                              // number = noise seed; material = cluster material pool
-                              // index; node2 = tilesX | (tilesZ << 16) (tile split)
-    TerrainPaint,             // node = kCreateTerrainRefBase | k (k-th createTerrain);
-                              // text = op ("raise","lower","flatten","smooth"); vec4 =
-                              // (worldX, worldZ, radius, flattenTarget); number =
-                              // strength (m for raise/lower, 0..1 blend otherwise)
-    Delete,                   // Maya delete: file-stable node identity —
-                              // uuid PRIMARY (see SetUuid), name secondary,
-                              // numeric id as legacy fallback/disambiguator:
-                              //   delete -uuid <hex> -n <id> -name "<name>"
-                              // (-uuid and/or -name may be absent in hand-written
-                              // or legacy lines). Resolution: exact uuid match
-                              // wins; else a unique full-name match; else a
-                              // '/'-separated ancestor path suffix ("grp/mesh",
-                              // matched from any depth); else the recorded id
-                              // when it still names the same node (disambiguator
-                              // for duplicated names) or for nameless legacy
-                              // deletes. Ids are never renumbered; pool resources
-                              // are never reclaimed — only the LINKS drop.
-    SetUuid,                  // node = cluster node id; uuid = 32-hex file-stable
-                              // identity recorded on it (::tour::TransformHierarchy::uuidForNode). The
-                              // editor assigns these for every node a Delete line
-                              // addresses and emits them BEFORE the delete lines;
-                              // replay/cook record them back onto the nodes.
-    CreateTransform,          // node = PARENT cluster id; text = node name;
-                              // vec4 = (tx,ty,tz...) — see below. A plain transform
-                              // node (Maya group locator): no mesh, no light, no
-                              // pool entry. The editor uses these as reference-
-                              // displacement placeholders (see below); anything may
-                              // parent under them like any transform.
-                              // -t packs local TRS: x y z rx ry rz sx sy sz
-                              // (9 values, rotation in DEGREES, editor convention).
-                              // (Legacy verb — new files write the unified
-                              // createNode form below.)
-    CreateNode,               // THE node verb (Maya createNode): -at names the
-                              // node TYPE, the rest is per-type payload:
-                              //   DAG types (hierarchy nodes — transform +
-                              //   parentable): transform, pointLight, spotLight,
-                              //   terrain, givolume, cubemap, camera,
-                              //   exportSettings (the WorldSettings-style export
-                              //   config singleton; payload via setExportAttr,
-                              //   NOT on the create line). Replayed by
-                              //   cook + editor with full create semantics (-ref
-                              //   bookkeeping included).
-                              //   System types (no DAG presence — editor-managed
-                              //   data): material, file, image. Parsed +
-                              //   validated, skipped at replay with a log.
-                              // New files write ONLY this form; the legacy
-                              // createLight/createTerrain/createTransform
-                              // verbs still parse (backward compat).
-    CreateGiVolume,           // node = PARENT cluster id; text = volume name;
-                              // vec = local position (box center); svec = local
-                              // size (full extents, m); vec4 = (priority,
-                              // spacing[m], insideFade[m], outsideFade[m]).
-                              // An authored convex GI volume (gi_baker box spec
-                              // shape): axis-aligned, rotation ignored.
-    AttachTriggerVolume,      // attach a spatial trigger row to an existing node
-    RemoveTriggerVolume,      // detach trigger without deleting node
-    SetTriggerVolumeAttr,     // enabled, once or tag
-    AttachPhysicsBody,        // add body + collider properties to a node
-    RemovePhysicsBody,        // detach without deleting the node
-    SetPhysicsBodyAttr,       // motion/shape/mass/material/geometry/sensor
-    AttachGiVolume,           // add a default GI component to an existing node
-    RemoveGiVolume,           // remove only GI on a node
-    SetGiVolumeAttr,          // node = target cluster id, or a created-volume ref
-                              // (kCreateGiVolumeRefBase | k — see below); text = attr
-                              // ("priority","spacing","inside","outside",
-                              // "position","rotation","size","name"); number =
-                              // scalar value; vec4 = triple value (position/
-                              // rotation-deg/size); name = new name (attr "name").
-    CreateCubemap,            // node = PARENT cluster id; text = capture name;
-                              // vec = local position (pinned probe); number =
-                              // influence radius (m). An authored cubemap capture:
-                              // the cook's --cubemap stage bakes it as a 'pin' row
-                              // (wins weight ties at load).
-    SetCubemapAttr,           // node = target cluster id, or a created-capture ref
-                              // (kCreateCubemapRefBase | k — see below); text = attr
-                              // ("position","radius","name"); number = scalar
-                              // (radius); vec4 = triple (position); name = new name
-                              // (attr "name").
-    SetExportAttr,            // node = target cluster id, or the created
-                              // exportSettings node ref (kCreateExportRefBase | k);
-                              // text = attr — a ::tour::SceneExportSettings field name
-                              // ("meshopt","lods","lodRatios","lodError",
-                              // "lightmap","lmMetersPerTexel","lmLobes",
-                              // "lmAtlasWidth","lmRays","lmProxyRes",
-                              // "lmExcludeSmall","lmExcludeKw","cubemap",
-                              // "cubemapSize","cubemapRays","cubemapOctree",
-                              // "cubemapOctreeMax","cubemapOctreeMin",
-                              // "cubemapOctreeDepth","cubemapExtraRadius",
-                              // "meshlets","meshletMaxVerts","meshletMaxTris",
-                              // "meshletConeWeight","giVolumes","giWorld","autoKtx",
-                              // "ignoreVfs"); number = scalar value; flag = bool
-                              // value (-type bool); name = string value (-type
-                              // string). The scene's WorldSettings-style export
-                              // config node (the cook block REPLACEMENT — see
-                              // ::tour::SceneExportSettings).
-    CreateCamera,             // node = PARENT cluster id; text = camera name;
-                              // vec = local position; svec = local rotation in
-                              // DEGREES (editor TRS convention); vec4 =
-                              // (projFloat [0 = perspective, 1 = orthographic],
-                              // fovYDeg, nearClip, farClip); number = orthoHalfH
-                              // (m, ortho only). An authored camera node: the lens
-                              // lives in the cluster cameras pool, the pose rides
-                              // the node transform (forward = node -Z in world).
-    SetCamAttr,               // node = target cluster id, or a created-camera ref
-                              // (kCreateCameraRefBase | k — see below); text = attr
-                              // ("projection","fovY","orthoHalfH","near","far",
-                              // "name","position","rotation"); number = scalar
-                              // value (projection: 0/1); name = new name (attr
-                              // "name" only); vec4 = triple (position/
-                              // rotation-deg). Post-creation TRS edits on created
-                              // cameras lower to position/rotation (their cluster
-                              // ids don't exist until replay).
-    CreateAudioSource,        // node = PARENT cluster id; text = source name;
-                              // vec = local position. An authored audio-source
-                              // node (the emitter association): a plain transform
-                              // + the DEFAULT ::tour::SceneAudioSource payload - the
-                              // properties + sound slots ride setAudioAttr /
-                              // addAudioSound lines tabulated under the create
-                              // (the exportSettings pattern; nothing audio lives
-                              // on the create line). The emitter POSE resolves
-                              // from the node's global transform at use.
-    SetAudioAttr,             // node = target cluster id, or a created-source ref
-                              // (kCreateAudioSourceRefBase | k - see below); text
-                              // = attr ("volume","spatial","playOnLoad",
-                              // "minDistance","maxDistance","name","position");
-                              // number = scalar; flag = bool (spatial/playOnLoad);
-                              // name = new name (attr "name" only - the NODE's
-                              // name; the payload has none); vec4 = triple
-                              // (position).
-    AddAudioSound,            // node = target cluster id or a created-source ref;
-                              // text = the sound SLOT name ("Bells" - the stable
-                              // slot identifier: reordering the collection never
-                              // breaks it); name = the ASSET PATH (authoring-time
-                              // reference, "content/audio/bells.wav"); number =
-                              // slot gain (default 1); flag = slot loop default.
-                              // Upsert by slot name (a re-add replaces).
-    RemoveAudioSound,         // node = target cluster id or a created-source
-                              // ref; text = the slot name to remove.
-    CreateAudioRoom,          // node = PARENT cluster id; text = room name; vec =
-                              // local position; svec = FULL box extents (the
-                              // givolume placement convention). An authored
-                              // audio-room node (the environmental-reverb
-                              // association, docs/audio_graph.md): a plain
-                              // transform + the DEFAULT SceneAudioRoom payload -
-                              // the properties ride setAudioRoomAttr lines
-                              // tabulated under the create. The room SHAPE is the
-                              // node's transform (spatial_volume.h decodes it at
-                              // the listener); a node may ALSO carry a ::tour::GiVolumeRow
-                              // (one placement, two associations).
-    AttachAudioRoom,          // Attaches an AudioRoomRow to an EXISTING node (the
-                              // GI-inspector "Enable" path): node = the target
-                              // (cluster id, or a created-family ref), text = the
-                              // family the ref indexes ("givolume" / "audioRoom").
-                              // The DEFAULT payload attaches - setAudioRoomAttr
-                              // lines carry the properties. Idempotent by node (a
-                              // re-attach replaces the row).
-    RemoveAudioRoom,          // Drops the AudioRoomRow from the target node (the
-                              // "Disable" path - the NODE + any ::tour::GiVolumeRow stay).
-    SetAudioRoomAttr,         // node = target cluster id, or a created-room ref
-                              // (kCreateAudioRoomRefBase | k); text = attr
-                              // ("enabled","priority","insideFade","outsideFade",
-                              // "wet","rt60","damping","transitionSeconds","name",
-                              // "position","rotation","size"); number = scalar;
-                              // flag = bool (enabled); name = new name (attr
-                              // "name" only); vec4 = triple (position / rotation
-                              // degrees / size = FULL extents). Post-creation TRS
-                              // edits on created rooms lower to position/rotation/
-                              // size (the givolume lane).
-    SetHlodRecipe,            // node target; text = versioned HLOD recipe value
+    SetStatic,           // flag: static-subtree ROOT mark (::tour::TransformHierarchy::staticRoot —
+                         // frozen transforms after the initial build, mega-mesh
+                         // collapse eligibility; see Scene/static_merge.h)
+    Parent,              // node2 = new parent (cluster node id)
+    CreateLight,         // node = PARENT cluster id; text = light name;
+                         // vec = local position; vec4 = (typeFloat [1=point,
+                         // 2=spot], intensity [cd], range [m, 0=inf],
+                         // innerConeDeg); number = outerConeDeg; flag =
+                         // static bake-only; node2 = shadow request (0/1)
+    SetLightAttr,        // node = target cluster id, or a created-light ref
+                         // (kCreateLightRefBase | k — see below); text = attr
+                         // ("color","intensity","range","inner","outer",
+                         // "static","shadow","name"); vec4 = color value;
+                         // number = scalar (cone angles in DEGREES); flag =
+                         // flag value; name = new name (attr "name" only)
+    CreateTerrain,       // node = PARENT cluster id; text = terrain name;
+                         // vec = local position (group origin corner); vec4 =
+                         // (size[m], res[samples/side], height[m], freq[1/m]);
+                         // number = noise seed; material = cluster material pool
+                         // index; node2 = tilesX | (tilesZ << 16) (tile split)
+    TerrainPaint,        // node = kCreateTerrainRefBase | k (k-th createTerrain);
+                         // text = op ("raise","lower","flatten","smooth"); vec4 =
+                         // (worldX, worldZ, radius, flattenTarget); number =
+                         // strength (m for raise/lower, 0..1 blend otherwise)
+    Delete,              // Maya delete: file-stable node identity —
+                         // uuid PRIMARY (see SetUuid), name secondary,
+                         // numeric id as legacy fallback/disambiguator:
+                         //   delete -uuid <hex> -n <id> -name "<name>"
+                         // (-uuid and/or -name may be absent in hand-written
+                         // or legacy lines). Resolution: exact uuid match
+                         // wins; else a unique full-name match; else a
+                         // '/'-separated ancestor path suffix ("grp/mesh",
+                         // matched from any depth); else the recorded id
+                         // when it still names the same node (disambiguator
+                         // for duplicated names) or for nameless legacy
+                         // deletes. Ids are never renumbered; pool resources
+                         // are never reclaimed — only the LINKS drop.
+    SetUuid,             // node = cluster node id; uuid = 32-hex file-stable
+                         // identity recorded on it (::tour::TransformHierarchy::uuidForNode). The
+                         // editor assigns these for every node a Delete line
+                         // addresses and emits them BEFORE the delete lines;
+                         // replay/cook record them back onto the nodes.
+    CreateTransform,     // node = PARENT cluster id; text = node name;
+                         // vec4 = (tx,ty,tz...) — see below. A plain transform
+                         // node (Maya group locator): no mesh, no light, no
+                         // pool entry. The editor uses these as reference-
+                         // displacement placeholders (see below); anything may
+                         // parent under them like any transform.
+                         // -t packs local TRS: x y z rx ry rz sx sy sz
+                         // (9 values, rotation in DEGREES, editor convention).
+                         // (Legacy verb — new files write the unified
+                         // createNode form below.)
+    CreateNode,          // THE node verb (Maya createNode): -at names the
+                         // node TYPE, the rest is per-type payload:
+                         //   DAG types (hierarchy nodes — transform +
+                         //   parentable): transform, pointLight, spotLight,
+                         //   terrain, givolume, cubemap, camera,
+                         //   exportSettings (the WorldSettings-style export
+                         //   config singleton; payload via setExportAttr,
+                         //   NOT on the create line). Replayed by
+                         //   cook + editor with full create semantics (-ref
+                         //   bookkeeping included).
+                         //   System types (no DAG presence — editor-managed
+                         //   data): material, file, image. Parsed +
+                         //   validated, skipped at replay with a log.
+                         // New files write ONLY this form; the legacy
+                         // createLight/createTerrain/createTransform
+                         // verbs still parse (backward compat).
+    CreateGiVolume,      // node = PARENT cluster id; text = volume name;
+                         // vec = local position (box center); svec = local
+                         // size (full extents, m); vec4 = (priority,
+                         // spacing[m], insideFade[m], outsideFade[m]).
+                         // An authored convex GI volume (gi_baker box spec
+                         // shape): axis-aligned, rotation ignored.
+    AttachTriggerVolume, // attach a spatial trigger row to an existing node
+    RemoveTriggerVolume, // detach trigger without deleting node
+    SetTriggerVolumeAttr, // enabled, once or tag
+    AttachPhysicsBody,    // add body + collider properties to a node
+    RemovePhysicsBody,    // detach without deleting the node
+    SetPhysicsBodyAttr,   // motion/shape/mass/material/geometry/sensor
+    AttachGiVolume,       // add a default GI component to an existing node
+    RemoveGiVolume,       // remove only GI on a node
+    SetGiVolumeAttr,      // node = target cluster id, or a created-volume ref
+                          // (kCreateGiVolumeRefBase | k — see below); text = attr
+                          // ("priority","spacing","inside","outside",
+                          // "position","rotation","size","name"); number =
+                          // scalar value; vec4 = triple value (position/
+                          // rotation-deg/size); name = new name (attr "name").
+    CreateCubemap,        // node = PARENT cluster id; text = capture name;
+                          // vec = local position (pinned probe); number =
+                          // influence radius (m). An authored cubemap capture:
+                          // the cook's --cubemap stage bakes it as a 'pin' row
+                          // (wins weight ties at load).
+    SetCubemapAttr,       // node = target cluster id, or a created-capture ref
+                          // (kCreateCubemapRefBase | k — see below); text = attr
+                          // ("position","radius","name"); number = scalar
+                          // (radius); vec4 = triple (position); name = new name
+                          // (attr "name").
+    SetExportAttr,        // node = target cluster id, or the created
+                          // exportSettings node ref (kCreateExportRefBase | k);
+                          // text = attr — a ::tour::SceneExportSettings field name
+                          // ("meshopt","lods","lodRatios","lodError",
+                          // "lightmap","lmMetersPerTexel","lmLobes",
+                          // "lmAtlasWidth","lmRays","lmProxyRes",
+                          // "lmExcludeSmall","lmExcludeKw","cubemap",
+                          // "cubemapSize","cubemapRays","cubemapOctree",
+                          // "cubemapOctreeMax","cubemapOctreeMin",
+                          // "cubemapOctreeDepth","cubemapExtraRadius",
+                          // "meshlets","meshletMaxVerts","meshletMaxTris",
+                          // "meshletConeWeight","giVolumes","giWorld","autoKtx",
+                          // "ignoreVfs"); number = scalar value; flag = bool
+                          // value (-type bool); name = string value (-type
+                          // string). The scene's WorldSettings-style export
+                          // config node (the cook block REPLACEMENT — see
+                          // ::tour::SceneExportSettings).
+    CreateCamera,         // node = PARENT cluster id; text = camera name;
+                          // vec = local position; svec = local rotation in
+                          // DEGREES (editor TRS convention); vec4 =
+                          // (projFloat [0 = perspective, 1 = orthographic],
+                          // fovYDeg, nearClip, farClip); number = orthoHalfH
+                          // (m, ortho only). An authored camera node: the lens
+                          // lives in the cluster cameras pool, the pose rides
+                          // the node transform (forward = node -Z in world).
+    SetCamAttr,           // node = target cluster id, or a created-camera ref
+                          // (kCreateCameraRefBase | k — see below); text = attr
+                          // ("projection","fovY","orthoHalfH","near","far",
+                          // "name","position","rotation"); number = scalar
+                          // value (projection: 0/1); name = new name (attr
+                          // "name" only); vec4 = triple (position/
+                          // rotation-deg). Post-creation TRS edits on created
+                          // cameras lower to position/rotation (their cluster
+                          // ids don't exist until replay).
+    CreateAudioSource,    // node = PARENT cluster id; text = source name;
+                          // vec = local position. An authored audio-source
+                          // node (the emitter association): a plain transform
+                          // + the DEFAULT ::tour::SceneAudioSource payload - the
+                          // properties + sound slots ride setAudioAttr /
+                          // addAudioSound lines tabulated under the create
+                          // (the exportSettings pattern; nothing audio lives
+                          // on the create line). The emitter POSE resolves
+                          // from the node's global transform at use.
+    SetAudioAttr,         // node = target cluster id, or a created-source ref
+                          // (kCreateAudioSourceRefBase | k - see below); text
+                          // = attr ("volume","spatial","playOnLoad",
+                          // "minDistance","maxDistance","name","position");
+                          // number = scalar; flag = bool (spatial/playOnLoad);
+                          // name = new name (attr "name" only - the NODE's
+                          // name; the payload has none); vec4 = triple
+                          // (position).
+    AddAudioSound,        // node = target cluster id or a created-source ref;
+                          // text = the sound SLOT name ("Bells" - the stable
+                          // slot identifier: reordering the collection never
+                          // breaks it); name = the ASSET PATH (authoring-time
+                          // reference, "content/audio/bells.wav"); number =
+                          // slot gain (default 1); flag = slot loop default.
+                          // Upsert by slot name (a re-add replaces).
+    RemoveAudioSound,     // node = target cluster id or a created-source
+                          // ref; text = the slot name to remove.
+    CreateAudioRoom,      // node = PARENT cluster id; text = room name; vec =
+                          // local position; svec = FULL box extents (the
+                          // givolume placement convention). An authored
+                          // audio-room node (the environmental-reverb
+                          // association, docs/audio_graph.md): a plain
+                          // transform + the DEFAULT SceneAudioRoom payload -
+                          // the properties ride setAudioRoomAttr lines
+                          // tabulated under the create. The room SHAPE is the
+                          // node's transform (spatial_volume.h decodes it at
+                          // the listener); a node may ALSO carry a ::tour::GiVolumeRow
+                          // (one placement, two associations).
+    AttachAudioRoom,      // Attaches an AudioRoomRow to an EXISTING node (the
+                          // GI-inspector "Enable" path): node = the target
+                          // (cluster id, or a created-family ref), text = the
+                          // family the ref indexes ("givolume" / "audioRoom").
+                          // The DEFAULT payload attaches - setAudioRoomAttr
+                          // lines carry the properties. Idempotent by node (a
+                          // re-attach replaces the row).
+    RemoveAudioRoom,      // Drops the AudioRoomRow from the target node (the
+                          // "Disable" path - the NODE + any ::tour::GiVolumeRow stay).
+    SetAudioRoomAttr,     // node = target cluster id, or a created-room ref
+                          // (kCreateAudioRoomRefBase | k); text = attr
+                          // ("enabled","priority","insideFade","outsideFade",
+                          // "wet","rt60","damping","transitionSeconds","name",
+                          // "position","rotation","size"); number = scalar;
+                          // flag = bool (enabled); name = new name (attr
+                          // "name" only); vec4 = triple (position / rotation
+                          // degrees / size = FULL extents). Post-creation TRS
+                          // edits on created rooms lower to position/rotation/
+                          // size (the givolume lane).
+    SetHlodRecipe,        // node target; text = versioned HLOD recipe value
 };
 
 // Node-type table for createNode -at (Maya node types): whether the
@@ -417,10 +415,10 @@ enum class OverrideAttr : uint8_t {
 
 struct OverrideRule {
     OverrideAttr attr = OverrideAttr::Visibility;
-    std::string pattern;                          // ECMAScript regex over node names
-    bool flag = false;                            // Visibility/NoLightmap/Lightmap/Dither value
-    uint32_t material = 0;                        // Material: cluster material pool index
-    std::string plug;                             // Plug: stable node/component property path
+    std::string pattern;      // ECMAScript regex over node names
+    bool flag = false;        // Visibility/NoLightmap/Lightmap/Dither value
+    uint32_t material = 0;    // Material: cluster material pool index
+    std::string plug;         // Plug: stable node/component property path
     tour::plugs::Value value; // Plug: bool/number/string
     bool enabled = true;
 };
@@ -658,8 +656,8 @@ struct Doc {
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification — the world field + one record per authored convex
     // volume. Resolved onto the replayed scene by ApplyTourToCluster
-    // (::tour::TransformHierarchy::giWorld* + ::tour::SceneGiVolume::bake*), read by the pak cooker / the
-    // editor loaders. The bake owner upserts these after every bake.
+    // (::tour::TransformHierarchy::giWorld* + ::tour::SceneGiVolume::bake*), read by the pak cooker
+    // / the editor loaders. The bake owner upserts these after every bake.
     std::vector<GiAssetCmd> giAssets;
     // fileInfo constants (Maya fileInfo block): fixed format metadata
     // (application/product/version), then anything carried. Written
@@ -734,12 +732,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
 
 // The bake owner's STAMP: mirror a replayed scene's GI bindings onto the
 // doc's giAsset records. The SCENE is the authority — the bake updates
-// ::tour::TransformHierarchy::giWorldSource + ::tour::SceneGiVolume::bakeSource in place (unbaked volumes
-// keep their old bindings; deleted volumes drop), then this regenerates
-// doc.giAssets to match (World record when the scene carries one, one
-// GiVolume record per bound volume, family-ref addressed over createdGiVolumes).
-// Callers: GiBaker (writes the tour back), Cook.exe's in-process GI-volume
-// fallback, the editor cook (its live doc). Nodes outside createdGiVolumes
+// ::tour::TransformHierarchy::giWorldSource + ::tour::SceneGiVolume::bakeSource in place (unbaked
+// volumes keep their old bindings; deleted volumes drop), then this regenerates doc.giAssets to
+// match (World record when the scene carries one, one GiVolume record per bound volume, family-ref
+// addressed over createdGiVolumes). Callers: GiBaker (writes the tour back), Cook.exe's in-process
+// GI-volume fallback, the editor cook (its live doc). Nodes outside createdGiVolumes
 // (hand-injected, no tour create) warn+skip. `superseded` (optional):
 // the OLD records' paths that the new set no longer references — the
 // caller deletes those files (record-exact; bake artifacts carry RANDOM
@@ -774,7 +771,9 @@ std::string GenerateUuid();
 // Symbolic parent resolution (the -p quoted form): a uuid hex, a node
 // name, or a '/'-separated ancestor path — resolved against the CURRENT
 // scene, so parents survive numeric id shifts. False = nothing matched.
-bool ResolveParentTarget(const ::tour::TransformHierarchy& scene, const std::string& ref, uint32_t& out);
+bool ResolveParentTarget(const ::tour::TransformHierarchy& scene,
+                         const std::string& ref,
+                         uint32_t& out);
 
 // Maya's identity layers, mapped onto this codebase (setUuid parity):
 //
@@ -801,7 +800,9 @@ std::string DagFullPath(const ::tour::TransformHierarchy& scene, uint32_t node);
 std::string DagShortestUniquePath(const ::tour::TransformHierarchy& scene, uint32_t node);
 // Resolve a full path or a '/'-separated suffix from any depth (the
 // bare-name unique match lives in ResolveDeleteTarget, not here).
-bool ResolveDagPath(const ::tour::TransformHierarchy& scene, const std::string& path, uint32_t& out);
+bool ResolveDagPath(const ::tour::TransformHierarchy& scene,
+                    const std::string& path,
+                    uint32_t& out);
 
 // Delete addressing shared by the cook replay and the editor live
 // replay: uuid exact match wins; else a unique full-name match; else a
@@ -828,7 +829,9 @@ bool OverridePatternMatches(const std::string& pattern, const std::string& nodeN
 // path, and the doc walk below (the same lines, so the results agree
 // by construction). Unknown attrs warn-and-skip through warnOut (never
 // fatal); returns false only then.
-bool ApplyExportAttr(::tour::SceneExportSettings& es, const Command& c, std::string* warnOut = nullptr);
+bool ApplyExportAttr(::tour::SceneExportSettings& es,
+                     const Command& c,
+                     std::string* warnOut = nullptr);
 
 // Reads the scene's export settings straight off a Doc's command list:
 // the FIRST createNode -at exportSettings (the singleton rule) + its
@@ -844,12 +847,3 @@ bool ExportSettingsFromDoc(const Doc& doc,
                            std::string* warnOut = nullptr);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the .tour
-// document model is ENGINE-OWNED and lives in tour::asset. The
-// namespace ALIAS keeps every existing tour:: spelling resolving
-// (a true alias - no per-name enumeration needed); retire it as call
-// sites move. THE NAME COLLISION DISSOLVES: unqualified tour:: inside
-// namespace smvk no longer finds a sibling tour namespace here.
-namespace smvk {
-}

@@ -8,7 +8,7 @@ Status: rough-specular fallback shipped (proxy); several follow-ups tracked belo
   scroll, SDSM-style slow-hysteresis far fit).
 - **Incremental tracing** (`DDGI_TRACE_SUBSET = 4` rotating subset; carried
   probes copy history, scrolled-in probes re-trace).
-- **Smooth fine→coarse cross-fade** (camera-distance band, `m_ddgiCrossFade`).
+- **Smooth fine→coarse cross-fade** using the normalized distance to the fine grid's faces and `m_ddgiCrossFade`.
 - **Rough-specular fallback** (this change): when DDGI owns the ambient and a
   pixel has no baked cubemap probe, its rough specular blends toward the
   occluded DDGI field sampled at `R` (`E(R)/pi`) instead of the unoccluded
@@ -87,10 +87,9 @@ The bistro roof showed pure-black blobs where the DDGI field didn't reach
 (probes embedded in the roof, or beyond the fine cascade's Y extent). Mitigated
 with an ungated sky-diffuse fallback (`9714ff51`) so uncovered pixels read
 sky-lit instead of black, but that's a band-aid — the sky is unoccluded, so
-occluded-but-uncovered geometry reads too bright. Proper fix: (a) make the SDF
-relocation actually push embedded roof probes into open space, and (b) raise
-the fine cascade's Y extent so it reaches the roof. Verify the relocation is
-running (SDF ready + `relocation` offset non-zero) before blaming coverage.
+occluded-but-uncovered geometry reads too bright. Inspect the six TLAS
+relocation rays and the resulting offsets for embedded roof probes. Check
+the fine cascade's vertical coverage separately before changing its height.
 
 ### 5. Cascade defaults
 Cross-fade knob shipped; fine/coarse dims (16x8x16) + coarse spacing clamp

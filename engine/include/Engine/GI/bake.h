@@ -67,8 +67,6 @@ struct WorldPage;
 struct World;
 
 } // namespace tour
-namespace smvk {
-} // namespace smvk
 
 namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
@@ -610,9 +608,3 @@ std::optional<GiTraceTexelData> GiDecodeKtxTexelData(std::span<const uint8_t> kt
 // ---------------------------------------------------------------------------
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this GI
-// header's declarations live in tour::gi; the smvk::gi aliases keep the
-// existing call sites compiling through the consumer migration.
-namespace smvk::gi {
-} // namespace smvk::gi

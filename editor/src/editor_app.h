@@ -2559,14 +2559,6 @@ class EditorApp : public tour::App {
     // Empty = normal directory view. Unity-style: the glTF presents as
     // a FOLDER of its preprocessed assets.
     std::string m_assetsExpandGltf;
-    // Expanded .tour (absolute path): the SAME folder presentation for
-    // tours — the browser shows the tour's BAKE ASSETS (the cook's
-    // RecordBakeAssetsFromCook refs: the GiCook manifest + the cubemap
-    // capture set, resolved through the assetdb) + a back tile + the
-    // tour itself as the source tile (double-click OPENS the scene —
-    // the tour stays openable from the browser, nested inside its own
-    // folder view). Empty = normal directory view.
-    std::string m_assetsExpandTour;
     // Cached collection-view derived-asset list. While a Meshes/Materials/
     // Animations filter is active the browser would otherwise recursively
     // scan the whole content tree for .gltf.meta and re-parse every

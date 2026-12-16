@@ -35,6 +35,7 @@
 #include <Engine/Asset/bake_asset.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/GI/bake_inputs.h>
 #include <Engine/Memory/alloc_config.h> // (#148) scoped snapshot buffer sizing
 #include <Engine/Memory/arena.h>
 #include <Engine/Memory/arena.h> // per-frame decal scratch
@@ -44,7 +45,6 @@
 #include <Engine/Rendergraph/bloom.h>
 #include <Engine/Rendergraph/cascadedshadowmap.h>
 #include <Engine/Rendergraph/ddgi_bake_service.h>
-#include <Engine/Rendergraph/shadow_work_batches.h>
 #include <Engine/Rendergraph/depth.h>
 #include <Engine/Rendergraph/environment.h>
 #include <Engine/Rendergraph/evsm.h>
@@ -54,6 +54,7 @@
 #include <Engine/Rendergraph/motionblur.h>
 #include <Engine/Rendergraph/motionvector.h>
 #include <Engine/Rendergraph/msaa.h>
+#include <Engine/Rendergraph/shadow_work_batches.h>
 #include <Engine/Rendergraph/spotshadow.h>
 #include <Engine/Rendergraph/ssgi.h>
 #include <Engine/Rendergraph/stencil_bits.h>
@@ -121,6 +122,23 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
 // camera on the world bounds unless TOURMALINE_CAM_* pins it for benches.
 // ---------------------------------------------------------------------------
 namespace tour {
+
+struct DdgiBakeFingerprintCache {
+    const World* world = nullptr;
+    uint64_t topologyRevision = 0;
+    struct Mesh {
+        glm::vec3 center;
+        float radius;
+        std::string hash;
+    };
+    std::vector<Mesh> meshes;
+    uint64_t lightsHash = 0;
+};
+
+static void AppendDdgiHashWord(std::string& text, uint32_t word) {
+    text += std::to_string(word);
+    text.push_back(';');
+}
 
 // The Vulkan 1.3 indexed path must not allocate/register a second cooked
 // cluster index stream unless a meshlet-granularity backend actually consumes
@@ -414,17 +432,16 @@ bool WorldRenderer::ReloadLitShaders(const std::vector<std::string>& recompiled)
                    "content/shaders/default_lit.frag.hlsl.std.spv",
                    "fragLitStd");
         if (familyLoaded) {
-            swapModule(
-                m_resources.fragProjectLitModule, tour::kProjectLitFsPath, "fragProjectLit");
+            swapModule(m_resources.fragProjectLitModule, tour::kProjectLitFsPath, "fragProjectLit");
             swapModule(m_resources.fragProjectLitA2CModule,
                        tour::kProjectLitA2CFsPath,
                        "fragProjectLitA2C");
-            const std::string stem = std::string(tour::kProjectLitFsPath)
-                                         .substr(0, strlen(tour::kProjectLitFsPath) - 4);
+            const std::string stem =
+                std::string(tour::kProjectLitFsPath).substr(0, strlen(tour::kProjectLitFsPath) - 4);
             for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
-                const std::string path =
-                    stem + ".sg" + std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
-                    ".spv";
+                const std::string path = stem + ".sg" +
+                                         std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
+                                         ".spv";
                 swapModule(
                     m_resources.fragProjectLitSgModules[li], path.c_str(), "fragProjectLitSg");
             }
@@ -988,9 +1005,8 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_ssgiDiffuseEnabled = (*pins.ssgi == OnOffPin::On);
     // DDGI pin (TOURMALINE_DDGI=0|1): selects the DDGI ambient mode (the
     // probe-based dynamic diffuse GI, Rendergraph/ddgi.h). The GI source is
-    // mutually exclusive — selecting DDGI turns the baked GI + sky IBL
-    // diffuse off. Default is the baked/IBL mode. A non-ray-query device
-    // degrades to the sky IBL mode at the emission site (DdgiActive).
+    // selected here controls the dynamic cascades and baked DDGI pages.
+    // Without ray queries or pages, DegradeAmbientForMissingSources selects sky.
     if (pins.ddgi.has_value() && *pins.ddgi == OnOffPin::On)
         m_ambientMode = AmbientMode::Ddgi;
     // Bloom tuning pins (threshold is pre-exposure HDR, same units as
@@ -1086,6 +1102,9 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
 }
 
 bool WorldRenderer::onAttach() {
+    // Apply the startup pin per renderer, before allocating raster resources.
+    if (const char* pin = std::getenv("TOURMALINE_GPU_SCENE_RASTER"))
+        m_gpuSceneRasterEnabled = std::strcmp(pin, "0") != 0;
     // The host booted before attaching (::tour::App::Run: Initialize then
     // onAttach): resolve the borrowed graphics members off it. The
     // rendergraph + world below are the ELEMENT's own.
@@ -1128,9 +1147,9 @@ bool WorldRenderer::onAttach() {
     // note). TOURMALINE_CULLFLAGS stays the full-flags override.
     if (const char* hizEnv = std::getenv("TOURMALINE_HIZ")) {
         if (std::atoi(hizEnv) == 0)
-            m_gfxRenderer.config.cullFlags = static_cast<tour::CullFlags>(
-                static_cast<uint32_t>(m_gfxRenderer.config.cullFlags) &
-                ~uint32_t(tour::CullFlagBit_HzbOcclusion));
+            m_gfxRenderer.config.cullFlags =
+                static_cast<tour::CullFlags>(static_cast<uint32_t>(m_gfxRenderer.config.cullFlags) &
+                                             ~uint32_t(tour::CullFlagBit_HzbOcclusion));
     }
     // Headless LOD kill (TOURMALINE_LOD=0 forces LOD0).
     if (const char* lodEnv = std::getenv("TOURMALINE_LOD")) {
@@ -1880,11 +1899,11 @@ bool WorldRenderer::onAttach() {
             m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
         "lights buffer");
-    m_resources.materialsBuffer = m_context->CreateBuffer(
-        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials *
-            m_swapchain->framesInFlight(),
-        smvk::BufferType_Storage,
-        "materials buffer");
+    m_resources.materialsBuffer = m_context->CreateBuffer(sizeof(tour::MaterialValues) *
+                                                              tour::renderer::limits::MaxMaterials *
+                                                              m_swapchain->framesInFlight(),
+                                                          smvk::BufferType_Storage,
+                                                          "materials buffer");
     // Fresh per-flight material slabs require full initialization before
     // their first read, even if this renderer previously published another
     // world or was detached and attached again.
@@ -2142,8 +2161,7 @@ bool WorldRenderer::onAttach() {
                 return {};
             }
         };
-        m_resources.fragProjectLitModule =
-            tryLoadModule(tour::kProjectLitFsPath, "fragProjectLit");
+        m_resources.fragProjectLitModule = tryLoadModule(tour::kProjectLitFsPath, "fragProjectLit");
         if (!m_resources.fragProjectLitModule.empty()) {
             smvk::Shader vertP{.module = m_resources.vertShader,
                                .entryPoint = "mainVS",
@@ -2231,15 +2249,13 @@ bool WorldRenderer::onAttach() {
         std::cerr << "[WorldRenderer] default_unlit unavailable - F2 falls back to Lit\n";
     }
     try {
-        auto cascadeCode =
-            tour::Read("content/shaders/default_cascade_debug.frag.hlsl.spv");
+        auto cascadeCode = tour::Read("content/shaders/default_cascade_debug.frag.hlsl.spv");
         m_resources.fragCascadeShader = m_context->CreateShaderModule(cascadeCode, "fragCascade");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_cascade_debug unavailable - F4 falls back to Lit\n";
     }
     try {
-        auto vcolorCode =
-            tour::Read("content/shaders/default_vertexcolor_debug.frag.hlsl.spv");
+        auto vcolorCode = tour::Read("content/shaders/default_vertexcolor_debug.frag.hlsl.spv");
         m_resources.fragVertexColorShader =
             m_context->CreateShaderModule(vcolorCode, "fragVertexColor");
     } catch (...) {
@@ -2282,8 +2298,7 @@ bool WorldRenderer::onAttach() {
         std::cerr << "[WorldRenderer] default_pom unavailable - F11 falls back to Lit\n";
     }
     try {
-        auto ssrmaskCode =
-            tour::Read("content/shaders/default_ssrmask_debug.frag.hlsl.spv");
+        auto ssrmaskCode = tour::Read("content/shaders/default_ssrmask_debug.frag.hlsl.spv");
         m_resources.fragSsrMaskDebugShader =
             m_context->CreateShaderModule(ssrmaskCode, "fragSsrMaskDebug");
     } catch (...) {
@@ -2291,8 +2306,7 @@ bool WorldRenderer::onAttach() {
                      "to Lit\n";
     }
     try {
-        auto normalsCode =
-            tour::Read("content/shaders/default_normals_debug.frag.hlsl.spv");
+        auto normalsCode = tour::Read("content/shaders/default_normals_debug.frag.hlsl.spv");
         m_resources.fragNormalsDebugShader =
             m_context->CreateShaderModule(normalsCode, "fragNormalsDebug");
     } catch (...) {
@@ -2309,8 +2323,7 @@ bool WorldRenderer::onAttach() {
                      "view falls back to Lit\n";
     }
     try {
-        auto contactCode =
-            tour::Read("content/shaders/default_contact_debug.frag.hlsl.spv");
+        auto contactCode = tour::Read("content/shaders/default_contact_debug.frag.hlsl.spv");
         m_resources.fragContactDebugShader =
             m_context->CreateShaderModule(contactCode, "fragContactDebug");
     } catch (...) {
@@ -2566,8 +2579,7 @@ bool WorldRenderer::onAttach() {
     // untouched (no MRT, no stencil classification).
     try {
         auto gbufferCode = tour::Read("content/shaders/gbuffer.frag.hlsl.spv");
-        auto gbufferMaskedCode =
-            tour::Read("content/shaders/gbuffer_masked.frag.hlsl.spv");
+        auto gbufferMaskedCode = tour::Read("content/shaders/gbuffer_masked.frag.hlsl.spv");
         m_resources.gbufferFragShader = m_context->CreateShaderModule(gbufferCode, "gbufferFrag");
         m_resources.gbufferMaskedFragShader =
             m_context->CreateShaderModule(gbufferMaskedCode, "gbufferMaskedFrag");
@@ -3033,17 +3045,16 @@ bool WorldRenderer::onAttach() {
         // ::tour::Material depth-phase state (cull + alpha-tested) for the range-
         // based depth recorders (seed/remainder/shadow/filtered depth).
         // Resolved lazily at record time so it always sees the live ::tour::World.
-        m_gfxRenderer.ConfigureMaterialDepth(
-            [this](uint32_t materialId) -> tour::MaterialDepthState {
-                if (!m_world)
-                    return {};
-                const tour::Material* mat =
-                    static_cast<const tour::World&>(*m_world).GetMaterial(materialId);
-                if (!mat)
-                    return {};
-                return {mat->pipeline.raster.cullMode,
-                        mat->shadingModel == tour::ShadingModel::Masked};
-            });
+        m_gfxRenderer.ConfigureMaterialDepth([this](
+                                                 uint32_t materialId) -> tour::MaterialDepthState {
+            if (!m_world)
+                return {};
+            const tour::Material* mat =
+                static_cast<const tour::World&>(*m_world).GetMaterial(materialId);
+            if (!mat)
+                return {};
+            return {mat->pipeline.raster.cullMode, mat->shadingModel == tour::ShadingModel::Masked};
+        });
         // Wireframe twin of the filtered program (flat lines in P).
         // (The A2C feed rides FeedGfxRendererShaderModules.)
         if (!m_resources.fragWireShader.empty())
@@ -3124,6 +3135,38 @@ bool WorldRenderer::onAttach() {
     // the atlas textures for the per-pixel lightmap branch. Missing
     // file is the normal state (not baked / not opted in) - non-fatal.
     LoadGiLightmaps();
+    // DDGI quality/control knobs (live-tunable from the UI; env overrides the
+    // defaults once at startup):
+    //   TOURMALINE_DDGI_INDIRECT   E_indirect feedback scale (0..1, default 0.5)
+    //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
+    //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
+    //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
+    //   TOURMALINE_DDGI_RELOCATE   0 = disable the probe relocation pass
+    //   TOURMALINE_DDGI_FREEZE     1 = freeze the camera-following grid
+    {
+        const char* e;
+        if ((e = std::getenv("TOURMALINE_DDGI_INDIRECT")))
+            m_ddgiIndirectScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_SUN")))
+            m_ddgiSunScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_TRACE_ALL")))
+            m_ddgiTraceAll = (std::strcmp(e, "1") == 0);
+        if ((e = std::getenv("TOURMALINE_DDGI_HYSTERESIS")))
+            m_ddgiHysteresis = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
+        if ((e = std::getenv("TOURMALINE_DDGI_RELOCATE")))
+            m_ddgiRelocate = (std::strcmp(e, "0") != 0);
+        if ((e = std::getenv("TOURMALINE_DDGI_FREEZE")))
+            m_ddgiFreeze = (std::strcmp(e, "1") == 0);
+        //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
+        //                                 register pages over the scene bounds,
+        //                                 enable the bake, and persist converged
+        //                                 pages to <dir> (".ddgipage" + manifest).
+        if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
+            m_ddgiBakeOutputDir = e;
+            m_ddgiBakeAuto = true;
+        }
+    }
+
     // Baked DDGI pages (interactive GPU bake output): immutable, fixed
     // world-space probe fields that carry DDGI-mode diffuse on non-RT
     // devices. Missing manifest is the normal state (no bake yet).
@@ -3394,8 +3437,7 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
         // world fold). The hook runs at tile activation; it returns false when a
         // source mesh is not resident yet (the tile defers to a later frame).
         tour::World* world = m_world;
-        rt->resolveSurface = [world](const std::string& uri,
-                                     tour::BakedSurfaceRef& ref) {
+        rt->resolveSurface = [world](const std::string& uri, tour::BakedSurfaceRef& ref) {
             if (uri.empty())
                 return false;
             for (const tour::World::MeshLocation& loc : world->meshLocations) {
@@ -3457,8 +3499,16 @@ void WorldRenderer::onDetach() {
         v.Destroy(*m_rendergraph);
     m_ddgiVolumes.clear();
     m_ddgiVolumeDescs.clear();
-    m_ddgiVolumeDescBuf = {};
-    m_ddgiVolumeDescBda = 0;
+    m_ddgiBakeVolume.Destroy(*m_rendergraph);
+    m_ddgiBakePendingDownload.reset();
+    m_ddgiBakeQueue.Clear();
+    m_ddgiBakeAutoStarted = false;
+    m_ddgiPagePools.clear();
+    m_ddgiBakedPages.clear();
+    m_ddgiBakedPagesLoaded = false;
+    m_ddgiBakedPageDescBuf = {};
+    m_ddgiBakedPageDescBda = 0;
+    m_ddgiBakeFingerprintCache.reset();
     m_ddgiCachedWorld = nullptr;
     m_ddgiReset = true;
     m_ddgiProbesDirty = true;
@@ -4242,21 +4292,101 @@ void WorldRenderer::LoadGiRegularVolumes() {
 }
 
 // ---------------------------------------------------------------------------
-// Baked DDGI pages (ddgi_bake_page.h): the immutable, fixed world-space probe
-// fields the interactive GPU bake persists. Loaded from the bake-payload
-// channel (gi/<scene>.ddgimanifest, one page-blob vfs path per row). Each page
-// uploads its irradiance + distance-moment sections into never-written storage
-// buffers; the VolumeDesc for it points BOTH history slots at the same buffer
-// so slot 0 is always the published snapshot. These carry DDGI-mode diffuse on
-// non-RT devices (the dynamic field needs ray queries) and are the far base.
-// Missing manifest = "no bake yet" - non-fatal.
-// ---------------------------------------------------------------------------
+// Cache compact mesh fingerprints once per scene revision. Runtime worlds
+// can discard CPU uploads, so even those meshes contribute their identity,
+// bounds, counts, material and merged world transform.
+void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
+    auto& cache = m_ddgiBakeFingerprintCache;
+    if (!cache || cache->world != m_world ||
+        cache->topologyRevision != m_world->gpuSceneTopologyRevision) {
+        cache = std::make_shared<DdgiBakeFingerprintCache>();
+        cache->world = m_world;
+        cache->topologyRevision = m_world->gpuSceneTopologyRevision;
+        std::string lights;
+        for (const auto& page : m_world->pages)
+            if (page)
+                lights += BakeLightsHash(*page);
+        cache->lightsHash = smvk::ddgi::BakePageHash64(lights);
+
+        const auto& scene = m_world->m_hierarchy;
+        std::vector<std::string> meshes(m_world->meshLocations.size());
+        for (const auto& row : scene.tables.meshes) {
+            const auto* mesh = m_world->GetMesh(row.mesh);
+            if (!mesh || row.node >= scene.globalTransform.size())
+                continue;
+            const auto& loc = m_world->meshLocations[row.mesh];
+            auto& meshHash = meshes[row.mesh];
+            if (meshHash.empty()) {
+                const auto uri = loc.cluster->GetMeshUri(loc.handle);
+                std::string data = uri.Str();
+                const auto& g = mesh->geometry;
+                data += BakeInputHash(&g.aabbMin, sizeof(g.aabbMin));
+                data += BakeInputHash(&g.aabbMax, sizeof(g.aabbMax));
+                AppendDdgiHashWord(data, g.vertexCount);
+                AppendDdgiHashWord(data, g.indexCount);
+                if (const auto* upload = loc.cluster->GetRetainedUpload(loc.handle)) {
+                    data += BakeInputHash(upload->vertices.data(),
+                                          upload->vertices.size() * sizeof(MeshVertex));
+                    data += BakeInputHash(upload->indices.data(),
+                                          upload->indices.size() * sizeof(uint32_t));
+                }
+                meshHash = BakeInputHash(data);
+            }
+            const auto& world = scene.globalTransform[row.node];
+            std::string leaf = meshHash + BakeInputHash(&world, sizeof(world));
+            if (const auto* binding = FindMaterial(scene, row.node)) {
+                if (const auto* mat = m_world->GetMaterial(binding->material)) {
+                    leaf += BakeInputHash(&mat->values, sizeof(mat->values));
+                    AppendDdgiHashWord(leaf, uint32_t(mat->alphaMode));
+                    AppendDdgiHashWord(leaf, std::bit_cast<uint32_t>(mat->alphaCutoff));
+                    AppendDdgiHashWord(leaf, mat->castsShadows);
+                }
+            }
+            const auto& g = mesh->geometry;
+            auto& item = cache->meshes.emplace_back();
+            smvk::MeshBoundsToWorld(world, g.aabbMin, g.aabbMax, item.center, item.radius);
+            item.hash = BakeInputHash(leaf);
+        }
+    }
+    const glm::vec3 lo(h.origin[0], h.origin[1], h.origin[2]);
+    const glm::vec3 hi = lo + glm::vec3(h.dims[0] - 1, h.dims[1] - 1, h.dims[2] - 1) * h.spacing;
+    std::string region = m_sceneId;
+    for (const auto& mesh : cache->meshes) {
+        const glm::vec3 delta = mesh.center - glm::clamp(mesh.center, lo, hi);
+        const float reach = mesh.radius + m_ddgiBakeMaxDistance + h.spacing;
+        if (glm::dot(delta, delta) <= reach * reach)
+            region += mesh.hash;
+    }
+    h.sceneHash = smvk::ddgi::BakePageHash64(region);
+    h.envHash = smvk::ddgi::BakePageHash64(BakeEnvHash(m_world->m_hierarchy));
+    h.lightsHash = cache->lightsHash;
+
+    // Iteration budget controls convergence quality. A reader can consume
+    // the same layout and transport settings at any convergence budget.
+    std::string config = "ddgi-transport-v2;"; // textured ray-hit materials
+    for (unsigned a = 0; a < 3; ++a) {
+        AppendDdgiHashWord(config, h.dims[a]);
+        AppendDdgiHashWord(config, std::bit_cast<uint32_t>(h.origin[a]));
+    }
+    AppendDdgiHashWord(config, std::bit_cast<uint32_t>(h.spacing));
+    AppendDdgiHashWord(config, m_ddgiBakeRays);
+    AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiBakeMaxDistance));
+    AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiIndirectScale));
+    AppendDdgiHashWord(config, std::bit_cast<uint32_t>(m_ddgiSunScale));
+    h.configHash = smvk::ddgi::BakePageHash64(config);
+}
+
+// Read the page list from the world's bake payloads. Validate against
+// the current scene and fixed layout before allocating GPU resources.
 void WorldRenderer::LoadBakedDdgiPages() {
+    m_ddgiBakeFingerprintCache.reset();
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPages.clear();
-    m_ddgiBakedPageDescs.clear();
+    m_ddgiPagePools.clear();
     m_ddgiBakedPageDescBuf = {};
     m_ddgiBakedPageDescBda = 0;
+    if (!m_world)
+        return;
 
     const std::string manifestPath = std::string("gi/") + m_sceneId + ".ddgimanifest";
     const std::span<const uint8_t> manifestBytes = ReadBakeBytes(manifestPath);
@@ -4283,11 +4413,10 @@ void WorldRenderer::LoadBakedDdgiPages() {
             lines.push_back(path);
     }
 
-    constexpr smvk::PipelineStage kStages = smvk::PipelineStage(smvk::PipelineStageBit_Fragment);
     for (const std::string& line : lines) {
-        if (m_ddgiBakedPages.size() >= smvk::ddgi::kDdgiMaxVolumes) {
-            std::cerr << "[DDGI] baked-page manifest lists more than "
-                      << smvk::ddgi::kDdgiMaxVolumes << " pages - extra entries ignored\n";
+        if (m_ddgiBakedPages.size() >= smvk::ddgi::kDdgiMaxBakedPages) {
+            std::cerr << "[DDGI] baked-page limit reached (" << smvk::ddgi::kDdgiMaxBakedPages
+                      << ") - extra entries ignored\n";
             break;
         }
         const std::span<const uint8_t> blob = ReadBakeBytes(line);
@@ -4318,88 +4447,49 @@ void WorldRenderer::LoadBakedDdgiPages() {
             continue;
         }
 
-        // Fixed stride (all pages share the bake's dims/spacing), so the whole
-        // set lives in ONE irradiance + ONE distance pool buffer.
-        const size_t pageIndex = m_ddgiBakedPages.size();
-        if (!EnsureBakedPagePools(hdr.irradianceBytes, hdr.distanceBytes, lines.size())) {
-            std::cerr << "[DDGI] baked page pool alloc failed\n";
+        const float side = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+        if (hdr.spacing != m_ddgiBakeSpacing || hdr.dims[0] != m_ddgiBakeDims[0] ||
+            hdr.dims[1] != m_ddgiBakeDims[1] || hdr.dims[2] != m_ddgiBakeDims[2] ||
+            hdr.origin[0] != hdr.keyX * side || hdr.origin[1] != hdr.keyY * side ||
+            hdr.origin[2] != hdr.keyZ * side) {
+            std::cerr << "[DDGI] incompatible page grid '" << line << "' - rebake required\n";
+            continue;
+        }
+        auto expected = hdr;
+        FillDdgiBakeFingerprints(expected);
+        if (!hdr.configHash || hdr.configHash != expected.configHash ||
+            hdr.sceneHash != expected.sceneHash || hdr.envHash != expected.envHash ||
+            hdr.lightsHash != expected.lightsHash) {
+            std::cerr << "[DDGI] stale or missing fingerprints in '" << line
+                      << "' - rebake required\n";
+            continue;
+        }
+        if (!PublishBakedPage(hdr, irr, dist, lines.size())) {
+            std::cerr << "[DDGI] failed to allocate baked page '" << line << "'\n";
             break;
         }
-        const size_t irrOffset = pageIndex * hdr.irradianceBytes;
-        const size_t distOffset = pageIndex * hdr.distanceBytes;
-        const uint64_t irrBda = m_ddgiBakedIrrPoolBda + irrOffset;
-        const uint64_t distBda = m_ddgiBakedDistPoolBda + distOffset;
-        m_context->UploadDataToBuffer(m_ddgiBakedIrrPool,
-                                      irr,
-                                      static_cast<size_t>(hdr.irradianceBytes),
-                                      kStages,
-                                      smvk::AccessFlags::ShaderRead,
-                                      0,
-                                      irrOffset);
-        m_context->UploadDataToBuffer(m_ddgiBakedDistPool,
-                                      dist,
-                                      static_cast<size_t>(hdr.distanceBytes),
-                                      kStages,
-                                      smvk::AccessFlags::ShaderRead,
-                                      0,
-                                      distOffset);
-
-        BakedDdgiPage page;
-        page.header = hdr;
-        page.irradianceAddress = irrBda;
-        page.distanceAddress = distBda;
-
-        // Both history slots -> the same immutable region: slot 0 is always the
-        // published snapshot; the dynamic ping-pong never touches these pages.
-        smvk::ddgi::VolumeDesc desc{};
-        desc.irradiance[0] = desc.irradiance[1] = irrBda;
-        desc.distance[0] = desc.distance[1] = distBda;
-        desc.origin[0] = hdr.origin[0];
-        desc.origin[1] = hdr.origin[1];
-        desc.origin[2] = hdr.origin[2];
-        desc.spacing = hdr.spacing;
-        desc.dims[0] = hdr.dims[0];
-        desc.dims[1] = hdr.dims[1];
-        desc.dims[2] = hdr.dims[2];
-
-        m_ddgiBakedPages.push_back(std::move(page));
-        m_ddgiBakedPageDescs.push_back(desc);
+        m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ});
     }
-
-    if (m_ddgiBakedPages.empty()) {
-        std::cerr << "[DDGI] no baked pages loaded\n";
-        return;
-    }
-    m_ddgiBakedPageDescBuf =
-        m_context->CreateBuffer(m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                smvk::BufferType_Storage,
-                                "ddgi baked page descs");
-    if (m_ddgiBakedPageDescBuf.empty())
-        return;
-    m_ddgiBakedPageDescBufBytes = m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc);
-    m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
-                                  m_ddgiBakedPageDescs.data(),
-                                  m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                  kStages,
-                                  smvk::AccessFlags::ShaderRead);
-    m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf);
-
-    m_ddgiBakedPagesLoaded = true;
     std::cerr << "[DDGI] loaded " << m_ddgiBakedPages.size() << " baked page(s) from '"
               << manifestPath << "'\n";
 }
 
 void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z) {
-    m_ddgiBakeQueue.Register(smvk::ddgi::BakePageKey{x, y, z});
+    if (!m_ddgiBakeQueue.Register({x, y, z}))
+        std::cerr << "[DDGI] bake page limit reached (" << smvk::ddgi::kDdgiMaxBakedPages << ")\n";
 }
 
 void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]) {
+    m_ddgiBakeFingerprintCache.reset();
     const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
-    m_ddgiBakeQueue.InvalidateRegion(
-        {low[0], low[1], low[2]}, {high[0], high[1], high[2]}, pageSize, 0.0f);
+    m_ddgiBakeQueue.InvalidateRegion({low[0], low[1], low[2]},
+                                     {high[0], high[1], high[2]},
+                                     pageSize,
+                                     m_ddgiBakeMaxDistance + m_ddgiBakeSpacing);
 }
 
 void WorldRenderer::InvalidateBakeAll() {
+    m_ddgiBakeFingerprintCache.reset();
     m_ddgiBakeQueue.InvalidateAll();
 }
 
@@ -4407,141 +4497,108 @@ void WorldRenderer::SetupBakePages(const float low[3], const float high[3]) {
     const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
     if (pageSize <= 0.0f)
         return;
-    const int32_t x0 = int32_t(std::floor(low[0] / pageSize));
-    const int32_t y0 = int32_t(std::floor(low[1] / pageSize));
-    const int32_t z0 = int32_t(std::floor(low[2] / pageSize));
-    const int32_t x1 = int32_t(std::floor(high[0] / pageSize));
-    const int32_t y1 = int32_t(std::floor(high[1] / pageSize));
-    const int32_t z1 = int32_t(std::floor(high[2] / pageSize));
-    for (int32_t z = z0; z <= z1; ++z)
-        for (int32_t y = y0; y <= y1; ++y)
-            for (int32_t x = x0; x <= x1; ++x)
-                m_ddgiBakeQueue.Register(smvk::ddgi::BakePageKey{x, y, z});
-    // Fresh registrations start dirty (revision 1, completed 0), so the
-    // driver picks them up immediately once baking is enabled.
+    int64_t first[3], last[3];
+    for (unsigned a = 0; a < 3; ++a) {
+        const double lo = std::floor(double(low[a]) / pageSize);
+        const double hi = std::floor(double(high[a]) / pageSize);
+        if (!(lo >= INT32_MIN && hi <= INT32_MAX && lo <= hi))
+            return;
+        first[a] = int64_t(lo);
+        last[a] = int64_t(hi);
+    }
+    for (int64_t z = first[2]; z <= last[2]; ++z)
+        for (int64_t y = first[1]; y <= last[1]; ++y)
+            for (int64_t x = first[0]; x <= last[0]; ++x)
+                if (!m_ddgiBakeQueue.Register({int32_t(x), int32_t(y), int32_t(z)})) {
+                    std::cerr << "[DDGI] bake page limit reached ("
+                              << smvk::ddgi::kDdgiMaxBakedPages << ") - partial coverage\n";
+                    return;
+                }
 }
 
-// Publish a converged page as an IMMUTABLE snapshot: upload its downloaded
-// history into fresh, never-rewritten buffers and (re)build the baked-page
-// descriptor list. Replaces an existing page with the same key in place.
-// Grow the shared baked-page pools to hold `capacity` pages (monotonic). The
-// page byte stride is scene-fixed (dims/spacing are constant), so one
-// irradiance buffer + one distance buffer hold the WHOLE set — 2 buffers
-// instead of 2 per page. The per-page scheme exhausted the buffer-handle pool
-// ~110 pages into the 270-page bistro bake, silently dropping the far pages.
-bool WorldRenderer::EnsureBakedPagePools(size_t irrStride, size_t distStride, size_t capacity) {
-    if (!m_ddgiBakedIrrPool.empty() && m_ddgiBakedPoolCapacity >= capacity &&
-        m_ddgiBakedIrrStride == irrStride && m_ddgiBakedDistStride == distStride &&
-        m_ddgiBakedIrrPoolBda != 0 && m_ddgiBakedDistPoolBda != 0)
-        return true;
-    auto irrPool = m_context->CreateBuffer(
-        irrStride * capacity, smvk::BufferType_Storage, "ddgi baked irr pool");
-    auto distPool = m_context->CreateBuffer(
-        distStride * capacity, smvk::BufferType_Storage, "ddgi baked dist pool");
-    if (irrPool.empty() || distPool.empty())
-        return false;
-    const uint64_t irrBda = m_context->GetBufferDeviceAddress(irrPool);
-    const uint64_t distBda = m_context->GetBufferDeviceAddress(distPool);
-    if (!irrBda || !distBda)
-        return false;
-    m_ddgiBakedIrrPool = std::move(irrPool);
-    m_ddgiBakedDistPool = std::move(distPool);
-    m_ddgiBakedIrrPoolBda = irrBda;
-    m_ddgiBakedDistPoolBda = distBda;
-    m_ddgiBakedIrrStride = irrStride;
-    m_ddgiBakedDistStride = distStride;
-    m_ddgiBakedPoolCapacity = capacity;
-    return true;
-}
-
-void WorldRenderer::PublishBakedPage(smvk::ddgi::BakePageKey key,
-                                     const smvk::ddgi::BakePageHeader& hdr,
+// Pool growth appends a pair of buffers. Existing descriptors keep pointing
+// to their original allocations, including when a same-key page is replaced.
+bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
                                      const uint8_t* irr,
-                                     const uint8_t* dist) {
-    constexpr smvk::PipelineStage kStages = smvk::PipelineStage(smvk::PipelineStageBit_Fragment);
-    // Reuse an existing page with the same key, else append.
-    size_t pageIndex = m_ddgiBakedPages.size();
-    for (size_t i = 0; i < m_ddgiBakedPages.size(); ++i) {
-        const auto& ph = m_ddgiBakedPages[i].header;
-        if (ph.keyX == key.x && ph.keyY == key.y && ph.keyZ == key.z) {
-            pageIndex = i;
+                                     const uint8_t* dist,
+                                     size_t expectedPages) {
+    constexpr size_t limit = smvk::ddgi::kDdgiMaxBakedPages;
+    size_t index = 0;
+    for (; index < m_ddgiBakedPages.size(); ++index) {
+        const auto& h = m_ddgiBakedPages[index].header;
+        if (h.keyX == hdr.keyX && h.keyY == hdr.keyY && h.keyZ == hdr.keyZ)
             break;
-        }
     }
-    // Size the shared pools for the full set upfront (monotonic growth).
-    const size_t capacity = std::max<size_t>(BakePageCount(), pageIndex + 1);
-    if (!EnsureBakedPagePools(hdr.irradianceBytes, hdr.distanceBytes, capacity)) {
-        std::cerr << "[DDGI] publish fail: baked page pool alloc\n";
-        return;
+    if (index >= limit)
+        return false;
+    if (!m_ddgiBakedPages.empty()) {
+        const auto& first = m_ddgiBakedPages.front().header;
+        if (hdr.irradianceBytes != first.irradianceBytes ||
+            hdr.distanceBytes != first.distanceBytes)
+            return false;
     }
-    const size_t irrOffset = pageIndex * hdr.irradianceBytes;
-    const size_t distOffset = pageIndex * hdr.distanceBytes;
-    const uint64_t irrBda = m_ddgiBakedIrrPoolBda + irrOffset;
-    const uint64_t distBda = m_ddgiBakedDistPoolBda + distOffset;
-    m_context->UploadDataToBuffer(m_ddgiBakedIrrPool,
-                                  irr,
-                                  static_cast<size_t>(hdr.irradianceBytes),
-                                  kStages,
-                                  smvk::AccessFlags::ShaderRead,
-                                  0,
-                                  irrOffset);
-    m_context->UploadDataToBuffer(m_ddgiBakedDistPool,
-                                  dist,
-                                  static_cast<size_t>(hdr.distanceBytes),
-                                  kStages,
-                                  smvk::AccessFlags::ShaderRead,
-                                  0,
-                                  distOffset);
+    if (m_ddgiBakedPageDescBuf.empty()) {
+        auto buf = m_context->CreateBuffer(limit * sizeof(smvk::ddgi::VolumeDesc),
+                                           smvk::BufferType_Storage,
+                                           "ddgi baked page descs");
+        if (buf.empty())
+            return false;
+        const auto addr = m_context->GetBufferDeviceAddress(buf);
+        if (!addr)
+            return false;
+        m_ddgiBakedPageDescBuf = std::move(buf);
+        m_ddgiBakedPageDescBda = addr;
+    }
+
+    auto pool = std::find_if(
+        m_ddgiPagePools.begin(), m_ddgiPagePools.end(), [index](const DdgiPagePool& p) {
+            return index >= p.first && index < p.first + p.count;
+        });
+    if (pool == m_ddgiPagePools.end()) {
+        DdgiPagePool chunk;
+        chunk.first = index;
+        // Reserve at least 8 slots on incremental growth, up to 64 per
+        // chunk. The fixed 8^3 grid keeps each buffer below 65 MiB.
+        const size_t wanted = std::max(index + 1, expectedPages) - index;
+        chunk.count = std::min(limit - index, std::clamp<size_t>(wanted, 8, 64));
+        chunk.irradiance = m_context->CreateBuffer(
+            hdr.irradianceBytes * chunk.count, smvk::BufferType_Storage, "ddgi baked irr pool");
+        chunk.distance = m_context->CreateBuffer(
+            hdr.distanceBytes * chunk.count, smvk::BufferType_Storage, "ddgi baked dist pool");
+        if (chunk.irradiance.empty() || chunk.distance.empty())
+            return false;
+        chunk.irrBda = m_context->GetBufferDeviceAddress(chunk.irradiance);
+        chunk.distBda = m_context->GetBufferDeviceAddress(chunk.distance);
+        if (!chunk.irrBda || !chunk.distBda)
+            return false;
+        m_ddgiPagePools.push_back(std::move(chunk));
+        pool = m_ddgiPagePools.end() - 1;
+    }
+    const size_t irrOffset = (index - pool->first) * hdr.irradianceBytes;
+    const size_t distOffset = (index - pool->first) * hdr.distanceBytes;
+    constexpr auto stage = smvk::PipelineStageBit_Fragment;
+    constexpr auto access = smvk::AccessFlags::ShaderRead;
+    m_context->UploadDataToBuffer(
+        pool->irradiance, irr, hdr.irradianceBytes, stage, access, 0, irrOffset);
+    m_context->UploadDataToBuffer(
+        pool->distance, dist, hdr.distanceBytes, stage, access, 0, distOffset);
 
     smvk::ddgi::VolumeDesc desc{};
-    desc.irradiance[0] = desc.irradiance[1] = irrBda;
-    desc.distance[0] = desc.distance[1] = distBda;
-    desc.origin[0] = hdr.origin[0];
-    desc.origin[1] = hdr.origin[1];
-    desc.origin[2] = hdr.origin[2];
+    desc.irradiance[0] = desc.irradiance[1] = pool->irrBda + irrOffset;
+    desc.distance[0] = desc.distance[1] = pool->distBda + distOffset;
     desc.spacing = hdr.spacing;
-    desc.dims[0] = hdr.dims[0];
-    desc.dims[1] = hdr.dims[1];
-    desc.dims[2] = hdr.dims[2];
-
-    if (pageIndex < m_ddgiBakedPages.size()) {
-        m_ddgiBakedPages[pageIndex].header = hdr;
-        m_ddgiBakedPages[pageIndex].irradianceAddress = irrBda;
-        m_ddgiBakedPages[pageIndex].distanceAddress = distBda;
-        m_ddgiBakedPageDescs[pageIndex] = desc;
-    } else {
-        BakedDdgiPage page;
-        page.header = hdr;
-        page.irradianceAddress = irrBda;
-        page.distanceAddress = distBda;
-        m_ddgiBakedPages.push_back(std::move(page));
-        m_ddgiBakedPageDescs.push_back(desc);
+    for (unsigned a = 0; a < 3; ++a) {
+        desc.origin[a] = hdr.origin[a];
+        desc.dims[a] = hdr.dims[a];
     }
-
-    // One desc buffer reused across publishes; grow in place when the list
-    // outgrows it (the full-set size is the bake page count).
-    const size_t descNeed = m_ddgiBakedPageDescs.size() * sizeof(smvk::ddgi::VolumeDesc);
-    if (m_ddgiBakedPageDescBuf.empty() || m_ddgiBakedPageDescBufBytes < descNeed) {
-        const size_t descBytes = std::max<size_t>(BakePageCount(), m_ddgiBakedPageDescs.size()) *
-                                 sizeof(smvk::ddgi::VolumeDesc);
-        auto descBuf =
-            m_context->CreateBuffer(descBytes, smvk::BufferType_Storage, "ddgi baked page descs");
-        if (descBuf.empty()) {
-            std::cerr << "[DDGI] publish fail: page desc buffer alloc\n";
-            return;
-        }
-        m_ddgiBakedPageDescBuf = std::move(descBuf);
-        m_ddgiBakedPageDescBufBytes = descBytes;
+    if (index == m_ddgiBakedPages.size()) {
+        m_ddgiBakedPages.emplace_back();
+        m_context->UploadDataToBuffer(
+            m_ddgiBakedPageDescBuf, &desc, sizeof(desc), stage, access, 0, index * sizeof(desc));
     }
-    m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
-                                  m_ddgiBakedPageDescs.data(),
-                                  descNeed,
-                                  kStages,
-                                  smvk::AccessFlags::ShaderRead);
-    m_ddgiBakedPageDescBda = m_context->GetBufferDeviceAddress(m_ddgiBakedPageDescBuf);
+    m_ddgiBakedPages[index].header = hdr;
     m_ddgiBakedPagesLoaded = true;
-    std::cerr << "[DDGI] published baked page (" << key.x << "," << key.y << "," << key.z
-              << ") rev " << hdr.revision << "\n";
+    return true;
 }
 
 // Persist a published page into the runtime dynamic cluster (so the reader
@@ -4590,24 +4647,27 @@ void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     }
 }
 
-// Per-frame bake driver: one fixed-grid iteration per frame into the working
-// volume, converged pages downloaded through the async buffer-download API and
-// published as immutable snapshots. The frame boundary is the completion fence
-// (the rendergraph orders the cross-frame history reads; the async download
-// submits on the transfer queue behind the graphics timeline point).
+// Record one fixed-grid iteration per frame. The synchronous copy ordered
+// after the final dispatch is the publication fence.
 void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                    uint64_t rayMaterials,
                                    uint64_t positions,
                                    uint64_t indices) {
-    // 1. Download + publish a converged page. The previous frame's passes (which
-    //    wrote the final history slot) retired by the time we get here next frame;
-    //    the synchronous copy orders after them on the graphics-queue FIFO and
-    //    blocks — fine for a background bake, and it sidesteps the SINGLE async
-    //    readback slot (contended every frame by the exposure histogram + SDSM
-    //    stats, which starved an async submit here: UpdateDdgiBake runs during
-    //    graph-building, before the end-of-frame poll frees that slot).
+    if (m_ddgiBakeVolume.ready && (m_ddgiBakeVolume.grid.indirectScale != m_ddgiIndirectScale ||
+                                   m_ddgiBakeVolume.grid.sunScale != m_ddgiSunScale ||
+                                   m_ddgiBakeTopology != m_world->gpuSceneTopologyRevision)) {
+        InvalidateBakeAll();
+        m_ddgiBakeVolume.grid.indirectScale = m_ddgiIndirectScale;
+        m_ddgiBakeVolume.grid.sunScale = m_ddgiSunScale;
+        m_ddgiBakeTopology = m_world->gpuSceneTopologyRevision;
+    }
     if (m_ddgiBakePendingDownload) {
-        m_ddgiBakePendingDownload = false;
+        const auto pending = *m_ddgiBakePendingDownload;
+        m_ddgiBakePendingDownload.reset();
+        if (!m_ddgiBakeQueue.Current(pending)) {
+            m_ddgiBakeQueue.Complete(pending, false);
+            return;
+        }
         smvk::BufferDownload dls[2];
         dls[0] = {m_ddgiBakeVolume.history[m_ddgiBakeDownloadSlot].irradiance.storage,
                   m_ddgiBakeDownloadIrr.data(),
@@ -4618,6 +4678,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                   m_ddgiBakeDownloadDist.size(),
                   0};
         if (!m_context->DownloadDataFromBuffers(std::span<const smvk::BufferDownload>(dls, 2))) {
+            m_ddgiBakeQueue.Complete(pending, false);
             std::cerr << "[DDGI] bake page download failed\n";
             return;
         }
@@ -4634,17 +4695,25 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         hdr.dims[1] = m_ddgiBakeDims[1];
         hdr.dims[2] = m_ddgiBakeDims[2];
         hdr.probeCount = m_ddgiBakeDims[0] * m_ddgiBakeDims[1] * m_ddgiBakeDims[2];
-        hdr.revision = m_ddgiBakeRevision;
+        hdr.revision = pending.revision;
         hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
         hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
-        hdr.offsetBytes = 0; // relocation offsets are bake-internal; not persisted
-        PublishBakedPage(
-            m_ddgiBakeKey, hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+        hdr.offsetBytes = 0; // each irradiance record already carries its offset
+        FillDdgiBakeFingerprints(hdr);
+        if (!PublishBakedPage(hdr,
+                              m_ddgiBakeDownloadIrr.data(),
+                              m_ddgiBakeDownloadDist.data(),
+                              BakePageCount())) {
+            m_ddgiBakeQueue.Complete(pending, false);
+            std::cerr << "[DDGI] bake page publication failed\n";
+            return;
+        }
+        m_ddgiBakeQueue.Complete(pending, true);
         WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
         // Keep the working volume: the next page reuses its shaders/buffers.
         return;
     }
-    // 3. Record one iteration (serialized, one page at a time).
+    // Pausing stops new iterations but still drains a pending publication.
     if (!m_ddgiBakeEnabled)
         return;
     auto job = m_ddgiBakeQueue.Acquire(smvk::ddgi::BakePageKey{0, 0, 0}, m_ddgiBakeIterations);
@@ -4685,25 +4754,28 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             m_ddgiBakeQueue.Complete(*job, false);
             return;
         }
-    } else if (m_ddgiBakeKey.x != job->key.x || m_ddgiBakeKey.y != job->key.y ||
-               m_ddgiBakeKey.z != job->key.z) {
+    } else if (job->iteration == 0) {
         m_ddgiBakeVolume.ResetFor(grid, *m_context);
     }
     m_ddgiBakeKey = job->key;
-    m_ddgiBakeRevision = job->revision;
-    smvk::ddgi::AddBakePageIteration(m_ddgiBakeVolume,
-                                     *m_rendergraph,
-                                     *job,
-                                     frameUniformsAddress,
-                                     rayMaterials,
-                                     positions,
-                                     indices);
-    m_ddgiBakeQueue.Complete(*job, true);
+    m_ddgiBakeTopology = m_world->gpuSceneTopologyRevision;
+    if (!smvk::ddgi::AddBakePageIteration(m_ddgiBakeVolume,
+                                          *m_rendergraph,
+                                          *job,
+                                          frameUniformsAddress,
+                                          rayMaterials,
+                                          positions,
+                                          indices)) {
+        m_ddgiBakeQueue.Complete(*job, false);
+        return;
+    }
     if (job->iteration + 1 >= m_ddgiBakeIterations) {
         m_ddgiBakeDownloadSlot = job->iteration & 1u;
         m_ddgiBakeDownloadIrr.resize(m_ddgiBakeVolume.sizes.irradiance);
         m_ddgiBakeDownloadDist.resize(m_ddgiBakeVolume.sizes.distance);
-        m_ddgiBakePendingDownload = true;
+        m_ddgiBakePendingDownload = *job;
+    } else {
+        m_ddgiBakeQueue.Complete(*job, true);
     }
 }
 
@@ -5646,21 +5718,47 @@ void WorldRenderer::DegradeAmbientForMissingSources() {
     }
 }
 
-// DDGI cascade build: TWO fixed-shape probe volumes (fine + coarse) that
-// SCROLL with the camera. No world-subcell bucketing — the volumes are
-// camera-relative and re-centered every frame by UpdateDdgiCascades. The
-// coarse cascade's spacing is distance-fitted there; here it starts at the
-// applied spacing (m_ddgiCoarseSpacing). Fail-closed: any failed volume
-// drops the whole feature (baked/sky ambient stands).
-// Backend: hardware RT (inline RayQuery over the TLAS). The SDF is used
-// for probe classification/relocation, not for the trace itself.
+void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
+    smvk::ddgi::DdgiParams ddgiParams{};
+    if (dynamicReady) {
+        ddgiParams.volumeCount =
+            std::min<uint32_t>(uint32_t(m_ddgiVolumeDescs.size()), smvk::ddgi::kDdgiCascadeCount);
+        for (uint32_t i = 0; i < ddgiParams.volumeCount; ++i)
+            ddgiParams.volumes[i] = m_ddgiVolumeDescs[i];
+        ddgiParams.slot = m_ddgiWriteSlot ^ 1u;
+        ddgiParams.enabled = 1u;
+        ddgiParams.crossFade = m_ddgiCrossFade;
+    }
+    // The same pages supply the far field or the entire non-RT fallback.
+    if (m_ambientMode == AmbientMode::Ddgi && m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled) {
+        ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
+        ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
+        ddgiParams.bakedEnabled = 1u;
+    }
+    if (ddgiParams.enabled || ddgiParams.bakedEnabled) {
+        ddgiParams.strength = m_ddgiStrength;
+        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
+                           : (m_debugView == ViewMode::DdgiCascades)        ? 2u
+                           : (m_debugView == ViewMode::DdgiBakedIrradiance) ? 3u
+                           : (m_debugView == ViewMode::DdgiBakedOnly)       ? 4u
+                                                                            : 0u;
+    }
+    m_context->UploadDataToBuffer(m_resources.ddgiParams,
+                                  &ddgiParams,
+                                  sizeof(ddgiParams),
+                                  smvk::PipelineStageBit_Fragment,
+                                  smvk::AccessFlags::ShaderRead,
+                                  0,
+                                  flight * sizeof(smvk::ddgi::DdgiParams));
+}
+
+// Both camera-following cascades use inline TLAS queries for relocation and
+// tracing. Missing resources leave the baked/sky fallback in charge.
 void WorldRenderer::RebuildDdgiVolumes() {
     for (auto& v : m_ddgiVolumes)
         v.Destroy(*m_rendergraph);
     m_ddgiVolumes.clear();
     m_ddgiVolumeDescs.clear();
-    m_ddgiVolumeDescBuf = {};
-    m_ddgiVolumeDescBda = 0;
     m_ddgiWriteSlot = 0;
     m_ddgiUpdateIndex = 0;
     m_ddgiReset = true;
@@ -5682,39 +5780,6 @@ void WorldRenderer::RebuildDdgiVolumes() {
         {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, 20.0f},
         {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, 60.0f},
     };
-
-    // DDGI quality/control knobs (live-tunable from the UI; env overrides the
-    // defaults once at startup):
-    //   TOURMALINE_DDGI_INDIRECT   E_indirect feedback scale (0..1, default 0.5)
-    //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
-    //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
-    //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
-    //   TOURMALINE_DDGI_RELOCATE   0 = disable the probe relocation pass
-    //   TOURMALINE_DDGI_FREEZE     1 = freeze the camera-following grid
-    static const bool s_ddgiKnobsInit = [this] {
-        const char* e;
-        if ((e = std::getenv("TOURMALINE_DDGI_INDIRECT")))
-            m_ddgiIndirectScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
-        if ((e = std::getenv("TOURMALINE_DDGI_SUN")))
-            m_ddgiSunScale = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
-        if ((e = std::getenv("TOURMALINE_DDGI_TRACE_ALL")))
-            m_ddgiTraceAll = (std::strcmp(e, "1") == 0);
-        if ((e = std::getenv("TOURMALINE_DDGI_HYSTERESIS")))
-            m_ddgiHysteresis = std::clamp(static_cast<float>(std::atof(e)), 0.0f, 1.0f);
-        if ((e = std::getenv("TOURMALINE_DDGI_RELOCATE")))
-            m_ddgiRelocate = (std::strcmp(e, "0") != 0);
-        if ((e = std::getenv("TOURMALINE_DDGI_FREEZE")))
-            m_ddgiFreeze = (std::strcmp(e, "1") == 0);
-        //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
-        //                                 register pages over the scene bounds,
-        //                                 enable the bake, and persist converged
-        //                                 pages to <dir> (".ddgipage" + manifest).
-        if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
-            m_ddgiBakeOutputDir = e;
-            m_ddgiBakeAuto = true;
-        }
-        return true;
-    }();
 
     for (uint32_t c = 0; c < smvk::ddgi::kDdgiCascadeCount; ++c) {
         smvk::ddgi::Grid grid{};
@@ -5759,29 +5824,6 @@ void WorldRenderer::RebuildDdgiVolumes() {
         m_ddgiVolumeDescs.push_back(desc);
     }
 
-    // ---- Publish the GPU descriptor list. ----
-    if (!m_ddgiVolumeDescs.empty()) {
-        m_ddgiVolumeDescBuf =
-            m_context->CreateBuffer(m_ddgiVolumeDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                    smvk::BufferType_Storage,
-                                    "ddgi volume descriptors");
-        if (m_ddgiVolumeDescBuf.empty()) {
-            std::cerr << "[DDGI] descriptor buffer creation failed - DDGI disabled\n";
-            for (auto& v : m_ddgiVolumes)
-                v.Destroy(*m_rendergraph);
-            m_ddgiVolumes.clear();
-            m_ddgiVolumeDescs.clear();
-            return;
-        }
-        m_ddgiVolumeDescBda = m_context->GetBufferDeviceAddress(m_ddgiVolumeDescBuf);
-        m_context->UploadDataToBuffer(m_ddgiVolumeDescBuf,
-                                      m_ddgiVolumeDescs.data(),
-                                      m_ddgiVolumeDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                      smvk::PipelineStageBit_Fragment,
-                                      smvk::AccessFlags::ShaderRead,
-                                      0,
-                                      0);
-    }
     m_ddgiBuiltFineSpacing = m_ddgiFineSpacing;
     std::cerr << "[DDGI] " << m_ddgiVolumes.size() << " camera-following cascade(s), fine spacing "
               << m_ddgiFineSpacing << " m, coarse spacing " << m_ddgiCoarseSpacing << " m\n";
@@ -5826,7 +5868,6 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
     float snapped = std::clamp(target, minCoarse, maxCoarse);
     snapped = std::ceil(snapped / 0.5f) * 0.5f;
     snapped = std::clamp(snapped, minCoarse, maxCoarse);
-    const bool coarseSpacingChanged = (snapped != m_ddgiCoarseSpacing);
     m_ddgiCoarseSpacing = snapped;
 
     // ---- Scroll each cascade: snap its grid to the camera, compute the
@@ -5835,7 +5876,8 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
     const float spacings[smvk::ddgi::kDdgiCascadeCount] = {m_ddgiFineSpacing, m_ddgiCoarseSpacing};
     for (uint32_t c = 0; c < m_ddgiVolumes.size(); ++c) {
         smvk::ddgi::Volume& vol = m_ddgiVolumes[c];
-        if (m_ddgiFreeze) {
+        // A newly created volume must snap once before it can be frozen.
+        if (m_ddgiFreeze && m_ddgiUpdateIndex != 0) {
             // Frozen diagnostic: no scroll, no spacing change, no carry — the
             // grid stays at its last camera-snapped origin. Force delta 0 so
             // the blend/trace carry logic is a no-op.
@@ -5885,17 +5927,7 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
         m_ddgiVolumeDescs[c].spacing = vol.grid.spacing;
     }
 
-    // The descriptor origins changed: re-upload the (tiny) list every frame.
-    if (!m_ddgiVolumeDescBuf.empty()) {
-        m_context->UploadDataToBuffer(m_ddgiVolumeDescBuf,
-                                      m_ddgiVolumeDescs.data(),
-                                      m_ddgiVolumeDescs.size() * sizeof(smvk::ddgi::VolumeDesc),
-                                      smvk::PipelineStageBit_Fragment,
-                                      smvk::AccessFlags::ShaderRead,
-                                      0,
-                                      0);
-    }
-    (void)coarseSpacingChanged;
+    // UploadDdgiParams copies these origins into the current flight's slab.
     // The key-7 debug lattice tracks the (now moving) grid: rebuild it.
     m_ddgiProbesDirty = true;
 }
@@ -6028,6 +6060,186 @@ void WorldRenderer::InitWorldFields() {
     // source classes + descriptors stay compiled (stage 3 removes
     // them); a worldFieldCount of 1 keeps every WORLD_FIELD_ID
     // consumer honest.
+}
+
+// BDA readers span geometry, lighting and Forward+ culling.
+static constexpr smvk::PipelineStage kFrameUploadStages =
+    smvk::PipelineStage(smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment |
+                        smvk::PipelineStageBit_Compute);
+
+// Build the images and indices before publishing this flight's uniforms.
+// Only the hardware ray-query backend is available.
+void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent) {
+    if (m_ambientMode != AmbientMode::SsProbes || !m_world || !m_context->SupportsRayQueries() ||
+        !m_context->RayTracingWorldReady() || !m_context->RayTracingMaterialAddress() ||
+        !renderExtent.width || !renderExtent.height)
+        return;
+
+    const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
+    const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
+    if (m_ssProbesImage[0].empty() || m_ssProbesTileCountX != tileGridX ||
+        m_ssProbesTileCountY != tileGridY) {
+        for (uint32_t slot = 0; slot < 2; ++slot) {
+            if (!m_ssProbesLogical[slot].empty())
+                m_rendergraph->FreeImageView(m_ssProbesLogical[slot]);
+            m_ssProbesImage[slot] = {};
+            m_ssProbesView[slot] = {};
+            m_ssProbesBindless[slot] = {};
+            m_ssProbesImageIndex[slot] = UINT32_MAX;
+            m_ssProbesLogical[slot] = {};
+            if (!m_ssProbesWorldPosLogical[slot].empty())
+                m_rendergraph->FreeImageView(m_ssProbesWorldPosLogical[slot]);
+            m_ssProbesWorldPos[slot] = {};
+            m_ssProbesWorldPosView[slot] = {};
+            m_ssProbesWorldPosBindless[slot] = {};
+            m_ssProbesWorldPosIndex[slot] = UINT32_MAX;
+            m_ssProbesWorldPosLogical[slot] = {};
+        }
+        if (!m_ssProbesBlurLogical.empty())
+            m_rendergraph->FreeImageView(m_ssProbesBlurLogical);
+        m_ssProbesBlurImage = {};
+        m_ssProbesBlurView = {};
+        m_ssProbesBlurBindless = {};
+        m_ssProbesBlurIndex = UINT32_MAX;
+        m_ssProbesBlurLogical = {};
+        for (uint32_t slot = 0; slot < 2; ++slot) {
+            smvk::ImageCreateInfo ci{};
+            ci.extent = {tileGridX, tileGridY, 1};
+            ci.format = smvk::Format::RGBA32_Float; // matches RWTexture2D<float4> storage
+            // TransferDst lets the one-shot zero upload initialize the
+            // history (a blend against uninitialized memory would feed
+            // NaN/Inf into the EMA and never converge).
+            ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage |
+                       smvk::ImageUsage::TransferDst;
+            ci.mipLevels = 1;
+            ci.arrayLayers = 1;
+            ci.name = slot == 0 ? "ssProbesIrradianceA" : "ssProbesIrradianceB";
+            const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
+            std::vector<uint8_t> zeros(zeroBytes, 0);
+            m_ssProbesImage[slot] = m_context->CreateImage(ci, zeros.data());
+            if (!m_ssProbesImage[slot].empty()) {
+                smvk::ImageViewCreateInfo vci{};
+                vci.viewType = smvk::ImageViewType::View2D;
+                vci.format = smvk::Format::Undefined;
+                vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+                vci.name = ci.name;
+                m_ssProbesView[slot] = m_context->CreateImageView(m_ssProbesImage[slot], vci);
+                m_ssProbesBindless[slot] = m_context->CreateBindlessImage(
+                    m_ssProbesView[slot], smvk::ImageLayout::General);
+                if (!m_ssProbesBindless[slot].empty()) {
+                    m_ssProbesImageIndex[slot] =
+                        m_context->GetBindlessIndex(m_ssProbesBindless[slot]);
+                    m_ssProbesLogical[slot] = m_rendergraph->AddExternalImageView(
+                        m_ssProbesView[slot], smvk::Format::RGBA32_Float, ci.name);
+                }
+            }
+            // Per-tile surface world position (reprojection/disocclusion
+            // guide). Zero-init so a disoccluded tile reads a far sentinel
+            // (0 -> distance mismatch -> reset) instead of garbage.
+            {
+                smvk::ImageCreateInfo wci{};
+                wci.extent = {tileGridX, tileGridY, 1};
+                wci.format = smvk::Format::RGBA32_Float;
+                wci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage |
+                            smvk::ImageUsage::TransferDst;
+                wci.mipLevels = 1;
+                wci.arrayLayers = 1;
+                wci.name = slot == 0 ? "ssProbesWorldPosA" : "ssProbesWorldPosB";
+                const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
+                std::vector<uint8_t> zeros(zeroBytes, 0);
+                m_ssProbesWorldPos[slot] = m_context->CreateImage(wci, zeros.data());
+                if (!m_ssProbesWorldPos[slot].empty()) {
+                    smvk::ImageViewCreateInfo vci{};
+                    vci.viewType = smvk::ImageViewType::View2D;
+                    vci.format = smvk::Format::Undefined;
+                    vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+                    vci.name = wci.name;
+                    m_ssProbesWorldPosView[slot] =
+                        m_context->CreateImageView(m_ssProbesWorldPos[slot], vci);
+                    m_ssProbesWorldPosBindless[slot] = m_context->CreateBindlessImage(
+                        m_ssProbesWorldPosView[slot], smvk::ImageLayout::General);
+                    if (!m_ssProbesWorldPosBindless[slot].empty()) {
+                        m_ssProbesWorldPosIndex[slot] =
+                            m_context->GetBindlessIndex(m_ssProbesWorldPosBindless[slot]);
+                        m_ssProbesWorldPosLogical[slot] = m_rendergraph->AddExternalImageView(
+                            m_ssProbesWorldPosView[slot], smvk::Format::RGBA32_Float, wci.name);
+                    }
+                }
+            }
+        }
+        {
+            // The transient smoothed output (3x3 box over the history).
+            smvk::ImageCreateInfo ci{};
+            ci.extent = {tileGridX, tileGridY, 1};
+            ci.format = smvk::Format::RGBA32_Float;
+            ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage;
+            ci.mipLevels = 1;
+            ci.arrayLayers = 1;
+            ci.name = "ssProbesIrradianceBlur";
+            m_ssProbesBlurImage = m_context->CreateImage(ci, nullptr);
+            if (!m_ssProbesBlurImage.empty()) {
+                smvk::ImageViewCreateInfo vci{};
+                vci.viewType = smvk::ImageViewType::View2D;
+                vci.format = smvk::Format::Undefined;
+                vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+                vci.name = ci.name;
+                m_ssProbesBlurView = m_context->CreateImageView(m_ssProbesBlurImage, vci);
+                m_ssProbesBlurBindless =
+                    m_context->CreateBindlessImage(m_ssProbesBlurView, smvk::ImageLayout::General);
+                if (!m_ssProbesBlurBindless.empty()) {
+                    m_ssProbesBlurIndex = m_context->GetBindlessIndex(m_ssProbesBlurBindless);
+                    m_ssProbesBlurLogical = m_rendergraph->AddExternalImageView(
+                        m_ssProbesBlurView, smvk::Format::RGBA32_Float, ci.name);
+                }
+            }
+        }
+        m_ssProbesTileCountX = tileGridX;
+        m_ssProbesTileCountY = tileGridY;
+        m_ssProbesUpdateIndex = 0;
+    }
+    if (m_ssProbesModule.empty()) {
+        m_ssProbesModule = {};
+        m_ssProbesProgram = smvk::ShaderProgram();
+        m_ssProbesModule = m_context->CreateShaderModule(
+            tour::Read("content/shaders/ssprobes_rt.cs.hlsl.spv"), "ssProbes");
+        if (!m_ssProbesModule.empty()) {
+            smvk::Shader s{.module = m_ssProbesModule,
+                           .entryPoint = "mainCS",
+                           .stage = smvk::ShaderStage::Compute};
+            m_ssProbesProgram = {.shaders = {s}, .shaderCount = 1};
+        }
+    }
+    if (m_ssProbesBlurModule.empty()) {
+        m_ssProbesBlurModule = m_context->CreateShaderModule(
+            tour::Read("content/shaders/ssprobes_blur.cs.hlsl.spv"), "ssProbesBlur");
+        if (!m_ssProbesBlurModule.empty()) {
+            smvk::Shader s{.module = m_ssProbesBlurModule,
+                           .entryPoint = "mainCS",
+                           .stage = smvk::ShaderStage::Compute};
+            m_ssProbesBlurProgram = {.shaders = {s}, .shaderCount = 1};
+        }
+    }
+    const bool ready = !m_ssProbesImage[0].empty() && !m_ssProbesImage[1].empty() &&
+                       m_ssProbesImageIndex[0] != UINT32_MAX &&
+                       m_ssProbesImageIndex[1] != UINT32_MAX && !m_ssProbesLogical[0].empty() &&
+                       !m_ssProbesLogical[1].empty() && !m_ssProbesWorldPos[0].empty() &&
+                       !m_ssProbesWorldPos[1].empty() && m_ssProbesWorldPosIndex[0] != UINT32_MAX &&
+                       m_ssProbesWorldPosIndex[1] != UINT32_MAX &&
+                       !m_ssProbesWorldPosLogical[0].empty() &&
+                       !m_ssProbesWorldPosLogical[1].empty() && !m_ssProbesBlurImage.empty() &&
+                       m_ssProbesBlurIndex != UINT32_MAX && !m_ssProbesBlurLogical.empty() &&
+                       m_ssProbesProgram.shaderCount != 0 && m_ssProbesBlurProgram.shaderCount != 0;
+    if (!ready) {
+        m_ssProbesTileCountX = 0; // retry partial allocations next frame
+        return;
+    }
+    data.ssProbesEnabled = 1u;
+    data.ssProbesImageIndex = m_ssProbesBlurIndex;
+    data.ssProbesTileGrid = tileGridX | (tileGridY << 16);
+    data.ssProbesWorldPosIndex = m_ssProbesWorldPosIndex[m_ssProbesWriteSlot];
+    data.ssProbesDebug = m_debugView == ViewMode::ScreenSpaceProbesIrradiance ? 1u
+                         : m_debugView == ViewMode::ScreenSpaceProbesProbes   ? 2u
+                                                                              : 0u;
 }
 
 FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
@@ -6587,12 +6799,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.worldFieldsPad_ = 0;
     }
 
-    // Destination scope covers every consumer: BDA reads in vertex,
-    // fragment (lighting/materials/env) and compute (Forward+ cull).
-    static constexpr smvk::PipelineStage kFrameUploadStages =
-        smvk::PipelineStage(smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment |
-                            smvk::PipelineStageBit_Compute);
-
     // This view's FramePSHot slab BDA (the FS reaches the hot struct
     // through FrameUniforms - pc.frameHot is gone, see
     // push_constants.h): slab 0, same math as the hot upload below.
@@ -6723,63 +6929,12 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.contactShadowIndex =
         ContactShadowsActive() ? m_viewportResources.contactShadows.OutputIndex() : UINT32_MAX;
 
-    // DDGI publish (Rendergraph/ddgi.h): fill + upload the small per-view
-    // DdgiParams slab and publish its BDA (the lit body reads
-    // frame.ddgiParams.Get()). Always uploaded so the BDA stays valid;
-    // enabled=0 when inactive -> the lit body keeps the baked/sky slice.
-    smvk::ddgi::DdgiParams ddgiParams{};
-    if (DdgiActive()) {
-        ddgiParams.volumes = m_ddgiVolumeDescBda;
-        ddgiParams.volumeCount = uint32_t(m_ddgiVolumeDescs.size());
-        ddgiParams.slot = m_ddgiWriteSlot;
-        ddgiParams.strength = m_ddgiStrength;
-        ddgiParams.enabled = 1u;
-        ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
-                           : (m_debugView == ViewMode::DdgiCascades)        ? 2u
-                           : (m_debugView == ViewMode::DdgiBakedIrradiance) ? 3u
-                           : (m_debugView == ViewMode::DdgiBakedOnly)       ? 4u
-                                                                            : 0u;
-        ddgiParams.crossFade = m_ddgiCrossFade;
-    }
-    // Baked pages publish whenever they are loaded: on non-RT devices they are
-    // the DDGI-mode fallback (enabled==0), and on RT devices they are the FAR
-    // CASCADE base the dynamic field fades into at the coarse cascade's outer
-    // faces (the lit body lerps baked-page -> dynamic by DdgiOuterWeight).
-    if (m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled) {
-        ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
-        ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPageDescs.size());
-        ddgiParams.strength = m_ddgiStrength;
-        ddgiParams.bakedEnabled = 1u;
-    }
-    m_context->UploadDataToBuffer(m_resources.ddgiParams,
-                                  &ddgiParams,
-                                  sizeof(ddgiParams),
-                                  kFrameUploadStages,
-                                  smvk::AccessFlags::ShaderRead,
-                                  0,
-                                  currentFrame * sizeof(smvk::ddgi::DdgiParams));
+    // The address is stable. Fill the slab after the graph has accepted the
+    // current frame's DDGI passes and the camera-following origins are known.
     data.ddgiParams = m_context->GetBufferDeviceAddress(m_resources.ddgiParams) +
                       currentFrame * sizeof(smvk::ddgi::DdgiParams);
-    data.ssProbesEnabled = (m_ambientMode == AmbientMode::SsProbes && m_ssProbesReady) ? 1u : 0u;
-    data.ssProbesImageIndex = m_ssProbesBlurIndex; // Main samples the smoothed copy
-    data.ssProbesTileGrid = m_ssProbesTileCountX | (m_ssProbesTileCountY << 16);
-    data.ssProbesWorldPosIndex = m_ssProbesWorldPosIndex[m_ssProbesWriteSlot];
-    data.ssProbesDebug = (m_ambientMode == AmbientMode::SsProbes &&
-                          m_debugView == ViewMode::ScreenSpaceProbesIrradiance)
-                             ? 1u
-                             : ((m_ambientMode == AmbientMode::SsProbes &&
-                                 m_debugView == ViewMode::ScreenSpaceProbesProbes)
-                                    ? 2u
-                                    : 0u);
-
-    m_context->UploadDataToBuffer(m_resources.frameUniforms,
-                                  &data,
-                                  sizeof(FrameUniforms) /* * 1*/,
-                                  kFrameUploadStages,
-                                  smvk::AccessFlags::ShaderRead,
-                                  0,
-                                  currentFrame * sizeof(FrameUniforms));
-
+    // The full frame is uploaded after streaming and the TLAS update so
+    // screen probes can publish their current resource indices.
     // Upload FramePSHot - tiny hot struct for pixel shader register pressure reduction.
     FramePSHot hot{};
     hot.cameraPos = data.cameraPos;
@@ -7223,10 +7378,11 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     const std::vector<uint32_t> dirtySlots = m_world->TakeMaterialDirtySlots();
 
     if (slotCount > tour::renderer::limits::MaxMaterials && topologyDirty) {
-        std::fprintf(stderr,
-                     "[WorldRenderer] ::tour::Material slots (%u) exceed MaxMaterials (%u); clamping\\n",
-                     slotCount,
-                     tour::renderer::limits::MaxMaterials);
+        std::fprintf(
+            stderr,
+            "[WorldRenderer] ::tour::Material slots (%u) exceed MaxMaterials (%u); clamping\\n",
+            slotCount,
+            tour::renderer::limits::MaxMaterials);
     }
     if (switchedWorld) {
         m_materialRows.Reset();
@@ -7718,8 +7874,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
             0,
             std::hash<uint32_t>{},
             std::equal_to<uint32_t>{},
-            tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>{
-                &tour::FrameAllocator()}};
+            tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>{&tour::FrameAllocator()}};
         minDistMap.reserve(denseCount);
         for (uint32_t d = 0; d < denseCount; ++d) {
             const float v = minDist[d];
@@ -7767,8 +7922,7 @@ void WorldRenderer::UpdateGeometryStreaming() {
     // fresh (a level in use never evicts).
     {
         tour::FrameVector<std::pair<uint32_t, uint32_t>> drawn{
-            tour::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{
-                &tour::FrameAllocator()}};
+            tour::LinearAllocatorSTL<std::pair<uint32_t, uint32_t>>{&tour::FrameAllocator()}};
         m_world->ConsumeLodDrawn(drawn);
         for (const auto& [mesh, level] : drawn)
             m_geometryStreamer.NoteTouch(mesh, level, frame);
@@ -7876,55 +8030,6 @@ void WorldRenderer::UpdateGeometryStreaming() {
             m_context->FlushUploads();
         }
     }
-}
-
-// Gfx-filter demand wiring (draw-level designated-publisher source; the
-// replacement for the retired per-fragment feedback): the filter's
-// PublishDrawDemand resolves each in-frustum draw's material through
-// the materials buffer, so THIS frame's BDA slice + the streamer's mip
-// bias go in once per frame, before AppendPasses records the filter.
-// The per-slot meta table re-uploads only when the streamer's epoch
-// moves (register/unregister - slots are stable across retargets).
-void WorldRenderer::UpdateGfxTextureDemand(uint32_t frameIndex) {
-    if (!m_textureStreamingEnabled || !m_textureStreamer)
-        return;
-    tour::State& gfx = m_gfxRenderer.State();
-    if (!tour::Valid(gfx))
-        return;
-    // THIS frame's ::tour::MaterialValues slice (same resolution the main view
-    // uses for pc.materialsBuffer: base + frameIndex * slab).
-    const uint64_t materialsBda =
-        m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
-        frameIndex * sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
-    tour::SetDemandInputs(
-        gfx, *m_context, materialsBda, m_textureStreamer->GetConfig().mipBias);
-    const uint64_t epoch = m_textureStreamer->SlotMetaEpoch();
-    if (epoch == m_gfxMetaEpochUploaded)
-        return;
-    // Optick: the epoch-gated slot-meta rebuild + upload (streamer
-    // register/unregister churn — the gfx side's view of the slot
-    // table). Near-zero most frames; nonzero after streaming or
-    // scene edits.
-    SMVK_PROFILE_STREAM("TextureMeta_RebuildUpload");
-    // Typed copy (streamer -> gfx layouts are deliberately decoupled;
-    // the loop is the trust boundary).
-    tour::FrameVector<tour::TextureStreamer::TextureSlotMeta> slots{
-        tour::LinearAllocatorSTL<tour::TextureStreamer::TextureSlotMeta>{
-            &tour::FrameAllocator()}};
-    m_textureStreamer->BuildSlotMeta(slots);
-    tour::FrameVector<tour::TextureMeta> meta(
-        slots.size(),
-        tour::TextureMeta{},
-        tour::LinearAllocatorSTL<tour::TextureMeta>{&tour::FrameAllocator()});
-    for (size_t i = 0; i < slots.size(); ++i) {
-        meta[i].longSide = slots[i].longSide;
-        meta[i].fullMips = slots[i].fullMips;
-    }
-    if (tour::UploadTextureMeta(gfx, *m_context, epoch, meta.data(), meta.size()))
-        m_gfxMetaEpochUploaded = epoch;
-    SMVK_PROFILE_TAG("slots", meta.size());
-    // Upload failure: the gfx-cached epoch stays stale, so this
-    // re-attempts next frame.
 }
 
 // Histogram readback switch. ON: the engine download now uses a
@@ -8063,8 +8168,8 @@ void WorldRenderer::AdaptExposureFromBins(
                                     adaptDt);
 }
 
-// Async GPU->CPU readback tick (exposure histogram + texture feedback
-// + deferred-shadow counters). SUBMIT + POLL on a timeline semaphore -
+// Async GPU->CPU readback of exposure, LOD demand and culling counters.
+// Submit and poll on a timeline semaphore -
 // the render thread NEVER waits: the old sync downloads locked for
 // the whole in-flight graphics backlog (Optick showed it as a
 // multi-ms CPU block; the DS counter readback had the same spike
@@ -8075,7 +8180,7 @@ void WorldRenderer::AdaptExposureFromBins(
 // the staging memcpy. One ticket in flight: a tick while the
 // previous is pending skips its submit (results land 1-2 frames
 // later; adaptation is time-damped anyway).
-void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
+void WorldRenderer::UpdateReadbacks(uint32_t frameSlot) {
     auto& meter = m_viewportResources.exposure;
     const bool meterValid =
         meter.Valid() && frameSlot < static_cast<uint32_t>(smvk::limits::MaxFramesInFlight);
@@ -8084,20 +8189,15 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
     // AdaptExposureFromBins can damp with the true elapsed seconds -
     // see the note on m_exposureAdaptDt.
     m_exposureAdaptDt += m_renderTiming.presentationDeltaSeconds;
-    // Gfx draw-level demand source (designated publisher): active once
-    // the filter runs AND the meta table is live (streaming enabled +
-    // at least one streamed slot). Gated off => no download leg, no
-    // per-frame clear (the shader's publisher is gated off too).
+    // ComputeFilter has no dispatch yet. Keep texture demand on the CPU
+    // until a GPU publisher actually writes the feedback ring.
     tour::State& gfx = m_gfxRenderer.State();
-    const bool gfxDemandActive = m_textureStreamingEnabled && m_textureStreamer &&
-                                 tour::Valid(gfx) && tour::TextureMetaCount(gfx) > 0;
     // GPU-cull kept-counter leg: active whenever the GPU cull chain ran
     // (the word rides the cullState slice the dispatches wrote).
-    const bool gfxKeptActive =
-        tour::Valid(gfx) && !tour::CullStateBuffer(gfx, frameSlot).empty();
+    const bool gfxKeptActive = tour::Valid(gfx) && !tour::CullStateBuffer(gfx, frameSlot).empty();
     // Layout helper: the SAME span shape must accompany the submit and
     // its poll (destinations are stable members; handles/sizes are fixed).
-    std::array<smvk::BufferDownload, 5> dls{};
+    std::array<smvk::BufferDownload, 4> dls{};
     const auto buildPendingDownloads = [&]() -> std::span<const smvk::BufferDownload> {
         uint32_t n = 0;
         if (m_pendingReadbackHasExposure) {
@@ -8107,17 +8207,10 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                       0};
             ++n;
         }
-        if (m_pendingReadbackHasGfxDemand) {
-            dls[n] = {tour::DemandBuffer(gfx, m_pendingReadbackSlot),
-                      m_pendingGfxDemand.data(),
-                      m_pendingGfxDemand.size() * sizeof(uint32_t),
-                      0};
-            ++n;
-        }
         if (m_pendingReadbackHasGpuSceneDemand) {
-            dls[n] = {m_gpuSceneValidator.WorkDemandBuffer(frameSlot),
+            dls[n] = {m_gpuSceneValidator.WorkDemandBuffer(m_pendingReadbackSlot),
                       m_gpuSceneDemandReadback.data(),
-                      m_gpuSceneDemandCount * sizeof(tour::gpu_scene::SceneDemandEntry),
+                      m_pendingGpuSceneDemandCount * sizeof(tour::gpu_scene::SceneDemandEntry),
                       0};
             ++n;
         }
@@ -8160,38 +8253,6 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             if (m_pendingReadbackHasExposure && ExposureMeteringActive()) {
                 m_exposureFrame = m_pendingReadbackSlot;
                 AdaptExposureFromBins(m_pendingExposureBins);
-            }
-            // Gfx draw-level texture demand (retired slice, ~a few frames
-            // old): full-chain mips, min-wins inside RequestMip - the CPU
-            // distance source merges the same way. kDemandNoReport slots
-            // (off-target / occluded / unstreamed) are skipped; absent
-            // requests let the streamer decay them toward the floor.
-            if (m_pendingReadbackHasGfxDemand && gfxDemandActive) {
-                const auto slotMap = m_textureStreamer->BuildBindlessSlotMap();
-                const size_t n = std::min(slotMap.size(), m_pendingGfxDemand.size());
-                uint32_t reported = 0;
-                for (size_t slot = 0; slot < n; ++slot) {
-                    const uint32_t want = m_pendingGfxDemand[slot];
-                    if (want == tour::kDemandNoReport)
-                        continue;
-                    m_textureStreamer->RequestMip(slotMap[slot], want, streamFrame);
-                    ++reported;
-                }
-                m_gfxDemandReported = reported;
-                // Tick-counter throttle (not the frame-parity gates: polls
-                // land 1-2 frames after the submit tick, so a frame-parity
-                // gate on the poll frame misaligns with every submit
-                // cadence - the first 5 + every 64th always land in a
-                // 74-frame bench).
-                static uint64_t s_gfxDemandTick = 0;
-                const uint64_t dTick = s_gfxDemandTick++;
-                if (dTick < 5 || dTick % 64 == 0) {
-                    std::fprintf(stderr,
-                                 "[gfxDemand] tick=%llu slice=%u reported=%u (async)\n",
-                                 (unsigned long long)m_frameCounter,
-                                 m_pendingReadbackSlot,
-                                 reported);
-                }
             }
             // Deferred-shadow counters (retired slice, ~a few frames old):
             // overlay slots + throttled telemetry. Saturation of the
@@ -8337,13 +8398,6 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
         // meter frozen (stale pre-view bins). No submit, no stale read.
         m_pendingReadbackHasExposure =
             kHistogramReadbackEnabled && meterValid && ExposureMeteringActive();
-        // Gfx demand slice rides the same batch (no extra submit): sized
-        // to the LIVE slot count at submit time (the retired slice holds
-        // at least that many reporting draws' publications; the poll's
-        // span shape uses this same member sizing).
-        m_pendingReadbackHasGfxDemand = gfxDemandActive;
-        if (m_pendingReadbackHasGfxDemand)
-            m_pendingGfxDemand.assign(tour::TextureMetaCount(gfx), tour::kDemandNoReport);
         // GPU-cull kept counter (4 B) rides the same batch (no extra
         // submit): see the member block - the CPU stats cannot see the
         // GPU-mode cull, so the counter word is the kept number. The word
@@ -8589,13 +8643,8 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                             const float bs = std::max({glm::length(glm::vec3(ddc.model[0])),
                                                        glm::length(glm::vec3(ddc.model[1])),
                                                        glm::length(glm::vec3(ddc.model[2]))});
-                            const tour::ClusterFootprint f =
-                                tour::ProjectClusterFootprint(wc,
-                                                                   ccl.boundRadius * bs,
-                                                                   vv.eye,
-                                                                   vv.viewProj,
-                                                                   vv.width,
-                                                                   vv.height);
+                            const tour::ClusterFootprint f = tour::ProjectClusterFootprint(
+                                wc, ccl.boundRadius * bs, vv.eye, vv.viewProj, vv.width, vv.height);
                             const uint32_t idxCnt = m_filterAuditIndirect[s * 5 + 0];
                             std::fprintf(stderr,
                                          "[FILTERAUDIT] slot draw=%u slot=%u cl=%u "
@@ -8627,12 +8676,10 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                 // reads are the CURRENT holders of that slot, so a grow
                 // on the submit frame reads the fresh zero-filled rings —
                 // the same one-flight staleness this debug tool accepts).
-                m_filterAuditCounterWord =
-                    tour::CullStateCounterWord(gfx, 0, m_filterAuditSlot);
+                m_filterAuditCounterWord = tour::CullStateCounterWord(gfx, 0, m_filterAuditSlot);
                 m_filterAuditKeptStride =
                     v0.candidateCapacity[m_filterAuditSlot] * sizeof(uint32_t);
-                m_filterAuditVerdicts.assign(tour::CullStateWords(gfx, 0, m_filterAuditSlot),
-                                             0u);
+                m_filterAuditVerdicts.assign(tour::CullStateWords(gfx, 0, m_filterAuditSlot), 0u);
                 for (uint32_t reg = 0; reg < 2; ++reg)
                     m_filterAuditKept[reg].assign(v0.batchCount, 0u);
                 m_filterAuditIndirect.assign(size_t(v0.batchCount) * 5, 0u);
@@ -8657,13 +8704,6 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             }
         }
     }
-
-    // Demand clear (download-before-clear: the transfer chain orders this
-    // fill after the in-flight readback copy above, and this frame's filter
-    // writes wait the chain - the cadence the retired fragment-feedback
-    // ring proved; a stale min would pin textures sharp forever).
-    if (gfxDemandActive)
-        tour::ClearDemand(gfx, *m_context, frameSlot);
 
     // 3) SDSM stats submit: OWN async ticket, submitted EVERY frame -
     // not the shared every-4th batch: the split fit must track the
@@ -9199,8 +9239,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 m_spotShadowMaxDistance,
                 budget,
                 proj11,
-                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
-                    &tour::FrameAllocator()});
+                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{&tour::FrameAllocator()});
             const int32_t atlasIdx = m_viewportResources.spotShadows.BindlessIndex(*m_context);
             // EVSM: lights address the blurred moments (1-frame lag);
             // tile descriptors are layout-identical (the moment atlas
@@ -9221,8 +9260,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 tour::FrameVector<smvk::GpuCascadeDescription> tiles(
                     selected.size(),
                     smvk::GpuCascadeDescription{},
-                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
-                        &tour::FrameAllocator()});
+                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{&tour::FrameAllocator()});
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& sl = lights[selected[k].lightIndex];
                     if (m_spotLightLiSPSM) {
@@ -9320,8 +9358,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 m_pointShadowMaxDistance,
                 budget,
                 proj11,
-                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{
-                    &tour::FrameAllocator()});
+                tour::LinearAllocatorSTL<smvk::SpotShadowCandidate>{&tour::FrameAllocator()});
             const int32_t atlasIdx = m_viewportResources.spotShadows.BindlessIndex(*m_context);
             if (atlasIdx >= 0 && !selected.empty()) {
                 // Face tiles sample the same atlas kind the spots do:
@@ -9336,8 +9373,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
                 tour::FrameVector<smvk::GpuCascadeDescription> tiles(
                     selected.size() * 6u,
                     smvk::GpuCascadeDescription{},
-                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{
-                        &tour::FrameAllocator()});
+                    tour::LinearAllocatorSTL<smvk::GpuCascadeDescription>{&tour::FrameAllocator()});
                 const uint32_t faceBase0 = m_spotShadowCount;
                 for (size_t k = 0; k < selected.size(); ++k) {
                     smvk::ForwardPlusLight& pl = lights[selected[k].lightIndex];
@@ -9467,8 +9503,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
             SMVK_PROFILE_RENDER("Lights_UploadProbes");
             SMVK_PROFILE_TAG("probes", probeEntries);
             tour::FrameVector<smvk::ForwardPlusLight> gpu{
-                tour::LinearAllocatorSTL<smvk::ForwardPlusLight>{
-                    &tour::FrameAllocator()}};
+                tour::LinearAllocatorSTL<smvk::ForwardPlusLight>{&tour::FrameAllocator()}};
             gpu.reserve(probeEntries);
             for (uint32_t i = 0; i < probeEntries; ++i) {
                 const CubemapProbeGpu& pr = m_cubemapProbes[i];
@@ -9689,14 +9724,14 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
 
     // The scene table's storage order is not node order. Sort an arena
     // copy, preserving the deterministic FP_MAX_DECALS selection.
-    auto* decalRows =
-        static_cast<::tour::DecalRow*>(scratch.Allocate(sizeof(::tour::DecalRow) * rowCount, alignof(::tour::DecalRow)));
+    auto* decalRows = static_cast<::tour::DecalRow*>(
+        scratch.Allocate(sizeof(::tour::DecalRow) * rowCount, alignof(::tour::DecalRow)));
     std::uninitialized_copy(m_world->m_hierarchy.tables.decals.begin(),
                             m_world->m_hierarchy.tables.decals.end(),
                             decalRows);
-    std::sort(decalRows, decalRows + rowCount, [](const ::tour::DecalRow& a, const ::tour::DecalRow& b) {
-        return a.node < b.node;
-    });
+    std::sort(decalRows,
+              decalRows + rowCount,
+              [](const ::tour::DecalRow& a, const ::tour::DecalRow& b) { return a.node < b.node; });
 
     // Open-addressed, frame-local texture URI cache: non-owning keys,
     // no STL nodes, buckets or string copies. At most two lookups per
@@ -11132,7 +11167,8 @@ void WorldRenderer::RecordGpuCascade(smvk::CommandBuffer& cmd,
                                      const IRenderer::PushConstants& scenePC,
                                      const GpuCascadeSubmission& sub,
                                      const smvk::MSAASettings& msaa,
-                                     uint32_t batchIndex, uint32_t batchCount) {
+                                     uint32_t batchIndex,
+                                     uint32_t batchCount) {
     if (!sub.ready)
         return;
     const smvk::DepthSettings depth{
@@ -11198,8 +11234,7 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
     const smvk::MSAASettings msaa = f.evsm ? smvk::MSAASettings::Count2() : smvk::MSAASettings{};
     if (f.tsBegin)
         cmd.WriteStageTimestamp(stage, /*begin=*/true);
-    self->RecordGpuCascade(cmd, f.cascadePC, f.gpuCascade, msaa,
-                           f.batchIndex, f.batchCount);
+    self->RecordGpuCascade(cmd, f.cascadePC, f.gpuCascade, msaa, f.batchIndex, f.batchCount);
     // Keep direct/non-GPUScene ownership exactly once per cascade, after all
     // GPUScene work, as in the baseline path.
     if (f.batchIndex + 1u == f.batchCount)
@@ -11462,8 +11497,8 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         // depth under the GreaterEqual test. model[0..2].xyz = basis X/Y/Z,
         // model[0..2].w = worldHigh x/y/z, model[3].xyz = worldLow.
         {
-            const glm::dmat4 globalModel = tour::GlobalTransformDouble(
-                self->m_world->m_hierarchy, item.node);
+            const glm::dmat4 globalModel =
+                tour::GlobalTransformDouble(self->m_world->m_hierarchy, item.node);
             const auto worldPos = tour::SplitDoubleFloat(glm::dvec3(globalModel[3]));
             const glm::vec3 bx(globalModel[0]), by(globalModel[1]), bz(globalModel[2]);
             objectPC.model[0] = bx.x;
@@ -11758,47 +11793,49 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
         return prog;
     };
-    auto drawNode = [&](::tour::NodeId node, uint32_t meshId, uint32_t materialId, uint32_t userData = 0) {
-        auto& model = self->m_world->m_hierarchy.globalTransform[node];
-        tour::StaticMesh* meshDesc = self->LodMeshForNode(node, meshId);
-        if (!meshDesc)
-            return;
-        DepthSkinTail skinTail{};
-        if (meshDesc->skinned && f.mainSkinValid) {
-            skinTail.skinned = 1u;
-            skinTail.deformedBase = f.mainSkinBase;
-            skinTail.vsDeformed = f.mainSkinBda;
-        }
-        cmd.PushConstants(
-            kDepthSkinTailOffset, sizeof(DepthSkinTail), &skinTail, smvk::ShaderStage::All);
-        IRenderer::PushConstants pc{};
-        pc.materialId = materialId;
-        pc.padEnd_[0] =
-            (::tour::DitherCloseupStateFor(
-                 self->m_world->m_hierarchy, int(node), self->m_cameraPositioner.cameraPosition_) ==
-             ::tour::DitherCloseupState::Fade)
-                ? 1u
-                : 0u;
-        pc.padEnd_[1] = userData;
-        pc.padEnd_[2] = node < self->m_world->m_hierarchy.metadata.size()
-                            ? self->m_world->m_hierarchy.metadata[node].lightLayerMask
-                            : 0xffffffffu;
-        cmd.PushConstants(offsetof(IRenderer::PushConstants, padEnd_),
-                          sizeof(pc.padEnd_[0]) * 3,
-                          &pc.padEnd_[0],
-                          smvk::ShaderStage::All);
-        const float* modelData = glm::value_ptr(model);
-        std::copy_n(modelData, 16, pc.model);
-        cmd.PushConstants(offsetof(IRenderer::PushConstants, materialId),
-                          sizeof(pc.materialId),
-                          &pc.materialId,
-                          smvk::ShaderStage::All);
-        cmd.PushConstants(
-            0, offsetof(IRenderer::PushConstants, frameUniforms), &pc, smvk::ShaderStage::All);
-        for (auto& draw_set : meshDesc->geometry.surfaces) {
-            cmd.DrawIndexed(draw_set.indexCount, 1, draw_set.firstIndex, draw_set.baseVertex);
-        }
-    };
+    auto drawNode =
+        [&](::tour::NodeId node, uint32_t meshId, uint32_t materialId, uint32_t userData = 0) {
+            auto& model = self->m_world->m_hierarchy.globalTransform[node];
+            tour::StaticMesh* meshDesc = self->LodMeshForNode(node, meshId);
+            if (!meshDesc)
+                return;
+            DepthSkinTail skinTail{};
+            if (meshDesc->skinned && f.mainSkinValid) {
+                skinTail.skinned = 1u;
+                skinTail.deformedBase = f.mainSkinBase;
+                skinTail.vsDeformed = f.mainSkinBda;
+            }
+            cmd.PushConstants(
+                kDepthSkinTailOffset, sizeof(DepthSkinTail), &skinTail, smvk::ShaderStage::All);
+            IRenderer::PushConstants pc{};
+            pc.materialId = materialId;
+            pc.padEnd_[0] =
+                (::tour::DitherCloseupStateFor(self->m_world->m_hierarchy,
+                                               int(node),
+                                               self->m_cameraPositioner.cameraPosition_) ==
+                 ::tour::DitherCloseupState::Fade)
+                    ? 1u
+                    : 0u;
+            pc.padEnd_[1] = userData;
+            pc.padEnd_[2] = node < self->m_world->m_hierarchy.metadata.size()
+                                ? self->m_world->m_hierarchy.metadata[node].lightLayerMask
+                                : 0xffffffffu;
+            cmd.PushConstants(offsetof(IRenderer::PushConstants, padEnd_),
+                              sizeof(pc.padEnd_[0]) * 3,
+                              &pc.padEnd_[0],
+                              smvk::ShaderStage::All);
+            const float* modelData = glm::value_ptr(model);
+            std::copy_n(modelData, 16, pc.model);
+            cmd.PushConstants(offsetof(IRenderer::PushConstants, materialId),
+                              sizeof(pc.materialId),
+                              &pc.materialId,
+                              smvk::ShaderStage::All);
+            cmd.PushConstants(
+                0, offsetof(IRenderer::PushConstants, frameUniforms), &pc, smvk::ShaderStage::All);
+            for (auto& draw_set : meshDesc->geometry.surfaces) {
+                cmd.DrawIndexed(draw_set.indexCount, 1, draw_set.firstIndex, draw_set.baseVertex);
+            }
+        };
     smvk::ShaderProgram noA2CProgram{};
     auto bindForMaterial = [&](uint32_t materialId,
                                smvk::ShaderProgram& prog,
@@ -11885,10 +11922,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 f.renderViewsAddress,
                 f.mainRenderView,
                 0u};
-            cmd.PushConstants(tour::kPlacementVsPushOffset,
-                              sizeof(tail),
-                              &tail,
-                              smvk::ShaderStage::All);
+            cmd.PushConstants(
+                tour::kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
             for (uint32_t proto = 0; proto < self->m_gpuPlacementSeedCount; ++proto)
                 cmd.DrawIndexedIndirect(vs->IndirectBuffer(),
                                         uint64_t(proto) * tour::kPlacementIndirectStride,
@@ -11921,14 +11956,11 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     f.renderViewsAddress,
                     f.mainRenderView,
                     0u};
-                cmd.PushConstants(tour::kPlacementVsPushOffset,
-                                  sizeof(tail),
-                                  &tail,
-                                  smvk::ShaderStage::All);
+                cmd.PushConstants(
+                    tour::kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
                 for (uint32_t proto = 0; proto < protoCount; ++proto)
                     cmd.DrawIndexedIndirect(vs->IndirectBuffer(),
-                                            uint64_t(proto) *
-                                                tour::kPlacementIndirectStride,
+                                            uint64_t(proto) * tour::kPlacementIndirectStride,
                                             1,
                                             tour::kPlacementIndirectStride);
             }
@@ -12262,8 +12294,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                          stHeat.skinDeformedBase != UINT32_MAX;
                 const uint32_t gfxMesh =
                     tour::GfxMeshForLod(self->m_gfxRenderer.State(),
-                                             worldMesh,
-                                             self->LodIndexForNode(item.node, worldMesh));
+                                        worldMesh,
+                                        self->LodIndexForNode(item.node, worldMesh));
                 if (gfxMesh == UINT32_MAX || gfxMesh >= dbgState.meshes.size()) {
                     dp.color[0] = dp.color[1] = dp.color[2] = 0.9f * dbgGain;
                     dp.color[3] = 1.0f;
@@ -12294,8 +12326,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     dp.color[2] = rgba[2] * dbgGain;
                     dp.color[3] = rgba[3];
                     cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
-                    const uint32_t firstIndex =
-                        tour::ClusterIndexBase(dbgState) + cl.indexOffset;
+                    const uint32_t firstIndex = tour::ClusterIndexBase(dbgState) + cl.indexOffset;
                     cmd.DrawIndexed(cl.triCount * 3, 1, firstIndex, 0);
                 }
             });
@@ -12378,8 +12409,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                         return;
                 }
                 if (::tour::DitherCloseupStateFor(self->m_world->m_hierarchy,
-                                          int(item.node),
-                                          self->m_cameraPositioner.cameraPosition_) ==
+                                                  int(item.node),
+                                                  self->m_cameraPositioner.cameraPosition_) ==
                     ::tour::DitherCloseupState::Hidden)
                     return;
                 const tour::World::FarShading farShading =
@@ -12946,8 +12977,8 @@ void WorldRenderer::DumpDeferredShadows(uint32_t frameIndex) {
     const auto frameWords = [](size_t count) -> std::span<uint32_t> {
         if (count == 0)
             return {};
-        return {static_cast<uint32_t*>(tour::FrameAllocator().Allocate(
-                    count * sizeof(uint32_t), alignof(uint32_t))),
+        return {static_cast<uint32_t*>(
+                    tour::FrameAllocator().Allocate(count * sizeof(uint32_t), alignof(uint32_t))),
                 count};
     };
 
@@ -13163,7 +13194,9 @@ uint32_t WorldRenderer::LodIndexForNode(::tour::NodeId node, uint32_t worldMesh)
     return m_world->LodIndexForNode(node, worldMesh, m_lodFrameInputs);
 }
 
-tour::StaticMesh* WorldRenderer::LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod) {
+tour::StaticMesh* WorldRenderer::LodMeshForNode(::tour::NodeId node,
+                                                uint32_t worldMesh,
+                                                uint32_t* outLod) {
     if (outLod)
         *outLod = 0;
     tour::StaticMesh* base = m_world->GetMesh(worldMesh);
@@ -13280,8 +13313,8 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         // command list - only unfilterable meshes rasterize here.
         if (skipFiltered &&
             tour::GfxMeshForLod(m_gfxRenderer.State(),
-                                     item.mesh,
-                                     LodIndexForNode(item.node, item.mesh)) != UINT32_MAX)
+                                item.mesh,
+                                LodIndexForNode(item.node, item.mesh)) != UINT32_MAX)
             return;
         // Dither-on-closeup (::tour::TransformHierarchy::ditherCloseup; per frame, per draw -
         // the MAIN camera is the anchor eye even in light-view passes,
@@ -15282,8 +15315,7 @@ void WorldRenderer::PollCaptureReadback() {
 // unlitKillSun mirrors the editor frame's Unlit handling (the Unlit
 // debug view replaces shading wholesale anyway; this keeps the lit
 // leftovers - transparents, particles - honest).
-static smvk::EnvironmentSettings MapSceneEnv(const tour::SceneEnv& w,
-                                             bool unlitKillSun) {
+static smvk::EnvironmentSettings MapSceneEnv(const tour::SceneEnv& w, bool unlitKillSun) {
     smvk::EnvironmentSettings env{}; // engine defaults (disc, exponent, fog shape)
     env.skyEnabled = true;
     env.iblEnabled = true;
@@ -15682,10 +15714,9 @@ void WorldRenderer::RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly) {
                 continue;
             }
             const bool multiSurface = surfaceCount > 1u;
-            const uint32_t gfxId =
-                (nativeOnly || multiSurface)
-                    ? UINT32_MAX
-                    : tour::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lod);
+            const uint32_t gfxId = (nativeOnly || multiSurface)
+                                       ? UINT32_MAX
+                                       : tour::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lod);
             if (gfxId >= conflicting.size()) {
                 // Native-suffix geometry: drawn by the indexed-raster leg of
                 // the mixed path (the task/mesh shader skips ids >= the meshlet
@@ -16390,8 +16421,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const size_t placementIndex = interestCount;
             interests[placementIndex] = interest;
             interests[placementIndex].radiusMeters = double(m_gpuPlacementRadius);
-            interests[placementIndex].layerMask = tour::worldpartition::StreamLayerBit(
-                tour::worldpartition::StreamLayer::Placement);
+            interests[placementIndex].layerMask =
+                tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Placement);
             ++interestCount;
         } else {
             m_placementStreamProvider.SetFrameSource(false, glm::vec4(0.0f));
@@ -16520,8 +16551,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (!volRuns)
             frameEnv.fogMode = 1; // exp2 analytic fallback
     }
-    const FrameUniforms frameData =
-        UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
+    FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
     UpdateMaterials(fb.frameIndex);
     const auto rfT0b = bench_clk::now();
@@ -16564,7 +16594,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // indices. Resolve before building micromaps so the alpha
         // compute bake accesses the same base-color texture as raster.
         const auto texBindless = BuildPoolToBindlessMap();
-        auto packMaterial = [](smvk::RayTracingInstance& inst, const tour::Material* mat) {
+        auto packMaterial = [&texBindless](smvk::RayTracingInstance& inst,
+                                           const tour::Material* mat) {
             if (!mat)
                 return;
             const float emissive = mat->values.params2.z * (0.2126f * mat->values.emissiveFactor.r +
@@ -16572,7 +16603,26 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                             0.0722f * mat->values.emissiveFactor.b);
             inst.albedoEmissive = {
                 mat->values.diffuse.r, mat->values.diffuse.g, mat->values.diffuse.b, emissive};
-            inst.pbr = {mat->values.params.y, mat->values.params.z, 0.0f, 0.0f};
+            // A glTF metallic factor of 1 often delegates the entire response
+            // to a texture. Keep the compact hit record and pass the resolved
+            // slots to RayHitMaterial. Zero means no resident map.
+            const auto encodedSlot = [&texBindless](int32_t pool) -> uint32_t {
+                if (pool < 0)
+                    return 0;
+                const auto it = texBindless.find(uint32_t(pool));
+                return it != texBindless.end() && it->second < smvk::limits::MaxTextures
+                           ? it->second + 1u
+                           : 0u;
+            };
+            const uint32_t base = encodedSlot(mat->values.textures.x);
+            const uint32_t mr = encodedSlot(mat->values.textures.y);
+            const int32_t selectors = mat->values.textures2.w;
+            const uint32_t channel = selectors < 0 ? 2u : (uint32_t(selectors) >> 6u) & 3u;
+            static_assert(smvk::limits::MaxTextures < (1u << 22u)); // exact float integers
+            inst.pbr = {mat->values.params.y,
+                        mat->values.params.z,
+                        float(base),
+                        float(mr ? (mr << 2u) | channel : 0u)};
         };
         m_world->forEachRenderItem(
             tour::IteratorFlagBit_StaticVertexFmt | tour::IteratorFlagBit_CastShadow,
@@ -16713,6 +16763,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_rayTracingCacheValid = true;
         }
     }
+    PrepareScreenSpaceProbes(frameData, renderExtent);
+    m_context->UploadDataToBuffer(m_resources.frameUniforms,
+                                  &frameData,
+                                  sizeof(frameData),
+                                  kFrameUploadStages,
+                                  smvk::AccessFlags::ShaderRead,
+                                  0,
+                                  fb.frameIndex * sizeof(FrameUniforms));
     // Diagnostic parity readback ONLY after this flight's acquire fence:
     // verdict buffers are never overwritten while GPU work can read them.
     static const bool s_gpuSceneValidate = [] {
@@ -16736,21 +16794,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const char* e = std::getenv("TOURMALINE_GPU_SCENE_VISIBILITY_PROD");
         return e && std::strcmp(e, "1") == 0;
     }();
-    // GPU-scene Main/depth is the default for admitted static opaque
-    // sources. Unsupported objects (including GPU-skinned, layered and
-    // masked) retain the proven legacy raster path through canonical
-    // source ownership. Explicit =0 disables the GPU cutover for A/B
-    // diagnosis. Validation remains separate from production raster.
-    // The GPU-scene cutover is a LIVE member (m_gpuSceneRasterEnabled),
-    // initialized ONCE from the env pin; keybind::GPU_SCENE_TOGGLE flips it
-    // at runtime so a scene can A/B GPU-scene vs legacy direct without a
-    // relaunch.
-    static const bool s_gpuRasterEnvOnce = [&] {
-        const char* e = std::getenv("TOURMALINE_GPU_SCENE_RASTER");
-        if (e && std::strcmp(e, "0") == 0)
-            m_gpuSceneRasterEnabled = false;
-        return true;
-    }();
+    // Runtime toggling remains available after the per-renderer startup pin.
     if (m_gpuSceneRasterEnabled && (m_gpuSceneRasterProgram.shaderCount != 2 ||
                                     m_gpuSceneRasterMaskedDepthProgram.shaderCount != 2 ||
                                     m_gpuSceneRasterMaskedGbufferProgram.shaderCount != 2)) {
@@ -16761,8 +16805,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     "gpuSceneRasterVS");
             if (m_gpuSceneRasterFsModule.empty())
                 m_gpuSceneRasterFsModule = m_context->CreateShaderModule(
-                    tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.spv"),
-                    "gpuSceneRasterLitFS");
+                    tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.spv"), "gpuSceneRasterLitFS");
             if (!m_gpuSceneRasterVsModule.empty() && !m_gpuSceneRasterFsModule.empty()) {
                 smvk::Shader vs{.module = m_gpuSceneRasterVsModule,
                                 .entryPoint = "mainVS",
@@ -16778,8 +16821,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (m_gpuSceneRasterProjectLitFsModule.empty())
                     try {
                         m_gpuSceneRasterProjectLitFsModule = m_context->CreateShaderModule(
-                            tour::Read(
-                                "content/shaders/gfxmesh_project_lit.frag.hlsl.spv"),
+                            tour::Read("content/shaders/gfxmesh_project_lit.frag.hlsl.spv"),
                             "gpuSceneRasterProjectLitFS");
                     } catch (...) {
                     }
@@ -16806,8 +16848,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         "gpuSceneRasterMaskedDepthFS");
                 if (m_gpuSceneRasterMaskedGbufferFsModule.empty())
                     m_gpuSceneRasterMaskedGbufferFsModule = m_context->CreateShaderModule(
-                        tour::Read(
-                            "content/shaders/gpu_scene_gbuffer_masked.frag.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_gbuffer_masked.frag.hlsl.spv"),
                         "gpuSceneRasterMaskedGbufferFS");
                 if (!m_gpuSceneRasterMaskedDepthFsModule.empty()) {
                     smvk::Shader maskFs{.module = m_gpuSceneRasterMaskedDepthFsModule,
@@ -16828,8 +16869,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 try {
                     if (m_gpuSceneRasterMaskedA2cFsModule.empty())
                         m_gpuSceneRasterMaskedA2cFsModule = m_context->CreateShaderModule(
-                            tour::Read(
-                                "content/shaders/gpu_scene_masked_a2c.frag.hlsl.spv"),
+                            tour::Read("content/shaders/gpu_scene_masked_a2c.frag.hlsl.spv"),
                             "gpuSceneRasterMaskedA2CFS");
                     if (!m_gpuSceneRasterMaskedA2cFsModule.empty()) {
                         smvk::Shader a2cFs{.module = m_gpuSceneRasterMaskedA2cFsModule,
@@ -16927,8 +16967,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 return;
             try {
                 if (module.empty())
-                    module = m_context->CreateShaderModule(tour::Read(path),
-                                                           "GpuSceneTaskAppend");
+                    module = m_context->CreateShaderModule(tour::Read(path), "GpuSceneTaskAppend");
                 if (!module.empty()) {
                     smvk::Shader cs{.module = module,
                                     .entryPoint = "mainCS",
@@ -16957,8 +16996,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             try {
                 if (m_gpuSceneTaskTemporalClearModule.empty())
                     m_gpuSceneTaskTemporalClearModule = m_context->CreateShaderModule(
-                        tour::Read(
-                            "content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
                         "GpuSceneMeshletTemporalClear");
                 if (!m_gpuSceneTaskTemporalClearModule.empty()) {
                     smvk::Shader cs{.module = m_gpuSceneTaskTemporalClearModule,
@@ -16998,8 +17036,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         try {
                             if (m_gpuSceneTaskDebugFsModule.empty())
                                 m_gpuSceneTaskDebugFsModule = m_context->CreateShaderModule(
-                                    tour::Read(
-                                        "content/shaders/gfxmesh_debug.frag.hlsl.spv"),
+                                    tour::Read("content/shaders/gfxmesh_debug.frag.hlsl.spv"),
                                     "GpuSceneTaskDebugFS");
                             if (!m_gpuSceneTaskDebugFsModule.empty()) {
                                 smvk::Shader fs{.module = m_gpuSceneTaskDebugFsModule,
@@ -17111,8 +17148,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         try {
             if (m_gpuSceneTaskTemporalClearModule.empty())
                 m_gpuSceneTaskTemporalClearModule = m_context->CreateShaderModule(
-                    tour::Read(
-                        "content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
                     "GpuSceneMeshletTemporalClear");
             if (!m_gpuSceneTaskTemporalClearModule.empty()) {
                 smvk::Shader cs{.module = m_gpuSceneTaskTemporalClearModule,
@@ -17628,7 +17664,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Probe residency for this frame's eye (throttled inside; the
     // FP upload below reads the rebuilt rows - see m_cubemapRows).
     UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
-    UpdateGfxTextureDemand(fb.frameIndex);
     const auto rfT0c = bench_clk::now();
     const uint32_t fpLightCount = UpdateForwardPlusLights(fb.frameIndex, frameData);
     const auto rfT1 = bench_clk::now();
@@ -18013,8 +18048,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         (gpuSceneRasterMode || (m_frameCounter % 120u) == 0u)) {
         if (m_gpuSceneCullProgram.shaderCount == 0) {
             try {
-                auto bytes =
-                    tour::Read("content/shaders/gpu_scene_instance_cull.cs.hlsl.spv");
+                auto bytes = tour::Read("content/shaders/gpu_scene_instance_cull.cs.hlsl.spv");
                 m_gpuSceneCullModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneInstanceCullCS");
                 if (!m_gpuSceneCullModule.empty()) {
@@ -18137,8 +18171,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
             try {
-                auto bytes = tour::Read(
-                    "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
+                auto bytes =
+                    tour::Read("content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
                 m_gpuSceneRasterBuildModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneRasterBuildCS");
                 if (!m_gpuSceneRasterBuildModule.empty()) {
@@ -18190,8 +18224,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_gpuScenePsoScanProgram.shaderCount == 0) {
             try {
-                auto bytes =
-                    tour::Read("content/shaders/gpu_scene_pso_prefix_scan.cs.hlsl.spv");
+                auto bytes = tour::Read("content/shaders/gpu_scene_pso_prefix_scan.cs.hlsl.spv");
                 m_gpuScenePsoScanModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuScenePsoScanCS");
                 if (!m_gpuScenePsoScanModule.empty()) {
@@ -18221,8 +18254,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 return;
             try {
                 if (module.empty())
-                    module = m_context->CreateShaderModule(tour::Read(path),
-                                                           "gpuSceneRasterTemporalCS");
+                    module =
+                        m_context->CreateShaderModule(tour::Read(path), "gpuSceneRasterTemporalCS");
                 if (!module.empty()) {
                     smvk::Shader cs{
                         .module = module, .entryPoint = entry, .stage = smvk::ShaderStage::Compute};
@@ -19127,8 +19160,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     hizSlot < m_gfxRenderer.gfx.temporals.size() &&
                                     hizSlot < m_gfxRenderer.gfx.views.size()) {
                                     const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
-                                    scatterParams.hiz = tour::HizAddress(
-                                        m_gfxRenderer.gfx, *m_context, hizSlot);
+                                    scatterParams.hiz =
+                                        tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot);
                                     scatterParams.hizWidth = hz.width;
                                     scatterParams.hizHeight = hz.height;
                                     scatterParams.hizMips = hz.mipCount;
@@ -19904,8 +19937,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
             try {
-                auto bytes = tour::Read(
-                    "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
+                auto bytes =
+                    tour::Read("content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
                 m_gpuSceneRasterBuildModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneRasterBuildCS");
                 if (!m_gpuSceneRasterBuildModule.empty()) {
@@ -20140,8 +20173,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                      renderViewsAddress,
                                      mainRenderView,
                                      cam,
-                                     tour::kPlacementCullFrustum |
-                                         tour::kPlacementCullDistance);
+                                     tour::kPlacementCullFrustum | tour::kPlacementCullDistance);
                 m_bakedPlacementReady = true;
             }
         }
@@ -20611,24 +20643,31 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             "ShadowCascade0", "ShadowCascade1", "ShadowCascade2", "ShadowCascade3"};
         // Experimental raster-only control. Work buffers are still built
         // once per cascade; no change to visibility, LOD or caster ownership.
-        static const bool interleaveRequested = tour::shadow_work::Enabled(
-            std::getenv("TOURMALINE_SHADOW_INTERLEAVE"));
+        static const bool interleaveRequested =
+            tour::shadow_work::Enabled(std::getenv("TOURMALINE_SHADOW_INTERLEAVE"));
         const bool allGpuReady = std::all_of(
-            gpuCascades.begin(), gpuCascades.begin() + NUM_CASCADES,
-            [](const auto& sub) {
-                return sub.ready &&
-                    sub.capacity >= tour::gpu_scene::kRasterPipelineClassCount *
-                                        tour::shadow_work::kExperimentalBatches;
+            gpuCascades.begin(), gpuCascades.begin() + NUM_CASCADES, [](const auto& sub) {
+                return sub.ready && sub.capacity >= tour::gpu_scene::kRasterPipelineClassCount *
+                                                        tour::shadow_work::kExperimentalBatches;
             });
         const uint32_t batchCount =
             tour::shadow_work::BatchCount(interleaveRequested, evsmDirOn, allGpuReady);
         if (interleaveRequested && m_frameCounter % 60 == 0)
-            std::fprintf(stderr, "[ShadowInterleave] batches=%u (EVSM=%d gpuReady=%d)\n",
-                         batchCount, int(evsmDirOn), int(allGpuReady));
+            std::fprintf(stderr,
+                         "[ShadowInterleave] batches=%u (EVSM=%d gpuReady=%d)\n",
+                         batchCount,
+                         int(evsmDirOn),
+                         int(allGpuReady));
         static constexpr const char* batchNames[3][4] = {
             {"ShadowCascade0", "ShadowCascade1", "ShadowCascade2", "ShadowCascade3"},
-            {"ShadowCascade0Batch1", "ShadowCascade1Batch1", "ShadowCascade2Batch1", "ShadowCascade3Batch1"},
-            {"ShadowCascade0Batch2", "ShadowCascade1Batch2", "ShadowCascade2Batch2", "ShadowCascade3Batch2"}};
+            {"ShadowCascade0Batch1",
+             "ShadowCascade1Batch1",
+             "ShadowCascade2Batch1",
+             "ShadowCascade3Batch1"},
+            {"ShadowCascade0Batch2",
+             "ShadowCascade1Batch2",
+             "ShadowCascade2Batch2",
+             "ShadowCascade3Batch2"}};
         static_assert(tour::shadow_work::kExperimentalBatches == 3 && NUM_CASCADES == 4);
         for (uint32_t passIndex = 0; passIndex < NUM_CASCADES * batchCount; ++passIndex) {
             const auto step = tour::shadow_work::Step(passIndex, NUM_CASCADES, batchCount);
@@ -20677,7 +20716,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 continue;
             }
             auto& shadowPass = m_viewportResources.directionalShadows.AddCascadePass(
-                *m_rendergraph, ci,
+                *m_rendergraph,
+                ci,
                 batchCount == 1 ? cascadeNames[ci] : batchNames[step.batch][ci],
                 step.first);
             // GPU stage timer (kGpuStagePcfRaster): begin at the first
@@ -20685,8 +20725,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // tile or point cube face below when they run, else this
             // cascade).
             const bool pcfTsBegin = (passIndex == 0);
-            const bool pcfTsEnd = (passIndex + 1u == NUM_CASCADES * batchCount) &&
-                                  !spotPassesOn && !pointPassesOn;
+            const bool pcfTsEnd =
+                (passIndex + 1u == NUM_CASCADES * batchCount) && !spotPassesOn && !pointPassesOn;
             const auto gpuCascade = gpuCascades[ci];
             WorldRenderer::HintGpuCascade(shadowPass, gpuCascade);
             ShadowCascadeFrame& shadowFrame =
@@ -21499,7 +21539,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     fc.gfxLodFilterable =
         depthSplit
             ? std::function<bool(::tour::NodeId, uint32_t, uint32_t, uint32_t)>(
-                  [this](::tour::NodeId node, uint32_t worldMesh, uint32_t lodIdx, uint32_t material) {
+                  [this](
+                      ::tour::NodeId node, uint32_t worldMesh, uint32_t lodIdx, uint32_t material) {
                       // Shader-LOD far levels with non-default shading (vertex-lit
                       // substitution or quality specialization) draw direct in Main
                       // - the prepass must keep covering them.
@@ -22106,8 +22147,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_motionCameraProgram.shaderCount == 0) {
                 try {
                     auto vs = m_context->CreateShaderModule(
-                        tour::Read("content/shaders/tonemap.vert.hlsl.spv"),
-                        "motionCameraVert");
+                        tour::Read("content/shaders/tonemap.vert.hlsl.spv"), "motionCameraVert");
                     auto ps = m_context->CreateShaderModule(
                         tour::Read("content/shaders/motion_camera.frag.hlsl.spv"),
                         "motionCameraFrag");
@@ -22133,8 +22173,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const glm::dmat4 currentRelativeVP = glm::dmat4(frameData.viewProj) * translated;
                 const glm::dmat4 prevRelativeVP =
                     glm::dmat4(m_prevGpuSceneViewData.relativeViewProjection);
-                const glm::dvec3 prevOrigin =
-                    tour::JoinDoubleFloat(m_prevGpuSceneViewData.origin);
+                const glm::dvec3 prevOrigin = tour::JoinDoubleFloat(m_prevGpuSceneViewData.origin);
                 const glm::dmat4 clipToPrevClip = prevRelativeVP *
                                                   glm::translate(origin - prevOrigin) *
                                                   glm::inverse(currentRelativeVP);
@@ -22390,7 +22429,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // ---------------------------------------------------------------------
     const bool ddgiWants = m_ambientMode == AmbientMode::Ddgi && m_context &&
                            m_context->SupportsRayQueries() && m_world;
-    if (ddgiWants) {
+    bool ddgiRecorded = false;
+    if (ddgiWants && m_context->RayTracingWorldReady()) {
         if (m_ddgiCachedWorld != m_world || m_ddgiFineSpacing != m_ddgiBuiltFineSpacing) {
             m_ddgiCachedWorld = m_world;
             RebuildDdgiVolumes();
@@ -22409,6 +22449,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
         const uint64_t indices =
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
+        ddgiRecorded = DdgiActive() && rayMaterials && positions && indices;
         for (auto& vol : m_ddgiVolumes) {
             const bool volReset = m_ddgiReset || vol.resetPending;
             // Apply the live quality knobs (UI/env) before the passes read
@@ -22419,17 +22460,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             vol.grid.hysteresis = m_ddgiHysteresis;
             vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
             // Relocation + trace are TLAS-based.
-            vol.AddPasses(*m_rendergraph,
-                          frameUniformsAddress,
-                          m_ddgiWriteSlot,
-                          m_ddgiUpdateIndex,
-                          volReset,
-                          rayMaterials,
-                          positions,
-                          indices);
+            if (!ddgiRecorded || !vol.AddPasses(*m_rendergraph,
+                                                frameUniformsAddress,
+                                                m_ddgiWriteSlot,
+                                                m_ddgiUpdateIndex,
+                                                volReset,
+                                                rayMaterials,
+                                                positions,
+                                                indices)) {
+                ddgiRecorded = false;
+                m_ddgiReset = true;
+                break;
+            }
             vol.resetPending = false;
         }
-        if (!m_ddgiVolumes.empty()) {
+        if (ddgiRecorded) {
             m_ddgiWriteSlot ^= 1u;
             ++m_ddgiUpdateIndex;
             m_ddgiReset = false;
@@ -22457,289 +22502,126 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // own trace/blend slots are independent of the camera-following field.
         UpdateDdgiBake(frameUniformsAddress, rayMaterials, positions, indices);
     }
+    UploadDdgiParams(fb.frameIndex, ddgiRecorded);
 
-    // ---------------------------------------------------------------------
-    // Screen-adaptive screen-space probes (#410): a ping-ponged tile-grid irradiance
-    // history. The trace+blend pass reads history[writeSlot ^ 1], traces a
-    // rotating tile subset (1/4 per frame) through the SDF, and EMA-blends
-    // into history[writeSlot], which Main samples as the diffuse ambient
-    // owner. Amortizing the trace over 4 frames keeps the per-frame ray
-    // budget near the #410 spec's ~4k rays while the EMA converges the field.
-    // ---------------------------------------------------------------------
-    const bool ssProbesWants = m_ambientMode == AmbientMode::SsProbes && m_world;
-    if (ssProbesWants) {
-        const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
-        const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
-        if (m_ssProbesImage[0].empty() || m_ssProbesTileCountX != tileGridX ||
-            m_ssProbesTileCountY != tileGridY) {
-            for (uint32_t slot = 0; slot < 2; ++slot) {
-                if (!m_ssProbesLogical[slot].empty())
-                    m_rendergraph->FreeImageView(m_ssProbesLogical[slot]);
-                m_ssProbesImage[slot] = {};
-                m_ssProbesView[slot] = {};
-                m_ssProbesBindless[slot] = {};
-                m_ssProbesImageIndex[slot] = UINT32_MAX;
-                m_ssProbesLogical[slot] = {};
-                if (!m_ssProbesWorldPosLogical[slot].empty())
-                    m_rendergraph->FreeImageView(m_ssProbesWorldPosLogical[slot]);
-                m_ssProbesWorldPos[slot] = {};
-                m_ssProbesWorldPosView[slot] = {};
-                m_ssProbesWorldPosBindless[slot] = {};
-                m_ssProbesWorldPosIndex[slot] = UINT32_MAX;
-                m_ssProbesWorldPosLogical[slot] = {};
-            }
-            if (!m_ssProbesBlurLogical.empty())
-                m_rendergraph->FreeImageView(m_ssProbesBlurLogical);
-            m_ssProbesBlurImage = {};
-            m_ssProbesBlurView = {};
-            m_ssProbesBlurBindless = {};
-            m_ssProbesBlurIndex = UINT32_MAX;
-            m_ssProbesBlurLogical = {};
-            for (uint32_t slot = 0; slot < 2; ++slot) {
-                smvk::ImageCreateInfo ci{};
-                ci.extent = {tileGridX, tileGridY, 1};
-                ci.format = smvk::Format::RGBA32_Float; // matches RWTexture2D<float4> storage
-                // TransferDst lets the one-shot zero upload initialize the
-                // history (a blend against uninitialized memory would feed
-                // NaN/Inf into the EMA and never converge).
-                ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage |
-                           smvk::ImageUsage::TransferDst;
-                ci.mipLevels = 1;
-                ci.arrayLayers = 1;
-                ci.name = slot == 0 ? "ssProbesIrradianceA" : "ssProbesIrradianceB";
-                const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
-                std::vector<uint8_t> zeros(zeroBytes, 0);
-                m_ssProbesImage[slot] = m_context->CreateImage(ci, zeros.data());
-                if (!m_ssProbesImage[slot].empty()) {
-                    smvk::ImageViewCreateInfo vci{};
-                    vci.viewType = smvk::ImageViewType::View2D;
-                    vci.format = smvk::Format::Undefined;
-                    vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
-                    vci.name = ci.name;
-                    m_ssProbesView[slot] = m_context->CreateImageView(m_ssProbesImage[slot], vci);
-                    m_ssProbesBindless[slot] = m_context->CreateBindlessImage(
-                        m_ssProbesView[slot], smvk::ImageLayout::General);
-                    if (!m_ssProbesBindless[slot].empty()) {
-                        m_ssProbesImageIndex[slot] =
-                            m_context->GetBindlessIndex(m_ssProbesBindless[slot]);
-                        m_ssProbesLogical[slot] = m_rendergraph->AddExternalImageView(
-                            m_ssProbesView[slot], smvk::Format::RGBA32_Float, ci.name);
-                    }
-                }
-                // Per-tile surface world position (reprojection/disocclusion
-                // guide). Zero-init so a disoccluded tile reads a far sentinel
-                // (0 -> distance mismatch -> reset) instead of garbage.
-                {
-                    smvk::ImageCreateInfo wci{};
-                    wci.extent = {tileGridX, tileGridY, 1};
-                    wci.format = smvk::Format::RGBA32_Float;
-                    wci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage |
-                                smvk::ImageUsage::TransferDst;
-                    wci.mipLevels = 1;
-                    wci.arrayLayers = 1;
-                    wci.name = slot == 0 ? "ssProbesWorldPosA" : "ssProbesWorldPosB";
-                    const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
-                    std::vector<uint8_t> zeros(zeroBytes, 0);
-                    m_ssProbesWorldPos[slot] = m_context->CreateImage(wci, zeros.data());
-                    if (!m_ssProbesWorldPos[slot].empty()) {
-                        smvk::ImageViewCreateInfo vci{};
-                        vci.viewType = smvk::ImageViewType::View2D;
-                        vci.format = smvk::Format::Undefined;
-                        vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
-                        vci.name = wci.name;
-                        m_ssProbesWorldPosView[slot] =
-                            m_context->CreateImageView(m_ssProbesWorldPos[slot], vci);
-                        m_ssProbesWorldPosBindless[slot] = m_context->CreateBindlessImage(
-                            m_ssProbesWorldPosView[slot], smvk::ImageLayout::General);
-                        if (!m_ssProbesWorldPosBindless[slot].empty()) {
-                            m_ssProbesWorldPosIndex[slot] =
-                                m_context->GetBindlessIndex(m_ssProbesWorldPosBindless[slot]);
-                            m_ssProbesWorldPosLogical[slot] = m_rendergraph->AddExternalImageView(
-                                m_ssProbesWorldPosView[slot], smvk::Format::RGBA32_Float, wci.name);
-                        }
-                    }
-                }
-            }
-            {
-                // The transient smoothed output (3x3 box over the history).
-                smvk::ImageCreateInfo ci{};
-                ci.extent = {tileGridX, tileGridY, 1};
-                ci.format = smvk::Format::RGBA32_Float;
-                ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage;
-                ci.mipLevels = 1;
-                ci.arrayLayers = 1;
-                ci.name = "ssProbesIrradianceBlur";
-                m_ssProbesBlurImage = m_context->CreateImage(ci, nullptr);
-                if (!m_ssProbesBlurImage.empty()) {
-                    smvk::ImageViewCreateInfo vci{};
-                    vci.viewType = smvk::ImageViewType::View2D;
-                    vci.format = smvk::Format::Undefined;
-                    vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
-                    vci.name = ci.name;
-                    m_ssProbesBlurView = m_context->CreateImageView(m_ssProbesBlurImage, vci);
-                    m_ssProbesBlurBindless = m_context->CreateBindlessImage(
-                        m_ssProbesBlurView, smvk::ImageLayout::General);
-                    if (!m_ssProbesBlurBindless.empty()) {
-                        m_ssProbesBlurIndex = m_context->GetBindlessIndex(m_ssProbesBlurBindless);
-                        m_ssProbesBlurLogical = m_rendergraph->AddExternalImageView(
-                            m_ssProbesBlurView, smvk::Format::RGBA32_Float, ci.name);
-                    }
-                }
-            }
-            m_ssProbesTileCountX = tileGridX;
-            m_ssProbesTileCountY = tileGridY;
-            m_ssProbesUpdateIndex = 0;
+    // Trace into the slot published in this flight's frame uniforms.
+    const uint32_t ssProbesSlot = m_ssProbesWriteSlot;
+    if (frameData.ssProbesEnabled) {
+        const uint32_t tileGridX = m_ssProbesTileCountX;
+        const uint32_t tileGridY = m_ssProbesTileCountY;
+        const uint32_t cur = ssProbesSlot;
+        const uint32_t prev = cur ^ 1u;
+        auto& pass = m_rendergraph->AddComputePass("SsProbesTrace");
+        const uint32_t depthIndex = m_viewportResources.renderDepth.bindlessIndex;
+        {
+            // The opaque depth, read as a sampled texture from compute
+            // (the contact-shadow/SSRClassify shape).
+            smvk::ImageSyncRequest depthReq{};
+            depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
+            pass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
         }
-        if (m_ssProbesModule.empty()) {
-            m_ssProbesModule = {};
-            m_ssProbesProgram = smvk::ShaderProgram();
-            m_ssProbesModule = m_context->CreateShaderModule(
-                tour::Read("content/shaders/ssprobes_rt.cs.hlsl.spv"), "ssProbes");
-            if (!m_ssProbesModule.empty()) {
-                smvk::Shader s{.module = m_ssProbesModule,
-                               .entryPoint = "mainCS",
-                               .stage = smvk::ShaderStage::Compute};
-                m_ssProbesProgram = {.shaders = {s}, .shaderCount = 1};
-            }
+        {
+            // Previous history: sampled read (the EMA feedback source).
+            // Kept in General so the ping-pong read/write needs no
+            // cross-frame layout transition (General is both sampled- and
+            // storage-readable).
+            smvk::ImageSyncRequest prevReq{};
+            prevReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            prevReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            prevReq.layout = smvk::ImageLayout::General;
+            pass.AddImageHint(m_ssProbesLogical[prev], prevReq);
         }
-        if (m_ssProbesBlurModule.empty()) {
-            m_ssProbesBlurModule = m_context->CreateShaderModule(
-                tour::Read("content/shaders/ssprobes_blur.cs.hlsl.spv"), "ssProbesBlur");
-            if (!m_ssProbesBlurModule.empty()) {
-                smvk::Shader s{.module = m_ssProbesBlurModule,
-                               .entryPoint = "mainCS",
-                               .stage = smvk::ShaderStage::Compute};
-                m_ssProbesBlurProgram = {.shaders = {s}, .shaderCount = 1};
-            }
+        {
+            // Blur samples the current history in General layout.
+            smvk::ImageSyncRequest writeReq{};
+            writeReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+            writeReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            writeReq.layout = smvk::ImageLayout::General;
+            pass.AddImageHint(m_ssProbesLogical[cur], writeReq);
         }
-        m_ssProbesReady =
-            !m_ssProbesImage[0].empty() && !m_ssProbesImage[1].empty() &&
-            m_ssProbesImageIndex[0] != UINT32_MAX && m_ssProbesImageIndex[1] != UINT32_MAX &&
-            !m_ssProbesLogical[0].empty() && !m_ssProbesLogical[1].empty() &&
-            !m_ssProbesWorldPos[0].empty() && !m_ssProbesWorldPos[1].empty() &&
-            m_ssProbesWorldPosIndex[0] != UINT32_MAX && m_ssProbesWorldPosIndex[1] != UINT32_MAX &&
-            !m_ssProbesWorldPosLogical[0].empty() && !m_ssProbesWorldPosLogical[1].empty() &&
-            !m_ssProbesBlurImage.empty() && m_ssProbesBlurIndex != UINT32_MAX &&
-            !m_ssProbesBlurLogical.empty() && m_ssProbesProgram.shaderCount != 0 &&
-            m_ssProbesBlurProgram.shaderCount != 0;
-        if (m_ssProbesReady) {
-            const uint32_t cur = m_ssProbesWriteSlot;
-            const uint32_t prev = cur ^ 1u;
-            auto& pass = m_rendergraph->AddComputePass("SsProbesTrace");
-            const uint32_t depthIndex = m_viewportResources.renderDepth.bindlessIndex;
-            {
-                // The opaque depth, read as a sampled texture from compute
-                // (the contact-shadow/SSRClassify shape).
-                smvk::ImageSyncRequest depthReq{};
-                depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
-                pass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
-            }
-            {
-                // Previous history: sampled read (the EMA feedback source).
-                // Kept in General so the ping-pong read/write needs no
-                // cross-frame layout transition (General is both sampled- and
-                // storage-readable).
-                smvk::ImageSyncRequest prevReq{};
-                prevReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                prevReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                prevReq.layout = smvk::ImageLayout::General;
-                pass.AddImageHint(m_ssProbesLogical[prev], prevReq);
-            }
-            {
-                // Current history: General (storage write); the paired READ hint
-                // on Main transitions it to ShaderReadOnlyOptimal.
-                smvk::ImageSyncRequest writeReq{};
-                writeReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
-                writeReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                writeReq.layout = smvk::ImageLayout::General;
-                pass.AddImageHint(m_ssProbesLogical[cur], writeReq);
-            }
-            {
-                // Previous world position: sampled read (reprojection guide).
-                smvk::ImageSyncRequest prevPosReq{};
-                prevPosReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                prevPosReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                prevPosReq.layout = smvk::ImageLayout::General;
-                pass.AddImageHint(m_ssProbesWorldPosLogical[prev], prevPosReq);
-            }
-            {
-                // Current world position: General (storage write).
-                smvk::ImageSyncRequest writePosReq{};
-                writePosReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
-                writePosReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                writePosReq.layout = smvk::ImageLayout::General;
-                pass.AddImageHint(m_ssProbesWorldPosLogical[cur], writePosReq);
-            }
-            SsProbesPush push{};
-            push.frameUniforms = frameUniformsAddress;
-            push.rayMaterials = m_context->RayTracingMaterialAddress();
-            push.depthTextureIndex = depthIndex;
-            push.prevImageIndex = m_ssProbesImageIndex[prev];
-            push.outImageIndex = m_ssProbesImageIndex[cur];
-            push.prevWorldPosIndex = m_ssProbesWorldPosIndex[prev];
-            push.outWorldPosIndex = m_ssProbesWorldPosIndex[cur];
-            push.outWidth = tileGridX;
-            push.outHeight = tileGridY;
-            push.invDepthW = 1.0f / float(std::max(1u, renderExtent.width));
-            push.invDepthH = 1.0f / float(std::max(1u, renderExtent.height));
-            push.rays = 6u;
-            const uint32_t updateIndex = m_ssProbesUpdateIndex++;
-            push.updateIndex = updateIndex;
-            push.samplerIndex = pointSampler;
-            // First `updateDivisor` frames full-replace (the history starts
-            // uninitialized and the rotating subset covers every tile exactly
-            // once), then EMA. Based on the pre-increment updateIndex so ALL
-            // subsets get a full-replace pass (the post-increment value would
-            // demote the last subset to an EMA blend against garbage history).
-            push.blendAlpha = (updateIndex < m_ssProbesUpdateDivisor) ? 1.0f : 0.25f;
-            push.tilePx = m_ssProbesTilePx;
-            push.updateDivisor = m_ssProbesUpdateDivisor;
-            SsProbesFrame frame{&m_ssProbesProgram, push, tileGridX, tileGridY};
-            m_rendergraph->PassFrameData<SsProbesFrame>(pass) = frame;
-            pass.SetRecordFn(&RecordSsProbes);
-            m_ssProbesWriteSlot = cur ^ 1u;
+        {
+            // Previous world position: sampled read (reprojection guide).
+            smvk::ImageSyncRequest prevPosReq{};
+            prevPosReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            prevPosReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            prevPosReq.layout = smvk::ImageLayout::General;
+            pass.AddImageHint(m_ssProbesWorldPosLogical[prev], prevPosReq);
+        }
+        {
+            // Current world position: General (storage write).
+            smvk::ImageSyncRequest writePosReq{};
+            writePosReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+            writePosReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            writePosReq.layout = smvk::ImageLayout::General;
+            pass.AddImageHint(m_ssProbesWorldPosLogical[cur], writePosReq);
+        }
+        SsProbesPush push{};
+        push.frameUniforms = frameUniformsAddress;
+        push.rayMaterials = m_context->RayTracingMaterialAddress();
+        push.depthTextureIndex = depthIndex;
+        push.prevImageIndex = m_ssProbesImageIndex[prev];
+        push.outImageIndex = m_ssProbesImageIndex[cur];
+        push.prevWorldPosIndex = m_ssProbesWorldPosIndex[prev];
+        push.outWorldPosIndex = m_ssProbesWorldPosIndex[cur];
+        push.outWidth = tileGridX;
+        push.outHeight = tileGridY;
+        push.invDepthW = 1.0f / float(std::max(1u, renderExtent.width));
+        push.invDepthH = 1.0f / float(std::max(1u, renderExtent.height));
+        push.rays = 6u;
+        const uint32_t updateIndex = m_ssProbesUpdateIndex++;
+        push.updateIndex = updateIndex;
+        push.samplerIndex = pointSampler;
+        // First `updateDivisor` frames full-replace (the history starts
+        // uninitialized and the rotating subset covers every tile exactly
+        // once), then EMA. Based on the pre-increment updateIndex so ALL
+        // subsets get a full-replace pass (the post-increment value would
+        // demote the last subset to an EMA blend against garbage history).
+        push.blendAlpha = (updateIndex < m_ssProbesUpdateDivisor) ? 1.0f : 0.25f;
+        push.tilePx = m_ssProbesTilePx;
+        push.updateDivisor = m_ssProbesUpdateDivisor;
+        SsProbesFrame frame{&m_ssProbesProgram, push, tileGridX, tileGridY};
+        m_rendergraph->PassFrameData<SsProbesFrame>(pass) = frame;
+        pass.SetRecordFn(&RecordSsProbes);
+        m_ssProbesWriteSlot = cur ^ 1u;
 
-            // Spatial resolve: depth-aware 5x5 box blur of the just-written
-            // history so the Monte-Carlo tile noise doesn't read as surface
-            // detail, without bleeding across silhouettes.
-            auto& blurPass = m_rendergraph->AddComputePass("SsProbesBlur");
-            {
-                smvk::ImageSyncRequest readReq{};
-                readReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                readReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                readReq.layout = smvk::ImageLayout::General;
-                blurPass.AddImageHint(m_ssProbesLogical[cur], readReq);
-            }
-            {
-                // The full-res depth, sampled as the bilateral guide.
-                smvk::ImageSyncRequest depthReq{};
-                depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
-                blurPass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
-            }
-            {
-                smvk::ImageSyncRequest writeReq{};
-                writeReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
-                writeReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                writeReq.layout = smvk::ImageLayout::General;
-                blurPass.AddImageHint(m_ssProbesBlurLogical, writeReq);
-            }
-            SsProbesBlurPush blurPush{};
-            blurPush.srcImageIndex = m_ssProbesImageIndex[cur];
-            blurPush.outImageIndex = m_ssProbesBlurIndex;
-            blurPush.outWidth = tileGridX;
-            blurPush.outHeight = tileGridY;
-            blurPush.depthTextureIndex = depthIndex;
-            blurPush.samplerIndex = pointSampler;
-            SsProbesBlurFrame blurFrame{&m_ssProbesBlurProgram, blurPush, tileGridX, tileGridY};
-            m_rendergraph->PassFrameData<SsProbesBlurFrame>(blurPass) = blurFrame;
-            blurPass.SetRecordFn(&RecordSsProbesBlur);
+        // Spatial resolve: depth-aware 5x5 box blur of the just-written
+        // history so the Monte-Carlo tile noise doesn't read as surface
+        // detail, without bleeding across silhouettes.
+        auto& blurPass = m_rendergraph->AddComputePass("SsProbesBlur");
+        {
+            smvk::ImageSyncRequest readReq{};
+            readReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            readReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            readReq.layout = smvk::ImageLayout::General;
+            blurPass.AddImageHint(m_ssProbesLogical[cur], readReq);
         }
-    } else {
-        m_ssProbesReady = false;
+        {
+            // The full-res depth, sampled as the bilateral guide.
+            smvk::ImageSyncRequest depthReq{};
+            depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
+            blurPass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
+        }
+        {
+            smvk::ImageSyncRequest writeReq{};
+            writeReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+            writeReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            writeReq.layout = smvk::ImageLayout::General;
+            blurPass.AddImageHint(m_ssProbesBlurLogical, writeReq);
+        }
+        SsProbesBlurPush blurPush{};
+        blurPush.srcImageIndex = m_ssProbesImageIndex[cur];
+        blurPush.outImageIndex = m_ssProbesBlurIndex;
+        blurPush.outWidth = tileGridX;
+        blurPush.outHeight = tileGridY;
+        blurPush.depthTextureIndex = depthIndex;
+        blurPush.samplerIndex = pointSampler;
+        SsProbesBlurFrame blurFrame{&m_ssProbesBlurProgram, blurPush, tileGridX, tileGridY};
+        m_rendergraph->PassFrameData<SsProbesBlurFrame>(blurPass) = blurFrame;
+        blurPass.SetRecordFn(&RecordSsProbesBlur);
     }
 
     // useMsaa is hoisted above the fc fill (the stencil layer gate + the
@@ -22776,27 +22658,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // buffer hints Main could sort BEFORE the DDGIBlend write and sample
     // stale history. The published slot is the one AddPasses just wrote
     // (m_ddgiWriteSlot already flipped past it).
-    if (DdgiActive()) {
+    if (ddgiRecorded) {
         for (auto& vol : m_ddgiVolumes)
             vol.AddMainReadHints(mainPass, m_ddgiWriteSlot ^ 1u);
     }
-    // screen-space probes (#410): the paired READ half of the irradiance write->read
-    // edge (the contact-shadow pattern). Main's lit body fetches the tile
-    // grid through the bindless array (frame.ssProbesImageIndex) — invisible
-    // to CollectPassUsages — so this hint guarantees Main sorts AFTER this
-    // frame's SsProbesTrace and drives the General -> ShaderReadOnlyOptimal
-    // transition of the storage write.
-    // screen-space probes (#410): the paired READ half of the blur write->read edge (the
-    // contact-shadow pattern). Main's lit body fetches the smoothed tile grid
-    // through the bindless array (frame.ssProbesImageIndex) — invisible to
-    // CollectPassUsages — so this hint guarantees Main sorts AFTER this
-    // frame's SsProbesBlur.
-    if (m_ambientMode == AmbientMode::SsProbes && !m_ssProbesBlurLogical.empty()) {
+    // Bindless reads are invisible to graph usage collection.
+    if (frameData.ssProbesEnabled) {
         smvk::ImageSyncRequest ssProbesRead{};
         ssProbesRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         ssProbesRead.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
         ssProbesRead.layout = smvk::ImageLayout::General;
         mainPass.AddImageHint(m_ssProbesBlurLogical, ssProbesRead);
+        if (frameData.ssProbesDebug == 2u)
+            mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot], ssProbesRead);
     }
     // Shader failure and missing multisample sampling support degrade to hardware AVERAGE.
     const bool customMsaaResolve = useMsaa && m_aaMode == AaMode::Msaa2xCustom &&
@@ -24278,8 +24152,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     tour::Read("content/shaders/tonemap.vert.hlsl.spv"),
                                     "ssrStencilViewVert");
                                 auto ps = m_context->CreateShaderModule(
-                                    tour::Read(
-                                        "content/shaders/ssr_stencilview.frag.hlsl.spv"),
+                                    tour::Read("content/shaders/ssr_stencilview.frag.hlsl.spv"),
                                     "ssrStencilViewFrag");
                                 if (!vs.empty() && !ps.empty()) {
                                     smvk::Shader vsS{.module = vs,
@@ -24738,8 +24611,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // heightfield was off, which is the default).
     if (m_cubemapEnabled && m_cubemapShowBalls && !m_cubemapProbes.empty()) {
         tour::FrameVector<smvk::probeball::ProbeBallRow> ballRows{
-            tour::LinearAllocatorSTL<smvk::probeball::ProbeBallRow>{
-                &tour::FrameAllocator()}};
+            tour::LinearAllocatorSTL<smvk::probeball::ProbeBallRow>{&tour::FrameAllocator()}};
         ballRows.reserve(m_cubemapProbes.size());
         for (const CubemapProbeGpu& p : m_cubemapProbes) {
             smvk::probeball::ProbeBallRow row{};
@@ -25040,13 +24912,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                renderExtent.height);
             }
         }
-        // Combined GPU->CPU readback tick (histogram + texture-streaming
-        // feedback, one shared submit + wait on feedback frames). Runs
-        // even when the exposure meter itself is gated off so feedback
-        // consume/clear never stalls. Downloads precede the zero-fill
-        // below (same queue, FIFO).
+        // Poll and submit the shared readback even with metering disabled.
+        // The histogram download must precede the zero-fill below.
         rfT2 = bench_clk::now();
-        UpdateReadbacks(fb.frameIndex, static_cast<uint32_t>(m_frameCounter));
+        UpdateReadbacks(fb.frameIndex);
         rfT3 = bench_clk::now();
         if (meterGate) {
             // Reset the slice's bins (transfer write; the compute hint
@@ -25907,8 +25776,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     if (gpu.indexOffset != cl.indexOffset ||
                                         gpu.triCount != cl.triCount)
                                         ++fieldBad;
-                                    if (cl.triCount == 0 ||
-                                        cl.triCount > tour::kMaxClusterTris)
+                                    if (cl.triCount == 0 || cl.triCount > tour::kMaxClusterTris)
                                         continue;
                                     std::vector<glm::vec3> corners((size_t)cl.triCount * 3);
                                     bool ok = true;
@@ -25938,9 +25806,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         ++oor;
                                         continue;
                                     }
-                                    const tour::DeformedConeFit fit =
-                                        tour::FitDeformedCone(
-                                            corners.data(), cl.triCount, (mn + mx) * 0.5f);
+                                    const tour::DeformedConeFit fit = tour::FitDeformedCone(
+                                        corners.data(), cl.triCount, (mn + mx) * 0.5f);
                                     const bool gpuIsDegen =
                                         glm::dot(gpu.coneAxis, gpu.coneAxis) < 1e-12f;
                                     if (fit.degenerate)
@@ -26083,8 +25950,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                           {"text", e.text}});
                     const auto cameraPos = m_cameraPositioner.cameraPosition_;
                     const auto cameraFwd = m_cameraPositioner.getForward();
-                    auto world =
-                        tour::WorldState(*m_world, m_host.Random(), cameraPos, cameraFwd);
+                    auto world = tour::WorldState(*m_world, m_host.Random(), cameraPos, cameraFwd);
                     world["renderer_state"] = {
                         {"debug_view", static_cast<uint32_t>(m_debugView)},
                         {"aa_mode", static_cast<uint32_t>(m_aaMode)},
@@ -26096,8 +25962,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         {"render_scale_f32", tour::Bits(m_renderScale)},
                         {"delta_time_f32", tour::Bits(m_renderTiming.shaderDeltaSeconds)},
                         {"renderer_time_f32",
-                         tour::Bits(
-                             static_cast<float>(m_renderTiming.shaderTimeSeconds))},
+                         tour::Bits(static_cast<float>(m_renderTiming.shaderTimeSeconds))},
                         {"lut_uri", m_lutFile},
                         {"lut_intensity_f32", tour::Bits(m_lutIntensity)}};
                     if (m_snapshotStateExtension) {

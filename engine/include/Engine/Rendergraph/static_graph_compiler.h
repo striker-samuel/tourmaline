@@ -64,15 +64,23 @@ struct Plan {
     std::vector<Lifetime> lifetimes;
     std::vector<Id> passBatch;   // per pass (compile order) -> queue-local batch
     std::vector<Id> passSection; // per pass (compile order) -> section
+    // The executor records passes in compile order. Independent chains can
+    // revisit a batch, so its barriers cannot all run at each visit.
+    struct BeforePass {
+        std::vector<Id> imports;  // first use of a resource this frame
+        std::vector<Id> barriers; // first use of each subsequent group
+    };
+    std::vector<BeforePass> beforePass;
 };
 
-inline bool Writes(Mode mode) { return mode != Mode::Read; }
+inline bool Writes(Mode mode) {
+    return mode != Mode::Read;
+}
 
 // CPU-only compiler. Sections are full submission boundaries; queue-local
 // batches can overlap. Imported initial/final state and physical alias
 // handoffs are deliberately left to the Vulkan lowering, not inferred here.
-inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
-                    Id sectionCount) {
+inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount, Id sectionCount) {
     if (passes.size() >= Invalid)
         throw std::invalid_argument("too many render passes");
     Plan plan;
@@ -81,6 +89,7 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
     plan.lifetimes.resize(resourceCount);
     plan.passBatch.resize(passes.size());
     plan.passSection.resize(passes.size());
+    plan.beforePass.resize(passes.size());
     Id previousSection = 0;
     // Each pass is normalized first so duplicate declarations cannot
     // create intra-pass dependencies.
@@ -102,7 +111,8 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
                 auto& old = it->second;
                 if (old.layout != a.layout)
                     throw std::invalid_argument("conflicting whole-resource layouts");
-                if (old.mode != a.mode) old.mode = Mode::ReadWrite;
+                if (old.mode != a.mode)
+                    old.mode = Mode::ReadWrite;
                 old.stages |= a.stages;
                 old.mask |= a.mask;
             }
@@ -115,10 +125,9 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
                 if (last.section == pass.section && last.queue != pass.queue)
                     throw std::invalid_argument("resource shared by queues in one section");
             }
-            const bool join = !timeline.empty() &&
-                timeline.back().section == pass.section &&
-                !Writes(a.mode) && !Writes(timeline.back().access.mode) &&
-                timeline.back().access.layout == a.layout;
+            const bool join = !timeline.empty() && timeline.back().section == pass.section &&
+                              !Writes(a.mode) && !Writes(timeline.back().access.mode) &&
+                              timeline.back().access.layout == a.layout;
             // A reader joining a group depends on the preceding group,
             // not its sibling readers. Incompatible layouts form a new
             // ordered group until common-layout lowering is supported.
@@ -130,15 +139,16 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
         plan.passSection[p] = pass.section;
         auto& section = plan.sections[pass.section];
         auto& batches = pass.queue == Queue::Graphics ? section.graphics : section.compute;
-        if (batches.size() <= batch) batches.resize(static_cast<size_t>(batch) + 1);
+        if (batches.size() <= batch)
+            batches.resize(static_cast<size_t>(batch) + 1);
         batches[batch].passes.push_back(p);
         for (const auto& [id, a] : normalized) {
             auto& timeline = plan.timelines[id];
-            const bool join = !timeline.empty() &&
-                timeline.back().section == pass.section &&
-                !Writes(a.mode) && !Writes(timeline.back().access.mode) &&
-                timeline.back().access.layout == a.layout;
-            if (!join) timeline.push_back(Group{a, pass.section, pass.queue, {}, Invalid, 0});
+            const bool join = !timeline.empty() && timeline.back().section == pass.section &&
+                              !Writes(a.mode) && !Writes(timeline.back().access.mode) &&
+                              timeline.back().access.layout == a.layout;
+            if (!join)
+                timeline.push_back(Group{a, pass.section, pass.queue, {}, Invalid, 0});
             auto& group = timeline.back();
             group.access.stages |= a.stages;
             group.access.mask |= a.mask;
@@ -157,16 +167,20 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
                     life.singleStream = false;
                 if (life.firstSection == pass.section)
                     life.firstBatch = std::min(life.firstBatch, batch);
-                if (life.lastSection != pass.section) life.lastBatch = batch;
-                else life.lastBatch = std::max(life.lastBatch, batch);
+                if (life.lastSection != pass.section)
+                    life.lastBatch = batch;
+                else
+                    life.lastBatch = std::max(life.lastBatch, batch);
                 life.lastSection = pass.section;
             }
         }
     }
     for (Id id = 0; id < resourceCount; ++id) {
         const auto& timeline = plan.timelines[id];
+        if (!timeline.empty())
+            plan.beforePass[timeline.front().passes.front()].imports.push_back(id);
         for (size_t i = 1; i < timeline.size(); ++i) {
-            const auto& a = timeline[i-1];
+            const auto& a = timeline[i - 1];
             const auto& b = timeline[i];
             // Cross-section transitions are retained even for reads:
             // lowering owns the semaphore and queue boundary contracts.
@@ -176,8 +190,10 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
             auto& section = plan.sections[b.section];
             auto& batches = b.queue == Queue::Graphics ? section.graphics : section.compute;
             batches[b.firstBatch].barriers.push_back(static_cast<Id>(plan.barriers.size()));
-            plan.barriers.push_back({id, a.access, b.access, a.section, b.section,
-                                     a.queue, b.queue, b.firstBatch});
+            plan.beforePass[b.passes.front()].barriers.push_back(
+                static_cast<Id>(plan.barriers.size()));
+            plan.barriers.push_back(
+                {id, a.access, b.access, a.section, b.section, a.queue, b.queue, b.firstBatch});
         }
     }
     return plan;
@@ -187,9 +203,8 @@ inline Plan Compile(const std::vector<Pass>& passes, Id resourceCount,
 // queue when inclusive batch lifetimes are disjoint. Cross-section
 // aliasing needs explicit submission happens-before and memory handoffs.
 inline bool CanAlias(const Lifetime& a, const Lifetime& b) {
-    return a.firstSection != Invalid && b.firstSection != Invalid &&
-           a.singleStream && b.singleStream && a.firstSection == b.firstSection &&
-           a.queue == b.queue &&
+    return a.firstSection != Invalid && b.firstSection != Invalid && a.singleStream &&
+           b.singleStream && a.firstSection == b.firstSection && a.queue == b.queue &&
            (a.lastBatch < b.firstBatch || b.lastBatch < a.firstBatch);
 }
 

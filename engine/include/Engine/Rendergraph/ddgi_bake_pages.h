@@ -8,7 +8,10 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <tuple>
+
+#include <Engine/Rendergraph/ddgi_types.h>
 
 namespace smvk::ddgi {
 
@@ -32,11 +35,25 @@ class BakePageQueue {
 
     // Register only resident/author-selected pages. An unbounded world
     // edit cannot implicitly allocate an unbounded number of pages.
-    void Register(BakePageKey key) {
+    bool Register(BakePageKey key) {
+        if (pages_.contains(key))
+            return true;
+        if (!Reserve(key))
+            return false;
         pages_.try_emplace(key);
+        return true;
+    }
+    // Loaded snapshots also occupy slots. Reserving them does not implicitly
+    // enqueue a rebake, and registering a loaded key needs no extra slot.
+    bool Reserve(BakePageKey key) {
+        if (slots_.size() >= kDdgiMaxBakedPages)
+            return slots_.contains(key);
+        slots_.insert(key);
+        return true;
     }
     void Clear() {
         pages_.clear();
+        slots_.clear();
     }
 
     // Total registered pages.
@@ -89,10 +106,14 @@ class BakePageQueue {
             Dirty(page);
     }
 
-    // A single iteration is a bounded GPU dispatch budget. Prefer visible
-    // or nearby pages, but give every page a turn before refining a page.
-    // The owner decides the per-frame number of calls and submits no more
-    // work than fits its GPU budget.
+    bool Current(const Job& job) const {
+        const auto it = pages_.find(job.key);
+        return it != pages_.end() && it->second.inFlight && it->second.revision == job.revision &&
+               it->second.completed == job.iteration;
+    }
+
+    // Finish a partially baked page first. The renderer has just one working
+    // volume and switching keys would erase the previous iterations.
     std::optional<Job> Acquire(BakePageKey focus, uint32_t iterations) {
         if (iterations == 0)
             return std::nullopt;
@@ -106,7 +127,7 @@ class BakePageQueue {
             const double dy = double(it->first.y) - focus.y;
             const double dz = double(it->first.z) - focus.z;
             const double distance = dx * dx + dy * dy + dz * dz;
-            if (best == pages_.end() || p.completed < best->second.completed ||
+            if (best == pages_.end() || p.completed > best->second.completed ||
                 (p.completed == best->second.completed && distance < bestDistance)) {
                 best = it;
                 bestDistance = distance;
@@ -120,9 +141,9 @@ class BakePageQueue {
         return Job{best->first, p.revision, p.completed};
     }
 
-    // Call only after GPU completion. A scene edit during the dispatch
-    // discards the obsolete result and restarts that page at iteration 0.
-    // True means the caller may publish this iteration as a preview.
+    // Intermediate iterations advance when recorded in queue order. Hold
+    // the final job until readback and publication succeed. An intervening
+    // edit invalidates the job and restarts its page at iteration zero.
     bool Complete(const Job& job, bool success) {
         auto it = pages_.find(job.key);
         if (it == pages_.end())
@@ -148,6 +169,7 @@ class BakePageQueue {
         p.completed = 0;
     }
     std::map<BakePageKey, Page> pages_;
+    std::set<BakePageKey> slots_;
 };
 
 } // namespace smvk::ddgi

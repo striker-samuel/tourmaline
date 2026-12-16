@@ -14,20 +14,26 @@ assert sources, "Editor sources not found"
 
 # Count method *definitions*, not calls. Methods have a qualified name
 # followed by a parameter list and an opening brace (possibly on next line).
-pattern = re.compile(r"\bEditorApp::(\w+)\s*\([^;{}]*?\)\s*(?:const\s*)?\{", re.S)
+pattern = re.compile(r"\bEditorApp::(\w+)\s*\(([^;{}]*?)\)\s*(const\b)?\s*\{", re.S)
 definitions = {}
 for file in sources:
     code = file.read_text(encoding="utf-8")
     for match in pattern.finditer(code):
-        definitions.setdefault(match.group(1), []).append(file.relative_to(root))
+        # CurrentEnv has both mutable and const overloads.
+        signature = (match[1], " ".join(match[2].split()), bool(match[3]))
+        definitions.setdefault(signature, []).append(file.relative_to(root))
 for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
 assert "panels.DrawAll(uiContext)" in main
+registered = re.findall(r'panels\.Register\(\s*"([^"]+)"', main)
 for panel in ("Outliner", "Reference", "Assets", "Console",
-              "Overrides", "Inspector", "Render Settings", "Material"):
-    assert f'panels.Register("{panel}"' in main, panel
+              "Overrides", "Inspector", "Material"):
+    assert registered.count(panel) == 1, panel
+assert "Render Settings" not in registered
+options = main.split('ImGui::Begin("Options"', 1)[1].split('ImGui::EndTabBar()', 1)[0]
+assert 'BeginTabItem("Rendering")' in options and 'DrawRenderSettingsPanel()' in options
 
 sections = (src / "ui" / "panels" / "inspector_panel.cpp").read_text(encoding="utf-8")
 assert "sections.DrawAll(node)" in sections
@@ -56,25 +62,30 @@ attrs = (src / "editor_attr_ui.h").read_text(encoding="utf-8")
 assert "const bool stacked = available < colW + 112.0f;" in attrs
 assert "ImGui::TextWrapped(\"%s\", shown)" in attrs
 assert "ImGui::PushClipRect(" not in attrs.split("inline void LabelCell(", 1)[1].split("// Component header", 1)[0]
-assert sections.index('SeparatorText("Node flags")') < sections.index('SeparatorText("Material component")')
-assert sections.index('SeparatorText("Material component")') < sections.index('Button("Add component...")')
+material = sections.index('attr::ComponentHeader("Material")')
+picker = sections.index('Button("Add component...")')
+assert sections.index('SeparatorText("Node flags")') < material < picker
+assert 'DrawMaterialBody(curMat)' in sections[material:picker]
 material_ui = (src / "ui" / "panels" / "material_panel.cpp").read_text(encoding="utf-8")
-assert material_ui.index('attr::Color("Base color"') < material_ui.index('SeparatorText("Texture slots")')
+assert re.search(r'attr::Color\(\s*"Base color"', material_ui.split('SeparatorText("Texture slots")')[0])
+assert 'SeparatorText("Texture slots")' in material_ui
 assert 'SeparatorText("Material flags")' in material_ui
 assert 'attr::LabelCell(s.label, nullptr)' in material_ui
-assert 'Remove material component' in sections
-assert 'None (editor default material)' in sections
+remove = sections[material:picker].split('} else {', 1)[0]
+assert 'EditVerb::AssignMaterial' in remove and 'c.material = UINT32_MAX;' in remove
+assert 'if (!FindMaterial(scene, node)' in sections[picker:]
+assert 'ImGui::BeginMenu("Material")' in sections[picker:]
 
 # Live gizmos use the renderer debug primitive source; legacy previews
 # retain their own pass for non-live viewport modes.
 gizmo = (src / "editor_gizmo.cpp").read_text(encoding="utf-8")
 assert 'debugOutput->Line(' in gizmo
-assert 'SetDebugDrawSource([this]' in render
+assert re.search(r'SetDebugDrawSource\(\s*\[this\]', render)
 
 # Ctrl+G is one centrally-registered shortcut; it creates a group and
 # parents selection roots through the undoable editor commands.
 modal = (src / "editor_modal.cpp").read_text(encoding="utf-8")
-assert '{ TOUR_KEY_G, kModalCtrl, kScopeGlobal, &EditorApp::ModalGroupSelection' in modal
+assert re.search(r'TOUR_KEY_G,\s*kModalCtrl,\s*kScopeGlobal,\s*&EditorApp::ModalGroupSelection', modal)
 group = modal.split('void EditorApp::ModalGroupSelection()', 1)[1].split(
     'void EditorApp::ModalParentSelection()', 1)[0]
 assert 'EditVerb::CreateTransform' in group
@@ -86,9 +97,9 @@ assert 'm_selection = {group}' in group
 # Discard must not be re-saved automatically during Shutdown.
 app_h = (src / "editor_app.h").read_text(encoding="utf-8")
 app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
-assert 'AllowEscQuit() const override { return false; }' in app_h
-assert 'TOUR_KEY_ESCAPE, 0, kScopeGlobal, &EditorApp::ModalEscape' in modal
-assert 'if (m_tourDirty) m_showExitPrompt = true;' in modal
+assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
+assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
+assert re.search(r'if \(m_tourDirty\)\s*m_showExitPrompt = true;', modal)
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main
 assert '!m_discardOnExit && m_world' in app_cpp
@@ -99,7 +110,7 @@ plug_header = (root / "engine" / "include" / "Engine" / "Scene" /
                "node_plugs.h").read_text(encoding="utf-8")
 assert 'struct Connection {' in plug_header
 assert 'class Graph {' in plug_header
-assert 'bool Evaluate(Scene& scene) const' in plug_header
+assert 'bool Evaluate(::tour::TransformHierarchy& scene) const' in plug_header
 assert 'test_node_plugs.cpp' in (
     root / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
 

@@ -55,10 +55,3 @@ bool DeserializeCache(const uint8_t* data,
 uint64_t HashCombine64(uint64_t acc, uint64_t lane);
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): this
-// placement header's declarations live in tour::placement; the smvk::
-// placement aliases keep the existing call sites compiling through the
-// consumer migration.
-namespace smvk::placement {
-} // namespace smvk::placement

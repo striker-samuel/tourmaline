@@ -136,9 +136,3 @@ class Animator {
 };
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit): the animator component is
-// ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
-// call sites compiling through the consumer migration.
-namespace smvk {
-} // namespace smvk

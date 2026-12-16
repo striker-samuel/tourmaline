@@ -175,16 +175,18 @@ class AssetManager {
 
     // ---- the spawn-side seam (the typed-key gameplay lane) ---------
     // Instances one LOADED mesh: LoadMesh(project::meshes::X) ->
-    // SpawnMesh(handle, frame) - app/game code drives the project's
+    // SpawnMesh(handle, frame, UINT32_MAX) - app/game code drives the project's
     // TYPED KEYS end to end, no authored scene node, no cluster
     // picking. Resolves the handle's CURRENT world row FRESH (a parked
     // carrier - its scene was removed while the asset stays live -
     // has NO row: the spawn refuses with an empty handle, never a
     // stale row). The entity is WORLD-owned: world.DestroyMesh(
     // entity) kills it (the manager owns the RESOURCE, never the
-    // instance). `parent` = the same resolved-hierarchy contract as
-    // World::SpawnMeshFromNode.
-    smvk::MeshEntityHandle SpawnMesh(MeshHandle mesh, const glm::mat4& frame, ::tour::NodeId parent);
+    // instance). Only root placement is supported. A parent other
+    // than UINT32_MAX returns an empty handle.
+    smvk::MeshEntityHandle SpawnMesh(MeshHandle mesh,
+                                     const glm::mat4& frame,
+                                     ::tour::NodeId parent);
 
     // ---- THE COMPILED-PLAN LANE (the static hot path) ----------------
     // Loads one mesh BY COMPILED PLAN (the private project_plans.h
