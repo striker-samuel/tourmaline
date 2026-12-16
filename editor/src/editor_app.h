@@ -474,8 +474,8 @@ class EditorApp : public tour::App {
     // so the world's asset registry resolves mesh/node -> CPU geometry
     // with no importer state kept alive. Null when the mesh/node is
     // missing or its cluster did not retain.
-    const smvk::MeshData* MeshUploadOf(uint32_t worldMeshIdx) const;
-    const smvk::MeshData* NodeMeshUpload(uint32_t node) const;
+    const tour::MeshData* MeshUploadOf(uint32_t worldMeshIdx) const;
+    const tour::MeshData* NodeMeshUpload(uint32_t node) const;
     static glm::mat4 LocalMatrixFromTRS(const glm::vec3& t,
                                         const glm::vec3& eulerDeg,
                                         const glm::vec3& s);
@@ -501,7 +501,7 @@ class EditorApp : public tour::App {
     // Flat UV wires (glTF model accessors) as line batches in NDC space.
     // Zoom/pan version (the UV window owns its nav); whole-scene exports
     // pass identity nav (1.0/zero, ignored — applyNav is false there).
-    void BuildFlatUvWires(std::vector<smvk::DebugLineVertex>& outLines,
+    void BuildFlatUvWires(std::vector<tour::DebugLineVertex>& outLines,
                           ViewMode mode,
                           uint32_t subtreeRoot = UINT32_MAX,
                           float zoom = 1.0f,
@@ -835,7 +835,7 @@ class EditorApp : public tour::App {
     void ModalViewUnlit();
     // Toggle the live frame-time histogram (View menu only; F12 stays
     // unbound) — the shared profiler state + bottom strip (see
-    // profiler::SetFrameHistogramEnabled).
+    // ::tour::profiler::SetFrameHistogramEnabled).
     void ModalFrameHistogramToggle();
     void ModalVpLayoutToggle();
     void ModalUiToggle();
@@ -1054,7 +1054,7 @@ class EditorApp : public tour::App {
     // SaveTour re-emits them VERBATIM — a reference round-trip must
     // never erase edits; they come alive when their nodes resolve
     // again. Rebuilt by every ReplayTourDoc.
-    std::vector<smvk::tour::Command> m_orphanTourCmds;
+    std::vector<tour::Command> m_orphanTourCmds;
     // World ids of DISABLED reference placeholders (subtree hidden from
     // the outliner; the nodes stay in the scene — stable ids). Rebuilt
     // by RebuildDisabledRefHides on every load and reference toggle.
@@ -1076,7 +1076,7 @@ class EditorApp : public tour::App {
     // rebuild from it, and the placement Terrain domain samples it (the
     // preview scatters over the PAINTED surface, not the analytic one).
     struct TerrainGroup {
-        smvk::placement::TerrainGroupData data;
+        tour::TerrainGroupData data;
         std::vector<uint32_t> tileNodes; // world ids, [tz * tilesX + tx]
         // True while tombstoned by a Delete command: the tour's
         // live-state CreateTerrain emission skips the group (deleted
@@ -1195,8 +1195,8 @@ class EditorApp : public tour::App {
     void AddImageDef(const std::string& path); // Create > Image... (browse)
     void RemoveImageDefAt(size_t idx);         // Images tab rows
     void DrawImagesTab();                      // Inspector "Images" tab
-    void SaveImagesToDoc(smvk::tour::Doc& doc) const;
-    void LoadImagesFromDoc(const smvk::tour::Doc& doc);
+    void SaveImagesToDoc(tour::Doc& doc) const;
+    void LoadImagesFromDoc(const tour::Doc& doc);
     // Created-light execution (ExecCmd cases): append/remove the world
     // node + pool definition. ExecCreateLight records the assigned id
     // back into the command (c.node).
@@ -1304,7 +1304,7 @@ class EditorApp : public tour::App {
     std::string ResolveTourSource(const std::string& tourPath, const std::string& source) const;
     // Shared replay tail (LoadTour + OpenTourFile): fingerprint check vs
     // sourcePath, cook-block adopt, history rebuild, overrides/env/refs.
-    bool ReplayTourDoc(smvk::tour::Doc& doc, const std::string& sourcePath);
+    bool ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath);
     // Create menu: point/spot light at the active camera target.
     void DraftCreateLight(bool spot);
     // Create menu: procedural terrain mesh. Draft params come from the
@@ -1546,7 +1546,7 @@ class EditorApp : public tour::App {
     struct GiLayoutLast {
         uint32_t node = UINT32_MAX; // the node the run addressed
         bool valid = false;
-        smvk::gi::GiGridLayoutResult result{};
+        tour::GiGridLayoutResult result{};
     };
     GiLayoutLast m_giLayoutLast; // the section's diagnostics display
     // Inspector "Cubemap capture" section for capture nodes (radius
@@ -1990,7 +1990,7 @@ class EditorApp : public tour::App {
     struct OverrideRule {
         uint32_t id = 0;
         bool enabled = true;
-        smvk::tour::OverrideAttr attr = smvk::tour::OverrideAttr::Visibility;
+        tour::OverrideAttr attr = tour::OverrideAttr::Visibility;
         std::string pattern;
         bool flag = true;                    // Visibility/NoLightmap/Dither value
         uint32_t materialWorld = UINT32_MAX; // Material: world mat idx (UI)
@@ -2005,12 +2005,12 @@ class EditorApp : public tour::App {
                              const std::string& plug,
                              const tour::plugs::Value& value);
     bool HasLocalOverride(uint32_t node,
-                          smvk::tour::OverrideAttr attr) const; // history scan (cursor range)
+                          tour::OverrideAttr attr) const; // history scan (cursor range)
     // Regex over node names (ECMAScript, search). Returns matched world
     // nodes; errOut set when the pattern fails to compile.
     std::vector<uint32_t> MatchOverrideNodes(const std::string& pattern, std::string& errOut) const;
     int CountOverrideMatches(const std::string& pattern) const; // -1 = bad regex
-    bool AddOverrideRule(smvk::tour::OverrideAttr attr,
+    bool AddOverrideRule(tour::OverrideAttr attr,
                          const std::string& pattern,
                          bool flag,
                          uint32_t materialWorld);
@@ -2027,18 +2027,18 @@ class EditorApp : public tour::App {
     // Local-write bookkeeping (precedence: locals win, rules resume when
     // a local is undone). Called from Do/Undo/Redo/PushDone.
     void NoteLocalOverrideWritten(uint32_t node,
-                                  smvk::tour::OverrideAttr attr); // rule drops ownership of node
+                                  tour::OverrideAttr attr); // rule drops ownership of node
     void ReassertWideOverrides(uint32_t node);                    // reapply matching rules
     // True revert: undoes + erases every local entry for node+attr, then
     // lets matching wide rules resume. The badge flips back to inherited
     // (or wide) because HasLocalOverride goes false.
-    bool ClearLocalOverrides(uint32_t node, smvk::tour::OverrideAttr attr);
+    bool ClearLocalOverrides(uint32_t node, tour::OverrideAttr attr);
     // Last enabled rule of an attr matching the node name (later wins);
     // null when nothing wide applies (inspector evaluated-state badges).
-    const OverrideRule* LastWideRuleFor(smvk::tour::OverrideAttr attr,
+    const OverrideRule* LastWideRuleFor(tour::OverrideAttr attr,
                                         const std::string& nodeName) const;
-    void SaveOverridesToDoc(smvk::tour::Doc& doc) const;
-    void LoadOverridesFromDoc(const smvk::tour::Doc& doc);
+    void SaveOverridesToDoc(tour::Doc& doc) const;
+    void LoadOverridesFromDoc(const tour::Doc& doc);
     void DrawOverridesPanel();                  // wide-rule editor tab
     void DrawInspectorOverrides(uint32_t node); // per-node override section
     // New-rule form state (Overrides tab).
@@ -2064,8 +2064,8 @@ class EditorApp : public tour::App {
     std::string m_tourPath;        // live target, reset to TourPath() on scene load
     std::string m_startupTempTour; // transient empty scene opened at startup
     void DrawSaveDialog();
-    static bool CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Command& out);
-    static bool TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd& out);
+    static bool CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command& out);
+    static bool TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out);
 
     // ---- cook (editor_cook.cpp) ----
     // Full cook (quickBakes = false): stage 1 re-runs the scene's GI bake
@@ -2127,34 +2127,34 @@ class EditorApp : public tour::App {
     // source's own .tour, cycle-guarded). Referenced nodes are ordinary
     // nodes once inlined, so overrides (local + wide regex) apply per
     // occurrence without touching the referenced asset.
-    std::vector<smvk::tour::ReferenceCmd> m_references; // master tour list
+    std::vector<tour::ReferenceCmd> m_references; // master tour list
     std::vector<uint32_t> m_refPlaceholders;            // world ids, parallel
     std::vector<int> m_refPhCluster;                    // cluster ids until the base maps
     // Material-asset POOL imports in creation order (see
-    // smvk::tour::MaterialAssetCmd): asset-browser materials + the
+    // tour::MaterialAssetCmd): asset-browser materials + the
     // editor-default seed, each minted into cluster 0's pool beyond the
     // reference-bound materials. The record order IS the pool order, so
     // the tour's assignMaterial/-m indices recorded later resolve on
     // reload/cook exactly like the authoring session. Reset with the
     // session (a fresh world bind rebuilds from the tour's records).
-    std::vector<smvk::tour::MaterialAssetCmd> m_materialAssets;
+    std::vector<tour::MaterialAssetCmd> m_materialAssets;
     // Texture-asset POOL imports in import order (see
-    // smvk::tour::TextureAssetCmd): cookie .texture files imported into
+    // tour::TextureAssetCmd): cookie .texture files imported into
     // cluster 0's pool beyond the reference-bound textures. Replayed
     // BEFORE the material records on reload/cook, so material tex refs
     // and light cookies resolve like the authoring session. Reset with
     // the session.
-    std::vector<smvk::tour::TextureAssetCmd> m_textureAssets;
+    std::vector<tour::TextureAssetCmd> m_textureAssets;
     // Persist fixture-cookie bake recipes even before/after an actual bake.
-    std::vector<smvk::tour::LightCookieBake> m_lightCookieBakes;
-    // GI-asset bindings (the session mirror, see smvk::tour::GiAssetCmd):
+    std::vector<tour::LightCookieBake> m_lightCookieBakes;
+    // GI-asset bindings (the session mirror, see tour::GiAssetCmd):
     // the scene's HARD baked-GI identification — the world field + one
     // record per authored GI volume. Loaded from the tour on replay
     // (ReplayTourDoc), written on save (SaveTourTo), UPDATED by the bake
     // flows (the cook / Bake GI read the records the bake owner stamped
     // into the snapshot tour back into this mirror — the editor never
     // derives records itself). Reset with the session.
-    std::vector<smvk::tour::GiAssetCmd> m_giAssets;
+    std::vector<tour::GiAssetCmd> m_giAssets;
     // Re-resolve the bake owner's stamped giAsset records into the live
     // scene without replaying the edit history (on bake/cook completion).
     void ApplyGiAssetBindingsToScene();
@@ -2328,8 +2328,8 @@ class EditorApp : public tour::App {
     // (no per-node blocks by design: a grade is never zoned).
     void DrawRenderSettingsPanel();
     // editorSet persistence (tour editorSettings; cluster-space node ids).
-    void SaveEnvToDoc(smvk::tour::Doc& doc) const;
-    void LoadEnvFromDoc(const smvk::tour::Doc& doc);
+    void SaveEnvToDoc(tour::Doc& doc) const;
+    void LoadEnvFromDoc(const tour::Doc& doc);
 
     // ---- default camera (world settings' TYPED field — tour
     // editorSettings camera.default, cooked into paks for the App) ----
@@ -2342,8 +2342,8 @@ class EditorApp : public tour::App {
     // (ApplyTourToCluster) and at editor replay. Not undoable (world
     // settings, like the env blocks).
     uint32_t m_defaultCameraNode = UINT32_MAX;
-    void SaveDefaultCameraToDoc(smvk::tour::Doc& doc) const;
-    void LoadDefaultCameraFromDoc(const smvk::tour::Doc& doc);
+    void SaveDefaultCameraToDoc(tour::Doc& doc) const;
+    void LoadDefaultCameraFromDoc(const tour::Doc& doc);
 
     // ---- bake references (the .tour carries its bake) ----
     // GUIDs of the bake assets a cook minted/updated for this scene
@@ -2365,13 +2365,13 @@ class EditorApp : public tour::App {
     void DrawPlacementGraph(); // canvas window (View menu toggle)
     void DrawPlacementParams(placement::GraphDoc& doc, placement::PNode& n);
     void DrawPlacementOverlay(); // viewport point preview
-    void SavePlacementToDoc(smvk::tour::Doc& doc) const;
-    void LoadPlacementFromDoc(const smvk::tour::Doc& doc);
+    void SavePlacementToDoc(tour::Doc& doc) const;
+    void LoadPlacementFromDoc(const tour::Doc& doc);
     void MarkPlacementDirty();
     // Resolve painted parent-local samples into a GPU-ready world-space
     // point cloud (same domain data consumed by CPU and GPU evaluators).
     bool BuildPlacementPointCloud(int strokeIndex,
-                                  smvk::placement::PlacementPointCloudData& out,
+                                  tour::PlacementPointCloudData& out,
                                   std::string& error) const;
     void CheckSurfaceBrushPlacementChanges();
     uint64_t m_surfacePoseSignature = 0;
@@ -2381,7 +2381,7 @@ class EditorApp : public tour::App {
     // Extracts a world-space mesh (kept glTF primitive) for Mesh-domain
     // nodes. False for pak scenes (no CPU geometry kept) and oversized
     // meshes (>200k tris).
-    bool ExtractPlacementMesh(uint32_t worldNode, smvk::placement::PlacementMeshData& out) const;
+    bool ExtractPlacementMesh(uint32_t worldNode, tour::PlacementMeshData& out) const;
     placement::EditorDoc m_placement;
     // Legacy surface samples load for existing PointCloud graphs, but no
     // mesh-surface brush authoring state or input path remains.
@@ -2394,8 +2394,8 @@ class EditorApp : public tour::App {
     bool m_showParticleSourcePanel = false;
     void DrawParticleSourcePanel();
     void UpdateParticleSourcePreview();
-    void SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const;
-    void LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc);
+    void SaveSurfaceBrushToDoc(tour::Doc& doc) const;
+    void LoadSurfaceBrushFromDoc(const tour::Doc& doc);
     // ---- parallel .tour prefab edit session ----
     // Secondary WORLD and DOCUMENT. The parent world keeps ownership of
     // its own reference instances, selection/history, and renderer.
@@ -2403,13 +2403,13 @@ class EditorApp : public tour::App {
     // reversible per-node transforms in the parent world, not commands
     // in the parent's history/overlay.
     struct PrefabSnapshot {
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::vector<glm::mat4> locals;
     };
     struct PrefabWorldSession {
         std::string path;               // absolute source .tour identity
         uint64_t sourceFingerprint = 0; // byte fingerprint at last successful load/save
-        smvk::tour::Doc document, saved;
+        tour::Doc document, saved;
         tour::LinearPtr<tour::World> world;
         std::vector<glm::mat4> savedLocals;
         std::vector<PrefabSnapshot> undo, redo;
@@ -2896,7 +2896,7 @@ class EditorApp : public tour::App {
     // header line stripped — deterministic per definition content.
     std::string m_cookDefHash;
     // ---- lightmap atlas inspection (.sglm, cook output) ----
-    smvk::gi::SgLightmapAtlas m_sglm;
+    tour::SgLightmapAtlas m_sglm;
     std::string m_sglmPath;
     bool m_hasSglm = false;
     std::string m_sglmStatus = "no atlas loaded";
@@ -3107,7 +3107,7 @@ class EditorApp : public tour::App {
         uint32_t depth = 0;      // octree emitting depth (grid = 0)
     };
     std::vector<CubemapDensityProbe> m_cubemapDensity; // prediction cache
-    smvk::gi::TriangleBvh m_cubemapDensityBvh;         // occlusion source (empty = no cull)
+    tour::TriangleBvh m_cubemapDensityBvh;         // occlusion source (empty = no cull)
     std::string m_cubemapDensityInfo;                  // one-line status for the GI panel
     std::string m_cubemapDensityScene;                 // scene stem the cache was built for
     void RefreshCubemapDensity();                      // rebuild BVH + placement from m_cook
@@ -3219,7 +3219,7 @@ class EditorApp : public tour::App {
         m_materialsBuf; // ring: frames * renderer::limits::MaxMaterials
     tour::Materials m_editorMaterialRows{};
     std::array<bool, smvk::limits::MaxFramesInFlight> m_editorMaterialFull{};
-    const smvk::World* m_editorMaterialWorld = nullptr;
+    const tour::World* m_editorMaterialWorld = nullptr;
     smvk::Holder<smvk::BufferHandle>
         m_lightsBuf; // ring: frames * renderer::limits::MaxSimultaneousLights
     smvk::Holder<smvk::BufferHandle> m_cascadeBuf; // ring: frames * GpuDirDesc
@@ -3419,7 +3419,7 @@ class EditorApp : public tour::App {
     struct CookResult {
         bool ok = false;
         std::string log;
-        std::vector<smvk::tour::GiAssetCmd> giAssets;
+        std::vector<tour::GiAssetCmd> giAssets;
     };
     // EDITOR-ONLY job backend (see editor_fibers.h; the class keeps its
     // historical FiberBackend name): the single lane for all off-main-

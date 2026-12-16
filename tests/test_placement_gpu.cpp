@@ -6,22 +6,22 @@
 // context driving the actual scatter kernels through the rendergraph,
 // with blocking readbacks proving:
 //
-//   * the GRID kernel (PlacementTilePush) produces the EXACT accepted
-//     multiset the CPU oracle (EvaluateTile) produces for its supported
+//   * the GRID kernel (::tour::PlacementTilePush) produces the EXACT accepted
+//     multiset the CPU oracle (::tour::EvaluateTile) produces for its supported
 //     program shape (single Const) — stable IDs, candidate indexes,
 //     positions, prototypes: the on-device hash bit-parity the old
 //     algorithm-parity test deferred ("HLSL-vs-C++ hash bit-parity
 //     itself needs on-device readback");
-//   * the MESH + HEIGHTFIELD scatter kernels (PlacementScatterPush +
-//     device-side PlacementDomainParams) match the same oracle;
+//   * the MESH + HEIGHTFIELD scatter kernels (::tour::PlacementScatterPush +
+//     device-side ::tour::PlacementDomainParams) match the same oracle;
 //   * the CAPACITY GUARD: a deliberately tiny capacity under full
 //     density overflows — the raw count grows past capacity, the
 //     overflow counter reports every dropped accepted candidate, the
 //     readback clamps to capacity, and nothing outside the buffer is
 //     touched (the survivors are a subset of the oracle's multiset);
 //   * the CONSTRAINT trio (build/elect/kill) survives exactly the
-//     instances the CPU ApplyMinDistance keeps (the bounded-volume grid
-//     path, same ConstraintVolumeForLayer inputs).
+//     instances the CPU ::tour::ApplyMinDistance keeps (the bounded-volume grid
+//     path, same ::tour::ConstraintVolumeForLayer inputs).
 //
 // CPU-side contracts (the oracle itself, layout ABI, params fill) live
 // in PlacementTests; this test covers the GPU dispatch + readback path
@@ -78,13 +78,13 @@ void Check(bool cond, const char* name) {
     }
 }
 
-using namespace smvk::placement;
+using namespace tour;
 
 // Per-flight frame slots + non-capturing record functions for the GPU parity
 // dispatches (static compiled ABI).
 struct PlacementEvalFrame {
-    PlacementPass* pass = nullptr;
-    PlacementTilePush push{};
+    ::tour::PlacementPass* pass = nullptr;
+    ::tour::PlacementTilePush push{};
 };
 void RecordPlacementEval(smvk::CommandBuffer& cmd,
                          const smvk::FrameContext& fc,
@@ -94,66 +94,66 @@ void RecordPlacementEval(smvk::CommandBuffer& cmd,
 }
 struct ScatterEvalFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementScatterPush push{};
+    ::tour::PlacementScatterPush push{};
 };
 void RecordScatterEval(smvk::CommandBuffer& cmd,
                        const smvk::FrameContext& fc,
                        const smvk::PassData& pd) {
     const ScatterEvalFrame& f = fc.rg->FrameData().Get<ScatterEvalFrame>(pd.frameSlot);
-    PlacementScatterPrograms::PushAndDispatchScatter(cmd, *f.program, f.push);
+    ::tour::PlacementScatterPrograms::PushAndDispatchScatter(cmd, *f.program, f.push);
 }
 struct ConstraintFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementConPush push{};
+    ::tour::PlacementConPush push{};
     uint32_t width = 0;
 };
 void RecordConstraint(smvk::CommandBuffer& cmd,
                       const smvk::FrameContext& fc,
                       const smvk::PassData& pd) {
     const ConstraintFrame& f = fc.rg->FrameData().Get<ConstraintFrame>(pd.frameSlot);
-    PlacementConstraint::PushAndDispatchCon(cmd, *f.program, f.push, f.width);
+    ::tour::PlacementConstraint::PushAndDispatchCon(cmd, *f.program, f.push, f.width);
 }
 struct CullFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementCullPush push{};
+    ::tour::PlacementCullPush push{};
     uint32_t groups = 0;
 };
 void RecordCull(smvk::CommandBuffer& cmd,
                 const smvk::FrameContext& fc,
                 const smvk::PassData& pd) {
     const CullFrame& f = fc.rg->FrameData().Get<CullFrame>(pd.frameSlot);
-    PlacementCullPrograms::PushAndDispatchCull(cmd, *f.program, f.push, f.groups);
+    ::tour::PlacementCullPrograms::PushAndDispatchCull(cmd, *f.program, f.push, f.groups);
 }
 struct PrefixFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementCullPush push{};
+    ::tour::PlacementCullPush push{};
 };
 void RecordPrefix(smvk::CommandBuffer& cmd,
                   const smvk::FrameContext& fc,
                   const smvk::PassData& pd) {
     const PrefixFrame& f = fc.rg->FrameData().Get<PrefixFrame>(pd.frameSlot);
-    PlacementCullPrograms::PushAndDispatchPrefix(cmd, *f.program, f.push);
+    ::tour::PlacementCullPrograms::PushAndDispatchPrefix(cmd, *f.program, f.push);
 }
 struct ScatterVisFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementScatterVisPush push{};
+    ::tour::PlacementScatterVisPush push{};
     uint32_t groups = 0;
 };
 void RecordScatterVis(smvk::CommandBuffer& cmd,
                       const smvk::FrameContext& fc,
                       const smvk::PassData& pd) {
     const ScatterVisFrame& f = fc.rg->FrameData().Get<ScatterVisFrame>(pd.frameSlot);
-    PlacementCullPrograms::PushAndDispatchScatterVis(cmd, *f.program, f.push, f.groups);
+    ::tour::PlacementCullPrograms::PushAndDispatchScatterVis(cmd, *f.program, f.push, f.groups);
 }
 struct DrawBuildFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementDrawBuildPush push{};
+    ::tour::PlacementDrawBuildPush push{};
 };
 void RecordDrawBuild(smvk::CommandBuffer& cmd,
                      const smvk::FrameContext& fc,
                      const smvk::PassData& pd) {
     const DrawBuildFrame& f = fc.rg->FrameData().Get<DrawBuildFrame>(pd.frameSlot);
-    PlacementCullPrograms::PushAndDispatchDrawBuild(cmd, *f.program, f.push);
+    ::tour::PlacementCullPrograms::PushAndDispatchDrawBuild(cmd, *f.program, f.push);
 }
 struct MeshEmitFrame {
     smvk::MeshParticles* mp = nullptr;
@@ -207,7 +207,7 @@ void RecordMeshScatter(smvk::CommandBuffer& cmd,
 }
 struct MeshDrawBuildFrame {
     smvk::MeshParticles* mp = nullptr;
-    PlacementDrawBuildPush push{};
+    ::tour::PlacementDrawBuildPush push{};
 };
 void RecordMeshDrawBuild(smvk::CommandBuffer& cmd,
                          const smvk::FrameContext& fc,
@@ -217,7 +217,7 @@ void RecordMeshDrawBuild(smvk::CommandBuffer& cmd,
 }
 struct DrawFrame {
     smvk::ShaderProgram* program = nullptr;
-    PlacementVsPush tail{};
+    ::tour::PlacementVsPush tail{};
     smvk::BufferHandle indirectBuf{};
 };
 void RecordDraw(smvk::CommandBuffer& cmd,
@@ -235,10 +235,10 @@ void RecordDraw(smvk::CommandBuffer& cmd,
                            smvk::MSAASettings{},
                            smvk::RasterSettings{.cullMode = smvk::CullMode::None});
     cmd.PushConstants(
-        kPlacementVsPushOffset, sizeof(f.tail), &f.tail, smvk::ShaderStage::All);
+        ::tour::kPlacementVsPushOffset, sizeof(f.tail), &f.tail, smvk::ShaderStage::All);
     for (int p = 0; p < 3; ++p)
         cmd.DrawIndexedIndirect(
-            f.indirectBuf, uint64_t(p) * kPlacementIndirectStride, 1, kPlacementIndirectStride);
+            f.indirectBuf, uint64_t(p) * ::tour::kPlacementIndirectStride, 1, ::tour::kPlacementIndirectStride);
 }
 
 // ---------------------------------------------------------------------------
@@ -283,21 +283,21 @@ bool NearlyEqualF(float a, float b) {
     return std::fabs(a - b) <= 1e-5f * std::max(1.0f, std::fabs(a) + std::fabs(b));
 }
 
-bool SortedEqual(std::vector<RenderInstance> a, std::vector<RenderInstance> b) {
+bool SortedEqual(std::vector<::tour::RenderInstance> a, std::vector<::tour::RenderInstance> b) {
     if (a.size() != b.size())
         return false;
-    auto key = [](const RenderInstance& r) {
+    auto key = [](const ::tour::RenderInstance& r) {
         return std::pair<uint32_t, uint32_t>(r.stableLow, r.customB);
     };
-    std::sort(a.begin(), a.end(), [&](const RenderInstance& l, const RenderInstance& r) {
+    std::sort(a.begin(), a.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
         return key(l) < key(r);
     });
-    std::sort(b.begin(), b.end(), [&](const RenderInstance& l, const RenderInstance& r) {
+    std::sort(b.begin(), b.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
         return key(l) < key(r);
     });
     for (size_t i = 0; i < a.size(); ++i) {
-        const RenderInstance& x = a[i];
-        const RenderInstance& y = b[i];
+        const ::tour::RenderInstance& x = a[i];
+        const ::tour::RenderInstance& y = b[i];
         const bool identity =
             x.stableLow == y.stableLow && x.customB == y.customB && x.prototypeId == y.prototypeId;
         const bool transform =
@@ -349,19 +349,19 @@ bool SortedEqual(std::vector<RenderInstance> a, std::vector<RenderInstance> b) {
 // Is `needle` a subset of `hay` (same multiset keying)? The guard's
 // survivors are an arbitrary capacity-sized subset of the oracle's
 // accepted set.
-bool SortedSubset(const std::vector<RenderInstance>& needle,
-                  const std::vector<RenderInstance>& hay) {
+bool SortedSubset(const std::vector<::tour::RenderInstance>& needle,
+                  const std::vector<::tour::RenderInstance>& hay) {
     if (needle.size() > hay.size())
         return false;
-    auto key = [](const RenderInstance& r) {
+    auto key = [](const ::tour::RenderInstance& r) {
         return std::pair<uint32_t, uint32_t>(r.stableLow, r.customB);
     };
     std::vector<std::pair<uint32_t, uint32_t>> nk, hk;
     nk.reserve(needle.size());
     hk.reserve(hay.size());
-    for (const RenderInstance& r : needle)
+    for (const ::tour::RenderInstance& r : needle)
         nk.push_back(key(r));
-    for (const RenderInstance& r : hay)
+    for (const ::tour::RenderInstance& r : hay)
         hk.push_back(key(r));
     std::sort(nk.begin(), nk.end());
     std::sort(hk.begin(), hk.end());
@@ -381,14 +381,14 @@ struct ProtoTableUpload {
 };
 ProtoTableUpload MakeProtoTable(smvk::ResourceManager& rm,
                                 smvk::RenderGraph& rg,
-                                const PlacementSystem::LayerBinding& layer,
-                                const PlacementIndirectCmd* seeds,
+                                const ::tour::PlacementSystem::LayerBinding& layer,
+                                const ::tour::PlacementIndirectCmd* seeds,
                                 uint32_t count) {
     ProtoTableUpload t;
     t.count = count;
-    std::vector<PlacementProtoRow> rows(count);
+    std::vector<::tour::PlacementProtoRow> rows(count);
     for (uint32_t i = 0; i < count; ++i) {
-        const Prototype& p = layer.prototypes.at(i);
+        const ::tour::Prototype& p = layer.prototypes.at(i);
         const glm::vec3 c = (p.boundsMin + p.boundsMax) * 0.5f;
         const glm::vec3 h = (p.boundsMax - p.boundsMin) * 0.5f;
         rows[i].bounds = glm::vec4(c, glm::length(h));
@@ -398,10 +398,10 @@ ProtoTableUpload MakeProtoTable(smvk::ResourceManager& rm,
         rows[i].vertexOffset = seeds[i].vertexOffset;
     }
     t.buffer = rm.CreateBuffer(
-        count * sizeof(PlacementProtoRow), smvk::BufferType_Storage, "test proto table");
+        count * sizeof(::tour::PlacementProtoRow), smvk::BufferType_Storage, "test proto table");
     rm.UploadDataToBuffer(t.buffer,
                           rows.data(),
-                          count * sizeof(PlacementProtoRow),
+                          count * sizeof(::tour::PlacementProtoRow),
                           smvk::PipelineStageBit_Compute,
                           smvk::AccessFlags::ShaderRead,
                           0,
@@ -410,8 +410,8 @@ ProtoTableUpload MakeProtoTable(smvk::ResourceManager& rm,
     return t;
 }
 
-GridDomain MakeGrid(glm::vec3 origin, uint32_t cells) {
-    GridDomain g;
+::tour::GridDomain MakeGrid(glm::vec3 origin, uint32_t cells) {
+    ::tour::GridDomain g;
     g.origin = origin;
     g.extent = glm::vec2(64.0f, 64.0f);
     g.cellsX = cells;
@@ -419,12 +419,12 @@ GridDomain MakeGrid(glm::vec3 origin, uint32_t cells) {
     return g;
 }
 
-PlacementSystem::LayerBinding MakeLayer(uint64_t id, float density, uint32_t candidates) {
-    PlacementSystem::LayerBinding lb;
+::tour::PlacementSystem::LayerBinding MakeLayer(uint64_t id, float density, uint32_t candidates) {
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = id;
     lb.program.graphSeed = 0x123456789ABCull;
     lb.program.nodeId = 3;
-    lb.program.instrs = {OpConst(density)};
+    lb.program.instrs = {::tour::OpConst(density)};
     lb.program.acceptIndex = 0;
     lb.config.candidatesPerTile = candidates;
     lb.config.minScale = 0.7f;
@@ -437,38 +437,38 @@ PlacementSystem::LayerBinding MakeLayer(uint64_t id, float density, uint32_t can
 // graph SSA — noise, slope, altitude, remap/power chains — not the old
 // density+noise shortcut).
 // ---------------------------------------------------------------------------
-void BuildGridCompoundProgram(PlacementProgram& prog) {
+void BuildGridCompoundProgram(::tour::PlacementProgram& prog) {
     prog.instrs = {
-        FieldInstr{.op = FieldOp::Noise2, .params = {0.05f, 0.0f, 0.0f, 0.0f}},
-        FieldInstr{.op = FieldOp::Noise2, .params = {0.13f, 7.5f, -3.0f, 0.0f}},
-        FieldInstr{.op = FieldOp::Power, .a = 1, .params = {2.0f, 0, 0, 0}},
-        FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 2},
-        FieldInstr{.op = FieldOp::Remap, .a = 3, .params = {0.1f, 0.9f, 0.15f, 1.0f}},
-        FieldInstr{.op = FieldOp::Smoothstep, .a = 4, .params = {0.2f, 0.8f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.05f, 0.0f, 0.0f, 0.0f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.13f, 7.5f, -3.0f, 0.0f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Power, .a = 1, .params = {2.0f, 0, 0, 0}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 2},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Remap, .a = 3, .params = {0.1f, 0.9f, 0.15f, 1.0f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Smoothstep, .a = 4, .params = {0.2f, 0.8f}},
     };
     prog.acceptIndex = 5;
 }
 
-void BuildMeshCompoundProgram(PlacementProgram& prog) {
+void BuildMeshCompoundProgram(::tour::PlacementProgram& prog) {
     // Slope-gated noise: the folded mesh's normals drive the mask.
     prog.instrs = {
-        FieldInstr{.op = FieldOp::SlopeMask, .params = {12.0f, 45.0f, 0, 0}},
-        FieldInstr{.op = FieldOp::Noise2, .params = {0.09f, 0, 0, 0}},
-        FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
-        FieldInstr{.op = FieldOp::Clamp01, .a = 2},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {12.0f, 45.0f, 0, 0}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.09f, 0, 0, 0}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Clamp01, .a = 2},
     };
     prog.acceptIndex = 3;
 }
 
-void BuildHfCompoundProgram(PlacementProgram& prog) {
+void BuildHfCompoundProgram(::tour::PlacementProgram& prog) {
     // The meadow stack: altitude band * slope * noise, remapped up.
     prog.instrs = {
-        FieldInstr{.op = FieldOp::AltitudeMask, .params = {0.5f, 2.0f, 6.0f, 9.0f}},
-        FieldInstr{.op = FieldOp::SlopeMask, .params = {8.0f, 35.0f, 0, 0}},
-        FieldInstr{.op = FieldOp::Noise2, .params = {0.07f, 0, 0, 0}},
-        FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
-        FieldInstr{.op = FieldOp::Mul, .a = 3, .b = 2},
-        FieldInstr{.op = FieldOp::Remap, .a = 4, .params = {0.0f, 0.8f, 0.1f, 0.95f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::AltitudeMask, .params = {0.5f, 2.0f, 6.0f, 9.0f}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {8.0f, 35.0f, 0, 0}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.07f, 0, 0, 0}},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 3, .b = 2},
+        ::tour::FieldInstr{.op = ::tour::FieldOp::Remap, .a = 4, .params = {0.0f, 0.8f, 0.1f, 0.95f}},
     };
     prog.acceptIndex = 5;
 }
@@ -498,7 +498,7 @@ int main() {
     // (images/views/buffers, 8192 entries each — megabytes); a stack
     // instance overflows the default 1MB stack (the engine always owns
     // graphs by pointer; the retirement fuzzer documents the same rule
-    // for its WorldPage).
+    // for its ::tour::WorldPage).
     std::fprintf(stderr, "[place-gpu] stage: ResourceManager + swapchain...\n");
     smvk::ResourceManager rm(window);
     smvk::Swapchain swap(rm, window); // ctor Creates internally
@@ -510,8 +510,8 @@ int main() {
     // The pass under test: 4 slots, a 4096-instance capacity (well above
     // every parity tile's accepted count — overflow stays 0 here).
     std::fprintf(stderr, "[place-gpu] stage: pass create\n");
-    PlacementPass pass;
-    PlacementPassDesc desc{};
+    ::tour::PlacementPass pass;
+    ::tour::PlacementPassDesc desc{};
     desc.maxInstancesPerTile = 4096;
     desc.maxTiles = 4;
     bool ok = pass.Ensure(rm, rg, desc);
@@ -519,7 +519,7 @@ int main() {
 
     // Mesh + heightfield scatter kernels (the grid kernel lives on
     // pass.tileProgram via EnsureShaders).
-    PlacementScatterPrograms scatter;
+    ::tour::PlacementScatterPrograms scatter;
     ok = scatter.Ensure(rm);
     Check(ok && scatter.Valid(), "gpu.scatter-programs");
 
@@ -527,37 +527,37 @@ int main() {
     // 1) Grid kernel parity — a COMPOUND program (noise octaves, power,
     //    remap, smoothstep — the actual graph SSA, not a Const shortcut)
     //    plus a non-unit densityScale (the contract order
-    //    q = QuantizeDensity(d * densityScale) must hold).
+    //    q = ::tour::QuantizeDensity(d * densityScale) must hold).
     // =====================================================================
     std::fprintf(stderr, "[place-gpu] stage: grid parity\n");
     {
-        GridDomain grid = MakeGrid(glm::vec3(10.0f, 2.0f, 30.0f), 16);
+        ::tour::GridDomain grid = MakeGrid(glm::vec3(10.0f, 2.0f, 30.0f), 16);
         auto lb = MakeLayer(7, 0.45f, 1500); // density field replaced below
         BuildGridCompoundProgram(lb.program);
         lb.config.densityScale = 1.4f;
-        lb.domainKind = DomainKind::Grid;
+        lb.domainKind = ::tour::DomainKind::Grid;
         lb.grid = &grid;
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 2.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.weight = 1.0f;
-        Prototype c;
+        ::tour::Prototype c;
         c.weight = 1.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
         lb.prototypes.add(c);
-        const TileID tile{1, 2, 3};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{1, 2, 3};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() > 0 && oracle.size() < 1500, "gpu.grid-oracle-shape");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.grid-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{}; // this program reads no mask
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{}; // this program reads no mask
 
         pass.ClearTile(rm, 0);
-        PlacementTilePush push;
-        ok = PlacementPass::BuildTilePush(lb,
+        ::tour::PlacementTilePush push;
+        ok = ::tour::PlacementPass::BuildTilePush(lb,
                                           tile,
                                           view,
                                           ecoView,
@@ -575,7 +575,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass.DownloadTile(rm, 0, gpu, 4096, &overflow);
         Check(n == oracle.size(), "gpu.grid-count-parity");
@@ -589,9 +589,9 @@ int main() {
     //    candidate, so SlopeMask actually gates) under a slope*noise
     //    compound program.
     // =====================================================================
-    PlacementMeshGpu meshGpu;
+    ::tour::PlacementMeshGpu meshGpu;
     {
-        PlacementMeshData mesh;
+        ::tour::PlacementMeshData mesh;
         // Folded quad: two triangles with clearly different normals.
         mesh.positions = {glm::vec3(0, 0, 0),
                           glm::vec3(4, 2.5f, 0),
@@ -617,33 +617,33 @@ int main() {
 
         auto lb = MakeLayer(8, 0.6f, 800);
         BuildMeshCompoundProgram(lb.program);
-        lb.domainKind = DomainKind::MeshSurface;
+        lb.domainKind = ::tour::DomainKind::MeshSurface;
         lb.mesh = &mesh;
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 1.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.weight = 3.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
-        const TileID tile{-2, 0, 5};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{-2, 0, 5};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() > 0, "gpu.mesh-oracle-nonempty");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.mesh-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{}; // this program reads no mask
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{}; // this program reads no mask
 
-        PlacementParamsGpu paramsGpu;
-        PlacementDomainParams prm;
-        ScatterBDAs bdas = meshGpu.Addresses(rm);
+        ::tour::PlacementParamsGpu paramsGpu;
+        ::tour::PlacementDomainParams prm;
+        ::tour::ScatterBDAs bdas = meshGpu.Addresses(rm);
         ok = FillScatterParams(lb, view, ecoView, bdas, prm);
-        Check(ok && prm.domainKind == kPlacementScatterDomain_Mesh, "gpu.mesh-params-filled");
+        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Mesh, "gpu.mesh-params-filled");
         ok = paramsGpu.Upload(rm, rg, prm);
         Check(ok, "gpu.mesh-params-uploaded");
 
         pass.ClearTile(rm, 1);
-        PlacementScatterPush push;
+        ::tour::PlacementScatterPush push;
         BuildScatterPush(lb,
                          tile,
                          pass.TileInstancesAddress(rm, 1),
@@ -651,7 +651,7 @@ int main() {
                          paramsGpu.Address(rm),
                          push);
         host.RunFrame([&](smvk::RenderGraph& g) {
-            smvk::RenderPass& eval = PlacementScatterPrograms::AddScatterPass(
+            smvk::RenderPass& eval = ::tour::PlacementScatterPrograms::AddScatterPass(
                 g, pass, 1, meshGpu.ReadLogicals(), paramsGpu.logical, "PlacementScatterMesh");
             ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
             frame.program = &scatter.meshProgram;
@@ -661,7 +661,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass.DownloadTile(rm, 1, gpu, 4096, &overflow);
         Check(n == oracle.size(), "gpu.mesh-count-parity");
@@ -674,9 +674,9 @@ int main() {
     //    slope * noise, remapped) over real terrain: heights AND normals
     //    vary per candidate, so AltitudeMask and SlopeMask both gate.
     // =====================================================================
-    PlacementHeightfieldGpu hfGpu;
+    ::tour::PlacementHeightfieldGpu hfGpu;
     {
-        HeightfieldData hf;
+        ::tour::HeightfieldData hf;
         hf.width = 9;
         hf.height = 9;
         hf.origin = glm::vec3(100.0f, 0.0f, 200.0f);
@@ -685,8 +685,8 @@ int main() {
         for (uint32_t z = 0; z < 9; ++z)
             for (uint32_t x = 0; x < 9; ++x)
                 hf.heights[z * 9 + x] = 3.0f * float(x) - 1.5f * float(z) +
-                                        2.0f * ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
-        HeightfieldDomain hdom;
+                                        2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
+        ::tour::HeightfieldDomain hdom;
         hdom.field = &hf;
         hdom.extentMin = glm::vec2(100.0f, 200.0f);
         hdom.extentMax = glm::vec2(116.0f, 216.0f);
@@ -695,37 +695,37 @@ int main() {
 
         auto lb = MakeLayer(9, 0.5f, 900);
         BuildHfCompoundProgram(lb.program);
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.heightfield = &hdom;
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 1.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.weight = 1.0f;
-        Prototype c;
+        ::tour::Prototype c;
         c.weight = 2.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
         lb.prototypes.add(c);
-        const TileID tile{0, -3, -6};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{0, -3, -6};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() > 0 && oracle.size() < 900, "gpu.hf-oracle-shape");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.hf-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{}; // this program reads no mask
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{}; // this program reads no mask
 
-        PlacementParamsGpu paramsGpu;
-        PlacementDomainParams prm;
-        ScatterBDAs bdas{};
+        ::tour::PlacementParamsGpu paramsGpu;
+        ::tour::PlacementDomainParams prm;
+        ::tour::ScatterBDAs bdas{};
         bdas.heights = hfGpu.Address(rm);
         ok = FillScatterParams(lb, view, ecoView, bdas, prm);
-        Check(ok && prm.domainKind == kPlacementScatterDomain_Heightfield, "gpu.hf-params-filled");
+        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Heightfield, "gpu.hf-params-filled");
         ok = paramsGpu.Upload(rm, rg, prm);
         Check(ok, "gpu.hf-params-uploaded");
 
         pass.ClearTile(rm, 2);
-        PlacementScatterPush push;
+        ::tour::PlacementScatterPush push;
         BuildScatterPush(lb,
                          tile,
                          pass.TileInstancesAddress(rm, 2),
@@ -733,7 +733,7 @@ int main() {
                          paramsGpu.Address(rm),
                          push);
         host.RunFrame([&](smvk::RenderGraph& g) {
-            smvk::RenderPass& eval = PlacementScatterPrograms::AddScatterPass(
+            smvk::RenderPass& eval = ::tour::PlacementScatterPrograms::AddScatterPass(
                 g, pass, 2, {hfGpu.heightsL}, paramsGpu.logical, "PlacementScatterHf");
             ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
             frame.program = &scatter.hfProgram;
@@ -743,7 +743,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass.DownloadTile(rm, 2, gpu, 4096, &overflow);
         Check(n == oracle.size(), "gpu.hf-count-parity");
@@ -757,9 +757,9 @@ int main() {
     // Intentionally set layer candidates below point count: point-cloud
     // sources never silently truncate their authored input.
     // =====================================================================
-    PlacementPointCloudGpu cloudGpu;
+    ::tour::PlacementPointCloudGpu cloudGpu;
     {
-        PlacementPointCloudData cloud;
+        ::tour::PlacementPointCloudData cloud;
         for (uint32_t i = 0; i < 48; ++i) {
             cloud.positions.push_back(
                 glm::vec3(float(i % 8) * 2.0f, 1.0f + float(i % 3), float(i / 8) * 2.0f));
@@ -769,30 +769,30 @@ int main() {
         Check(ok && cloudGpu.Valid(), "gpu.cloud-upload");
 
         auto lb = MakeLayer(20, 0.6f, 12);
-        lb.domainKind = DomainKind::PointCloud;
+        lb.domainKind = ::tour::DomainKind::PointCloud;
         lb.pointCloud = &cloud;
-        const TileID tile{1, 0, -2};
+        const ::tour::TileID tile{1, 0, -2};
         cloud.tile = tile;
-        Prototype p0;
+        ::tour::Prototype p0;
         p0.weight = 1.0f;
-        Prototype p1;
+        ::tour::Prototype p1;
         p1.weight = 3.0f;
         lb.prototypes.add(p0);
         lb.prototypes.add(p1);
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(!oracle.empty() && oracle.size() <= 48, "gpu.cloud-oracle");
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.cloud-field-upload");
-        PlacementParamsGpu paramsGpu;
-        PlacementDomainParams params;
-        const ScatterBDAs bdas = cloudGpu.Addresses(rm);
-        ok = FillScatterParams(lb, prog.View(rm), PlacementEcoView{}, bdas, params);
-        Check(ok && params.domainKind == kPlacementScatterDomain_PointCloud &&
-                  params.vertCount == 48 && (params.flags & kPlacementFlag_HasNormals),
+        ::tour::PlacementParamsGpu paramsGpu;
+        ::tour::PlacementDomainParams params;
+        const ::tour::ScatterBDAs bdas = cloudGpu.Addresses(rm);
+        ok = FillScatterParams(lb, prog.View(rm), ::tour::PlacementEcoView{}, bdas, params);
+        Check(ok && params.domainKind == ::tour::kPlacementScatterDomain_PointCloud &&
+                  params.vertCount == 48 && (params.flags & ::tour::kPlacementFlag_HasNormals),
               "gpu.cloud-params");
         Check(paramsGpu.Upload(rm, rg, params), "gpu.cloud-params-upload");
         pass.ClearTile(rm, 3);
-        PlacementScatterPush push{};
+        ::tour::PlacementScatterPush push{};
         BuildScatterPush(lb,
                          tile,
                          pass.TileInstancesAddress(rm, 3),
@@ -802,7 +802,7 @@ int main() {
         Check(push.candidateCount == 48, "gpu.cloud-point-count-dispatch");
         host.RunFrame([&](smvk::RenderGraph& g) {
             smvk::RenderPass& eval =
-                PlacementScatterPrograms::AddScatterPass(g,
+                ::tour::PlacementScatterPrograms::AddScatterPass(g,
                                                          pass,
                                                          3,
                                                          cloudGpu.ReadLogicals(),
@@ -815,7 +815,7 @@ int main() {
         });
         rm.FlushUploads();
         rm.WaitForUploads();
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t count = pass.DownloadTile(rm, 3, gpu, 4096, &overflow);
         Check(count == oracle.size(), "gpu.cloud-count-parity");
@@ -831,32 +831,32 @@ int main() {
     //    the buffer is ever touched).
     // =====================================================================
     {
-        PlacementPass tiny;
-        PlacementPassDesc tinyDesc{};
+        ::tour::PlacementPass tiny;
+        ::tour::PlacementPassDesc tinyDesc{};
         tinyDesc.maxInstancesPerTile = 64; // << 512 candidates
         tinyDesc.maxTiles = 1;
         ok = tiny.Ensure(rm, rg, tinyDesc);
         Check(ok && tiny.Valid(), "gpu.tiny-pass-create");
 
-        GridDomain grid = MakeGrid(glm::vec3(0.0f, 0.0f, 0.0f), 8);
+        ::tour::GridDomain grid = MakeGrid(glm::vec3(0.0f, 0.0f, 0.0f), 8);
         auto lb = MakeLayer(10, 1.0f, 512); // full density: all accepted
-        lb.domainKind = DomainKind::Grid;
+        lb.domainKind = ::tour::DomainKind::Grid;
         lb.grid = &grid;
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 1.0f;
         lb.prototypes.add(a);
-        const TileID tile{4, 0, 4};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{4, 0, 4};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() == 512, "gpu.tiny-oracle-full");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.tiny-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{};
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{};
 
         tiny.ClearTile(rm, 0);
-        PlacementTilePush push;
-        ok = PlacementPass::BuildTilePush(lb,
+        ::tour::PlacementTilePush push;
+        ok = ::tour::PlacementPass::BuildTilePush(lb,
                                           tile,
                                           view,
                                           ecoView,
@@ -874,7 +874,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 0;
         const uint32_t n = tiny.DownloadTile(rm, 0, gpu, 4096, &overflow);
         Check(n == 64, "gpu.tiny-count-clamped-to-capacity");
@@ -884,51 +884,51 @@ int main() {
 
     // =====================================================================
     // 5) The constraint trio: scatter + build/elect/kill in ONE frame;
-    //    the survivors match the CPU ApplyMinDistance (bounded-volume
-    //    grid path, the same ConstraintVolumeForLayer inputs).
+    //    the survivors match the CPU ::tour::ApplyMinDistance (bounded-volume
+    //    grid path, the same ::tour::ConstraintVolumeForLayer inputs).
     // =====================================================================
     {
-        PlacementConstraint con;
+        ::tour::PlacementConstraint con;
         ok = con.Create(rm, rg);
         Check(ok && con.Valid(), "gpu.con-create");
         ok = con.EnsureShaders(rm);
         Check(ok && con.ShadersValid(), "gpu.con-shaders");
 
-        GridDomain grid = MakeGrid(glm::vec3(-32.0f, 0.0f, -32.0f), 32);
+        ::tour::GridDomain grid = MakeGrid(glm::vec3(-32.0f, 0.0f, -32.0f), 32);
         auto lb = MakeLayer(11, 0.9f, 1024);
-        lb.domainKind = DomainKind::Grid;
+        lb.domainKind = ::tour::DomainKind::Grid;
         lb.grid = &grid;
         lb.config.minSpacing = 4.0f;
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 1.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.weight = 1.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
-        const TileID tile{2, 0, 2};
+        const ::tour::TileID tile{2, 0, 2};
         // Oracle A: pre-constraint (the scatter stage's parity target).
         auto lbNoCon = lb;
         lbNoCon.config.minSpacing = 0.0f;
-        std::vector<RenderInstance> oracleAll = EvaluateTile(lbNoCon, tile);
+        std::vector<::tour::RenderInstance> oracleAll = ::tour::EvaluateTile(lbNoCon, tile);
         // Oracle B: post-constraint survivors (the trio's parity target).
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() > 0 && oracle.size() < oracleAll.size(), "gpu.con-oracle-thins");
 
         // Constraint params: the SAME volume derivation the CPU used.
-        ConstraintVolume vol = ConstraintVolumeForLayer(lb);
-        PlacementConParams conPrm;
-        ok = PlacementConstraint::FillConParams(lb, tile, vol, conPrm);
+        ::tour::ConstraintVolume vol = ::tour::ConstraintVolumeForLayer(lb);
+        ::tour::PlacementConParams conPrm;
+        ok = ::tour::PlacementConstraint::FillConParams(lb, tile, vol, conPrm);
         Check(ok, "gpu.con-params-filled");
         con.UploadParams(rm, conPrm);
         con.Clear(rm); // head/next/flag2 zeroed (tile-gen cadence only)
 
         pass.ClearTile(rm, 3);
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.con-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{};
-        PlacementTilePush push;
-        ok = PlacementPass::BuildTilePush(lb,
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{};
+        ::tour::PlacementTilePush push;
+        ok = ::tour::PlacementPass::BuildTilePush(lb,
                                           tile,
                                           view,
                                           ecoView,
@@ -939,8 +939,8 @@ int main() {
 
         const uint64_t instBda = pass.TileInstancesAddress(rm, 3);
         const uint64_t countBda = pass.TileCountAddress(rm, 3);
-        PlacementConPush conPush;
-        PlacementConstraint::BuildConPush(instBda,
+        ::tour::PlacementConPush conPush;
+        ::tour::PlacementConstraint::BuildConPush(instBda,
                                           con.HeadAddress(rm),
                                           con.NextAddress(rm),
                                           con.Flag2Address(rm),
@@ -959,21 +959,21 @@ int main() {
             // past the live count early out). No count readback on the
             // frame path.
             const uint32_t width = lb.config.candidatesPerTile;
-            smvk::RenderPass& build = PlacementConstraint::AddBuildPass(
+            smvk::RenderPass& build = ::tour::PlacementConstraint::AddBuildPass(
                 g, con, pass.instanceLogicals[3], pass.countLogicals[3]);
             ConstraintFrame& buildFrame = g.PassFrameData<ConstraintFrame>(build);
             buildFrame.program = &con.buildProgram;
             buildFrame.push = conPush;
             buildFrame.width = width;
             build.SetRecordFn(&RecordConstraint);
-            smvk::RenderPass& elect = PlacementConstraint::AddElectPass(
+            smvk::RenderPass& elect = ::tour::PlacementConstraint::AddElectPass(
                 g, con, pass.instanceLogicals[3], pass.countLogicals[3], con.flag2Logical);
             ConstraintFrame& electFrame = g.PassFrameData<ConstraintFrame>(elect);
             electFrame.program = &con.electProgram;
             electFrame.push = conPush;
             electFrame.width = width;
             elect.SetRecordFn(&RecordConstraint);
-            smvk::RenderPass& kill = PlacementConstraint::AddKillPass(
+            smvk::RenderPass& kill = ::tour::PlacementConstraint::AddKillPass(
                 g, con, pass.instanceLogicals[3], pass.countLogicals[3], con.flag2Logical);
             ConstraintFrame& killFrame = g.PassFrameData<ConstraintFrame>(kill);
             killFrame.program = &con.killProgram;
@@ -984,7 +984,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass.DownloadTile(rm, 3, gpu, 4096, &overflow);
         Check(overflow == 0 && n == oracleAll.size(), "gpu.con-scatter-count-parity");
@@ -1020,10 +1020,10 @@ int main() {
                     continue;
                 }
                 const uint32_t j = it->second;
-                const uint64_t pi = PriorityOf(
-                    MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[i].customB));
-                const uint64_t pj = PriorityOf(
-                    MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[j].customB));
+                const uint64_t pi = ::tour::PriorityOf(
+                    ::tour::MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[i].customB));
+                const uint64_t pj = ::tour::PriorityOf(
+                    ::tour::MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[j].customB));
                 if (pi > pj || (pi == pj && gpu[i].customB < gpu[j].customB))
                     it->second = i;
             }
@@ -1096,39 +1096,39 @@ int main() {
             }
         }
 
-        std::vector<RenderInstance> survivors;
+        std::vector<::tour::RenderInstance> survivors;
         survivors.reserve(n);
         for (uint32_t i = 0; i < n; ++i)
             if (flags[size_t(i) * 2 + 1] != 0)
                 survivors.push_back(gpu[i]);
 
         // Constraint parity, stage 2: re-run the CPU oracle's
-        // ApplyMinDistance over the GPU's OWN scatter output (the same
+        // ::tour::ApplyMinDistance over the GPU's OWN scatter output (the same
         // input BITS — the GPU positions may differ from the CPU oracle's
         // by a last-ULP, which legitimately flips near-threshold distance
         // and cell-boundary decisions; the constraint CONTRACT is that
         // the kernels implement the same algorithm, so with identical
         // input the survivor sets must match EXACTLY, integer-identical).
-        // ApplyMinDistance's tie-break is "smaller VECTOR index wins",
+        // ::tour::ApplyMinDistance's tie-break is "smaller VECTOR index wins",
         // which equals "smaller candidate index" only in candidate order
-        // (EvaluateTile's contract) — the GPU slot order is
+        // (::tour::EvaluateTile's contract) — the GPU slot order is
         // atomic-arbitrary, so the mirror is sorted by customB first.
-        std::vector<RenderInstance> mirror = gpu;
+        std::vector<::tour::RenderInstance> mirror = gpu;
         std::sort(
-            mirror.begin(), mirror.end(), [](const RenderInstance& l, const RenderInstance& r) {
+            mirror.begin(), mirror.end(), [](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
                 return l.customB < r.customB;
             });
-        std::vector<StableID> mirrorIds;
+        std::vector<::tour::StableID> mirrorIds;
         mirrorIds.reserve(mirror.size());
-        for (const RenderInstance& r : mirror)
+        for (const ::tour::RenderInstance& r : mirror)
             mirrorIds.push_back(
-                MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, r.customB));
-        ApplyMinDistance(mirror, mirrorIds, lb.config.minSpacing, vol);
+                ::tour::MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, r.customB));
+        ::tour::ApplyMinDistance(mirror, mirrorIds, lb.config.minSpacing, vol);
         Check(survivors.size() == mirror.size(), "gpu.con-survivor-count-parity");
         Check(SortedEqual(survivors, mirror), "gpu.con-survivor-multiset-parity");
         // And the oracle's own survivor count over its own output stays
         // in the same regime (guards against a volume-derivation drift
-        // between the two paths — same ConstraintVolumeForLayer inputs).
+        // between the two paths — same ::tour::ConstraintVolumeForLayer inputs).
         Check(oracle.size() > 0 && oracle.size() < oracleAll.size(), "gpu.con-oracle-regime");
     }
 
@@ -1183,17 +1183,17 @@ int main() {
     // =====================================================================
     std::fprintf(stderr, "[place-gpu] stage: visible chain\n");
     {
-        PlacementCullPrograms cullProgs;
+        ::tour::PlacementCullPrograms cullProgs;
         ok = cullProgs.Ensure(rm);
         Check(ok && cullProgs.Valid(), "gpu.vis-programs");
 
-        PlacementPass pass2;
-        PlacementPassDesc desc2{};
+        ::tour::PlacementPass pass2;
+        ::tour::PlacementPassDesc desc2{};
         desc2.maxInstancesPerTile = 4096;
         desc2.maxTiles = 1;
         ok = pass2.Ensure(rm, rg, desc2);
         Check(ok && pass2.Valid(), "gpu.vis-pass-create");
-        PlacementVisibleSet vis;
+        ::tour::PlacementVisibleSet vis;
         ok = vis.Create(rm, rg, 4096);
         Check(ok && vis.Valid(), "gpu.vis-set-create");
 
@@ -1204,24 +1204,24 @@ int main() {
         // its bin is the ZERO-VISIBLE-INSTANCE regression: the command
         // must still be written COMPLETE (its static halves from the
         // push table, instanceCount 0) - a no-op draw, never garbage.
-        GridDomain grid = MakeGrid(glm::vec3(0.0f, 0.0f, 0.0f), 16);
+        ::tour::GridDomain grid = MakeGrid(glm::vec3(0.0f, 0.0f, 0.0f), 16);
         auto lb = MakeLayer(12, 1.0f, 1024);
-        lb.domainKind = DomainKind::Grid;
+        lb.domainKind = ::tour::DomainKind::Grid;
         lb.grid = &grid;
-        Prototype pa;
+        ::tour::Prototype pa;
         pa.weight = 1.0f;
         pa.boundsMin = glm::vec3(-0.5f, 0.0f, -0.5f);
         pa.boundsMax = glm::vec3(0.5f, 1.0f, 0.5f);
-        Prototype pb;
+        ::tour::Prototype pb;
         pb.weight = 1.0f;
         pb.boundsMin = glm::vec3(-1.0f, 0.0f, -1.0f);
         pb.boundsMax = glm::vec3(1.0f, 3.0f, 1.0f);
         pb.maxDrawDistance = 12.0f; // the species distance cull
-        Prototype pc;
+        ::tour::Prototype pc;
         pc.weight = 1.0f;
         pc.boundsMin = glm::vec3(-2.0f, -2.0f, -2.0f);
         pc.boundsMax = glm::vec3(2.0f, 2.0f, 2.0f);
-        Prototype pd;
+        ::tour::Prototype pd;
         pd.weight = 0.0f; // never picked: bin 3 stays empty
         pd.boundsMin = glm::vec3(-0.25f, 0.0f, -0.25f);
         pd.boundsMax = glm::vec3(0.25f, 0.5f, 0.25f);
@@ -1229,18 +1229,18 @@ int main() {
         lb.prototypes.add(pb);
         lb.prototypes.add(pc);
         lb.prototypes.add(pd);
-        const TileID tile{1, 0, 1};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{1, 0, 1};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() == 1024, "gpu.vis-oracle-full");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.vis-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoView ecoView{};
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoView ecoView{};
 
         pass2.ClearTile(rm, 0);
-        PlacementTilePush push;
-        ok = PlacementPass::BuildTilePush(lb,
+        ::tour::PlacementTilePush push;
+        ok = ::tour::PlacementPass::BuildTilePush(lb,
                                           tile,
                                           view,
                                           ecoView,
@@ -1249,10 +1249,10 @@ int main() {
                                           push);
         Check(ok, "gpu.vis-scatter-push");
 
-        PlacementCullPush cullPush;
+        ::tour::PlacementCullPush cullPush;
         // The prototype table (fake mesh geometry: proto i draws 300
         // indices at firstIndex i*64) is a BDA buffer the kernels read.
-        PlacementIndirectCmd seeds[4] = {};
+        ::tour::PlacementIndirectCmd seeds[4] = {};
         for (int i = 0; i < 4; ++i) {
             seeds[i].indexCount = 300;
             seeds[i].firstIndex = uint32_t(i) * 64;
@@ -1270,18 +1270,18 @@ int main() {
                      table.BDA(rm),
                      4,
                      glm::vec3(0, 5, 0),
-                     kPlacementCullFrustum | kPlacementCullDistance,
+                     ::tour::kPlacementCullFrustum | ::tour::kPlacementCullDistance,
                      cullPush);
         Check(cullPush.protoCount == 4 && cullPush.protoTable == table.BDA(rm),
               "gpu.vis-cull-push-filled");
-        PlacementScatterVisPush scPush{};
+        ::tour::PlacementScatterVisPush scPush{};
         scPush.instances = pass2.TileInstancesAddress(rm, 0);
         scPush.count = pass2.TileCountAddress(rm, 0);
         scPush.mask = vis.MaskAddress(rm);
         scPush.bins = vis.BinsAddress(rm);
         scPush.visible = vis.VisibleAddress(rm);
         scPush.protoCount = 4;
-        PlacementDrawBuildPush dbPush{};
+        ::tour::PlacementDrawBuildPush dbPush{};
         dbPush.bins = vis.BinsAddress(rm);
         dbPush.indirect = vis.IndirectAddress(rm);
         dbPush.protoTable = table.BDA(rm);
@@ -1294,25 +1294,25 @@ int main() {
             evalFrame.pass = &pass2;
             evalFrame.push = push;
             eval.SetRecordFn(&RecordPlacementEval);
-            smvk::RenderPass& cull = PlacementCullPrograms::AddCullPass(
+            smvk::RenderPass& cull = ::tour::PlacementCullPrograms::AddCullPass(
                 g, pass2, 0, vis, smvk::LogicalBufferHandle{}, viewSlabL);
             CullFrame& cullFrame = g.PassFrameData<CullFrame>(cull);
             cullFrame.program = &cullProgs.cullProgram;
             cullFrame.push = cullPush;
             cullFrame.groups = 4096;
             cull.SetRecordFn(&RecordCull);
-            smvk::RenderPass& pre = PlacementCullPrograms::AddPrefixPass(g, vis);
+            smvk::RenderPass& pre = ::tour::PlacementCullPrograms::AddPrefixPass(g, vis);
             PrefixFrame& preFrame = g.PassFrameData<PrefixFrame>(pre);
             preFrame.program = &cullProgs.prefixProgram;
             preFrame.push = cullPush;
             pre.SetRecordFn(&RecordPrefix);
-            smvk::RenderPass& sc = PlacementCullPrograms::AddScatterVisPass(g, pass2, 0, vis);
+            smvk::RenderPass& sc = ::tour::PlacementCullPrograms::AddScatterVisPass(g, pass2, 0, vis);
             ScatterVisFrame& scFrame = g.PassFrameData<ScatterVisFrame>(sc);
             scFrame.program = &cullProgs.scatterProgram;
             scFrame.push = scPush;
             scFrame.groups = 4096;
             sc.SetRecordFn(&RecordScatterVis);
-            smvk::RenderPass& db = PlacementCullPrograms::AddDrawBuildPass(g, vis);
+            smvk::RenderPass& db = ::tour::PlacementCullPrograms::AddDrawBuildPass(g, vis);
             DrawBuildFrame& dbFrame = g.PassFrameData<DrawBuildFrame>(db);
             dbFrame.program = &cullProgs.buildProgram;
             dbFrame.push = dbPush;
@@ -1321,7 +1321,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass2.DownloadTile(rm, 0, gpu, 4096, &overflow);
         Check(n == 1024 && overflow == 0, "gpu.vis-scatter-full");
@@ -1330,7 +1330,7 @@ int main() {
         // Sphere per proto + the fabricated planes + the species
         // distance — the expected visible SET per proto.
         auto sphereOf = [&](uint32_t p) {
-            const Prototype& pr = lb.prototypes.at(p);
+            const ::tour::Prototype& pr = lb.prototypes.at(p);
             const glm::vec3 c = (pr.boundsMin + pr.boundsMax) * 0.5f;
             const glm::vec3 h = (pr.boundsMax - pr.boundsMin) * 0.5f;
             return glm::vec4(c, glm::length(h));
@@ -1345,7 +1345,7 @@ int main() {
         const glm::vec3 camPos(0.0f, 5.0f, 0.0f);
         std::vector<std::vector<uint32_t>> expected(4);
         for (uint32_t i = 0; i < n; ++i) {
-            const RenderInstance& inst = gpu[i];
+            const ::tour::RenderInstance& inst = gpu[i];
             const uint32_t p = inst.prototypeId;
             const float s = std::max({inst.scale.x, inst.scale.y, inst.scale.z});
             const float r = spheres[p].w * s;
@@ -1368,7 +1368,7 @@ int main() {
         }
 
         // ---- the bins readback. ----
-        PlacementBinsGpu binsOut;
+        ::tour::PlacementBinsGpu binsOut;
         ok = rm.DownloadDataFromBuffer(vis.bins, &binsOut, sizeof(binsOut));
         Check(ok, "gpu.vis-bins-readback");
         uint32_t offset = 0;
@@ -1411,8 +1411,8 @@ int main() {
         Check(rangesOk, "gpu.vis-bin-range-identity");
 
         // ---- the indirect commands. ----
-        PlacementIndirectCmd cmds[8];
-        ok = rm.DownloadDataFromBuffer(vis.indirect, cmds, kPlacementIndirectStride * 4);
+        ::tour::PlacementIndirectCmd cmds[8];
+        ok = rm.DownloadDataFromBuffer(vis.indirect, cmds, ::tour::kPlacementIndirectStride * 4);
         Check(ok, "gpu.vis-indirect-readback");
         bool cmdsOk = true;
         for (int p = 0; p < 4; ++p) {
@@ -1448,7 +1448,7 @@ int main() {
         // The painted mask: 2 channels over the hf extent. Channel 0 =
         // a weight island (blobby coverage); channel 1 = constant (a
         // different ecotope the program does NOT read).
-        EcotopeMaskData eco;
+        ::tour::EcotopeMaskData eco;
         eco.width = 17;
         eco.height = 17;
         eco.channels = 2;
@@ -1464,7 +1464,7 @@ int main() {
             }
         Check(eco.valid(), "gpu.eco-mask-valid");
 
-        HeightfieldData hf;
+        ::tour::HeightfieldData hf;
         hf.width = 9;
         hf.height = 9;
         hf.origin = glm::vec3(100.0f, 0.0f, 200.0f);
@@ -1473,8 +1473,8 @@ int main() {
         for (uint32_t z = 0; z < 9; ++z)
             for (uint32_t x = 0; x < 9; ++x)
                 hf.heights[z * 9 + x] = 3.0f * float(x) - 1.5f * float(z) +
-                                        2.0f * ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
-        HeightfieldDomain hdom;
+                                        2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
+        ::tour::HeightfieldDomain hdom;
         hdom.field = &hf;
         hdom.extentMin = glm::vec2(100.0f, 200.0f);
         hdom.extentMax = glm::vec2(116.0f, 216.0f);
@@ -1482,43 +1482,43 @@ int main() {
         // The meadow program: paintedWeight * slope * noise.
         auto lb = MakeLayer(13, 0.5f, 900);
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {50.0f, 75.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Noise2, .params = {0.09f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
-            FieldInstr{.op = FieldOp::Mul, .a = 3, .b = 2},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {50.0f, 75.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.09f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 3, .b = 2},
         };
         lb.program.acceptIndex = 4;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.heightfield = &hdom;
         lb.ecotope = &eco; // THE painted layer binding
-        Prototype a;
+        ::tour::Prototype a;
         a.weight = 1.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.weight = 2.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
-        const TileID tile{3, 0, -3};
-        std::vector<RenderInstance> oracle = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{3, 0, -3};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(lb, tile);
         Check(oracle.size() > 0 && oracle.size() < 900, "gpu.eco-oracle-shape");
 
-        PlacementProgramGpu prog;
+        ::tour::PlacementProgramGpu prog;
         Check(prog.Upload(rm, rg, lb, 0) && prog.Valid(), "gpu.eco-program-upload");
-        PlacementProgramView view = prog.View(rm);
-        PlacementEcoMaskGpu ecoGpu;
+        ::tour::PlacementProgramView view = prog.View(rm);
+        ::tour::PlacementEcoMaskGpu ecoGpu;
         Check(ecoGpu.Upload(rm, rg, eco) && ecoGpu.Valid(), "gpu.eco-mask-upload");
-        PlacementEcoView ecoView = ecoGpu.View(rm);
+        ::tour::PlacementEcoView ecoView = ecoGpu.View(rm);
         // The GPU view's texel mapping comes from the source mask.
-        PlacementEcoView cpuSide = PlacementEcoMaskGpu::ViewOf(eco);
+        ::tour::PlacementEcoView cpuSide = ::tour::PlacementEcoMaskGpu::ViewOf(eco);
         ecoView.ox = cpuSide.ox;
         ecoView.oz = cpuSide.oz;
         ecoView.sx = cpuSide.sx;
         ecoView.sz = cpuSide.sz;
         Check(ecoView.Valid() && ecoView.channels == 2, "gpu.eco-view-valid");
 
-        PlacementParamsGpu paramsGpu;
-        PlacementDomainParams prm;
-        ScatterBDAs bdas{};
+        ::tour::PlacementParamsGpu paramsGpu;
+        ::tour::PlacementDomainParams prm;
+        ::tour::ScatterBDAs bdas{};
         bdas.heights = hfGpu.Address(rm); // reuse section 3's hf upload
         ok = FillScatterParams(lb, view, ecoView, bdas, prm);
         Check(ok && prm.ecoBDA == ecoView.bda && prm.ecoChannels == 2 && prm.ecoOX == 100.0f,
@@ -1527,7 +1527,7 @@ int main() {
         Check(ok, "gpu.eco-params-uploaded");
 
         pass.ClearTile(rm, 2);
-        PlacementScatterPush push;
+        ::tour::PlacementScatterPush push;
         BuildScatterPush(lb,
                          tile,
                          pass.TileInstancesAddress(rm, 2),
@@ -1535,7 +1535,7 @@ int main() {
                          paramsGpu.Address(rm),
                          push);
         host.RunFrame([&](smvk::RenderGraph& g) {
-            smvk::RenderPass& eval = PlacementScatterPrograms::AddScatterPass(
+            smvk::RenderPass& eval = ::tour::PlacementScatterPrograms::AddScatterPass(
                 g, pass, 2, {hfGpu.heightsL}, paramsGpu.logical, "PlacementScatterEco");
             ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
             frame.program = &scatter.hfProgram;
@@ -1545,7 +1545,7 @@ int main() {
         rm.FlushUploads();
         rm.WaitForUploads();
 
-        std::vector<RenderInstance> gpu;
+        std::vector<::tour::RenderInstance> gpu;
         uint32_t overflow = 1;
         const uint32_t n = pass.DownloadTile(rm, 2, gpu, 4096, &overflow);
         Check(overflow == 0, "gpu.eco-no-overflow");
@@ -1556,10 +1556,10 @@ int main() {
         // using EcotopeMask refuses the fill (never a silent zero).
         auto maskless = lb;
         maskless.ecotope = nullptr;
-        PlacementDomainParams refused;
+        ::tour::PlacementDomainParams refused;
         Check(!FillScatterParams(maskless, view, ecoView, bdas, refused),
               "gpu.eco-maskless-refuses");
-        Check(!PlacementProgramGpu().Upload(rm, rg, maskless, 0),
+        Check(!::tour::PlacementProgramGpu().Upload(rm, rg, maskless, 0),
               "gpu.eco-maskless-program-refuses");
     }
 
@@ -1613,26 +1613,26 @@ int main() {
                         tile[o + 3] = 255;
                     }
             }
-        WorldMaskGrid maskGrid{&sTiles, 2, sRes};
+        ::tour::WorldMaskGrid maskGrid{&sTiles, 2, sRes};
 
         // The meadow layer (kept alive; the runtime borrows it).
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.programId = 303;
         lb.program.graphSeed = 4242;
         lb.program.nodeId = 1;
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         };
         lb.program.acceptIndex = 2;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.config.candidatesPerTile = 512;
-        Prototype pa;
+        ::tour::Prototype pa;
         pa.weight = 1.0f;
         pa.boundsMin = glm::vec3(-0.5f, 0.0f, -0.5f);
         pa.boundsMax = glm::vec3(0.5f, 1.0f, 0.5f);
-        Prototype pb;
+        ::tour::Prototype pb;
         pb.weight = 1.0f;
         pb.boundsMin = glm::vec3(-1.0f, 0.0f, -1.0f);
         pb.boundsMax = glm::vec3(1.0f, 3.0f, 1.0f);
@@ -1644,20 +1644,20 @@ int main() {
 
         // The CPU oracle over the SAME tile (the runtime's harvest is
         // deterministic — same inputs, same world->texel contract).
-        WorldTileData oracleData;
-        Check(BuildWorldTileDomain(field, maskGrid, 8.0f, 0, 0, 2.0f, oracleData),
+        ::tour::WorldTileData oracleData;
+        Check(::tour::BuildWorldTileDomain(field, maskGrid, 8.0f, 0, 0, 2.0f, oracleData),
               "gpu.rt-oracle-domain");
-        PlacementSystem::LayerBinding oracleLayer = lb;
-        HeightfieldDomain oracleDom = oracleData.domain;
+        ::tour::PlacementSystem::LayerBinding oracleLayer = lb;
+        ::tour::HeightfieldDomain oracleDom = oracleData.domain;
         oracleDom.field = &oracleData.heights;
         oracleLayer.heightfield = &oracleDom;
         oracleLayer.ecotope = &oracleData.eco;
-        const TileID tile{0, 0, 0};
-        std::vector<RenderInstance> oracle = EvaluateTile(oracleLayer, tile);
+        const ::tour::TileID tile{0, 0, 0};
+        std::vector<::tour::RenderInstance> oracle = ::tour::EvaluateTile(oracleLayer, tile);
         Check(oracle.size() > 0 && oracle.size() < 512, "gpu.rt-oracle-shape");
 
         // The runtime (heap: it owns pools + maps).
-        auto rt = std::make_unique<PlacementWorldRuntime>();
+        auto rt = std::make_unique<::tour::PlacementWorldRuntime>();
         rt->layer = &lb;
         rt->hfield = &field;
         rt->masks = &maskGrid;
@@ -1672,7 +1672,7 @@ int main() {
         // cull + draw-build both read its BDA (bounds/distance for cull, index
         // ranges for draw-build) — the seed-once-at-init contract.
         {
-            PlacementIndirectCmd seeds[2] = {};
+            ::tour::PlacementIndirectCmd seeds[2] = {};
             seeds[0].indexCount = 300;
             seeds[0].firstIndex = 0;
             seeds[1].indexCount = 300;
@@ -1680,7 +1680,7 @@ int main() {
             Check(rt->SeedIndirect(rm, rg, 0, seeds, 2), "gpu.rt-seed-at-init");
         }
 
-        DependencyVersions deps;
+        ::tour::DependencyVersions deps;
         const glm::vec4 interest[1] = {glm::vec4(0.0f, 0.0f, 8.0f, 8.0f)};
         // Frame 1: BeginFrame (the scatter) + the cull chain — same frame,
         // the graph orders them through the external-buffer edges.
@@ -1693,7 +1693,7 @@ int main() {
                                 rm.GetBufferDeviceAddress(viewSlab),
                                 0,
                                 glm::vec3(0.0f, 5.0f, 0.0f),
-                                kPlacementCullFrustum | kPlacementCullDistance);
+                                ::tour::kPlacementCullFrustum | ::tour::kPlacementCullDistance);
         });
         rm.FlushUploads();
         rm.WaitForUploads();
@@ -1708,7 +1708,7 @@ int main() {
             }
         Check(foundSlot >= 0, "gpu.rt-tile-published");
         if (foundSlot >= 0) {
-            std::vector<RenderInstance> gpu;
+            std::vector<::tour::RenderInstance> gpu;
             uint32_t overflow = 1;
             const uint32_t n = rt->pass.DownloadTile(rm, uint32_t(foundSlot), gpu, 4096, &overflow);
             Check(overflow == 0 && n == oracle.size(), "gpu.rt-scatter-count-parity");
@@ -1716,15 +1716,15 @@ int main() {
             Check(rt->VisSet(foundSlot) != nullptr, "gpu.rt-visset-exposed");
             // The cull chain's bins: proto 0 all-visible-ish; proto 1 the
             // 9m species distance trims the far half (cam at the corner).
-            const PlacementVisibleSet* vs = rt->VisSet(foundSlot);
-            PlacementBinsGpu binsOut;
+            const ::tour::PlacementVisibleSet* vs = rt->VisSet(foundSlot);
+            ::tour::PlacementBinsGpu binsOut;
             ok = rm.DownloadDataFromBuffer(vs->bins, &binsOut, sizeof(binsOut));
             Check(ok, "gpu.rt-bins-readback");
             Check(binsOut.counts[0] + binsOut.counts[1] == binsOut.total && binsOut.total > 0 &&
                       binsOut.total < n,
                   "gpu.rt-total-visible-regime");
-            PlacementIndirectCmd cmds[2];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 2);
+            ::tour::PlacementIndirectCmd cmds[2];
+            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
             Check(ok, "gpu.rt-indirect-readback");
             Check(cmds[0].instanceCount == binsOut.counts[0] && cmds[0].firstInstance == 0 &&
                       cmds[1].instanceCount == binsOut.counts[1] &&
@@ -1747,14 +1747,14 @@ int main() {
                                 rm.GetBufferDeviceAddress(viewSlab),
                                 0,
                                 glm::vec3(0.0f, 5.0f, 0.0f),
-                                kPlacementCullFrustum | kPlacementCullDistance);
+                                ::tour::kPlacementCullFrustum | ::tour::kPlacementCullDistance);
         });
         rm.FlushUploads();
         rm.WaitForUploads();
         // Same published set; the count buffer UNTOUCHED this frame (no
         // ClearTile): the parity survives (the stable-resident contract).
         if (foundSlot >= 0) {
-            std::vector<RenderInstance> gpu2;
+            std::vector<::tour::RenderInstance> gpu2;
             uint32_t overflow2 = 1;
             const uint32_t n2 =
                 rt->pass.DownloadTile(rm, uint32_t(foundSlot), gpu2, 4096, &overflow2);
@@ -1763,13 +1763,13 @@ int main() {
 
         // A terrain-edit tick (deps bump): the tile REGENERATES through
         // the runtime (a new scatter dispatch in the same frame).
-        DependencyVersions deps2;
+        ::tour::DependencyVersions deps2;
         deps2.terrain = 5;
         host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
         rm.FlushUploads();
         rm.WaitForUploads();
         if (foundSlot >= 0) {
-            std::vector<RenderInstance> gpu3;
+            std::vector<::tour::RenderInstance> gpu3;
             uint32_t overflow3 = 1;
             const uint32_t n3 =
                 rt->pass.DownloadTile(rm, uint32_t(foundSlot), gpu3, 4096, &overflow3);
@@ -1835,30 +1835,30 @@ int main() {
                         tile[o + 3] = 255;
                     }
             }
-        WorldMaskGrid maskGrid{&sTiles, 2, sRes};
+        ::tour::WorldMaskGrid maskGrid{&sTiles, 2, sRes};
 
         // The layer: the meadow program + MIN-SPACING 4 (the GPU
         // constraint gate's own shape rule — dimY = 128/4+2 = 34 <= 64;
         // a tighter spacing cannot run the trio at all, exactly like the
         // Grid volumes).
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.programId = 313;
         lb.program.graphSeed = 9191;
         lb.program.nodeId = 1;
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         };
         lb.program.acceptIndex = 2;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.config.candidatesPerTile = 256;
         lb.config.minSpacing = 4.0f;
-        Prototype pa;
+        ::tour::Prototype pa;
         pa.weight = 1.0f;
         pa.boundsMin = glm::vec3(-0.5f, 0.0f, -0.5f);
         pa.boundsMax = glm::vec3(0.5f, 1.0f, 0.5f);
-        Prototype pb;
+        ::tour::Prototype pb;
         pb.weight = 1.0f;
         pb.boundsMin = glm::vec3(-1.0f, 0.0f, -1.0f);
         pb.boundsMax = glm::vec3(1.0f, 3.0f, 1.0f);
@@ -1869,20 +1869,20 @@ int main() {
         // reference — the constraint must actually kill a measurable
         // fraction or the checks below are vacuous.
         const auto oracleFor =
-            [&](int32_t tx, int32_t tz, float minSpacing, std::vector<RenderInstance>& out) {
-                WorldTileData data;
-                if (!BuildWorldTileDomain(field, maskGrid, 8.0f, tx, tz, 2.0f, data))
+            [&](int32_t tx, int32_t tz, float minSpacing, std::vector<::tour::RenderInstance>& out) {
+                ::tour::WorldTileData data;
+                if (!::tour::BuildWorldTileDomain(field, maskGrid, 8.0f, tx, tz, 2.0f, data))
                     return false;
-                PlacementSystem::LayerBinding layer = lb;
-                HeightfieldDomain dom = data.domain;
+                ::tour::PlacementSystem::LayerBinding layer = lb;
+                ::tour::HeightfieldDomain dom = data.domain;
                 dom.field = &data.heights;
                 layer.heightfield = &dom;
                 layer.ecotope = &data.eco;
                 layer.config.minSpacing = minSpacing;
-                out = EvaluateTile(layer, TileID{tx, 0, tz});
+                out = ::tour::EvaluateTile(layer, ::tour::TileID{tx, 0, tz});
                 return true;
             };
-        std::vector<RenderInstance> minSpaced[2], rawRef[2];
+        std::vector<::tour::RenderInstance> minSpaced[2], rawRef[2];
         Check(oracleFor(0, 0, 4.0f, minSpaced[0]) && !minSpaced[0].empty(),
               "gpu.rr-oracle-tileA-minspaced");
         Check(oracleFor(-1, 0, 4.0f, minSpaced[1]) && !minSpaced[1].empty(),
@@ -1892,7 +1892,7 @@ int main() {
         Check(oracleFor(-1, 0, 0.0f, rawRef[1]) && rawRef[1].size() > minSpaced[1].size(),
               "gpu.rr-oracle-raw-larger-B");
 
-        auto rt = std::make_unique<PlacementWorldRuntime>();
+        auto rt = std::make_unique<::tour::PlacementWorldRuntime>();
         rt->layer = &lb;
         rt->hfield = &field;
         rt->masks = &maskGrid;
@@ -1908,7 +1908,7 @@ int main() {
         // the documented renderer pattern. The table is cached and every
         // publish below must carry it.
         {
-            PlacementIndirectCmd seeds[2] = {};
+            ::tour::PlacementIndirectCmd seeds[2] = {};
             seeds[0].indexCount = 300;
             seeds[0].firstIndex = 0;
             seeds[1].indexCount = 300;
@@ -1922,8 +1922,8 @@ int main() {
         // tile of a multi-activation frame to a later frame; stale out-of-
         // interest tenants can stay published on the GPU slots by design — the
         // LRU cache — so the predicates match on the CURRENT interest's keys).
-        DependencyVersions deps;
-        const auto publishedCount = [&](const std::function<bool(const TileKey&)>& match) {
+        ::tour::DependencyVersions deps;
+        const auto publishedCount = [&](const std::function<bool(const ::tour::TileKey&)>& match) {
             uint32_t n = 0;
             for (const auto& a : rt->active)
                 if (a.published && match(a.key))
@@ -1944,7 +1944,7 @@ int main() {
                                         rm.GetBufferDeviceAddress(viewSlab),
                                         0,
                                         glm::vec3(0.0f, 5.0f, 0.0f),
-                                        kPlacementCullAlive);
+                                        ::tour::kPlacementCullAlive);
                 });
                 rm.FlushUploads();
                 rm.WaitForUploads();
@@ -1953,7 +1953,7 @@ int main() {
             }
             return cap;
         };
-        const auto zIs = [](int32_t z) { return [z](const TileKey& k) { return k.tile.z == z; }; };
+        const auto zIs = [](int32_t z) { return [z](const ::tour::TileKey& k) { return k.tile.z == z; }; };
         // TWO tiles in one interest (the pacing: one trio per frame —
         // both must still reach their own correct constraint state).
         const glm::vec4 interestAB[1] = {glm::vec4(-8.0f, 0.0f, 8.0f, 8.0f)};
@@ -1973,16 +1973,16 @@ int main() {
                     continue;
                 ++checked;
                 const bool isTileB = at.key.tile.x == -1;
-                const std::vector<RenderInstance>& oracle = isTileB ? minSpaced[1] : minSpaced[0];
+                const std::vector<::tour::RenderInstance>& oracle = isTileB ? minSpaced[1] : minSpaced[0];
                 // (#6) the immutable halves arrived with the publish.
-                const PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
-                PlacementIndirectCmd cmds[2] = {};
+                const ::tour::PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
+                ::tour::PlacementIndirectCmd cmds[2] = {};
                 ok = vs &&
-                     rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 2);
+                     rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
                 Check(ok && cmds[0].indexCount == 300 && cmds[1].indexCount == 300,
                       "gpu.rr-seed-applied-at-publish (the cached table)");
                 // (#5) the bins: alive-only cull == the min-spaced oracle.
-                PlacementBinsGpu bins{};
+                ::tour::PlacementBinsGpu bins{};
                 ok = rm.DownloadDataFromBuffer(vs->bins, &bins, sizeof(bins));
                 Check(ok && bins.total == oracle.size() &&
                           bins.counts[0] + bins.counts[1] == bins.total,
@@ -2027,10 +2027,10 @@ int main() {
             for (size_t s = 0; s < rt->active.size(); ++s) {
                 if (!rt->active[s].published)
                     continue;
-                const PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
-                PlacementIndirectCmd cmds[2] = {};
+                const ::tour::PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
+                ::tour::PlacementIndirectCmd cmds[2] = {};
                 ok = vs &&
-                     rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 2);
+                     rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
                 Check(ok && cmds[0].indexCount == 300, "gpu.rr-lru-new-tenant-seeded");
                 break; // one representative is enough
             }
@@ -2048,10 +2048,10 @@ int main() {
         // current-interest tiles are empty.
         {
             lb.program.instrs[1] =
-                FieldInstr{.op = FieldOp::SlopeMask, .params = {-2.0f, -1.0f, 0, 0}};
-            DependencyVersions deps2;
+                ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {-2.0f, -1.0f, 0, 0}};
+            ::tour::DependencyVersions deps2;
             deps2.biome = 3;
-            std::vector<RenderInstance> updated[1];
+            std::vector<::tour::RenderInstance> updated[1];
             Check(oracleFor(0, -1, 4.0f, updated[0]) && updated[0].empty(),
                   "gpu.rr-updated-oracle-empty");
             bool allEmpty = false;
@@ -2067,7 +2067,7 @@ int main() {
                     // may stay published until reassigned — by design).
                     if (!rt->active[s].published || rt->active[s].key.tile.z != -1)
                         continue;
-                    std::vector<RenderInstance> gpu;
+                    std::vector<::tour::RenderInstance> gpu;
                     uint32_t overflow = 1;
                     const uint32_t n = rt->pass.DownloadTile(rm, uint32_t(s), gpu, 256, &overflow);
                     if (n != 0 || overflow != 0)
@@ -2198,7 +2198,7 @@ int main() {
             cp.bins = mp.BinsAddress(rm);
             cp.renderViews = rm.GetBufferDeviceAddress(viewSlab);
             cp.renderViewIndex = 0;
-            cp.cullFlags = smvk::placement::kPlacementCullFrustum;
+            cp.cullFlags = tour::kPlacementCullFrustum;
             cp.binCount = 2;
             cp.maxParticles = mpd.maxParticles;
             cp.meshBounds[0] = meshBounds[0];
@@ -2213,12 +2213,12 @@ int main() {
             smvk::MeshParticlesPrefixPush pp;
             pp.bins = mp.BinsAddress(rm);
             pp.binCount = 2;
-            smvk::placement::PlacementDrawBuildPush dbp;
+            tour::PlacementDrawBuildPush dbp;
             dbp.bins = mp.BinsAddress(rm);
             dbp.indirect = mp.IndirectAddress(rm);
             // The prototype table (fake geometry: 300 idx/bin) is a BDA
             // buffer uploaded by SeedIndirect once per mesh table.
-            smvk::placement::PlacementIndirectCmd seeds[2] = {};
+            tour::PlacementIndirectCmd seeds[2] = {};
             seeds[0].indexCount = 300;
             seeds[0].firstIndex = 0;
             seeds[1].indexCount = 300;
@@ -2345,16 +2345,16 @@ int main() {
         }
 
         // ---- the chain readback: bins + the indirect commands ----
-        smvk::placement::PlacementBinsGpu bins;
+        tour::PlacementBinsGpu bins;
         ok = rm.DownloadDataFromBuffer(mp.binsBuffer, &bins, sizeof(bins));
         Check(ok, "gpu.mp-bins-readback");
         Check(bins.counts[0] + bins.counts[1] == bins.total && bins.counts[0] == mesh0 &&
                   bins.counts[1] == mesh1,
               "gpu.mp-bin-counts-parity");
         Check(bins.offsets[1] == bins.counts[0], "gpu.mp-bin-offsets-parity");
-        smvk::placement::PlacementIndirectCmd cmds[2];
+        tour::PlacementIndirectCmd cmds[2];
         ok = rm.DownloadDataFromBuffer(
-            mp.indirectBuffer, cmds, smvk::placement::kPlacementIndirectStride * 2);
+            mp.indirectBuffer, cmds, tour::kPlacementIndirectStride * 2);
         Check(ok, "gpu.mp-indirect-readback");
         Check(cmds[0].indexCount == 300 && cmds[0].firstIndex == 0 && cmds[1].indexCount == 300 &&
                   cmds[1].firstIndex == 64,
@@ -2465,9 +2465,9 @@ int main() {
     {
         using namespace smvk::terrain;
         // ---- the static-mesh heap: one quad (the retirement-fuzz path).
-        smvk::AllocateStaticVertexFmt(rm);
-        auto cluster = std::make_unique<smvk::WorldPage>(&rm);
-        smvk::MeshData up;
+        tour::AllocateStaticVertexFmt(rm);
+        auto cluster = std::make_unique<tour::WorldPage>(&rm);
+        tour::MeshData up;
         up.vertices.resize(4);
         up.vertices[0].pos = glm::vec3(-0.5f, 0.0f, -0.5f);
         up.vertices[1].pos = glm::vec3(0.5f, 0.0f, -0.5f);
@@ -2483,13 +2483,13 @@ int main() {
         up.aabbMax = glm::vec3(0.5f, 0.0f, 0.5f);
         const auto meshHandle = cluster->UploadMesh(up);
         Check(!meshHandle.empty(), "gpu.draw-mesh-uploaded");
-        const smvk::StaticMesh* mesh = cluster->staticMeshes.get(meshHandle);
+        const tour::StaticMesh* mesh = cluster->staticMeshes.get(meshHandle);
         Check(mesh && !mesh->geometry.surfaces.empty(), "gpu.draw-mesh-surface");
         // The heap upload must LAND before the draw frames record (the
         // streamer defers copies; a frame that draws first reads zeros).
         rm.FlushUploads();
         rm.WaitForUploads();
-        const smvk::Surface& surf = mesh->geometry.surfaces[0];
+        const tour::Surface& surf = mesh->geometry.surfaces[0];
 
         // ---- the runtime (the section-8 fake world + a 3-proto layer). ----
         TerrainHField field;
@@ -2531,32 +2531,32 @@ int main() {
                         tile[o + 3] = 255;
                     }
             }
-        WorldMaskGrid maskGrid{&sTiles, 2, sRes};
+        ::tour::WorldMaskGrid maskGrid{&sTiles, 2, sRes};
 
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.programId = 404;
         lb.program.graphSeed = 4242;
         lb.program.nodeId = 1;
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         };
         lb.program.acceptIndex = 2;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.config.candidatesPerTile = 512;
         // THREE prototypes (the exit gate: three distinct bins drawing
         // from the same generated tile) — flat quads with sizes that
         // rasterize clearly.
-        Prototype p0;
+        ::tour::Prototype p0;
         p0.weight = 1.0f;
         p0.boundsMin = glm::vec3(-0.6f, 0.0f, -0.6f);
         p0.boundsMax = glm::vec3(0.6f, 0.3f, 0.6f);
-        Prototype p1;
+        ::tour::Prototype p1;
         p1.weight = 1.0f;
         p1.boundsMin = glm::vec3(-0.8f, 0.0f, -0.8f);
         p1.boundsMax = glm::vec3(0.8f, 0.5f, 0.8f);
-        Prototype p2;
+        ::tour::Prototype p2;
         p2.weight = 1.0f;
         p2.boundsMin = glm::vec3(-1.0f, 0.0f, -1.0f);
         p2.boundsMax = glm::vec3(1.0f, 0.8f, 1.0f);
@@ -2566,7 +2566,7 @@ int main() {
         lb.config.minScale = 1.2f;
         lb.config.maxScale = 2.4f;
 
-        auto rt = std::make_unique<PlacementWorldRuntime>();
+        auto rt = std::make_unique<::tour::PlacementWorldRuntime>();
         rt->layer = &lb;
         rt->hfield = &field;
         rt->masks = &maskGrid;
@@ -2577,7 +2577,7 @@ int main() {
         Check(rt->Create(rm, rg), "gpu.draw-rt-create");
 
         // The draw programs (the placement VS + the diagnostic unlit PS).
-        smvk::placement::PlacementDrawPrograms drawProgs;
+        tour::PlacementDrawPrograms drawProgs;
         Check(drawProgs.Ensure(rm), "gpu.draw-programs");
 
         // ---- a REAL camera: a perspective + look-at over the tile ----
@@ -2659,7 +2659,7 @@ int main() {
         // firstIndex/baseVertex). Registered as METADATA before the first
         // chain records (SeedIndirect caches it; draw-build push-carries
         // it — no GPU seed upload exists).
-        const auto fillSeeds = [&](PlacementIndirectCmd* seeds) {
+        const auto fillSeeds = [&](::tour::PlacementIndirectCmd* seeds) {
             for (int p = 0; p < 3; ++p) {
                 seeds[p].indexCount = uint32_t(up.indices.size());
                 seeds[p].firstIndex = surf.firstIndex;
@@ -2670,13 +2670,13 @@ int main() {
         // Seed the prototype table BEFORE the first chain record: frame 1's
         // cull + draw-build both read its BDA (bounds/distance + index ranges).
         {
-            PlacementIndirectCmd seeds[3];
+            ::tour::PlacementIndirectCmd seeds[3];
             fillSeeds(seeds);
             Check(rt->SeedIndirect(rm, rg, 0, seeds, 3), "gpu.draw-seed-indirect");
         }
 
         // ---- frame 1: the scatter + the chain (the tile publishes). ----
-        DependencyVersions deps;
+        ::tour::DependencyVersions deps;
         const glm::vec4 interest[1] = {glm::vec4(0.0f, 0.0f, 8.0f, 8.0f)};
         host.RunFrame([&](smvk::RenderGraph& g) {
             rt->BeginFrame(rm, g, interest, 1, deps);
@@ -2687,7 +2687,7 @@ int main() {
                                 rm.GetBufferDeviceAddress(drawSlab),
                                 0,
                                 glm::vec3(eye),
-                                kPlacementCullFrustum);
+                                ::tour::kPlacementCullFrustum);
         });
         rm.FlushUploads();
         rm.WaitForUploads();
@@ -2706,7 +2706,7 @@ int main() {
                                 rm.GetBufferDeviceAddress(drawSlab),
                                 0,
                                 glm::vec3(eye),
-                                kPlacementCullFrustum);
+                                ::tour::kPlacementCullFrustum);
             for (size_t s = 0; s < rt->active.size(); ++s)
                 if (rt->active[s].published) {
                     drawSlot = int32_t(s);
@@ -2714,7 +2714,7 @@ int main() {
                 }
             if (drawSlot < 0)
                 return;
-            const PlacementVisibleSet* vs = rt->VisSet(drawSlot);
+            const ::tour::PlacementVisibleSet* vs = rt->VisSet(drawSlot);
             smvk::RenderPass& draw = g.AddPass("PlacementDraw");
             draw.SetOffset(0, 0);
             draw.SetExtent({targetW, targetH});
@@ -2745,7 +2745,7 @@ int main() {
             indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
             indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
             draw.AddBufferHint(vs->indirectL, indirectRead);
-            const PlacementVsPush tail{vs->VisibleAddress(rm),
+            const ::tour::PlacementVsPush tail{vs->VisibleAddress(rm),
                                        rt->pass.TileInstancesAddress(rm, uint32_t(drawSlot)),
                                        rm.GetBufferDeviceAddress(drawSlab),
                                        0u,
@@ -2791,8 +2791,8 @@ int main() {
 
         // ---- the readback: the commands + the rasterized pixels. ----
         if (drawSlot >= 0) {
-            const PlacementVisibleSet* vs = rt->VisSet(size_t(drawSlot));
-            PlacementBinsGpu bins;
+            const ::tour::PlacementVisibleSet* vs = rt->VisSet(size_t(drawSlot));
+            ::tour::PlacementBinsGpu bins;
             ok = rm.DownloadDataFromBuffer(vs->bins, &bins, sizeof(bins));
             Check(ok, "gpu.draw-bins-readback");
             Check(bins.total > 0, "gpu.draw-visible-nonempty");
@@ -2801,8 +2801,8 @@ int main() {
             // (the known fixture: the quad's 6 indices at the heap's
             // firstIndex/baseVertex) + the dynamic halves from this
             // frame's bins.
-            PlacementIndirectCmd cmds[3];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 3);
+            ::tour::PlacementIndirectCmd cmds[3];
+            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
             Check(ok, "gpu.draw-cmd-readback");
             Check(up.indices.size() == 6, "gpu.draw-fixture-quad-6idx");
             bool cmdsOk = true;
@@ -2867,16 +2867,16 @@ int main() {
         // addressing (firstIndex + 1 on proto 1: the quad's indices
         // 1..6 instead of 0..5 — different triangles, same heap).
         if (drawSlot >= 0) {
-            PlacementIndirectCmd seeds2[3];
+            ::tour::PlacementIndirectCmd seeds2[3];
             fillSeeds(seeds2);
             seeds2[1].firstIndex = surf.firstIndex + 1;
             Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3), "gpu.draw-table-reregistered");
             host.RunFrame(recordDrawFrame);
             rm.FlushUploads();
             rm.WaitForUploads();
-            const PlacementVisibleSet* vs = rt->VisSet(size_t(drawSlot));
-            PlacementIndirectCmd cmds[3];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 3);
+            const ::tour::PlacementVisibleSet* vs = rt->VisSet(size_t(drawSlot));
+            ::tour::PlacementIndirectCmd cmds[3];
+            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
             Check(ok, "gpu.draw-changed-table-readback");
             Check(cmds[0].firstIndex == surf.firstIndex &&
                       cmds[1].firstIndex == surf.firstIndex + 1 &&
@@ -2905,22 +2905,22 @@ int main() {
     // =====================================================================
     std::fprintf(stderr, "[place-gpu] stage: full-quaternion round-trip\n");
     {
-        PlacementCullPrograms cullProgs;
+        ::tour::PlacementCullPrograms cullProgs;
         ok = cullProgs.Ensure(rm);
         Check(ok && cullProgs.Valid(), "gpu.smoke-programs");
-        PlacementPass bp;
-        PlacementPassDesc bd{};
+        ::tour::PlacementPass bp;
+        ::tour::PlacementPassDesc bd{};
         bd.maxInstancesPerTile = 64;
         bd.maxTiles = 1;
         ok = bp.Ensure(rm, rg, bd);
         Check(ok && bp.Valid(), "gpu.smoke-pass");
-        PlacementVisibleSet bv;
+        ::tour::PlacementVisibleSet bv;
         ok = bv.Create(rm, rg, 64);
         Check(ok && bv.Valid(), "gpu.smoke-visset");
 
         // Three authored instances: identity, 90deg yaw, and 90deg yaw + a
         // 45deg tilt — a full quaternion with pitch the yaw-only path drops.
-        std::vector<RenderInstance> authored(3);
+        std::vector<::tour::RenderInstance> authored(3);
         authored[0].position = glm::vec3(0, 0, 0);
         authored[0].rotation = glm::vec4(0, 0, 0, 1);
         authored[0].scale = glm::vec3(1);
@@ -2928,7 +2928,7 @@ int main() {
         authored[0].stableLow = 9000;
         authored[0].customB = 0;
         authored[1].position = glm::vec3(2, 0, 0);
-        authored[1].rotation = QuatFromYaw(1.5707963f);
+        authored[1].rotation = ::tour::QuatFromYaw(1.5707963f);
         authored[1].scale = glm::vec3(2);
         authored[1].prototypeId = 0;
         authored[1].stableLow = 9001;
@@ -2947,12 +2947,12 @@ int main() {
         bp.ClearTile(rm, 0);
         rm.UploadDataToBuffer(bp.instanceBuffers[0],
                               authored.data(),
-                              sizeof(RenderInstance) * authored.size(),
+                              sizeof(::tour::RenderInstance) * authored.size(),
                               smvk::PipelineStageBit_Compute,
                               smvk::AccessFlags::ShaderRead,
                               0,
                               0);
-        PlacementCountGpu cnt{uint32_t(authored.size()), 0, 64, 0};
+        ::tour::PlacementCountGpu cnt{uint32_t(authored.size()), 0, 64, 0};
         rm.UploadDataToBuffer(bp.countBuffers[0],
                               &cnt,
                               sizeof(cnt),
@@ -2962,7 +2962,7 @@ int main() {
                               0);
 
         // The single-proto table (bounds + index range) for the cull + drawbuild.
-        PlacementProtoRow prows[1] = {};
+        ::tour::PlacementProtoRow prows[1] = {};
         prows[0].bounds = glm::vec4(0, 0, 0, 0.5f);
         prows[0].indexCount = 300;
         prows[0].firstIndex = 0;
@@ -2978,7 +2978,7 @@ int main() {
                               0);
         const uint64_t ptabBDA = rm.GetBufferDeviceAddress(ptab);
 
-        PlacementCullPush cp{};
+        ::tour::PlacementCullPush cp{};
         cp.instances = bp.TileInstancesAddress(rm, 0);
         cp.count = bp.TileCountAddress(rm, 0);
         cp.mask = bv.MaskAddress(rm);
@@ -2986,13 +2986,13 @@ int main() {
         cp.alive = 0;
         cp.renderViews = rm.GetBufferDeviceAddress(viewSlab);
         cp.renderViewIndex = 0;
-        cp.cullFlags = kPlacementCullFrustum;
+        cp.cullFlags = ::tour::kPlacementCullFrustum;
         cp.protoTable = ptabBDA;
         cp.protoCount = 1;
         cp.camPos = glm::vec3(0, 0, 0);
         cp.maxInstanceScale = 2.0f;
 
-        PlacementScatterVisPush sp{};
+        ::tour::PlacementScatterVisPush sp{};
         sp.instances = bp.TileInstancesAddress(rm, 0);
         sp.count = bp.TileCountAddress(rm, 0);
         sp.mask = bv.MaskAddress(rm);
@@ -3000,7 +3000,7 @@ int main() {
         sp.visible = bv.VisibleAddress(rm);
         sp.protoCount = 1;
 
-        PlacementDrawBuildPush dp{};
+        ::tour::PlacementDrawBuildPush dp{};
         dp.bins = bv.BinsAddress(rm);
         dp.indirect = bv.IndirectAddress(rm);
         dp.protoTable = ptabBDA;
@@ -3009,25 +3009,25 @@ int main() {
         bv.ClearFrame(rm);
 
         host.RunFrame([&](smvk::RenderGraph& g) {
-            smvk::RenderPass& cull = PlacementCullPrograms::AddCullPass(
+            smvk::RenderPass& cull = ::tour::PlacementCullPrograms::AddCullPass(
                 g, bp, 0, bv, smvk::LogicalBufferHandle{}, viewSlabL);
             CullFrame& cullFrame = g.PassFrameData<CullFrame>(cull);
             cullFrame.program = &cullProgs.cullProgram;
             cullFrame.push = cp;
             cullFrame.groups = 64;
             cull.SetRecordFn(&RecordCull);
-            smvk::RenderPass& pre = PlacementCullPrograms::AddPrefixPass(g, bv);
+            smvk::RenderPass& pre = ::tour::PlacementCullPrograms::AddPrefixPass(g, bv);
             PrefixFrame& preFrame = g.PassFrameData<PrefixFrame>(pre);
             preFrame.program = &cullProgs.prefixProgram;
             preFrame.push = cp;
             pre.SetRecordFn(&RecordPrefix);
-            smvk::RenderPass& sc = PlacementCullPrograms::AddScatterVisPass(g, bp, 0, bv);
+            smvk::RenderPass& sc = ::tour::PlacementCullPrograms::AddScatterVisPass(g, bp, 0, bv);
             ScatterVisFrame& scFrame = g.PassFrameData<ScatterVisFrame>(sc);
             scFrame.program = &cullProgs.scatterProgram;
             scFrame.push = sp;
             scFrame.groups = 64;
             sc.SetRecordFn(&RecordScatterVis);
-            smvk::RenderPass& db = PlacementCullPrograms::AddDrawBuildPass(g, bv);
+            smvk::RenderPass& db = ::tour::PlacementCullPrograms::AddDrawBuildPass(g, bv);
             DrawBuildFrame& dbFrame = g.PassFrameData<DrawBuildFrame>(db);
             dbFrame.program = &cullProgs.buildProgram;
             dbFrame.push = dp;
@@ -3037,18 +3037,18 @@ int main() {
         rm.WaitForUploads();
 
         // The quaternion + position + scale must survive the GPU round-trip.
-        std::vector<RenderInstance> readback(3);
+        std::vector<::tour::RenderInstance> readback(3);
         ok = rm.DownloadDataFromBuffer(
-            bp.instanceBuffers[0], readback.data(), sizeof(RenderInstance) * 3);
+            bp.instanceBuffers[0], readback.data(), sizeof(::tour::RenderInstance) * 3);
         Check(ok, "gpu.smoke-instance-readback");
         Check(SortedEqual(authored, readback), "gpu.smoke-quaternion-roundtrip");
 
         // All three visible -> one bin of 3, the indirect command instanceCount 3.
-        PlacementBinsGpu binsOut;
+        ::tour::PlacementBinsGpu binsOut;
         ok = rm.DownloadDataFromBuffer(bv.bins, &binsOut, sizeof(binsOut));
         Check(ok && binsOut.counts[0] == 3 && binsOut.total == 3, "gpu.smoke-bins");
-        PlacementIndirectCmd cmdOut;
-        ok = rm.DownloadDataFromBuffer(bv.indirect, &cmdOut, kPlacementIndirectStride);
+        ::tour::PlacementIndirectCmd cmdOut;
+        ok = rm.DownloadDataFromBuffer(bv.indirect, &cmdOut, ::tour::kPlacementIndirectStride);
         Check(ok && cmdOut.instanceCount == 3 && cmdOut.indexCount == 300, "gpu.smoke-indirect");
     }
 
@@ -3062,15 +3062,15 @@ int main() {
         // Two GLOBAL render prototypes; points in two tiles, each referencing
         // a DIFFERENT subset so the per-tile palettes differ (the whole point
         // of the tile-local palette).
-        BakedPlacementAsset asset;
-        BakedRenderPrototype rp0, rp1;
+        ::tour::BakedPlacementAsset asset;
+        ::tour::BakedRenderPrototype rp0, rp1;
         rp0.meshKey = 0;
         rp0.surfaceIndex = 0;
         rp1.meshKey = 1;
         rp1.surfaceIndex = 0;
         asset.renderPrototypes = {rp0, rp1};
         const auto add = [&](glm::vec3 p, uint32_t proto, uint32_t lo) {
-            BakedPlacementPoint pt;
+            ::tour::BakedPlacementPoint pt;
             pt.position = p;
             pt.rotation[0] = pt.rotation[1] = pt.rotation[2] = 0.0f;
             pt.rotation[3] = 1.0f;
@@ -3085,13 +3085,13 @@ int main() {
         add({2, 0, 0}, 1, 3);  // tile (0,0) proto 1
         add({20, 0, 0}, 1, 4); // tile (1,0) proto 1 (tileSize 16)
 
-        std::vector<BakedPlacementTile> tiles = BucketBakedPlacement(asset, 16.0f);
+        std::vector<::tour::BakedPlacementTile> tiles = ::tour::BucketBakedPlacement(asset, 16.0f);
         Check(tiles.size() == 2, "gpu.baked-tiles");
 
         // Resolved geometry: proto 0 -> 300 idx @ firstIndex 0; proto 1 ->
         // 300 idx @ firstIndex 64 (distinct index ranges to prove the local
         // palette resolves the RIGHT global proto's range per tile).
-        std::vector<BakedProtoGeometry> geo(2);
+        std::vector<::tour::BakedProtoGeometry> geo(2);
         geo[0].boundsMin = glm::vec3(-1, -1, -1);
         geo[0].boundsMax = glm::vec3(1, 1, 1);
         geo[0].indexCount = 300;
@@ -3101,7 +3101,7 @@ int main() {
         geo[1].indexCount = 300;
         geo[1].firstIndex = 64;
 
-        BakedPlacementRuntime brt;
+        ::tour::BakedPlacementRuntime brt;
         brt.tiles = &tiles;
         brt.protoGeometry = &geo;
         brt.tileSize = 16.0f;
@@ -3120,7 +3120,7 @@ int main() {
                                 rm.GetBufferDeviceAddress(viewSlab),
                                 0,
                                 glm::vec3(0, 5, 0),
-                                kPlacementCullFrustum);
+                                ::tour::kPlacementCullFrustum);
         });
         rm.FlushUploads();
         rm.WaitForUploads();
@@ -3129,9 +3129,9 @@ int main() {
         for (size_t s = 0; s < brt.active.size(); ++s) {
             if (!brt.active[s].published)
                 continue;
-            if (brt.active[s].key == TileID{0, 0, 0})
+            if (brt.active[s].key == ::tour::TileID{0, 0, 0})
                 slotT0 = int32_t(s);
-            if (brt.active[s].key == TileID{1, 0, 0})
+            if (brt.active[s].key == ::tour::TileID{1, 0, 0})
                 slotT1 = int32_t(s);
         }
         Check(slotT0 >= 0 && slotT1 >= 0, "gpu.baked-two-published");
@@ -3139,27 +3139,27 @@ int main() {
               "gpu.baked-local-proto-counts");
 
         if (slotT0 >= 0) {
-            const PlacementVisibleSet* vs = brt.VisSet(slotT0);
+            const ::tour::PlacementVisibleSet* vs = brt.VisSet(slotT0);
             Check(vs != nullptr, "gpu.baked-visset-t0");
-            PlacementBinsGpu binsOut;
+            ::tour::PlacementBinsGpu binsOut;
             ok = rm.DownloadDataFromBuffer(vs->bins, &binsOut, sizeof(binsOut));
             Check(ok && binsOut.counts[0] == 2 && binsOut.counts[1] == 1 && binsOut.total == 3,
                   "gpu.baked-t0-bins");
-            PlacementIndirectCmd cmds[2];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, kPlacementIndirectStride * 2);
+            ::tour::PlacementIndirectCmd cmds[2];
+            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
             Check(ok && cmds[0].instanceCount == 2 && cmds[0].indexCount == 300 &&
                       cmds[0].firstIndex == 0 && cmds[1].instanceCount == 1 &&
                       cmds[1].indexCount == 300 && cmds[1].firstIndex == 64,
                   "gpu.baked-t0-indirect");
         }
         if (slotT1 >= 0) {
-            const PlacementVisibleSet* vs = brt.VisSet(slotT1);
+            const ::tour::PlacementVisibleSet* vs = brt.VisSet(slotT1);
             Check(vs != nullptr, "gpu.baked-visset-t1");
-            PlacementBinsGpu binsOut;
+            ::tour::PlacementBinsGpu binsOut;
             ok = rm.DownloadDataFromBuffer(vs->bins, &binsOut, sizeof(binsOut));
             Check(ok && binsOut.counts[0] == 1 && binsOut.total == 1, "gpu.baked-t1-bins");
-            PlacementIndirectCmd cmd;
-            ok = rm.DownloadDataFromBuffer(vs->indirect, &cmd, kPlacementIndirectStride);
+            ::tour::PlacementIndirectCmd cmd;
+            ok = rm.DownloadDataFromBuffer(vs->indirect, &cmd, ::tour::kPlacementIndirectStride);
             // Tile (1,0)'s LOCAL proto 0 is GLOBAL proto 1 -> firstIndex 64
             // (the palette resolves the correct global index range per tile).
             Check(ok && cmd.instanceCount == 1 && cmd.indexCount == 300 && cmd.firstIndex == 64,

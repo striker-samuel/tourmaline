@@ -123,20 +123,19 @@ std::string TextureConversionHash(const void* data, size_t size, bool srgb);
 #include <map>
 
 // (moved: the TextureStreamer is ENGINE-OWNED and lives in tour; the
-// smvk using-declaration keeps the smvk::TextureStreamer* spellings in
+// smvk using-declaration keeps the tour::TextureStreamer* spellings in
 // this header + the importer resolving)
 namespace tour {
 class TextureStreamer;
 }
 namespace smvk {
-using ::tour::TextureStreamer;
 }
 
 struct SourceSceneImporter {
-    SourceSceneImporter(smvk::WorldPage& inCluster,
+    SourceSceneImporter(tour::WorldPage& inCluster,
                         const smvk::source::Scene& inScene,
                         std::filesystem::path inGltfModelPath);
-    void setTextureStreamer(smvk::TextureStreamer* streamer) {
+    void setTextureStreamer(tour::TextureStreamer* streamer) {
         textureStreamer_ = streamer;
     }
     void import(int gltfNodeIndex) {
@@ -205,7 +204,7 @@ struct SourceSceneImporter {
     // per-texture colorspace + sampler intent for KTX conversion, matched
     // to glTF images by path basename then stem. Empty = usage inference
     // only (baseColor/emissive = sRGB, everything else linear).
-    void setFileNodes(const std::vector<smvk::tour::FileNode>& nodes);
+    void setFileNodes(const std::vector<tour::FileNode>& nodes);
     // KTX auto-convert (default on): non-KTX sources transcode in-process
     // (stb decode + libktx write, `.ktx2` sidecar cached next to the
     // source). Off restores warn-and-skip for non-KTX payloads.
@@ -264,7 +263,7 @@ struct SourceSceneImporter {
     }
 
   private:
-    smvk::WorldPageMaterialHandle getOrCreateMaterial(int gltfMaterialIndex);
+    tour::WorldPageMaterialHandle getOrCreateMaterial(int gltfMaterialIndex);
 
     // A fully-derived, upload-ready mesh payload (PHASE A — the pure,
     // CPU-bound meshopt/meshlet/LOD derivation). prepareMeshes computes one
@@ -272,7 +271,7 @@ struct SourceSceneImporter {
     // walk; getOrCreateMesh then only uploads + registers it (PHASE B — the
     // cluster mutation, sequential on the traversal thread).
     struct DerivedMesh {
-        smvk::MeshData data;         // optimized upload (copied into the cluster)
+        tour::MeshData data;         // optimized upload (copied into the cluster)
         smvk::LodInfo lod;           // LOD0 metadata (groupId/triCount/acmr)
         smvk::CookedMeshlets cooked; // baked meshlets (empty when none)
         bool haveMeshlets = false;
@@ -307,9 +306,9 @@ struct SourceSceneImporter {
                            bool skinned,
                            bool largePlaced) const;
     // Phase B: upload + register a pre-derived mesh (see prepareMeshes).
-    smvk::WorldPageStaticMeshHandle getOrCreateMesh(int gltfMeshIndex, int primitiveIndex);
+    tour::WorldPageStaticMeshHandle getOrCreateMesh(int gltfMeshIndex, int primitiveIndex);
 
-    smvk::WorldPageLightHandle getOrCreateLight(int gltfLightIndex, bool staticLight);
+    tour::WorldPageLightHandle getOrCreateLight(int gltfLightIndex, bool staticLight);
     // Importer data rows (see setImportImages): find-or-create the row for
     // imageIndex (nullptr when no collector), note the import result, and
     // append the (material, slot) users as getOrCreateMaterial walks slots.
@@ -322,7 +321,7 @@ struct SourceSceneImporter {
                              bool topOfImport = false // the chain's first node carries the
                                                       // coordFix basis (see importUnder)
     );
-    smvk::WorldPage& cluster;
+    tour::WorldPage& cluster;
     const smvk::source::Scene& sourceScene_;
     std::filesystem::path gltfModelPath;
     std::shared_ptr<TextureSource> textureSource;
@@ -331,12 +330,12 @@ struct SourceSceneImporter {
     smvk::MeshletConfig meshletConfig{}; // disabled by default (opt-in cook)
     bool deriveShaderLods_ = false; // setDeriveShaderLods (far-shading derivation, default off)
     bool autoKtx_ = true;
-    std::vector<smvk::tour::FileNode> fileNodes_;
+    std::vector<tour::FileNode> fileNodes_;
     int coordFix_ = 0; // 0=engine fix, 1=skip, 2=invert Y, 3=cancel root -90°X + 100x scale
     std::vector<int> gltfNodeMap_; // glTF node idx -> cluster node id (-1 = none)
     glm::mat4 preTransform_{1.0f};
-    std::vector<smvk::WorldPageMaterialHandle> materialCache;
-    std::vector<std::vector<smvk::WorldPageStaticMeshHandle>> meshCache;
+    std::vector<tour::WorldPageMaterialHandle> materialCache;
+    std::vector<std::vector<tour::WorldPageStaticMeshHandle>> meshCache;
     // Phase A derived payloads (see DerivedMesh): [mesh][prim], filled by
     // prepareMeshes before the node walk uploads anything.
     std::vector<std::vector<DerivedMesh>> meshDerived_;
@@ -348,13 +347,13 @@ struct SourceSceneImporter {
     // clusters instead.
     bool meshOverflow_ = false;
     size_t meshOverflowCount_ = 0;
-    std::vector<smvk::WorldPageLightHandle> lightCache;        // gltf light index -> handle
+    std::vector<tour::WorldPageLightHandle> lightCache;        // gltf light index -> handle
     std::unordered_map<int, smvk::TextureHandle> textureCache; // imageIndex -> handle
     // glTF skin references recorded during the node walk: (mesh handle,
     // glTF skin index, glTF mesh index, primitive index) per primitive
     // of a node carrying node.skin. BuildSkinData consumes them.
     struct SkinRef {
-        smvk::WorldPageStaticMeshHandle mesh;
+        tour::WorldPageStaticMeshHandle mesh;
         int skinIndex = -1;
         int gltfMeshIndex = -1;
         int primitiveIndex = -1;
@@ -363,7 +362,7 @@ struct SourceSceneImporter {
     // Optional texture-streaming sink: when set (and not cooking), uploads
     // go through TextureStreamer::StreamTexture (tail-resident) instead of
     // the full-res LoadKtxTexture* path. Owned by the caller (app/world).
-    smvk::TextureStreamer* textureStreamer_ = nullptr;
+    tour::TextureStreamer* textureStreamer_ = nullptr;
     // Optional artifact cache (registry store adapter): texture
     // transcode acceleration. Not owned.
     SourceArtifactCache* artifactCache_ = nullptr;
@@ -378,7 +377,7 @@ struct SourceSceneImporter {
     smvk::TextureHandle loadTextureForImage(int imageIndex, int textureIndex);
     // KTX auto-convert: file-node match for an image URI (basename, then
     // stem; null when no file node covers it).
-    const smvk::tour::FileNode* matchFileNode(const std::string& imageUri) const;
+    const tour::FileNode* matchFileNode(const std::string& imageUri) const;
     // Usage inference: true when any material samples the image as
     // baseColor/emissive (sRGB); data maps (normal/metallic/roughness/
     // occlusion) and unknown uses are linear.
@@ -391,7 +390,7 @@ struct SourceSceneImporter {
                          int imageIndex,
                          std::vector<uint8_t>& out,
                          std::string& err) const;
-    smvk::WorldPageMaterialHandle defaultMaterialHandle{};
+    tour::WorldPageMaterialHandle defaultMaterialHandle{};
 };
 
 // THE source-model loader (every mesh import funnels through here):
@@ -594,13 +593,13 @@ struct VfsTextureSource final : SourceSceneImporter::TextureSource {
 // uploads instead of re-uploading the geometry N times — turning the cook
 // from O(N * full-geometry-build) into O(N * node-instantiation).
 struct BuiltMeshCacheEntry {
-    std::vector<smvk::WorldPageStaticMeshHandle> handles; // base + LOD, upload order
-    std::unordered_map<std::string, smvk::WorldPageMaterialHandle> matOf; // guid -> material
+    std::vector<tour::WorldPageStaticMeshHandle> handles; // base + LOD, upload order
+    std::unordered_map<std::string, tour::WorldPageMaterialHandle> matOf; // guid -> material
 };
 
 size_t BuildFromMeshAsset(
-    smvk::WorldPage& cluster,
-    smvk::TextureStreamer* streamer,
+    tour::WorldPage& cluster,
+    tour::TextureStreamer* streamer,
     const smvk::assets::MeshAsset& asset,
     const smvk::assets::AssetManifest& manifest,
     const std::string& meshBaseUri,
@@ -633,11 +632,11 @@ size_t BuildFromMeshAsset(
 // node ids in doc.references order (level-1 refs only). Returns the
 // number of references applied (level-1 + nested).
 // ---------------------------------------------------------------------------
-size_t ApplySceneReferences(smvk::WorldPage& cluster,
-                            const smvk::tour::Doc& doc,
+size_t ApplySceneReferences(tour::WorldPage& cluster,
+                            const tour::Doc& doc,
                             const std::string& ownerBaseDir,
                             smvk::ResourceManager* ctx,
-                            smvk::TextureStreamer* streamer,
+                            tour::TextureStreamer* streamer,
                             const smvk::OverlayVfs* vfs,
                             const smvk::MeshOptConfig& meshOpt = smvk::MeshOptConfig{},
                             const smvk::MeshletConfig& meshlets = smvk::MeshletConfig{},
@@ -657,7 +656,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                             // so existing positional callers keep compiling. artifactCache: the
                             // registry store hook (null = no acceleration).
                             bool autoKtx = true,
-                            const std::vector<smvk::tour::FileNode>* fileNodes = nullptr,
+                            const std::vector<tour::FileNode>* fileNodes = nullptr,
                             SourceArtifactCache* artifactCache = nullptr,
                             // GUID resolver (see SourceGuidResolver): identity-first reference
                             // resolution; null = path-only (cooker/baker/tests).
@@ -683,19 +682,19 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                             // the caller to serialize/register beside the main cluster — the
                             // authoring layer stays agnostic of the parts. Null = the legacy
                             // single-cluster behavior (every reference lands in `cluster`).
-                            std::vector<std::unique_ptr<smvk::WorldPage>>* outPartPages = nullptr,
+                            std::vector<std::unique_ptr<tour::WorldPage>>* outPartPages = nullptr,
                             std::vector<std::string>* outPartSceneNames = nullptr);
 
 inline void GltfToCluster(
     smvk::ResourceManager& ctx,
     const tinygltf::Model& inModel,
     std::filesystem::path inGltfModelPath,
-    smvk::WorldPage& out,
+    tour::WorldPage& out,
     const smvk::MeshOptConfig& meshOpt = smvk::MeshOptConfig{},
     const smvk::MeshletConfig& meshlets = smvk::MeshletConfig{},
     int coordFix = 0, // 0=engine fix, 1=skip, 2=invert Y, 3=cancel root -90°X + 100x scale
     const glm::mat4& preTransform = glm::mat4(1.0f),
-    smvk::TextureStreamer* streamer =
+    tour::TextureStreamer* streamer =
         nullptr, // tail-resident uploads when set (see texture_streamer.h)
     SourceArtifactCache* artifactCache = nullptr) {
     smvk::source::Scene sourceScene;

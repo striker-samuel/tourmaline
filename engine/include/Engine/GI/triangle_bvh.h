@@ -143,5 +143,4 @@ class TriangleBvh {
 // existing call sites compiling through the consumer migration.
 namespace smvk {} // namespace smvk
 namespace smvk::gi {
-using ::tour::TriangleBvh;
 } // namespace smvk::gi

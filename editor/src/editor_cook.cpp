@@ -412,10 +412,10 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 // read them back so the live-doc mirror follows on success
                 // (the bake owner is the one authority on the records).
                 if (ok) {
-                    smvk::tour::Doc stamped;
+                    tour::Doc stamped;
                     std::string lerr;
                     std::vector<std::string> lwarn;
-                    if (smvk::tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
+                    if (tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
                         r.giAssets = std::move(stamped.giAssets);
                     } else {
                         push("cook: snapshot record read failed (" + lerr +
@@ -478,10 +478,10 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 // authority on the records; the completion folds them into
                 // the live-doc mirror).
                 {
-                    smvk::tour::Doc stamped;
+                    tour::Doc stamped;
                     std::string lerr;
                     std::vector<std::string> lwarn;
-                    if (smvk::tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
+                    if (tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
                         r.giAssets = std::move(stamped.giAssets);
                     } else {
                         push("cook-gi: snapshot record read failed (" + lerr +
@@ -834,19 +834,19 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
         half[i] = 0.5f * len;
         axes[i] = (len > 1e-6f) ? glm::vec3(g[i]) / len : glm::vec3(0.0f);
     }
-    smvk::gi::GiVolumeDef def;
-    def.planes = smvk::gi::GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
+    tour::GiVolumeDef def;
+    def.planes = tour::GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
     def.priority = cv.priority;
     // THE GEOMETRY SNAPSHOT (main thread: it walks the world's node +
     // location tables, which the UI thread owns). The BVH build is the
     // expensive half and runs on the fiber below — the extraction is a
     // plain copy of the already-resident vertex/index data.
     TaskWindowBegin("Optimize grid", "Snapshotting scene geometry (live world - no cook)...");
-    smvk::gi::GiSceneBuildOptions buildOpts{};
+    tour::GiSceneBuildOptions buildOpts{};
     buildOpts.staticLights = false; // BVH-only consumer: no light harvest
-    auto traceScene = std::make_shared<smvk::gi::GiTraceScene>();
+    auto traceScene = std::make_shared<tour::GiTraceScene>();
     std::string snapErr;
-    smvk::gi::ExtractTraceSceneFromWorld(*m_world, buildOpts, *traceScene, snapErr);
+    tour::ExtractTraceSceneFromWorld(*m_world, buildOpts, *traceScene, snapErr);
     if (!snapErr.empty()) {
         Log("Optimize grid failed: " + snapErr);
         TaskWindowFinish(false, ("Optimize grid FAILED (" + snapErr + ")").c_str());
@@ -862,7 +862,7 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
     TaskWindowStage("Optimizing GI probe grid layout (BVH search)...");
     Log("Optimize grid: gates " + std::to_string(low) + ".." + std::to_string(high) +
         " m (live world snapshot, " + std::to_string(traceScene->positions.size()) + " verts)");
-    auto result = std::make_shared<smvk::gi::GiGridLayoutResult>();
+    auto result = std::make_shared<tour::GiGridLayoutResult>();
     auto okFlag = std::make_shared<bool>(false);
     auto errStr = std::make_shared<std::string>();
     m_fibers.Post(
@@ -875,8 +875,8 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
                 // Both are pure functions of the moved soup: no live
                 // world access on this thread.
                 traceScene->Finalize();
-                smvk::gi::GiGridLayoutOptions opts{};
-                ok = smvk::gi::ChooseGiVolumeGridLayout(
+                tour::GiGridLayoutOptions opts{};
+                ok = tour::ChooseGiVolumeGridLayout(
                     traceScene->Bvh(), def, low, high, opts, *result, &err);
             } catch (const std::exception& e) {
                 err = std::string("layout job: ") + e.what();
@@ -896,7 +896,7 @@ void EditorApp::RunGiLayoutOptimizer(uint32_t node) {
                 TaskWindowFinish(false, ("Optimize grid FAILED (" + *errStr + ")").c_str());
                 return;
             }
-            const smvk::gi::GiGridLayoutResult& r = *result;
+            const tour::GiGridLayoutResult& r = *result;
             // ONE undoable "optlayout" commit (spacing + phase).
             {
                 // beginGiVolumeDrag's pattern, inline (editor_ui.cpp owns
@@ -1087,10 +1087,10 @@ void EditorApp::BakeGI() {
             // (the bake owner is the one authority; the completion folds
             // them into the live-doc mirror only when the bake succeeded).
             if (grc == 0) {
-                smvk::tour::Doc stamped;
+                tour::Doc stamped;
                 std::string lerr;
                 std::vector<std::string> lwarn;
-                if (smvk::tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
+                if (tour::LoadTour(tempTourPath, stamped, lerr, &lwarn)) {
                     r.giAssets = std::move(stamped.giAssets);
                 } else {
                     push("bake-gi: snapshot record read failed (" + lerr +

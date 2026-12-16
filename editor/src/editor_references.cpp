@@ -446,7 +446,7 @@ bool EditorApp::AddSceneReference(const std::string& source,
     std::string abs, rel, guid;
     if (!ResolveReferenceAssetEx(source, allowGeometryAsset, abs, rel, guid))
         return false; // logged
-    smvk::tour::ReferenceCmd r{};
+    tour::ReferenceCmd r{};
     // Parent: the primary selection (cluster space), else cluster root.
     r.parent = (m_selected != UINT32_MAX && m_selected < UINT32_MAX)
                    ? uint32_t(std::max(WorldToCluster(m_selected), 0))
@@ -714,7 +714,7 @@ void EditorApp::DrawReferencesPanel() {
         ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 295.0f);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < m_references.size(); ++i) {
-            const smvk::tour::ReferenceCmd& r = m_references[i];
+            const tour::ReferenceCmd& r = m_references[i];
             const bool isRoot = r.root; // the scene's own source
             const uint32_t ph = RefPlaceholderNode(i);
             const bool bound = ph != UINT32_MAX;
@@ -857,7 +857,7 @@ void EditorApp::DrawReferenceSection(uint32_t node) {
     ImGui::Separator();
     ImGui::Text("Scene reference");
     if (idx < m_references.size()) {
-        const smvk::tour::ReferenceCmd& r = m_references[idx];
+        const tour::ReferenceCmd& r = m_references[idx];
         ImGui::TextDisabled("source: %s", r.source.c_str());
         ImGui::TextDisabled("uuid: %s", r.guid.empty() ? "(none)" : r.guid.c_str());
         if (RefExt(r.source) == "tour" && !r.root) {

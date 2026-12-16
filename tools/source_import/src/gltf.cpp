@@ -280,7 +280,7 @@ inline bool SidecarTransferMismatch(const std::vector<uint8_t>& ktx, bool wantSr
 // GL sampler enums (core, stable): the file-node wrap/filter intent
 // maps onto the stashed TextureSamplerDesc in the same vocabulary
 // the glTF sampler path uses. Min filter assumes the generated chain.
-inline void ApplyFileNodeSampler(smvk::TextureSamplerDesc& samp, const smvk::tour::FileNode& fn) {
+inline void ApplyFileNodeSampler(smvk::TextureSamplerDesc& samp, const tour::FileNode& fn) {
     samp.wrapS = samp.wrapT = (fn.wrap == 1)   ? 33071  // CLAMP_TO_EDGE
                               : (fn.wrap == 2) ? 33648  // MIRRORED_REPEAT
                                                : 10497; // REPEAT
@@ -294,7 +294,7 @@ inline void ApplyFileNodeSampler(smvk::TextureSamplerDesc& samp, const smvk::tou
 }
 }; // namespace
 
-SourceSceneImporter::SourceSceneImporter(smvk::WorldPage& inCluster,
+SourceSceneImporter::SourceSceneImporter(tour::WorldPage& inCluster,
                                          const smvk::source::Scene& inScene,
                                          std::filesystem::path inGltfModelPath)
     : cluster(inCluster), sourceScene_(inScene), gltfModelPath(std::move(inGltfModelPath)),
@@ -326,11 +326,11 @@ void SourceSceneImporter::setMeshletConfig(const smvk::MeshletConfig& config) {
     meshletConfig = config;
 }
 
-void SourceSceneImporter::setFileNodes(const std::vector<smvk::tour::FileNode>& nodes) {
+void SourceSceneImporter::setFileNodes(const std::vector<tour::FileNode>& nodes) {
     fileNodes_ = nodes;
 }
 
-const smvk::tour::FileNode* SourceSceneImporter::matchFileNode(const std::string& imageUri) const {
+const tour::FileNode* SourceSceneImporter::matchFileNode(const std::string& imageUri) const {
     if (fileNodes_.empty() || imageUri.empty())
         return nullptr;
     const std::string base = BaseNameOf(imageUri);
@@ -377,7 +377,7 @@ bool SourceSceneImporter::resolveKtxBytes(const std::string& imageUri,
     }
     // Conversion intent first: it validates the sidecar below (a
     // colorspace change must invalidate the cache, not silently reuse it).
-    const smvk::tour::FileNode* fn = matchFileNode(imageUri);
+    const tour::FileNode* fn = matchFileNode(imageUri);
     const bool srgb = fn ? (fn->colorspace == 0) : inferSrgb(imageIndex);
     // Host-backed sources can persist the conversion: `.ktx2` next to the
     // source, reused while fresher (avoids recooks; the editor promotes
@@ -697,7 +697,7 @@ smvk::TextureHandle SourceSceneImporter::loadTextureForImage(int imageIndex, int
     const std::string identity = textureSource->ResolveIdentity(img.uri);
     // File-node intent for this image (colorspace for conversion, sampler
     // override below); null when no file node covers it.
-    const smvk::tour::FileNode* fn = matchFileNode(img.uri);
+    const tour::FileNode* fn = matchFileNode(img.uri);
     // KTX2 passes through; anything else promotes a fresh `.ktx2`
     // sidecar or transcodes in-process (+caches the sidecar when
     // host-backed). Unconvertible sources fail loudly here in both
@@ -1444,7 +1444,7 @@ void SourceSceneImporter::preloadTextures() {
                     }
                 }
                 // A covering file node wins over the glTF sampler.
-                if (const smvk::tour::FileNode* fn = matchFileNode(p.uri))
+                if (const tour::FileNode* fn = matchFileNode(p.uri))
                     ApplyFileNodeSampler(samp, *fn);
                 cluster.RegisterTextureSampler(p.identity, samp);
                 cluster.SetTextureSource(p.identity, std::move(p.bytes));
@@ -1652,11 +1652,11 @@ std::string TextureConversionHash(const void* data, size_t size, bool srgb) {
 // it too and an out-of-line definition here made every engine consumer
 // order-dependent on linking source_import; see the header note.)
 
-smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfMaterialIndex) {
+tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfMaterialIndex) {
     if (gltfMaterialIndex < 0) {
         if (!defaultMaterialHandle.empty())
             return defaultMaterialHandle;
-        smvk::MaterialCreateInfo def{};
+        tour::MaterialCreateInfo def{};
         def.baseColorFactor = glm::vec4(1.0f);
         def.metallicFactor = 0.0f;
         def.roughnessFactor = 0.9f;
@@ -1664,8 +1664,8 @@ smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
         def.emissiveStrength = 1.0f;
         def.occlusionStrength = 1.0f;
         def.normalScale = 1.0f;
-        def.alphaMode = smvk::AlphaMode::Opaque;
-        def.shadingModel = smvk::ShadingModel::DefaultLit;
+        def.alphaMode = tour::AlphaMode::Opaque;
+        def.shadingModel = tour::ShadingModel::DefaultLit;
         def.alphaCutoff = 0.5f;
         def.doubleSided = false;
         defaultMaterialHandle = cluster.CreateMaterial(def);
@@ -1720,7 +1720,7 @@ smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     smvk::TextureHandle occlusionHandle = load(mat.occlusionTex, "occlusionTex");
     smvk::TextureHandle emissiveHandle = load(mat.emissiveTex, "emissiveTex");
 
-    smvk::MaterialCreateInfo ci{};
+    tour::MaterialCreateInfo ci{};
     ci.baseColorTexture = baseColorHandle;
     ci.metallicRoughnessTexture = metallicRoughHandle;
     ci.normalTexture = normalHandle;
@@ -1742,32 +1742,32 @@ smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.normalScale = mat.normalTex ? mat.normalTex->scaleOrStrength : 1.0f;
     // KHR_materials_unlit overrides shading model
     if (mat.unlit) {
-        ci.shadingModel = smvk::ShadingModel::Unlit;
+        ci.shadingModel = tour::ShadingModel::Unlit;
         // Alpha still handled via alphaMode
         switch (mat.alphaMode) {
         case GltfAlphaMode::Opaque:
-            ci.alphaMode = smvk::AlphaMode::Opaque;
+            ci.alphaMode = tour::AlphaMode::Opaque;
             break;
         case GltfAlphaMode::Mask:
-            ci.alphaMode = smvk::AlphaMode::Mask;
+            ci.alphaMode = tour::AlphaMode::Mask;
             break;
         case GltfAlphaMode::Blend:
-            ci.alphaMode = smvk::AlphaMode::Blend;
+            ci.alphaMode = tour::AlphaMode::Blend;
             break;
         }
     } else {
         switch (mat.alphaMode) {
         case GltfAlphaMode::Opaque:
-            ci.alphaMode = smvk::AlphaMode::Opaque;
-            ci.shadingModel = smvk::ShadingModel::DefaultLit;
+            ci.alphaMode = tour::AlphaMode::Opaque;
+            ci.shadingModel = tour::ShadingModel::DefaultLit;
             break;
         case GltfAlphaMode::Mask:
-            ci.alphaMode = smvk::AlphaMode::Mask;
-            ci.shadingModel = smvk::ShadingModel::Masked;
+            ci.alphaMode = tour::AlphaMode::Mask;
+            ci.shadingModel = tour::ShadingModel::Masked;
             break;
         case GltfAlphaMode::Blend:
-            ci.alphaMode = smvk::AlphaMode::Blend;
-            ci.shadingModel = smvk::ShadingModel::DefaultLit;
+            ci.alphaMode = tour::AlphaMode::Blend;
+            ci.shadingModel = tour::ShadingModel::DefaultLit;
             break;
         }
     }
@@ -1783,7 +1783,7 @@ smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     // only opaque materials may downgrade at distance - masked/blend stay
     // fully lit regardless. Tour authors can still program any material
     // either way (farVertexLit).
-    ci.allowFarVertexLit = deriveShaderLods_ && (ci.alphaMode == smvk::AlphaMode::Opaque);
+    ci.allowFarVertexLit = deriveShaderLods_ && (ci.alphaMode == tour::AlphaMode::Opaque);
 
     slot = cluster.CreateMaterial(ci);
     if (!modelUriBase.empty())
@@ -1793,7 +1793,7 @@ smvk::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     return slot;
 }
 
-smvk::WorldPageLightHandle SourceSceneImporter::getOrCreateLight(int gltfLightIndex,
+tour::WorldPageLightHandle SourceSceneImporter::getOrCreateLight(int gltfLightIndex,
                                                                  bool staticLight) {
     assert(gltfLightIndex >= 0);
     assert(static_cast<size_t>(gltfLightIndex) < sourceScene_.lights.size());
@@ -1955,14 +1955,14 @@ static smvk::source::Primitive DecodeGltfPrimitive(const tinygltf::Model& model,
 }
 
 // Renderer/asset preparation sees no parser-owned types or accessor layout.
-static smvk::MeshData SourcePrimitiveToMeshData(const smvk::source::Primitive& raw) {
-    smvk::MeshData data{};
+static tour::MeshData SourcePrimitiveToMeshData(const smvk::source::Primitive& raw) {
+    tour::MeshData data{};
     data.aabbMin = raw.aabbMin;
     data.aabbMax = raw.aabbMax;
     data.indices = raw.indices;
     data.vertices.reserve(raw.vertices.size());
     for (const auto& v : raw.vertices) {
-        smvk::MeshVertex out{};
+        tour::MeshVertex out{};
         out.pos = v.position;
         out.normal = v.normal;
         out.tangent = v.tangent;
@@ -1987,7 +1987,7 @@ static smvk::MeshData SourcePrimitiveToMeshData(const smvk::source::Primitive& r
 // Source skin weights are authoring floats; GPU packing remains a distinct
 // derivation step, preserving the same 4-influence normalization as before.
 static bool PackSourceSkinStream(const smvk::source::Primitive& primitive,
-                                 std::vector<smvk::PackedSkinInfluences>& out) {
+                                 std::vector<tour::PackedSkinInfluences>& out) {
     if (!primitive.hasSkinWeights || primitive.vertices.empty())
         return false;
     out.resize(primitive.vertices.size());
@@ -2274,7 +2274,7 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
         const glm::vec3 center = (mn + mx) * 0.5f;
         proxy.upload.vertices.resize(8);
         for (uint32_t i = 0; i < 8u; ++i) {
-            smvk::MeshVertex v{};
+            tour::MeshVertex v{};
             v.pos = c[i];
             v.color = glm::vec4(1.0f);
             v.texCoord = glm::vec2(0.0f);
@@ -2290,7 +2290,7 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
         // Single surface: the whole box (12 tris). The box is a shadow-only
         // proxy, so it shares the base mesh's material and needs no lightmap
         // chart.
-        proxy.upload.surfaces.push_back(smvk::Surface{0u, 36u, 0 /* baseVertex */});
+        proxy.upload.surfaces.push_back(tour::Surface{0u, 36u, 0 /* baseVertex */});
         proxy.localError = out.lodChain.empty() ? 0.5f * glm::length(mx - mn)
                                                 : out.lodChain.back().localError * 4.0f;
         proxy.relativeError = 1.0f; // maximally simplified
@@ -2324,7 +2324,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
         bool haveMeshlets = false;
     };
     std::vector<Slot> slots;
-    std::vector<smvk::MeshData> uploads;
+    std::vector<tour::MeshData> uploads;
     for (size_t m = 0; m < meshDerived_.size(); ++m) {
         auto& prims = meshDerived_[m];
         for (size_t p = 0; p < prims.size(); ++p) {
@@ -2388,7 +2388,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
         return;
 
     // ONE batch upload (the GPU bulk-copy path, or the offline per-mesh loop).
-    std::vector<smvk::WorldPageStaticMeshHandle> handles = cluster.UploadMeshes(uploads);
+    std::vector<tour::WorldPageStaticMeshHandle> handles = cluster.UploadMeshes(uploads);
     if (handles.size() != uploads.size()) {
         // All-or-nothing batch failure (GPU mode rejects the whole batch).
         meshOverflow_ = true;
@@ -2401,7 +2401,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
     // inline). Offline mode reports a per-mesh overflow as an empty handle.
     for (size_t i = 0; i < slots.size(); ++i) {
         const Slot& s = slots[i];
-        const smvk::WorldPageStaticMeshHandle h = handles[i];
+        const tour::WorldPageStaticMeshHandle h = handles[i];
         if (h.empty()) {
             meshOverflow_ = true;
             ++meshOverflowCount_;
@@ -2416,7 +2416,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
                     const smvk::CookedMeshlets& cooked =
                         meshDerived_[size_t(s.mesh)][size_t(s.prim)].cooked;
                     cluster.RegisterMeshMeshlets(smvk::StringViewT(s.uri), cooked);
-                    if (smvk::StaticMesh* mm = cluster.staticMeshes.get(h))
+                    if (tour::StaticMesh* mm = cluster.staticMeshes.get(h))
                         mm->meshlets = cooked;
                 }
             }
@@ -2425,7 +2425,7 @@ void SourceSceneImporter::uploadPreparedMeshes() {
             cluster.RegisterMeshLod(smvk::StringViewT(s.uri), s.lod);
             if (s.haveMeshlets) {
                 cluster.RegisterMeshMeshlets(smvk::StringViewT(s.uri), s.meshlets);
-                if (smvk::StaticMesh* mm = cluster.staticMeshes.get(h))
+                if (tour::StaticMesh* mm = cluster.staticMeshes.get(h))
                     mm->meshlets = s.meshlets;
             }
         }
@@ -2435,14 +2435,14 @@ void SourceSceneImporter::uploadPreparedMeshes() {
     // copies) — the old per-mesh path released each after its upload.
     for (auto& prims : meshDerived_)
         for (auto& d : prims) {
-            d.data = smvk::MeshData{};
+            d.data = tour::MeshData{};
             d.cooked = smvk::CookedMeshlets{};
             d.lodChain.clear();
             d.lodChain.shrink_to_fit();
         }
 }
 
-smvk::WorldPageStaticMeshHandle SourceSceneImporter::getOrCreateMesh(int gltfMeshIndex,
+tour::WorldPageStaticMeshHandle SourceSceneImporter::getOrCreateMesh(int gltfMeshIndex,
                                                                      int primitiveIndex) {
     assert(gltfMeshIndex >= 0);
     assert(static_cast<size_t>(gltfMeshIndex) < sourceScene_.meshes.size());
@@ -2807,7 +2807,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
     // wins when the definition is shared.
     const int gltfNodeLight = sourceNode.light;
     if (gltfNodeLight >= 0 && gltfNodeLight < (int)sourceScene_.lights.size()) {
-        const smvk::WorldPageLightHandle h =
+        const tour::WorldPageLightHandle h =
             getOrCreateLight(gltfNodeLight, sourceNode.staticLight);
         if (h.valid())
             SetLight(cluster.m_hierarchy, (uint32_t)groupNode, h.index());
@@ -2830,7 +2830,7 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
                         /*dedupe=*/false);
             cluster.m_hierarchy.localTransform[primNode] = glm::mat4(1.0f);
             cluster.m_hierarchy.globalTransform[primNode] = glm::mat4(1.0f);
-            const smvk::WorldPageStaticMeshHandle primMesh =
+            const tour::WorldPageStaticMeshHandle primMesh =
                 getOrCreateMesh(sourceNode.mesh, primIndex);
             SetMesh(cluster.m_hierarchy, primNode, primMesh.index());
             SetMaterial(
@@ -2886,7 +2886,7 @@ int SourceSceneImporter::BuildSkinData() {
     // The cluster Skeleton: the FIRST skin wins (documented above).
     if (!cluster.hasSkeleton) {
         const smvk::source::Skin& skin = sourceScene_.skins[size_t(skinRefs_[0].skinIndex)];
-        smvk::touranim::Skeleton& sk = cluster.skeleton;
+        tour::Skeleton& sk = cluster.skeleton;
         sk.joints.clear();
         sk.inverseBind.clear();
         sk.joints.reserve(skin.joints.size());
@@ -2967,8 +2967,8 @@ int SourceSceneImporter::BuildSkinData() {
         // already rode OptimizeMeshData's vertex remap, so it is in
         // FINAL vertex order - prefer it. The accessor-order pack is the
         // fallback for an unoptimized mesh (no reorder => the orders agree).
-        std::vector<smvk::PackedSkinInfluences> stream;
-        if (const std::vector<smvk::PackedSkinInfluences>* existing =
+        std::vector<tour::PackedSkinInfluences> stream;
+        if (const std::vector<tour::PackedSkinInfluences>* existing =
                 cluster.GetRetainedSkinStream(r.mesh);
             existing && !existing->empty()) {
             stream = *existing;
@@ -3173,8 +3173,8 @@ bool ReadTourTextAt(const std::string& tourPath, const smvk::OverlayVfs* vfs, st
 // the reference resolution (its primary consumer) + the helpers it shares
 // (ReferenceTourPathFor / the anonymous-namespace block above).
 size_t BuildFromMeshAsset(
-    smvk::WorldPage& cluster,
-    smvk::TextureStreamer* streamer,
+    tour::WorldPage& cluster,
+    tour::TextureStreamer* streamer,
     const smvk::assets::MeshAsset& asset,
     const smvk::assets::AssetManifest& manifest,
     const std::string& meshBaseUri,
@@ -3190,8 +3190,8 @@ size_t BuildFromMeshAsset(
     // bindings below differ per reference. An instanced scene (N `source`
     // lines naming one .geometry) reuses the first build instead of
     // re-uploading the geometry N times.
-    std::vector<smvk::WorldPageStaticMeshHandle> handles;
-    std::unordered_map<std::string, smvk::WorldPageMaterialHandle> matOf;
+    std::vector<tour::WorldPageStaticMeshHandle> handles;
+    std::unordered_map<std::string, tour::WorldPageMaterialHandle> matOf;
     const bool reused = reuseCache && reuseCache->find(cacheKey) != reuseCache->end();
     if (reused) {
         const BuiltMeshCacheEntry& entry = reuseCache->find(cacheKey)->second;
@@ -3201,14 +3201,14 @@ size_t BuildFromMeshAsset(
         // 1) Geometry uploads (base blobs + LOD sibling blobs, AoS via the
         // inverse pack — UploadMesh handles cook + GPU + streaming).
         auto makeUpload = [](const smvk::assets::MeshAsset::Geometry& g) {
-            smvk::MeshData up{};
+            tour::MeshData up{};
             up.vertices.resize(g.positions.size());
             // Uncharted blobs carry NO lightmap stream (count-gated on disk);
             // the unpack uses an all-uncharted record for those (the inverse
             // pack's sentinel round-trips to chartId 0xFFFFFFFF anyway).
-            const smvk::PackedVertexLightmap lmNone{};
+            const tour::PackedVertexLightmap lmNone{};
             for (size_t v = 0; v < g.positions.size(); ++v)
-                smvk::UnpackMeshVertex(g.positions[v],
+                tour::UnpackMeshVertex(g.positions[v],
                                        g.shading[v],
                                        !g.lightmap.empty() ? g.lightmap[v] : lmNone,
                                        up.vertices[v]);
@@ -3224,13 +3224,13 @@ size_t BuildFromMeshAsset(
             // hidden proxy upload below.
             if (!g.impostorIndices.empty()) {
                 up.impostorPositions.reserve(g.impostorPositions.size());
-                for (const smvk::PackedVertexPosition& p : g.impostorPositions)
+                for (const tour::PackedVertexPosition& p : g.impostorPositions)
                     up.impostorPositions.push_back(p.pos);
                 up.impostorIndices = g.impostorIndices;
             }
             return up;
         };
-        std::vector<smvk::MeshData> uploads;
+        std::vector<tour::MeshData> uploads;
         uploads.reserve(asset.geometry.size());
         for (const auto& g : asset.geometry)
             uploads.push_back(makeUpload(g));
@@ -3319,7 +3319,7 @@ size_t BuildFromMeshAsset(
     // 3) Materials in FIRST-USE order over the node-sorted instances
     // (matches the import's creation order; tour material indices stay
     // stable). GUID -> the manifest entry -> the .material sibling.
-    auto materialFor = [&](const std::string& guid) -> smvk::WorldPageMaterialHandle {
+    auto materialFor = [&](const std::string& guid) -> tour::WorldPageMaterialHandle {
         if (guid.empty())
             return {};
         auto it = matOf.find(guid);
@@ -3341,7 +3341,7 @@ size_t BuildFromMeshAsset(
         if (!smvk::assets::LoadMaterialAssetText(
                 std::string(bytes->begin(), bytes->end()), m, merr))
             return {};
-        smvk::MaterialCreateInfo info{};
+        tour::MaterialCreateInfo info{};
         info.baseColorFactor = m.info.baseColorFactor;
         info.emissiveFactor = m.info.emissiveFactor;
         info.emissiveStrength = m.info.emissiveStrength;
@@ -3356,9 +3356,9 @@ size_t BuildFromMeshAsset(
         // fully opaque. Derive like the direct glTF import does (the
         // alphaMode mapping at getOrCreateMaterial): Mask + DefaultLit ->
         // Masked. An explicitly-authored Unlit/Masked shading wins.
-        info.shadingModel = (m.info.alphaMode == smvk::AlphaMode::Mask &&
-                             m.info.shadingModel == smvk::ShadingModel::DefaultLit)
-                                ? smvk::ShadingModel::Masked
+        info.shadingModel = (m.info.alphaMode == tour::AlphaMode::Mask &&
+                             m.info.shadingModel == tour::ShadingModel::DefaultLit)
+                                ? tour::ShadingModel::Masked
                                 : m.info.shadingModel;
         info.alphaMode = m.info.alphaMode;
         info.alphaCutoff = m.info.alphaCutoff;
@@ -3380,7 +3380,7 @@ size_t BuildFromMeshAsset(
         loadTex(m.occlusion, info.occlusionTexture);
         loadTex(m.emissiveTex, info.emissiveTexture);
         info.diffuse = info.baseColorTexture; // legacy alias
-        smvk::WorldPageMaterialHandle h = cluster.CreateMaterial(info);
+        tour::WorldPageMaterialHandle h = cluster.CreateMaterial(info);
         if (!h.empty()) {
             cluster.RegisterMaterialUri("asset://" + guid, h);
             matOf.emplace(guid, h);
@@ -3391,7 +3391,7 @@ size_t BuildFromMeshAsset(
     // 4) Registry: URIs (the derivation's fragments, re-based on the
     // .mesh path so cooks address identically) + meshlets + LOD chains.
     // GLOBAL per source: registered once on the first build, reused after.
-    std::vector<smvk::WorldPageStaticMeshHandle> baseHandles;
+    std::vector<tour::WorldPageStaticMeshHandle> baseHandles;
     if (reused) {
         baseHandles.assign(handles.begin(),
                            handles.begin() +
@@ -3399,7 +3399,7 @@ size_t BuildFromMeshAsset(
     } else {
         size_t up = 0;
         for (size_t gi = 0; gi < asset.geometry.size(); ++gi) {
-            const smvk::WorldPageStaticMeshHandle h = handles[up++];
+            const tour::WorldPageStaticMeshHandle h = handles[up++];
             const smvk::assets::MeshAsset::Geometry& g = asset.geometry[gi];
             const std::string uri =
                 smvk::MakeSubUri(meshBaseUri,
@@ -3425,7 +3425,7 @@ size_t BuildFromMeshAsset(
         }
         for (size_t gi = 0; gi < asset.lodChains.size(); ++gi) {
             for (const auto& s : asset.lodChains[gi]) {
-                const smvk::WorldPageStaticMeshHandle h = handles[up++];
+                const tour::WorldPageStaticMeshHandle h = handles[up++];
                 const std::string baseUri =
                     smvk::MakeSubUri(meshBaseUri, asset.geometry[gi].uriFragment).Str();
                 const std::string sibUri =
@@ -3459,14 +3459,14 @@ size_t BuildFromMeshAsset(
             const smvk::assets::MeshAsset::Geometry& g = asset.geometry[gi];
             if (g.impostorPositions.empty() || g.impostorIndices.empty() || cluster.IsOfflineMode())
                 continue;
-            smvk::MeshData proxyUp{};
+            tour::MeshData proxyUp{};
             proxyUp.vertices.resize(g.impostorPositions.size());
             for (size_t v = 0; v < g.impostorPositions.size(); ++v)
                 proxyUp.vertices[v].pos = g.impostorPositions[v].pos;
             proxyUp.indices = g.impostorIndices;
             proxyUp.aabbMin = g.aabbMin;
             proxyUp.aabbMax = g.aabbMax;
-            const smvk::WorldPageStaticMeshHandle proxyHandle = cluster.UploadMesh(proxyUp);
+            const tour::WorldPageStaticMeshHandle proxyHandle = cluster.UploadMesh(proxyUp);
             if (!proxyHandle.empty())
                 cluster.RegisterImpostorProxy(baseHandles[gi], proxyHandle);
         }
@@ -3520,7 +3520,7 @@ size_t BuildFromMeshAsset(
     // already rode the uploads (makeUpload); stamp the runtime-side map +
     // the skinned flags for the draw path.
     if (asset.hasSkeleton) {
-        smvk::touranim::Skeleton& sk = cluster.skeleton;
+        tour::Skeleton& sk = cluster.skeleton;
         sk = asset.skeleton;
         bool badJoint = false;
         for (uint32_t& j : sk.joints) {
@@ -3535,7 +3535,7 @@ size_t BuildFromMeshAsset(
         else
             badJoint = true;
         if (badJoint) {
-            cluster.skeleton = smvk::touranim::Skeleton{};
+            cluster.skeleton = tour::Skeleton{};
             cluster.hasSkeleton = false;
             std::fprintf(stderr,
                          "[Skin] .geometry skeleton joint maps outside the"
@@ -3546,7 +3546,7 @@ size_t BuildFromMeshAsset(
                 if (!asset.geometry[gi].skin.empty())
                     cluster.SetMeshSkinStream(
                         baseHandles[gi],
-                        std::vector<smvk::PackedSkinInfluences>(asset.geometry[gi].skin));
+                        std::vector<tour::PackedSkinInfluences>(asset.geometry[gi].skin));
             }
         }
     }
@@ -3557,7 +3557,7 @@ size_t BuildFromMeshAsset(
             continue;
         const uint32_t n = uint32_t(mapped[inst.node]);
         SetMesh(scene, n, baseHandles[inst.geometry].index());
-        smvk::WorldPageMaterialHandle mh = materialFor(inst.materialGuid);
+        tour::WorldPageMaterialHandle mh = materialFor(inst.materialGuid);
         if (!mh.empty())
             SetMaterial(scene, n, mh.index());
         // Already marked when the mapped node was created above; mesh/material
@@ -3566,14 +3566,14 @@ size_t BuildFromMeshAsset(
     for (const auto& l : asset.lights) {
         if (l.node == 0 || l.node >= asset.nodes.size())
             continue;
-        smvk::WorldPageLightHandle h = cluster.CreateLight(l.def);
+        tour::WorldPageLightHandle h = cluster.CreateLight(l.def);
         if (!h.empty())
             SetLight(scene, uint32_t(mapped[l.node]), h.index());
     }
     for (const auto& c : asset.cameras) {
         if (c.node == 0 || c.node >= asset.nodes.size())
             continue;
-        smvk::WorldPageCameraHandle h = cluster.CreateCamera(c.def);
+        tour::WorldPageCameraHandle h = cluster.CreateCamera(c.def);
         if (!h.empty())
             SetCamera(scene, uint32_t(mapped[c.node]), h.index());
     }
@@ -3584,11 +3584,11 @@ size_t BuildFromMeshAsset(
     return asset.nodes.size() - 1;
 }
 
-size_t ApplySceneReferences(smvk::WorldPage& cluster,
-                            const smvk::tour::Doc& doc,
+size_t ApplySceneReferences(tour::WorldPage& cluster,
+                            const tour::Doc& doc,
                             const std::string& ownerBaseDir,
                             smvk::ResourceManager* ctx,
-                            smvk::TextureStreamer* streamer,
+                            tour::TextureStreamer* streamer,
                             const smvk::OverlayVfs* vfs,
                             const smvk::MeshOptConfig& meshOpt,
                             const smvk::MeshletConfig& meshlets,
@@ -3597,12 +3597,12 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                             std::vector<std::string>* outIssues,
                             std::vector<std::string>* outResolvedSources,
                             bool autoKtx,
-                            const std::vector<smvk::tour::FileNode>* fileNodes,
+                            const std::vector<tour::FileNode>* fileNodes,
                             SourceArtifactCache* artifactCache,
                             SourceGuidResolver* guidResolver,
                             std::vector<SourceImportImage>* outImages,
                             const std::string& contentRoot,
-                            std::vector<std::unique_ptr<smvk::WorldPage>>* outPartPages,
+                            std::vector<std::unique_ptr<tour::WorldPage>>* outPartPages,
                             std::vector<std::string>* outPartSceneNames) {
     (void)ctx;
     auto issue = [&](const std::string& msg) {
@@ -3655,7 +3655,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
     if (doc.references.empty())
         return 0;
     struct Level {
-        smvk::tour::Doc doc;            // owning copy (nested docs parsed fresh)
+        tour::Doc doc;            // owning copy (nested docs parsed fresh)
         std::string baseDir;            // resolve relative sources against this
         std::vector<std::string> chain; // normalized sources up the chain
         std::string nsPrefix;           // reference-namespace chain ("a:b:")
@@ -3717,7 +3717,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             // source is an authored scene: parse it now; its `source`
             // gltf (resolved against the tour's dir first) is what gets
             // imported below, then its commands replay with offsets.
-            smvk::tour::Doc refTour;
+            tour::Doc refTour;
             bool haveRefTour = false;
             std::string refTourDir;
             std::string modelSource = r.source;
@@ -3854,7 +3854,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     continue;
                 }
                 std::string tourErr;
-                if (!smvk::tour::LoadTourFromString(tourText, refTour, tourErr)) {
+                if (!tour::LoadTourFromString(tourText, refTour, tourErr)) {
                     const std::string m = "[References] tour parse failed '" + tourResolved +
                                           "': " + tourErr + " (skipped)";
                     std::cerr << m << "\n";
@@ -3876,7 +3876,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     // scene root (isRoot -> parent 0), which would
                     // duplicate the subtree with no placement.
                     for (size_t ri = 0; ri < refTour.references.size(); ++ri) {
-                        const smvk::tour::ReferenceCmd& rr = refTour.references[ri];
+                        const tour::ReferenceCmd& rr = refTour.references[ri];
                         if (rr.root && !rr.source.empty()) {
                             refTour.source = rr.source;
                             refTour.references.erase(refTour.references.begin() +
@@ -4316,7 +4316,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     // and register it beside the main cluster (the authoring
                     // layer stays agnostic; the runtime world fold covers every
                     // cluster). The reference frame anchors the own root.
-                    auto ownCluster = std::make_unique<smvk::WorldPage>(nullptr);
+                    auto ownCluster = std::make_unique<tour::WorldPage>(nullptr);
                     ownCluster->SetOfflineMode(true);
                     ownCluster->m_hierarchy.namesStripped = cluster.m_hierarchy.namesStripped;
                     addNode(ownCluster->m_hierarchy, -1, 0);
@@ -4428,7 +4428,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                         ++warnings;
                         continue;
                     }
-                    auto partCluster = std::make_unique<smvk::WorldPage>(nullptr);
+                    auto partCluster = std::make_unique<tour::WorldPage>(nullptr);
                     partCluster->SetOfflineMode(true);
                     partCluster->m_hierarchy.namesStripped = cluster.m_hierarchy.namesStripped;
                     addNode(partCluster->m_hierarchy, -1, 0); // part scene root
@@ -4491,27 +4491,27 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             const uint32_t subtreeBase = uint32_t(ph) + 1u;
             const uint32_t matBase = matBaseBefore;
             if (haveRefTour && !refTour.commands.empty()) {
-                smvk::tour::Doc sub;
+                tour::Doc sub;
                 sub.commands.reserve(refTour.commands.size());
                 for (const auto& c : refTour.commands) {
-                    smvk::tour::Command t = c;
-                    const bool refAddr = (t.verb == smvk::tour::Verb::SetLightAttr) &&
-                                         ((t.node & smvk::tour::kCreateLightRefBase) != 0);
+                    tour::Command t = c;
+                    const bool refAddr = (t.verb == tour::Verb::SetLightAttr) &&
+                                         ((t.node & tour::kCreateLightRefBase) != 0);
                     if (!refAddr)
                         t.node += subtreeBase;
-                    if (t.verb == smvk::tour::Verb::Parent)
+                    if (t.verb == tour::Verb::Parent)
                         t.node2 += subtreeBase;
                     // NOTE: CreateLight.node2 is the shadow bit, not a
                     // node — only .node (the parent) shifts.
-                    if (t.verb == smvk::tour::Verb::AssignMaterial ||
-                        t.verb == smvk::tour::Verb::SetMatAttr)
+                    if (t.verb == tour::Verb::AssignMaterial ||
+                        t.verb == tour::Verb::SetMatAttr)
                         t.material += matBase;
                     sub.commands.push_back(std::move(t));
                 }
                 sub.overrides.reserve(refTour.overrides.size());
                 for (const auto& o : refTour.overrides) {
-                    smvk::tour::OverrideRule rule = o;
-                    if (rule.attr == smvk::tour::OverrideAttr::Material)
+                    tour::OverrideRule rule = o;
+                    if (rule.attr == tour::OverrideAttr::Material)
                         rule.material += matBase;
                     sub.overrides.push_back(std::move(rule));
                 }
@@ -4520,7 +4520,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                 // reference keeps its geometry + every valid edit).
                 std::vector<std::string> replayWarns;
                 std::string replayErr;
-                if (!smvk::tour::ApplyTourToCluster(
+                if (!tour::ApplyTourToCluster(
                         cluster, sub, &replayWarns, &replayErr, false)) {
                     const std::string m = "[References] tour replay failed for '" + resolved +
                                           "': " + replayErr + " (geometry kept)";
@@ -4599,8 +4599,8 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
             // and its source's nested references were already followed by the
             // prototype, so it must not re-queue them.
             if (!skipSubtree) {
-                const smvk::tour::Doc* nestedDoc = nullptr;
-                smvk::tour::Doc siblingTour;
+                const tour::Doc* nestedDoc = nullptr;
+                tour::Doc siblingTour;
                 if (haveRefTour) {
                     nestedDoc = &refTour;
                 } else if (!isRoot && !partitioned) {
@@ -4609,7 +4609,7 @@ size_t ApplySceneReferences(smvk::WorldPage& cluster,
                     std::string tourText;
                     if (ReadTourTextAt(tourPath, vfs, tourText)) {
                         std::string err;
-                        if (smvk::tour::LoadTourFromString(tourText, siblingTour, err) &&
+                        if (tour::LoadTourFromString(tourText, siblingTour, err) &&
                             !siblingTour.references.empty()) {
                             nestedDoc = &siblingTour;
                         } else if (!err.empty()) {

@@ -82,7 +82,7 @@ constexpr float kCensusMirrorRoughness = 0.15f; // census display: r <= 0.15 -> 
 // bits 0..6, metal bit 7. Masked (cutout) materials classify like
 // anyone else: Main's alpha-tested FS discards the holes, which reverts
 // their stencil writes (the old whole-draw zeroing, per-pixel instead).
-inline uint8_t ReceiverRef(const MaterialValues& values) {
+inline uint8_t ReceiverRef(const ::tour::MaterialValues& values) {
     const float roughness = std::min(std::max(values.params.z, 0.0f), 1.0f);
     uint8_t ref = static_cast<uint8_t>(roughness * static_cast<float>(kRoughnessMaxValue) + 0.5f);
     if (values.params.y >= kMetalThreshold)

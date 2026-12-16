@@ -70,7 +70,7 @@
 // spell RHI names unqualified; the header-level broad imports are GONE
 // (R6), so this TU carries its own contained using-directive — the
 // documented pattern (qualify in headers, TU-local using-directives in
-// .cpps). Qualify opportunistically; retire with the App impl/bridge
+// .cpps). Qualify opportunistically; retire with the ::tour::App impl/bridge
 // (todo 8.5).
 using namespace ::smvk;
 
@@ -218,7 +218,7 @@ CommandBufferPool* GetThreadLocalPool(uint32_t qfi, VkDevice dev, const Submitte
     auto it = t_commandPools.find(key);
     if (it != t_commandPools.end())
         return it->second;
-    auto* p = mem::ProcessAllocator().Create<CommandBufferPool>();
+    auto* p = ::tour::ProcessAllocator().Create<CommandBufferPool>();
     p->init(dev, qfi);
     t_commandPools[key] = p;
     {
@@ -235,9 +235,9 @@ namespace {
 // (rewound wholesale at the next DrawFrame via ResetFrameArena). The
 // vectors die at scope end — never live across the frame boundary —
 // so the rewind is always safe (see mem::memory.h reset discipline).
-template <typename T> smvk::mem::FrameVector<T> MakeFrameScratchVec() {
-    return smvk::mem::FrameVector<T>{
-        smvk::mem::LinearAllocatorSTL<T>{&smvk::mem::FrameAllocator()}};
+template <typename T> tour::FrameVector<T> MakeFrameScratchVec() {
+    return tour::FrameVector<T>{
+        tour::LinearAllocatorSTL<T>{&tour::FrameAllocator()}};
 }
 
 inline bool is_aligned4(uint32_t v) {
@@ -3362,7 +3362,7 @@ bool smvk::VulkanCore::Init() {
         }
 
         // Optick GPU timelines need the device + graphics queue + volk dispatch.
-        smvk::profiler::InitBackendGpuTimelinesImpl();
+        tour::profiler::InitBackendGpuTimelinesImpl();
     };
 
     return true;
@@ -3378,11 +3378,11 @@ inline smvk::VulkanCore::~VulkanCore() {
                     "~VulkanCore, proceeding with teardown\n");
         }
     }
-    // Cover failures before normal App::Shutdown as well.
+    // Cover failures before normal ::tour::App::Shutdown as well.
     if (g_platformOwner.load())
         DlssShutdown();
     tour::aftermath::Shutdown();
-    smvk::profiler::Shutdown();
+    tour::profiler::Shutdown();
     if (device_ != VK_NULL_HANDLE) {
         std::lock_guard<std::mutex> lock(g_allPoolsMutex);
         for (auto& [key, pools] : g_allPools) {
@@ -3434,15 +3434,15 @@ inline smvk::VulkanCore::~VulkanCore() {
     g_shaderDemoteToHelperInvocation = false;
     g_fillModeNonSolid = false;
     std::strcpy(g_activeDeviceName, "unknown");
-    // App owns loader finalization. Direct RHI callers own their own Volk.
+    // ::tour::App owns loader finalization. Direct RHI callers own their own Volk.
     g_coreActive.store(false);
 }
-smvk::mem::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
+tour::LinearPtr<smvk::VulkanCore> smvk::CreateVulkanCoreWithWindow(
     smvk::VulkanCore::CoreConfiguration config,
     SDL_Window* window) {
     assert(window != nullptr && "window was nullptr!");
 
-    auto unique = smvk::mem::MakeProcess<VulkanCore>(config);
+    auto unique = tour::MakeProcess<VulkanCore>(config);
     auto core = unique.get();
 
     core->CreateInstance();
@@ -3543,11 +3543,11 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     }
     VK_CHECK(vmaCreateAllocator(&allocatorCreateInfo, &m_allocator));
 
-    m_submitter = smvk::mem::ProcessAllocator().Create<Submitter>(
+    m_submitter = tour::ProcessAllocator().Create<Submitter>(
         *core_, core_->indices.graphicsFamily.value());
     if (core_->indices.transferFamily &&
         core_->indices.transferFamily.value() != core_->indices.graphicsFamily.value()) {
-        m_transferSubmitter = smvk::mem::ProcessAllocator().Create<Submitter>(
+        m_transferSubmitter = tour::ProcessAllocator().Create<Submitter>(
             *core_, core_->indices.transferFamily.value());
     } else {
         // Single-queue devices: uploads ride the graphics queue. All
@@ -3560,7 +3560,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
             core_->indices.computeFamily.value_or(core_->indices.graphicsFamily.value());
         if (computeFam != core_->indices.graphicsFamily.value()) {
             m_computeSubmitter =
-                smvk::mem::ProcessAllocator().Create<Submitter>(*core_, computeFam);
+                tour::ProcessAllocator().Create<Submitter>(*core_, computeFam);
         } else {
             // No dedicated compute queue: blur still records as compute
             // work, submitted on graphics (emulated async, still pipelined).
@@ -3609,14 +3609,14 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
 #if true
     // m_hostImageCopySupported = false;
 #endif
-    m_streamer = smvk::mem::MakeProcess<UploadStreamer>(this, m_transferSubmitter, m_submitter);
-    m_streamer->init(smvk::mem::config::Runtime().streamerTotalBudget);
+    m_streamer = tour::MakeProcess<UploadStreamer>(this, m_transferSubmitter, m_submitter);
+    m_streamer->init(tour::config::Runtime().streamerTotalBudget);
 
     // this->m_hostImageCopySupported = false;
 
     // SamplerCache – owns up to smvk::limits::MaxSamplers deduplicated VkSamplers.
     // Like VulkanPipelineCache, key (SamplerCreateInfo) → stable index.
-    samplerCache_ = smvk::mem::MakeProcess<VulkanSamplerCache>(this);
+    samplerCache_ = tour::MakeProcess<VulkanSamplerCache>(this);
     // Populate default slots: 0 = regular, 1 = shadow comparison,
     // 2 = linear clamp-to-edge (lightmap atlases + 3D probe volumes:
     // both interpolate amplitudes that must never wrap across borders).
@@ -3670,7 +3670,7 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // buffer to keep the immutable descriptor layout valid — the shaders never
     // read it (every draw carries lmChunk == 0xFFFFFFFF after the load no-op).
     if (!staticVertexFmtHeap.m_staticVertexLightmapBuffer.valid()) {
-        const uint64_t bytes = mem::config::Runtime().staticLightmapHeap;
+        const uint64_t bytes = ::tour::config::Runtime().staticLightmapHeap;
         const VkDeviceSize stubBytes = bytes ? bytes : 16;
         staticVertexFmtHeap.m_staticVertexLightmapBuffer =
             CreateBuffer(stubBytes, BufferType_Storage, "static vertex lightmap").release();
@@ -3973,7 +3973,7 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
         m_streamer->destroy();
         m_streamer.reset();
     }
-    // Unconditional drain: resources freed during Shutdown (after the last
+    // Unconditional drain: resources freed during ::tour::profiler::Shutdown (after the last
     // ProcessDeferrredTasks) plus the static buffers below must still be
     // released. Device is idle, and Flush never queries semaphores, so this is
     // safe even though the swapchain timeline is already gone (member order).
@@ -4132,8 +4132,8 @@ bool smvk::UploadStreamer::init(VkDeviceSize ringCapacity) {
     // Total budget split across shards; each thread lazily creates its own
     // ring on first upload so unused shards cost nothing.
     ringCapacityPerThread_ = ringCapacity / 8;
-    if (ringCapacityPerThread_ < smvk::mem::config::Runtime().stagingRingPerThread)
-        ringCapacityPerThread_ = smvk::mem::config::Runtime().stagingRingPerThread;
+    if (ringCapacityPerThread_ < tour::config::Runtime().stagingRingPerThread)
+        ringCapacityPerThread_ = tour::config::Runtime().stagingRingPerThread;
     return ensureShardRing(states_[0]);
 }
 bool smvk::UploadStreamer::ensureRing(ThreadUploadState& ust,
@@ -4460,7 +4460,7 @@ smvk::UploadRequest smvk::UploadStreamer::requestBuffer(BufferHandle dst,
         size > dstBuf->size - dstOffset)
         return {};
     const uint32_t shard = CurrentPoolShard();
-    if (shard >= kNumPoolShards)
+    if (shard >= ::tour::config::kNumPoolShards)
         return {};
     ThreadUploadState& st = states_[shard];
     if (dstBuf->isMappable()) {
@@ -4485,7 +4485,7 @@ smvk::UploadRequest smvk::UploadStreamer::requestBuffer(BufferHandle dst,
     return {alreadySubmitted ? UploadStatus::Submitted : UploadStatus::Recorded, {shard, seq, 0}};
 }
 smvk::UploadStatus smvk::UploadStreamer::pollUpload(UploadTicket ticket) const noexcept {
-    if (!ticket || ticket.shard >= kNumPoolShards)
+    if (!ticket || ticket.shard >= ::tour::config::kNumPoolShards)
         return UploadStatus::Invalid;
     if (ticket.queue > 1)
         return UploadStatus::Invalid;
@@ -6608,18 +6608,18 @@ bool smvk::VulkanResourceManager::EnsureReadbackStaging(VkDeviceSize size) {
     // Sizes centralized in mem::config (single place to resize). Growth
     // failures crash per the OOM policy — a download that silently returns
     // false would hand uninitialized pixels to the caller.
-    if (size > smvk::mem::config::Runtime().readbackStagingMax) {
+    if (size > tour::config::Runtime().readbackStagingMax) {
         std::fprintf(stderr,
                      "[OOM] readback staging request %llu bytes exceeds cap %llu bytes. "
                      "No recovery — aborting.\n",
                      (unsigned long long)size,
-                     (unsigned long long)smvk::mem::config::Runtime().readbackStagingMax);
+                     (unsigned long long)tour::config::Runtime().readbackStagingMax);
         std::fflush(stderr);
         std::abort();
     }
     if (!m_readbackStaging.empty() && m_readbackStagingSize >= size)
         return true;
-    VkDeviceSize want = smvk::mem::config::Runtime().readbackStagingMin;
+    VkDeviceSize want = tour::config::Runtime().readbackStagingMin;
     while (want < size)
         want *= 2;
     // HOST_ACCESS_RANDOM: the CPU READS this buffer (copy results), so
@@ -7140,7 +7140,7 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     if (allocRes != VK_SUCCESS) {
         // Report the failure as an smvk::Error + an actionable message (image
         // name, dimensions, format, samples, layers + an approximate byte
-        // size) instead of a bare VkResult: the App's handler surfaces it, the
+        // size) instead of a bare VkResult: the ::tour::App's handler surfaces it, the
         // default aborts. The common OOM cause is an over-large shadow/EVSM
         // cascade atlas or render scale.
         const FormatInfo fmt = getFormatInfo(vkCI.format);
@@ -7437,7 +7437,7 @@ void smvk::SetTargetHeapAliasing(bool on) {
             }
         }
         VkDeviceSize size =
-            smvk::mem::config::Runtime().targetHeapBlock; // ladder: halves down to the request
+            tour::config::Runtime().targetHeapBlock; // ladder: halves down to the request
         VkDeviceSize allocSize = 0;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         while (true) {
@@ -7673,7 +7673,7 @@ void OnResourceExhaustion(const char* site) {
     std::abort();
 }
 // Fatal-error report path (the RHI reports a code + message here INSTEAD of
-// printing). The App-installed handler surfaces it; the default aborts.
+// printing). The ::tour::App-installed handler surfaces it; the default aborts.
 void SetFatalErrorHandler(FatalErrorHandler handler) {
     g_fatalErrorHandler = handler;
 }
@@ -7807,10 +7807,10 @@ Error FromVkResult(int32_t vkResult) {
 
     // The bindless pool is intentionally also our descriptor-slot allocator.
     // NOTE (sharded pools): handle.index() is the global sharded index
-    // (shard * kShardCapacity + local). It doubles as the descriptor-array
+    // (shard * ::tour::config::kShardCapacity + local). It doubles as the descriptor-array
     // slot, so it must stay below MaxTextures – guaranteed by the
     // static_assert at the pool/descriptor integration (vulkan_impl.h:
-    // smvk::limits::MaxTextures >= kShardedMaxSize); this runtime check
+    // smvk::limits::MaxTextures >= ::tour::config::kShardedMaxSize); this runtime check
     // stays as a loud failure instead of corrupting writes.
     resource->descriptorIndex = handle.index();
     assert(resource->descriptorIndex < smvk::limits::MaxTextures &&
@@ -8659,7 +8659,7 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     // the exact hitch this pipeline is built to never have, so the v4
     // cook contract guarantees GPU-ready BCn payloads in SHIPPED paks
     // (see CookTexturePayload: per-semantic BCn pre-transcode at cook,
-    // pink error texture on failure). The TextureStreamer ENFORCES the
+    // pink error texture on failure). The ::tour::TextureStreamer ENFORCES the
     // policy (see its config): cooked runs refuse Basis payloads up
     // front (pink error texture + pinned entry), authoring hosts (the
     // editor — clusters stash SOURCE bytes by design) allow the
@@ -9436,7 +9436,7 @@ void smvk::VulkanResourceManager::ProcessDeferrredTasks() {
         // the drained tasks: a same-timeline pair queued as destroy-then-
         // free (the FIFO pairing the range frees rely on — see
         // ReleaseTargetHeapClaim / ReleaseTransientPlacement / the mesh
-        // heap frees in WorldPage::DestroyMesh) can never invert, because
+        // heap frees in ::tour::WorldPage::DestroyMesh) can never invert, because
         // the retire values are monotonic (the free's point being ready
         // implies the earlier destroy's point was ready too) and the
         // partition below is stable.
@@ -10061,7 +10061,7 @@ smvk::VulkanResourceManager::ImageGlobalSyncState smvk::VulkanResourceManager::G
     if (h.empty())
         return {};
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     auto it = imageSyncShards_[shard].find(SyncKey(h));
     if (it != imageSyncShards_[shard].end())
         return it->second;
@@ -10072,7 +10072,7 @@ smvk::VulkanResourceManager::BufferGlobalSyncState smvk::VulkanResourceManager::
     if (h.empty())
         return {};
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     auto it = bufferSyncShards_[shard].find(SyncKey(h));
     if (it != bufferSyncShards_[shard].end())
         return it->second;
@@ -10082,34 +10082,34 @@ void smvk::VulkanResourceManager::SetImageSyncState(ImageHandle h, ImageGlobalSy
     if (h.empty())
         return;
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     imageSyncShards_[shard][SyncKey(h)] = state;
 }
 void smvk::VulkanResourceManager::SetBufferSyncState(BufferHandle h, BufferGlobalSyncState state) {
     if (h.empty())
         return;
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     bufferSyncShards_[shard][SyncKey(h)] = state;
 }
 void smvk::VulkanResourceManager::RemoveImageSyncState(ImageHandle h) {
     if (h.empty())
         return;
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     imageSyncShards_[shard].erase(SyncKey(h));
 }
 void smvk::VulkanResourceManager::RemoveBufferSyncState(BufferHandle h) {
     if (h.empty())
         return;
     uint32_t shard = SyncShard(h.index());
-    assert(shard < kNumPoolShards);
+    assert(shard < ::tour::config::kNumPoolShards);
     bufferSyncShards_[shard].erase(SyncKey(h));
 }
 std::unordered_map<uint64_t, smvk::VulkanResourceManager::ImageGlobalSyncState> smvk::
     VulkanResourceManager::SnapshotImageSyncStates() const {
     std::unordered_map<uint64_t, smvk::VulkanResourceManager::ImageGlobalSyncState> out;
-    for (uint32_t s = 0; s < kNumPoolShards; ++s)
+    for (uint32_t s = 0; s < ::tour::config::kNumPoolShards; ++s)
         for (auto& kv : imageSyncShards_[s])
             out[kv.first] = kv.second;
     return out;
@@ -10117,7 +10117,7 @@ std::unordered_map<uint64_t, smvk::VulkanResourceManager::ImageGlobalSyncState> 
 std::unordered_map<uint64_t, smvk::VulkanResourceManager::BufferGlobalSyncState> smvk::
     VulkanResourceManager::SnapshotBufferSyncStates() const {
     std::unordered_map<uint64_t, smvk::VulkanResourceManager::BufferGlobalSyncState> out;
-    for (uint32_t s = 0; s < kNumPoolShards; ++s)
+    for (uint32_t s = 0; s < ::tour::config::kNumPoolShards; ++s)
         for (auto& kv : bufferSyncShards_[s])
             out[kv.first] = kv.second;
     return out;
@@ -10127,7 +10127,7 @@ void smvk::VulkanResourceManager::CommitImageSyncStates(
     for (auto& kv : states) {
         uint32_t idx = static_cast<uint32_t>(kv.first & 0xffffffffull);
         uint32_t shard = SyncShard(idx);
-        assert(shard < kNumPoolShards);
+        assert(shard < ::tour::config::kNumPoolShards);
         imageSyncShards_[shard][kv.first] = kv.second;
     }
 }
@@ -10209,7 +10209,7 @@ void smvk::VulkanResourceManager::CommitBufferSyncStates(
     for (auto& kv : states) {
         uint32_t idx = static_cast<uint32_t>(kv.first & 0xffffffffull);
         uint32_t shard = SyncShard(idx);
-        assert(shard < kNumPoolShards);
+        assert(shard < ::tour::config::kNumPoolShards);
         bufferSyncShards_[shard][kv.first] = kv.second;
     }
 }
@@ -13179,7 +13179,7 @@ bool tour::App::InitializePlatform() {
 
             // SDL3: video + gamepad subsystems. Joystick events are needed for
             // SDL_EVENT_GAMEPAD_* hotplug. Audio stays out of this fatal init: a
-            // machine with no audio device must still run; AudioEngine inits
+            // machine with no audio device must still run; ::tour::AudioEngine inits
             // SDL_INIT_AUDIO itself, lazily, if the app enables sound.
             m_sdlInitAttempted = true;
             if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -13211,7 +13211,7 @@ bool tour::App::InitializePlatform() {
             SetRelativeMouseMode(true);
 
             // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
-            audio::Config audioCfg;
+            ::tour::Config audioCfg;
             if (!m_audio.Init(audioCfg)) {
                 std::cerr << "[Audio] disabled: " << m_audio.LastError() << "\n";
             }
@@ -13247,16 +13247,16 @@ void tour::App::ReleasePlatform() {
 bool tour::App::InitializeGraphicsCore() {
     if (g_platformOwner.load() != this || !window || m_context)
         return false;
-    m_context = smvk::mem::MakeProcess<ResourceManager>(window);
-    m_swapchain = smvk::mem::MakeProcess<Swapchain>(*m_context, window);
+    m_context = tour::MakeProcess<ResourceManager>(window);
+    m_swapchain = tour::MakeProcess<Swapchain>(*m_context, window);
 
-    m_rendergraph = smvk::mem::MakeProcess<RenderGraph>(*m_context);
-    m_world = smvk::mem::MakeProcess<World>();
+    m_rendergraph = tour::MakeProcess<RenderGraph>(*m_context);
+    m_world = tour::MakeProcess<::tour::World>();
 
-    // Surface RHI-reported device failures (OOM, device loss) at the App
+    // ::tour::Surface RHI-reported device failures (OOM, device loss) at the ::tour::App
     // level instead of the RHI printing/aborting directly.
     s_activeApp = this;
-    smvk::SetFatalErrorHandler(&App::FatalErrorCallback);
+    smvk::SetFatalErrorHandler(&::tour::App::FatalErrorCallback);
 
     return true;
 }
@@ -13267,14 +13267,14 @@ void tour::App::FatalErrorCallback(smvk::Error code, const char* message) {
     const char* name = smvk::ErrorName(code);
     const char* desc = smvk::ErrorDescription(code);
     std::fprintf(stderr,
-                 "[App] fatal RHI error: %s (%s): %s\n",
+                 "[::tour::App] fatal RHI error: %s (%s): %s\n",
                  name,
                  desc,
                  message ? message : "(no detail)");
     std::fflush(stderr);
     // Interactive runs surface the failure in a dialog; headless/bench runs
     // (frameBudget_ > 0) skip it so automated matrices never block on input.
-    App* app = s_activeApp;
+    ::tour::App* app = s_activeApp;
     if (app && app->window && app->frameBudget_ == 0) {
         char title[128];
         std::snprintf(title, sizeof(title), "Renderer fatal error: %s", name);
@@ -13332,8 +13332,8 @@ void tour::App::Shutdown() {
         if (*it)
             (*it)->onDetach();
     m_elements.clear();
-    // Derived Shutdown (TestApp::Shutdown) will run first via virtual
-    // dispatch then this base Shutdown. TestApp should release its Holders
+    // Derived ::tour::profiler::Shutdown (TestApp::Shutdown) will run first via virtual
+    // dispatch then this base ::tour::profiler::Shutdown. TestApp should release its Holders
     // that reference m_context before we reset the context below.
     // We do not reset m_* here to allow TestApp::Shutdown to still use
     // m_context if needed; actual destruction happens in ~App via\r
@@ -13354,10 +13354,10 @@ tour::App::App() = default;
 
 tour::App::~App() {
     if (g_platformOwner.load() != this)
-        return; // failed/rejected startup must not tear down another App
-    // The pasted-pattern contract: Shutdown detached + destroyed the
+        return; // failed/rejected startup must not tear down another ::tour::App
+    // The pasted-pattern contract: ::tour::profiler::Shutdown detached + destroyed the
     // element stack while the graphics members were alive. Anything
-    // left here missed Shutdown (its Holders would release against a
+    // left here missed ::tour::profiler::Shutdown (its Holders would release against a
     // dead context) — the debug assert catches the forgotten call.
     assert(m_elements.empty());
     if (s_activeApp == this)
@@ -13451,9 +13451,9 @@ struct smvk::RenderGraph::TransientHeapOpaque {
 
 smvk::RenderGraph::RenderGraph(ResourceManager& ctx)
     : frameData_(AppArena()), ctx_(ctx),
-      pipelineCacheOpaque_(smvk::mem::ProcessAllocator().Create<PipelineCacheOpaque>(
+      pipelineCacheOpaque_(tour::ProcessAllocator().Create<PipelineCacheOpaque>(
           static_cast<VulkanResourceManager*>(ctx.GetVulkanOpaque()))),
-      transientHeapOpaque_(smvk::mem::ProcessAllocator().Create<TransientHeapOpaque>()) {}
+      transientHeapOpaque_(tour::ProcessAllocator().Create<TransientHeapOpaque>()) {}
 smvk::RenderGraph::~RenderGraph() {
     ReleaseResolvedResources();
     // The heap blocks free retirement-ordered BEHIND every image + placement
@@ -13949,7 +13949,7 @@ bool smvk::RenderGraph::CompileTransientHeap(const std::vector<PassUsage>& usage
                             std::abort();
                         }
                     }
-                    VkDeviceSize size = smvk::mem::config::Runtime()
+                    VkDeviceSize size = tour::config::Runtime()
                                             .targetHeapBlock; // ladder: halves down to the request
                     VkDeviceSize allocSize = 0;
                     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -15253,7 +15253,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         // async passes get a CPU-only scope (record time still profiled).
 #if USE_OPTICK
         const char* passScopeName = passes_[sIdx].name_ ? passes_[sIdx].name_ : "UnnamedRenderPass";
-        std::optional<::smvk::profiler::GpuPassScope> passGpuScope;
+        std::optional<::tour::profiler::GpuPassScope> passGpuScope;
         std::optional<::Optick::Event> passCpuOnlyScope;
         if (passIsAsync)
             passCpuOnlyScope.emplace(
@@ -15261,7 +15261,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         else
             passGpuScope.emplace(passScopeName, __FILE__, __LINE__);
 #else
-        ::smvk::profiler::GpuPassScope passGpuScope(
+        ::tour::profiler::GpuPassScope passGpuScope(
             passes_[sIdx].name_ ? passes_[sIdx].name_ : "UnnamedRenderPass", __FILE__, __LINE__);
 #endif
         const int passTimingIndex =
@@ -16439,11 +16439,11 @@ bool smvk::HasDedicatedComputeQueue() {
 
 // The profiler backend seam (profile.h): the Vulkan GPU timeline
 // machinery — device/queue getters + Optick's Vulkan dispatch table +
-// OPTICK_GPU_INIT_VULKAN. The gates (GpuEnabled, one-shot) live in the
+// OPTICK_GPU_INIT_VULKAN. The gates (::tour::profiler::GpuEnabled, one-shot) live in the
 // neutral profile.cpp wrapper.
 void tour::profiler::InitBackendGpuTimelinesImpl() {
 #if USE_OPTICK
-    if (!GpuEnabled())
+    if (!::tour::profiler::GpuEnabled())
         return;
     static bool initialized = false;
     if (initialized)

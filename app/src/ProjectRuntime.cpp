@@ -108,13 +108,13 @@ std::string ProjectRuntime::PakPath(const std::string& pakFile) const {
     return p.lexically_normal().generic_string();
 }
 
-std::shared_ptr<smvk::PakBackend> ProjectRuntime::OpenPak(const std::string& pakFile,
+std::shared_ptr<tour::PakBackend> ProjectRuntime::OpenPak(const std::string& pakFile,
                                                           std::string& err) {
     err.clear();
     // The registry's adopted backend first: an archive opened (or
     // adopted from the host) once stays ONE image for the runtime's
     // lifetime, whatever asks next.
-    if (std::shared_ptr<smvk::PakBackend> cached = m_registry.BackendFor(pakFile))
+    if (std::shared_ptr<tour::PakBackend> cached = m_registry.BackendFor(pakFile))
         return cached;
     const std::string pakPath = PakPath(pakFile);
     PakPreload pre = KickPakPreload(pakPath).get();
@@ -130,7 +130,7 @@ std::shared_ptr<smvk::PakBackend> ProjectRuntime::OpenPak(const std::string& pak
 }
 
 void ProjectRuntime::AdoptPakBackend(const std::string& pakFile,
-                                     std::shared_ptr<smvk::PakBackend> backend) {
+                                     std::shared_ptr<tour::PakBackend> backend) {
     // First writer wins; a present backend stays untouched (the
     // façade's own OpenPak result and an adopted host backend are the
     // same archive by contract). Nullptr/no-provider = a no-op (the
@@ -182,10 +182,10 @@ bool ProjectRuntime::AttachCompiledPlans(uint32_t compiledPakCount,
             return false;
         }
         names.push_back(pak);
-        fingerprints.push_back(smvk::PakLayoutFingerprint(pager->Reader()));
+        fingerprints.push_back(tour::PakLayoutFingerprint(pager->Reader()));
     }
     const std::string deployed =
-        smvk::FoldPakLayouts(names.data(), fingerprints.data(), names.size());
+        tour::FoldPakLayouts(names.data(), fingerprints.data(), names.size());
     if (deployed != std::string(compiledLayoutHash ? compiledLayoutHash : "")) {
         err = "the deployed paks' LAYOUT does not match the compiled"
               " plans (compiled " +

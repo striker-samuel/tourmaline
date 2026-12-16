@@ -120,12 +120,12 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
                            smvk::MSAASettings{},
                            smvk::RasterSettings{.cullMode = smvk::CullMode::None});
     cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-    const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                        smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
     self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
-        const smvk::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
+        const tour::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
         if (!mesh || mesh->lmChunk == 0xFFFFFFFFu)
             return; // baked meshes only
         uint32_t matId = item.material;
@@ -180,7 +180,7 @@ void EditorApp::RecordLightmapExportPass(uint32_t flight) {
     const uint64_t lightsAddr =
         m_context->GetBufferDeviceAddress(m_lightsBuf) + flight * sizeof(smvk::Light) * kMaxLights;
     const uint64_t matsAddr = m_context->GetBufferDeviceAddress(m_materialsBuf) +
-                              flight * sizeof(smvk::MaterialValues) * kMaxMaterials;
+                              flight * sizeof(tour::MaterialValues) * kMaxMaterials;
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
@@ -204,7 +204,7 @@ void EditorApp::RecordLightmapExportPass(uint32_t flight) {
 
     // UV wires for the WHOLE scene (export = full atlas, not the panel's
     // selection-focused view). Built + uploaded before the pass records.
-    std::vector<smvk::DebugLineVertex> wires;
+    std::vector<tour::DebugLineVertex> wires;
     if (m_lmExportWires && m_lineProgram.shaderCount == 2)
         BuildFlatUvWires(wires, ViewMode::FlatUv1); // UINT32_MAX = all
     const bool drawWires = m_lmExportWires && !wires.empty() && m_lineProgram.shaderCount == 2;

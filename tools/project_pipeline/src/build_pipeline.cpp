@@ -916,21 +916,21 @@ bool ExecuteBuildPlan(const Project& project,
             std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)),
                                        std::istreambuf_iterator<char>());
             std::string perr;
-            auto reader = smvk::PakReader::Open(std::span<const uint8_t>(image), perr);
+            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), perr);
             if (!reader) {
                 err = "[Pak " + pak.id + "] policing open failed: " + perr;
                 return false;
             }
-            const smvk::PakAssetKind policeKinds[8] = {smvk::PakAssetKind::Texture,
-                                                       smvk::PakAssetKind::Sound,
-                                                       smvk::PakAssetKind::Shader,
-                                                       smvk::PakAssetKind::AudioGraph,
-                                                       smvk::PakAssetKind::SpriteSet,
-                                                       smvk::PakAssetKind::StateMachine,
-                                                       smvk::PakAssetKind::NavMesh,
-                                                       smvk::PakAssetKind::Shape};
-            for (const smvk::PakAssetKind kind : policeKinds)
-                for (const smvk::PakTocEntry* e : reader->BlobsOfKind(kind)) {
+            const tour::PakAssetKind policeKinds[8] = {tour::PakAssetKind::Texture,
+                                                       tour::PakAssetKind::Sound,
+                                                       tour::PakAssetKind::Shader,
+                                                       tour::PakAssetKind::AudioGraph,
+                                                       tour::PakAssetKind::SpriteSet,
+                                                       tour::PakAssetKind::StateMachine,
+                                                       tour::PakAssetKind::NavMesh,
+                                                       tour::PakAssetKind::Shape};
+            for (const tour::PakAssetKind kind : policeKinds)
+                for (const tour::PakTocEntry* e : reader->BlobsOfKind(kind)) {
                     auto ownerIt = vfsOwner.find(e->path);
                     if (ownerIt != vfsOwner.end() && ownerIt->second != pak.id) {
                         err = "[Pak " + pak.id + "] embeds '" + e->path + "' owned by [pak " +
@@ -994,10 +994,10 @@ bool ExecuteBuildPlan(const Project& project,
                 std::vector<std::pair<std::string, std::span<const uint8_t>>> append = {
                     {::tour::kPakAssetIdsPath, std::span<const uint8_t>(blob)},
                 };
-                std::vector<smvk::PakAppendInfo> appended;
+                std::vector<tour::PakAppendInfo> appended;
                 std::string aerr;
-                if (!smvk::AppendPakBlobs(
-                        stage.outPak, smvk::PakAssetKind::Identity, append, appended, aerr)) {
+                if (!tour::AppendPakBlobs(
+                        stage.outPak, tour::PakAssetKind::Identity, append, appended, aerr)) {
                     err = "[Pak " + pak.id +
                           "] the identity-table"
                           " append failed: " +
@@ -1147,7 +1147,7 @@ bool ExecuteBuildPlan(const Project& project,
             std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)),
                                        std::istreambuf_iterator<char>());
             std::string rerr;
-            auto reader = smvk::PakReader::Open(std::span<const uint8_t>(image), rerr);
+            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), rerr);
             if (!reader) {
                 err = "the entry pak failed to reopen for the manifest: " + rerr;
                 return false;
@@ -1510,10 +1510,10 @@ bool BuildProject(const Project& project,
         out.scene = tourAbs.lexically_normal().generic_string();
 
     // ---- 2) the tour's imported .geometry (root reference #0) ----------
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string tLoadErr;
     std::vector<std::string> tWarn;
-    if (!smvk::tour::LoadTour(tourAbs.generic_string(), doc, tLoadErr, &tWarn)) {
+    if (!tour::LoadTour(tourAbs.generic_string(), doc, tLoadErr, &tWarn)) {
         err = "tour load failed: " + tLoadErr;
         return false;
     }

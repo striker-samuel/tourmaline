@@ -441,8 +441,8 @@ void EditorApp::ModalViewUnlit() {
 void EditorApp::ModalFrameHistogramToggle() {
     // View menu only (F12 stays unbound). Toggles the shared profiler
     // state; the bottom strip draws at the end of DrawUI.
-    const bool on = !smvk::profiler::FrameHistogramEnabled();
-    smvk::profiler::SetFrameHistogramEnabled(on);
+    const bool on = !tour::profiler::FrameHistogramEnabled();
+    tour::profiler::SetFrameHistogramEnabled(on);
     Log(on ? "Frame-time histogram: on (bottom strip)." : "Frame-time histogram: off.");
 }
 

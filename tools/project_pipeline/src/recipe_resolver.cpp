@@ -160,9 +160,9 @@ bool CollectSceneArtifacts(const Project& project,
         err = "scene tour not found: " + scene;
         return false;
     }
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string loadErr;
-    if (!smvk::tour::LoadTour(tourAbs.generic_string(), doc, loadErr)) {
+    if (!tour::LoadTour(tourAbs.generic_string(), doc, loadErr)) {
         err = "tour load failed (" + scene + "): " + loadErr;
         return false;
     }
@@ -207,7 +207,7 @@ bool CollectSceneArtifacts(const Project& project,
         artifacts.push_back(rootRef);
     }
     for (size_t i = 1; i < doc.references.size(); ++i) {
-        const smvk::tour::ReferenceCmd& ref = doc.references[i];
+        const tour::ReferenceCmd& ref = doc.references[i];
         if (!ref.enabled || ref.source.empty())
             continue; // an unloaded placeholder carries no dependency
         if (fs::path(ref.source).is_absolute()) {

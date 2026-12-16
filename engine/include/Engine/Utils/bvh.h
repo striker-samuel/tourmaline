@@ -205,7 +205,7 @@ static uint32_t buildRecursive(BvhTree& tree,
     return nodeIdx;
 }
 
-using MeshFromIndexFunc = std::function<smvk::StaticMesh(uint32_t meshIndex)>;
+using MeshFromIndexFunc = std::function<tour::StaticMesh(uint32_t meshIndex)>;
 // Return false to exclude a node (e.g. static/dynamic split).
 using BvhNodeFilter = std::function<bool(uint32_t node)>;
 
@@ -232,7 +232,7 @@ inline BvhTree treeFromScene(const ::tour::TransformHierarchy& scene,
             continue;
 
         uint32_t m = meshRow->mesh;
-        smvk::StaticMesh mesh = meshFromMeshIndex(m);
+        tour::StaticMesh mesh = meshFromMeshIndex(m);
         const glm::mat4& glob = scene.globalTransform[i];
         const glm::vec3 localMin = mesh.geometry.aabbMin;
         const glm::vec3 localMax = mesh.geometry.aabbMax;

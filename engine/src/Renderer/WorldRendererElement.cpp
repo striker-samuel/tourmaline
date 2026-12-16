@@ -16,7 +16,7 @@
 
 namespace tour {
 
-WorldRendererElement::WorldRendererElement(smvk::App& host)
+WorldRendererElement::WorldRendererElement(tour::App& host)
     : m_host(host), m_input(host.m_input), m_renderer(host) {}
 
 bool WorldRendererElement::onAttach() {
@@ -25,7 +25,7 @@ bool WorldRendererElement::onAttach() {
     // Only the standalone host creates an ImGui context. Embedded renderers
     // disable the UI pass to avoid replacing the editor's event hook.
     if (m_renderer.m_passes.ui) {
-        m_imgui = smvk::mem::MakeProcess<smvk::ImGuiOverlay>();
+        m_imgui = tour::MakeProcess<smvk::ImGuiOverlay>();
         smvk::ImGuiOverlayDesc desc{};
         desc.fontPath = "content/fonts/Roboto-Medium.ttf";
         desc.fontBaseSize = 16.0f;

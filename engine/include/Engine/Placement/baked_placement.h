@@ -4,7 +4,7 @@
 // Baked placement asset: an AUTHORED point cloud (a USD PointInstancer —
 // vegetation/clutter) serialized as explicit points + a render-prototype
 // table. Produced by the gltf/usd importer, baked into the pak, and consumed
-// by the BakedPlacementRuntime (the existing PR03 cull -> prefix -> scatter ->
+// by the ::tour::BakedPlacementRuntime (the existing PR03 cull -> prefix -> scatter ->
 // drawbuild instanced-draw chain, without the procedural tile-generation leg).
 //
 // The format is explicit about the authored-vs-render prototype distinction,
@@ -21,7 +21,7 @@
 //   the point's transform, so the render prototype itself is pure geometry +
 //   material identity.
 //
-// Identity: points carry a 128-bit StableID derived from (instancer path,
+// Identity: points carry a 128-bit ::tour::StableID derived from (instancer path,
 // instance ordinal, leaf ordinal) so overrides/debug survive renames and
 // reordering the same way the procedural placement's StableIDs do.
 
@@ -50,24 +50,24 @@ struct BakedRenderPrototype {
     uint32_t surfaceIndex = 0; // the flat surface (the .geometry blob index) within the asset
     uint32_t flags = 0;        // reserved (e.g. future doubleSided/masked hints)
 };
-static_assert(sizeof(BakedRenderPrototype) == 24, "keep the packed layout");
+static_assert(sizeof(::tour::BakedRenderPrototype) == 24, "keep the packed layout");
 
 // ---------------------------------------------------------------------------
 // A baked point: one (instance, leaf) pair with the COMPOSED transform
 // (instanceXf * leaf.local) decomposed to translation + full quaternion +
 // uniform scale. The quaternion preserves the terrain-aligned tilt the
-// yaw-only RenderInstance could not represent.
+// yaw-only ::tour::RenderInstance could not represent.
 // ---------------------------------------------------------------------------
 struct BakedPlacementPoint {
     glm::vec3 position{0.0f};                     // 12
     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // 16 quaternion (xyzw)
     glm::vec3 scale{1.0f};                        // 12 (UNIFORM — validated at import; see flags)
     uint32_t renderPrototypeId = 0;               // 4  index into the asset's renderPrototypes
-    StableID stableId{};                          // 16 (4x32) — authored identity
+    ::tour::StableID stableId{};                          // 16 (4x32) — authored identity
     uint32_t flags = 0;                           // 4  see PointFlag below
     uint32_t reserved = 0;                        // 4
 };
-static_assert(sizeof(BakedPlacementPoint) == 68, "keep the packed layout");
+static_assert(sizeof(::tour::BakedPlacementPoint) == 68, "keep the packed layout");
 
 namespace BakedPointFlag {
 // The composed transform (instanceXf * leaf.local) was NOT decomposable to
@@ -87,8 +87,8 @@ inline constexpr uint32_t NonUniformScale = 1u << 1;
 // tile/chunk bucketing into capacity-bounded buffers happens at cook.
 // ---------------------------------------------------------------------------
 struct BakedPlacementAsset {
-    std::vector<BakedRenderPrototype> renderPrototypes;
-    std::vector<BakedPlacementPoint> points;
+    std::vector<::tour::BakedRenderPrototype> renderPrototypes;
+    std::vector<::tour::BakedPlacementPoint> points;
 
     // Spatial envelope (world-space AABB of all points) + the intended tile
     // size. Filled at import; the cook uses it to bucket points into tiles
@@ -116,7 +116,7 @@ struct BakedPlacementAsset {
 // A world-level declaration of a baked placement cloud: the .geometry family
 // it was cooked beside + the residency knobs. The world loader populates these
 // (the "prespecified instancers"); the renderer auto-loads them — no per-app
-// runtime wiring. Distinct from BakedPlacementAsset (the flat import form).
+// runtime wiring. Distinct from ::tour::BakedPlacementAsset (the flat import form).
 struct BakedPlacementRef {
     std::string familyPath;       // "<stem>.geometry" the cloud was cooked beside
     float interestRadius = 64.0f; // camera radius that keeps tiles resident
@@ -130,9 +130,9 @@ struct BakedPlacementRef {
 // ---------------------------------------------------------------------------
 inline constexpr uint32_t kBakedPlacementMagic = 0x424B504C; // 'BKPL'
 inline constexpr uint32_t kBakedPlacementVersion =
-    2; // v2: BakedRenderPrototype.meshKey (uint64) + surfaceIndex
+    2; // v2: ::tour::BakedRenderPrototype.meshKey (uint64) + surfaceIndex
 
-[[nodiscard]] inline bool SerializeBakedPlacement(const BakedPlacementAsset& asset,
+[[nodiscard]] inline bool SerializeBakedPlacement(const ::tour::BakedPlacementAsset& asset,
                                                   std::vector<uint8_t>& out) {
     out.clear();
     const uint32_t protoCount = static_cast<uint32_t>(asset.renderPrototypes.size());
@@ -143,8 +143,8 @@ inline constexpr uint32_t kBakedPlacementVersion =
     if (pathLen != asset.instancerPath.size())
         return false;
     const size_t body = sizeof(uint32_t) * 5 + // magic,ver,proto,point,pathLen
-                        sizeof(BakedRenderPrototype) * protoCount +
-                        sizeof(BakedPlacementPoint) * pointCount + sizeof(glm::vec3) * 2 +
+                        sizeof(::tour::BakedRenderPrototype) * protoCount +
+                        sizeof(::tour::BakedPlacementPoint) * pointCount + sizeof(glm::vec3) * 2 +
                         sizeof(float) + // boundsMin/Max, tileSize
                         pathLen;
     out.resize(body);
@@ -173,9 +173,9 @@ inline constexpr uint32_t kBakedPlacementVersion =
     if (!put(&u, 4))
         return false;
     if (protoCount &&
-        !put(asset.renderPrototypes.data(), sizeof(BakedRenderPrototype) * protoCount))
+        !put(asset.renderPrototypes.data(), sizeof(::tour::BakedRenderPrototype) * protoCount))
         return false;
-    if (pointCount && !put(asset.points.data(), sizeof(BakedPlacementPoint) * pointCount))
+    if (pointCount && !put(asset.points.data(), sizeof(::tour::BakedPlacementPoint) * pointCount))
         return false;
     if (!put(&asset.boundsMin, sizeof(glm::vec3)))
         return false;
@@ -190,7 +190,7 @@ inline constexpr uint32_t kBakedPlacementVersion =
 
 [[nodiscard]] inline bool DeserializeBakedPlacement(const uint8_t* data,
                                                     size_t size,
-                                                    BakedPlacementAsset& out) {
+                                                    ::tour::BakedPlacementAsset& out) {
     out.clear();
     size_t off = 0;
     auto get = [&](void* p, size_t n) {
@@ -213,12 +213,12 @@ inline constexpr uint32_t kBakedPlacementVersion =
         return false;
     if (protoCount) {
         out.renderPrototypes.resize(protoCount);
-        if (!get(out.renderPrototypes.data(), sizeof(BakedRenderPrototype) * protoCount))
+        if (!get(out.renderPrototypes.data(), sizeof(::tour::BakedRenderPrototype) * protoCount))
             return false;
     }
     if (pointCount) {
         out.points.resize(pointCount);
-        if (!get(out.points.data(), sizeof(BakedPlacementPoint) * pointCount))
+        if (!get(out.points.data(), sizeof(::tour::BakedPlacementPoint) * pointCount))
             return false;
     }
     if (!get(&out.boundsMin, sizeof(glm::vec3)))
@@ -239,10 +239,4 @@ inline constexpr uint32_t kBakedPlacementVersion =
 
 // COMPAT: the placement namespace alias, matching the sibling placement headers.
 namespace smvk::placement {
-using ::tour::BakedPlacementAsset;
-using ::tour::BakedPlacementPoint;
-using ::tour::BakedPlacementRef;
-using ::tour::BakedRenderPrototype;
-using ::tour::DeserializeBakedPlacement;
-using ::tour::SerializeBakedPlacement;
 } // namespace smvk::placement

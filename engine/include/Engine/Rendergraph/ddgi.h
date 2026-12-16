@@ -75,11 +75,11 @@ struct Volume {
         backend = selected;
         try {
             traceModule = ctx.CreateShaderModule(
-                smvk::shaders::Read("content/shaders/ddgi_trace.cs.hlsl.spv"), "ddgiTrace");
+                tour::Read("content/shaders/ddgi_trace.cs.hlsl.spv"), "ddgiTrace");
             blendModule = ctx.CreateShaderModule(
-                smvk::shaders::Read("content/shaders/ddgi_blend.cs.hlsl.spv"), "ddgiBlend");
+                tour::Read("content/shaders/ddgi_blend.cs.hlsl.spv"), "ddgiBlend");
             relocateModule = ctx.CreateShaderModule(
-                smvk::shaders::Read("content/shaders/ddgi_relocate.cs.hlsl.spv"), "ddgiRelocate");
+                tour::Read("content/shaders/ddgi_relocate.cs.hlsl.spv"), "ddgiRelocate");
             if (!traceModule.empty() && !blendModule.empty() && !relocateModule.empty() &&
                 scratch.Create(ctx, rg, sizes.scratch, "ddgi ray scratch") &&
                 relocation.Create(ctx, rg, sizes.probes * sizeof(float) * 4, "ddgi relocation") &&

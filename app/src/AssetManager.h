@@ -55,12 +55,11 @@ namespace tour {
 class WorldRenderer; // the renderer facade (the GI publish seam)
 }
 namespace tour {
-struct World;          // the engine-owned world (smvk::World is an alias)
+struct World;          // the engine-owned world (tour::World is an alias)
 class TextureStreamer; // (moved: engine-owned streamer, tour::)
 } // namespace tour
 namespace smvk {
 class ResourceManager;
-using ::tour::TextureStreamer;
 class OverlayVfs;
 } // namespace smvk
 
@@ -197,7 +196,7 @@ class AssetManager {
     // dedup by (pakIndex, baseSlot). The returned handle feeds the
     // same MeshWorldIndex/SpawnMesh/UnloadMesh surface as the
     // catalog lane.
-    MeshHandle LoadMeshByPlan(const smvk::MeshPlanRef& plan,
+    MeshHandle LoadMeshByPlan(const tour::MeshPlanRef& plan,
                               std::string& err,
                               const MeshLoadOptions& options = {});
 

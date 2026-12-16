@@ -145,18 +145,18 @@ bool BuildIcosphere(ResourceManager& ctx, GiProbeVisual& v) {
         return false;
     }
 
-    std::vector<TerrainVertex> vertices(42);
+    std::vector<::tour::TerrainVertex> vertices(42);
     for (size_t i = 0; i < dirs.size(); ++i) {
-        TerrainVertexSrc src{};
+        ::tour::TerrainVertexSrc src{};
         src.pos = dirs[i];
         src.normal = dirs[i];
         src.tangent = glm::vec3(1.0f, 0.0f, 0.0f);
         src.color = glm::vec4(1.0f);
-        PackTerrainVertex(src, vertices[i]);
+        ::tour::PackTerrainVertex(src, vertices[i]);
     }
 
     v.sphereVB =
-        ctx.CreateBuffer(sizeof(TerrainVertex) * 42, BufferType_Vertex, "gi probe icosphere");
+        ctx.CreateBuffer(sizeof(::tour::TerrainVertex) * 42, BufferType_Vertex, "gi probe icosphere");
     v.sphereIB = ctx.CreateBuffer(sizeof(uint32_t) * 240, BufferType_Index, "gi probe indices");
     if (v.sphereVB.empty() || v.sphereIB.empty()) {
         v.sphereVB = {};
@@ -166,7 +166,7 @@ bool BuildIcosphere(ResourceManager& ctx, GiProbeVisual& v) {
     }
     ctx.UploadDataToBuffer(v.sphereVB,
                            vertices.data(),
-                           sizeof(TerrainVertex) * 42,
+                           sizeof(::tour::TerrainVertex) * 42,
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
                            0,
@@ -192,9 +192,9 @@ bool GiProbeVisual::Ensure(ResourceManager& ctx) {
         ok = BuildIcosphere(ctx, *this);
     try {
         if (vsModule.empty())
-            vsModule = ctx.CreateShaderModule(smvk::shaders::Read(kGiProbeVsPath), "giProbeVert");
+            vsModule = ctx.CreateShaderModule(tour::Read(kGiProbeVsPath), "giProbeVert");
         if (psModule.empty())
-            psModule = ctx.CreateShaderModule(smvk::shaders::Read(kGiProbePsPath), "giProbeFrag");
+            psModule = ctx.CreateShaderModule(tour::Read(kGiProbePsPath), "giProbeFrag");
     } catch (...) {
         ok = false;
     }

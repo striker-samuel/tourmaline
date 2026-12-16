@@ -254,7 +254,7 @@ std::unordered_map<int, Holder<TextureHandle>> LoadKtxTexturesParallelMemory(
 std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel(
     ResourceManager& ctx,
     const std::vector<KtxTailJob>& jobs,
-    TextureStreamer* streamer,
+    ::tour::TextureStreamer* streamer,
     const ImageCreateInfo& imageCI,
     ParallelTextureStats* outStats,
     size_t maxThreads) {

@@ -3,7 +3,7 @@
 
 // The shared GPU geometry upload service's implementation (see
 // geometry_upload.h for the design record). Extracted VERBATIM from
-// WorldPage::UploadStaticMeshesDirect's carve/copy core (the cluster
+// ::tour::WorldPage::UploadStaticMeshesDirect's carve/copy core (the cluster
 // keeps a compatibility wrapper for its pool bookkeeping) — the
 // behavior contract is bit-identical: same carve order, same
 // all-or-nothing rollback, same {srcOffset, dstOffset, size} copy
@@ -145,7 +145,7 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
             u.alloc = r.alloc;
             continue;
         }
-        Surface surface{};
+        ::tour::Surface surface{};
         surface.firstIndex = static_cast<uint32_t>(r.indexByteOffset / sizeof(uint32_t));
         surface.indexCount = src.indexCount;
         surface.baseVertex = static_cast<int32_t>(r.vertexBase);
@@ -179,17 +179,17 @@ std::vector<StaticGeometryUpload> UploadStaticGeometry(
             continue; // degenerate empty mesh: nothing to copy
         const MeshRange& r = ranges[i];
         posCopies.push_back(BufferBulkCopy{size_t(src.posSrc),
-                                           size_t(r.vertexBase) * sizeof(PackedVertexPosition),
-                                           size_t(src.vertexCount) * sizeof(PackedVertexPosition)});
+                                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexPosition),
+                                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexPosition)});
         shadeCopies.push_back(
             BufferBulkCopy{size_t(src.shadeSrc),
-                           size_t(r.vertexBase) * sizeof(PackedVertexShading),
-                           size_t(src.vertexCount) * sizeof(PackedVertexShading)});
+                           size_t(r.vertexBase) * sizeof(::tour::PackedVertexShading),
+                           size_t(src.vertexCount) * sizeof(::tour::PackedVertexShading)});
         if (src.lmSrc != 0) {
             lmCopies.push_back(
                 BufferBulkCopy{size_t(src.lmSrc),
-                               size_t(r.alloc.lightmapBase) * sizeof(PackedVertexLightmap),
-                               size_t(src.vertexCount) * sizeof(PackedVertexLightmap)});
+                               size_t(r.alloc.lightmapBase) * sizeof(::tour::PackedVertexLightmap),
+                               size_t(src.vertexCount) * sizeof(::tour::PackedVertexLightmap)});
         }
         if (src.indexCount > 0) {
             idxCopies.push_back(BufferBulkCopy{size_t(src.idxSrc),

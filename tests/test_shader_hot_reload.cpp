@@ -92,8 +92,8 @@ void WriteBytes(const fs::path& p, const char* text) {
 
 bool ValidSpirv(const fs::path& p) {
     const std::vector<char> b = ReadBytes(p);
-    return !b.empty() && smvk::shaders::DetectBytecode(reinterpret_cast<const uint8_t*>(b.data()),
-                                                       b.size()) == smvk::shaders::Bytecode::Spirv;
+    return !b.empty() && tour::DetectBytecode(reinterpret_cast<const uint8_t*>(b.data()),
+                                                       b.size()) == tour::Bytecode::Spirv;
 }
 
 bool HasChange(const std::vector<smvk::shader_reload::Change>& log,

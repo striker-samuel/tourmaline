@@ -111,16 +111,4 @@ inline uint64_t PriorityOf(StableID id) {
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::ChannelHash;
-using ::tour::HashChannel;
-using ::tour::HashMix32;
-using ::tour::MakeStableID;
-using ::tour::PriorityOf;
-using ::tour::Random01;
-using ::tour::Random02;
-using ::tour::Random02Of;
-using ::tour::RandomChannel;
-using ::tour::SplitMix32;
-using ::tour::StableID;
-using ::tour::TileID;
 } // namespace smvk::placement

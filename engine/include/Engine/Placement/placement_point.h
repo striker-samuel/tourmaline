@@ -108,8 +108,4 @@ struct PlacementRef {
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::PlacementPoints;
-using ::tour::PlacementRef;
-using ::tour::QuatFromYaw;
-using ::tour::RenderInstance;
 } // namespace smvk::placement

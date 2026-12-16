@@ -673,7 +673,7 @@ int main(int argc, char** argv) {
         // GPU-free offline-mode WorldPage — ARTIFACT build (glTF is IMPORT-ONLY,
         // same as GiBaker / PakCooker): --in-vfs names the DERIVED .geometry
         // (open/drop the .gltf in the editor to derive it beside the source).
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         try {
             std::string artPath = smvk::NormalizeAssetUri(inVfs).Str();
@@ -742,7 +742,7 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        smvk::gi::GiSceneBuildOptions buildOpts{};
+        tour::GiSceneBuildOptions buildOpts{};
         // Same import convention as GiBaker/PakCooker: raw locals (the
         // coordFix basis rides the chain top), so punctual aims read
         // with the plain glTF -Z axis.
@@ -762,7 +762,7 @@ int main(int argc, char** argv) {
                 if (!src || src->empty())
                     continue;
                 std::optional<glm::vec3> avg =
-                    smvk::gi::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+                    tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
                 if (!avg)
                     continue;
                 buildOpts.texelAvg[handle.index()] = *avg;
@@ -770,8 +770,8 @@ int main(int argc, char** argv) {
                 // Full decoded texel data: the trace samples the baseColor
                 // texture at the interpolated hit UV (AlbedoAt) — captures
                 // bake the texture detail, not flat per-material averages.
-                if (auto data = smvk::gi::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
-                                                               smvk::gi::kGiBakeTexelMaxDim)) {
+                if (auto data = tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                               tour::kGiBakeTexelMaxDim)) {
                     buildOpts.texelData[handle.index()] = std::move(*data);
                     ++textured;
                 }
@@ -787,9 +787,9 @@ int main(int argc, char** argv) {
         // Captures see textured albedo (they are what the skybox shows);
         // uniformAlbedo stays off unlike the white-world GI bake.
 
-        smvk::gi::GiTraceScene traceScene;
+        tour::GiTraceScene traceScene;
         std::string err;
-        smvk::gi::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, err);
+        tour::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, err);
         if (!err.empty()) {
             std::cerr << "Scene build failed: " << err << std::endl;
             return 1;
@@ -822,7 +822,7 @@ int main(int argc, char** argv) {
                 auto& bvh = traceScene.Bvh();
                 smvk::CubemapOcclusionRay occ =
                     [&](const glm::vec3& o, const glm::vec3& d, float m) {
-                        smvk::gi::TriangleBvh::Hit h{};
+                        tour::TriangleBvh::Hit h{};
                         return bvh.Raycast(o, d, m, h);
                     };
                 std::vector<smvk::CubemapPlacedProbe> placed;
@@ -903,7 +903,7 @@ int main(int argc, char** argv) {
                             const uint64_t seed =
                                 (uint64_t(cap + 1) << 48) ^ (uint64_t(f) << 40) ^
                                 (uint64_t(y) * 4099ull + uint64_t(x) * 130963ull + 1ull);
-                            smvk::gi::Pcg32 rng(seed);
+                            tour::Pcg32 rng(seed);
                             // spp averaged transport paths: the NEE sun/spot
                             // term is analytic, but the bounce field is a
                             // Monte-Carlo estimate — 1 spp reads as speckle,
@@ -913,7 +913,7 @@ int main(int argc, char** argv) {
                             samples.reserve(args.spp);
                             double meanLum = 0.0;
                             for (uint32_t sampleIdx = 0; sampleIdx < args.spp; ++sampleIdx) {
-                                smvk::gi::TriangleBvh::Hit h;
+                                tour::TriangleBvh::Hit h;
                                 glm::vec3 sample =
                                     !traceScene.Bvh().Raycast(origin, dir, 1.0e5f, h)
                                         ? traceScene.SkyRadiance(dir)
@@ -1132,16 +1132,16 @@ int main(int argc, char** argv) {
     // Optional texture-only pak over the baked bytes (capability demo:
     // mount the pak at runtime and PakBackend serves the same VFS paths).
     if (!args.pak.empty()) {
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         for (const Baked& b : baked) {
             auto bytes = ReadFileBytes(b.file);
             if (!bytes) {
                 std::cerr << "FAILED pak read-back: " << b.file << std::endl;
                 return 1;
             }
-            std::vector<uint8_t> payload = smvk::BuildTexturePayload(
+            std::vector<uint8_t> payload = tour::BuildTexturePayload(
                 b.vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(*bytes));
-            if (!writer.AddBlob(smvk::PakAssetKind::Texture, b.vfsPath, std::move(payload))) {
+            if (!writer.AddBlob(tour::PakAssetKind::Texture, b.vfsPath, std::move(payload))) {
                 std::cerr << "FAILED pak AddBlob: " << b.vfsPath << std::endl;
                 return 1;
             }
@@ -1210,7 +1210,7 @@ int main(int argc, char** argv) {
             std::string pakErr;
             auto pakImage = std::make_shared<const std::vector<uint8_t>>(
                 image ? std::move(*image) : std::vector<uint8_t>{});
-            auto backend = smvk::PakBackend::Open(pakImage, args.pak, pakErr);
+            auto backend = tour::PakBackend::Open(pakImage, args.pak, pakErr);
             if (!backend) {
                 std::cerr << "verify FAILED pak open: " << pakErr << std::endl;
                 ++failures;

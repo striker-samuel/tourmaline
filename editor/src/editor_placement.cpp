@@ -20,7 +20,7 @@
 namespace editor::placement {
 namespace {
 
-using namespace smvk::placement;
+using namespace tour;
 using namespace detail;
 namespace dg = editor::dg;
 
@@ -39,7 +39,7 @@ const char* NodeKindCategory(NodeKind k) {
     return t ? t->category.c_str() : "?";
 }
 uint32_t NodeKindCapabilities(NodeKind) {
-    return PlacementCapability_CPU | PlacementCapability_GPU;
+    return ::tour::PlacementCapability_CPU | ::tour::PlacementCapability_GPU;
 }
 const char* PinTypeName(PinType t) {
     switch (t) {
@@ -514,7 +514,7 @@ struct Ctx {
             }
             return emitField(l->from, sub);
         };
-        FieldInstr ins{};
+        ::tour::FieldInstr ins{};
         auto push = [&]() {
             idx = (int)out->program.instrs.size();
             out->program.instrs.push_back(ins);
@@ -526,22 +526,22 @@ struct Ctx {
         int a = 0, b = 0;
         switch (n->kind) {
         case NodeKind::Density:
-            ins.op = FieldOp::Const;
+            ins.op = ::tour::FieldOp::Const;
             ins.params[0] = F.size() > 0 ? F[0] : 0.5f;
             return push();
         case NodeKind::Noise:
-            ins.op = FieldOp::Noise2;
+            ins.op = ::tour::FieldOp::Noise2;
             ins.params[0] = F.size() > 0 ? F[0] : 0.02f;
             ins.params[1] = F.size() > 1 ? F[1] : 0;
             ins.params[2] = F.size() > 2 ? F[2] : 0;
             return push();
         case NodeKind::Slope:
-            ins.op = FieldOp::SlopeMask;
+            ins.op = ::tour::FieldOp::SlopeMask;
             ins.params[0] = F.size() > 0 ? F[0] : 0;
             ins.params[1] = F.size() > 1 ? F[1] : 40;
             return push();
         case NodeKind::Altitude:
-            ins.op = FieldOp::AltitudeMask;
+            ins.op = ::tour::FieldOp::AltitudeMask;
             ins.params[0] = F.size() > 0 ? F[0] : 0;
             ins.params[1] = F.size() > 1 ? F[1] : 5;
             ins.params[2] = F.size() > 2 ? F[2] : 15;
@@ -549,39 +549,39 @@ struct Ctx {
             return push();
         case NodeKind::EcotopeMask:
             // The painted ecotope weight at the sample's world XZ; the
-            // channel selects the layer's EcotopeMaskData paint plane.
-            ins.op = FieldOp::EcotopeMask;
+            // channel selects the layer's ::tour::EcotopeMaskData paint plane.
+            ins.op = ::tour::FieldOp::EcotopeMask;
             ins.params[0] = F.size() > 0 ? F[0] : 0;
             return push();
         case NodeKind::Add:
-            ins.op = FieldOp::Add;
+            ins.op = ::tour::FieldOp::Add;
             break;
         case NodeKind::Mul:
-            ins.op = FieldOp::Mul;
+            ins.op = ::tour::FieldOp::Mul;
             break;
         case NodeKind::Min:
-            ins.op = FieldOp::Min;
+            ins.op = ::tour::FieldOp::Min;
             break;
         case NodeKind::Max:
-            ins.op = FieldOp::Max;
+            ins.op = ::tour::FieldOp::Max;
             break;
         case NodeKind::Clamp:
-            ins.op = FieldOp::Clamp01;
+            ins.op = ::tour::FieldOp::Clamp01;
             break;
         case NodeKind::Invert:
-            ins.op = FieldOp::Invert;
+            ins.op = ::tour::FieldOp::Invert;
             break;
         case NodeKind::Power:
-            ins.op = FieldOp::Power;
+            ins.op = ::tour::FieldOp::Power;
             ins.params[0] = F.size() > 0 ? F[0] : 2;
             break;
         case NodeKind::Smoothstep:
-            ins.op = FieldOp::Smoothstep;
+            ins.op = ::tour::FieldOp::Smoothstep;
             ins.params[0] = F.size() > 0 ? F[0] : 0;
             ins.params[1] = F.size() > 1 ? F[1] : 1;
             break;
         case NodeKind::Remap:
-            ins.op = FieldOp::Remap;
+            ins.op = ::tour::FieldOp::Remap;
             for (int k = 0; k < 4; ++k)
                 ins.params[k] = F.size() > (size_t)k ? F[k] : (k < 2 ? (float)k : 0);
             break;
@@ -656,7 +656,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         return r;
     }
     if (dn->kind == NodeKind::Grid) {
-        r.domainKind = DomainKind::Grid;
+        r.domainKind = ::tour::DomainKind::Grid;
         r.grid.origin = glm::vec3(dn->f.size() > 0 ? dn->f[0] : 0,
                                   dn->f.size() > 1 ? dn->f[1] : 0,
                                   dn->f.size() > 2 ? dn->f[2] : 0);
@@ -665,7 +665,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.grid.cellsX = dn->f.size() > 5 ? std::max(1u, (uint32_t)dn->f[5]) : 8;
         r.grid.cellsZ = dn->f.size() > 6 ? std::max(1u, (uint32_t)dn->f[6]) : 8;
     } else if (dn->kind == NodeKind::Mesh) {
-        r.domainKind = DomainKind::MeshSurface;
+        r.domainKind = ::tour::DomainKind::MeshSurface;
         int wn = dn->i.size() > 0 ? dn->i[0] : -1;
         if (wn < 0) {
             r.error = "Mesh node has no scene node bound (use 'Use selected')";
@@ -673,7 +673,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         }
         r.meshNode = (uint32_t)wn;
     } else if (dn->kind == NodeKind::Terrain) {
-        r.domainKind = DomainKind::Heightfield;
+        r.domainKind = ::tour::DomainKind::Heightfield;
         const auto& F = dn->f;
         r.terrain.origin = glm::vec2(F.size() > 0 ? F[0] : 0, F.size() > 1 ? F[1] : 0);
         r.terrain.size = F.size() > 2 ? std::max(1.0f, F[2]) : 64.0f;
@@ -686,7 +686,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         // grid (see RefreshPlacementPreview) instead of the analytic one.
         r.terrainBind = (dn->i.size() > 1 && dn->i[1] >= 0) ? (uint32_t)dn->i[1] : UINT32_MAX;
     } else if (dn->kind == NodeKind::PointCloud) {
-        r.domainKind = DomainKind::PointCloud;
+        r.domainKind = ::tour::DomainKind::PointCloud;
         r.pointStroke = dn->i.empty() ? -1 : dn->i[0];
         if (r.pointStroke < -1) {
             r.error = "PointCloud stroke index must be -1 (all) or >= 0";
@@ -724,14 +724,14 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         return r;
     r.program.graphSeed = 0; // filled below from Layer seed
     r.program.nodeId = 1;
-    r.program.capabilities = PlacementCapability_CPU | PlacementCapability_GPU;
+    r.program.capabilities = ::tour::PlacementCapability_CPU | ::tour::PlacementCapability_GPU;
     // Fold the Accept scale into a trailing Mul (keeps one accept index).
     if (acceptScale != 1.0f) {
-        FieldInstr c = OpConst(acceptScale);
+        ::tour::FieldInstr c = ::tour::OpConst(acceptScale);
         r.program.instrs.push_back(c);
         r.instrToNode.push_back((int)yn->id);
-        FieldInstr m;
-        m.op = FieldOp::Mul;
+        ::tour::FieldInstr m;
+        m.op = ::tour::FieldOp::Mul;
         m.a = (uint32_t)rootIdx;
         m.b = (uint32_t)(r.program.instrs.size() - 1);
         r.program.instrs.push_back(m);
@@ -763,14 +763,14 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.config.slopeToRock = pn->f[0] != 0.0f;
         r.config.slopeThresholdDeg = pn->f[1];
         for (size_t k = 0; k < n; ++k) {
-            Prototype p;
+            ::tour::Prototype p;
             p.assetUri = pn->s[k];
             p.weight = std::max(0.0f, pn->f[2 + 2 * k]);
             p.collisionRadius = std::max(0.05f, pn->f[2 + 2 * k + 1]);
             r.prototypes.add(p);
         }
     } else {
-        Prototype p;
+        ::tour::Prototype p;
         p.assetUri = "Default";
         r.prototypes.add(p);
         r.warning = "no Prototypes linked: single default prototype";

@@ -964,7 +964,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_EDITOR_OPEN_AT",
         "TOURMALINE_EDITOR_OPEN_AT2",
         // Program-entry memory sizing (Engine/Memory/alloc_config.h): parsed
-        // by mem::config::Runtime() BEFORE this snapshot, so they are not
+        // by ::tour::config::Runtime() BEFORE this snapshot, so they are not
         // RunConfig fields - listed here only to keep the typo warning quiet.
         "TOURMALINE_MEM_PROCESS_MB",
         "TOURMALINE_MEM_FRAME_MB",

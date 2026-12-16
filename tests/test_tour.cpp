@@ -48,97 +48,97 @@ std::string TempTour() {
 }
 
 void TestRoundTrip() {
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "content/models/Bistro/bistro.gltf";
     doc.fingerprint = "abc:123";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::Rename;
+    tour::Command c{};
+    c.verb = tour::Verb::Rename;
     c.node = 45;
     c.text = "Shop \"Wall\"";
     c.name = "OldName";
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetTranslate;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetTranslate;
     c.node = 7;
     c.vec = glm::vec3(1.25f, -3.5f, 0.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetRotate;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetRotate;
     c.node = 7;
     c.vec = glm::vec3(0.0f, 90.0f, 0.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetScale;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetScale;
     c.node = 7;
     c.vec = glm::vec3(1.0f, 2.0f, 1.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::AssignMaterial;
+    c = tour::Command{};
+    c.verb = tour::Verb::AssignMaterial;
     c.node = 9;
     c.material = 12;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetMatAttr;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetMatAttr;
     c.material = 3;
     c.text = "baseColor";
     c.vec4 = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetMatAttr;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetMatAttr;
     c.material = 3;
     c.text = "metallic";
     c.number = 0.9;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetMatAttr;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetMatAttr;
     c.material = 3;
     c.text = "alphaMode";
     c.number = 1.0;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetNoLightmap;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetNoLightmap;
     c.node = 45;
     c.flag = true;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetVisibility;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetVisibility;
     c.node = 46;
     c.flag = true;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::Parent;
+    c = tour::Command{};
+    c.verb = tour::Verb::Parent;
     c.node = 45;
     c.node2 = 12;
     doc.commands.push_back(c);
     // Wide Clarisse-style overrides (ordered, later wins, locals win over all).
-    smvk::tour::OverrideRule r{};
-    r.attr = smvk::tour::OverrideAttr::Visibility;
+    tour::OverrideRule r{};
+    r.attr = tour::OverrideAttr::Visibility;
     r.pattern = "Building_.*";
     r.flag = true;
     r.enabled = true;
     doc.overrides.push_back(r);
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::NoLightmap;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::NoLightmap;
     r.pattern = "Tree.*";
     r.flag = true;
     r.enabled = false;
     doc.overrides.push_back(r);
     // Typed per-plug rules: number, boolean and string survive the
     // same .tour text format and retain stable, machine-readable keys.
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::Plug;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::Plug;
     r.pattern = "Body.*";
     r.plug = "physics.mass";
     r.value = tour::plugs::Value::Number(12.5);
     doc.overrides.push_back(r);
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::Plug;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::Plug;
     r.pattern = "Sensor.*";
     r.plug = "trigger.enabled";
     r.value = tour::plugs::Value::Bool(false);
     doc.overrides.push_back(r);
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::Plug;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::Plug;
     r.pattern = "Sensor.*";
     r.plug = "trigger.tag";
     r.value = tour::plugs::Value::String("Zone A");
@@ -148,16 +148,16 @@ void TestRoundTrip() {
     // -at exportSettings line + setExportAttr lines (the singleton is the
     // first create; attrs address it via kCreateExportRefBase | 0).
     {
-        smvk::tour::Command ec{};
-        ec.verb = smvk::tour::Verb::CreateNode;
+        tour::Command ec{};
+        ec.verb = tour::Verb::CreateNode;
         ec.nodeType = "exportSettings";
         ec.node = 0; // parent = cluster root
         ec.text = "ExportSettings";
         doc.commands.push_back(ec);
         auto ea = [&](const char* attr, double num, bool flag, const char* str) {
-            smvk::tour::Command a{};
-            a.verb = smvk::tour::Verb::SetExportAttr;
-            a.node = smvk::tour::kCreateExportRefBase | 0u;
+            tour::Command a{};
+            a.verb = tour::Verb::SetExportAttr;
+            a.node = tour::kCreateExportRefBase | 0u;
             a.text = attr;
             a.number = num;
             a.flag = flag;
@@ -183,13 +183,13 @@ void TestRoundTrip() {
     doc.editorSettings.emplace_back("env.default.sunColor", "1 0.5 0.25");
 
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "tour save");
+    Check(tour::SaveTour(TempTour(), doc, err), "tour save");
     if (!err.empty())
         std::cout << "  save err: " << err << "\n";
 
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "tour load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "tour load");
     Check(back.source == doc.source, "tour source");
     Check(back.fingerprint == doc.fingerprint, "tour fingerprint");
     Check(back.commands.size() == doc.commands.size(), "tour command count");
@@ -199,7 +199,7 @@ void TestRoundTrip() {
     {
         ::tour::SceneExportSettings es{};
         std::string esWarn;
-        Check(smvk::tour::ExportSettingsFromDoc(back, es, &esWarn), "tour exportSettings present");
+        Check(tour::ExportSettingsFromDoc(back, es, &esWarn), "tour exportSettings present");
         Check(es.lightmap && std::abs(es.lmMetersPerTexel - 0.125f) < 1e-6f,
               "tour exportSettings bake");
         Check(es.lmExcludeKw == "tree,glass", "tour exportSettings exclude");
@@ -237,38 +237,38 @@ void TestRoundTrip() {
     }
     Check(envSunOk, "tour env sun block (the sun of record)");
     if (!back.commands.empty()) {
-        Check(back.commands[0].verb == smvk::tour::Verb::Rename &&
+        Check(back.commands[0].verb == tour::Verb::Rename &&
                   back.commands[0].text == "Shop \"Wall\"",
               "tour rename quoting");
-        Check(back.commands[1].verb == smvk::tour::Verb::SetTranslate &&
+        Check(back.commands[1].verb == tour::Verb::SetTranslate &&
                   back.commands[1].vec.x == 1.25f,
               "tour translate");
-        Check(back.commands[5].verb == smvk::tour::Verb::SetMatAttr &&
+        Check(back.commands[5].verb == tour::Verb::SetMatAttr &&
                   back.commands[5].vec4.y == 0.5f,
               "tour baseColor");
         Check(back.commands[6].number == 0.9, "tour metallic");
         Check(back.commands[7].number == 1.0, "tour alphaMode mask");
         Check(back.commands[8].flag == true, "tour noLightmap");
-        Check(back.commands[9].verb == smvk::tour::Verb::SetVisibility &&
+        Check(back.commands[9].verb == tour::Verb::SetVisibility &&
                   back.commands[9].flag == true,
               "tour visibility");
         Check(back.commands[10].node2 == 12, "tour parent");
     }
     Check(back.overrides.size() == 5, "tour override count");
     if (back.overrides.size() == 5) {
-        Check(back.overrides[0].attr == smvk::tour::OverrideAttr::Visibility &&
+        Check(back.overrides[0].attr == tour::OverrideAttr::Visibility &&
                   back.overrides[0].pattern == "Building_.*" && back.overrides[0].flag == true &&
                   back.overrides[0].enabled,
               "tour override visibility");
-        Check(back.overrides[1].attr == smvk::tour::OverrideAttr::NoLightmap &&
+        Check(back.overrides[1].attr == tour::OverrideAttr::NoLightmap &&
                   !back.overrides[1].enabled,
               "tour override disabled");
-        Check(smvk::tour::OverridePatternMatches("Building_.*", "Building_A"),
+        Check(tour::OverridePatternMatches("Building_.*", "Building_A"),
               "tour override match");
-        Check(!smvk::tour::OverridePatternMatches("Building_.*", "Tree_01"),
+        Check(!tour::OverridePatternMatches("Building_.*", "Tree_01"),
               "tour override non-match");
-        Check(!smvk::tour::OverridePatternMatches("([bad", "anything"), "tour override bad regex");
-        Check(back.overrides[2].attr == smvk::tour::OverrideAttr::Plug &&
+        Check(!tour::OverridePatternMatches("([bad", "anything"), "tour override bad regex");
+        Check(back.overrides[2].attr == tour::OverrideAttr::Plug &&
                   back.overrides[2].plug == "physics.mass" &&
                   back.overrides[2].value == tour::plugs::Value::Number(12.5),
               "tour numeric plug override round trip");
@@ -293,20 +293,20 @@ void TestRoundTrip() {
 // comments gone), references first, fileInfo constants, tabulated
 // create properties, -type on values — and the whole thing re-parses.
 void TestTourFormat() {
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "content/models/Bistro/bistro.gltf";
-    smvk::tour::ReferenceCmd r{};
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.source = "props/chair.gltf";
     r.name = "chair";
     doc.references.push_back(r);
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::SetVisibility;
+    tour::Command c{};
+    c.verb = tour::Verb::SetVisibility;
     c.node = 4;
     c.flag = true;
     doc.commands.push_back(c);
-    smvk::tour::Command cl{};
-    cl.verb = smvk::tour::Verb::CreateLight;
+    tour::Command cl{};
+    cl.verb = tour::Verb::CreateLight;
     cl.node = 0;
     cl.text = "Spot_1";
     cl.vec = glm::vec3(1, 2, 3);
@@ -315,19 +315,19 @@ void TestTourFormat() {
     cl.flag = false;
     cl.node2 = 1;
     doc.commands.push_back(cl);
-    smvk::tour::Command sa{};
-    sa.verb = smvk::tour::Verb::SetLightAttr;
-    sa.node = smvk::tour::kCreateLightRefBase | 0u;
+    tour::Command sa{};
+    sa.verb = tour::Verb::SetLightAttr;
+    sa.node = tour::kCreateLightRefBase | 0u;
     sa.text = "intensity";
     sa.number = 1500.0;
     doc.commands.push_back(sa);
-    smvk::tour::Command tr{};
-    tr.verb = smvk::tour::Verb::SetTranslate;
+    tour::Command tr{};
+    tr.verb = tour::Verb::SetTranslate;
     tr.node = 7;
     tr.vec = glm::vec3(1.0f, 2.0f, 3.0f);
     doc.commands.push_back(tr);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "format save");
+    Check(tour::SaveTour(TempTour(), doc, err), "format save");
     std::ifstream in(TempTour(), std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
@@ -353,23 +353,23 @@ void TestTourFormat() {
     Check(text.find("-type \"double3\"") != std::string::npos, "format type double3");
     Check(text.find("-type \"bool\"") != std::string::npos, "format type bool");
     // The shaped file re-parses identically.
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "format reload");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "format reload");
     Check(back.references.size() == 1 && back.references[0].name == "chair", "format ref reload");
     Check(back.fileInfo.size() >= 3, "format fileinfo reload");
     Check(back.commands.size() == 4, "format command count");
     if (back.commands.size() == 4) {
-        Check(back.commands[0].verb == smvk::tour::Verb::SetVisibility && back.commands[0].flag,
+        Check(back.commands[0].verb == tour::Verb::SetVisibility && back.commands[0].flag,
               "format visibility reload");
-        Check(back.commands[1].verb == smvk::tour::Verb::CreateLight &&
+        Check(back.commands[1].verb == tour::Verb::CreateLight &&
                   back.commands[1].text == "Spot_1",
               "format create reload");
-        Check(back.commands[2].verb == smvk::tour::Verb::SetLightAttr &&
-                  (back.commands[2].node & smvk::tour::kCreateLightRefBase) != 0 &&
+        Check(back.commands[2].verb == tour::Verb::SetLightAttr &&
+                  (back.commands[2].node & tour::kCreateLightRefBase) != 0 &&
                   back.commands[2].number == 1500.0,
               "format tabulated ref reload");
-        Check(back.commands[3].verb == smvk::tour::Verb::SetTranslate, "format translate reload");
+        Check(back.commands[3].verb == tour::Verb::SetTranslate, "format translate reload");
     }
     // Legacy lines without -type still load.
     {
@@ -379,8 +379,8 @@ void TestTourFormat() {
         f << "setVisibility -n 5 -v 1;\n";
         f << "setLightAttr -ref 0 -at intensity -v 42;\n";
     }
-    smvk::tour::Doc legacy;
-    Check(smvk::tour::LoadTour(TempTour(), legacy, err, &warns), "format legacy loads");
+    tour::Doc legacy;
+    Check(tour::LoadTour(TempTour(), legacy, err, &warns), "format legacy loads");
     Check(legacy.commands.size() == 3, "format legacy count");
     std::error_code ec;
     std::filesystem::remove(TempTour(), ec);
@@ -396,13 +396,13 @@ void TestUnknownVerbSkipped() {
         f << "setNoLightmap -n 3 -v 1;\n";        // known: keep
         f << "setAttr -n 4 -at glow -t 1 2 3;\n"; // unknown attr: skip
     }
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(tp, doc, err, &warns), "tour tolerant load");
+    Check(tour::LoadTour(tp, doc, err, &warns), "tour tolerant load");
     Check(doc.commands.size() == 2, "tour skips unknowns");
     Check(warns.size() == 2, "tour warns twice");
-    Check(doc.commands[0].verb == smvk::tour::Verb::Rename && doc.commands[0].text == "PlainName",
+    Check(doc.commands[0].verb == tour::Verb::Rename && doc.commands[0].text == "PlainName",
           "tour plain rename");
     std::error_code ec;
     std::filesystem::remove(tp, ec);
@@ -414,103 +414,103 @@ void TestReparent() {
     const int a = addNode(s, root, 1);
     const int b = addNode(s, root, 1);
     const int kid = addNode(s, a, 2);
-    smvk::tour::TourReparent(s, uint32_t(kid), uint32_t(b));
+    tour::TourReparent(s, uint32_t(kid), uint32_t(b));
     Check(s.hierarchy[size_t(kid)].parent == b, "reparent link");
     Check(s.hierarchy[size_t(kid)].level == 2, "reparent level");
     Check(s.hierarchy[size_t(a)].firstChild == -1, "reparent unlink");
     // Cycle guard: parenting an ancestor under its descendant is ignored.
-    smvk::tour::TourReparent(s, uint32_t(root), uint32_t(kid));
+    tour::TourReparent(s, uint32_t(root), uint32_t(kid));
     Check(s.hierarchy[size_t(root)].parent == -1, "reparent cycle guard");
     // Root guard.
-    smvk::tour::TourReparent(s, 0, uint32_t(b));
+    tour::TourReparent(s, 0, uint32_t(b));
     Check(s.hierarchy[0].parent == -1, "reparent root guard");
     (void)a;
 }
 
 void TestReplay() {
     // GPU-free offline cluster with a hand-built scene (no import needed).
-    // NOTE: heap-allocated — WorldPage embeds multi-MB pool arrays and must
+    // NOTE: heap-allocated — ::tour::WorldPage embeds multi-MB pool arrays and must
     // never live on the (1MB) thread stack (see PakCooker).
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
     ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
     ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
-    smvk::MaterialCreateInfo ci{};
+    tour::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
-    smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
-    smvk::WorldPageMaterialHandle m1 = cluster->CreateMaterial(ci);
+    tour::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
+    tour::WorldPageMaterialHandle m1 = cluster->CreateMaterial(ci);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(g1), m1.index());
     ::tour::RebuildStaticCache(cluster->m_hierarchy);
 
-    smvk::tour::Doc doc;
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::Rename;
+    tour::Doc doc;
+    tour::Command c{};
+    c.verb = tour::Verb::Rename;
     c.node = uint32_t(g0);
     c.text = "Shop_Wall";
     c.name = "Wall";
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::AssignMaterial;
+    c = tour::Command{};
+    c.verb = tour::Verb::AssignMaterial;
     c.node = uint32_t(g0);
     c.material = m1.index();
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetMatAttr;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetMatAttr;
     c.material = m1.index();
     c.text = "metallic";
     c.number = 0.75;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetNoLightmap;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetNoLightmap;
     c.node = uint32_t(g1);
     c.flag = true;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetTranslate;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetTranslate;
     c.node = uint32_t(g1);
     c.vec = glm::vec3(1.0f, 2.0f, 3.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetVisibility;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetVisibility;
     c.node = uint32_t(g0);
     c.flag = true;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::Parent;
+    c = tour::Command{};
+    c.verb = tour::Verb::Parent;
     c.node = uint32_t(g0);
     c.node2 = uint32_t(g1);
     doc.commands.push_back(c);
     // Wide overrides: hide everything (g0 has a LOCAL visibility command,
     // so the rule must skip it; g1 hides via the rule). A second rule
     // later in the list shows Floor again (later wins).
-    smvk::tour::OverrideRule r{};
-    r.attr = smvk::tour::OverrideAttr::Visibility;
+    tour::OverrideRule r{};
+    r.attr = tour::OverrideAttr::Visibility;
     r.pattern = ".*";
     r.flag = true;
     doc.overrides.push_back(r);
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::Visibility;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::Visibility;
     r.pattern = "Flo.*";
     r.flag = false;
     doc.overrides.push_back(r);
-    r = smvk::tour::OverrideRule{};
-    r.attr = smvk::tour::OverrideAttr::Material;
+    r = tour::OverrideRule{};
+    r.attr = tour::OverrideAttr::Material;
     r.pattern = ".*"; // matches both: local wins on g0, rule applies to g1
     r.material = m0.index();
     doc.overrides.push_back(r);
 
     std::vector<std::string> warns;
     std::string err;
-    Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "tour replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "tour replay ok");
     Check(::tour::getNodeName(cluster->m_hierarchy, g0) == "Shop_Wall", "replay rename");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) &&
               FindMaterial(cluster->m_hierarchy, uint32_t(g0))->material == m1.index(),
           "replay assign");
-    const smvk::Material* mat = cluster->materials.get(m1);
+    const tour::Material* mat = cluster->materials.get(m1);
     Check(mat && mat->values.params.y == 0.75f, "replay mattr");
     Check(cluster->m_hierarchy.noLightmap.size() == cluster->m_hierarchy.hierarchy.size() &&
               cluster->m_hierarchy.noLightmap[size_t(g1)] == 1,
@@ -524,7 +524,7 @@ void TestReplay() {
           "replay visibility local");
     Check(cluster->m_hierarchy.hidden[size_t(g1)] == 0, "replay visibility later-wins");
     Check(!::tour::IsVisibleNode(cluster->m_hierarchy, g0), "replay hidden effective");
-    // Material override ".*": g0 carries a LOCAL AssignMaterial (m1) — the
+    // ::tour::Material override ".*": g0 carries a LOCAL AssignMaterial (m1) — the
     // wide rule must not clobber it (local wins); g1 has no local, so the
     // rule assigns m0 there.
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) &&
@@ -533,26 +533,26 @@ void TestReplay() {
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g1)) &&
               FindMaterial(cluster->m_hierarchy, uint32_t(g1))->material == m0.index(),
           "replay override applies");
-    Check(smvk::tour::OverrideAttrFromString("visibility", r.attr) &&
-              r.attr == smvk::tour::OverrideAttr::Visibility,
+    Check(tour::OverrideAttrFromString("visibility", r.attr) &&
+              r.attr == tour::OverrideAttr::Visibility,
           "override attr parse");
-    Check(smvk::tour::OverrideAttrFromString("static", r.attr) &&
-              r.attr == smvk::tour::OverrideAttr::Static,
+    Check(tour::OverrideAttrFromString("static", r.attr) &&
+              r.attr == tour::OverrideAttr::Static,
           "override static attr parse");
-    Check(smvk::tour::OverrideAttrFromString("volumetricShadow", r.attr) &&
-              r.attr == smvk::tour::OverrideAttr::VolumetricShadow,
+    Check(tour::OverrideAttrFromString("volumetricShadow", r.attr) &&
+              r.attr == tour::OverrideAttr::VolumetricShadow,
           "override volumetric-shadow attr parse");
-    Check(std::string(smvk::tour::OverrideAttrName(smvk::tour::OverrideAttr::Static)) == "static",
+    Check(std::string(tour::OverrideAttrName(tour::OverrideAttr::Static)) == "static",
           "override static serialization name");
 
     // Out-of-range ids fail loudly.
-    smvk::tour::Doc bad;
-    smvk::tour::Command bc{};
-    bc.verb = smvk::tour::Verb::Rename;
+    tour::Doc bad;
+    tour::Command bc{};
+    bc.verb = tour::Verb::Rename;
     bc.node = 9999;
     bc.text = "x";
     bad.commands.push_back(bc);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "replay rejects bad node");
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "replay rejects bad node");
 }
 
 // Clarisse-style nested scene references: round-trip in the .tour,
@@ -620,8 +620,8 @@ void TestReferences() {
         f << "source -p \"gear.geometry\";\n";
     }
     // Round-trip in the master tour file.
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd r{};
+    tour::Doc doc;
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.source = "wheel.tour";
     r.name = "wheel";
@@ -635,10 +635,10 @@ void TestReferences() {
     doc.references.push_back(r);
     std::string err;
     const std::string masterTour = (dir / "master.tour").string();
-    Check(smvk::tour::SaveTour(masterTour, doc, err), "ref save");
-    smvk::tour::Doc back;
+    Check(tour::SaveTour(masterTour, doc, err), "ref save");
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(masterTour, back, err, &warns), "ref load");
+    Check(tour::LoadTour(masterTour, back, err, &warns), "ref load");
     Check(back.references.size() == 1, "ref count");
     if (back.references.size() == 1) {
         Check(back.references[0].source == "wheel.tour" && !back.references[0].asset &&
@@ -650,8 +650,8 @@ void TestReferences() {
               "ref fields and prefab TRS roundtrip");
     }
     // Apply to a offline cluster: wheel inlined + nested gear (BFS).
-    // NOTE: heap-allocated (WorldPage embeds multi-MB pools).
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    // NOTE: heap-allocated (::tour::WorldPage embeds multi-MB pools).
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0); // cluster root (importer parity)
     std::vector<int> ph;
@@ -694,7 +694,7 @@ void TestReferences() {
     }
     // Without -namespace, references retain the placeholder-name prefix.
     back.references[0].nameSpace.clear();
-    auto legacyCluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto legacyCluster = std::make_unique<tour::WorldPage>(nullptr);
     legacyCluster->SetOfflineMode(true);
     addNode(legacyCluster->m_hierarchy, -1, 0);
     Check(ApplySceneReferences(*legacyCluster,
@@ -715,7 +715,7 @@ void TestReferences() {
     // Multiple occurrences of the same .tour remain independently placed
     // and their nested namespace chains must not alias one another.
     {
-        smvk::tour::Doc instances;
+        tour::Doc instances;
         auto occurrence = r;
         occurrence.name = "wheel_left";
         occurrence.nameSpace = "left";
@@ -727,7 +727,7 @@ void TestReferences() {
         occurrence.nameSpace = "right";
         occurrence.translate = glm::vec3(6.0f, 0.0f, 0.0f);
         instances.references.push_back(occurrence);
-        auto world = std::make_unique<smvk::WorldPage>(nullptr);
+        auto world = std::make_unique<tour::WorldPage>(nullptr);
         world->SetOfflineMode(true);
         addNode(world->m_hierarchy, -1, 0);
         std::vector<int> placeholders;
@@ -768,13 +768,13 @@ void TestReferences() {
         f << "source -p \"self.geometry\";\n"
              "reference -n 0 -source \"self.tour\" -name \"self\";\n";
     }
-    smvk::tour::Doc selfDoc;
-    smvk::tour::ReferenceCmd sr{};
+    tour::Doc selfDoc;
+    tour::ReferenceCmd sr{};
     sr.parent = 0;
     sr.source = "self.tour";
     sr.name = "self";
     selfDoc.references.push_back(sr);
-    auto cluster2 = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster2 = std::make_unique<tour::WorldPage>(nullptr);
     cluster2->SetOfflineMode(true);
     addNode(cluster2->m_hierarchy, -1, 0);
     const size_t selfApplied = ApplySceneReferences(*cluster2,
@@ -841,8 +841,8 @@ void TestNestedModernTourRoot() {
         f << "reference -root -n 0 -source \"modern.geometry\" "
              "-name \"Modern\";\n";
     }
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd r{};
+    tour::Doc doc;
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.source = "cell.tour";
     r.name = "cell";
@@ -854,14 +854,14 @@ void TestNestedModernTourRoot() {
     // SAME mesh URIs, which used to orphan the earlier handles in the
     // reverse lookup (GetMeshUri -> empty -> the cook's write-back
     // hard-error, the serializer's duplicated cluster-local fallback).
-    smvk::tour::ReferenceCmd r2{};
+    tour::ReferenceCmd r2{};
     r2.parent = 0;
     r2.source = "cell.tour";
     r2.name = "cell_b";
     r2.translate = glm::vec3(-5.0f, 0.0f, 2.0f);
     r2.hasTranslate = true;
     doc.references.push_back(r2);
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0); // cluster root (importer parity)
     std::vector<int> ph;
@@ -908,7 +908,7 @@ void TestNestedModernTourRoot() {
         for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue;
-            const smvk::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(row.mesh);
+            const tour::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(row.mesh);
             if (!h.valid())
                 continue;
             ++total;
@@ -969,13 +969,13 @@ void TestRootReference() {
           "rootref derive artifact");
     std::string err;
     // Round-trip: writer emits `reference -root`, parser reads it back.
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd root{};
+    tour::Doc doc;
+    tour::ReferenceCmd root{};
     root.root = true;
     root.source = "scene.geometry";
     root.name = "scene";
     doc.references.push_back(root);
-    smvk::tour::ReferenceCmd other{};
+    tour::ReferenceCmd other{};
     other.parent = 0;
     other.source = "extra.geometry";
     other.name = "extra";
@@ -984,7 +984,7 @@ void TestRootReference() {
     other.asset = true;
     doc.references.push_back(other);
     const std::string tourPath = (dir / "def.tour").string();
-    Check(smvk::tour::SaveTour(tourPath, doc, err), "rootref save");
+    Check(tour::SaveTour(tourPath, doc, err), "rootref save");
     {
         std::ifstream f(tourPath, std::ios::binary);
         std::stringstream ss;
@@ -997,9 +997,9 @@ void TestRootReference() {
         Check(text.find("source -n 0 -p \"extra.geometry\"") != std::string::npos,
               "rootref asset source verb line");
     }
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(tourPath, back, err, &warns), "rootref load");
+    Check(tour::LoadTour(tourPath, back, err, &warns), "rootref load");
     Check(back.references.size() == 2, "rootref count");
     if (back.references.size() == 2) {
         Check(back.references[0].root && back.references[0].source == "scene.geometry",
@@ -1009,12 +1009,12 @@ void TestRootReference() {
               "rootref second stays normal (sourced asset)");
     }
     // Bind parity A: definition build (empty root + root reference).
-    auto defCluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto defCluster = std::make_unique<tour::WorldPage>(nullptr);
     defCluster->SetOfflineMode(true);
     addNode(defCluster->m_hierarchy, -1, 0);
     std::vector<int> defPh;
     std::vector<std::string> defResolved;
-    smvk::tour::Doc defDoc; // root ref only (extra.geometry does not exist)
+    tour::Doc defDoc; // root ref only (extra.geometry does not exist)
     defDoc.references.push_back(root);
     const size_t applied = ApplySceneReferences(*defCluster,
                                                 defDoc,
@@ -1037,7 +1037,7 @@ void TestRootReference() {
     Check(LoadModelFromSourceFile(model, gltf.string().c_str()), "rootref parse for direct import");
     smvk::source::Scene native;
     Check(DecodeGltfSourceScene(model, native), "rootref decode for direct import");
-    auto dirCluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto dirCluster = std::make_unique<tour::WorldPage>(nullptr);
     dirCluster->SetOfflineMode(true);
     addNode(dirCluster->m_hierarchy, -1, 0);
     {
@@ -1097,7 +1097,7 @@ void TestRootReference() {
               "rootref derive extra artifact");
     }
     {
-        auto both = std::make_unique<smvk::WorldPage>(nullptr);
+        auto both = std::make_unique<tour::WorldPage>(nullptr);
         both->SetOfflineMode(true);
         addNode(both->m_hierarchy, -1, 0);
         std::vector<int> ph2;
@@ -1190,14 +1190,14 @@ void TestTourReferences() {
              "setLightAttr -ref 0 -at intensity -v 200;\n";
     }
     auto freshCluster = []() {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0); // cluster root (importer parity)
         return cluster;
     };
     // Master references the .tour (enabled by default).
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd r{};
+    tour::Doc doc;
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.source = "sub.tour";
     r.name = "sub";
@@ -1247,13 +1247,13 @@ void TestTourReferences() {
     // Multiple instances of the SAME .tour source must remain distinct:
     // each has an independent namespace and a different placement frame.
     {
-        smvk::tour::Doc multiple;
-        smvk::tour::ReferenceCmd a = r;
+        tour::Doc multiple;
+        tour::ReferenceCmd a = r;
         a.name = "left";
         a.translate = glm::vec3(11.0f, 0.0f, 0.0f);
         a.hasTranslate = true;
         multiple.references.push_back(a);
-        smvk::tour::ReferenceCmd b = a;
+        tour::ReferenceCmd b = a;
         b.name = "right";
         b.translate = glm::vec3(-11.0f, 0.0f, 0.0f);
         multiple.references.push_back(b);
@@ -1283,8 +1283,8 @@ void TestTourReferences() {
     }
 
     // Disabled reference: nothing binds.
-    smvk::tour::Doc offDoc;
-    smvk::tour::ReferenceCmd off{};
+    tour::Doc offDoc;
+    tour::ReferenceCmd off{};
     off.parent = 0;
     off.source = "sub.tour";
     off.name = "sub";
@@ -1317,12 +1317,12 @@ void TestTourReferences() {
           "tourref disabled keeps namespaced nodes");
 
     // -enabled round-trips (absent = enabled).
-    smvk::tour::Doc rtDoc;
+    tour::Doc rtDoc;
     rtDoc.references.push_back(off);
     std::string rtErr;
-    Check(smvk::tour::SaveTour((dir / "rt.tour").string(), rtDoc, rtErr), "tourref enabled save");
-    smvk::tour::Doc rtBack;
-    Check(smvk::tour::LoadTour((dir / "rt.tour").string(), rtBack, rtErr), "tourref enabled load");
+    Check(tour::SaveTour((dir / "rt.tour").string(), rtDoc, rtErr), "tourref enabled save");
+    tour::Doc rtBack;
+    Check(tour::LoadTour((dir / "rt.tour").string(), rtBack, rtErr), "tourref enabled load");
     Check(rtBack.references.size() == 1 && !rtBack.references[0].enabled,
           "tourref enabled flag roundtrip");
     // Cleanup.
@@ -1334,10 +1334,10 @@ void TestLightVerbs() {
     // Editor-authored lights: createLight/setLightAttr round-trip through
     // the .tour file, then replay onto a offline cluster (create appends a
     // node + pool definition; -ref addressing hits creation order).
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "models/x.gltf";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateLight;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateLight;
     c.node = 0; // parent: cluster root
     c.text = "Key Spot";
     c.vec = glm::vec3(1.0f, 2.0f, 3.0f);
@@ -1346,28 +1346,28 @@ void TestLightVerbs() {
     c.flag = false;                                  // dynamic
     c.node2 = 1;                                     // shadow
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetLightAttr;
-    c.node = smvk::tour::kCreateLightRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
+    c.node = tour::kCreateLightRefBase | 0u;
     c.text = "intensity";
     c.number = 2000.0;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetLightAttr;
-    c.node = smvk::tour::kCreateLightRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
+    c.node = tour::kCreateLightRefBase | 0u;
     c.text = "color";
     c.vec4 = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
     doc.commands.push_back(c);
     // High-bit and bit-0 mask must round-trip without double text truncation.
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetLightAttr;
-    c.node = smvk::tour::kCreateLightRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
+    c.node = tour::kCreateLightRefBase | 0u;
     c.text = "layerMask";
     c.number = 2147483649.0;
     doc.commands.push_back(c);
     // A receiver need not itself be a light.
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetLightAttr;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetLightAttr;
     c.node = 0;
     c.text = "receiverMask";
     c.number = 2147483648.0;
@@ -1375,27 +1375,27 @@ void TestLightVerbs() {
 
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "light tour save");
-    smvk::tour::Doc back;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "light tour load");
+    Check(tour::SaveTour(TempTour(), doc, err), "light tour save");
+    tour::Doc back;
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "light tour load");
     Check(back.commands.size() == 5, "light tour command count");
-    const smvk::tour::Command& rc = back.commands[0];
-    Check(rc.verb == smvk::tour::Verb::CreateLight && rc.node == 0 && rc.text == "Key Spot" &&
+    const tour::Command& rc = back.commands[0];
+    Check(rc.verb == tour::Verb::CreateLight && rc.node == 0 && rc.text == "Key Spot" &&
               rc.vec4.x == 2.0f && rc.vec4.y == 1500.0f && rc.number == 35.0 && !rc.flag &&
               rc.node2 == 1,
           "light create roundtrip");
-    Check(back.commands[1].verb == smvk::tour::Verb::SetLightAttr &&
-              back.commands[1].node == (smvk::tour::kCreateLightRefBase | 0u) &&
+    Check(back.commands[1].verb == tour::Verb::SetLightAttr &&
+              back.commands[1].node == (tour::kCreateLightRefBase | 0u) &&
               back.commands[1].text == "intensity" && back.commands[1].number == 2000.0,
           "light attr roundtrip");
 
     // Replay: root + one imported node; create under root.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "light replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "light replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "light replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "light replay parent");
@@ -1416,18 +1416,18 @@ void TestLightVerbs() {
     Check(cluster->m_hierarchy.localTransform[newNode][3].x == 1.0f, "light replay position");
 
     // Out-of-range -ref fails loudly; unknown attr fails at parse.
-    smvk::tour::Doc bad;
-    smvk::tour::Command bc{};
-    bc.verb = smvk::tour::Verb::SetLightAttr;
-    bc.node = smvk::tour::kCreateLightRefBase | 5u;
+    tour::Doc bad;
+    tour::Command bc{};
+    bc.verb = tour::Verb::SetLightAttr;
+    bc.node = tour::kCreateLightRefBase | 5u;
     bc.text = "intensity";
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
           "light replay rejects bad ref");
-    smvk::tour::Doc parseBad;
+    tour::Doc parseBad;
     Check(
-        !smvk::tour::LoadTourFromString("setLightAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
+        !tour::LoadTourFromString("setLightAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
         "light parser rejects bad attr");
 }
 
@@ -1440,38 +1440,38 @@ void TestGiVolumePrecisionRoundTrip() {
     // A first-time bake hashes the in-memory OBB transform, while Pak
     // replays SaveTour output. All float components must be bit-identical
     // after serialization or a valid GI bake is incorrectly marked stale.
-    smvk::tour::Doc doc;
-    smvk::tour::Command create{};
-    create.verb = smvk::tour::Verb::CreateGiVolume;
+    tour::Doc doc;
+    tour::Command create{};
+    create.verb = tour::Verb::CreateGiVolume;
     create.node = 0;
     create.text = "HighPrecisionOBB";
     create.vec = glm::vec3(1.23456788f, -12.3456783f, 0.000123456789f);
     create.svec = glm::vec3(8.12345695f, 4.98765421f, 6.1357913f);
     create.vec4 = glm::vec4(3.0f, 0.456789136f, 0.123456791f, 0.234567896f);
     doc.commands.push_back(create);
-    smvk::tour::Command size{};
-    size.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    size.node = smvk::tour::kCreateGiVolumeRefBase;
+    tour::Command size{};
+    size.verb = tour::Verb::SetGiVolumeAttr;
+    size.node = tour::kCreateGiVolumeRefBase;
     size.text = "size";
     size.vec4 = glm::vec4(7.87654352f, 3.23456788f, 5.34567881f, 1.0f);
     doc.commands.push_back(size);
-    smvk::tour::Command rotation{};
-    rotation.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    rotation.node = smvk::tour::kCreateGiVolumeRefBase;
+    tour::Command rotation{};
+    rotation.verb = tour::Verb::SetGiVolumeAttr;
+    rotation.node = tour::kCreateGiVolumeRefBase;
     rotation.text = "rotation";
     rotation.vec4 = glm::vec4(13.123456f, 27.876543f, -41.234567f, 1.0f);
     doc.commands.push_back(rotation);
-    smvk::tour::Command spacing{};
-    spacing.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    spacing.node = smvk::tour::kCreateGiVolumeRefBase;
+    tour::Command spacing{};
+    spacing.verb = tour::Verb::SetGiVolumeAttr;
+    spacing.node = tour::kCreateGiVolumeRefBase;
     spacing.text = "spacing";
     spacing.number = 0.456789123456789;
     doc.commands.push_back(spacing);
 
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "GI volume precise save");
-    smvk::tour::Doc reloaded;
-    Check(smvk::tour::LoadTour(TempTour(), reloaded, err), "GI volume precise load");
+    Check(tour::SaveTour(TempTour(), doc, err), "GI volume precise save");
+    tour::Doc reloaded;
+    Check(tour::LoadTour(TempTour(), reloaded, err), "GI volume precise load");
     if (reloaded.commands.size() != doc.commands.size()) {
         Check(false, "GI volume precise command count");
         return;
@@ -1492,32 +1492,32 @@ void TestGiVolumeVerbs() {
     // through the .tour file, then replay onto a offline cluster (create
     // appends a node + node-local def; -ref addressing hits creation
     // order; delete drops the def link).
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "models/x.gltf";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateGiVolume;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateGiVolume;
     c.node = 0; // parent: cluster root
     c.text = "GIVolume_1";
     c.vec = glm::vec3(1.0f, 2.0f, 3.0f);
     c.svec = glm::vec3(8.0f, 4.0f, 6.0f);
     c.vec4 = glm::vec4(2.0f, 0.5f, 0.1f, 0.2f); // priority, spacing, in, out
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    c.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetGiVolumeAttr;
+    c.node = tour::kCreateGiVolumeRefBase | 0u;
     c.text = "spacing";
     c.number = 0.25;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    c.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetGiVolumeAttr;
+    c.node = tour::kCreateGiVolumeRefBase | 0u;
     c.text = "size";
     c.vec4 = glm::vec4(10.0f, 10.0f, 10.0f, 1.0f);
     doc.commands.push_back(c);
 
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "GI volume tour save");
+    Check(tour::SaveTour(TempTour(), doc, err), "GI volume tour save");
     std::ifstream in(TempTour(), std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
@@ -1527,28 +1527,28 @@ void TestGiVolumeVerbs() {
           "gi volume create line");
     Check(text.find("setGiVolumeAttr -ref 0 -at spacing -v 0.25") != std::string::npos,
           "gi volume tabulated attr line");
-    smvk::tour::Doc back;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "GI volume tour load");
+    tour::Doc back;
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "GI volume tour load");
     Check(back.commands.size() == 3, "GI volume tour command count");
-    const smvk::tour::Command& rc = back.commands[0];
-    Check(rc.verb == smvk::tour::Verb::CreateGiVolume && rc.node == 0 && rc.text == "GIVolume_1" &&
+    const tour::Command& rc = back.commands[0];
+    Check(rc.verb == tour::Verb::CreateGiVolume && rc.node == 0 && rc.text == "GIVolume_1" &&
               rc.vec4.x == 2.0f && rc.vec4.y == 0.5f && rc.svec.x == 8.0f,
           "GI volume create roundtrip");
-    Check(back.commands[1].verb == smvk::tour::Verb::SetGiVolumeAttr &&
-              back.commands[1].node == (smvk::tour::kCreateGiVolumeRefBase | 0u) &&
+    Check(back.commands[1].verb == tour::Verb::SetGiVolumeAttr &&
+              back.commands[1].node == (tour::kCreateGiVolumeRefBase | 0u) &&
               back.commands[1].text == "spacing" && back.commands[1].number == 0.25,
           "GI volume attr roundtrip");
-    Check(!smvk::tour::Describe(back.commands[0]).empty() &&
-              !smvk::tour::Describe(back.commands[1]).empty(),
+    Check(!tour::Describe(back.commands[0]).empty() &&
+              !tour::Describe(back.commands[1]).empty(),
           "GI volume describe");
 
     // Replay: root + one imported node; create under root.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "GI volume replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "GI volume replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1,
           "GI volume replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
@@ -1570,44 +1570,44 @@ void TestGiVolumeVerbs() {
     Check(std::abs(ss3.x - 10.0f) < 1e-4f, "GI volume replay size");
 
     // Unified form lowers to the legacy verb at parse.
-    smvk::tour::Doc uni;
-    Check(smvk::tour::LoadTourFromString(
+    tour::Doc uni;
+    Check(tour::LoadTourFromString(
               "createNode -at givolume -p 0 -name \"U\" -t 0 0 0 1 0.5 0.1 0.1 -s 4 4 4;\n",
               uni,
               err),
           "GI volume unified loads");
-    Check(uni.commands.size() == 1 && uni.commands[0].verb == smvk::tour::Verb::CreateGiVolume &&
+    Check(uni.commands.size() == 1 && uni.commands[0].verb == tour::Verb::CreateGiVolume &&
               uni.commands[0].text == "U" && uni.commands[0].vec4.x == 1.0f,
           "GI volume unified lowers");
     // Type table knows the DAG kind.
     size_t tn = 0;
-    const smvk::tour::CreateNodeType* t = smvk::tour::FindCreateNodeType("givolume");
-    Check(t && t->kind == smvk::tour::CreateNodeKind::Dag, "GI volume node type");
+    const tour::CreateNodeType* t = tour::FindCreateNodeType("givolume");
+    Check(t && t->kind == tour::CreateNodeKind::Dag, "GI volume node type");
     (void)tn;
 
     // Delete drops the def link (Maya delete: nothing bakes it).
-    smvk::tour::Doc del;
-    smvk::tour::Command dc{};
-    dc.verb = smvk::tour::Verb::Delete;
+    tour::Doc del;
+    tour::Command dc{};
+    dc.verb = tour::Verb::Delete;
     dc.node = newNode;
     dc.name = "GIVolume_1";
     del.commands.push_back(dc);
-    Check(smvk::tour::ApplyTourToCluster(*cluster, del, &warns, &err),
+    Check(tour::ApplyTourToCluster(*cluster, del, &warns, &err),
           "GI volume delete replay ok");
     Check(FindGiVolume(cluster->m_hierarchy, newNode) == nullptr, "GI volume delete drops def");
 
     // Out-of-range -ref fails loudly; unknown attr fails at parse.
-    smvk::tour::Doc bad;
-    smvk::tour::Command bc{};
-    bc.verb = smvk::tour::Verb::SetGiVolumeAttr;
-    bc.node = smvk::tour::kCreateGiVolumeRefBase | 5u;
+    tour::Doc bad;
+    tour::Command bc{};
+    bc.verb = tour::Verb::SetGiVolumeAttr;
+    bc.node = tour::kCreateGiVolumeRefBase | 5u;
     bc.text = "spacing";
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
           "GI volume replay rejects bad ref");
-    smvk::tour::Doc parseBad;
-    Check(!smvk::tour::LoadTourFromString(
+    tour::Doc parseBad;
+    Check(!tour::LoadTourFromString(
               "setGiVolumeAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
           "GI volume parser rejects bad attr");
 
@@ -1616,27 +1616,27 @@ void TestGiVolumeVerbs() {
     // so the editor SAVED TOURS IT COULD NOT RE-OPEN — the 10/30
     // sponza.tour open failure was exactly this).
     {
-        smvk::tour::Doc seed;
-        smvk::tour::Command g{};
-        g.verb = smvk::tour::Verb::SetGiVolumeAttr;
-        g.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        tour::Doc seed;
+        tour::Command g{};
+        g.verb = tour::Verb::SetGiVolumeAttr;
+        g.node = tour::kCreateGiVolumeRefBase | 0u;
         g.text = "spacinglow";
         g.number = 0.75;
         seed.commands.push_back(g);
-        g = smvk::tour::Command{};
-        g.verb = smvk::tour::Verb::SetGiVolumeAttr;
-        g.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        g = tour::Command{};
+        g.verb = tour::Verb::SetGiVolumeAttr;
+        g.node = tour::kCreateGiVolumeRefBase | 0u;
         g.text = "spacinghigh";
         g.number = 2.5;
         seed.commands.push_back(g);
-        g = smvk::tour::Command{};
-        g.verb = smvk::tour::Verb::SetGiVolumeAttr;
-        g.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        g = tour::Command{};
+        g.verb = tour::Verb::SetGiVolumeAttr;
+        g.node = tour::kCreateGiVolumeRefBase | 0u;
         g.text = "optlayout";
         g.number = 1.5;
         g.vec4 = glm::vec4(0.25f, 0.5f, 0.75f, 0.0f);
         seed.commands.push_back(g);
-        Check(smvk::tour::SaveTour(TempTour(), seed, err), "GI volume gate/seed save");
+        Check(tour::SaveTour(TempTour(), seed, err), "GI volume gate/seed save");
         std::ifstream gin(TempTour(), std::ios::binary);
         std::stringstream gs;
         gs << gin.rdbuf();
@@ -1648,8 +1648,8 @@ void TestGiVolumeVerbs() {
         Check(gtext.find("setGiVolumeAttr -ref 0 -at optlayout -v 1.5 -t 0.25 0.5 0.75") !=
                   std::string::npos,
               "GI volume seed line carries the phase");
-        smvk::tour::Doc gback;
-        Check(smvk::tour::LoadTour(TempTour(), gback, err, &warns), "GI volume gate/seed load");
+        tour::Doc gback;
+        Check(tour::LoadTour(TempTour(), gback, err, &warns), "GI volume gate/seed load");
         Check(gback.commands.size() == 3 && gback.commands[0].text == "spacinglow" &&
                   gback.commands[0].number == 0.75 && gback.commands[1].text == "spacinghigh" &&
                   gback.commands[1].number == 2.5,
@@ -1659,32 +1659,32 @@ void TestGiVolumeVerbs() {
               "GI volume seed roundtrip (spacing + phase)");
         // The OLD scalar-only seed shape (what the writer emitted before
         // the phase rode -t) still parses — phase defaults to zero.
-        smvk::tour::Doc legacy;
-        Check(smvk::tour::LoadTourFromString(
+        tour::Doc legacy;
+        Check(tour::LoadTourFromString(
                   "setGiVolumeAttr -n 0 -at optlayout -v 1.30313;\n", legacy, err),
               "GI volume legacy scalar seed parses");
         Check(legacy.commands.size() == 1 && legacy.commands[0].text == "optlayout" &&
                   legacy.commands[0].number == 1.30313 && legacy.commands[0].vec4.x == 0.0f,
               "GI volume legacy scalar seed values");
         // Replay applies the seed (optSpacing + optPhase on the def).
-        smvk::tour::Doc rd;
-        smvk::tour::Command rc2{};
-        rc2.verb = smvk::tour::Verb::CreateGiVolume;
+        tour::Doc rd;
+        tour::Command rc2{};
+        rc2.verb = tour::Verb::CreateGiVolume;
         rc2.node = 0;
         rc2.text = "GIVolume_seed";
         rc2.vec4 = glm::vec4(1.0f, 1.0f, 0.1f, 0.1f);
         rd.commands.push_back(rc2);
-        rc2 = smvk::tour::Command{};
-        rc2.verb = smvk::tour::Verb::SetGiVolumeAttr;
-        rc2.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        rc2 = tour::Command{};
+        rc2.verb = tour::Verb::SetGiVolumeAttr;
+        rc2.node = tour::kCreateGiVolumeRefBase | 0u;
         rc2.text = "optlayout";
         rc2.number = 1.30313;
         rc2.vec4 = glm::vec4(0.25f, 0.5f, 0.75f, 0.0f);
         rd.commands.push_back(rc2);
-        auto cluster2 = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster2 = std::make_unique<tour::WorldPage>(nullptr);
         cluster2->SetOfflineMode(true);
         addNode(cluster2->m_hierarchy, -1, 0);
-        Check(smvk::tour::ApplyTourToCluster(*cluster2, rd, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster2, rd, &warns, &err),
               "GI volume seed replay ok");
         const ::tour::GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
         Check(seedRow != nullptr && seedRow->volume.optSpacing == 1.30313f &&
@@ -1707,7 +1707,7 @@ void TestGiVolumeVerbs() {
 // (never the terrain-ref misattribution), and a REAL out-of-range
 // terrain ref still reports the terrain error.
 void TestCreateParentSentinel() {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
@@ -1715,9 +1715,9 @@ void TestCreateParentSentinel() {
 
     // 1. Legacy "-p 4294967295": replays, parented at the cluster ROOT.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command c{};
-        c.verb = smvk::tour::Verb::CreateCubemap;
+        tour::Doc doc;
+        tour::Command c{};
+        c.verb = tour::Verb::CreateCubemap;
         c.node = UINT32_MAX; // the leaked uint32_t(-1) parent
         c.text = "Cube_1";
         c.vec = glm::vec3(0.0f);
@@ -1725,7 +1725,7 @@ void TestCreateParentSentinel() {
         doc.commands.push_back(c);
         std::vector<std::string> warns;
         std::string err;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "sentinel parent replays (legacy -p 4294967295)");
         Check(cluster->m_hierarchy.tables.cubemaps.size() == 1,
               "sentinel-parent cubemap def created");
@@ -1744,16 +1744,16 @@ void TestCreateParentSentinel() {
     // longer garbage (the old fixture name "Wall" made this a valid
     // logical-only rename) — an unresolvable key keeps the intent.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command c{};
-        c.verb = smvk::tour::Verb::Rename;
+        tour::Doc doc;
+        tour::Command c{};
+        c.verb = tour::Verb::Rename;
         c.node = UINT32_MAX;
         c.text = "Nope";
         c.name = "NoSuchNodeAnywhere";
         doc.commands.push_back(c);
         std::vector<std::string> warns;
         std::string err;
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "garbage node fails");
+        Check(!tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "garbage node fails");
         Check(err.find("terrain ref out of range") == std::string::npos,
               "garbage node is not misattributed as a terrain ref");
     }
@@ -1762,17 +1762,17 @@ void TestCreateParentSentinel() {
     // before it) still reports the terrain error — the exclusive-form
     // check keeps genuine refs working.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command c{};
-        c.verb = smvk::tour::Verb::TerrainPaint;
-        c.node = smvk::tour::kCreateTerrainRefBase | 5u;
+        tour::Doc doc;
+        tour::Command c{};
+        c.verb = tour::Verb::TerrainPaint;
+        c.node = tour::kCreateTerrainRefBase | 5u;
         c.text = "raise";
         c.vec4 = glm::vec4(0.0f, 0.0f, 4.0f, 0.0f);
         c.number = 1.0;
         doc.commands.push_back(c);
         std::vector<std::string> warns;
         std::string err;
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(!tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "real out-of-range terrain ref fails");
         Check(err.find("terrainPaint ref out of range") != std::string::npos,
               "real terrain ref reports the terrain error");
@@ -1783,25 +1783,25 @@ void TestCreateParentSentinel() {
 // setCubemapAttr round-trip, cook replay (node + node-local def,
 // -ref addressing), delete drops the def, unified form lowers.
 void TestCubemapVerbs() {
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "models/x.gltf";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateCubemap;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateCubemap;
     c.node = 0; // parent: cluster root
     c.text = "Cube_1";
     c.vec = glm::vec3(1.0f, 2.0f, 3.0f);
     c.number = 1.5; // influence radius
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetCubemapAttr;
-    c.node = smvk::tour::kCreateCubemapRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetCubemapAttr;
+    c.node = tour::kCreateCubemapRefBase | 0u;
     c.text = "radius";
     c.number = 2.5;
     doc.commands.push_back(c);
 
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "cube tour save");
+    Check(tour::SaveTour(TempTour(), doc, err), "cube tour save");
     std::ifstream in(TempTour(), std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
@@ -1811,27 +1811,27 @@ void TestCubemapVerbs() {
           "cube legacy create line");
     Check(text.find("setCubemapAttr -ref 0 -at radius -v 2.5") != std::string::npos,
           "cube tabulated attr line");
-    smvk::tour::Doc back;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "cube tour load");
+    tour::Doc back;
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "cube tour load");
     Check(back.commands.size() == 2, "cube tour command count");
-    Check(back.commands[0].verb == smvk::tour::Verb::CreateCubemap &&
+    Check(back.commands[0].verb == tour::Verb::CreateCubemap &&
               back.commands[0].text == "Cube_1" && back.commands[0].number == 1.5,
           "cube create roundtrip");
-    Check(back.commands[1].verb == smvk::tour::Verb::SetCubemapAttr &&
-              back.commands[1].node == (smvk::tour::kCreateCubemapRefBase | 0u) &&
+    Check(back.commands[1].verb == tour::Verb::SetCubemapAttr &&
+              back.commands[1].node == (tour::kCreateCubemapRefBase | 0u) &&
               back.commands[1].number == 2.5,
           "cube attr roundtrip");
-    Check(!smvk::tour::Describe(back.commands[0]).empty() &&
-              !smvk::tour::Describe(back.commands[1]).empty(),
+    Check(!tour::Describe(back.commands[0]).empty() &&
+              !tour::Describe(back.commands[1]).empty(),
           "cube describe");
 
     // Replay onto a offline cluster.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "cube replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "cube replay ok");
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "cube replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "Cube_1", "cube replay name");
@@ -1844,38 +1844,38 @@ void TestCubemapVerbs() {
     std::filesystem::remove(TempTour(), ec);
 
     // Unified form lowers; type table knows the DAG kind.
-    smvk::tour::Doc uni;
-    Check(smvk::tour::LoadTourFromString(
+    tour::Doc uni;
+    Check(tour::LoadTourFromString(
               "createNode -at cubemap -p 0 -name \"U\" -t 0 2 0 -v 1.5;\n", uni, err),
           "cube unified loads");
-    Check(uni.commands.size() == 1 && uni.commands[0].verb == smvk::tour::Verb::CreateCubemap &&
+    Check(uni.commands.size() == 1 && uni.commands[0].verb == tour::Verb::CreateCubemap &&
               uni.commands[0].number == 1.5,
           "cube unified lowers");
-    const smvk::tour::CreateNodeType* t = smvk::tour::FindCreateNodeType("cubemap");
-    Check(t && t->kind == smvk::tour::CreateNodeKind::Dag, "cube node type");
+    const tour::CreateNodeType* t = tour::FindCreateNodeType("cubemap");
+    Check(t && t->kind == tour::CreateNodeKind::Dag, "cube node type");
 
     // Delete drops the def (nothing pins it).
-    smvk::tour::Doc del;
-    smvk::tour::Command dc{};
-    dc.verb = smvk::tour::Verb::Delete;
+    tour::Doc del;
+    tour::Command dc{};
+    dc.verb = tour::Verb::Delete;
     dc.node = newNode;
     dc.name = "Cube_1";
     del.commands.push_back(dc);
-    Check(smvk::tour::ApplyTourToCluster(*cluster, del, &warns, &err), "cube delete replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, del, &warns, &err), "cube delete replay ok");
     Check(FindCubemap(cluster->m_hierarchy, newNode) == nullptr, "cube delete drops def");
 
     // Out-of-range -ref fails loudly; unknown attr fails at parse.
-    smvk::tour::Doc bad;
-    smvk::tour::Command bc{};
-    bc.verb = smvk::tour::Verb::SetCubemapAttr;
-    bc.node = smvk::tour::kCreateCubemapRefBase | 5u;
+    tour::Doc bad;
+    tour::Command bc{};
+    bc.verb = tour::Verb::SetCubemapAttr;
+    bc.node = tour::kCreateCubemapRefBase | 5u;
     bc.text = "radius";
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
           "cube replay rejects bad ref");
-    smvk::tour::Doc parseBad;
-    Check(!smvk::tour::LoadTourFromString(
+    tour::Doc parseBad;
+    Check(!tour::LoadTourFromString(
               "setCubemapAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
           "cube parser rejects bad attr");
 }
@@ -1889,20 +1889,20 @@ void TestCreateNode() {
     // Type table: DAG vs system knowledge lives on the type. (13 since
     // the audioRoom type landed — the table grows with node types.)
     size_t count = 0;
-    Check(smvk::tour::CreateNodeTypes(count) != nullptr && count == 13, "createnode table size");
-    const smvk::tour::CreateNodeType* t = smvk::tour::FindCreateNodeType("spotLight");
-    Check(t && t->kind == smvk::tour::CreateNodeKind::Dag, "createnode spotLight is dag");
-    Check(smvk::tour::FindCreateNodeType("material") &&
-              smvk::tour::FindCreateNodeType("material")->kind ==
-                  smvk::tour::CreateNodeKind::System,
+    Check(tour::CreateNodeTypes(count) != nullptr && count == 13, "createnode table size");
+    const tour::CreateNodeType* t = tour::FindCreateNodeType("spotLight");
+    Check(t && t->kind == tour::CreateNodeKind::Dag, "createnode spotLight is dag");
+    Check(tour::FindCreateNodeType("material") &&
+              tour::FindCreateNodeType("material")->kind ==
+                  tour::CreateNodeKind::System,
           "createnode material is system");
-    Check(smvk::tour::FindCreateNodeType("point") != nullptr, "createnode legacy alias point");
-    Check(smvk::tour::FindCreateNodeType("nope") == nullptr, "createnode unknown type misses");
+    Check(tour::FindCreateNodeType("point") != nullptr, "createnode legacy alias point");
+    Check(tour::FindCreateNodeType("nope") == nullptr, "createnode unknown type misses");
     // Writer emits the unified spelling per DAG type.
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "models/x.gltf";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateNode;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateNode;
     c.nodeType = "spotLight";
     c.node = 0;
     c.text = "Spot_1";
@@ -1910,8 +1910,8 @@ void TestCreateNode() {
     c.vec4 = glm::vec4(2.0f, 100.0f, 10.0f, 15.0f);
     c.number = 30.0;
     doc.commands.push_back(c);
-    smvk::tour::Command tr{};
-    tr.verb = smvk::tour::Verb::CreateNode;
+    tour::Command tr{};
+    tr.verb = tour::Verb::CreateNode;
     tr.nodeType = "transform";
     tr.node = 0;
     tr.text = "Grp";
@@ -1919,14 +1919,14 @@ void TestCreateNode() {
     tr.vec4 = glm::vec4(0, 0, 0, 0.0f);
     tr.svec = glm::vec3(1, 2, 3);
     doc.commands.push_back(tr);
-    smvk::tour::Command img{};
-    img.verb = smvk::tour::Verb::CreateNode;
+    tour::Command img{};
+    img.verb = tour::Verb::CreateNode;
     img.nodeType = "image";
     img.node = 0;
     img.text = "Ref";
     doc.commands.push_back(img);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "createnode save");
+    Check(tour::SaveTour(TempTour(), doc, err), "createnode save");
     std::ifstream in(TempTour(), std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
@@ -1939,39 +1939,39 @@ void TestCreateNode() {
     Check(text.find("createNode -at image -p 0 -name \"Ref\"") != std::string::npos,
           "createnode system unified line");
     // Re-parse: DAG types lower to legacy verbs; system stays CreateNode.
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "createnode reload");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "createnode reload");
     Check(back.commands.size() == 3, "createnode command count");
     if (back.commands.size() == 3) {
-        Check(back.commands[0].verb == smvk::tour::Verb::CreateLight &&
+        Check(back.commands[0].verb == tour::Verb::CreateLight &&
                   back.commands[0].text == "Spot_1" && back.commands[0].vec4.y == 100.0f,
               "createnode light lowers");
-        Check(back.commands[1].verb == smvk::tour::Verb::CreateTransform &&
+        Check(back.commands[1].verb == tour::Verb::CreateTransform &&
                   back.commands[1].text == "Grp" && back.commands[1].svec.y == 2.0f,
               "createnode transform lowers");
-        Check(back.commands[2].verb == smvk::tour::Verb::CreateNode &&
+        Check(back.commands[2].verb == tour::Verb::CreateNode &&
                   back.commands[2].nodeType == "image",
               "createnode system stays");
     }
     // Cook replay: lowered light creates; system type warns+skips.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "createnode replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "createnode replay ok");
     Check(cluster->m_hierarchy.tables.lights.size() == 1, "createnode replay creates light");
     Check(!warns.empty(), "createnode system replay reported");
     // Unknown -at fails the file loudly.
-    smvk::tour::Doc parseBad;
-    Check(!smvk::tour::LoadTourFromString(
+    tour::Doc parseBad;
+    Check(!tour::LoadTourFromString(
               "createNode -at frobnicate -p 0 -name \"X\";\n", parseBad, err),
           "createnode parser rejects bad type");
     // Legacy spellings still load (backward compat).
-    smvk::tour::Doc legacy;
-    Check(smvk::tour::LoadTourFromString(
+    tour::Doc legacy;
+    Check(tour::LoadTourFromString(
               "createLight -p 0 -name \"L\" -at point -t 0 0 0 10 5 0 0 0 0;\n", legacy, err),
           "createnode legacy loads");
-    Check(legacy.commands.size() == 1 && legacy.commands[0].verb == smvk::tour::Verb::CreateLight,
+    Check(legacy.commands.size() == 1 && legacy.commands[0].verb == tour::Verb::CreateLight,
           "createnode legacy verb kept");
     std::error_code ec;
     std::filesystem::remove(TempTour(), ec);
@@ -1980,10 +1980,10 @@ void TestCreateNode() {
 void TestTerrainVerbs() {
     // createTerrain (group + tiles) + terrainPaint: file round-trip, then
     // cook replay — heights bake through the stamps into the tile meshes.
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     doc.source = "models/x.gltf";
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateTerrain;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateTerrain;
     c.node = 0; // parent: cluster root
     c.text = "Terrain_1";
     c.vec = glm::vec3(10.0f, 0.0f, 20.0f);
@@ -1992,16 +1992,16 @@ void TestTerrainVerbs() {
     c.node2 = 2u | (2u << 16);                     // 2x2 tiles
     c.material = 0;                                // out-of-range -> default
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::TerrainPaint;
-    c.node = smvk::tour::kCreateTerrainRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::TerrainPaint;
+    c.node = tour::kCreateTerrainRefBase | 0u;
     c.text = "raise";
     c.vec4 = glm::vec4(26.0f, 36.0f, 4.0f, 0.0f); // worldX, worldZ, radius, target
     c.number = 2.0;                               // strength
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::TerrainPaint;
-    c.node = smvk::tour::kCreateTerrainRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::TerrainPaint;
+    c.node = tour::kCreateTerrainRefBase | 0u;
     c.text = "smooth";
     c.vec4 = glm::vec4(26.0f, 36.0f, 6.0f, 0.0f);
     c.number = 1.0;
@@ -2009,30 +2009,30 @@ void TestTerrainVerbs() {
 
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "terrain tour save");
-    smvk::tour::Doc back;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "terrain tour load");
+    Check(tour::SaveTour(TempTour(), doc, err), "terrain tour save");
+    tour::Doc back;
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "terrain tour load");
     Check(back.commands.size() == 3, "terrain tour command count");
-    const smvk::tour::Command& rc = back.commands[0];
-    Check(rc.verb == smvk::tour::Verb::CreateTerrain && rc.node == 0 && rc.text == "Terrain_1" &&
+    const tour::Command& rc = back.commands[0];
+    Check(rc.verb == tour::Verb::CreateTerrain && rc.node == 0 && rc.text == "Terrain_1" &&
               rc.vec4.x == 32.0f && rc.vec4.y == 17.0f && rc.number == 7.0 &&
               (rc.node2 & 0xFFFFu) == 2u && ((rc.node2 >> 16) & 0xFFFFu) == 2u,
           "terrain create roundtrip");
-    const smvk::tour::Command& rp = back.commands[1];
-    Check(rp.verb == smvk::tour::Verb::TerrainPaint &&
-              rp.node == (smvk::tour::kCreateTerrainRefBase | 0u) && rp.text == "raise" &&
+    const tour::Command& rp = back.commands[1];
+    Check(rp.verb == tour::Verb::TerrainPaint &&
+              rp.node == (tour::kCreateTerrainRefBase | 0u) && rp.text == "raise" &&
               rp.number == 2.0,
           "terrain paint roundtrip");
 
     // Replay onto a offline cluster: group + 4 tile children + meshes from
     // the POST-PAINT heights. Material 0 is out of range -> the cook
     // mints the editor default (warned, not failed).
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     ::tour::setNodeName(cluster->m_hierarchy, root, "Root");
     const size_t beforeNodes = cluster->m_hierarchy.hierarchy.size();
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "terrain replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "terrain replay ok");
     const size_t added = cluster->m_hierarchy.hierarchy.size() - beforeNodes;
     Check(added == 1 + 4, "terrain replay group+4 tiles");
     const uint32_t group = uint32_t(beforeNodes);
@@ -2065,18 +2065,18 @@ void TestTerrainVerbs() {
     Check(withMesh == 4, "terrain replay meshes uploaded post-pass");
 
     // Out-of-range paint ref fails loudly; bad op fails at parse.
-    smvk::tour::Doc bad;
-    smvk::tour::Command bc{};
-    bc.verb = smvk::tour::Verb::TerrainPaint;
-    bc.node = smvk::tour::kCreateTerrainRefBase | 5u;
+    tour::Doc bad;
+    tour::Command bc{};
+    bc.verb = tour::Verb::TerrainPaint;
+    bc.node = tour::kCreateTerrainRefBase | 5u;
     bc.text = "raise";
     bc.vec4 = glm::vec4(1, 1, 1, 0);
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
           "terrain paint rejects bad ref");
-    smvk::tour::Doc parseBad;
-    Check(!smvk::tour::LoadTourFromString(
+    tour::Doc parseBad;
+    Check(!tour::LoadTourFromString(
               "terrainPaint -ref 0 -at frobnicate -t 1 1 1 0 -v 1;\n", parseBad, err),
           "terrain paint parser rejects bad op");
 }
@@ -2084,37 +2084,37 @@ void TestTerrainVerbs() {
 // Maya delete: round-trip in the .tour + cook replay drops the node's
 // live links while ids stay addressable by later commands.
 void TestDelete() {
-    smvk::tour::Doc doc;
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::Delete;
+    tour::Doc doc;
+    tour::Command c{};
+    c.verb = tour::Verb::Delete;
     c.node = 45;
     c.name = "Shop_Wall";
     doc.commands.push_back(c);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "delete save");
-    smvk::tour::Doc back;
+    Check(tour::SaveTour(TempTour(), doc, err), "delete save");
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "delete load");
-    Check(back.commands.size() == 1 && back.commands[0].verb == smvk::tour::Verb::Delete &&
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "delete load");
+    Check(back.commands.size() == 1 && back.commands[0].verb == tour::Verb::Delete &&
               back.commands[0].node == 45,
           "delete round-trip");
-    Check(smvk::tour::Describe(back.commands[0]).find("delete #45") != std::string::npos,
+    Check(tour::Describe(back.commands[0]).find("delete #45") != std::string::npos,
           "delete describe");
     std::error_code ec;
     std::filesystem::remove(TempTour(), ec);
 
     // Cook replay: mesh/material/light links drop; the node itself (and
     // every later command addressing it) survives — ids stay stable.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
     ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
     ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
-    smvk::MaterialCreateInfo ci{};
+    tour::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
-    const smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
+    const tour::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
     SetMesh(cluster->m_hierarchy, uint32_t(g0), 0);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(g1), m0.index());
@@ -2124,18 +2124,18 @@ void TestDelete() {
     const uint32_t lIdx = cluster->lights.create(std::move(def)).index();
     SetLight(cluster->m_hierarchy, uint32_t(g0), lIdx);
 
-    smvk::tour::Doc doc2;
-    smvk::tour::Command d{};
-    d.verb = smvk::tour::Verb::Delete;
+    tour::Doc doc2;
+    tour::Command d{};
+    d.verb = tour::Verb::Delete;
     d.node = uint32_t(g0);
     d.name = "Wall";
     doc2.commands.push_back(d);
-    smvk::tour::Command r2{};
-    r2.verb = smvk::tour::Verb::Rename; // ids stay addressable after
+    tour::Command r2{};
+    r2.verb = tour::Verb::Rename; // ids stay addressable after
     r2.node = uint32_t(g0);             // the delete (Maya parity)
     r2.text = "Deleted_Wall";
     doc2.commands.push_back(r2);
-    Check(smvk::tour::ApplyTourToCluster(*cluster, doc2, &warns, &err), "delete replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, doc2, &warns, &err), "delete replay ok");
     Check(FindMesh(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops mesh link");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) == nullptr,
           "delete drops material link");
@@ -2145,19 +2145,19 @@ void TestDelete() {
               FindMaterial(cluster->m_hierarchy, uint32_t(g1))->material == m0.index(),
           "delete leaves siblings alone");
 
-    smvk::tour::Doc bad;
-    smvk::tour::Command bd{};
-    bd.verb = smvk::tour::Verb::Delete;
+    tour::Doc bad;
+    tour::Command bd{};
+    bd.verb = tour::Verb::Delete;
     bd.node = 9999;
     bad.commands.push_back(bd);
-    Check(!smvk::tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "delete rejects bad node");
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "delete rejects bad node");
 }
 
 // Maya's four identity layers on one scene: MUuid (persistent, unique),
 // MObject (runtime numeric id), MDagPath (full + shortest-unique), and
 // human name+namespace addressing.
 void TestIdentityLayers() {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0); // named root
     const int grpA = addNode(cluster->m_hierarchy, root, 1);
@@ -2172,50 +2172,50 @@ void TestIdentityLayers() {
     ::tour::setNodeName(cluster->m_hierarchy, solo, "Solo");
     ::tour::TransformHierarchy& scene = cluster->m_hierarchy;
     // MDagPath: full path (unnamed root contributes nothing)...
-    Check(smvk::tour::DagFullPath(scene, uint32_t(meshA)) ==
+    Check(tour::DagFullPath(scene, uint32_t(meshA)) ==
               ::tour::getNodeName(scene, root) + "/grpA/Mesh",
           "dag full path");
-    Check(smvk::tour::DagFullPath(scene, uint32_t(root)) == ::tour::getNodeName(scene, root),
+    Check(tour::DagFullPath(scene, uint32_t(root)) == ::tour::getNodeName(scene, root),
           "dag root has a name");
     // ...and shortest unique path (bare name when it already is unique).
-    Check(smvk::tour::DagShortestUniquePath(scene, uint32_t(meshA)) == "grpA/Mesh",
+    Check(tour::DagShortestUniquePath(scene, uint32_t(meshA)) == "grpA/Mesh",
           "dag shortest duplicated");
-    Check(smvk::tour::DagShortestUniquePath(scene, uint32_t(solo)) == "Solo",
+    Check(tour::DagShortestUniquePath(scene, uint32_t(solo)) == "Solo",
           "dag shortest unique-name");
-    Check(smvk::tour::DagShortestUniquePath(scene, uint32_t(grpA)) == "grpA", "dag shortest group");
+    Check(tour::DagShortestUniquePath(scene, uint32_t(grpA)) == "grpA", "dag shortest group");
     uint32_t hit = UINT32_MAX;
-    Check(smvk::tour::ResolveDagPath(scene, "grpB/Mesh", hit) && hit == uint32_t(meshB),
+    Check(tour::ResolveDagPath(scene, "grpB/Mesh", hit) && hit == uint32_t(meshB),
           "dag resolve full");
-    Check(!smvk::tour::ResolveDagPath(scene, "Mesh", hit), "dag resolve bare-name rejected");
-    Check(!smvk::tour::ResolveDagPath(scene, "nope/x", hit), "dag resolve miss");
+    Check(!tour::ResolveDagPath(scene, "Mesh", hit), "dag resolve bare-name rejected");
+    Check(!tour::ResolveDagPath(scene, "nope/x", hit), "dag resolve miss");
     // MUuid: setUuid assigns; re-setting the holder is a no-op true;
     // handing another live node's uuid to anyone is rejected.
     const std::string hexA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const std::string hexB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    Check(smvk::tour::SetNodeUuid(scene, uint32_t(meshA), hexA), "uuid first assign");
-    Check(smvk::tour::SetNodeUuid(scene, uint32_t(meshA), hexA), "uuid same-holder idempotent");
-    Check(!smvk::tour::SetNodeUuid(scene, uint32_t(meshB), hexA), "uuid duplicate rejected");
+    Check(tour::SetNodeUuid(scene, uint32_t(meshA), hexA), "uuid first assign");
+    Check(tour::SetNodeUuid(scene, uint32_t(meshA), hexA), "uuid same-holder idempotent");
+    Check(!tour::SetNodeUuid(scene, uint32_t(meshB), hexA), "uuid duplicate rejected");
     Check(GetNodeUuid(scene, uint32_t(meshA)) == hexA, "uuid holder keeps identity");
-    Check(smvk::tour::SetNodeUuid(scene, uint32_t(meshB), hexB), "uuid other node ok");
-    Check(!smvk::tour::SetNodeUuid(scene, 9999, hexA), "uuid out-of-range rejected");
-    Check(!smvk::tour::SetNodeUuid(scene, uint32_t(meshA), ""), "uuid empty rejected");
+    Check(tour::SetNodeUuid(scene, uint32_t(meshB), hexB), "uuid other node ok");
+    Check(!tour::SetNodeUuid(scene, 9999, hexA), "uuid out-of-range rejected");
+    Check(!tour::SetNodeUuid(scene, uint32_t(meshA), ""), "uuid empty rejected");
     // Cook level: a duplicated uuid line aborts strict replays and is
     // reported+skipped in non-strict (reference) replays.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command u1{};
-        u1.verb = smvk::tour::Verb::SetUuid;
+        tour::Doc doc;
+        tour::Command u1{};
+        u1.verb = tour::Verb::SetUuid;
         u1.node = uint32_t(solo);
         u1.uuid = "cccccccccccccccccccccccccccccccc";
         doc.commands.push_back(u1);
-        smvk::tour::Command u2 = u1;
+        tour::Command u2 = u1;
         u2.node = uint32_t(grpA); // same hex, other node
         doc.commands.push_back(u2);
         std::string err;
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc, nullptr, &err),
+        Check(!tour::ApplyTourToCluster(*cluster, doc, nullptr, &err),
               "uuid duplicate strict aborts");
         std::vector<std::string> warns;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, nullptr, false),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, nullptr, false),
               "uuid duplicate non-strict survives");
         Check(!warns.empty(), "uuid duplicate non-strict reported");
     }
@@ -2224,16 +2224,16 @@ void TestIdentityLayers() {
     {
         ::tour::setNodeName(scene, meshA, "RenamedMesh");
         SetMesh(cluster->m_hierarchy, uint32_t(meshA), 0);
-        smvk::tour::Doc doc;
-        smvk::tour::Command d{};
-        d.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc;
+        tour::Command d{};
+        d.verb = tour::Verb::Delete;
         d.node = 9999; // stale id AND stale name on purpose
         d.name = "Mesh";
         d.uuid = hexA;
         doc.commands.push_back(d);
         std::string err;
         std::vector<std::string> warns;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "uuid delete after rename");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr,
               "uuid delete unlinks renamed node");
@@ -2243,7 +2243,7 @@ void TestIdentityLayers() {
 // Maya delete addressing: uuid primary, name secondary, id fallback.
 void TestDeleteAddressing() {
     auto freshCluster = []() {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0); // root (unnamed)
         return cluster;
@@ -2264,27 +2264,27 @@ void TestDeleteAddressing() {
     std::string err;
 
     // Writer form: delete -uuid <hex> -n <id> -name "<name>".
-    smvk::tour::Doc doc;
-    smvk::tour::Command u{};
-    u.verb = smvk::tour::Verb::SetUuid;
+    tour::Doc doc;
+    tour::Command u{};
+    u.verb = tour::Verb::SetUuid;
     u.node = uint32_t(meshA);
     u.uuid = "0123456789abcdef0123456789abcdef";
     doc.commands.push_back(u);
-    smvk::tour::Command d{};
-    d.verb = smvk::tour::Verb::Delete;
+    tour::Command d{};
+    d.verb = tour::Verb::Delete;
     d.node = uint32_t(meshA);
     d.name = "Mesh";
     d.uuid = "0123456789abcdef0123456789abcdef";
     doc.commands.push_back(d);
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "uuid save");
-    smvk::tour::Doc back;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "uuid load");
-    Check(back.commands.size() == 2 && back.commands[0].verb == smvk::tour::Verb::SetUuid &&
+    Check(tour::SaveTour(TempTour(), doc, err), "uuid save");
+    tour::Doc back;
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "uuid load");
+    Check(back.commands.size() == 2 && back.commands[0].verb == tour::Verb::SetUuid &&
               back.commands[0].uuid == d.uuid &&
-              back.commands[1].verb == smvk::tour::Verb::Delete &&
+              back.commands[1].verb == tour::Verb::Delete &&
               back.commands[1].uuid == d.uuid && back.commands[1].name == "Mesh",
           "uuid round-trip");
-    Check(smvk::tour::ApplyTourToCluster(*cluster, back, &warns, &err), "uuid replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "uuid replay ok");
     // meshA unlinked through its uuid (the STALE numeric id 9999 in the
     // variant below must not matter); meshB untouched.
     Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr, "uuid delete unlinks");
@@ -2293,14 +2293,14 @@ void TestDeleteAddressing() {
 
     // Stale id + valid uuid: uuid wins even when -n points elsewhere.
     {
-        smvk::tour::Doc doc2;
-        smvk::tour::Command d2{};
-        d2.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc2;
+        tour::Command d2{};
+        d2.verb = tour::Verb::Delete;
         d2.node = 9999;
         d2.uuid = "fedcba9876543210fedcba9876543210";
         doc2.commands.push_back(d2);
         SetNodeUuidRaw(cluster->m_hierarchy, uint32_t(meshB), d2.uuid);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc2, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc2, &warns, &err),
               "uuid wins over stale id");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr,
               "uuid delete hits by uuid");
@@ -2309,13 +2309,13 @@ void TestDeleteAddressing() {
     {
         SetMesh(cluster->m_hierarchy, uint32_t(meshA), 0);
         SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
-        smvk::tour::Doc doc3;
-        smvk::tour::Command d3{};
-        d3.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc3;
+        tour::Command d3{};
+        d3.verb = tour::Verb::Delete;
         d3.node = 9999; // stale on purpose
         d3.name = "grpA/Mesh";
         doc3.commands.push_back(d3);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc3, &warns, &err), "path delete ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc3, &warns, &err), "path delete ok");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr,
               "path delete hits right leaf");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr,
@@ -2327,31 +2327,31 @@ void TestDeleteAddressing() {
     {
         ::tour::setNodeName(cluster->m_hierarchy, meshB, "Solo");
         SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
-        smvk::tour::Doc doc4;
-        smvk::tour::Command d4{};
-        d4.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc4;
+        tour::Command d4{};
+        d4.verb = tour::Verb::Delete;
         d4.node = 9999;
         d4.name = "Solo";
         doc4.commands.push_back(d4);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc4, &warns, &err), "name delete ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc4, &warns, &err), "name delete ok");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr, "name delete unlinks");
     }
     // A stale UUID with no name must never fall back to a valid numeric
     // id: after a re-import that slot could belong to another node.
     {
         SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
-        smvk::tour::Doc doc6;
-        smvk::tour::Command d6{};
-        d6.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc6;
+        tour::Command d6{};
+        d6.verb = tour::Verb::Delete;
         d6.node = uint32_t(meshB);
         d6.uuid = "ffffffffffffffffffffffffffffffff";
         doc6.commands.push_back(d6);
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc6, &warns, &err),
+        Check(!tour::ApplyTourToCluster(*cluster, doc6, &warns, &err),
               "stale uuid-only delete fails strict");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr,
               "stale uuid-only delete preserves numeric target");
         std::vector<std::string> refWarns;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc6, &refWarns, &err, /*strict=*/false),
+        Check(tour::ApplyTourToCluster(*cluster, doc6, &refWarns, &err, /*strict=*/false),
               "stale uuid-only delete skips in reference");
         Check(!refWarns.empty() && FindMesh(cluster->m_hierarchy, uint32_t(meshB)) != nullptr,
               "stale uuid-only delete warns and preserves target");
@@ -2359,18 +2359,18 @@ void TestDeleteAddressing() {
     // Legacy nameless delete still resolves by id.
     {
         SetMesh(cluster->m_hierarchy, uint32_t(meshB), 0);
-        smvk::tour::Doc doc5;
-        smvk::tour::Command d5{};
-        d5.verb = smvk::tour::Verb::Delete;
+        tour::Doc doc5;
+        tour::Command d5{};
+        d5.verb = tour::Verb::Delete;
         d5.node = uint32_t(meshB);
         doc5.commands.push_back(d5);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc5, &warns, &err), "legacy delete ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc5, &warns, &err), "legacy delete ok");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr, "legacy delete unlinks");
     }
     // GenerateUuid: 32 lowercase hex, unique across calls.
     {
-        const std::string a = smvk::tour::GenerateUuid();
-        const std::string b = smvk::tour::GenerateUuid();
+        const std::string a = tour::GenerateUuid();
+        const std::string b = tour::GenerateUuid();
         bool hex = a.size() == 32 && b.size() == 32;
         for (char ch : a + b)
             hex = hex && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'));
@@ -2390,7 +2390,7 @@ void TestDeleteAddressing() {
 
 void TestLogicalNodeTargets() {
     auto freshCluster = []() {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0); // root (unnamed)
         return cluster;
@@ -2415,27 +2415,27 @@ void TestLogicalNodeTargets() {
     // ROUND-TRIP: keys + payload survive save/load verbatim, and the
     // logical-only form (no -n) round-trips with the no-id sentinel.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = uint32_t(meshA);
         v.uuid = hexA;
         v.name = "Mesh";
         v.flag = true;
         doc.commands.push_back(v);
-        smvk::tour::Command t{};
-        t.verb = smvk::tour::Verb::SetTranslate;
+        tour::Command t{};
+        t.verb = tour::Verb::SetTranslate;
         t.node = UINT32_MAX; // logical-only: no numeric target
         t.uuid = hexA;
         t.vec = glm::vec3(1.5f, 2.5f, 3.5f);
         doc.commands.push_back(t);
-        Check(smvk::tour::SaveTour(TempTour(), doc, err), "logical save");
-        smvk::tour::Doc back;
-        Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "logical load");
+        Check(tour::SaveTour(TempTour(), doc, err), "logical save");
+        tour::Doc back;
+        Check(tour::LoadTour(TempTour(), back, err, &warns), "logical load");
         Check(
-            back.commands.size() == 2 && back.commands[0].verb == smvk::tour::Verb::SetVisibility &&
+            back.commands.size() == 2 && back.commands[0].verb == tour::Verb::SetVisibility &&
                 back.commands[0].uuid == hexA && back.commands[0].name == "Mesh" &&
-                back.commands[0].flag && back.commands[1].verb == smvk::tour::Verb::SetTranslate &&
+                back.commands[0].flag && back.commands[1].verb == tour::Verb::SetTranslate &&
                 back.commands[1].uuid == hexA && back.commands[1].node == UINT32_MAX &&
                 back.commands[1].vec == t.vec,
             "logical round-trip");
@@ -2445,14 +2445,14 @@ void TestLogicalNodeTargets() {
     // longer names the node (the id-shift survival — the point).
     {
         SetNodeUuidRaw(cluster->m_hierarchy, uint32_t(meshA), hexA);
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = 9999; // stale on purpose
         v.uuid = hexA;
         v.flag = true;
         doc.commands.push_back(v);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical uuid replay ok");
         Check(cluster->m_hierarchy.hidden[size_t(meshA)] != 0 &&
                   cluster->m_hierarchy.hidden[size_t(meshB)] == 0,
@@ -2462,14 +2462,14 @@ void TestLogicalNodeTargets() {
     // UUID-ONLY LINE (no -n at all): resolves through the key.
     {
         cluster->m_hierarchy.hidden[size_t(meshA)] = 0;
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = UINT32_MAX;
         v.uuid = hexA;
         v.flag = true;
         doc.commands.push_back(v);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical uuid-only ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical uuid-only ok");
         Check(cluster->m_hierarchy.hidden[size_t(meshA)] != 0, "logical uuid-only hits");
     }
 
@@ -2477,14 +2477,14 @@ void TestLogicalNodeTargets() {
     // leaf, the sibling stays untouched.
     {
         cluster->m_hierarchy.hidden[size_t(meshA)] = 0;
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetTranslate;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetTranslate;
         v.node = 9999; // stale
         v.name = "grpA/Mesh";
         v.vec = glm::vec3(7.0f, 0.0f, 0.0f);
         doc.commands.push_back(v);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical path replay ok");
         Check(cluster->m_hierarchy.localTransform[size_t(meshA)][3] ==
                   glm::vec4(7.0f, 0.0f, 0.0f, 1.0f),
@@ -2497,14 +2497,14 @@ void TestLogicalNodeTargets() {
     // RENAME's name key is the PRE-rename name (the fresh import's
     // state): resolve by the original, apply the new.
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command r{};
-        r.verb = smvk::tour::Verb::Rename;
+        tour::Doc doc;
+        tour::Command r{};
+        r.verb = tour::Verb::Rename;
         r.node = 9999;
         r.name = "grpB/Mesh"; // the ORIGINAL name (path: duplicated base)
         r.text = "RenamedLeaf";
         doc.commands.push_back(r);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical rename ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical rename ok");
         Check(::tour::getNodeName(cluster->m_hierarchy, meshB) == "RenamedLeaf", "logical rename hits");
         Check(::tour::getNodeName(cluster->m_hierarchy, meshA) == "Mesh", "logical rename spares sibling");
     }
@@ -2512,28 +2512,28 @@ void TestLogicalNodeTargets() {
     // UNIQUE-NAME key (no uuid, stale id).
     {
         ::tour::setNodeName(cluster->m_hierarchy, grpA, "Solo");
-        smvk::tour::Doc doc;
-        smvk::tour::Command s{};
-        s.verb = smvk::tour::Verb::SetStatic;
+        tour::Doc doc;
+        tour::Command s{};
+        s.verb = tour::Verb::SetStatic;
         s.node = 9999;
         s.name = "Solo";
         s.flag = true;
         doc.commands.push_back(s);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical unique-name ok");
         Check(cluster->m_hierarchy.staticRoot[size_t(grpA)] != 0, "logical unique-name hits");
     }
 
     // UNRESOLVED key: strict replay FAILS loud (never a silent skip).
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = UINT32_MAX;
         v.uuid = "ffffffffffffffffffffffffffffffff"; // nobody holds it
         v.flag = true;
         doc.commands.push_back(v);
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(!tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical unresolved fails strict");
     }
 
@@ -2541,13 +2541,13 @@ void TestLogicalNodeTargets() {
     // nothing to verify (no key, no warn).
     {
         warns.clear();
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = uint32_t(meshB);
         v.flag = true;
         doc.commands.push_back(v);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "legacy numeric ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "legacy numeric ok");
         Check(cluster->m_hierarchy.hidden[size_t(meshB)] != 0, "legacy numeric applies by id");
     }
 
@@ -2557,14 +2557,14 @@ void TestLogicalNodeTargets() {
     // matches nothing means the node is gone; the numeric id under it
     // may name a DIFFERENT node after a re-import).
     {
-        smvk::tour::Doc doc;
-        smvk::tour::Command v{};
-        v.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command v{};
+        v.verb = tour::Verb::SetVisibility;
         v.node = uint32_t(meshB); // valid id, but the key is wrong
         v.name = "NoSuchNodeKey";
         v.flag = true;
         doc.commands.push_back(v);
-        Check(!smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
+        Check(!tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
               "logical wrong-key fails strict");
     }
 
@@ -2572,19 +2572,19 @@ void TestLogicalNodeTargets() {
     // warning instead of aborting the rest of the referenced edits.
     {
         std::vector<std::string> refWarns;
-        smvk::tour::Doc doc;
-        smvk::tour::Command bad{};
-        bad.verb = smvk::tour::Verb::SetVisibility;
+        tour::Doc doc;
+        tour::Command bad{};
+        bad.verb = tour::Verb::SetVisibility;
         bad.node = UINT32_MAX;
         bad.uuid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
         bad.flag = true;
         doc.commands.push_back(bad);
-        smvk::tour::Command good{};
-        good.verb = smvk::tour::Verb::SetStatic;
+        tour::Command good{};
+        good.verb = tour::Verb::SetStatic;
         good.node = uint32_t(grpB);
         good.flag = true;
         doc.commands.push_back(good);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &refWarns, &err, /*strict=*/false),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &refWarns, &err, /*strict=*/false),
               "logical reference replay ok");
         Check(cluster->m_hierarchy.staticRoot[size_t(grpB)] != 0,
               "logical reference skip spares the rest");
@@ -2599,15 +2599,15 @@ void TestLogicalNodeTargets() {
 }
 
 void TestFileNodes() {
-    smvk::tour::Doc doc;
-    smvk::tour::FileNode fn;
+    tour::Doc doc;
+    tour::FileNode fn;
     fn.name = "Brick \"Wall\"";
     fn.path = "textures/brick wall.png";
     fn.colorspace = 0;
     fn.wrap = 1;
     fn.filter = 1;
     doc.fileNodes.push_back(fn);
-    fn = smvk::tour::FileNode{};
+    fn = tour::FileNode{};
     fn.name = "rough";
     fn.path = "F:/content/models/x/r.png";
     fn.colorspace = 1;
@@ -2616,24 +2616,24 @@ void TestFileNodes() {
     doc.fileNodes.push_back(fn);
     {
         // autoKtx off rides the exportSettings node (the singleton).
-        smvk::tour::Command ec{};
-        ec.verb = smvk::tour::Verb::CreateNode;
+        tour::Command ec{};
+        ec.verb = tour::Verb::CreateNode;
         ec.nodeType = "exportSettings";
         ec.node = 0;
         ec.text = "ExportSettings";
         doc.commands.push_back(ec);
-        smvk::tour::Command a{};
-        a.verb = smvk::tour::Verb::SetExportAttr;
-        a.node = smvk::tour::kCreateExportRefBase | 0u;
+        tour::Command a{};
+        a.verb = tour::Verb::SetExportAttr;
+        a.node = tour::kCreateExportRefBase | 0u;
         a.text = "autoKtx";
         a.flag = false;
         doc.commands.push_back(a);
     }
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "filenode save");
-    smvk::tour::Doc back;
+    Check(tour::SaveTour(TempTour(), doc, err), "filenode save");
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "filenode load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "filenode load");
     Check(back.fileNodes.size() == 2, "filenode count");
     if (back.fileNodes.size() == 2) {
         Check(back.fileNodes[0].name == "Brick \"Wall\"" &&
@@ -2649,7 +2649,7 @@ void TestFileNodes() {
     }
     {
         ::tour::SceneExportSettings es{};
-        Check(smvk::tour::ExportSettingsFromDoc(back, es, nullptr) && es.autoKtx == false,
+        Check(tour::ExportSettingsFromDoc(back, es, nullptr) && es.autoKtx == false,
               "filenode exportSettings autoktx");
     }
     // Numeric tolerance + missing-path skip via hand-written lines.
@@ -2658,9 +2658,9 @@ void TestFileNodes() {
         f << "fileNode -name \"n\" -path \"p.png\" -colorspace 1 -wrap 0 -filter 0;\n";
         f << "fileNode -name \"noop\";\n";
         f.close();
-        smvk::tour::Doc h;
+        tour::Doc h;
         std::vector<std::string> w2;
-        Check(smvk::tour::LoadTour(TempTour(), h, err, &w2), "filenode hand load");
+        Check(tour::LoadTour(TempTour(), h, err, &w2), "filenode hand load");
         Check(h.fileNodes.size() == 1 && h.fileNodes[0].colorspace == 1,
               "filenode numeric + pathless skip");
     }
@@ -2672,43 +2672,43 @@ void TestAudioSource() {
     // Hand-built doc: create + -ref property attrs + sound-slot
     // upserts (the authored-emitter surface — payload via tabulated
     // lines, the exportSettings pattern).
-    smvk::tour::Doc doc;
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateAudioSource;
+    tour::Doc doc;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateAudioSource;
     c.node = 0;
     c.text = "BellTower";
     c.vec = glm::vec3(0.0f, 20.0f, 0.0f);
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetAudioAttr;
-    c.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetAudioAttr;
+    c.node = tour::kCreateAudioSourceRefBase | 0u;
     c.text = "volume";
     c.number = 0.8;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetAudioAttr;
-    c.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetAudioAttr;
+    c.node = tour::kCreateAudioSourceRefBase | 0u;
     c.text = "minDistance";
     c.number = 2.0;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::AddAudioSound;
-    c.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::AddAudioSound;
+    c.node = tour::kCreateAudioSourceRefBase | 0u;
     c.text = "Bells";
     c.name = "content/audio/bells.wav";
     c.number = 1.0;
     c.flag = false;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::AddAudioSound;
-    c.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::AddAudioSound;
+    c.node = tour::kCreateAudioSourceRefBase | 0u;
     c.text = "Wind";
     c.name = "content/audio/wind.wav";
     c.number = 0.5;
     c.flag = true;
     doc.commands.push_back(c);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "audio save");
+    Check(tour::SaveTour(TempTour(), doc, err), "audio save");
     {
         std::ifstream in(TempTour(), std::ios::binary);
         std::stringstream ss;
@@ -2722,20 +2722,20 @@ void TestAudioSource() {
                         " -source \"content/audio/bells.wav\"") != std::string::npos,
               "audio sound line");
     }
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "audio load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "audio load");
     Check(back.commands.size() == 5, "audio command count");
     if (back.commands.size() == 5) {
         const auto& cc = back.commands[0];
-        Check(cc.verb == smvk::tour::Verb::CreateAudioSource && cc.text == "BellTower" &&
+        Check(cc.verb == tour::Verb::CreateAudioSource && cc.text == "BellTower" &&
                   cc.vec.y == 20.0f,
               "audio create payload");
-        Check(back.commands[1].verb == smvk::tour::Verb::SetAudioAttr &&
+        Check(back.commands[1].verb == tour::Verb::SetAudioAttr &&
                   back.commands[1].text == "volume" && back.commands[1].number == 0.8,
               "audio volume attr");
         const auto& snd = back.commands[4];
-        Check(snd.verb == smvk::tour::Verb::AddAudioSound && snd.text == "Wind" &&
+        Check(snd.verb == tour::Verb::AddAudioSound && snd.text == "Wind" &&
                   snd.name == "content/audio/wind.wav" && snd.number == 0.5 && snd.flag,
               "audio wind slot");
     }
@@ -2744,9 +2744,9 @@ void TestAudioSource() {
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
         f << "createNode -at audioSource -p 0 -name \"U\" -t 0 4 0;\n";
         f.close();
-        smvk::tour::Doc u;
-        Check(smvk::tour::LoadTour(TempTour(), u, err, nullptr), "audio unified load");
-        Check(u.commands.size() == 1 && u.commands[0].verb == smvk::tour::Verb::CreateAudioSource &&
+        tour::Doc u;
+        Check(tour::LoadTour(TempTour(), u, err, nullptr), "audio unified load");
+        Check(u.commands.size() == 1 && u.commands[0].verb == tour::Verb::CreateAudioSource &&
                   u.commands[0].vec.y == 4.0f,
               "audio unified lowers");
     }
@@ -2757,8 +2757,8 @@ void TestAudioSource() {
             std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
             f << text;
             f.close();
-            smvk::tour::Doc b;
-            Check(!smvk::tour::LoadTour(TempTour(), b, err, nullptr), name);
+            tour::Doc b;
+            Check(!tour::LoadTour(TempTour(), b, err, nullptr), name);
         };
         reject("setAudioAttr -n 1 -at tempo -v 2;\n", "audio bad attr rejected");
         reject("setAudioAttr -n 1 -at spatial -v maybe;\n", "audio bad flag rejected");
@@ -2768,26 +2768,26 @@ void TestAudioSource() {
     // Replay: node + row link + payload + slots; the remove verb drops
     // a slot; the upsert replaces by name.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         std::vector<std::string> rw;
         std::string rerr;
         // Add a remove + a re-add to the loaded doc before replay.
-        smvk::tour::Command rm{};
-        rm.verb = smvk::tour::Verb::RemoveAudioSound;
-        rm.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+        tour::Command rm{};
+        rm.verb = tour::Verb::RemoveAudioSound;
+        rm.node = tour::kCreateAudioSourceRefBase | 0u;
         rm.text = "Bells";
         back.commands.push_back(rm);
-        smvk::tour::Command up{};
-        up.verb = smvk::tour::Verb::AddAudioSound;
-        up.node = smvk::tour::kCreateAudioSourceRefBase | 0u;
+        tour::Command up{};
+        up.verb = tour::Verb::AddAudioSound;
+        up.node = tour::kCreateAudioSourceRefBase | 0u;
         up.text = "Wind";
         up.name = "content/audio/wind2.wav";
         up.number = 0.9;
         up.flag = false;
         back.commands.push_back(up);
-        Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "audio replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "audio replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "audio replay node");
         const ::tour::AudioSourceRow* it = FindAudioSource(cluster->m_hierarchy, 1);
         Check(it != nullptr, "audio replay link");
@@ -2811,8 +2811,8 @@ void TestAudioSource() {
         // A second replay of the same doc against the same cluster
         // runs clean too (reference-replay semantics: creates append,
         // rows upsert — no error path).
-        smvk::tour::Doc second = back;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
+        tour::Doc second = back;
+        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
               "audio replay second ok");
     }
     std::error_code ec;
@@ -2824,18 +2824,18 @@ void TestAudioRoom() {
     // authored-room surface — payload via tabulated lines, the
     // exportSettings pattern), plus the attach/remove association
     // verbs on a created GIVOLUME (one placement, two associations).
-    smvk::tour::Doc doc;
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateAudioRoom;
+    tour::Doc doc;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateAudioRoom;
     c.node = 0;
     c.text = "Hall";
     c.vec = glm::vec3(0.0f, 2.0f, 0.0f);
     c.svec = glm::vec3(14.0f, 4.0f, 12.0f);
     doc.commands.push_back(c);
     const auto attr = [&](const char* name, double v) {
-        smvk::tour::Command a{};
-        a.verb = smvk::tour::Verb::SetAudioRoomAttr;
-        a.node = smvk::tour::kCreateAudioRoomRefBase | 0u;
+        tour::Command a{};
+        a.verb = tour::Verb::SetAudioRoomAttr;
+        a.node = tour::kCreateAudioRoomRefBase | 0u;
         a.text = name;
         a.number = v;
         doc.commands.push_back(a);
@@ -2845,7 +2845,7 @@ void TestAudioRoom() {
     attr("damping", 0.65);
     attr("priority", 5);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "room save");
+    Check(tour::SaveTour(TempTour(), doc, err), "room save");
     {
         std::ifstream in(TempTour(), std::ios::binary);
         std::stringstream ss;
@@ -2857,16 +2857,16 @@ void TestAudioRoom() {
         Check(text.find("\tsetAudioRoomAttr -ref 0 -at rt60 -v 1.9") != std::string::npos,
               "room tabulated ref");
     }
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "room load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "room load");
     Check(back.commands.size() == 5, "room command count");
     if (back.commands.size() == 5) {
         const auto& cc = back.commands[0];
-        Check(cc.verb == smvk::tour::Verb::CreateAudioRoom && cc.text == "Hall" &&
+        Check(cc.verb == tour::Verb::CreateAudioRoom && cc.text == "Hall" &&
                   cc.vec.y == 2.0f && cc.svec.x == 14.0f && cc.svec.z == 12.0f,
               "room create payload");
-        Check(back.commands[1].verb == smvk::tour::Verb::SetAudioRoomAttr &&
+        Check(back.commands[1].verb == tour::Verb::SetAudioRoomAttr &&
                   back.commands[1].text == "rt60" && back.commands[1].number == 1.9,
               "room rt60 attr");
     }
@@ -2876,9 +2876,9 @@ void TestAudioRoom() {
         f << "createNode -at audioRoom -p 0 -name \"U\" -t 0 4 0"
              " -s 8 4 8;\n";
         f.close();
-        smvk::tour::Doc u;
-        Check(smvk::tour::LoadTour(TempTour(), u, err, nullptr), "room unified load");
-        Check(u.commands.size() == 1 && u.commands[0].verb == smvk::tour::Verb::CreateAudioRoom &&
+        tour::Doc u;
+        Check(tour::LoadTour(TempTour(), u, err, nullptr), "room unified load");
+        Check(u.commands.size() == 1 && u.commands[0].verb == tour::Verb::CreateAudioRoom &&
                   u.commands[0].vec.y == 4.0f && u.commands[0].svec.x == 8.0f,
               "room unified lowers");
     }
@@ -2889,8 +2889,8 @@ void TestAudioRoom() {
             std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
             f << text;
             f.close();
-            smvk::tour::Doc b;
-            Check(!smvk::tour::LoadTour(TempTour(), b, err, nullptr), name);
+            tour::Doc b;
+            Check(!tour::LoadTour(TempTour(), b, err, nullptr), name);
         };
         reject("setAudioRoomAttr -n 1 -at tempo -v 2;\n", "room bad attr rejected");
         reject("setAudioRoomAttr -n 1 -at rt60 -v 12;\n", "room rt60 out of range rejected");
@@ -2901,12 +2901,12 @@ void TestAudioRoom() {
     // Replay: the created node + the payload row; the pose = translate
     // + FULL-extent scale; a second replay runs clean.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "room replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "room replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "room replay node");
         const tour::AudioRoomRow* it =
             tour::FindAudioRoom(cluster->m_hierarchy, 1);
@@ -2923,41 +2923,41 @@ void TestAudioRoom() {
         const glm::vec3 t(cluster->m_hierarchy.localTransform[1][3]);
         const float sx = glm::length(glm::vec3(cluster->m_hierarchy.localTransform[1][0]));
         Check(std::abs(t.y - 2.0f) < 1e-4f && std::abs(sx - 14.0f) < 1e-3f, "room replay shape");
-        smvk::tour::Doc second = back;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
+        tour::Doc second = back;
+        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
               "room replay second ok");
     }
     // The association verbs on a CREATED GIVOLUME: attach drops the
     // row on the GI node (both associations coexist), remove drops the
     // room and leaves the GI row intact.
     {
-        smvk::tour::Doc gd;
-        smvk::tour::Command g{};
-        g.verb = smvk::tour::Verb::CreateGiVolume;
+        tour::Doc gd;
+        tour::Command g{};
+        g.verb = tour::Verb::CreateGiVolume;
         g.node = 0;
         g.text = "GreatHall";
         g.vec = glm::vec3(0.0f, 2.0f, 0.0f);
         g.svec = glm::vec3(14.0f, 4.0f, 12.0f);
         g.vec4 = glm::vec4(0.0f, 0.5f, 0.1f, 0.1f);
         gd.commands.push_back(g);
-        smvk::tour::Command at{};
-        at.verb = smvk::tour::Verb::AttachAudioRoom;
-        at.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        tour::Command at{};
+        at.verb = tour::Verb::AttachAudioRoom;
+        at.node = tour::kCreateGiVolumeRefBase | 0u;
         at.text = "givolume";
         gd.commands.push_back(at);
-        smvk::tour::Command st{};
-        st.verb = smvk::tour::Verb::SetAudioRoomAttr;
-        st.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        tour::Command st{};
+        st.verb = tour::Verb::SetAudioRoomAttr;
+        st.node = tour::kCreateGiVolumeRefBase | 0u;
         st.text = "rt60";
         st.number = 2.4;
         gd.commands.push_back(st);
         {
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             addNode(cluster->m_hierarchy, -1, 0);
             std::vector<std::string> rw;
             std::string rerr;
-            Check(smvk::tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
+            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
                   "room attach replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
                       tour::FindAudioRoom(cluster->m_hierarchy, 1) != nullptr,
@@ -2967,7 +2967,7 @@ void TestAudioRoom() {
             Check(row && row->room.rt60 == 2.4f, "room attach attr applies");
         }
         // Save + reload round-trips the -owner addressing.
-        Check(smvk::tour::SaveTour(TempTour(), gd, err), "room gi save");
+        Check(tour::SaveTour(TempTour(), gd, err), "room gi save");
         {
             std::ifstream in(TempTour(), std::ios::binary);
             std::stringstream ss;
@@ -2977,18 +2977,18 @@ void TestAudioRoom() {
                   "room gi attach line");
         }
         // Remove: the room row drops, the GI row stays.
-        smvk::tour::Command rm{};
-        rm.verb = smvk::tour::Verb::RemoveAudioRoom;
-        rm.node = smvk::tour::kCreateGiVolumeRefBase | 0u;
+        tour::Command rm{};
+        rm.verb = tour::Verb::RemoveAudioRoom;
+        rm.node = tour::kCreateGiVolumeRefBase | 0u;
         rm.text = "givolume";
         gd.commands.push_back(rm);
         {
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             addNode(cluster->m_hierarchy, -1, 0);
             std::vector<std::string> rw;
             std::string rerr;
-            Check(smvk::tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
+            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
                   "room remove replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
                       tour::FindAudioRoom(cluster->m_hierarchy, 1) == nullptr,
@@ -3000,9 +3000,9 @@ void TestAudioRoom() {
 }
 
 void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + position).
-    smvk::tour::Doc doc;
-    smvk::tour::Command c{};
-    c.verb = smvk::tour::Verb::CreateCamera;
+    tour::Doc doc;
+    tour::Command c{};
+    c.verb = tour::Verb::CreateCamera;
     c.node = 0;
     c.text = "Shot_1";
     c.vec = glm::vec3(1.0f, 2.0f, 3.0f);
@@ -3010,20 +3010,20 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     c.vec4 = glm::vec4(0.0f, 35.0f, 0.5f, 500.0f);
     c.number = 10.0;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetCamAttr;
-    c.node = smvk::tour::kCreateCameraRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetCamAttr;
+    c.node = tour::kCreateCameraRefBase | 0u;
     c.text = "fovY";
     c.number = 40.0;
     doc.commands.push_back(c);
-    c = smvk::tour::Command{};
-    c.verb = smvk::tour::Verb::SetCamAttr;
-    c.node = smvk::tour::kCreateCameraRefBase | 0u;
+    c = tour::Command{};
+    c.verb = tour::Verb::SetCamAttr;
+    c.node = tour::kCreateCameraRefBase | 0u;
     c.text = "position";
     c.vec4 = glm::vec4(4.0f, 5.0f, 6.0f, 1.0f);
     doc.commands.push_back(c);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "camera save");
+    Check(tour::SaveTour(TempTour(), doc, err), "camera save");
     {
         std::ifstream in(TempTour(), std::ios::binary);
         std::stringstream ss;
@@ -3034,16 +3034,16 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         Check(text.find("\tsetCamAttr -ref 0 -at fovY") != std::string::npos,
               "camera tabulated ref");
     }
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "camera load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "camera load");
     Check(back.commands.size() == 3, "camera command count");
     if (back.commands.size() == 3) {
         const auto& cc = back.commands[0];
-        Check(cc.verb == smvk::tour::Verb::CreateCamera && cc.text == "Shot_1" &&
+        Check(cc.verb == tour::Verb::CreateCamera && cc.text == "Shot_1" &&
                   cc.vec.x == 1.0f && cc.svec.y == 20.0f && cc.vec4.y == 35.0f,
               "camera create payload");
-        Check(back.commands[1].verb == smvk::tour::Verb::SetCamAttr &&
+        Check(back.commands[1].verb == tour::Verb::SetCamAttr &&
                   back.commands[1].text == "fovY" && back.commands[1].number == 40.0,
               "camera fov attr");
         Check(back.commands[2].text == "position" && back.commands[2].vec4.x == 4.0f,
@@ -3054,9 +3054,9 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
         f << "createNode -at camera -p 0 -name \"U\" -t 0 1 2 0 0 0 1 35 0.5 500 8;\n";
         f.close();
-        smvk::tour::Doc u;
-        Check(smvk::tour::LoadTour(TempTour(), u, err, nullptr), "camera unified load");
-        Check(u.commands.size() == 1 && u.commands[0].verb == smvk::tour::Verb::CreateCamera &&
+        tour::Doc u;
+        Check(tour::LoadTour(TempTour(), u, err, nullptr), "camera unified load");
+        Check(u.commands.size() == 1 && u.commands[0].verb == tour::Verb::CreateCamera &&
                   u.commands[0].vec4.x == 1.0f && u.commands[0].number == 8.0,
               "camera unified lowers");
     }
@@ -3065,27 +3065,27 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
         f << "createCamera -p 0 -name \"B\" -t 0 0 0 0 0 0 0 0 0.5 500 8;\n";
         f.close();
-        smvk::tour::Doc b;
-        Check(!smvk::tour::LoadTour(TempTour(), b, err, nullptr), "camera bad lens rejected");
+        tour::Doc b;
+        Check(!tour::LoadTour(TempTour(), b, err, nullptr), "camera bad lens rejected");
         std::ofstream f2(TempTour(), std::ios::binary | std::ios::trunc);
         f2 << "setCamAttr -n 1 -at zoom -v 2;\n";
         f2.close();
-        smvk::tour::Doc b2;
-        Check(!smvk::tour::LoadTour(TempTour(), b2, err, nullptr), "camera bad attr rejected");
+        tour::Doc b2;
+        Check(!tour::LoadTour(TempTour(), b2, err, nullptr), "camera bad attr rejected");
     }
     // Replay: node + pool def + link + -ref attr + position.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "camera replay node");
         const ::tour::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
         Check(it != nullptr, "camera replay link");
         if (it != nullptr) {
-            const smvk::WorldPageCameraHandle h = cluster->cameras.getHandle(it->camera);
+            const tour::WorldPageCameraHandle h = cluster->cameras.getHandle(it->camera);
             const ::tour::SceneCamera* def = cluster->cameras.get(h);
             Check(def && def->fovYDeg == 40.0f &&
                       def->projection == ::tour::SceneCamera::Projection::Perspective &&
@@ -3186,7 +3186,7 @@ void TestTextureCacheConsult() {
         smvk::source::Scene native;
         if (!DecodeGltfSourceScene(model, native))
             return false;
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         SourceSceneImporter importer(*cluster, native, gltfPath);
@@ -3274,8 +3274,8 @@ void TestReferenceGuid() {
     }
     const std::string kGuid = "0123456789abcdef0123456789abcdef";
     // Round-trip: emit + parse keep the guid beside the source.
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd r{};
+    tour::Doc doc;
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.asset = true;                 // a sourced mesh blob (the `source` verb)
     r.source = "old_name.geometry"; // stale (the file was renamed)
@@ -3284,7 +3284,7 @@ void TestReferenceGuid() {
     doc.references.push_back(r);
     const std::string tourPath = (dir / "def.tour").string();
     std::string err;
-    Check(smvk::tour::SaveTour(tourPath, doc, err), "refguid save");
+    Check(tour::SaveTour(tourPath, doc, err), "refguid save");
     {
         std::ifstream f(tourPath, std::ios::binary);
         std::stringstream ss;
@@ -3292,9 +3292,9 @@ void TestReferenceGuid() {
         const std::string text = ss.str();
         Check(text.find("-guid " + kGuid) != std::string::npos, "refguid emitted");
     }
-    smvk::tour::Doc back;
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(tourPath, back, err, &warns), "refguid load");
+    Check(tour::LoadTour(tourPath, back, err, &warns), "refguid load");
     Check(back.references.size() == 1 && back.references[0].guid == kGuid &&
               back.references[0].asset && back.references[0].source == "old_name.geometry",
           "refguid roundtrip");
@@ -3311,7 +3311,7 @@ void TestReferenceGuid() {
     resolver.movedTo = fs::path(gltf).replace_extension(".geometry").generic_string();
     // Identity-first: stale -source + GUID resolves to the moved file.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         std::vector<int> ph;
@@ -3338,7 +3338,7 @@ void TestReferenceGuid() {
     // path — which is stale here, so the reference skips with an issue
     // (never a crash, never wrong geometry).
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         std::vector<int> ph;
@@ -3363,7 +3363,7 @@ void TestReferenceGuid() {
     }
 }
 
-// Material-asset pool imports: round-trip as ordered materialAsset lines
+// ::tour::Material-asset pool imports: round-trip as ordered materialAsset lines
 // (assets + the editor-default seed), so reload/cook rebuild the identical
 // cluster pool and the tour's assignMaterial/-m indices resolve exactly
 // as authored (the failure this pins: an editor session minted material 26
@@ -3371,24 +3371,24 @@ void TestReferenceGuid() {
 // 26-entry pool, and SerializeCluster failed with "scene references
 // unknown material pool index 26").
 void TestMaterialAssets() {
-    smvk::tour::Doc doc;
-    smvk::tour::MaterialAssetCmd def{};
+    tour::Doc doc;
+    tour::MaterialAssetCmd def{};
     def.editorDefault = true;
     def.name = "default";
     doc.materialAssets.push_back(def);
-    smvk::tour::MaterialAssetCmd asset{};
+    tour::MaterialAssetCmd asset{};
     asset.path = "content/models/Sponza/mat0_brick.material";
     asset.name = "Brick \"Rough\"";
     doc.materialAssets.push_back(asset);
-    asset = smvk::tour::MaterialAssetCmd{};
+    asset = tour::MaterialAssetCmd{};
     asset.path = "F:/projects/game/content/models/Sponza/mat1_leaf.material";
     asset.name = "leaf";
     doc.materialAssets.push_back(asset);
     std::string err;
-    Check(smvk::tour::SaveTour(TempTour(), doc, err), "materialasset save");
-    smvk::tour::Doc back;
+    Check(tour::SaveTour(TempTour(), doc, err), "materialasset save");
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "materialasset load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "materialasset load");
     Check(back.materialAssets.size() == 3, "materialasset count + order");
     if (back.materialAssets.size() == 3) {
         Check(back.materialAssets[0].editorDefault && back.materialAssets[0].path.empty() &&
@@ -3411,9 +3411,9 @@ void TestMaterialAssets() {
              "materialAsset -name \"no path\";\n"
              "materialAsset -path \"content/x.material\";\n";
     }
-    back = smvk::tour::Doc{};
+    back = tour::Doc{};
     warns.clear();
-    Check(smvk::tour::LoadTour(TempTour(), back, err, &warns), "materialasset hand-written load");
+    Check(tour::LoadTour(TempTour(), back, err, &warns), "materialasset hand-written load");
     Check(back.materialAssets.size() == 2 && back.materialAssets[0].editorDefault &&
               !back.materialAssets[1].editorDefault &&
               back.materialAssets[1].path == "content/x.material" &&
@@ -3565,24 +3565,24 @@ struct FuzzRng {
 };
 
 // Fresh GPU-free offline cluster: root + Wall + Floor + one material (same
-// shape as TestReplay; heap-allocated — WorldPage is multi-MB).
-std::unique_ptr<smvk::WorldPage> FreshFuzzCluster() {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+// shape as TestReplay; heap-allocated — ::tour::WorldPage is multi-MB).
+std::unique_ptr<tour::WorldPage> FreshFuzzCluster() {
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int g0 = addNode(cluster->m_hierarchy, root, 1);
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
     ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
     ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
-    smvk::MaterialCreateInfo ci{};
+    tour::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
-    smvk::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
+    tour::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
     SetMaterial(cluster->m_hierarchy, uint32_t(g0), m0.index());
     ::tour::RebuildStaticCache(cluster->m_hierarchy);
     return cluster;
 }
 
-size_t FuzzClusterNodeCount(smvk::WorldPage& c) {
+size_t FuzzClusterNodeCount(tour::WorldPage& c) {
     return c.m_hierarchy.hierarchy.size();
 }
 
@@ -3714,10 +3714,10 @@ void TestTourFuzz() {
             seed += kMutTails[rng.below(sizeof(kMutTails) / sizeof(kMutTails[0]))];
             text += seed + "\n";
         }
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        const bool ok = smvk::tour::LoadTourFromString(text, doc, err, &warns);
+        const bool ok = tour::LoadTourFromString(text, doc, err, &warns);
         if (!ok) {
             ++rejected;
             continue; // honest reject: err set, no partial crash
@@ -3725,7 +3725,7 @@ void TestTourFuzz() {
         ++parsed;
         // Describe must never throw, even on garbage commands.
         for (const auto& c : doc.commands)
-            (void)smvk::tour::Describe(c);
+            (void)tour::Describe(c);
         // Non-strict replay on a fresh cluster: returns bool, bounded
         // warnings, node count sane. Run twice for determinism.
         auto c1 = FreshFuzzCluster();
@@ -3733,8 +3733,8 @@ void TestTourFuzz() {
         const size_t before = FuzzClusterNodeCount(*c1);
         std::vector<std::string> w1, w2;
         std::string e1, e2;
-        const bool r1 = smvk::tour::ApplyTourToCluster(*c1, doc, &w1, &e1, false);
-        const bool r2 = smvk::tour::ApplyTourToCluster(*c2, doc, &w2, &e2, false);
+        const bool r1 = tour::ApplyTourToCluster(*c1, doc, &w1, &e1, false);
+        const bool r2 = tour::ApplyTourToCluster(*c2, doc, &w2, &e2, false);
         if (r1)
             ++replayed;
         else
@@ -3756,7 +3756,7 @@ void TestTourFuzz() {
         auto c3 = FreshFuzzCluster();
         std::vector<std::string> w3;
         std::string e3;
-        (void)smvk::tour::ApplyTourToCluster(*c3, doc, &w3, &e3, true);
+        (void)tour::ApplyTourToCluster(*c3, doc, &w3, &e3, true);
     }
     Check(parsed > 0 && rejected > 0, "tour fuzz parsed-and-rejected");
     Check(replayed + skipped == parsed, "tour fuzz replay accounting");
@@ -3766,9 +3766,9 @@ void TestTourFuzz() {
     {
         auto cluster = FreshFuzzCluster();
         const size_t before = FuzzClusterNodeCount(*cluster);
-        smvk::tour::Doc doc;
-        smvk::tour::Command c{};
-        c.verb = smvk::tour::Verb::Rename;
+        tour::Doc doc;
+        tour::Command c{};
+        c.verb = tour::Verb::Rename;
         c.node = 9999;
         c.text = "Ghost";
         // (Name updated for the Item-6 logical-target layer: the old
@@ -3779,7 +3779,7 @@ void TestTourFuzz() {
         doc.commands.push_back(c);
         std::vector<std::string> warns;
         std::string err;
-        const bool ok = smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err, false);
+        const bool ok = tour::ApplyTourToCluster(*cluster, doc, &warns, &err, false);
         Check(!warns.empty(), "tour fuzz orphan warns (never silent)");
         Check(FuzzClusterNodeCount(*cluster) == before, "tour fuzz orphan no-mutate");
         (void)ok;
@@ -3934,10 +3934,10 @@ void TestTourFuzz() {
             // parser must reject honestly, never crash.
             if (rng.below(10) == 0)
                 text += "reference -n 1;\n";
-            smvk::tour::Doc doc;
+            tour::Doc doc;
             std::string err;
             std::vector<std::string> warns;
-            if (!smvk::tour::LoadTourFromString(text, doc, err, &warns)) {
+            if (!tour::LoadTourFromString(text, doc, err, &warns)) {
                 ++nestRejected;
                 continue;
             }
@@ -4010,8 +4010,8 @@ void TestTourFuzz() {
         if (!nestFailed) {
             // Pinned nesting contracts (deterministic, not random):
             auto applyDoc = [&](const char* refSource) {
-                smvk::tour::Doc doc;
-                smvk::tour::ReferenceCmd r{};
+                tour::Doc doc;
+                tour::ReferenceCmd r{};
                 r.parent = 0;
                 r.source = refSource;
                 r.name = "x";
@@ -4043,9 +4043,9 @@ void TestTourFuzz() {
             // split's disambiguation) and a references-empty doc applies
             // nothing.
             {
-                smvk::tour::Doc doc;
+                tour::Doc doc;
                 std::string err;
-                Check(smvk::tour::LoadTourFromString("source -p \"b.geometry\";\n", doc, err),
+                Check(tour::LoadTourFromString("source -p \"b.geometry\";\n", doc, err),
                       "tour fuzz nesting tour-level source parses");
                 Check(doc.source == "b.geometry" && doc.references.empty(),
                       "tour fuzz nesting tour-level source stays doc.source");
@@ -4071,9 +4071,9 @@ void TestTourFuzz() {
             // Legacy mesh-through-reference line: parses back as a
             // sourced ASSET (extension-derived) and still binds.
             {
-                smvk::tour::Doc doc;
+                tour::Doc doc;
                 std::string err;
-                Check(smvk::tour::LoadTourFromString(
+                Check(tour::LoadTourFromString(
                           "reference -n 0 -source \"b.geometry\" -name \"b\";\n", doc, err),
                       "tour fuzz nesting legacy line parses");
                 Check(doc.references.size() == 1 && doc.references[0].asset,
@@ -4100,9 +4100,9 @@ void TestTourFuzz() {
             // The per-node `source` verb (mesh assets never ride
             // `reference`): parses as a sourced asset and binds.
             {
-                smvk::tour::Doc doc;
+                tour::Doc doc;
                 std::string err;
-                Check(smvk::tour::LoadTourFromString(
+                Check(tour::LoadTourFromString(
                           "source -n 1 -p \"c.geometry\" -name \"cee\";\n", doc, err),
                       "tour fuzz nesting source verb parses");
                 Check(doc.references.size() == 1 && doc.references[0].asset &&
@@ -4193,18 +4193,18 @@ void TestDitherCloseup() {
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
         f << "setDitherCloseup -n " << grp << " -type \"bool\" -v 1;\n";
         f.close();
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        Check(smvk::tour::LoadTour(TempTour(), doc, err, &warns), "dither verb parse");
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        Check(tour::LoadTour(TempTour(), doc, err, &warns), "dither verb parse");
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         const int cGrp = addNode(cluster->m_hierarchy, 0, 1);
         const int cMesh = addNode(cluster->m_hierarchy, cGrp, 2);
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "dither verb replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "dither verb replay ok");
         Check(::tour::IsDitherCloseupNode(cluster->m_hierarchy, cMesh), "dither verb replay flag");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
@@ -4281,7 +4281,7 @@ void TestSceneFlagTables() {
     ::tour::TransformHierarchy merged;
     ::tour::mergeScenes(
         merged, {&s0, &s1}, {glm::mat4(1.0f), glm::mat4(1.0f)}, {0u, 0u}, false, false, false);
-    // FLAT MERGE (no synthetic "World" root): 0..1 = s0 (ids NOT
+    // FLAT MERGE (no synthetic "::tour::World" root): 0..1 = s0 (ids NOT
     // shifted), 2 = s1 — three total, every source node keeping its own
     // flags, roots staying parent == -1.
     Check(merged.hierarchy.size() == 3, "flagtables merge hierarchy");
@@ -4338,29 +4338,29 @@ void TestSceneFlagTables() {
     }
 }
 
-// Per-material flag bits (MaterialValues::emissiveFactor.w - mesh.h):
+// Per-material flag bits (::tour::MaterialValues::emissiveFactor.w - mesh.h):
 // the receive-contact-shadows bit through the import create-info write
 // (cluster.cpp), the setMatAttr contactShadows tour attr, and the
 // "emissive" attr's flag PRESERVATION (it used to hard-write w=0 and
 // would silently clear the flags on every emissive edit).
 void TestMaterialContactFlag() {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     // Import chain: the create-info bit lands in the flags word.
-    smvk::MaterialCreateInfo ciOn{};
+    tour::MaterialCreateInfo ciOn{};
     ciOn.receiveContactShadows = true;
     const auto mOn = cluster->CreateMaterial(ciOn);
-    smvk::MaterialCreateInfo ciOff{};
+    tour::MaterialCreateInfo ciOff{};
     ciOff.receiveContactShadows = false;
     const auto mOff = cluster->CreateMaterial(ciOff);
-    const smvk::Material* matOn = cluster->materials.get(mOn);
-    const smvk::Material* matOff = cluster->materials.get(mOff);
+    const tour::Material* matOn = cluster->materials.get(mOn);
+    const tour::Material* matOff = cluster->materials.get(mOff);
     Check(matOn && matOff, "contactflag materials created");
     if (matOn && matOff) {
-        Check(smvk::MaterialFlagsFromWord(matOn->values.emissiveFactor.w) ==
-                  smvk::kMaterialFlagReceiveContactShadows,
+        Check(tour::MaterialFlagsFromWord(matOn->values.emissiveFactor.w) ==
+                  tour::kMaterialFlagReceiveContactShadows,
               "contactflag import bit on");
-        Check(smvk::MaterialFlagsFromWord(matOff->values.emissiveFactor.w) == 0u,
+        Check(tour::MaterialFlagsFromWord(matOff->values.emissiveFactor.w) == 0u,
               "contactflag import bit off");
     }
     // Tour attr: setMatAttr contactShadows 0 opts out; the emissive
@@ -4372,17 +4372,17 @@ void TestMaterialContactFlag() {
              "setMatAttr -m "
           << mOn.index() << " -at emissive -type \"float4\" -t 1 0.5 0.25 4;\n";
         f.close();
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        Check(smvk::tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse");
+        Check(tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse");
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
               "contactflag tour replay ok");
-        const smvk::Material* mat =
+        const tour::Material* mat =
             cluster->materials.get(cluster->materials.getHandle(mOn.index()));
-        Check(mat && smvk::MaterialFlagsFromWord(mat->values.emissiveFactor.w) == 0u,
+        Check(mat && tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) == 0u,
               "contactflag tour opt-out");
         Check(mat && mat->values.emissiveFactor.x == 1.0f && mat->values.emissiveFactor.y == 0.5f &&
                   mat->values.params2.z == 4.0f,
@@ -4398,18 +4398,18 @@ void TestMaterialContactFlag() {
              "setMatAttr -m "
           << mOn.index() << " -at emissive -type \"float4\" -t 0 1 0 2;\n";
         f.close();
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        Check(smvk::tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse 2");
+        Check(tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse 2");
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
               "contactflag tour replay 2");
-        const smvk::Material* mat =
+        const tour::Material* mat =
             cluster->materials.get(cluster->materials.getHandle(mOn.index()));
-        Check(mat && smvk::MaterialFlagsFromWord(mat->values.emissiveFactor.w) ==
-                         smvk::kMaterialFlagReceiveContactShadows,
+        Check(mat && tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) ==
+                         tour::kMaterialFlagReceiveContactShadows,
               "contactflag emissive preserves flags");
     }
     std::error_code ec;
@@ -4444,11 +4444,11 @@ void TestLightmapOptIn() {
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
         f << "setLightmap -n " << grp << " -type \"bool\" -v 1;\n";
         f.close();
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        Check(smvk::tour::LoadTour(TempTour(), doc, err, &warns), "lm verb parse");
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        Check(tour::LoadTour(TempTour(), doc, err, &warns), "lm verb parse");
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
         const int cGrp = addNode(cluster->m_hierarchy, 0, 1);
@@ -4456,13 +4456,13 @@ void TestLightmapOptIn() {
         (void)cGrp;
         std::vector<std::string> rw;
         std::string rerr;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "lm verb replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "lm verb replay ok");
         Check(::tour::IsLightmapNode(cluster->m_hierarchy, cMesh), "lm verb replay flag");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
     }
     // Override attr name round-trips.
-    Check(std::string(smvk::tour::OverrideAttrName(smvk::tour::OverrideAttr::Lightmap)) ==
+    Check(std::string(tour::OverrideAttrName(tour::OverrideAttr::Lightmap)) ==
               "lightmap",
           "lm override attr name");
 }
@@ -4509,12 +4509,12 @@ void TestTextureAssetForceImport() {
     }
 
     // NOTE: the cluster is HEAP-allocated like every other test — a
-    // WorldPage carries INLINE 8192-entry pools (Pool::objects_[kMaxSize]),
+    // ::tour::WorldPage carries INLINE 8192-entry pools (Pool::objects_[kMaxSize]),
     // so a stack instance is megabytes and overflows the 1 MB stack at
     // the function probe (the stack-overflow exit this test first
     // shipped with, misread as an earlier test's crash through the
     // buffered-stdout ordering).
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     const fs::path assetPath = dir / "brick.texture";
     std::string err;
@@ -4558,7 +4558,7 @@ void TestTextureAssetForceImport() {
 }
 
 void TestPhysicsAuthoring() {
-    using namespace smvk::tour;
+    using namespace tour;
     Doc doc{};
     std::string err;
     Check(LoadTourFromString("attachPhysicsBody -n 0;\n"
@@ -4574,7 +4574,7 @@ void TestPhysicsAuthoring() {
     Check(SaveTour(TempTour(), doc, err), "physics: tour save");
     Doc loaded{};
     Check(LoadTour(TempTour(), loaded, err), "physics: tour reload");
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
     Check(ApplyTourToCluster(*cluster, loaded, nullptr, &err), "physics: cook replay");
@@ -4592,7 +4592,7 @@ void TestPhysicsAuthoring() {
 }
 
 void TestRequiredNodeNames() {
-    using namespace smvk::tour;
+    using namespace tour;
     std::string err;
     Doc parsed;
     for (const char* kind : {"transform",
@@ -4631,7 +4631,7 @@ void TestRequiredNodeNames() {
     unnamed.nodeType = "image";
     invalid.commands.push_back(unnamed);
     Check(!SaveTour(TempTour(), invalid, err), "writer refuses unnamed nodes before writing");
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
     Check(!ApplyTourToCluster(*cluster, invalid, nullptr, &err),
@@ -4639,7 +4639,7 @@ void TestRequiredNodeNames() {
 }
 
 void TestReferenceNamespaceFuzz() {
-    using namespace smvk::tour;
+    using namespace tour;
     std::string err;
     Doc doc;
     const auto makeLine = [](const std::string& ns) {
@@ -4693,7 +4693,7 @@ void TestReferenceNamespaceFuzz() {
 }
 
 void TestMayaNodeNamePropagation() {
-    using namespace smvk::tour;
+    using namespace tour;
     ::tour::TransformHierarchy scene;
     const int root = addNode(scene, -1, 0);
     const int a = addNode(scene, root, 1);
@@ -4729,7 +4729,7 @@ void TestMayaNodeNamePropagation() {
 }
 
 void TestShapePlacements() {
-    using namespace smvk::tour;
+    using namespace tour;
     std::string err;
     Doc doc;
     const std::string source =
@@ -4770,7 +4770,7 @@ void TestShapePlacements() {
 }
 
 void TestLightCookieBakeRecords() {
-    using namespace smvk::tour;
+    using namespace tour;
     Doc authored;
     LightCookieBake bake;
     bake.lightUuid = "spot-uuid";
@@ -4824,8 +4824,8 @@ void TestSourceInstanceRoundTrip() {
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
 
-    smvk::tour::Doc doc;
-    smvk::tour::ReferenceCmd r{};
+    tour::Doc doc;
+    tour::ReferenceCmd r{};
     r.parent = 0;
     r.source = "models/cell.geometry"; // .geometry -> asset (the `source` verb)
     r.name = "cell";
@@ -4837,10 +4837,10 @@ void TestSourceInstanceRoundTrip() {
 
     const std::string path = (dir / "grid.tour").string();
     std::string err;
-    Check(smvk::tour::SaveTour(path, doc, err), "srcinst save");
-    smvk::tour::Doc back;
+    Check(tour::SaveTour(path, doc, err), "srcinst save");
+    tour::Doc back;
     std::vector<std::string> warns;
-    Check(smvk::tour::LoadTour(path, back, err, &warns), "srcinst load");
+    Check(tour::LoadTour(path, back, err, &warns), "srcinst load");
     Check(back.references.size() == 1, "srcinst count");
     if (back.references.size() == 1) {
         const auto& rb = back.references[0];
@@ -4853,15 +4853,15 @@ void TestSourceInstanceRoundTrip() {
 
 void TestAuthoredHlodRecipe() {
     namespace hr = ::tour::gpu_scene::hlod_recipe;
-    smvk::tour::Doc doc, loaded;
+    tour::Doc doc, loaded;
     std::string err;
-    Check(smvk::tour::LoadTourFromString(
+    Check(tour::LoadTourFromString(
         "setHlodRecipe -n 7 -type \"string\" -v \"1 1 150 10 0.125 0.25 1\";\n",doc,err),
         "hlod.parse");
-    Check(doc.commands.size()==1 && doc.commands[0].verb==smvk::tour::Verb::SetHlodRecipe,
+    Check(doc.commands.size()==1 && doc.commands[0].verb==tour::Verb::SetHlodRecipe,
         "hlod.verb");
     const auto path=TempTour();
-    Check(smvk::tour::SaveTour(path,doc,err) && smvk::tour::LoadTour(path,loaded,err),
+    Check(tour::SaveTour(path,doc,err) && tour::LoadTour(path,loaded,err),
         "hlod.tour.roundtrip");
     hr::Recipe r;
     Check(loaded.commands.size()==1 && hr::Decode(loaded.commands[0].text,r) &&

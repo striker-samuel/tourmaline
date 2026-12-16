@@ -111,15 +111,15 @@ static std::string FindBistroPak() {
 
 static void TestBistroPak(const std::string& pakPath) {
     std::string err;
-    auto reader = smvk::PakReader::OpenFile(pakPath, err);
+    auto reader = tour::PakReader::OpenFile(pakPath, err);
     Check(reader.has_value() && err.empty(), "bistro.pak-opens");
     if (!reader) {
         std::cerr << "  open err: " << err << "\n";
         return;
     }
 
-    const auto materials = reader->BlobsOfKind(smvk::PakAssetKind::Material);
-    const auto textures = reader->BlobsOfKind(smvk::PakAssetKind::Texture);
+    const auto materials = reader->BlobsOfKind(tour::PakAssetKind::Material);
+    const auto textures = reader->BlobsOfKind(tour::PakAssetKind::Texture);
     Check(!materials.empty() && !textures.empty(), "bistro.pak-carries-materials-and-textures");
     if (materials.empty() || textures.empty())
         return;
@@ -129,7 +129,7 @@ static void TestBistroPak(const std::string& pakPath) {
     std::unordered_set<std::string> textureUris;
     textureUris.reserve(textures.size());
     bool unique = true;
-    for (const smvk::PakTocEntry* e : textures) {
+    for (const tour::PakTocEntry* e : textures) {
         const auto payload = reader->Payload(*e);
         Cur c{payload.data(), payload.size()};
         const std::string uri = c.str();
@@ -146,11 +146,11 @@ static void TestBistroPak(const std::string& pakPath) {
     std::string bakeryBase;
     std::string wickerMaterial;
     std::string wickerBase;
-    for (const smvk::PakTocEntry* e : materials) {
+    for (const tour::PakTocEntry* e : materials) {
         const auto payload = reader->Payload(*e);
         Cur c{payload.data(), payload.size()};
         const std::string matUri = c.str();
-        c.skip(sizeof(smvk::MaterialValues));
+        c.skip(sizeof(tour::MaterialValues));
         c.skip(4u * 4u); // shading, alpha, cutoff, ds
         std::string texUris[5];
         for (int k = 0; k < 5; ++k)

@@ -59,18 +59,18 @@ void SampleLayer(const AnimatorLayer& layer,
     if (!layer.active)
         return;
     const double t = layer.cursor;
-    for (const touranim::Track& track : layer.clip.tracks) {
+    for (const tour::Track& track : layer.clip.tracks) {
         if (track.keys.empty() || track.joint >= out.size())
             continue;
-        const glm::vec4 v = touranim::SampleTrack(track, t);
+        const glm::vec4 v = tour::SampleTrack(track, t);
         switch (track.channel) {
-        case touranim::Channel::Translate:
+        case tour::Channel::Translate:
             out[track.joint].t = glm::vec3(v.x, v.y, v.z);
             break;
-        case touranim::Channel::Scale:
+        case tour::Channel::Scale:
             out[track.joint].s = glm::vec3(v.x, v.y, v.z);
             break;
-        case touranim::Channel::Rotate:
+        case tour::Channel::Rotate:
             // nlerp-normalized at sample time (the keys are unit +
             // sign-fixed; the spline output stays on the unit sphere
             // to float precision).
@@ -160,7 +160,7 @@ void AdvanceAnimator(AnimatorState& state, float dt) {
     }
 }
 
-void AnimatorPlay(AnimatorState& state, touranim::Clip clip, bool loop) {
+void AnimatorPlay(AnimatorState& state, tour::Clip clip, bool loop) {
     state.current.clip = std::move(clip);
     state.current.cursor = 0.0;
     state.current.weight = 1.0f;
@@ -173,7 +173,7 @@ void AnimatorPlay(AnimatorState& state, touranim::Clip clip, bool loop) {
     state.playing = true;
 }
 
-void AnimatorCrossFade(AnimatorState& state, touranim::Clip clip, float fadeSeconds) {
+void AnimatorCrossFade(AnimatorState& state, tour::Clip clip, float fadeSeconds) {
     if (fadeSeconds <= 1e-6f || !state.current.active) {
         AnimatorPlay(state, std::move(clip), true);
         return;
@@ -195,12 +195,12 @@ Animator::operator bool() const {
     return m_world && m_handle && m_world->IsAnimatorAlive(m_handle);
 }
 
-void Animator::Play(touranim::Clip clip, bool loop) {
+void Animator::Play(tour::Clip clip, bool loop) {
     if (AnimatorState* s = m_world ? m_world->AnimatorStateOf(m_handle) : nullptr)
         AnimatorPlay(*s, std::move(clip), loop);
 }
 
-void Animator::CrossFade(touranim::Clip clip, float fadeSeconds) {
+void Animator::CrossFade(tour::Clip clip, float fadeSeconds) {
     if (AnimatorState* s = m_world ? m_world->AnimatorStateOf(m_handle) : nullptr)
         AnimatorCrossFade(*s, std::move(clip), fadeSeconds);
 }

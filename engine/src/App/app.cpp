@@ -428,7 +428,7 @@ void tour::App::MainLoop() {
                     // CPU+GPU breakdown can be inspected in Optick Viewer.
                     // Opt-in only (--use_optick): the capture session is
                     // RenderDoc-hostile.
-                    if (smvk::profiler::Enabled())
+                    if (tour::profiler::Enabled())
                         OPTICK_START_CAPTURE();
                 }
             } else {
@@ -444,7 +444,7 @@ void tour::App::MainLoop() {
                                 benchGameMs / benchFrames_,
                                 benchDrawMs / benchFrames_);
                     std::fflush(stdout);
-                    if (smvk::profiler::Enabled()) {
+                    if (tour::profiler::Enabled()) {
                         OPTICK_STOP_CAPTURE();
                         const bool benchSaved = ::Optick::SaveCapture("bench.opt");
                         std::printf("[perf] optick capture %s to bench.opt\n",

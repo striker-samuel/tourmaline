@@ -18,13 +18,13 @@ namespace editor {
 using namespace placement;
 
 bool EditorApp::ExtractPlacementMesh(uint32_t worldNode,
-                                     smvk::placement::PlacementMeshData& out) const {
-    using namespace smvk::placement;
+                                     tour::PlacementMeshData& out) const {
+    using namespace tour;
     // Mesh extraction reads the node's RETAINED upload (the same CPU
     // geometry the picker uses — uniform across glTF imports and pak
     // loads), transformed to world space by the node's global.
-    out = PlacementMeshData{};
-    const smvk::MeshData* up = NodeMeshUpload(worldNode);
+    out = ::tour::PlacementMeshData{};
+    const tour::MeshData* up = NodeMeshUpload(worldNode);
     if (!up || !m_world)
         return false;
     const size_t vcount = up->vertices.size();
@@ -71,7 +71,7 @@ bool EditorApp::ExtractPlacementMesh(uint32_t worldNode,
         for (uint32_t v = 0; v < (uint32_t)vcount; ++v)
             out.indices.push_back(v);
     }
-    BuildMeshAliasTable(out);
+    ::tour::BuildMeshAliasTable(out);
     return out.triangleCount() > 0;
 }
 
@@ -79,7 +79,7 @@ bool EditorApp::ExtractPlacementMesh(uint32_t worldNode,
 // by the GPU float4 upload path. This is a live source: every matrix is
 // read at preview time, not captured when the brush was used.
 bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
-                                         smvk::placement::PlacementPointCloudData& out,
+                                         tour::PlacementPointCloudData& out,
                                          std::string& error) const {
     out = {};
     error.clear();
@@ -112,7 +112,7 @@ bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
         }
         const glm::mat4& parent = scene.globalTransform[it->second];
         if (out.positions.size() + stroke.points.size() >
-            smvk::placement::kPlacementMaxTileInstances) {
+            tour::kPlacementMaxTileInstances) {
             error = "PointCloud exceeds 65,536 GPU candidates; split the graph/source";
             return false;
         }
@@ -234,7 +234,7 @@ void EditorApp::EnsureScatterMaskGraph() {
     Log("Scatter paint: connected editable density mask to Placement Graph.");
 }
 
-// World-space stamps are stored sparsely (one line each in the .tour).
+// ::tour::World-space stamps are stored sparsely (one line each in the .tour).
 // Both GPU and CPU placement use the EcotopeMask instruction; this is its
 // deterministic editor-side backing texture.
 bool EditorApp::PaintScatterAt(const glm::vec3& hit,
@@ -286,7 +286,7 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
 }
 
 // Rebuild a bounded per-graph mask using compact world-space stamps.
-static void BuildScatterPaintMask(smvk::placement::EcotopeMaskData& mask,
+static void BuildScatterPaintMask(tour::EcotopeMaskData& mask,
                                   const std::vector<PaintStamp>& stamps,
                                   glm::vec2 origin,
                                   glm::vec2 extent) {
@@ -320,7 +320,7 @@ static void BuildScatterPaintMask(smvk::placement::EcotopeMaskData& mask,
 }
 
 void EditorApp::RefreshPlacementPreview() {
-    using namespace smvk::placement;
+    using namespace tour;
     PreviewCache& pv = m_placement.preview;
     pv.error.clear();
     pv.stats.clear();
@@ -343,21 +343,21 @@ void EditorApp::RefreshPlacementPreview() {
         pv.dirty = false;
         return;
     }
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 1;
     lb.program = cr.program;
     lb.prototypes = cr.prototypes;
     lb.config = cr.config;
     lb.domainKind = cr.domainKind;
-    GridDomain gridStorage;
-    PlacementMeshData meshStorage;
-    PlacementPointCloudData pointCloudStorage;
-    HeightfieldData terrainStorage;
-    HeightfieldDomain terrainDom;
-    if (cr.domainKind == DomainKind::Grid) {
+    ::tour::GridDomain gridStorage;
+    ::tour::PlacementMeshData meshStorage;
+    ::tour::PlacementPointCloudData pointCloudStorage;
+    ::tour::HeightfieldData terrainStorage;
+    ::tour::HeightfieldDomain terrainDom;
+    if (cr.domainKind == ::tour::DomainKind::Grid) {
         gridStorage = cr.grid;
         lb.grid = &gridStorage;
-    } else if (cr.domainKind == DomainKind::Heightfield) {
+    } else if (cr.domainKind == ::tour::DomainKind::Heightfield) {
         // Bound to a live terrain group? Scatter over the PAINTED heights
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
@@ -375,7 +375,7 @@ void EditorApp::RefreshPlacementPreview() {
             }
         }
         if (!live)
-            terrainStorage = BuildTerrainHeights(cr.terrain);
+            terrainStorage = ::tour::BuildTerrainHeights(cr.terrain);
         terrainDom.field = &terrainStorage;
         terrainDom.extentMin = glm::vec2(terrainStorage.origin.x, terrainStorage.origin.z);
         terrainDom.extentMax =
@@ -386,7 +386,7 @@ void EditorApp::RefreshPlacementPreview() {
         pv.terrainField = terrainStorage;
         pv.terrainDom = terrainDom;
         pv.terrainDom.field = &pv.terrainField; // re-point at the cache copy
-    } else if (cr.domainKind == DomainKind::PointCloud) {
+    } else if (cr.domainKind == ::tour::DomainKind::PointCloud) {
         std::string error;
         if (!BuildPlacementPointCloud(cr.pointStroke, pointCloudStorage, error)) {
             pv.ok = false;
@@ -416,14 +416,14 @@ void EditorApp::RefreshPlacementPreview() {
     // feeds the CPU oracle and the rejected-candidate preview.
     bool usesPaintMask = false;
     for (const auto& instr : cr.program.instrs)
-        if (instr.op == smvk::placement::FieldOp::EcotopeMask)
+        if (instr.op == tour::FieldOp::EcotopeMask)
             usesPaintMask = true;
     if (usesPaintMask) {
         glm::vec2 origin(0.0f), extent(64.0f);
-        if (cr.domainKind == DomainKind::Grid) {
+        if (cr.domainKind == ::tour::DomainKind::Grid) {
             origin = glm::vec2(cr.grid.origin.x, cr.grid.origin.z);
             extent = cr.grid.extent;
-        } else if (cr.domainKind == DomainKind::Heightfield) {
+        } else if (cr.domainKind == ::tour::DomainKind::Heightfield) {
             origin = pv.terrainDom.extentMin;
             extent = pv.terrainDom.extentMax - origin;
         } else if (!meshStorage.positions.empty()) {
@@ -446,28 +446,28 @@ void EditorApp::RefreshPlacementPreview() {
     const uint32_t n = std::min(want, m_placement.previewCap);
     lb.config.candidatesPerTile = n;
     pv.system.registerLayer(lb);
-    pv.system.generateTile(1, TileID{0, 0, 0}, DependencyVersions{});
-    const PlacementTile* tile = pv.system.findTile(1, TileID{0, 0, 0});
+    pv.system.generateTile(1, ::tour::TileID{0, 0, 0}, ::tour::DependencyVersions{});
+    const ::tour::PlacementTile* tile = pv.system.findTile(1, ::tour::TileID{0, 0, 0});
     if (tile) {
-        for (const RenderInstance& in : tile->instances) {
-            StableID id = MakeStableID(
-                cr.program.graphSeed, cr.program.nodeId, TileID{0, 0, 0}, 0, in.customB);
+        for (const ::tour::RenderInstance& in : tile->instances) {
+            ::tour::StableID id = ::tour::MakeStableID(
+                cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, in.customB);
             pv.accepted.push_back(PreviewPoint{in.position, in.prototypeId, in.customB, id});
         }
     }
     // Rejected overlay sample (accept stage only, no constraint; capped).
     uint32_t shown = 0;
     for (uint32_t i = 0; i < n && shown < 1500; ++i) {
-        StableID id = MakeStableID(cr.program.graphSeed, cr.program.nodeId, TileID{0, 0, 0}, 0, i);
-        DomainSample s = (cr.domainKind == DomainKind::Grid)
+        ::tour::StableID id = ::tour::MakeStableID(cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
+        ::tour::DomainSample s = (cr.domainKind == ::tour::DomainKind::Grid)
                              ? gridStorage.sample(id, i)
-                             : (cr.domainKind == DomainKind::Heightfield
+                             : (cr.domainKind == ::tour::DomainKind::Heightfield
                                     ? terrainDom.sample(id)
-                                    : (cr.domainKind == DomainKind::PointCloud
+                                    : (cr.domainKind == ::tour::DomainKind::PointCloud
                                            ? pv.pointCloud.sample(i)
-                                           : SampleMeshSurface(meshStorage, id)));
-        std::vector<float> values = EvaluateProgram(cr.program, s, lb.ecotope);
-        if (!AcceptCandidate(values[cr.program.acceptIndex], id, cr.config.densityScale)) {
+                                           : ::tour::SampleMeshSurface(meshStorage, id)));
+        std::vector<float> values = ::tour::EvaluateProgram(cr.program, s, lb.ecotope);
+        if (!::tour::AcceptCandidate(values[cr.program.acceptIndex], id, cr.config.densityScale)) {
             pv.rejected.push_back(PreviewPoint{s.p, 0, i, id});
             ++shown;
         }
@@ -498,9 +498,9 @@ void EditorApp::RefreshPlacementPreview() {
     }
     if (pv.meshTris > 0)
         pv.stats += "  [mesh: " + std::to_string(pv.meshTris) + " tris]";
-    if (cr.domainKind == DomainKind::Heightfield)
+    if (cr.domainKind == ::tour::DomainKind::Heightfield)
         pv.stats += "  [terrain: " + std::to_string(cr.terrain.res) + "^2]";
-    if (cr.domainKind == DomainKind::PointCloud)
+    if (cr.domainKind == ::tour::DomainKind::PointCloud)
         pv.stats +=
             "  [painted cloud: " + std::to_string(pv.pointCloud.pointCount()) + " source pts]";
     for (const auto& [proto, cnt] : perProto)
@@ -509,7 +509,7 @@ void EditorApp::RefreshPlacementPreview() {
     pv.dirty = false;
 }
 
-void EditorApp::SavePlacementToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
@@ -546,7 +546,7 @@ void EditorApp::SavePlacementToDoc(smvk::tour::Doc& doc) const {
     put("place.ui.open", m_placement.showGraph ? "1" : "0");
 }
 
-void EditorApp::LoadPlacementFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

@@ -68,7 +68,7 @@ void RepairBoundRadius(meshopt_Bounds& b,
                        const unsigned int* meshletVerts,
                        const unsigned char* meshletTris,
                        unsigned int triCount,
-                       const MeshData& upload) {
+                       const ::tour::MeshData& upload) {
     const size_t vcount = upload.vertices.size();
     float maxD2 = 0.0f;
     for (unsigned int t = 0; t < triCount; ++t) {
@@ -98,7 +98,7 @@ void RepairBoundRadius(meshopt_Bounds& b,
 
 } // anonymous namespace
 
-bool BuildMeshletsForUpload(const MeshData& upload,
+bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
                             const MeshletConfig& config,
                             CookedMeshlets* out,
                             MeshletStats* outStats,
@@ -183,7 +183,7 @@ bool BuildMeshletsForUpload(const MeshData& upload,
                                                                   icount,
                                                                   positions,
                                                                   vcount,
-                                                                  sizeof(MeshVertex),
+                                                                  sizeof(::tour::MeshVertex),
                                                                   maxVerts,
                                                                   minTris,
                                                                   maxTris,
@@ -196,7 +196,7 @@ bool BuildMeshletsForUpload(const MeshData& upload,
                                                               icount,
                                                               positions,
                                                               vcount,
-                                                              sizeof(MeshVertex),
+                                                              sizeof(::tour::MeshVertex),
                                                               maxVerts,
                                                               maxTris,
                                                               config.coneWeight);
@@ -292,7 +292,7 @@ bool BuildMeshletsForUpload(const MeshData& upload,
                          unsigned int depth,
                          bool fromSplit) {
             meshopt_Bounds b = meshopt_computeMeshletBounds(
-                winVerts, winTris, triCount, positions, vcount, sizeof(MeshVertex));
+                winVerts, winTris, triCount, positions, vcount, sizeof(::tour::MeshVertex));
             RepairBoundRadius(b, winVerts, winTris, triCount, upload);
 
             const bool degenerateCone =
@@ -591,7 +591,7 @@ bool BuildMeshletsForUpload(const MeshData& upload,
                     a.tris[(a.triCount + t) * 3 + k] = map[f.tris[t * 3 + k]];
             a.triCount += f.triCount;
             meshopt_Bounds mb = meshopt_computeMeshletBounds(
-                a.verts, a.tris, a.triCount, positions, vcount, sizeof(MeshVertex));
+                a.verts, a.tris, a.triCount, positions, vcount, sizeof(::tour::MeshVertex));
             if ((mb.cone_axis[0] * mb.cone_axis[0] + mb.cone_axis[1] * mb.cone_axis[1] +
                  mb.cone_axis[2] * mb.cone_axis[2]) < 1e-12f)
                 return reject();
@@ -600,7 +600,7 @@ bool BuildMeshletsForUpload(const MeshData& upload,
         auto emitAcc = [&](Acc& a) {
             meshopt_optimizeMeshlet(a.verts, a.tris, a.triCount, a.vertCount);
             meshopt_Bounds mb = meshopt_computeMeshletBounds(
-                a.verts, a.tris, a.triCount, positions, vcount, sizeof(MeshVertex));
+                a.verts, a.tris, a.triCount, positions, vcount, sizeof(::tour::MeshVertex));
             RepairBoundRadius(mb, a.verts, a.tris, a.triCount, upload);
             for (unsigned k = 0; k < a.vertCount; ++k)
                 cooked.vertices.push_back(a.verts[k]);

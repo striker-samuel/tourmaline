@@ -72,7 +72,7 @@ void DensityCaption(ImDrawList* dl,
 
 void EditorApp::RefreshCubemapDensity() {
     m_cubemapDensity.clear();
-    m_cubemapDensityBvh = smvk::gi::TriangleBvh{};
+    m_cubemapDensityBvh = tour::TriangleBvh{};
     m_cubemapDensityScene = SceneIdForHost();
     if (!m_world) {
         m_cubemapDensityInfo = "no scene";
@@ -101,12 +101,12 @@ void EditorApp::RefreshCubemapDensity() {
             const tour::WorldPageStaticMeshHandle h = clusterPtr->staticMeshes.getHandle(meshIdx);
             if (!h.valid())
                 continue;
-            const smvk::MeshData* up = clusterPtr->GetRetainedUpload(h);
+            const tour::MeshData* up = clusterPtr->GetRetainedUpload(h);
             if (!up || up->vertices.empty() || up->indices.empty())
                 continue;
             const glm::mat4& g = scene.globalTransform[node];
             const uint32_t base = uint32_t(soupPos.size());
-            for (const smvk::MeshVertex& v : up->vertices)
+            for (const tour::MeshVertex& v : up->vertices)
                 soupPos.push_back(glm::vec3(g * glm::vec4(v.pos, 1.0f)));
             for (uint32_t k : up->indices)
                 soupIdx.push_back(base + k);

@@ -47,9 +47,9 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
     const PrepassFrame& f = fc.rg->FrameData().Get<PrepassFrame>(pd.frameSlot);
 
     const IRenderer::PushConstants& depthPC = fc.pc;
-    smvk::World* const world = fc.world;
+    tour::World* const world = fc.world;
     const bool lodEnabled = fc.lodEnabled;
-    const smvk::LodFrameInputs& lodInputs = fc.lodInputs;
+    const tour::LodFrameInputs& lodInputs = fc.lodInputs;
     const std::span<const uint8_t>& staticMask = f.staticMask;
     const smvk::RenderView& mainView = f.mainView;
     const bool hasMainView = f.hasMainView;
@@ -96,7 +96,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         boundSolidCull = cull;
         boundMaskedCull = smvk::CullMode::FrontAndBack;
     };
-    auto drawPrepassNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
+    auto drawPrepassNode = [&](const tour::World::RenderItem& item, bool maskedPhase) {
         if (gpuRasterOwnsNode && gpuRasterOwnsNode(item.node))
             return; // depth/G-buffer already written by GPU scene
         const ::tour::DitherCloseupState ditherState =
@@ -104,9 +104,9 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         if (ditherState == ::tour::DitherCloseupState::Hidden)
             return;
         const bool ditherFade = ditherState == ::tour::DitherCloseupState::Fade;
-        if (((item.flags & smvk::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
+        if (((item.flags & tour::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
             return;
-        if (fallbackOnly && lodFilterable && item.material != smvk::World::kInvalidIndex) {
+        if (fallbackOnly && lodFilterable && item.material != tour::World::kInvalidIndex) {
             const uint32_t lod =
                 lodEnabled ? world->LodIndexForNode(item.node, item.mesh, lodInputs) : 0u;
             if (lodFilterable(item.node, item.mesh, lod, item.material))
@@ -117,8 +117,8 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         if (item.node >= world->m_hierarchy.globalTransform.size())
             return;
         auto& model = world->m_hierarchy.globalTransform[item.node];
-        if (hasMainView && (item.flags & smvk::IteratorFlagBit_Static) == 0) {
-            if (smvk::StaticMesh* baseDesc = world->GetMesh(item.mesh)) {
+        if (hasMainView && (item.flags & tour::IteratorFlagBit_Static) == 0) {
+            if (tour::StaticMesh* baseDesc = world->GetMesh(item.mesh)) {
                 glm::vec3 c{0.0f};
                 float r = 0.0f;
                 smvk::MeshBoundsToWorld(
@@ -128,7 +128,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
                     if (lodEnabled) {
                         const uint32_t lod =
                             world->LodIndexForNode(item.node, item.mesh, lodInputs);
-                        if (smvk::StaticMesh* selDesc = world->GetLodMesh(item.mesh, lod);
+                        if (tour::StaticMesh* selDesc = world->GetLodMesh(item.mesh, lod);
                             selDesc && selDesc != baseDesc) {
                             smvk::MeshBoundsToWorld(
                                 model, selDesc->geometry.aabbMin, selDesc->geometry.aabbMax, c, r);
@@ -140,7 +140,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
                 }
             }
         }
-        smvk::StaticMesh* meshDesc = nullptr;
+        tour::StaticMesh* meshDesc = nullptr;
         if (lodEnabled) {
             const uint32_t lod = world->LodIndexForNode(item.node, item.mesh, lodInputs);
             meshDesc = world->GetLodMesh(item.mesh, lod);
@@ -155,18 +155,18 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
                          static_cast<unsigned>(item.node),
                          item.material,
                          meshDesc->geometry.vertexCount,
-                         (item.flags & smvk::IteratorFlagBit_Masked) ? 1u : 0u);
+                         (item.flags & tour::IteratorFlagBit_Masked) ? 1u : 0u);
         }
         if (maskedPhase) {
             smvk::CullMode cull = smvk::CullMode::None;
-            if (const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*world).GetMaterial(item.material))
+            if (const tour::Material* mat =
+                    static_cast<const tour::World&>(*world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureMaskedPipeline(cull);
         } else {
             smvk::CullMode cull = smvk::CullMode::Back;
-            if (const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*world).GetMaterial(item.material))
+            if (const tour::Material* mat =
+                    static_cast<const tour::World&>(*world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureSolidPipeline(cull);
         }
@@ -205,13 +205,13 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
     };
     ensureSolidPipeline(smvk::CullMode::Back);
     world->forEachRenderItem(
-        smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-            smvk::IteratorFlagBit_StaticVertexFmt,
-        [&](const smvk::World::RenderItem& item) { drawPrepassNode(item, true); });
+        tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+            tour::IteratorFlagBit_StaticVertexFmt,
+        [&](const tour::World::RenderItem& item) { drawPrepassNode(item, true); });
     world->forEachRenderItem(
-        smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-            smvk::IteratorFlagBit_StaticVertexFmt,
-        [&](const smvk::World::RenderItem& item) { drawPrepassNode(item, false); });
+        tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+            tour::IteratorFlagBit_StaticVertexFmt,
+        [&](const tour::World::RenderItem& item) { drawPrepassNode(item, false); });
 }
 
 // Per-flight slot payload + record functions for the GPU-scene indirect
@@ -474,12 +474,12 @@ void RecordOccluder(smvk::CommandBuffer& cmd,
     const OccluderFrame& f = fc.rg->FrameData().Get<OccluderFrame>(pd.frameSlot);
 
     const IRenderer::PushConstants& depthPC = fc.pc;
-    smvk::World* const world = fc.world;
+    tour::World* const world = fc.world;
     const float minPixels = self->occluderMinPixels;
     const float minRadius = self->occluderMinRadius;
     const glm::vec3& eye = fc.eye;
     const bool lodEnabled = fc.lodEnabled;
-    const smvk::LodFrameInputs& lodInputs = fc.lodInputs;
+    const tour::LodFrameInputs& lodInputs = fc.lodInputs;
     const float viewportHeight = f.viewportHeight;
     const float tanHalfFov = f.tanHalfFov;
     const uint64_t skinBda = fc.skinDeformedBda;
@@ -489,16 +489,16 @@ void RecordOccluder(smvk::CommandBuffer& cmd,
     const smvk::RenderView& mainView = f.mainView;
     const bool hasMainView = f.hasMainView;
 
-    auto drawOccluderNode = [&](const smvk::World::RenderItem& item) {
+    auto drawOccluderNode = [&](const tour::World::RenderItem& item) {
         // Solid opaque only: skip MASK cutout (holes) entirely.
-        if ((item.flags & smvk::IteratorFlagBit_Masked) != 0)
+        if ((item.flags & tour::IteratorFlagBit_Masked) != 0)
             return;
         if (!staticMask.empty() && item.node < staticMask.size() && staticMask[item.node] == 0)
             return;
         if (!world || item.node >= world->m_hierarchy.globalTransform.size())
             return;
         auto& model = world->m_hierarchy.globalTransform[item.node];
-        smvk::StaticMesh* baseDesc = world->GetMesh(item.mesh);
+        tour::StaticMesh* baseDesc = world->GetMesh(item.mesh);
         if (!baseDesc)
             return;
         glm::vec3 c{0.0f};
@@ -517,10 +517,10 @@ void RecordOccluder(smvk::CommandBuffer& cmd,
                     return;
             }
         }
-        smvk::StaticMesh* meshDesc = baseDesc;
+        tour::StaticMesh* meshDesc = baseDesc;
         if (lodEnabled) {
             const uint32_t lod = world->LodIndexForNode(item.node, item.mesh, lodInputs);
-            if (smvk::StaticMesh* sel = world->GetLodMesh(item.mesh, lod))
+            if (tour::StaticMesh* sel = world->GetLodMesh(item.mesh, lod))
                 meshDesc = sel;
         }
         if (!meshDesc)
@@ -553,9 +553,9 @@ void RecordOccluder(smvk::CommandBuffer& cmd,
                            smvk::MSAASettings{},
                            smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
     cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &depthPC, smvk::ShaderStage::All);
-    world->forEachRenderItem(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                                 smvk::IteratorFlagBit_StaticVertexFmt,
-                             [&](const smvk::World::RenderItem& item) { drawOccluderNode(item); });
+    world->forEachRenderItem(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                                 tour::IteratorFlagBit_StaticVertexFmt,
+                             [&](const tour::World::RenderItem& item) { drawOccluderNode(item); });
 }
 
 // Per-flight slot payload + non-capturing record function for the tile light
@@ -638,7 +638,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
     // behavior (transparent tests against opaque depth, writes none) and
     // is what SSAO correctness requires.
 
-    smvk::World* world = fc.world;
+    tour::World* world = fc.world;
     const smvk::LogicalImageViewHandle depthView = fc.depthView;
     // SSSR-style thin G-buffer (see gbuffer.frag.hlsl): on when wanted AND
     // the programs loaded. On temporal-split frames (fallbackOnly) the
@@ -978,7 +978,7 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
 
     // Snapshots for the recording lambda (recorded now, executed later at
     // Execute(); nothing here may reference the frame-local fc).
-    smvk::World* world = fc.world;
+    tour::World* world = fc.world;
     const float viewportHeight =
         fc.lodInputs.viewportHeight > 0.0f ? fc.lodInputs.viewportHeight : (float)fc.extent.height;
     const float tanHalfFov = std::tan(std::max(fc.lodInputs.fovY, 1e-3f) * 0.5f);

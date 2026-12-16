@@ -445,7 +445,7 @@ bool ArtifactStore::Put(const std::string& klass,
                         const std::string& meta,
                         std::string& err,
                         const std::string& uuid) {
-    smvk::PakAssetKind kind = smvk::PakAssetKind::Texture;
+    tour::PakAssetKind kind = tour::PakAssetKind::Texture;
     if (!ArtifactKindToPakKind(klass, kind)) {
         err = "unknown artifact class: " + klass + " (see artifact_kind.h)";
         return false;
@@ -545,7 +545,7 @@ bool ArtifactStore::Flush(std::string& err) {
         if (std::find(classes.begin(), classes.end(), s.klass) == classes.end())
             classes.push_back(s.klass);
     for (const std::string& klass : classes) {
-        smvk::PakAssetKind kind{};
+        tour::PakAssetKind kind{};
         if (!ArtifactKindToPakKind(klass, kind)) {
             err = "unknown artifact class: " + klass + " (see artifact_kind.h)";
             return false;
@@ -558,8 +558,8 @@ bool ArtifactStore::Flush(std::string& err) {
             blobs.emplace_back(s.uri, std::span<const uint8_t>(s.payload));
             batch.push_back(&s);
         }
-        std::vector<smvk::PakAppendInfo> infos;
-        if (!smvk::AppendPakBlobs(PakPath(klass), kind, blobs, infos, err))
+        std::vector<tour::PakAppendInfo> infos;
+        if (!tour::AppendPakBlobs(PakPath(klass), kind, blobs, infos, err))
             return false; // staged stays intact for a retry
         // Commit the registry rows (after the pak grew: a crash in
         // between leaves dead payload, never a dangling row).
@@ -593,7 +593,7 @@ bool ArtifactStore::Remove(const std::string& klass, const std::string& uri, std
 }
 
 bool ArtifactStore::ResetClass(const std::string& klass, std::string& err) {
-    smvk::PakAssetKind kind{};
+    tour::PakAssetKind kind{};
     if (!ArtifactKindToPakKind(klass, kind)) {
         err = "unknown artifact class: " + klass + " (see artifact_kind.h)";
         return false;

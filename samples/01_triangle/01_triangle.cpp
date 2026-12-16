@@ -68,8 +68,8 @@ float4 mainPS(
 
 )";
 
-class TriangleApp : public smvk::App {
-    using Super = smvk::App;
+class TriangleApp : public tour::App {
+    using Super = tour::App;
 
   public:
     TriangleApp() = default;

@@ -280,7 +280,7 @@ bool EditorApp::NewProjectOrOpen(const std::string& dir) {
         // The identity is minted ONCE here (creation); every later
         // open just reads it (OpenProject's rejection is the
         // actionable gate for pre-identity markers).
-        const std::string guid = smvk::tour::GenerateUuid();
+        const std::string guid = tour::GenerateUuid();
         out << "# Tourmaline project (name + identity + format version)\n";
         out << "name=" << fs::path(root).filename().string() << "\n";
         out << "guid=" << guid << "\n";
@@ -311,9 +311,9 @@ std::string EditorApp::CreateSceneAsset(const std::string& dir) {
         Log("New scene: could not allocate a unique filename.");
         return {};
     }
-    smvk::tour::Doc empty;
+    tour::Doc empty;
     std::string err;
-    if (!smvk::tour::SaveTour(path.generic_string(), empty, err)) {
+    if (!tour::SaveTour(path.generic_string(), empty, err)) {
         Log("New scene: " + err);
         return {};
     }
@@ -395,7 +395,7 @@ void EditorApp::AdoptProjectAsset(const std::string& assetPath, const std::strin
     }
     if (err != "no .meta")
         Log("Asset directory: " + err + " — issuing a fresh GUID.");
-    guid = smvk::tour::GenerateUuid();
+    guid = tour::GenerateUuid();
     if (!smvk::cache::WriteAssetMeta(assetPath, guid, importer, err)) {
         Log("Asset directory: cannot write .meta for '" + assetPath + "': " + err);
         return;
@@ -619,7 +619,7 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
     // in the Inspector; a KTX2 source reads colorSpace/format/mipLevels
     // read-only from its header).
     smvk::assets::TextureAsset t{};
-    t.guid = smvk::tour::GenerateUuid();
+    t.guid = tour::GenerateUuid();
     t.name = stem;
     t.source = src.filename().string();
     std::string err;
@@ -1171,7 +1171,7 @@ void EditorApp::RewireTextureSlots(uint32_t oldRhiIndex, uint32_t newRhiIndex) {
     for (const auto& clusterPtr : m_world->pages) {
         if (!clusterPtr)
             continue;
-        clusterPtr->materials.forEach([&](smvk::Material& mat) {
+        clusterPtr->materials.forEach([&](tour::Material& mat) {
             for (int i = 0; i < 4; ++i)
                 if (mat.values.textures[i] == static_cast<int>(oldRhiIndex))
                     mat.values.textures[i] = static_cast<int>(newRhiIndex);

@@ -5,14 +5,14 @@
 // Tiled terrain heightfield — baked from authored H-tiles (no procedural
 // fallback; see Rendergraph/terrain_pack.h + terrain_hfield.h).
 //
-// World: worldSize x worldSize m from terrain.meta (default 4096 x 4096).
+// ::tour::World: worldSize x worldSize m from terrain.meta (default 4096 x 4096).
 // The block grid derives from the meta: blocksPerAxis = worldSize / gBlock
 // (default 16 x 16 G-blocks of 256 m), the H-tile grid from
 // tilesPerAxis = worldSize / hTileSize (default 4 x 4 of 1024 m):
-//  - near LODs L0/L1/L2 (64/32/16 quads, TerrainVertex 32 B — the article's
+//  - near LODs L0/L1/L2 (64/32/16 quads, ::tour::TerrainVertex 32 B — the article's
 //    Terrain I..III full-float layout) with skirts, one vertex buffer +
 //    one shared index buffer per LOD;
-//  - far L3 (16 quads, TerrainFarVertex 12 B half4 + RGBA8):
+//  - far L3 (16 quads, ::tour::TerrainFarVertex 12 B half4 + RGBA8):
 //    grid coords and S-mask attributes; world XZ reconstructs in the
 //    VS from the per-block push tail (blockSize/blocksPerAxis), height
 //    samples the R16 atlas.
@@ -38,7 +38,7 @@
 // viewProj planes) + distance LOD, then grouped binds (3x near full-format
 // + 1x far) with one DrawIndexed per visible block. The terrain rides the
 // SAME scene push constants as the Main pass; per-draw tails (shade/far)
-// overlay bytes 192..240 like PlacementVsPush.
+// overlay bytes 192..240 like ::tour::PlacementVsPush.
 
 #include <Engine/App/world.h>
 #include <Engine/Memory/pool.h>
@@ -68,7 +68,7 @@ struct TerrainDesc {
 
 // Per-block baked constants (16 x 16 grid, row-major: idx = gz * 16 + gx).
 struct TerrainBlockInfo {
-    // World-space AABB over the L0 surface, skirt bottom included in min.
+    // ::tour::World-space AABB over the L0 surface, skirt bottom included in min.
     // Shared by all 4 LODs (L1/L2/far stay inside the L0 hull: same
     // heights, coarser grids + identical skirt drop).
     glm::vec3 min{0.0f};
@@ -100,7 +100,7 @@ struct TerrainBlockPush {
     int32_t hfShadow = 1;                 // 0 off | 1 receive | 2 receive+raymarch
     int32_t hfSteps = 16;                 // legacy raymarch fallback steps
     uint32_t occlusionSlot = 0xFFFFFFFFu; // optional packed maximum height atlas
-    // World-size-driven far-block addressing (the near verts are baked
+    // ::tour::World-size-driven far-block addressing (the near verts are baked
     // world-space; the far VS reconstructs XZ from blockIdx * blockSize):
     // blockSize == meta.gBlock, blocksPerAxis == worldSize / gBlock.
     float blockSize = 256.0f;
@@ -121,11 +121,11 @@ inline constexpr const char* kTerrainFarVsPath = "content/shaders/terrainfar.ver
 struct TerrainField {
     TerrainDesc desc{};
 
-    // Baked state (valid == built from a TerrainSource).
+    // Baked state (valid == built from a ::tour::TerrainSource).
     TerrainHField hfield{};                 // kept for queries (collision/T3 CPU)
     Holder<BufferHandle> vertexBuffer;      // ALL blocks x 3 near LODs
     Holder<BufferHandle> indexBuffers[3]{}; // one shared topology per LOD
-    Holder<BufferHandle> farVertexBuffer;   // ALL blocks, TerrainFarVertex
+    Holder<BufferHandle> farVertexBuffer;   // ALL blocks, ::tour::TerrainFarVertex
     Holder<BufferHandle> farIndexBuffer;    // one shared far topology
     Holder<TextureHandle> heightAtlas{};    // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{}; // cooked 2048x1024 R16 max hierarchy
@@ -173,7 +173,7 @@ struct TerrainField {
     // Bakes G-blocks from the harvested source (H + S masks). Masks bake
     // into vertex color and are NOT retained. Idempotent (rebuilds).
     bool BuildFromSource(ResourceManager& ctx,
-                         const TerrainSource& src,
+                         const ::tour::TerrainSource& src,
                          const TerrainDesc& d = TerrainDesc{});
     void Destroy();
 

@@ -18,7 +18,6 @@ namespace tour {
 struct WorldPage;
 }
 namespace smvk {
-using ::tour::WorldPage;
 
 struct MeshletConfig;
 
@@ -121,14 +120,14 @@ struct MeshOptStats {
 
 // ---------------------------------------------------------------------------
 // Per-asset LOD marker. Stored in every MeshBlob and exposed via
-// World::GetLodInfo() for tooling/ImGui only.
+// ::tour::World::GetLodInfo() for tooling/ImGui only.
 //
 // LOD0 is the full (optimized) mesh referenced by the scene; LOD1+ are
 // cooked siblings "<baseUri>/lodN" sharing the base groupId. simplifyError
 // is the MESH-LOCAL absolute geometric error (relativeError *
 // meshopt_simplifyScale - the same units as the mesh's own vertex
 // positions). It is deliberately SCALE-FREE: the renderer multiplies by
-// the INSTANCE's world scale when projecting (World::LodIndexForNode ->
+// the INSTANCE's world scale when projecting (::tour::World::LodIndexForNode ->
 // SelectLodIndex -> LodProjectedPixelError). Never bake a scene
 // transform into the serialized error - CookLodSiblings skips meshes
 // that already carry siblings, so a cook-time world-scaling pass
@@ -159,7 +158,7 @@ struct LodInfo {
 // in mesh-local units (relativeError * meshopt_simplifyScale); the caller
 // scales it by node world scale to obtain LodInfo::simplifyError.
 struct CookedLod {
-    MeshData upload;
+    ::tour::MeshData upload;
     float relativeError = 0.0f;
     float localError = 0.0f;
     uint32_t triCount = 0;
@@ -184,8 +183,8 @@ struct CookedLod {
 // materials shade either side; single-sided ones match a true face
 // instead of pointing backwards into black).
 // ---------------------------------------------------------------------------
-void ComputeSmoothNormals(MeshData& upload);
-void GenerateTangents(MeshData& upload);
+void ComputeSmoothNormals(::tour::MeshData& upload);
+void GenerateTangents(::tour::MeshData& upload);
 
 // Optimizes upload in place. The caller gates config.overdraw for surfaces
 // that need it (the importer disables overdraw for Blend/Mask materials:
@@ -193,7 +192,7 @@ void GenerateTangents(MeshData& upload);
 // + outLod for the MeshBlob. Returns false when the input is degenerate
 // (0 verts / <3 indices / non-triangle count) and leaves the upload
 // untouched (still fills outStats/outLod markers).
-bool OptimizeMeshData(MeshData& upload,
+bool OptimizeMeshData(::tour::MeshData& upload,
                       const MeshOptConfig& config,
                       uint32_t lodGroupId,
                       MeshOptStats* outStats = nullptr,
@@ -232,7 +231,7 @@ bool OptimizeMeshData(MeshData& upload,
 // metric when MeshOptConfig::lodUvAware (default true), protecting UV-seam
 // topology and biasing collapses toward UV-preserving ones. Untextured
 // (zero-UV) meshes are unaffected.
-bool BuildLodChainForUpload(const MeshData& lod0,
+bool BuildLodChainForUpload(const ::tour::MeshData& lod0,
                             const MeshOptConfig& config,
                             std::vector<CookedLod>& out,
                             bool preserveCoverage = false,
@@ -312,10 +311,10 @@ inline float LodSwitchDistance(float simplifyErrorWorld,
 // foliage, whose coarse levels lose alpha coverage). 0 = plain threshold.
 inline constexpr float kLodSelectHysteresis = 0.2f;
 
-// Geometry streaming (Renderer/geometry_streamer.h): the demand window
+// ::tour::Geometry streaming (Renderer/geometry_streamer.h): the demand window
 // extends prefetchLevels FINER than the desired level (hides the
 // promote latency while the camera approaches). Mirrors
-// GeometryStreamingConfig::prefetchLevels's v1 default - a single
+// ::tour::GeometryStreamingConfig::prefetchLevels's v1 default - a single
 // constant until the config grows a runtime override path.
 inline constexpr uint32_t kLodDemandPrefetchLevels = 1;
 
@@ -411,13 +410,13 @@ struct CookLodSiblingsOptions {
 
 // Generates + registers the cooked LOD siblings ("<base>/lodN") for every
 // node-referenced base mesh with a retained upload (mirrors the
-// importer's sibling registration so World::RebuildLodChains resolves
+// importer's sibling registration so ::tour::World::RebuildLodChains resolves
 // them identically). Idempotent: meshes that already carry siblings are
 // skipped. Sibling simplifyError stays MESH-LOCAL (the renderer applies
 // the instance's world scale at pick time). Returns false only on
 // invalid input arguments (individual mesh failures are skipped with a
 // log). Prints per-mesh chain lines + per-level audit lines to stdout.
-bool CookLodSiblings(WorldPage& cluster,
+bool CookLodSiblings(::tour::WorldPage& cluster,
                      const MeshOptConfig& config,
                      const MeshletConfig& meshletConfig,
                      const CookLodSiblingsOptions& options = {});
@@ -464,8 +463,8 @@ struct LodLightmapAuditReport {
 // regardless). `maxTris` caps the audited triangles via a deterministic
 // stride (cross-chart counting always covers all tris).
 // Returns false on degenerate input (report zeroed).
-bool AuditLodLightmap(const MeshData& lod0,
-                      const MeshData& sibling,
+bool AuditLodLightmap(const ::tour::MeshData& lod0,
+                      const ::tour::MeshData& sibling,
                       const glm::mat4& world,
                       const std::vector<glm::vec4>& chartXforms,
                       uint32_t atlasWidth,

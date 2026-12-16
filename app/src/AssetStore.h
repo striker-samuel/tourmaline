@@ -64,7 +64,7 @@ class AssetStore {
     // project launch); the GPU-LESS tests substitute hand-built
     // clusters exactly like the ProjectScenes test seam.
     using PageSource = std::function<tour::WorldPage*(tour::World& world,
-                                                      const smvk::PakReader& reader,
+                                                      const tour::PakReader& reader,
                                                       uint32_t sceneIndex,
                                                       std::string& err)>;
 
@@ -96,7 +96,7 @@ class AssetStore {
     tour::WorldPage* AcquireFamilyCluster(tour::World& world,
                                           const std::string& pakName,
                                           const std::string& familyPath,
-                                          const std::vector<smvk::PakMeshPlanMember>& members,
+                                          const std::vector<tour::PakMeshPlanMember>& members,
                                           bool resident,
                                           std::string& err);
     // THE PLAN LANE (the compiled static plans, fail-closed
@@ -106,7 +106,7 @@ class AssetStore {
     // mismatch is a LOUD failure, never a dynamic fallback), then
     // acquires through the same core as the catalog lane.
     tour::WorldPage* AcquireFamilyClusterByPlan(tour::World& world,
-                                                const smvk::MeshPlanRef& plan,
+                                                const tour::MeshPlanRef& plan,
                                                 bool resident,
                                                 std::string& err);
     // Releases ONE acquire reference (the slot-death pairing; a no-op
@@ -131,9 +131,9 @@ class AssetStore {
     // siblings). False + err when the pak carries no plan / no such
     // family (a version skew between the catalog and the cooked
     // content - recook). NEVER a TOC string scan.
-    static bool FamilyMembers(const smvk::PakBackend& backend,
+    static bool FamilyMembers(const tour::PakBackend& backend,
                               const std::string& familyPath,
-                              std::vector<smvk::PakMeshPlanMember>& out,
+                              std::vector<tour::PakMeshPlanMember>& out,
                               std::string& err);
 
     // ---- diagnostics ----------------------------------------------------
@@ -158,9 +158,9 @@ class AssetStore {
     std::map<tour::WorldPage*, Held> m_held;
 
     tour::WorldPage* FindHeldWithFamily(tour::World& world,
-                                        const std::vector<smvk::PakMeshPlanMember>& members) const;
+                                        const std::vector<tour::PakMeshPlanMember>& members) const;
     static bool clusterHasFamily(tour::WorldPage& cluster,
-                                 const std::vector<smvk::PakMeshPlanMember>& members);
+                                 const std::vector<tour::PakMeshPlanMember>& members);
     void TakeRef(tour::World& world, tour::WorldPage* cluster, bool resident);
 };
 

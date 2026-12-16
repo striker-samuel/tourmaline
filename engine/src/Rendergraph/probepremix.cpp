@@ -196,7 +196,7 @@ bool ProbePremix::Ensure(ResourceManager& ctx,
 
     // Programs.
     {
-        std::vector<char> code = smvk::shaders::Read(kWeightsCsPath);
+        std::vector<char> code = tour::Read(kWeightsCsPath);
         if (code.empty()) {
             std::cerr << "[ProbePremix] weights shader missing: " << kWeightsCsPath << "\n";
             return false;
@@ -208,7 +208,7 @@ bool ProbePremix::Ensure(ResourceManager& ctx,
                           .shaderCount = 1};
     }
     {
-        std::vector<char> code = smvk::shaders::Read(kMixCsPath);
+        std::vector<char> code = tour::Read(kMixCsPath);
         if (code.empty()) {
             std::cerr << "[ProbePremix] mix shader missing: " << kMixCsPath << "\n";
             return false;

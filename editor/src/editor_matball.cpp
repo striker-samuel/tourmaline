@@ -131,10 +131,10 @@ bool EditorApp::EnsureMatBallResources() {
         // probeball.cpp.)
         const size_t vertCountSz = size_t(verts);
         const size_t idxCountSz = size_t(tris) * 3u;
-        std::vector<smvk::TerrainVertex> sv(vertCountSz);
+        std::vector<tour::TerrainVertex> sv(vertCountSz);
         std::vector<uint32_t> si(idxCountSz);
         {
-            smvk::TerrainVertex* out = sv.data();
+            tour::TerrainVertex* out = sv.data();
             for (int j = 0; j <= kStacks; ++j) {
                 const float phi = kPi * float(j) / float(kStacks);
                 for (int i = 0; i <= kSlices; ++i) {
@@ -142,14 +142,14 @@ bool EditorApp::EnsureMatBallResources() {
                     const glm::vec3 n(std::sin(phi) * std::cos(theta),
                                       std::cos(phi),
                                       std::sin(phi) * std::sin(theta));
-                    smvk::TerrainVertexSrc src{};
+                    tour::TerrainVertexSrc src{};
                     src.pos = n; // the unit sphere: pos == normal
                     src.normal = n;
                     // The sphere's analytic uv (equi): u = theta/2pi,
                     // v = phi/pi — packed into the tangent slot's xy.
                     src.tangent = glm::vec3(theta / (2.0f * kPi), phi / kPi, 0.0f);
                     src.color = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f); // flag=1
-                    smvk::PackTerrainVertex(src, *out);
+                    tour::PackTerrainVertex(src, *out);
                     ++out;
                 }
             }
@@ -174,7 +174,7 @@ bool EditorApp::EnsureMatBallResources() {
             }
         }
         m_matBallSphereVB = m_context->CreateBuffer(
-            sizeof(smvk::TerrainVertex) * sv.size(), smvk::BufferType_Vertex, "matBall sphere");
+            sizeof(tour::TerrainVertex) * sv.size(), smvk::BufferType_Vertex, "matBall sphere");
         m_matBallSphereIB = m_context->CreateBuffer(
             sizeof(uint32_t) * si.size(), smvk::BufferType_Index, "matBall indices");
         if (m_matBallSphereVB.empty() || m_matBallSphereIB.empty()) {
@@ -184,7 +184,7 @@ bool EditorApp::EnsureMatBallResources() {
         }
         m_context->UploadDataToBuffer(m_matBallSphereVB,
                                       sv.data(),
-                                      sizeof(smvk::TerrainVertex) * sv.size(),
+                                      sizeof(tour::TerrainVertex) * sv.size(),
                                       smvk::PipelineStage(smvk::PipelineStageBit_AllGraphics),
                                       smvk::AccessFlags::VertexAttributeRead);
         m_context->UploadDataToBuffer(m_matBallSphereIB,
@@ -197,7 +197,7 @@ bool EditorApp::EnsureMatBallResources() {
     // A second selectable primitive: six faces with independent UVs and
     // flat normals. The shared shader and material bindings are unchanged.
     {
-        std::vector<smvk::TerrainVertex> vertices;
+        std::vector<tour::TerrainVertex> vertices;
         std::vector<uint32_t> indices;
         const glm::vec3 normals[6] = {
             {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -209,18 +209,18 @@ bool EditorApp::EnsureMatBallResources() {
             for (int k = 0; k < 4; ++k) {
                 const float x = (k == 0 || k == 3) ? -1.0f : 1.0f;
                 const float y = (k < 2) ? -1.0f : 1.0f;
-                smvk::TerrainVertexSrc src{};
+                tour::TerrainVertexSrc src{};
                 src.pos = 0.8f * (n + right * x + up * y);
                 src.normal = n;
                 src.tangent = glm::vec3((x + 1.0f) * 0.5f, (y + 1.0f) * 0.5f, 0.0f);
                 src.color = glm::vec4(1.0f);
-                smvk::TerrainVertex packed{};
-                smvk::PackTerrainVertex(src, packed);
+                tour::TerrainVertex packed{};
+                tour::PackTerrainVertex(src, packed);
                 vertices.push_back(packed);
             }
             indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
         }
-        m_matBallCubeVB = m_context->CreateBuffer(sizeof(smvk::TerrainVertex) * vertices.size(),
+        m_matBallCubeVB = m_context->CreateBuffer(sizeof(tour::TerrainVertex) * vertices.size(),
                                                   smvk::BufferType_Vertex,
                                                   "material preview cube");
         m_matBallCubeIB = m_context->CreateBuffer(sizeof(uint32_t) * indices.size(),
@@ -230,7 +230,7 @@ bool EditorApp::EnsureMatBallResources() {
             return false;
         m_context->UploadDataToBuffer(m_matBallCubeVB,
                                       vertices.data(),
-                                      sizeof(smvk::TerrainVertex) * vertices.size(),
+                                      sizeof(tour::TerrainVertex) * vertices.size(),
                                       smvk::PipelineStage(smvk::PipelineStageBit_AllGraphics),
                                       smvk::AccessFlags::VertexAttributeRead);
         m_context->UploadDataToBuffer(m_matBallCubeIB,
@@ -257,16 +257,16 @@ bool EditorApp::EnsureMatBallResources() {
         // the interpolated ray).
         const glm::mat4 invVP = glm::inverse(m_matBallViewProj);
         const glm::vec2 corners[3] = {{-1.0f, -1.0f}, {3.0f, -1.0f}, {-1.0f, 3.0f}};
-        smvk::TerrainVertex tv[3]{};
+        tour::TerrainVertex tv[3]{};
         for (int c = 0; c < 3; ++c) {
             glm::vec4 wp = invVP * glm::vec4(corners[c], 1.0f, 1.0f);
             wp /= wp.w;
-            smvk::TerrainVertexSrc src{};
+            tour::TerrainVertexSrc src{};
             src.pos = glm::vec3(corners[c], 0.0f);            // NDC through the VS
             src.normal = glm::normalize(glm::vec3(wp) - eye); // the ray
             src.tangent = glm::vec3(0.0f);
             src.color = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f); // flag=0
-            smvk::PackTerrainVertex(src, tv[c]);
+            tour::PackTerrainVertex(src, tv[c]);
         }
         m_matBallSkyVB =
             m_context->CreateBuffer(sizeof(tv), smvk::BufferType_Vertex, "matBall sky tri");
@@ -307,7 +307,7 @@ void EditorApp::RecordMatBallPass() {
     // barrier rides the context-global sync tables).
     if (m_matBallLogical.empty() || m_matBallQueuedMat == UINT32_MAX)
         return;
-    smvk::Material* m = m_world ? m_world->GetMaterial(m_matBallQueuedMat) : nullptr;
+    tour::Material* m = m_world ? m_world->GetMaterial(m_matBallQueuedMat) : nullptr;
     if (!m)
         return;
     MatBallPush push{};

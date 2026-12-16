@@ -183,7 +183,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
         Log("Prefab: cannot obtain temporary directory.");
         return;
     }
-    tmp /= "tourmaline_parent_" + smvk::tour::GenerateUuid() + ".tour";
+    tmp /= "tourmaline_parent_" + tour::GenerateUuid() + ".tour";
     // Save a copy of the live document, preserving original path and
     // dirty flag. Never call CloseScene (which writes the parent file).
     const std::string previousTarget = TourTarget();
@@ -254,9 +254,9 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
         m_prefab.error = "Cannot read prefab source bytes.";
         return false;
     }
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string err;
-    if (!smvk::tour::LoadTour(path, doc, err)) {
+    if (!tour::LoadTour(path, doc, err)) {
         m_prefab.error = "Cannot parse prefab: " + err;
         return false;
     }
@@ -289,7 +289,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
     // Top-level .tour commands are separate from the recursively inlined
     // references. The same two-phase application is used by editor/cooker.
     std::string applyErr;
-    if (!smvk::tour::ApplyTourToCluster(cluster, doc, &issues, &applyErr, false)) {
+    if (!tour::ApplyTourToCluster(cluster, doc, &issues, &applyErr, false)) {
         m_prefab.error = "Prefab replay failed: " + applyErr;
         return false;
     }
@@ -571,7 +571,7 @@ bool EditorApp::SavePrefab() {
     // Upgrade UUID-less legacy nodes only on an EXPLICIT successful Save.
     // Use the cluster-local -> merged map, never the fragile node-1
     // assumption: holes and recursive references may move merged IDs.
-    smvk::tour::Doc candidate = m_prefab.document;
+    tour::Doc candidate = m_prefab.document;
     struct MintedUuid {
         uint32_t clusterNode, mergedNode;
         std::string uuid;
@@ -584,9 +584,9 @@ bool EditorApp::SavePrefab() {
             return n != 0 && ::tour::IsLiveSlot(scene, n) && GetNodeUuid(scene, n).empty();
         });
         for (const auto& [local, merged] : missing) {
-            const std::string id = smvk::tour::GenerateUuid();
-            smvk::tour::Command command;
-            command.verb = smvk::tour::Verb::SetUuid;
+            const std::string id = tour::GenerateUuid();
+            tour::Command command;
+            command.verb = tour::Verb::SetUuid;
             command.node = local;
             command.uuid = id;
             command.name = ::tour::getNodeName(scene, int(merged));
@@ -600,7 +600,7 @@ bool EditorApp::SavePrefab() {
     fs::path staging = destination;
     staging += std::string(".prefab-save-") +
                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    if (!smvk::tour::SaveTour(staging.string(), candidate, err)) {
+    if (!tour::SaveTour(staging.string(), candidate, err)) {
         std::error_code cleanup;
         fs::remove(staging, cleanup);
         m_prefab.error = "Saving prefab: " + err;
@@ -1079,13 +1079,13 @@ void EditorApp::DrawPrefabWindow() {
                     }
                     if (ImGui::IsItemDeactivatedAfterEdit() && m_prefab.dragNode == node &&
                         m_prefab.dragField == field) {
-                        smvk::tour::Command cmd;
+                        tour::Command cmd;
                         cmd.node = sourceNode;
                         cmd.name = ::tour::getNodeName(source, int(node));
                         cmd.uuid = GetNodeUuid(source, node); // persist stable target identity
-                        cmd.verb = field == 0   ? smvk::tour::Verb::SetTranslate
-                                   : field == 1 ? smvk::tour::Verb::SetRotate
-                                                : smvk::tour::Verb::SetScale;
+                        cmd.verb = field == 0   ? tour::Verb::SetTranslate
+                                   : field == 1 ? tour::Verb::SetRotate
+                                                : tour::Verb::SetScale;
                         glm::vec3 curT, curR, curS;
                         if (ReadTrs(source.localTransform[node], curT, curR, curS)) {
                             cmd.vec = field == 0 ? curT : field == 1 ? curR : curS;

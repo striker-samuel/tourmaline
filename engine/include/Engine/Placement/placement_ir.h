@@ -99,13 +99,4 @@ inline FieldInstr OpMul(uint32_t a, uint32_t b) {
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::FieldInstr;
-using ::tour::FieldOp;
-using ::tour::OpAdd;
-using ::tour::OpConst;
-using ::tour::OpMul;
-using ::tour::PlacementCapability_BakeOnly;
-using ::tour::PlacementCapability_CPU;
-using ::tour::PlacementCapability_GPU;
-using ::tour::PlacementProgram;
 } // namespace smvk::placement

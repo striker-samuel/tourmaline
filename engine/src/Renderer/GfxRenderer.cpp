@@ -51,11 +51,11 @@ struct GfxHizFrame {
 void RecordGfxHizSpd(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
     auto* self = const_cast<GfxRenderer*>(static_cast<const GfxRenderer*>(pd.config));
     const GfxHizFrame& f = fc.rg->FrameData().Get<GfxHizFrame>(pd.frameSlot);
-    ::smvk::profiler::GpuPassScope scope(f.shadow ? "GfxHizSpdVerify" : "GfxHizSpd",
+    ::tour::profiler::GpuPassScope scope(f.shadow ? "GfxHizSpdVerify" : "GfxHizSpd",
                                          __FILE__,
                                          __LINE__);
     SMVK_PROFILE_TAG("spd", 1);
-    smvk::gfx::PushAndDispatchHizSpd(self->gfx, cmd, *f.ctx, f.slot, f.depthBindlessIndex, f.shadow);
+    tour::PushAndDispatchHizSpd(self->gfx, cmd, *f.ctx, f.slot, f.depthBindlessIndex, f.shadow);
 }
 
 void RecordGfxHizMip(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
@@ -70,9 +70,9 @@ void RecordGfxHizMip(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, con
         "GfxHizMip8",  "GfxHizMip9",  "GfxHizMip10", "GfxHizMip11",
         "GfxHizMip12", "GfxHizMip13", "GfxHizMip14", "GfxHizMip15",
     };
-    ::smvk::profiler::GpuPassScope scope(kHizMipGpuNames[f.m < 16 ? f.m : 15], __FILE__, __LINE__);
+    ::tour::profiler::GpuPassScope scope(kHizMipGpuNames[f.m < 16 ? f.m : 15], __FILE__, __LINE__);
     SMVK_PROFILE_TAG("mip", f.m);
-    smvk::gfx::PushAndDispatchHiz(
+    tour::PushAndDispatchHiz(
         self->gfx, cmd, *f.ctx, f.slot, f.m, f.fromDepth ? f.depthBindlessIndex : UINT32_MAX);
 }
 
@@ -138,8 +138,8 @@ void GfxRenderer::AppendPasses(smvk::FrameContext& fc) {
 }
 
 bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
-    const char* vsPath = smvk::gfx::kGfxFilteredVsPath;
-    if (!smvk::gfx::Ensure(gfx, ctx, rg))
+    const char* vsPath = tour::kGfxFilteredVsPath;
+    if (!tour::Ensure(gfx, ctx, rg))
         return false;
     // HZB SPD A/B + verify switches (TOURMALINE_HIZ_SPD /
     // TOURMALINE_HIZ_SPD_VERIFY — the TOURMALINE_HIZ family names the
@@ -153,7 +153,7 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
             live = std::atoi(e) != 0;
         if (const char* e = std::getenv("TOURMALINE_HIZ_SPD_VERIFY"))
             verify = std::atoi(e) != 0;
-        smvk::gfx::SetHizSpd(gfx, live, verify);
+        tour::SetHizSpd(gfx, live, verify);
         if (live || verify)
             std::cerr << "[GfxRenderer] HZB SPD (culling): live=" << live << " verify=" << verify
                       << "\n";
@@ -162,7 +162,7 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
         try {
             if (filteredVsModule.empty())
                 filteredVsModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(vsPath), "gfxFilteredVS");
+                    ctx.CreateShaderModule(tour::Read(vsPath), "gfxFilteredVS");
         } catch (...) {
             return false;
         }
@@ -321,16 +321,16 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
         try {
             if (meshDebugVsModule.empty())
                 meshDebugVsModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kMeshDebugVsPath), "meshDebugVS");
+                    ctx.CreateShaderModule(tour::Read(kMeshDebugVsPath), "meshDebugVS");
             if (meshDebugFragModule.empty())
                 meshDebugFragModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kMeshDebugFragPath), "meshDebugFS");
+                    ctx.CreateShaderModule(tour::Read(kMeshDebugFragPath), "meshDebugFS");
             if (lineVsModule.empty())
                 lineVsModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kLineVsPath), "debugLineVS");
+                    ctx.CreateShaderModule(tour::Read(kLineVsPath), "debugLineVS");
             if (lineFragModule.empty())
                 lineFragModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kLineFragPath), "debugLineFS");
+                    ctx.CreateShaderModule(tour::Read(kLineFragPath), "debugLineFS");
         } catch (...) {
             return true; // filter works; debug views stay off
         }
@@ -356,7 +356,7 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
     // skinBounds ring + the GfxSkinBounds compute program. Best-effort —
     // a missing .spv only disables the pass, and the batch cull then
     // reads the static (bind-pose) table as before.
-    (void)smvk::gfx::EnsureSkinBounds(gfx, ctx, rg);
+    (void)tour::EnsureSkinBounds(gfx, ctx, rg);
     return true;
 }
 
@@ -377,7 +377,7 @@ smvk::ShaderProgram GfxRenderer::FilteredProgramWith(
     if (filteredVsModule.empty()) {
         try {
             filteredVsModule = ctx.CreateShaderModule(
-                smvk::shaders::Read(smvk::gfx::kGfxFilteredVsPath), "gfxFilteredVS");
+                tour::Read(tour::kGfxFilteredVsPath), "gfxFilteredVS");
         } catch (...) {
             return p;
         }
@@ -406,10 +406,10 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
                                   uint32_t depthBindlessIndex,
                                   const char* passName) {
     AppFrameContext& fc = static_cast<AppFrameContext&>(base);
-    if (lastSlot_ == UINT32_MAX || lastSlot_ >= smvk::gfx::ViewCount(gfx))
+    if (lastSlot_ == UINT32_MAX || lastSlot_ >= tour::ViewCount(gfx))
         return;
     const uint32_t slot = lastSlot_;
-    const smvk::gfx::TemporalView& t = smvk::gfx::Temporal(gfx, slot);
+    const tour::TemporalView& t = tour::Temporal(gfx, slot);
     // Current flight's pyramid (same rule as every other ringed buffer;
     // slices can disagree briefly across a resize before all rebuild).
     if (t.hiz[fc.frameIndex].mipCount == 0)
@@ -438,7 +438,7 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
         // caller's name (GfxHiz / GfxHizRefresh) so the two build
         // sites stay distinguishable — the NODE COUNT (1 vs ~12) is
         // the A/B signal in framegraph timings.
-        smvk::RenderPass& spdPass = smvk::gfx::AddHizSpdPass(
+        smvk::RenderPass& spdPass = tour::AddHizSpdPass(
             gfx, *fc.rg, slot, depthLogical, passName ? passName : "GfxHiz");
         GfxHizFrame& spdFrame = fc.rg->PassFrameData<GfxHizFrame>(spdPass);
         spdFrame.ctx = ctx;
@@ -450,7 +450,7 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
         for (uint32_t m = 0; m < t.hiz[fc.frameIndex].mipCount; ++m) {
             const bool fromDepth = (m == 0);
             smvk::RenderPass& hizPass =
-                smvk::gfx::AddHizPass(gfx,
+                tour::AddHizPass(gfx,
                                       *fc.rg,
                                       slot,
                                       m,
@@ -472,7 +472,7 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
     // write disjoint buffers — the graph orders them freely.
     if (gfx.hizSpdVerify && spdProgramOk && spdExtentOk && spdCounterOk &&
         t.hizVerify[fc.frameIndex].mipCount != 0) {
-        smvk::RenderPass& vPass = smvk::gfx::AddHizSpdPass(
+        smvk::RenderPass& vPass = tour::AddHizSpdPass(
             gfx, *fc.rg, slot, depthLogical, "GfxHizSpdVerify", /*shadow=*/true);
         GfxHizFrame& vFrame = fc.rg->PassFrameData<GfxHizFrame>(vPass);
         vFrame.ctx = ctx;
@@ -492,38 +492,38 @@ bool GfxRenderer::PrepareGpuSceneHiz(smvk::ResourceManager& ctx,
                                      uint32_t width,
                                      uint32_t height) {
     lastSlot_ = UINT32_MAX;
-    smvk::gfx::BeginFrame(gfx);
+    tour::BeginFrame(gfx);
     const uint32_t slot =
-        smvk::gfx::BeginView(gfx, ctx, rg, view, eye, config.cullFlags, width, height);
+        tour::BeginView(gfx, ctx, rg, view, eye, config.cullFlags, width, height);
     if (slot == UINT32_MAX)
         return false;
     // BeginView has no flight argument; FinalizeView normally stamps it
     // for GfxFilter. The GPU-only path skips FinalizeView entirely.
     gfx.views[slot].frameIndex = flight;
-    if (!smvk::gfx::EnsureHiz(gfx, ctx, rg, slot, width, height))
+    if (!tour::EnsureHiz(gfx, ctx, rg, slot, width, height))
         return false;
     lastSlot_ = slot;
     return true;
 }
 
 void GfxRenderer::VerifyHizSpd(smvk::ResourceManager& ctx) {
-    if (lastSlot_ == UINT32_MAX || lastSlot_ >= smvk::gfx::ViewCount(gfx))
+    if (lastSlot_ == UINT32_MAX || lastSlot_ >= tour::ViewCount(gfx))
         return;
-    smvk::gfx::VerifyHizSpd(gfx, ctx, lastSlot_);
+    tour::VerifyHizSpd(gfx, ctx, lastSlot_);
 }
 
-static void DumpCullBaseline(smvk::gfx::State& s,
+static void DumpCullBaseline(tour::State& s,
                              uint32_t view,
                              uint32_t frameIndex,
                              smvk::ResourceManager& ctx,
                              uint64_t appFrame) {
-    smvk::gfx::View& v = s.views[view];
+    tour::View& v = s.views[view];
     const uint32_t drawCount = v.stats.draws;
     // Runtime cull-state word count (the dynamic cutover — the slice is
     // drawCapacity + 5 words: verdicts + the counter/diag suffix).
-    const size_t wordCount = smvk::gfx::CullStateWords(s, view, frameIndex);
+    const size_t wordCount = tour::CullStateWords(s, view, frameIndex);
     std::vector<uint32_t> words(wordCount, 0u);
-    if (drawCount == 0 || drawCount > smvk::gfx::kDeclaredMaxDraws ||
+    if (drawCount == 0 || drawCount > tour::kDeclaredMaxDraws ||
         v.cullStateBuffers[frameIndex].empty() ||
         !ctx.DownloadDataFromBuffer(
             v.cullStateBuffers[frameIndex], words.data(), wordCount * sizeof(uint32_t))) {
@@ -575,7 +575,7 @@ static void DumpCullBaseline(smvk::gfx::State& s,
 }
 
 void GfxRenderer::DumpHzb(smvk::ResourceManager& ctx, uint32_t slot) {
-    smvk::gfx::DumpHzb(gfx, ctx, slot);
+    tour::DumpHzb(gfx, ctx, slot);
 }
 
 } // namespace tour

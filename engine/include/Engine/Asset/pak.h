@@ -880,33 +880,4 @@ class PakBackend final : public smvk::IVfsBackend {
 // keep the existing call sites compiling through the consumer
 // migration.
 namespace smvk {
-using ::tour::AppendPakBlobs;
-using ::tour::BuildTextureDigest;
-using ::tour::BuildTexturePayload;
-using ::tour::BuildTexturePayloadV4;
-using ::tour::kPakFooterMagic;
-using ::tour::kPakMagic;
-using ::tour::kPakMeshPlanPath;
-using ::tour::PakAppendInfo;
-using ::tour::PakAssetKind;
-using ::tour::PakBackend;
-using ::tour::PakCrc32;
-using ::tour::PakCrc32Combine;
-using ::tour::PakCrc32Parallel;
-using ::tour::PakEntryFlag_Lz4;
-using ::tour::PakEntryFlag_None;
-using ::tour::PakEntryFlags;
-using ::tour::PakHashPath;
-using ::tour::PakMeshPlanFamily;
-using ::tour::PakMeshPlanMember;
-using ::tour::PakReader;
-using ::tour::PakServeVfsBytes;
-using ::tour::PakTexturePayload;
-using ::tour::PakTocEntry;
-using ::tour::PakWriter;
-using ::tour::ParseMeshPlanBlob;
-using ::tour::ParseTextureDigest;
-using ::tour::ParseTexturePayload;
-using ::tour::ParseTexturePayloadV4;
-using ::tour::WriteMeshPlanBlob;
 } // namespace smvk

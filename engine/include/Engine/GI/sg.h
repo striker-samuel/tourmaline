@@ -263,25 +263,4 @@ inline float SgProbeUnpackVis(const SgProbeGpu& p, uint32_t k) {
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::kSgBasis;
-using ::tour::kSgChebTermCount;
-using ::tour::kSgCosCheb;
-using ::tour::kSgLobeCount;
-using ::tour::kSgProbeFlagValid;
-using ::tour::kSgSharpness;
-using ::tour::PackHalf;
-using ::tour::SgBasisValue;
-using ::tour::SgDiffuseIrradiance;
-using ::tour::SgEvaluate;
-using ::tour::SgFitAccumulator;
-using ::tour::SgFitLobes;
-using ::tour::SgKernelProduct;
-using ::tour::SgProbeGpu;
-using ::tour::SgProbePackAmps;
-using ::tour::SgProbePackVis;
-using ::tour::SgProbeUnpackAmp;
-using ::tour::SgProbeUnpackVis;
-using ::tour::SgSelfEnergy;
-using ::tour::SgSpecular;
-using ::tour::UnpackHalf;
 } // namespace smvk::gi

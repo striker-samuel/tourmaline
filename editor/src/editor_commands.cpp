@@ -61,10 +61,10 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
         // dropped with "ref out of range", losing the live scene's
         // capture-set binding on every tour open; the bake-input
         // hashes were missing from the other branches the same way).
-        for (const smvk::tour::GiAssetCmd& ga : m_giAssets) {
+        for (const tour::GiAssetCmd& ga : m_giAssets) {
             if (ga.source.empty())
                 continue; // half-written record: skip (mirrors the writer)
-            if (ga.kind == smvk::tour::GiAssetCmd::Kind::World) {
+            if (ga.kind == tour::GiAssetCmd::Kind::World) {
                 if (!liveScene.giWorldSource.empty())
                     continue; // duplicate world record: first kept
                 liveScene.giWorldSource = ga.source;
@@ -72,7 +72,7 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
                 liveScene.giWorldInputHash = ga.bakedHash;
                 continue;
             }
-            if (ga.kind == smvk::tour::GiAssetCmd::Kind::Captures) {
+            if (ga.kind == tour::GiAssetCmd::Kind::Captures) {
                 if (!liveScene.giCapturesSource.empty())
                     continue; // duplicate captures record: first kept
                 liveScene.giCapturesSource = ga.source;
@@ -80,11 +80,11 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
                 liveScene.giCapturesHash = ga.bakedHash;
                 continue;
             }
-            const uint32_t family = ga.ref & smvk::tour::kCreateRefFamilyMask;
+            const uint32_t family = ga.ref & tour::kCreateRefFamilyMask;
             const uint32_t k = ga.ref & ~family;
             const auto* nodes =
-                family == smvk::tour::kCreateTransformRefBase  ? &m_tourCreatedTransformNodes
-                : family == smvk::tour::kCreateGiVolumeRefBase ? &m_tourCreatedGiVolumeNodes
+                family == tour::kCreateTransformRefBase  ? &m_tourCreatedTransformNodes
+                : family == tour::kCreateGiVolumeRefBase ? &m_tourCreatedGiVolumeNodes
                                                                : nullptr;
             if (!nodes || k >= nodes->size()) {
                 Log("tour: giAsset GI ref out of range (dropped — '" + ga.source + "')");
@@ -125,7 +125,7 @@ void EditorApp::ReadSharedMatAttr(uint32_t matWorld,
                                   double& num) {
     v4 = glm::vec4(0.0f);
     num = 0.0;
-    smvk::Material* mat = m_world->GetMaterial(matWorld);
+    tour::Material* mat = m_world->GetMaterial(matWorld);
     if (!mat)
         return;
     if (attr == "baseColor")
@@ -154,13 +154,13 @@ void EditorApp::ReadSharedMatAttr(uint32_t matWorld,
     else if (attr == "castsShadows")
         num = mat->castsShadows ? 1.0 : 0.0;
     else if (attr == "clothSheen")
-        num = (smvk::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+        num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
                tour::kMaterialFlagClothSheen) != 0
                   ? 1.0
                   : 0.0;
     else if (attr == "contactShadows")
-        num = (smvk::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
-               smvk::kMaterialFlagReceiveContactShadows) != 0
+        num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+               tour::kMaterialFlagReceiveContactShadows) != 0
                   ? 1.0
                   : 0.0;
     else if (attr == "alphaMode")
@@ -205,7 +205,7 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
                                    const std::string& attr,
                                    const glm::vec4& v4,
                                    double num) {
-    smvk::Material* mat = m_world->GetMaterial(matWorld);
+    tour::Material* mat = m_world->GetMaterial(matWorld);
     if (!mat)
         return;
     if (attr == "baseColor")
@@ -234,19 +234,19 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
     else if (attr == "castsShadows")
         mat->castsShadows = (num != 0.0);
     else if (attr == "contactShadows" || attr == "clothSheen") {
-        const uint32_t bit = attr == "contactShadows" ? smvk::kMaterialFlagReceiveContactShadows
+        const uint32_t bit = attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
                                                       : tour::kMaterialFlagClothSheen;
-        uint32_t flags = smvk::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
+        uint32_t flags = tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
         flags = num != 0.0 ? (flags | bit) : (flags & ~bit);
-        mat->values.emissiveFactor.w = smvk::MaterialFlagsToWord(flags);
+        mat->values.emissiveFactor.w = tour::MaterialFlagsToWord(flags);
     } else if (attr == "alphaMode") {
-        mat->alphaMode = (num < 0.5)   ? smvk::AlphaMode::Opaque
-                         : (num < 1.5) ? smvk::AlphaMode::Mask
-                                       : smvk::AlphaMode::Blend;
-        mat->shadingModel = (mat->alphaMode == smvk::AlphaMode::Mask)
-                                ? smvk::ShadingModel::Masked
-                                : smvk::ShadingModel::DefaultLit;
-        mat->values.params.w = (mat->alphaMode == smvk::AlphaMode::Mask) ? 2.0f : 0.0f;
+        mat->alphaMode = (num < 0.5)   ? tour::AlphaMode::Opaque
+                         : (num < 1.5) ? tour::AlphaMode::Mask
+                                       : tour::AlphaMode::Blend;
+        mat->shadingModel = (mat->alphaMode == tour::AlphaMode::Mask)
+                                ? tour::ShadingModel::Masked
+                                : tour::ShadingModel::DefaultLit;
+        mat->values.params.w = (mat->alphaMode == tour::AlphaMode::Mask) ? 2.0f : 0.0f;
         mat->values.params2.w = float(int(mat->alphaMode));
     } else if (attr == "layers") {
         // v4 in the LIVE-WORLD domain (see ReadSharedMatAttr).
@@ -1574,7 +1574,7 @@ void EditorApp::RetireCreatedNode(uint32_t n) {
     // keeps its flags[]/drawItems entries otherwise — flat iteration
     // must never see it again.
     if (n < m_world->flags.size())
-        m_world->flags[n] = smvk::IteratorFlags(smvk::IteratorFlagBit_None);
+        m_world->flags[n] = tour::IteratorFlags(tour::IteratorFlagBit_None);
     for (size_t i = m_world->drawItems.size(); i-- > 0;)
         if (m_world->drawItems[i].node == n) {
             m_world->drawItems.erase(m_world->drawItems.begin() + ptrdiff_t(i));
@@ -2235,13 +2235,13 @@ bool EditorApp::WriteNodeExportAttr(uint32_t node,
         return false;
     // The ONE mapping runs through the shared ApplyExportAttr (the same
     // code the tour replay + Cook.exe run — no drift by construction).
-    smvk::tour::Command tc{};
-    tc.verb = smvk::tour::Verb::SetExportAttr;
+    tour::Command tc{};
+    tc.verb = tour::Verb::SetExportAttr;
     tc.text = attr;
     tc.number = num;
     tc.flag = flag;
     tc.name = text;
-    (void)smvk::tour::ApplyExportAttr(it->settings, tc, nullptr);
+    (void)tour::ApplyExportAttr(it->settings, tc, nullptr);
     return true;
 }
 
@@ -3760,17 +3760,17 @@ void EditorApp::Do(EditCmd c) {
     // away surface, the stage is where the eyes are).
     ShowVerbToast(c);
     if (c.verb == EditVerb::SetVisibility)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Visibility);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Visibility);
     else if (c.verb == EditVerb::AssignMaterial)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Material);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Material);
     else if (c.verb == EditVerb::SetNoLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::NoLightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::NoLightmap);
     else if (c.verb == EditVerb::SetLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Lightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Lightmap);
     else if (c.verb == EditVerb::SetDitherCloseup)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::DitherCloseup);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::DitherCloseup);
     else if (c.verb == EditVerb::SetIgnoreSdfBake)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::IgnoreSdfBake);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::IgnoreSdfBake);
     m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
     m_history.push_back(c);
     m_historyCursor = m_history.size();
@@ -3786,17 +3786,17 @@ void EditorApp::Do(EditCmd c) {
 void EditorApp::PushDone(EditCmd c) {
     // Already executed live (drag path): just record + save.
     if (c.verb == EditVerb::SetVisibility)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Visibility);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Visibility);
     else if (c.verb == EditVerb::AssignMaterial)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Material);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Material);
     else if (c.verb == EditVerb::SetNoLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::NoLightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::NoLightmap);
     else if (c.verb == EditVerb::SetLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Lightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Lightmap);
     else if (c.verb == EditVerb::SetDitherCloseup)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::DitherCloseup);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::DitherCloseup);
     else if (c.verb == EditVerb::SetIgnoreSdfBake)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::IgnoreSdfBake);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::IgnoreSdfBake);
     m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
     m_history.push_back(c);
     m_historyCursor = m_history.size();
@@ -3827,17 +3827,17 @@ bool EditorApp::Redo() {
     ExecCmd(m_history[m_historyCursor], true);
     const EditCmd& c = m_history[m_historyCursor];
     if (c.verb == EditVerb::SetVisibility)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Visibility);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Visibility);
     else if (c.verb == EditVerb::AssignMaterial)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Material);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Material);
     else if (c.verb == EditVerb::SetNoLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::NoLightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::NoLightmap);
     else if (c.verb == EditVerb::SetLightmap)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::Lightmap);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Lightmap);
     else if (c.verb == EditVerb::SetDitherCloseup)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::DitherCloseup);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::DitherCloseup);
     else if (c.verb == EditVerb::SetIgnoreSdfBake)
-        NoteLocalOverrideWritten(c.node, smvk::tour::OverrideAttr::IgnoreSdfBake);
+        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::IgnoreSdfBake);
     ++m_historyCursor;
     InvalidateBakeForEdit(c);
     RecordSceneChange(c);
@@ -4177,7 +4177,7 @@ std::string EditorApp::RedoLabel() const {
 
 // ---- tour translation ----
 
-bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Command& out) {
+bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command& out) {
     // WorldPage id for a create's LIVE parent, NORMALIZED (the six create
     // families below share it): the SCENE-ROOT parent (world node 0 — the
     // synthetic root ABOVE the cluster base, so WorldToCluster(0) reads
@@ -4215,7 +4215,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const ::tour::TransformHierarchy& scene = app.m_world->m_hierarchy;
         const std::string nm = ::tour::getNodeName(scene, int(worldParent));
         if (!nm.empty()) {
-            const std::string p = smvk::tour::DagShortestUniquePath(scene, worldParent);
+            const std::string p = tour::DagShortestUniquePath(scene, worldParent);
             if (!p.empty())
                 return p;
         }
@@ -4227,8 +4227,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::Rename: {
         const int k = app.CreatedLightIndex(c.node);
         if (k >= 0) {
-            out.verb = smvk::tour::Verb::SetLightAttr;
-            out.node = smvk::tour::kCreateLightRefBase | uint32_t(k);
+            out.verb = tour::Verb::SetLightAttr;
+            out.node = tour::kCreateLightRefBase | uint32_t(k);
             out.text = "name";
             out.name = c.afterText;
             return true;
@@ -4237,8 +4237,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // persist as GI-volume-attr lines (-ref addressing).
         const int kv = app.CreatedGiVolumeIndex(c.node);
         if (kv >= 0) {
-            out.verb = smvk::tour::Verb::SetGiVolumeAttr;
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(kv);
+            out.verb = tour::Verb::SetGiVolumeAttr;
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(kv);
             out.text = "name";
             out.name = c.afterText;
             return true;
@@ -4246,8 +4246,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created-cubemap captures: same treatment.
         const int kc = app.CreatedCubemapIndex(c.node);
         if (kc >= 0) {
-            out.verb = smvk::tour::Verb::SetCubemapAttr;
-            out.node = smvk::tour::kCreateCubemapRefBase | uint32_t(kc);
+            out.verb = tour::Verb::SetCubemapAttr;
+            out.node = tour::kCreateCubemapRefBase | uint32_t(kc);
             out.text = "name";
             out.name = c.afterText;
             return true;
@@ -4255,8 +4255,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created cameras: renames persist as cam-attr lines.
         const int kcam = app.CreatedCameraIndex(c.node);
         if (kcam >= 0) {
-            out.verb = smvk::tour::Verb::SetCamAttr;
-            out.node = smvk::tour::kCreateCameraRefBase | uint32_t(kcam);
+            out.verb = tour::Verb::SetCamAttr;
+            out.node = tour::kCreateCameraRefBase | uint32_t(kcam);
             out.text = "name";
             out.name = c.afterText;
             return true;
@@ -4264,15 +4264,15 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created audio rooms: renames persist as room-attr lines (the
         // givolume lane).
         if (const int kr = app.CreatedAudioRoomIndex(c.node); kr >= 0) {
-            out.verb = smvk::tour::Verb::SetAudioRoomAttr;
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(kr);
+            out.verb = tour::Verb::SetAudioRoomAttr;
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(kr);
             out.text = "name";
             out.name = c.afterText;
             return true;
         }
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::Rename;
+        out.verb = tour::Verb::Rename;
         out.text = c.afterText;
         // The -name KEY must name the node AS THE FRESH IMPORT KNOWS
         // it — the name BEFORE this rename (the replay resolves keys
@@ -4288,8 +4288,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // light-attr triples (-ref addressing) so gizmo edits survive.
         const int k = app.CreatedLightIndex(c.node);
         if (k >= 0) {
-            out.verb = smvk::tour::Verb::SetLightAttr;
-            out.node = smvk::tour::kCreateLightRefBase | uint32_t(k);
+            out.verb = tour::Verb::SetLightAttr;
+            out.node = tour::kCreateLightRefBase | uint32_t(k);
             out.text = (c.verb == EditVerb::Translate) ? "position" : "rotation";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
@@ -4297,8 +4297,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created-GI-volume nodes: same treatment (GI-volume-attr triples).
         const int kv = app.CreatedGiVolumeIndex(c.node);
         if (kv >= 0) {
-            out.verb = smvk::tour::Verb::SetGiVolumeAttr;
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(kv);
+            out.verb = tour::Verb::SetGiVolumeAttr;
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(kv);
             out.text = (c.verb == EditVerb::Translate) ? "position" : "rotation";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
@@ -4307,8 +4307,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // meaningless for a probe, but the lowering keeps parity).
         const int kc = app.CreatedCubemapIndex(c.node);
         if (kc >= 0) {
-            out.verb = smvk::tour::Verb::SetCubemapAttr;
-            out.node = smvk::tour::kCreateCubemapRefBase | uint32_t(kc);
+            out.verb = tour::Verb::SetCubemapAttr;
+            out.node = tour::kCreateCubemapRefBase | uint32_t(kc);
             out.text = (c.verb == EditVerb::Translate) ? "position" : "rotation";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
@@ -4318,8 +4318,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // replay, exactly like created lights).
         const int kcam = app.CreatedCameraIndex(c.node);
         if (kcam >= 0) {
-            out.verb = smvk::tour::Verb::SetCamAttr;
-            out.node = smvk::tour::kCreateCameraRefBase | uint32_t(kcam);
+            out.verb = tour::Verb::SetCamAttr;
+            out.node = tour::kCreateCameraRefBase | uint32_t(kcam);
             out.text = (c.verb == EditVerb::Translate) ? "position" : "rotation";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
@@ -4327,16 +4327,16 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created audio rooms: moves/rotates persist as room-attr
         // triples (the givolume lane — rooms have a shape).
         if (const int kr = app.CreatedAudioRoomIndex(c.node); kr >= 0) {
-            out.verb = smvk::tour::Verb::SetAudioRoomAttr;
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(kr);
+            out.verb = tour::Verb::SetAudioRoomAttr;
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(kr);
             out.text = (c.verb == EditVerb::Translate) ? "position" : "rotation";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
         }
         if (!needNode())
             return false;
-        out.verb = (c.verb == EditVerb::Translate) ? smvk::tour::Verb::SetTranslate
-                                                   : smvk::tour::Verb::SetRotate;
+        out.verb = (c.verb == EditVerb::Translate) ? tour::Verb::SetTranslate
+                                                   : tour::Verb::SetRotate;
         out.vec = c.afterVec;
         return true;
     }
@@ -4344,8 +4344,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created-GI-volume size edits ride the size channel (-ref).
         const int kv = app.CreatedGiVolumeIndex(c.node);
         if (kv >= 0) {
-            out.verb = smvk::tour::Verb::SetGiVolumeAttr;
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(kv);
+            out.verb = tour::Verb::SetGiVolumeAttr;
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(kv);
             out.text = "size";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
@@ -4353,15 +4353,15 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // Created-audio-room size edits ride the room's size channel
         // (FULL extents — the same placement convention).
         if (const int kr = app.CreatedAudioRoomIndex(c.node); kr >= 0) {
-            out.verb = smvk::tour::Verb::SetAudioRoomAttr;
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(kr);
+            out.verb = tour::Verb::SetAudioRoomAttr;
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(kr);
             out.text = "size";
             out.vec4 = glm::vec4(c.afterVec, 1.0f);
             return true;
         }
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetScale;
+        out.verb = tour::Verb::SetScale;
         out.vec = c.afterVec;
         return true;
     }
@@ -4371,7 +4371,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const int pool = c.material == UINT32_MAX ? -1 : app.WorldMatToCluster(c.material);
         if (pool < 0 && c.material != UINT32_MAX)
             return false;
-        out.verb = smvk::tour::Verb::AssignMaterial;
+        out.verb = tour::Verb::AssignMaterial;
         out.material = c.material == UINT32_MAX ? UINT32_MAX : uint32_t(pool);
         return true;
     }
@@ -4379,7 +4379,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const int pool = app.WorldMatToCluster(c.matWorld);
         if (pool < 0)
             return false;
-        out.verb = smvk::tour::Verb::SetMatAttr;
+        out.verb = tour::Verb::SetMatAttr;
         out.material = uint32_t(pool);
         out.text = c.attr;
         out.vec4 = c.vec4;
@@ -4402,37 +4402,37 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetNoLightmap:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetNoLightmap;
+        out.verb = tour::Verb::SetNoLightmap;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetLightmap:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetLightmap;
+        out.verb = tour::Verb::SetLightmap;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetDitherCloseup:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetDitherCloseup;
+        out.verb = tour::Verb::SetDitherCloseup;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetCastsVolumetricShadow:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetCastsVolumetricShadow;
+        out.verb = tour::Verb::SetCastsVolumetricShadow;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetIgnoreSdfBake:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetIgnoreSdfBake;
+        out.verb = tour::Verb::SetIgnoreSdfBake;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetStatic:
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetStatic;
+        out.verb = tour::Verb::SetStatic;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::SetVisibility:
@@ -4443,7 +4443,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // command (this also purges legacy placeholder lines).
         if (app.IsRefPlaceholder(c.node))
             return false;
-        out.verb = smvk::tour::Verb::SetVisibility;
+        out.verb = tour::Verb::SetVisibility;
         out.flag = c.afterFlag;
         return true;
     case EditVerb::Parent: {
@@ -4462,7 +4462,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
                 pn = 0; // numeric fallback unused (writer prefers -pStr)
             }
         }
-        out.verb = smvk::tour::Verb::Parent;
+        out.verb = tour::Verb::Parent;
         out.node2 = uint32_t(pn);
         out.parentRef = parentRefFor(c.node2);
         out.name = ::tour::getNodeName(app.m_world->m_hierarchy, int(c.node));
@@ -4496,7 +4496,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
                 return false;
         }
         const glm::vec3 t = glm::vec3(app.m_world->m_hierarchy.localTransform[created][3]);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = (L->type == ::tour::SceneLight::Type::Spot) ? "spotLight" : "pointLight";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4541,7 +4541,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
                 return false;
         }
         const glm::vec3 t = glm::vec3(app.m_world->m_hierarchy.localTransform[created][3]);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "terrain";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4580,7 +4580,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "transform";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4596,8 +4596,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         const int k = app.CreatedTerrainIndex(c.node);
         if (k < 0)
             return false;
-        out.verb = smvk::tour::Verb::TerrainPaint;
-        out.node = smvk::tour::kCreateTerrainRefBase | uint32_t(k);
+        out.verb = tour::Verb::TerrainPaint;
+        out.node = tour::kCreateTerrainRefBase | uint32_t(k);
         out.text = c.terrainOp;
         out.vec4 = c.vec4;     // (worldX, worldZ, radius, target)
         out.number = c.number; // strength
@@ -4606,11 +4606,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetLightAttr: {
         const int k = app.CreatedLightIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateLightRefBase | uint32_t(k);
+            out.node = tour::kCreateLightRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetLightAttr;
+        out.verb = tour::Verb::SetLightAttr;
         out.text = c.lightAttr;
         if (c.lightAttr == "color" || c.lightAttr == "position" || c.lightAttr == "rotation") {
             out.vec4 = c.vec4;
@@ -4653,7 +4653,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "givolume";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4669,13 +4669,13 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetGiVolumeAttr: {
         const int k = app.CreatedGiVolumeIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(k);
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(k);
         } else if (const int t = app.CreatedTransformIndex(c.node); t >= 0) {
-            out.node = smvk::tour::kCreateTransformRefBase | uint32_t(t);
+            out.node = tour::kCreateTransformRefBase | uint32_t(t);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetGiVolumeAttr;
+        out.verb = tour::Verb::SetGiVolumeAttr;
         out.text = c.giVolumeAttr;
         if (c.giVolumeAttr == "position" || c.giVolumeAttr == "rotation" ||
             c.giVolumeAttr == "size") {
@@ -4723,7 +4723,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "cubemap";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4735,11 +4735,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetCubemapAttr: {
         const int k = app.CreatedCubemapIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateCubemapRefBase | uint32_t(k);
+            out.node = tour::kCreateCubemapRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetCubemapAttr;
+        out.verb = tour::Verb::SetCubemapAttr;
         out.text = c.cubemapAttr;
         if (c.cubemapAttr == "position") {
             out.vec4 = c.vec4;
@@ -4776,7 +4776,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "camera";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -4793,11 +4793,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetCamAttr: {
         const int k = app.CreatedCameraIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateCameraRefBase | uint32_t(k);
+            out.node = tour::kCreateCameraRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetCamAttr;
+        out.verb = tour::Verb::SetCamAttr;
         out.text = c.camAttr;
         if (c.camAttr == "position" || c.camAttr == "rotation") {
             out.vec4 = c.vec4;
@@ -4836,7 +4836,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateAudioSource;
+        out.verb = tour::Verb::CreateAudioSource;
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
         out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
@@ -4846,11 +4846,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetAudioAttr: {
         const int k = app.CreatedAudioSourceIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateAudioSourceRefBase | uint32_t(k);
+            out.node = tour::kCreateAudioSourceRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetAudioAttr;
+        out.verb = tour::Verb::SetAudioAttr;
         out.text = c.audioAttr;
         if (c.audioAttr == "position") {
             out.vec4 = c.vec4;
@@ -4866,11 +4866,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::AddAudioSound: {
         const int k = app.CreatedAudioSourceIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateAudioSourceRefBase | uint32_t(k);
+            out.node = tour::kCreateAudioSourceRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::AddAudioSound;
+        out.verb = tour::Verb::AddAudioSound;
         out.text = c.afterText; // the slot's stable name
         out.name = c.audioPath; // the asset path (-source)
         out.number = c.number;  // the slot gain
@@ -4880,11 +4880,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::RemoveAudioSound: {
         const int k = app.CreatedAudioSourceIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateAudioSourceRefBase | uint32_t(k);
+            out.node = tour::kCreateAudioSourceRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::RemoveAudioSound;
+        out.verb = tour::Verb::RemoveAudioSound;
         out.text = c.afterText; // the slot name to remove
         return true;
     }
@@ -4913,7 +4913,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateAudioRoom;
+        out.verb = tour::Verb::CreateAudioRoom;
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
         out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
@@ -4924,15 +4924,15 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetAudioRoomAttr: {
         const int k = app.CreatedAudioRoomIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(k);
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(k);
         } else if (const int g = app.CreatedGiVolumeIndex(c.node); g >= 0) {
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(g);
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(g);
         } else if (const int t = app.CreatedTransformIndex(c.node); t >= 0) {
-            out.node = smvk::tour::kCreateTransformRefBase | uint32_t(t);
+            out.node = tour::kCreateTransformRefBase | uint32_t(t);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetAudioRoomAttr;
+        out.verb = tour::Verb::SetAudioRoomAttr;
         out.text = c.roomAttr;
         if (c.roomAttr == "position" || c.roomAttr == "rotation" || c.roomAttr == "size") {
             out.vec4 = c.vec4;
@@ -4947,14 +4947,14 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     }
     case EditVerb::SetTriggerVolumeAttr: {
         if (const int t = app.CreatedTransformIndex(c.node); t >= 0) {
-            out.node = smvk::tour::kCreateTransformRefBase | uint32_t(t);
+            out.node = tour::kCreateTransformRefBase | uint32_t(t);
         } else if (const int g = app.CreatedGiVolumeIndex(c.node); g >= 0) {
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(g);
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(g);
         } else if (const int a = app.CreatedAudioRoomIndex(c.node); a >= 0) {
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(a);
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(a);
         } else if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetTriggerVolumeAttr;
+        out.verb = tour::Verb::SetTriggerVolumeAttr;
         out.text = c.triggerVolumeAttr;
         out.flag = c.afterFlag;
         out.name = c.afterText; // tag string
@@ -4962,14 +4962,14 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     }
     case EditVerb::SetPhysicsBodyAttr: {
         if (const int t = app.CreatedTransformIndex(c.node); t >= 0)
-            out.node = smvk::tour::kCreateTransformRefBase | uint32_t(t);
+            out.node = tour::kCreateTransformRefBase | uint32_t(t);
         else if (const int g = app.CreatedGiVolumeIndex(c.node); g >= 0)
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(g);
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(g);
         else if (const int a = app.CreatedAudioRoomIndex(c.node); a >= 0)
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(a);
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(a);
         else if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::SetPhysicsBodyAttr;
+        out.verb = tour::Verb::SetPhysicsBodyAttr;
         out.text = c.physicsAttr;
         out.number = c.number;
         out.flag = c.afterFlag;
@@ -4986,23 +4986,23 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // The association verbs: the target may be a created room, a
         // created GIVOLUME (a room hung on a GI volume — the -owner
         // givolume addressing) or a cluster-backed node.
-        out.verb = c.verb == EditVerb::AttachPhysicsBody       ? smvk::tour::Verb::AttachPhysicsBody
-                   : c.verb == EditVerb::RemovePhysicsBodyVerb ? smvk::tour::Verb::RemovePhysicsBody
-                   : c.verb == EditVerb::AttachTriggerVolume ? smvk::tour::Verb::AttachTriggerVolume
+        out.verb = c.verb == EditVerb::AttachPhysicsBody       ? tour::Verb::AttachPhysicsBody
+                   : c.verb == EditVerb::RemovePhysicsBodyVerb ? tour::Verb::RemovePhysicsBody
+                   : c.verb == EditVerb::AttachTriggerVolume ? tour::Verb::AttachTriggerVolume
                    : c.verb == EditVerb::RemoveTriggerVolumeVerb
-                       ? smvk::tour::Verb::RemoveTriggerVolume
-                   : c.verb == EditVerb::AttachGiVolume     ? smvk::tour::Verb::AttachGiVolume
-                   : c.verb == EditVerb::RemoveGiVolumeVerb ? smvk::tour::Verb::RemoveGiVolume
-                   : c.verb == EditVerb::AttachAudioRoom    ? smvk::tour::Verb::AttachAudioRoom
-                                                            : smvk::tour::Verb::RemoveAudioRoom;
+                       ? tour::Verb::RemoveTriggerVolume
+                   : c.verb == EditVerb::AttachGiVolume     ? tour::Verb::AttachGiVolume
+                   : c.verb == EditVerb::RemoveGiVolumeVerb ? tour::Verb::RemoveGiVolume
+                   : c.verb == EditVerb::AttachAudioRoom    ? tour::Verb::AttachAudioRoom
+                                                            : tour::Verb::RemoveAudioRoom;
         if (const int k = app.CreatedAudioRoomIndex(c.node); k >= 0) {
-            out.node = smvk::tour::kCreateAudioRoomRefBase | uint32_t(k);
+            out.node = tour::kCreateAudioRoomRefBase | uint32_t(k);
             out.text = "audioRoom";
         } else if (const int g = app.CreatedGiVolumeIndex(c.node); g >= 0) {
-            out.node = smvk::tour::kCreateGiVolumeRefBase | uint32_t(g);
+            out.node = tour::kCreateGiVolumeRefBase | uint32_t(g);
             out.text = "givolume";
         } else if (const int t = app.CreatedTransformIndex(c.node); t >= 0) {
-            out.node = smvk::tour::kCreateTransformRefBase | uint32_t(t);
+            out.node = tour::kCreateTransformRefBase | uint32_t(t);
             out.text = "transform";
         } else if (!needNode()) {
             return false;
@@ -5035,7 +5035,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = smvk::tour::Verb::CreateNode;
+        out.verb = tour::Verb::CreateNode;
         out.nodeType = "exportSettings";
         out.node = uint32_t(pp);
         // The main scene root is addressed by numeric parent 0; a
@@ -5048,11 +5048,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
     case EditVerb::SetExportAttr: {
         const int k = app.CreatedExportIndex(c.node);
         if (k >= 0) {
-            out.node = smvk::tour::kCreateExportRefBase | uint32_t(k);
+            out.node = tour::kCreateExportRefBase | uint32_t(k);
         } else if (!needNode()) {
             return false;
         }
-        out.verb = smvk::tour::Verb::SetExportAttr;
+        out.verb = tour::Verb::SetExportAttr;
         out.text = c.exportAttr;
         if (c.exportAttr == "meshopt" || c.exportAttr == "lods" || c.exportAttr == "lightmap" ||
             c.exportAttr == "cubemap" || c.exportAttr == "cubemapOctree" ||
@@ -5077,7 +5077,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, smvk::tour::Co
         // emission above, removing them from the file entirely.
         if (!needNode())
             return false;
-        out.verb = smvk::tour::Verb::Delete;
+        out.verb = tour::Verb::Delete;
         const std::string& u = GetNodeUuid(app.m_world->m_hierarchy, c.node);
         if (!u.empty())
             out.uuid = u;
@@ -5202,7 +5202,7 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
         m_ddgiBakeEditHandled = true;
         return;
     }
-    const smvk::StaticMesh* mesh = nullptr;
+    const tour::StaticMesh* mesh = nullptr;
     for (const ::tour::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
         if (row.node == c.node) {
             mesh = m_world->GetMesh(row.mesh);
@@ -5284,7 +5284,7 @@ void EditorApp::RecordSceneChange(const EditCmd& c) {
 
     if (change.kind == SceneChangeKind::Transform && m_world &&
         c.node < m_world->m_hierarchy.globalTransform.size()) {
-        const smvk::StaticMesh* mesh = nullptr;
+        const tour::StaticMesh* mesh = nullptr;
         for (const ::tour::MeshRow& row : m_world->m_hierarchy.tables.meshes) {
             if (row.node == c.node) {
                 mesh = m_world->GetMesh(row.mesh);
@@ -5453,7 +5453,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         if (!parent.empty())
             std::filesystem::create_directories(parent, ec);
     }
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     // THE DEFINITION IS SELF-CONTAINED: no `source` line, no
     // fingerprint — the scene's glTF rides as reference #0 (a ROOT
     // reference), bound identically by the editor and the cooker.
@@ -5512,7 +5512,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                 }
             }
         }
-        smvk::tour::ReferenceCmd rootRef{};
+        tour::ReferenceCmd rootRef{};
         rootRef.root = true;
         rootRef.parent = 0;
         rootRef.source = posix;
@@ -5555,7 +5555,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // but stale/duplicated tour lines must not steal identity).
         std::string hex;
         do {
-            hex = smvk::tour::GenerateUuid();
+            hex = tour::GenerateUuid();
         } while (held(hex, wnode));
         SetNodeUuidRaw(scene, wnode, hex);
     };
@@ -5583,7 +5583,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         }
         std::string hex;
         do {
-            hex = smvk::tour::GenerateUuid();
+            hex = tour::GenerateUuid();
         } while (held(hex, wnode));
         SetNodeUuidRaw(scene, wnode, hex);
     };
@@ -5647,8 +5647,8 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     }
     std::sort(uuidNodes.begin(), uuidNodes.end());
     for (uint32_t wnode : uuidNodes) {
-        smvk::tour::Command u{};
-        u.verb = smvk::tour::Verb::SetUuid;
+        tour::Command u{};
+        u.verb = tour::Verb::SetUuid;
         u.node = uint32_t(WorldToCluster(wnode));
         u.uuid = GetNodeUuid(scene, wnode);
         u.name = ::tour::getNodeName(scene, int(wnode));
@@ -5681,7 +5681,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // translation miss).
         if (m_history[i].verb == EditVerb::Parent && IsCreatedChild(*this, m_history[i].node))
             continue;
-        smvk::tour::Command tc{};
+        tour::Command tc{};
         if (!CmdToTour(*this, m_history[i], tc)) {
             Log("tour: skipping unmapped command #" + std::to_string(i));
             continue;
@@ -5700,39 +5700,39 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // poisons every cook with "ref out of range" (the strict replay
     // aborts). Drop those with a log line instead.
     {
-        const auto familyRefOutOfRange = [&](const smvk::tour::Command& tc) {
-            using smvk::tour::Verb;
+        const auto familyRefOutOfRange = [&](const tour::Command& tc) {
+            using tour::Verb;
             auto baseOf = [&tc](Verb v) -> uint32_t {
                 switch (v) {
                 case Verb::SetLightAttr:
-                    return smvk::tour::kCreateLightRefBase;
+                    return tour::kCreateLightRefBase;
                 case Verb::SetGiVolumeAttr:
-                    return smvk::tour::kCreateGiVolumeRefBase;
+                    return tour::kCreateGiVolumeRefBase;
                 case Verb::SetCubemapAttr:
-                    return smvk::tour::kCreateCubemapRefBase;
+                    return tour::kCreateCubemapRefBase;
                 case Verb::SetCamAttr:
-                    return smvk::tour::kCreateCameraRefBase;
+                    return tour::kCreateCameraRefBase;
                 case Verb::TerrainPaint:
-                    return smvk::tour::kCreateTerrainRefBase;
+                    return tour::kCreateTerrainRefBase;
                 // The audio family: all three slot/attr verbs
                 // address the same kCreateAudioSourceRefBase space.
                 case Verb::SetAudioAttr:
                 case Verb::AddAudioSound:
                 case Verb::RemoveAudioSound:
-                    return smvk::tour::kCreateAudioSourceRefBase;
+                    return tour::kCreateAudioSourceRefBase;
                 // The audio-room family: the attr verb + the attach/
                 // remove association verbs address the audioRoom base;
                 // attach/remove may ALSO carry the givolume base (the -owner
                 // givolume form) — the emitted-count match below uses the
                 // base, so a single case set covers both.
                 case Verb::SetAudioRoomAttr:
-                    return smvk::tour::kCreateAudioRoomRefBase;
+                    return tour::kCreateAudioRoomRefBase;
                 case Verb::AttachAudioRoom:
                 case Verb::RemoveAudioRoom:
-                    return (tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                                   smvk::tour::kCreateGiVolumeRefBase
-                               ? smvk::tour::kCreateGiVolumeRefBase
-                               : smvk::tour::kCreateAudioRoomRefBase;
+                    return (tc.node & tour::kCreateRefFamilyMask) ==
+                                   tour::kCreateGiVolumeRefBase
+                               ? tour::kCreateGiVolumeRefBase
+                               : tour::kCreateAudioRoomRefBase;
                 default:
                     return 0;
                 }
@@ -5758,8 +5758,8 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                     // form counts the givolume creates).
                     || ((tc.verb == Verb::SetAudioRoomAttr && ev == EditVerb::CreateAudioRoom) ||
                         ((tc.verb == Verb::AttachAudioRoom || tc.verb == Verb::RemoveAudioRoom) &&
-                         ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                                  smvk::tour::kCreateGiVolumeRefBase
+                         ((tc.node & tour::kCreateRefFamilyMask) ==
+                                  tour::kCreateGiVolumeRefBase
                               ? ev == EditVerb::CreateGiVolume
                               : ev == EditVerb::CreateAudioRoom)))) {
                     if (CreateCmdEmitsInTour(*this, m_history[i]))
@@ -5770,7 +5770,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         };
         for (size_t oi = 0; oi < m_orphanTourCmds.size();) {
             if (familyRefOutOfRange(m_orphanTourCmds[oi])) {
-                Log("tour: dropping orphan '" + smvk::tour::Describe(m_orphanTourCmds[oi]) +
+                Log("tour: dropping orphan '" + tour::Describe(m_orphanTourCmds[oi]) +
                     "' (family -ref past this save's create set — it "
                     "can never resolve).");
                 m_orphanTourCmds.erase(m_orphanTourCmds.begin() + ptrdiff_t(oi));
@@ -5833,7 +5833,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // setExportAttr lines); outPak/contentDir stay session-only — a
     // checked-in .tour must not pin a local output path.
     std::string err;
-    if (!smvk::tour::SaveTour(tp, doc, err)) {
+    if (!tour::SaveTour(tp, doc, err)) {
         Log("tour save failed: " + err);
         return false;
     }
@@ -5847,7 +5847,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     return true;
 }
 
-bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd& out) {
+bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out) {
     out = EditCmd{};
     if (!app.m_world)
         return false;
@@ -5857,8 +5857,8 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
     // every generic case below uses `node`. Create*/SetLightAttr/SetMatAttr
     // own their targeting and ignore it.
     auto resolveRef = [&](uint32_t raw, uint32_t& worldNode) -> bool {
-        if ((raw & smvk::tour::kCreateTerrainRefBase) != 0) {
-            const uint32_t k = raw & ~smvk::tour::kCreateTerrainRefBase;
+        if ((raw & tour::kCreateTerrainRefBase) != 0) {
+            const uint32_t k = raw & ~tour::kCreateTerrainRefBase;
             if (k >= app.m_tourCreatedTerrainNodes.size())
                 return false;
             worldNode = app.m_tourCreatedTerrainNodes[k];
@@ -5878,7 +5878,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
     // PARENT slot (Verb::Parent's node2) never resolves through the
     // command's keys: they describe the CHILD (its symbolic parent
     // lane is tc.parentRef).
-    auto resolveTarget = [&](const smvk::tour::Command& tc, uint32_t& worldNode) -> bool {
+    auto resolveTarget = [&](const tour::Command& tc, uint32_t& worldNode) -> bool {
         if (!tc.uuid.empty()) {
             const ::tour::TransformHierarchy& ws = app.m_world->m_hierarchy;
             for (uint32_t n = 0; n < ws.metadata.size(); ++n)
@@ -5888,7 +5888,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
                 }
         }
         if (!tc.name.empty() &&
-            smvk::tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
+            tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
             return true;
         return resolveRef(tc.node, worldNode);
     };
@@ -5901,35 +5901,35 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         return true;
     };
     switch (tc.verb) {
-    case smvk::tour::Verb::Rename:
+    case tour::Verb::Rename:
         if (!needNode())
             return false;
         out.verb = EditVerb::Rename;
         out.afterText = tc.text;
         out.beforeText = ::tour::getNodeName(app.m_world->m_hierarchy, int(node));
         return true;
-    case smvk::tour::Verb::SetTranslate:
+    case tour::Verb::SetTranslate:
         if (!needNode())
             return false;
         out.verb = EditVerb::Translate;
         out.afterVec = tc.vec;
         out.beforeMat = app.m_world->m_hierarchy.localTransform[node];
         return true;
-    case smvk::tour::Verb::SetRotate:
+    case tour::Verb::SetRotate:
         if (!needNode())
             return false;
         out.verb = EditVerb::Rotate;
         out.afterVec = tc.vec;
         out.beforeMat = app.m_world->m_hierarchy.localTransform[node];
         return true;
-    case smvk::tour::Verb::SetScale:
+    case tour::Verb::SetScale:
         if (!needNode())
             return false;
         out.verb = EditVerb::Scale;
         out.afterVec = tc.vec;
         out.beforeMat = app.m_world->m_hierarchy.localTransform[node];
         return true;
-    case smvk::tour::Verb::AssignMaterial: {
+    case tour::Verb::AssignMaterial: {
         if (!needNode())
             return false;
         const int wm = tc.material == UINT32_MAX ? -1 : app.PageMatToWorld(tc.material);
@@ -5941,7 +5941,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeMaterial = row ? row->material : UINT32_MAX;
         return true;
     }
-    case smvk::tour::Verb::SetMatAttr: {
+    case tour::Verb::SetMatAttr: {
         const int wm = app.PageMatToWorld(tc.material);
         if (wm < 0)
             return false;
@@ -5965,7 +5965,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         app.ReadSharedMatAttr(uint32_t(wm), tc.text, out.beforeVec4, out.beforeNum);
         return true;
     }
-    case smvk::tour::Verb::SetNoLightmap:
+    case tour::Verb::SetNoLightmap:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetNoLightmap;
@@ -5973,7 +5973,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeFlag = node < app.m_world->m_hierarchy.noLightmap.size() &&
                          app.m_world->m_hierarchy.noLightmap[node] != 0;
         return true;
-    case smvk::tour::Verb::SetLightmap:
+    case tour::Verb::SetLightmap:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetLightmap;
@@ -5981,7 +5981,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeFlag = node < app.m_world->m_hierarchy.lightmap.size() &&
                          app.m_world->m_hierarchy.lightmap[node] != 0;
         return true;
-    case smvk::tour::Verb::SetDitherCloseup:
+    case tour::Verb::SetDitherCloseup:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetDitherCloseup;
@@ -5989,21 +5989,21 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeFlag = node < app.m_world->m_hierarchy.ditherCloseup.size() &&
                          app.m_world->m_hierarchy.ditherCloseup[node] != 0;
         return true;
-    case smvk::tour::Verb::SetCastsVolumetricShadow:
+    case tour::Verb::SetCastsVolumetricShadow:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetCastsVolumetricShadow;
         out.afterFlag = tc.flag;
         out.beforeFlag = ::tour::IsCastsVolumetricShadowNode(app.m_world->m_hierarchy, int(node));
         return true;
-    case smvk::tour::Verb::SetIgnoreSdfBake:
+    case tour::Verb::SetIgnoreSdfBake:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetIgnoreSdfBake;
         out.afterFlag = tc.flag;
         out.beforeFlag = ::tour::IsIgnoreSdfBakeNode(app.m_world->m_hierarchy, int(node));
         return true;
-    case smvk::tour::Verb::SetVisibility:
+    case tour::Verb::SetVisibility:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetVisibility;
@@ -6011,7 +6011,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeFlag = node < app.m_world->m_hierarchy.hidden.size() &&
                          app.m_world->m_hierarchy.hidden[node] != 0;
         return true;
-    case smvk::tour::Verb::SetStatic:
+    case tour::Verb::SetStatic:
         if (!needNode())
             return false;
         out.verb = EditVerb::SetStatic;
@@ -6019,7 +6019,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeFlag = node < app.m_world->m_hierarchy.staticRoot.size() &&
                          app.m_world->m_hierarchy.staticRoot[node] != 0;
         return true;
-    case smvk::tour::Verb::Parent: {
+    case tour::Verb::Parent: {
         if (!needNode())
             return false;
         // New parent: symbolic -p form (name/path/uuid) resolves
@@ -6027,7 +6027,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         // path (created-terrain refs included, as before).
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else if (!resolveRef(tc.node2, wp)) {
             return false;
@@ -6037,10 +6037,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.beforeParent = uint32_t(app.m_world->m_hierarchy.hierarchy[node].parent);
         return true;
     }
-    case smvk::tour::Verb::CreateTransform: {
+    case tour::Verb::CreateTransform: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6056,17 +6056,17 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.svec = tc.svec;
         return true;
     }
-    case smvk::tour::Verb::CreateNode: {
+    case tour::Verb::CreateNode: {
         // Defensive mapping for hand-built Docs (the parser lowers DAG
         // createNode lines to the legacy verbs, so file input never
         // lands here with a DAG type). System types are editor-managed:
         // kept as orphans by the caller (preserved verbatim).
-        const smvk::tour::CreateNodeType* t = smvk::tour::FindCreateNodeType(tc.nodeType);
-        if (!t || t->kind != smvk::tour::CreateNodeKind::Dag)
+        const tour::CreateNodeType* t = tour::FindCreateNodeType(tc.nodeType);
+        if (!t || t->kind != tour::CreateNodeKind::Dag)
             return false;
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6156,7 +6156,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.lightShadow = tc.node2 != 0;
         return true;
     }
-    case smvk::tour::Verb::Delete: {
+    case tour::Verb::Delete: {
         // uuid primary (file-stable identity across re-imports that
         // shift numeric ids), name secondary, numeric id fallback
         // (legacy lines + disambiguator for duplicated names).
@@ -6167,17 +6167,17 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         const uint32_t w = app.PageToWorld(tc.node);
         const uint32_t wid =
             (w != UINT32_MAX && w < app.m_world->m_hierarchy.hierarchy.size()) ? w : UINT32_MAX;
-        if (!smvk::tour::ResolveDeleteTarget(
+        if (!tour::ResolveDeleteTarget(
                 app.m_world->m_hierarchy, tc.uuid, tc.name, wid, target))
             return false;
         out.verb = EditVerb::Delete;
         out.node = target;
         return true;
     }
-    case smvk::tour::Verb::CreateLight: {
+    case tour::Verb::CreateLight: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6201,10 +6201,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.lightShadow = tc.node2 != 0;
         return true;
     }
-    case smvk::tour::Verb::CreateGiVolume: {
+    case tour::Verb::CreateGiVolume: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6223,10 +6223,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.giVolumeOutsideFade = std::max(tc.vec4.w, 0.0f);
         return true;
     }
-    case smvk::tour::Verb::CreateCubemap: {
+    case tour::Verb::CreateCubemap: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6241,10 +6241,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.cubemapRadius = std::max(float(tc.number), 1e-2f);
         return true;
     }
-    case smvk::tour::Verb::CreateCamera: {
+    case tour::Verb::CreateCamera: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6264,10 +6264,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.camOrthoHalfH = float(tc.number);
         return true;
     }
-    case smvk::tour::Verb::CreateTerrain: {
+    case tour::Verb::CreateTerrain: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6287,9 +6287,9 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.material = (wm >= 0) ? uint32_t(wm) : UINT32_MAX;
         return true;
     }
-    case smvk::tour::Verb::TerrainPaint: {
-        const uint32_t k = tc.node & ~smvk::tour::kCreateTerrainRefBase;
-        if ((tc.node & smvk::tour::kCreateTerrainRefBase) == 0 ||
+    case tour::Verb::TerrainPaint: {
+        const uint32_t k = tc.node & ~tour::kCreateTerrainRefBase;
+        if ((tc.node & tour::kCreateTerrainRefBase) == 0 ||
             k >= app.m_tourCreatedTerrainNodes.size())
             return false;
         out.verb = EditVerb::TerrainPaint;
@@ -6299,10 +6299,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.number = tc.number; // strength
         return true;
     }
-    case smvk::tour::Verb::SetLightAttr: {
+    case tour::Verb::SetLightAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateLightRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateLightRefBase;
+        if ((tc.node & tour::kCreateLightRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateLightRefBase;
             if (k >= app.m_tourCreatedNodes.size())
                 return false;
             target = app.m_tourCreatedNodes[k];
@@ -6329,16 +6329,16 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::SetGiVolumeAttr: {
+    case tour::Verb::SetGiVolumeAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateGiVolumeRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateGiVolumeRefBase;
+        if ((tc.node & tour::kCreateGiVolumeRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateGiVolumeRefBase;
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                   smvk::tour::kCreateTransformRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateTransformRefBase;
+        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
+                   tour::kCreateTransformRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
             target = app.m_tourCreatedTransformNodes[k];
@@ -6365,10 +6365,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::SetCubemapAttr: {
+    case tour::Verb::SetCubemapAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateCubemapRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateCubemapRefBase;
+        if ((tc.node & tour::kCreateCubemapRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateCubemapRefBase;
             if (k >= app.m_tourCreatedCubemapNodes.size())
                 return false;
             target = app.m_tourCreatedCubemapNodes[k];
@@ -6395,10 +6395,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::SetCamAttr: {
+    case tour::Verb::SetCamAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateCameraRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateCameraRefBase;
+        if ((tc.node & tour::kCreateCameraRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateCameraRefBase;
             if (k >= app.m_tourCreatedCameraNodes.size())
                 return false;
             target = app.m_tourCreatedCameraNodes[k];
@@ -6424,10 +6424,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::CreateAudioSource: {
+    case tour::Verb::CreateAudioSource: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6447,10 +6447,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.afterVec = tc.vec;
         return true;
     }
-    case smvk::tour::Verb::SetAudioAttr: {
+    case tour::Verb::SetAudioAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateAudioSourceRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateAudioSourceRefBase;
+        if ((tc.node & tour::kCreateAudioSourceRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateAudioSourceRefBase;
             if (k >= app.m_tourCreatedAudioNodes.size())
                 return false;
             target = app.m_tourCreatedAudioNodes[k];
@@ -6479,10 +6479,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::AddAudioSound: {
+    case tour::Verb::AddAudioSound: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateAudioSourceRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateAudioSourceRefBase;
+        if ((tc.node & tour::kCreateAudioSourceRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateAudioSourceRefBase;
             if (k >= app.m_tourCreatedAudioNodes.size())
                 return false;
             target = app.m_tourCreatedAudioNodes[k];
@@ -6505,10 +6505,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         // redo. Nothing to pre-read here.)
         return true;
     }
-    case smvk::tour::Verb::RemoveAudioSound: {
+    case tour::Verb::RemoveAudioSound: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateAudioSourceRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateAudioSourceRefBase;
+        if ((tc.node & tour::kCreateAudioSourceRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateAudioSourceRefBase;
             if (k >= app.m_tourCreatedAudioNodes.size())
                 return false;
             target = app.m_tourCreatedAudioNodes[k];
@@ -6526,10 +6526,10 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         // execution — the ExecCmd RemoveAudioSound case.)
         return true;
     }
-    case smvk::tour::Verb::CreateAudioRoom: {
+    case tour::Verb::CreateAudioRoom: {
         uint32_t wp = UINT32_MAX;
         if (!tc.parentRef.empty()) {
-            if (!smvk::tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
                 return false;
         } else {
             wp = app.PageToWorld(tc.node);
@@ -6547,24 +6547,24 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.svec = tc.svec; // FULL extents (the scale channel)
         return true;
     }
-    case smvk::tour::Verb::SetAudioRoomAttr: {
+    case tour::Verb::SetAudioRoomAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateRefFamilyMask) == smvk::tour::kCreateAudioRoomRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateAudioRoomRefBase;
+        if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateAudioRoomRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateAudioRoomRefBase;
             if (k >= app.m_tourCreatedAudioRoomNodes.size())
                 return false;
             target = app.m_tourCreatedAudioRoomNodes[k];
-        } else if ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                   smvk::tour::kCreateGiVolumeRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
+                   tour::kCreateGiVolumeRefBase) {
             // A room tuned on a created GIVOLUME (the -owner givolume
             // form - the attach-then-tune flow).
-            const uint32_t k = tc.node & ~smvk::tour::kCreateGiVolumeRefBase;
+            const uint32_t k = tc.node & ~tour::kCreateGiVolumeRefBase;
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                   smvk::tour::kCreateTransformRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateTransformRefBase;
+        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
+                   tour::kCreateTransformRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
             target = app.m_tourCreatedTransformNodes[k];
@@ -6593,15 +6593,15 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         }
         return true;
     }
-    case smvk::tour::Verb::SetPhysicsBodyAttr: {
+    case tour::Verb::SetPhysicsBodyAttr: {
         uint32_t target = UINT32_MAX;
-        const uint32_t family = tc.node & smvk::tour::kCreateRefFamilyMask;
-        if (family == smvk::tour::kCreateTransformRefBase ||
-            family == smvk::tour::kCreateGiVolumeRefBase ||
-            family == smvk::tour::kCreateAudioRoomRefBase) {
+        const uint32_t family = tc.node & tour::kCreateRefFamilyMask;
+        if (family == tour::kCreateTransformRefBase ||
+            family == tour::kCreateGiVolumeRefBase ||
+            family == tour::kCreateAudioRoomRefBase) {
             const auto& nodes =
-                family == smvk::tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
-                : family == smvk::tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
+                family == tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
+                : family == tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
                                                                : app.m_tourCreatedAudioRoomNodes;
             const uint32_t k = tc.node & ~family;
             if (k >= nodes.size())
@@ -6621,15 +6621,15 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.afterFlag = tc.flag;
         return true;
     }
-    case smvk::tour::Verb::SetTriggerVolumeAttr: {
+    case tour::Verb::SetTriggerVolumeAttr: {
         uint32_t target = UINT32_MAX;
-        const uint32_t family = tc.node & smvk::tour::kCreateRefFamilyMask;
-        if (family == smvk::tour::kCreateTransformRefBase ||
-            family == smvk::tour::kCreateGiVolumeRefBase ||
-            family == smvk::tour::kCreateAudioRoomRefBase) {
+        const uint32_t family = tc.node & tour::kCreateRefFamilyMask;
+        if (family == tour::kCreateTransformRefBase ||
+            family == tour::kCreateGiVolumeRefBase ||
+            family == tour::kCreateAudioRoomRefBase) {
             const auto& nodes =
-                family == smvk::tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
-                : family == smvk::tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
+                family == tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
+                : family == tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
                                                                : app.m_tourCreatedAudioRoomNodes;
             const uint32_t k = tc.node & ~family;
             if (k >= nodes.size())
@@ -6650,31 +6650,31 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         out.afterText = tc.name;
         return true;
     }
-    case smvk::tour::Verb::AttachPhysicsBody:
-    case smvk::tour::Verb::RemovePhysicsBody:
-    case smvk::tour::Verb::AttachTriggerVolume:
-    case smvk::tour::Verb::RemoveTriggerVolume:
-    case smvk::tour::Verb::AttachGiVolume:
-    case smvk::tour::Verb::RemoveGiVolume:
-    case smvk::tour::Verb::AttachAudioRoom:
-    case smvk::tour::Verb::RemoveAudioRoom: {
+    case tour::Verb::AttachPhysicsBody:
+    case tour::Verb::RemovePhysicsBody:
+    case tour::Verb::AttachTriggerVolume:
+    case tour::Verb::RemoveTriggerVolume:
+    case tour::Verb::AttachGiVolume:
+    case tour::Verb::RemoveGiVolume:
+    case tour::Verb::AttachAudioRoom:
+    case tour::Verb::RemoveAudioRoom: {
         // The association verbs: a created room, a created GIVOLUME
         // (the -owner givolume form) or a cluster-backed node.
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateRefFamilyMask) == smvk::tour::kCreateAudioRoomRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateAudioRoomRefBase;
+        if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateAudioRoomRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateAudioRoomRefBase;
             if (k >= app.m_tourCreatedAudioRoomNodes.size())
                 return false;
             target = app.m_tourCreatedAudioRoomNodes[k];
-        } else if ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                   smvk::tour::kCreateGiVolumeRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateGiVolumeRefBase;
+        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
+                   tour::kCreateGiVolumeRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateGiVolumeRefBase;
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & smvk::tour::kCreateRefFamilyMask) ==
-                   smvk::tour::kCreateTransformRefBase) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateTransformRefBase;
+        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
+                   tour::kCreateTransformRefBase) {
+            const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
             target = app.m_tourCreatedTransformNodes[k];
@@ -6684,23 +6684,23 @@ bool EditorApp::TourToCmd(EditorApp& app, const smvk::tour::Command& tc, EditCmd
         if (target == UINT32_MAX || target >= app.m_world->m_hierarchy.hierarchy.size())
             return false;
         out.verb =
-            tc.verb == smvk::tour::Verb::AttachPhysicsBody     ? EditVerb::AttachPhysicsBody
-            : tc.verb == smvk::tour::Verb::RemovePhysicsBody   ? EditVerb::RemovePhysicsBodyVerb
-            : tc.verb == smvk::tour::Verb::AttachTriggerVolume ? EditVerb::AttachTriggerVolume
-            : tc.verb == smvk::tour::Verb::RemoveTriggerVolume ? EditVerb::RemoveTriggerVolumeVerb
-            : tc.verb == smvk::tour::Verb::AttachGiVolume      ? EditVerb::AttachGiVolume
-            : tc.verb == smvk::tour::Verb::RemoveGiVolume      ? EditVerb::RemoveGiVolumeVerb
-            : tc.verb == smvk::tour::Verb::AttachAudioRoom     ? EditVerb::AttachAudioRoom
+            tc.verb == tour::Verb::AttachPhysicsBody     ? EditVerb::AttachPhysicsBody
+            : tc.verb == tour::Verb::RemovePhysicsBody   ? EditVerb::RemovePhysicsBodyVerb
+            : tc.verb == tour::Verb::AttachTriggerVolume ? EditVerb::AttachTriggerVolume
+            : tc.verb == tour::Verb::RemoveTriggerVolume ? EditVerb::RemoveTriggerVolumeVerb
+            : tc.verb == tour::Verb::AttachGiVolume      ? EditVerb::AttachGiVolume
+            : tc.verb == tour::Verb::RemoveGiVolume      ? EditVerb::RemoveGiVolumeVerb
+            : tc.verb == tour::Verb::AttachAudioRoom     ? EditVerb::AttachAudioRoom
                                                                : EditVerb::RemoveAudioRoomVerb;
         out.node = target;
         // (The before-row is captured at FORWARD EXECUTION - the
         // ExecCmd cases, idempotently under redo.)
         return true;
     }
-    case smvk::tour::Verb::SetExportAttr: {
+    case tour::Verb::SetExportAttr: {
         uint32_t target = UINT32_MAX;
-        if ((tc.node & smvk::tour::kCreateExportRefBase) != 0) {
-            const uint32_t k = tc.node & ~smvk::tour::kCreateExportRefBase;
+        if ((tc.node & tour::kCreateExportRefBase) != 0) {
+            const uint32_t k = tc.node & ~tour::kCreateExportRefBase;
             if (k >= app.m_tourCreatedExportNodes.size())
                 return false;
             target = app.m_tourCreatedExportNodes[k];
@@ -6740,10 +6740,10 @@ bool EditorApp::LoadTour() {
     if (!std::filesystem::exists(tp))
         return true; // no tour yet: clean history (an autosave, if any,
                      // is offered separately — never silently preferred)
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string err;
     std::vector<std::string> warns;
-    if (!smvk::tour::LoadTour(tp, doc, err, &warns)) {
+    if (!tour::LoadTour(tp, doc, err, &warns)) {
         Log("tour load failed: " + err);
         return false;
     }
@@ -6752,11 +6752,11 @@ bool EditorApp::LoadTour() {
     return ReplayTourDoc(doc, m_gltfPath);
 }
 
-bool EditorApp::ReplayTourDoc(smvk::tour::Doc& doc, const std::string& sourcePath) {
+bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     if (!m_world)
         return false;
     if (!doc.fingerprint.empty()) {
-        const std::string now = smvk::tour::Fingerprint(sourcePath);
+        const std::string now = tour::Fingerprint(sourcePath);
         if (!now.empty() && now != doc.fingerprint)
             Log("tour: source changed since save (ids may have shifted)");
     }
@@ -6868,14 +6868,14 @@ bool EditorApp::ReplayTourDoc(smvk::tour::Doc& doc, const std::string& sourcePat
         // apply the identity straight onto the live scene (no history
         // entry) so later deletes resolve through it. Maya setUuid
         // parity: rejected when another live node already holds it.
-        if (tc.verb == smvk::tour::Verb::SetUuid) {
+        if (tc.verb == tour::Verb::SetUuid) {
             const uint32_t target = PageToWorld(tc.node);
             if (target != UINT32_MAX && target < m_world->m_hierarchy.hierarchy.size() &&
-                smvk::tour::SetNodeUuid(m_world->m_hierarchy, target, tc.uuid)) {
+                tour::SetNodeUuid(m_world->m_hierarchy, target, tc.uuid)) {
                 ++applied;
             } else {
                 m_orphanTourCmds.push_back(tc);
-                Log("tour: keeping unresolved uuid line for later (" + smvk::tour::Describe(tc) +
+                Log("tour: keeping unresolved uuid line for later (" + tour::Describe(tc) +
                     ").");
             }
             continue;
@@ -6887,7 +6887,7 @@ bool EditorApp::ReplayTourDoc(smvk::tour::Doc& doc, const std::string& sourcePat
             // re-emits it verbatim. A reload round-trip must never
             // erase edits.
             m_orphanTourCmds.push_back(tc);
-            Log("tour: keeping unresolved command for later (" + smvk::tour::Describe(tc) + ").");
+            Log("tour: keeping unresolved command for later (" + tour::Describe(tc) + ").");
             continue;
         }
         ExecCmd(c, true);
@@ -6965,7 +6965,7 @@ void EditorApp::RemoveImageDefAt(size_t idx) {
     AutosaveTour();
 }
 
-void EditorApp::SaveImagesToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SaveImagesToDoc(tour::Doc& doc) const {
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
@@ -6984,7 +6984,7 @@ void EditorApp::SaveImagesToDoc(smvk::tour::Doc& doc) const {
     for (const ImageDef& img : m_images) {
         if (img.path.empty())
             continue;
-        smvk::tour::FileNode fn;
+        tour::FileNode fn;
         fn.name = img.name;
         fn.path = img.path;
         fn.colorspace = img.colorspace;
@@ -6994,7 +6994,7 @@ void EditorApp::SaveImagesToDoc(smvk::tour::Doc& doc) const {
     }
 }
 
-void EditorApp::LoadImagesFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadImagesFromDoc(const tour::Doc& doc) {
     // Cooked file nodes win: current files persist image defs as
     // fileNode records (read by the cooker); legacy img.* settings cover
     // older tours.
@@ -7095,10 +7095,10 @@ std::string EditorApp::ResolveTourSource(const std::string& tourPath,
 }
 
 bool EditorApp::OpenTourFile(const std::string& path) {
-    smvk::tour::Doc doc;
+    tour::Doc doc;
     std::string err;
     std::vector<std::string> warns;
-    if (!smvk::tour::LoadTour(path, doc, err, &warns)) {
+    if (!tour::LoadTour(path, doc, err, &warns)) {
         Log("tour open failed: " + err);
         return false;
     }
@@ -7184,7 +7184,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
     TerrainGroup& g = it->second;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     std::vector<uint32_t> touched;
-    smvk::placement::TerrainBrushTouchedTiles(
+    tour::TerrainBrushTouchedTiles(
         x0, x1, z0, z1, g.data.heights.width, g.data.tilesX, g.data.tilesZ, touched);
     bool ok = true;
     for (uint32_t packed : touched) {
@@ -7197,8 +7197,8 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
         const uint32_t worldMeshIdx = meshRow->mesh;
         if (worldMeshIdx >= m_world->meshLocations.size())
             continue;
-        smvk::MeshData upload;
-        if (!smvk::placement::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
+        tour::MeshData upload;
+        if (!tour::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
             Log("Terrain tile rebuild failed.");
             ok = false;
             continue;
@@ -7255,16 +7255,16 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
     g.data.params.freq = std::max(c.vec4.w, 1e-4f);
     g.data.params.seed = c.number < 0.0 ? 0ULL : uint64_t(c.number);
     g.data.tilesX = std::clamp(
-        uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, smvk::placement::kTerrainMaxTiles);
+        uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
     g.data.tilesZ = std::clamp(
-        uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, smvk::placement::kTerrainMaxTiles);
-    g.data.heights = smvk::placement::BuildTerrainHeights(g.data.params);
+        uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
+    g.data.heights = tour::BuildTerrainHeights(g.data.params);
     // Tile split clamp: every tile needs >= one sample interval per axis
     // (BuildTerrainTileUpload rejects finer splits — a one-sample tile
     // cannot tile UVs). Clamping HERE (not just rejecting the mesh) keeps
     // the group creation atomic: every tile node gets its mesh. The tour
     // replay clamps identically, so editor and cook agree by construction.
-    const uint32_t maxTiles = std::min(smvk::placement::kTerrainMaxTiles, g.data.params.res - 1u);
+    const uint32_t maxTiles = std::min(tour::kTerrainMaxTiles, g.data.params.res - 1u);
     g.data.tilesX = std::clamp(uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, maxTiles);
     g.data.tilesZ = std::clamp(uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, maxTiles);
     g.tileNodes.resize(size_t(g.data.tilesX) * g.data.tilesZ);
@@ -7284,15 +7284,15 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
             if (tileId < 0)
                 return;
             const uint32_t t = uint32_t(tileId);
-            const glm::vec2 tileOrigin = smvk::placement::TerrainTileOrigin(g.data, tx, tz);
+            const glm::vec2 tileOrigin = tour::TerrainTileOrigin(g.data, tx, tz);
             scene.localTransform[size_t(t)] =
                 glm::translate(glm::mat4(1.0f), glm::vec3(tileOrigin.x, 0.0f, tileOrigin.y));
             const uint32_t tName = uint32_t(scene.nodeNames.size());
             scene.nodeNames.push_back(c.afterText + "_" + std::to_string(tx) + "_" +
                                       std::to_string(tz));
             SetNodeNameIndex(scene, t, tName);
-            smvk::MeshData upload;
-            if (!smvk::placement::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
+            tour::MeshData upload;
+            if (!tour::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
                 Log("Terrain tile build failed.");
                 return;
             }
@@ -7310,9 +7310,9 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
             SetMaterial(scene, t, material);
             if (m_world->flags.size() <= size_t(t))
                 m_world->flags.resize(size_t(t) + 1, 0);
-            m_world->flags[size_t(t)] = smvk::IteratorFlags(
-                smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_StaticVertexFmt |
-                smvk::IteratorFlagBit_Opaque | smvk::IteratorFlagBit_CastShadow);
+            m_world->flags[size_t(t)] = tour::IteratorFlags(
+                tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_StaticVertexFmt |
+                tour::IteratorFlagBit_Opaque | tour::IteratorFlagBit_CastShadow);
             m_world->drawItems.push_back(
                 tour::World::RenderItem{t, worldMeshIdx, material, m_world->flags[size_t(t)]});
             m_world->itemFlags.push_back(m_world->flags[size_t(t)]);
@@ -7364,27 +7364,27 @@ void EditorApp::ExecTerrainPaint(EditCmd& c) {
     if (it == m_terrainGroups.end() || it->second.deleted)
         return; // deleted group: its tiles don't draw — stamps are moot
     TerrainGroup& g = it->second;
-    smvk::placement::TerrainBrushOp op;
+    tour::TerrainBrushOp op;
     if (c.terrainOp == "raise")
-        op = smvk::placement::TerrainBrushOp::Raise;
+        op = tour::TerrainBrushOp::Raise;
     else if (c.terrainOp == "lower")
-        op = smvk::placement::TerrainBrushOp::Lower;
+        op = tour::TerrainBrushOp::Lower;
     else if (c.terrainOp == "flatten")
-        op = smvk::placement::TerrainBrushOp::Flatten;
+        op = tour::TerrainBrushOp::Flatten;
     else if (c.terrainOp == "smooth")
-        op = smvk::placement::TerrainBrushOp::Smooth;
+        op = tour::TerrainBrushOp::Smooth;
     else
         return;
     // Capture the before-patch once (first forward exec); redos reuse it.
     if (c.terrainBefore.empty()) {
         uint32_t x0, x1, z0, z1;
-        smvk::placement::TerrainBrushBox(g.data, c.vec4.x, c.vec4.y, c.vec4.z, x0, x1, z0, z1);
-        smvk::placement::TerrainCopyBox(
+        tour::TerrainBrushBox(g.data, c.vec4.x, c.vec4.y, c.vec4.z, x0, x1, z0, z1);
+        tour::TerrainCopyBox(
             g.data, x0, x1, z0, z1, c.terrainBefore, c.terrainBoxW, c.terrainBoxH);
         c.terrainBoxX0 = x0;
         c.terrainBoxZ0 = z0;
     }
-    smvk::placement::TerrainBrushStamp(
+    tour::TerrainBrushStamp(
         g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w);
     RebuildTerrainTiles(c.node,
                         c.terrainBoxX0,
@@ -7551,7 +7551,7 @@ void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
                 break;
             }
         if (!known) {
-            smvk::tour::TextureAssetCmd rec{};
+            tour::TextureAssetCmd rec{};
             rec.path = posix;
             rec.name = std::filesystem::path(cookieRef).stem().string();
             m_textureAssets.push_back(std::move(rec));
@@ -7600,7 +7600,7 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
         // creation order so replay reproduces the pool order). NOT during
         // tour replay: the records arrive from the doc there.
         if (!m_replayingTour) {
-            smvk::tour::MaterialAssetCmd rec{};
+            tour::MaterialAssetCmd rec{};
             const std::string rel = ProjectRelativePath(assetPath);
             std::string posix = rel.empty() ? assetPath : rel;
             for (char& c : posix)
@@ -7642,7 +7642,7 @@ void EditorApp::ExecUnterrainPaint(EditCmd& c) {
     if (it == m_terrainGroups.end() || c.terrainBefore.empty())
         return;
     TerrainGroup& g = it->second;
-    smvk::placement::TerrainWriteBox(g.data,
+    tour::TerrainWriteBox(g.data,
                                      c.terrainBoxX0,
                                      c.terrainBoxX0 + c.terrainBoxW - 1,
                                      c.terrainBoxZ0,
@@ -7681,7 +7681,7 @@ uint32_t EditorApp::EnsureDefaultMaterial() {
     // during tour replay: the record arrives from the doc there.
     if (!m_replayingTour)
         m_materialAssets.push_back(
-            smvk::tour::MaterialAssetCmd{/*editorDefault=*/true, /*path=*/{}, /*name=*/"default"});
+            tour::MaterialAssetCmd{/*editorDefault=*/true, /*path=*/{}, /*name=*/"default"});
     const uint32_t worldIdx = uint32_t(m_world->materialLocations.size());
     m_world->materialLocations.push_back({cl, h});
     m_defaultMatWorld = worldIdx;
@@ -7701,7 +7701,7 @@ bool EditorApp::PaintTerrainAt(const glm::vec3& origin,
         return false;
     // Ray against the group's global grid (world space).
     float t = 0.0f;
-    if (!smvk::placement::TerrainRaycast(it->second.data.heights, origin, dir, 5000.0f, t))
+    if (!tour::TerrainRaycast(it->second.data.heights, origin, dir, 5000.0f, t))
         return false;
     const glm::vec3 hit = origin + dir * t;
     int op = std::clamp(m_paintOp, 0, 3);

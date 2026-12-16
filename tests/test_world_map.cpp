@@ -66,7 +66,7 @@ int main() {
               "truncated page rejected transactionally");
     }
     {
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         Check(tour::AddMapTiles(writer, out), "map tiles packed via SMP8 writer");
         std::vector<tour::worldpartition::SceneTileDescriptor> discovery;
         // Also include another world at the very same cell addresses:
@@ -76,7 +76,7 @@ int main() {
         Check(tour::AddMapTiles(writer, other), "one pak carries multiple authored Maps");
         const std::vector<uint8_t> image = writer.Finalize();
         std::string err;
-        auto reader = smvk::PakReader::Open(image, err);
+        auto reader = tour::PakReader::Open(image, err);
         Check(reader.has_value(), "SMP8 map pages parse");
         if (reader) {
             std::vector<tour::CookedMapPlacement> decoded;
@@ -110,7 +110,7 @@ int main() {
             Check(tour::DiscoverMapTiles(*reader, map.id + 1, discovery) &&
                       discovery.size() == 2 && discovery.front().tile.world == map.id + 1,
                   "overlapping cells in second Map remain independent");
-            Check(reader->BlobsOfKind(smvk::PakAssetKind::MapTile).size() == 6,
+            Check(reader->BlobsOfKind(tour::PakAssetKind::MapTile).size() == 6,
                   "four streamed pages and two persistent Map pages");
         }
     }
@@ -146,11 +146,11 @@ int main() {
     {
         tour::CompiledMapTiles empty;
         empty.world = 999;
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         Check(tour::AddMapTiles(writer, empty), "empty Map still emits identity page");
         const auto bytes = writer.Finalize();
         std::string err;
-        auto reader = smvk::PakReader::Open(bytes, err);
+        auto reader = tour::PakReader::Open(bytes, err);
         std::vector<tour::worldpartition::SceneTileDescriptor> descriptors;
         Check(reader && tour::DiscoverMapTiles(*reader, 999, descriptors) &&
                   descriptors.empty(),

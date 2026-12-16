@@ -36,16 +36,16 @@ float ComputeAcmr(const uint32_t* indices, size_t indexCount, size_t vertexCount
 
 float ComputeOverdraw(const uint32_t* indices,
                       size_t indexCount,
-                      const MeshVertex* vertices,
+                      const ::tour::MeshVertex* vertices,
                       size_t vertexCount) {
     if (indexCount < 3 || vertexCount == 0)
         return 1.0f;
     const meshopt_OverdrawStatistics stats = meshopt_analyzeOverdraw(
-        indices, indexCount, &vertices[0].pos.x, vertexCount, sizeof(MeshVertex));
+        indices, indexCount, &vertices[0].pos.x, vertexCount, sizeof(::tour::MeshVertex));
     return stats.overdraw;
 }
 
-void RecomputeBounds(MeshData& upload) {
+void RecomputeBounds(::tour::MeshData& upload) {
     if (upload.vertices.empty()) {
         upload.aabbMin = glm::vec3(0.0f);
         upload.aabbMax = glm::vec3(0.0f);
@@ -63,7 +63,7 @@ void RecomputeBounds(MeshData& upload) {
 
 } // namespace
 
-void ComputeSmoothNormals(MeshData& upload) {
+void ComputeSmoothNormals(::tour::MeshData& upload) {
     const size_t vcount = upload.vertices.size();
     if (vcount == 0)
         return;
@@ -140,7 +140,7 @@ void ComputeSmoothNormals(MeshData& upload) {
                   << std::flush;
 }
 
-void GenerateTangents(MeshData& upload) {
+void GenerateTangents(::tour::MeshData& upload) {
     const size_t vcount = upload.vertices.size();
     if (vcount == 0)
         return;
@@ -198,7 +198,7 @@ void GenerateTangents(MeshData& upload) {
     }
 }
 
-bool OptimizeMeshData(MeshData& upload,
+bool OptimizeMeshData(::tour::MeshData& upload,
                       const MeshOptConfig& config,
                       uint32_t lodGroupId,
                       MeshOptStats* outStats,
@@ -231,11 +231,11 @@ bool OptimizeMeshData(MeshData& upload,
     if (!config.enabled || vcount == 0 || icount < 3 || (icount % 3) != 0)
         return finish(false);
 
-    // MeshVertex must be bit-comparable for the weld (no padding bytes).
+    // ::tour::MeshVertex must be bit-comparable for the weld (no padding bytes).
     // chartId rides the weld key: seam twins (identical but for chart)
     // never merge — the split the stamp created survives optimization.
-    static_assert(sizeof(MeshVertex) == 76, "MeshVertex layout changed; update weld assumptions");
-    static_assert(alignof(MeshVertex) <= 4, "MeshVertex alignment changed");
+    static_assert(sizeof(::tour::MeshVertex) == 76, "::tour::MeshVertex layout changed; update weld assumptions");
+    static_assert(alignof(::tour::MeshVertex) <= 4, "::tour::MeshVertex alignment changed");
 
     stats.acmrBefore = ComputeAcmr(upload.indices.data(), icount, vcount);
     stats.overdrawBefore =
@@ -253,13 +253,13 @@ bool OptimizeMeshData(MeshData& upload,
         std::vector<unsigned int> remap(vcount);
         // Skin-aware identity: welding must never merge two vertices that
         // carry different joints/weights (a skinning seam), so the
-        // PackedSkinInfluences row rides the hash too.
+        // ::tour::PackedSkinInfluences row rides the hash too.
         const bool hasSkin = !upload.skin.empty() && upload.skin.size() == vcount;
         size_t uniqueCount = 0;
         if (hasSkin) {
             const meshopt_Stream streams[2] = {
-                {upload.vertices.data(), sizeof(MeshVertex), sizeof(MeshVertex)},
-                {upload.skin.data(), sizeof(PackedSkinInfluences), sizeof(PackedSkinInfluences)},
+                {upload.vertices.data(), sizeof(::tour::MeshVertex), sizeof(::tour::MeshVertex)},
+                {upload.skin.data(), sizeof(::tour::PackedSkinInfluences), sizeof(::tour::PackedSkinInfluences)},
             };
             uniqueCount = meshopt_generateVertexRemapMulti(
                 remap.data(), indices.data(), icount, vcount, streams, 2);
@@ -269,7 +269,7 @@ bool OptimizeMeshData(MeshData& upload,
                                                       icount,
                                                       upload.vertices.data(),
                                                       vcount,
-                                                      sizeof(MeshVertex));
+                                                      sizeof(::tour::MeshVertex));
         }
         // The remap is ALWAYS a first-use reorder (meshopt_generateVertexRemap
         // assigns ids in index-referral order, not just dedup), so the vertices
@@ -279,16 +279,16 @@ bool OptimizeMeshData(MeshData& upload,
         // triangle winding (a quad's two triangles facing opposite ways -> the
         // "quad renders as a triangle" + torn skinned meshes).
         if (uniqueCount > 0) {
-            std::vector<MeshVertex> welded(uniqueCount);
+            std::vector<::tour::MeshVertex> welded(uniqueCount);
             meshopt_remapVertexBuffer(
-                welded.data(), upload.vertices.data(), vcount, sizeof(MeshVertex), remap.data());
+                welded.data(), upload.vertices.data(), vcount, sizeof(::tour::MeshVertex), remap.data());
             upload.vertices = std::move(welded);
             if (hasSkin) {
-                std::vector<PackedSkinInfluences> weldedSkin(uniqueCount);
+                std::vector<::tour::PackedSkinInfluences> weldedSkin(uniqueCount);
                 meshopt_remapVertexBuffer(weldedSkin.data(),
                                           upload.skin.data(),
                                           vcount,
-                                          sizeof(PackedSkinInfluences),
+                                          sizeof(::tour::PackedSkinInfluences),
                                           remap.data());
                 upload.skin = std::move(weldedSkin);
             }
@@ -314,7 +314,7 @@ bool OptimizeMeshData(MeshData& upload,
     }
 
     // 3. Overdraw optimization. Needs float3 positions at offset 0, which
-    // MeshVertex guarantees (pos is the first member).
+    // ::tour::MeshVertex guarantees (pos is the first member).
     if (config.overdraw) {
         std::vector<uint32_t> optimized(icount);
         meshopt_optimizeOverdraw(reinterpret_cast<unsigned int*>(optimized.data()),
@@ -322,7 +322,7 @@ bool OptimizeMeshData(MeshData& upload,
                                  icount,
                                  &upload.vertices[0].pos.x,
                                  nvcount,
-                                 sizeof(MeshVertex),
+                                 sizeof(::tour::MeshVertex),
                                  config.overdrawThreshold);
         indices = std::move(optimized);
     }
@@ -332,17 +332,17 @@ bool OptimizeMeshData(MeshData& upload,
         std::vector<unsigned int> remap(nvcount);
         meshopt_optimizeVertexFetchRemap(
             remap.data(), reinterpret_cast<const unsigned int*>(indices.data()), icount, nvcount);
-        std::vector<MeshVertex> reordered(nvcount);
+        std::vector<::tour::MeshVertex> reordered(nvcount);
         meshopt_remapVertexBuffer(
-            reordered.data(), upload.vertices.data(), nvcount, sizeof(MeshVertex), remap.data());
+            reordered.data(), upload.vertices.data(), nvcount, sizeof(::tour::MeshVertex), remap.data());
         const bool hasSkin = !upload.skin.empty() && upload.skin.size() == nvcount;
-        std::vector<PackedSkinInfluences> reorderedSkin;
+        std::vector<::tour::PackedSkinInfluences> reorderedSkin;
         if (hasSkin) {
             reorderedSkin.resize(nvcount);
             meshopt_remapVertexBuffer(reorderedSkin.data(),
                                       upload.skin.data(),
                                       nvcount,
-                                      sizeof(PackedSkinInfluences),
+                                      sizeof(::tour::PackedSkinInfluences),
                                       remap.data());
         }
         std::vector<uint32_t> reorderedIdx(icount);
@@ -376,7 +376,7 @@ bool OptimizeMeshData(MeshData& upload,
     return finish(true);
 }
 
-bool BuildLodChainForUpload(const MeshData& lod0,
+bool BuildLodChainForUpload(const ::tour::MeshData& lod0,
                             const MeshOptConfig& config,
                             std::vector<CookedLod>& out,
                             bool preserveCoverage,
@@ -396,8 +396,8 @@ bool BuildLodChainForUpload(const MeshData& lod0,
     // the reason imported USD scenes cook with zero LOD siblings. Weld by
     // POSITION for the simplify only (the sibling re-derives normals/tangents
     // below, so the per-face normal split is intentionally not preserved).
-    MeshData welded;
-    const MeshData* src = &lod0;
+    ::tour::MeshData welded;
+    const ::tour::MeshData* src = &lod0;
     if (vcount == icount && !preserveCoverage && !lmVertexChart) {
         std::vector<unsigned int> posRemap(vcount);
         std::vector<glm::vec3> posOnly(vcount);
@@ -414,7 +414,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
             meshopt_remapVertexBuffer(welded.vertices.data(),
                                       src->vertices.data(),
                                       vcount,
-                                      sizeof(MeshVertex),
+                                      sizeof(::tour::MeshVertex),
                                       posRemap.data());
             welded.indices.resize(icount);
             meshopt_remapIndexBuffer(
@@ -428,9 +428,9 @@ bool BuildLodChainForUpload(const MeshData& lod0,
         }
     }
 
-    static_assert(offsetof(MeshVertex, pos) == 0, "pos must be first for meshopt");
+    static_assert(offsetof(::tour::MeshVertex, pos) == 0, "pos must be first for meshopt");
     const float* positions = &src->vertices[0].pos.x;
-    const float localScale = meshopt_simplifyScale(positions, vcount, sizeof(MeshVertex));
+    const float localScale = meshopt_simplifyScale(positions, vcount, sizeof(::tour::MeshVertex));
     if (!(localScale > 0.0f) || !std::isfinite(localScale))
         return true; // degenerate extents: nothing sensible to simplify
 
@@ -511,7 +511,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
             std::vector<uint32_t> byPos(vcount);
             for (uint32_t i = 0; i < vcount; ++i)
                 byPos[i] = i;
-            const MeshVertex* verts = src->vertices.data();
+            const ::tour::MeshVertex* verts = src->vertices.data();
             std::sort(byPos.begin(), byPos.end(), [verts](uint32_t a, uint32_t b) {
                 return std::memcmp(&verts[a].pos, &verts[b].pos, 12) < 0;
             });
@@ -565,7 +565,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                                          icount,
                                                          positions,
                                                          vcount,
-                                                         sizeof(MeshVertex),
+                                                         sizeof(::tour::MeshVertex),
                                                          cutoutAttrPtr,
                                                          sizeof(float) * 2,
                                                          cutoutWeights,
@@ -584,7 +584,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                                          icount,
                                                          positions,
                                                          vcount,
-                                                         sizeof(MeshVertex),
+                                                         sizeof(::tour::MeshVertex),
                                                          lmAttrs.data(),
                                                          sizeof(float) * 3,
                                                          kLmAttrWeights,
@@ -605,7 +605,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                                          icount,
                                                          positions,
                                                          vcount,
-                                                         sizeof(MeshVertex),
+                                                         sizeof(::tour::MeshVertex),
                                                          uvAttrs.data(),
                                                          sizeof(float) * 2,
                                                          kUvAttrWeights,
@@ -621,7 +621,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                            icount,
                                            positions,
                                            vcount,
-                                           sizeof(MeshVertex),
+                                           sizeof(::tour::MeshVertex),
                                            targetIndices,
                                            targetError,
                                            config.lodSimplifyOptions,
@@ -648,7 +648,7 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                                        icount,
                                                        positions,
                                                        vcount,
-                                                       sizeof(MeshVertex),
+                                                       sizeof(::tour::MeshVertex),
                                                        targetIndices,
                                                        targetError,
                                                        config.lodSimplifyOptions,
@@ -691,9 +691,9 @@ bool BuildLodChainForUpload(const MeshData& lod0,
                                          reinterpret_cast<const unsigned int*>(indices.data()),
                                          resultCount,
                                          vcount);
-        std::vector<MeshVertex> verts(vcount);
+        std::vector<::tour::MeshVertex> verts(vcount);
         meshopt_remapVertexBuffer(
-            verts.data(), src->vertices.data(), vcount, sizeof(MeshVertex), remap.data());
+            verts.data(), src->vertices.data(), vcount, sizeof(::tour::MeshVertex), remap.data());
         std::vector<uint32_t> remapped(resultCount);
         meshopt_remapIndexBuffer(reinterpret_cast<unsigned int*>(remapped.data()),
                                  reinterpret_cast<const unsigned int*>(indices.data()),
@@ -779,15 +779,15 @@ StringViewT BaseMeshUriForLod(StringViewT uri) {
 // dropped to the coarsest LOD centimeters from the camera. The artifact
 // now stores MESH-LOCAL errors (scale-free, exactly what the import and
 // the sibling cook record); the renderer multiplies by the INSTANCE's
-// own world scale when projecting (World::LodIndexForNode ->
+// own world scale when projecting (::tour::World::LodIndexForNode ->
 // SelectLodIndex). No path anywhere can compound: the serialized value
 // never depends on the scene transform.)
 
 // ---------------------------------------------------------------------------
 // Lightmap-safety audit (see mesh_optimizer.h).
 // ---------------------------------------------------------------------------
-bool AuditLodLightmap(const MeshData& lod0,
-                      const MeshData& sibling,
+bool AuditLodLightmap(const ::tour::MeshData& lod0,
+                      const ::tour::MeshData& sibling,
                       const glm::mat4& world,
                       const std::vector<glm::vec4>& chartXforms,
                       uint32_t atlasWidth,
@@ -809,13 +809,13 @@ bool AuditLodLightmap(const MeshData& lod0,
     std::vector<glm::vec3> worldPos(lod0.vertices.size());
     for (size_t i = 0; i < lod0.vertices.size(); ++i)
         worldPos[i] = glm::vec3(world * glm::vec4(lod0.vertices[i].pos, 1.0f));
-    gi::TriangleBvh bvh;
+    ::tour::TriangleBvh bvh;
     bvh.Build(std::span<const glm::vec3>(worldPos), std::span<const uint32_t>(lod0.indices));
     if (bvh.Empty())
         return false;
 
     // Chart-local -> atlas-space (same math as the VS unpack).
-    auto resolveAtlas = [&chartXforms](const MeshVertex& v) {
+    auto resolveAtlas = [&chartXforms](const ::tour::MeshVertex& v) {
         if (v.chartId != 0xFFFFFFFFu && v.chartId < chartXforms.size()) {
             const glm::vec4& xf = chartXforms[v.chartId];
             return v.texCoord2 * glm::vec2(xf.x, xf.y) + glm::vec2(xf.z, xf.w);
@@ -827,9 +827,9 @@ bool AuditLodLightmap(const MeshData& lod0,
     // atlas corners sweep more than one chart rect — smears the whole
     // atlas between them. No texel number can describe that.
     auto uv2Span = [&sibling, &resolveAtlas](size_t t) {
-        const MeshVertex& va = sibling.vertices[sibling.indices[t * 3 + 0]];
-        const MeshVertex& vb = sibling.vertices[sibling.indices[t * 3 + 1]];
-        const MeshVertex& vc = sibling.vertices[sibling.indices[t * 3 + 2]];
+        const ::tour::MeshVertex& va = sibling.vertices[sibling.indices[t * 3 + 0]];
+        const ::tour::MeshVertex& vb = sibling.vertices[sibling.indices[t * 3 + 1]];
+        const ::tour::MeshVertex& vc = sibling.vertices[sibling.indices[t * 3 + 2]];
         if (va.chartId != vb.chartId || va.chartId != vc.chartId)
             return 1e30f; // chart-id mismatch: cross-chart by construction
         const glm::vec2 a = resolveAtlas(va);
@@ -861,7 +861,7 @@ bool AuditLodLightmap(const MeshData& lod0,
         glm::vec3 wp[3];
         glm::vec2 uv[3];
         for (int k = 0; k < 3; ++k) {
-            const MeshVertex& v = sibling.vertices[sibling.indices[t * 3 + k]];
+            const ::tour::MeshVertex& v = sibling.vertices[sibling.indices[t * 3 + k]];
             wp[k] = glm::vec3(world * glm::vec4(v.pos, 1.0f));
             uv[k] = resolveAtlas(v);
         }
@@ -879,11 +879,11 @@ bool AuditLodLightmap(const MeshData& lod0,
             // along P -> closestPoint is the closest triangle: anything
             // nearer would contradict the closest distance).
             bool have = false;
-            gi::TriangleBvh::Hit hit{};
+            ::tour::TriangleBvh::Hit hit{};
             float bestScore = 0.0f;
             for (int s = 0; s < 2; ++s) {
                 const glm::vec3 dir = s ? N : -N;
-                gi::TriangleBvh::Hit h{};
+                ::tour::TriangleBvh::Hit h{};
                 if (!bvh.Raycast(P - dir * eps, dir, searchDist, h))
                     continue;
                 const glm::vec3 hn = bvh.TriangleNormal(h.tri);
@@ -941,7 +941,7 @@ bool AuditLodLightmap(const MeshData& lod0,
 // ---------------------------------------------------------------------------
 // Post-bake LOD sibling cooking (see mesh_optimizer.h).
 // ---------------------------------------------------------------------------
-bool CookLodSiblings(WorldPage& cluster,
+bool CookLodSiblings(::tour::WorldPage& cluster,
                      const MeshOptConfig& config,
                      const MeshletConfig& meshletConfig,
                      const CookLodSiblingsOptions& options) {
@@ -965,7 +965,7 @@ bool CookLodSiblings(WorldPage& cluster,
 
     for (const uint32_t meshIdx : meshOrder) {
         const uint32_t node = nodeOfMesh[meshIdx];
-        const WorldPageStaticMeshHandle handle = cluster.staticMeshes.getHandle(meshIdx);
+        const ::tour::WorldPageStaticMeshHandle handle = cluster.staticMeshes.getHandle(meshIdx);
         if (!handle.valid())
             continue;
         const StringViewT uri = cluster.GetMeshUri(handle);
@@ -973,7 +973,7 @@ bool CookLodSiblings(WorldPage& cluster,
             continue;
         if (BaseMeshUriForLod(uri) != uri)
             continue; // a sibling itself: chains grow from base meshes only
-        const MeshData* upload = cluster.GetRetainedUpload(handle);
+        const ::tour::MeshData* upload = cluster.GetRetainedUpload(handle);
         if (!upload || upload->vertices.empty() || upload->indices.empty())
             continue;
         // Consider every world-space instance of this shared mesh.
@@ -1010,7 +1010,7 @@ bool CookLodSiblings(WorldPage& cluster,
         const std::vector<uint32_t>* charts = nullptr;
         uint32_t lod0LmChunk = 0xFFFFFFFFu;
         std::vector<glm::vec4> lod0Xforms;
-        if (const StaticMesh* m0 = cluster.staticMeshes.get(handle)) {
+        if (const ::tour::StaticMesh* m0 = cluster.staticMeshes.get(handle)) {
             lod0LmChunk = m0->lmChunk;
             lod0Xforms = m0->lmChartXforms;
         }
@@ -1025,11 +1025,11 @@ bool CookLodSiblings(WorldPage& cluster,
         bool preserveCoverage = false;
         {
             if (const ::tour::MaterialRow* matRow = FindMaterial(scene, node)) {
-                const WorldPageMaterialHandle mh = cluster.materials.getHandle(matRow->material);
+                const ::tour::WorldPageMaterialHandle mh = cluster.materials.getHandle(matRow->material);
                 if (mh.valid()) {
-                    if (const Material* mat = cluster.materials.get(mh))
-                        preserveCoverage = (mat->alphaMode == AlphaMode::Mask ||
-                                            mat->alphaMode == AlphaMode::Blend);
+                    if (const ::tour::Material* mat = cluster.materials.get(mh))
+                        preserveCoverage = (mat->alphaMode == ::tour::AlphaMode::Mask ||
+                                            mat->alphaMode == ::tour::AlphaMode::Blend);
                 }
             }
         }
@@ -1087,7 +1087,7 @@ bool CookLodSiblings(WorldPage& cluster,
         }
 
         // Upload + register siblings (mirrors the importer's sibling
-        // registration so World::RebuildLodChains resolves them the same
+        // registration so ::tour::World::RebuildLodChains resolves them the same
         // way); each sibling gets its own meshlets so the GPU filter can
         // register every level.
         uint32_t registered = 0;
@@ -1115,7 +1115,7 @@ bool CookLodSiblings(WorldPage& cluster,
             // MESH-LOCAL units (relativeError * meshopt_simplifyScale):
             // the serialized error must be scale-free - the renderer
             // multiplies by the instance's own world scale when
-            // projecting (World::SelectLodIndex). Never bake a scene
+            // projecting (::tour::World::SelectLodIndex). Never bake a scene
             // transform into it: cross-run compounding shrinks the
             // error per re-cook (Sponza's 0.008 root = 125x/run).
             llod.simplifyError = kept.localError;
@@ -1130,11 +1130,11 @@ bool CookLodSiblings(WorldPage& cluster,
             // (simplified vertices are a remapped subset — chart ids stay
             // valid indices into LOD0's chart list).
             if (charts) {
-                if (StaticMesh* m = cluster.staticMeshes.get(lh))
+                if (::tour::StaticMesh* m = cluster.staticMeshes.get(lh))
                     m->lmChunk = lod0LmChunk;
             }
             if (!lod0Xforms.empty()) {
-                if (StaticMesh* m = cluster.staticMeshes.get(lh))
+                if (::tour::StaticMesh* m = cluster.staticMeshes.get(lh))
                     m->lmChartXforms = lod0Xforms;
             }
             ++registered;

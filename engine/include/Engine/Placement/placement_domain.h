@@ -158,15 +158,4 @@ struct HeightfieldDomain {
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::BuildMeshAliasTable;
-using ::tour::DomainKind;
-using ::tour::DomainSample;
-using ::tour::EcotopeMaskData;
-using ::tour::GridDomain;
-using ::tour::HeightfieldData;
-using ::tour::HeightfieldDomain;
-using ::tour::PlacementMeshData;
-using ::tour::PlacementPointCloudData;
-using ::tour::SampleMeshSurface;
-using ::tour::TriangleArea;
 } // namespace smvk::placement

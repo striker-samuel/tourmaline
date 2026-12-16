@@ -2875,21 +2875,4 @@ struct PlacementWorldRuntime {
 // placement header's declarations live in tour::placement; the smvk::
 // placement aliases keep the existing call sites compiling.
 namespace smvk::placement {
-using ::tour::PlacementConstraint;
-using ::tour::PlacementCullPrograms;
-using ::tour::PlacementDrawPrograms;
-using ::tour::PlacementEcoMaskGpu;
-using ::tour::PlacementGpuTiles;
-using ::tour::PlacementGpuTileSlot;
-using ::tour::PlacementHeightfieldGpu;
-using ::tour::PlacementMeshGpu;
-using ::tour::PlacementParamsGpu;
-using ::tour::PlacementPass;
-using ::tour::PlacementPassDesc;
-using ::tour::PlacementPointCloudGpu;
-using ::tour::PlacementProgramGpu;
-using ::tour::PlacementScatterPrograms;
-using ::tour::PlacementVisibleSet;
-using ::tour::PlacementWorldRuntime;
-using ::tour::ScatterBDAs;
 } // namespace smvk::placement

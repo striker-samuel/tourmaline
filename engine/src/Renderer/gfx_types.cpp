@@ -331,7 +331,7 @@ bool EnsureShaders(State& s, ResourceManager& ctx, const char* csPath) {
     try {
         if (s.filterModule.empty())
             s.filterModule = ctx.CreateShaderModule(
-                smvk::shaders::Read(csPath ? csPath : kGfxFilterCsPath), "gfxFilterCS");
+                tour::Read(csPath ? csPath : kGfxFilterCsPath), "gfxFilterCS");
     } catch (...) {
         return false;
     }
@@ -371,7 +371,7 @@ bool EnsureSkinBounds(State& s, ResourceManager& ctx, RenderGraph& rg) {
         try {
             if (s.skinBoundsModule.empty())
                 s.skinBoundsModule = ctx.CreateShaderModule(
-                    smvk::shaders::Read(kGfxSkinBoundsCsPath), "gfxSkinBoundsCS");
+                    tour::Read(kGfxSkinBoundsCsPath), "gfxSkinBoundsCS");
         } catch (...) {
             return false;
         }
@@ -422,7 +422,7 @@ bool EnsureHizShaders(State& s, ResourceManager& ctx, const char* csPath) {
         return true;
     try {
         if (s.hizModule.empty())
-            s.hizModule = ctx.CreateShaderModule(smvk::shaders::Read(csPath ? csPath : kHizCsPath),
+            s.hizModule = ctx.CreateShaderModule(tour::Read(csPath ? csPath : kHizCsPath),
                                                  "hizBuildCS");
     } catch (...) {
         return false;
@@ -445,7 +445,7 @@ bool EnsureHizSpdShaders(State& s, ResourceManager& ctx, const char* csPath) {
     try {
         if (s.hizSpdModule.empty())
             s.hizSpdModule = ctx.CreateShaderModule(
-                smvk::shaders::Read(csPath ? csPath : kHizSpdCsPath), "hizSpdBuildCS");
+                tour::Read(csPath ? csPath : kHizSpdCsPath), "hizSpdBuildCS");
     } catch (...) {
         return false;
     }

@@ -92,7 +92,7 @@ int main() {
               << " blobs, skeleton " << (asset.hasSkeleton ? "yes" : "no") << " ("
               << asset.skeleton.joints.size() << " joints, root asset-node " << asset.skeleton.root
               << ")\n";
-    auto c = std::make_unique<smvk::WorldPage>(nullptr);
+    auto c = std::make_unique<tour::WorldPage>(nullptr);
     c->SetOfflineMode(true);
     // The COOK's definition-build shape (cook main: "empty scene root,
     // then the reference bind"): node 0 exists BEFORE BuildFromMeshAsset
@@ -166,13 +166,13 @@ int main() {
     }
 
     // ---- 3) The pose: attach the clip, sample two distant times -------
-    smvk::touranim::AnimDoc doc;
+    tour::AnimDoc doc;
     {
         std::ifstream f(anim, std::ios::binary);
         std::stringstream ss;
         ss << f.rdbuf();
         std::vector<std::string> warns;
-        if (!smvk::touranim::LoadTourAnimText(ss.str(), doc, err, &warns)) {
+        if (!tour::LoadTourAnimText(ss.str(), doc, err, &warns)) {
             std::cout << "FAIL LoadTourAnimText: " << err << "\n";
             return 1;
         }
@@ -337,7 +337,7 @@ int main() {
             const auto& skin = asset.geometry[bodyGeo].skin;
             std::vector<uint32_t> use(c->skeleton.joints.size(), 0);
             std::vector<float> wsum(c->skeleton.joints.size(), 0.0f);
-            for (const smvk::PackedSkinInfluences& s : skin) {
+            for (const tour::PackedSkinInfluences& s : skin) {
                 const uint32_t j[4] = {s.joints & 0xFFu,
                                        (s.joints >> 8) & 0xFFu,
                                        (s.joints >> 16) & 0xFFu,

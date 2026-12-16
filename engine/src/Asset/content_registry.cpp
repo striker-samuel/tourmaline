@@ -32,7 +32,7 @@ std::string HexId(uint64_t id) {
 // kinds
 // ---------------------------------------------------------------------------
 
-bool CatalogKindToPakKind(uint8_t kind, smvk::PakAssetKind& out) {
+bool CatalogKindToPakKind(uint8_t kind, tour::PakAssetKind& out) {
     // The byte forms: TEXTURE (the .ktx2 envelope bytes), SOUND (the
     // raw .wav), SHADER (the raw compiled bytecode), AUDIOGRAPH (the
     // authored text, verbatim), the other authored-text kinds
@@ -43,28 +43,28 @@ bool CatalogKindToPakKind(uint8_t kind, smvk::PakAssetKind& out) {
     switch (kind) {
     case smvk::kCatalogKindTexture:
     case smvk::kCatalogKindGi:
-        out = smvk::PakAssetKind::Texture;
+        out = tour::PakAssetKind::Texture;
         return true;
     case smvk::kCatalogKindSound:
-        out = smvk::PakAssetKind::Sound;
+        out = tour::PakAssetKind::Sound;
         return true;
     case smvk::kCatalogKindShader:
-        out = smvk::PakAssetKind::Shader;
+        out = tour::PakAssetKind::Shader;
         return true;
     case smvk::kCatalogKindStateMachine:
-        out = smvk::PakAssetKind::StateMachine;
+        out = tour::PakAssetKind::StateMachine;
         return true;
     case smvk::kCatalogKindNavMesh:
-        out = smvk::PakAssetKind::NavMesh;
+        out = tour::PakAssetKind::NavMesh;
         return true;
     case smvk::kCatalogKindShape:
-        out = smvk::PakAssetKind::Shape;
+        out = tour::PakAssetKind::Shape;
         return true;
     case smvk::kCatalogKindSpriteSet:
-        out = smvk::PakAssetKind::SpriteSet;
+        out = tour::PakAssetKind::SpriteSet;
         return true;
     case smvk::kCatalogKindAudioGraph:
-        out = smvk::PakAssetKind::AudioGraph;
+        out = tour::PakAssetKind::AudioGraph;
         return true;
     default:
         return false;
@@ -164,8 +164,8 @@ bool ContentRegistry::DiscoverPak(const std::string& name,
         err = "the content pak '" + name + "' failed its light mount: " + pager->OpenError();
         return false;
     }
-    const smvk::PakTocEntry* entry =
-        pager->Reader().Find(smvk::PakAssetKind::Identity, kPakAssetIdsPath);
+    const tour::PakTocEntry* entry =
+        pager->Reader().Find(tour::PakAssetKind::Identity, kPakAssetIdsPath);
     std::vector<PakAssetIdRow> rows;
     if (!entry) {
         if (requireIdentityBlob) {
@@ -332,7 +332,7 @@ ContentRegistry::Resolution ContentRegistry::ResolveInternal(const ContentRecord
     // blobs (loaded by identity through the world loader), and byte
     // override semantics never made sense for them. The owner IS the
     // answer (null resolution + a loud refusal shape on Read).
-    smvk::PakAssetKind pakKind = smvk::PakAssetKind::Texture;
+    tour::PakAssetKind pakKind = tour::PakAssetKind::Texture;
     if (!CatalogKindToPakKind(kind, pakKind)) {
         if (!record)
             return {}; // path-only with a non-byte kind: nothing to probe
@@ -394,7 +394,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::Read(uint64_t id, std::stri
     // enforced): only VFS-addressable catalog kinds serve bytes (see
     // CatalogKindToPakKind); scenes load BY IDENTITY through the world
     // loader and meshes ship inside their scene's cluster.
-    smvk::PakAssetKind pakKind = smvk::PakAssetKind::Texture;
+    tour::PakAssetKind pakKind = tour::PakAssetKind::Texture;
     if (!CatalogKindToPakKind(record->kind, pakKind)) {
         err = "content id " + HexId(id) + " is a '" + smvk::CatalogKindToString(record->kind) +
               "' — not a VFS-addressable byte kind"
@@ -419,7 +419,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::Read(uint8_t kind,
         err = "the path '" + path + "' does not normalize to a valid logical path";
         return std::nullopt;
     }
-    smvk::PakAssetKind pakKind = smvk::PakAssetKind::Texture;
+    tour::PakAssetKind pakKind = tour::PakAssetKind::Texture;
     if (!CatalogKindToPakKind(kind, pakKind)) {
         err = "the kind byte " + std::to_string(kind) +
               " has no VFS-addressable byte form (scenes load by"
@@ -448,14 +448,14 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadPath(const std::string&
         for (ContentProvider& p : *list) {
             if (!p.enabled)
                 continue;
-            for (const smvk::PakAssetKind kind : {smvk::PakAssetKind::Texture,
-                                                  smvk::PakAssetKind::Sound,
-                                                  smvk::PakAssetKind::Shader,
-                                                  smvk::PakAssetKind::AudioGraph,
-                                                  smvk::PakAssetKind::StateMachine,
-                                                  smvk::PakAssetKind::NavMesh,
-                                                  smvk::PakAssetKind::Shape,
-                                                  smvk::PakAssetKind::Anim}) {
+            for (const tour::PakAssetKind kind : {tour::PakAssetKind::Texture,
+                                                  tour::PakAssetKind::Sound,
+                                                  tour::PakAssetKind::Shader,
+                                                  tour::PakAssetKind::AudioGraph,
+                                                  tour::PakAssetKind::StateMachine,
+                                                  tour::PakAssetKind::NavMesh,
+                                                  tour::PakAssetKind::Shape,
+                                                  tour::PakAssetKind::Anim}) {
                 if (!ProviderServes(p, norm, kind))
                     continue;
                 return ReadThrough(p, norm, &kind, err);
@@ -471,7 +471,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadPath(const std::string&
 // ---------------------------------------------------------------------------
 
 bool ContentRegistry::AdoptBackend(const std::string& pakFile,
-                                   std::shared_ptr<smvk::PakBackend> backend) {
+                                   std::shared_ptr<tour::PakBackend> backend) {
     // First adoption wins per archive contract (the cache's own
     // open and an adopted host backend are the same archive by
     // construction); the resident image releases the provider's
@@ -497,7 +497,7 @@ bool ContentRegistry::HasBackend(const std::string& pakFile) const {
     return p && p->type == ContentProvider::Type::Pak && p->backend;
 }
 
-std::shared_ptr<smvk::PakBackend> ContentRegistry::BackendFor(const std::string& pakFile) const {
+std::shared_ptr<tour::PakBackend> ContentRegistry::BackendFor(const std::string& pakFile) const {
     const ContentProvider* p = ProviderByName(pakFile);
     return p && p->type == ContentProvider::Type::Pak ? p->backend : nullptr;
 }
@@ -561,7 +561,7 @@ uint64_t ContentRegistry::ProviderGeneration(const std::string& name) const {
 
 std::vector<std::string> ContentRegistry::ProvidersFor(uint8_t kind, const std::string& path) {
     std::vector<std::string> out;
-    smvk::PakAssetKind pakKind = smvk::PakAssetKind::Texture;
+    tour::PakAssetKind pakKind = tour::PakAssetKind::Texture;
     if (!CatalogKindToPakKind(kind, pakKind))
         return out;
     const std::string norm = smvk::vfs::Normalize(path);
@@ -694,7 +694,7 @@ smvk::PakPager* ContentRegistry::PagerOf(ContentProvider& p) {
 
 bool ContentRegistry::ProviderServes(ContentProvider& p,
                                      const std::string& norm,
-                                     smvk::PakAssetKind kind) {
+                                     tour::PakAssetKind kind) {
     switch (p.type) {
     case ContentProvider::Type::Loose:
         return p.loose && p.loose->Exists(norm);
@@ -714,7 +714,7 @@ bool ContentRegistry::ProviderServes(ContentProvider& p,
 
 std::optional<std::vector<uint8_t>> ContentRegistry::ReadThrough(ContentProvider& p,
                                                                  const std::string& norm,
-                                                                 const smvk::PakAssetKind* kind,
+                                                                 const tour::PakAssetKind* kind,
                                                                  std::string& err) {
     err.clear();
     if (p.type == ContentProvider::Type::Loose)
@@ -730,20 +730,20 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadThrough(ContentProvider
     }
     // The pager lane: the entry by kind (or any VFS-addressable
     // kind for the path-only form), ONE positional page read.
-    const smvk::PakTocEntry* entry = nullptr;
-    smvk::PakAssetKind found = smvk::PakAssetKind::Texture;
+    const tour::PakTocEntry* entry = nullptr;
+    tour::PakAssetKind found = tour::PakAssetKind::Texture;
     if (kind) {
         entry = pager->Reader().Find(*kind, norm);
         found = *kind;
     } else {
-        for (const smvk::PakAssetKind probe : {smvk::PakAssetKind::Texture,
-                                               smvk::PakAssetKind::Sound,
-                                               smvk::PakAssetKind::Shader,
-                                               smvk::PakAssetKind::AudioGraph,
-                                               smvk::PakAssetKind::StateMachine,
-                                               smvk::PakAssetKind::NavMesh,
-                                               smvk::PakAssetKind::Shape,
-                                               smvk::PakAssetKind::Anim}) {
+        for (const tour::PakAssetKind probe : {tour::PakAssetKind::Texture,
+                                               tour::PakAssetKind::Sound,
+                                               tour::PakAssetKind::Shader,
+                                               tour::PakAssetKind::AudioGraph,
+                                               tour::PakAssetKind::StateMachine,
+                                               tour::PakAssetKind::NavMesh,
+                                               tour::PakAssetKind::Shape,
+                                               tour::PakAssetKind::Anim}) {
             entry = pager->Reader().Find(probe, norm);
             if (entry) {
                 found = probe;
@@ -759,7 +759,7 @@ std::optional<std::vector<uint8_t>> ContentRegistry::ReadThrough(ContentProvider
         err = perr; // a corrupt page names its path — loud + terminal
         return std::nullopt;
     }
-    return smvk::PakServeVfsBytes(found, page.bytes(), norm);
+    return tour::PakServeVfsBytes(found, page.bytes(), norm);
 }
 
 uint64_t ContentRegistry::PathKey(uint8_t kind, const std::string& norm) const {

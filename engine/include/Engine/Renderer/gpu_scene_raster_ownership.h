@@ -26,12 +26,12 @@ namespace tour::gpu_scene {
 // are safe, but masked/transparent layering needs matching coverage in every
 // depth, shadow and temporal consumer before it can own GPU raster draws.
 // Keep this material-only gate separate from topology/residency admission.
-[[nodiscard]] inline bool OpaqueLayeredRasterEligible(const smvk::Material& material) noexcept {
+[[nodiscard]] inline bool OpaqueLayeredRasterEligible(const tour::Material& material) noexcept {
     const int mode = material.values.layerMaterials.w;
     if (mode <= 1)
         return true; // ordinary material, including existing MASK/BLEND paths
-    return mode <= 4 && material.alphaMode == smvk::AlphaMode::Opaque &&
-           material.shadingModel != smvk::ShadingModel::Masked;
+    return mode <= 4 && material.alphaMode == tour::AlphaMode::Opaque &&
+           material.shadingModel != tour::ShadingModel::Masked;
 }
 
 // GPU-scene work selection already chooses the finest registered resident

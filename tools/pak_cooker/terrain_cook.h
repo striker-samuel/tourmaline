@@ -14,7 +14,6 @@ namespace tour {
 struct WorldPage;
 }
 namespace smvk {
-using ::tour::WorldPage;
 }
 
 #include <Engine/Asset/pak.h>
@@ -24,8 +23,8 @@ namespace terraincook {
 // Cooks every terrain blob into writer (compression follows the writer's
 // mode). Returns false with err set on any validation/IO failure.
 bool CookTerrainBlobs(const std::string& terrainDir,
-                      smvk::PakWriter& writer,
+                      tour::PakWriter& writer,
                       std::string& err,
-                      const std::vector<const smvk::WorldPage*>& scenes = {});
+                      const std::vector<const tour::WorldPage*>& scenes = {});
 
 } // namespace terraincook

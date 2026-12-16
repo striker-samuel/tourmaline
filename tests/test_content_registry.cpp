@@ -84,12 +84,12 @@ int main() {
     const std::vector<uint8_t> ktxDev = Ktx(0x03);
     const std::vector<uint8_t> wav = {'R', 'I', 'F', 'F', 'b', 'e', 'l', 'l'};
     {
-        smvk::PakWriter w;
+        tour::PakWriter w;
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             kStone,
-            smvk::BuildTexturePayload(kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxBase)));
-        w.AddBlob(smvk::PakAssetKind::Sound, kBell, wav);
+            tour::BuildTexturePayload(kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxBase)));
+        w.AddBlob(tour::PakAssetKind::Sound, kBell, wav);
         // THE PER-PAK IDENTITY TABLE (the "#ids" registry blob): the
         // record source — the paks are the authority (the manifest's
         // [ids] mirror died with appmanifest 2).
@@ -99,17 +99,17 @@ int main() {
             {0x3000, smvk::kCatalogKindMesh, "content/models/tree.geometry", ""},
             {0x4000, smvk::kCatalogKindSound, kBell, ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(idRows));
         WritePak(tmp / "base.pak", w.Finalize());
     }
     {
-        smvk::PakWriter w;
+        tour::PakWriter w;
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             kStone,
-            smvk::BuildTexturePayload(kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxMod)));
+            tour::BuildTexturePayload(kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxMod)));
         WritePak(tmp / "mod.pak", w.Finalize());
     }
     {
@@ -122,11 +122,11 @@ int main() {
         // archive. Its OWN identity table (the ghost texture row):
         // discovery refuses it at the light mount, and the ghost
         // texture's resolution reports the pak's own failure.
-        smvk::PakWriter w;
+        tour::PakWriter w;
         const std::vector<tour::PakAssetIdRow> ghostRows = {
             {0x2500, smvk::kCatalogKindTexture, "content/models/ghost.png", ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(ghostRows));
         WritePak(tmp / "brokenids.pak", w.Finalize());
@@ -259,7 +259,7 @@ int main() {
         f.read(reinterpret_cast<char*>(image.data()), std::streamsize(image.size()));
         auto img = std::make_shared<const std::vector<uint8_t>>(std::move(image));
         std::string bErr;
-        auto backend = smvk::PakBackend::Open(img, "base.pak", bErr);
+        auto backend = tour::PakBackend::Open(img, "base.pak", bErr);
         Check(bool(backend), "cr.backend-open");
         Check(reg.AdoptBackend("base.pak", backend), "cr.adopt-backend");
         Check(reg.HasBackend("base.pak"), "cr.has-backend");
@@ -386,13 +386,13 @@ int main() {
             {0x4000, smvk::kCatalogKindSound, kBell, ""},
         };
         {
-            smvk::PakWriter w;
-            w.AddBlob(smvk::PakAssetKind::Texture,
+            tour::PakWriter w;
+            w.AddBlob(tour::PakAssetKind::Texture,
                       kStone,
-                      smvk::BuildTexturePayload(
+                      tour::BuildTexturePayload(
                           kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxDisc)));
-            w.AddBlob(smvk::PakAssetKind::Sound, kBell, wav);
-            w.AddBlob(smvk::PakAssetKind::Identity,
+            w.AddBlob(tour::PakAssetKind::Sound, kBell, wav);
+            w.AddBlob(tour::PakAssetKind::Identity,
                       tour::kPakAssetIdsPath,
                       tour::WriteAssetIdsBlob(discRows));
             WritePak(discPak, w.Finalize());
@@ -400,29 +400,29 @@ int main() {
         {
             // A well-formed pak WITHOUT the identity blob (the
             // refusal case — discovery never guesses).
-            smvk::PakWriter w;
-            w.AddBlob(smvk::PakAssetKind::Texture,
+            tour::PakWriter w;
+            w.AddBlob(tour::PakAssetKind::Texture,
                       kStone,
-                      smvk::BuildTexturePayload(
+                      tour::BuildTexturePayload(
                           kStone, -1, -1, -1, -1, std::span<const uint8_t>(ktxDisc)));
             WritePak(plainPak, w.Finalize());
         }
         {
             // A pak whose identity blob claims disc.pak's texture id
             // (the deployment-conflict case).
-            smvk::PakWriter w;
+            tour::PakWriter w;
             const std::vector<tour::PakAssetIdRow> clashRows = {
                 {0x2000, smvk::kCatalogKindTexture, "content/models/s/other.png", ""},
             };
-            w.AddBlob(smvk::PakAssetKind::Texture,
+            w.AddBlob(tour::PakAssetKind::Texture,
                       "content/models/s/other.png",
-                      smvk::BuildTexturePayload("content/models/s/other.png",
+                      tour::BuildTexturePayload("content/models/s/other.png",
                                                 -1,
                                                 -1,
                                                 -1,
                                                 -1,
                                                 std::span<const uint8_t>(ktxDisc)));
-            w.AddBlob(smvk::PakAssetKind::Identity,
+            w.AddBlob(tour::PakAssetKind::Identity,
                       tour::kPakAssetIdsPath,
                       tour::WriteAssetIdsBlob(clashRows));
             WritePak(clashPak, w.Finalize());
@@ -430,9 +430,9 @@ int main() {
         {
             // A pak whose identity blob is garbage bytes (the
             // malformed-table refusal).
-            smvk::PakWriter w;
+            tour::PakWriter w;
             const std::vector<uint8_t> garbage = {1, 2, 3, 4, 5, 6};
-            w.AddBlob(smvk::PakAssetKind::Identity, tour::kPakAssetIdsPath, garbage);
+            w.AddBlob(tour::PakAssetKind::Identity, tour::kPakAssetIdsPath, garbage);
             WritePak(badPak, w.Finalize());
         }
         ta::ContentRegistry reg2;
@@ -540,33 +540,33 @@ int main() {
             // cooker's anim channel) — the legacy hunt's provider.
             const fs::path animPak = tmp / "anim.pak";
             {
-                smvk::PakWriter w;
+                tour::PakWriter w;
                 const std::vector<uint8_t> walk = {1, 2, 3};
                 const std::vector<uint8_t> idle = {4, 5};
                 // The anim channel's convention (pak_cooker): anim
                 // clips ride Texture-kind blobs WRAPPED in the texture
                 // envelope (PakServeVfsBytes unwraps them back).
-                w.AddBlob(smvk::PakAssetKind::Texture,
+                w.AddBlob(tour::PakAssetKind::Texture,
                           "demo/knight.anim0_walk.anim",
-                          smvk::BuildTexturePayload("demo/knight.anim0_walk.anim",
+                          tour::BuildTexturePayload("demo/knight.anim0_walk.anim",
                                                     -1,
                                                     -1,
                                                     -1,
                                                     -1,
                                                     std::span<const uint8_t>(walk)));
-                w.AddBlob(smvk::PakAssetKind::Texture,
+                w.AddBlob(tour::PakAssetKind::Texture,
                           "demo/knight.anim1_idle.anim",
-                          smvk::BuildTexturePayload("demo/knight.anim1_idle.anim",
+                          tour::BuildTexturePayload("demo/knight.anim1_idle.anim",
                                                     -1,
                                                     -1,
                                                     -1,
                                                     -1,
                                                     std::span<const uint8_t>(idle)));
-                w.AddBlob(smvk::PakAssetKind::Texture, "other/stuff.png", {6});
-                w.AddBlob(smvk::PakAssetKind::Mesh, "demo/cluster-internal.mesh", {7});
+                w.AddBlob(tour::PakAssetKind::Texture, "other/stuff.png", {6});
+                w.AddBlob(tour::PakAssetKind::Mesh, "demo/cluster-internal.mesh", {7});
                 // A blob under a DEEPER path (the one-level rule: the
                 // child segment, not the whole tree).
-                w.AddBlob(smvk::PakAssetKind::Texture, "demo/sub/deeper.png", {8});
+                w.AddBlob(tour::PakAssetKind::Texture, "demo/sub/deeper.png", {8});
                 WritePak(animPak, w.Finalize());
             }
             std::string aErr;

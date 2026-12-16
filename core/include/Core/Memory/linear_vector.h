@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// STL adapter over mem::LinearAllocator (Phase 0 infrastructure).
+// STL adapter over ::tour::LinearAllocator (Phase 0 infrastructure).
 //
 // Lets std:: containers allocate from a linear allocator instead of
 // malloc. Deallocate is a no-op (linear memory is reclaimed wholesale by
@@ -20,7 +20,7 @@
 //     pendingRanges/acquires that span frames (see vulkan_impl.h).
 //
 // Construction always takes an explicit allocator instance:
-//   smvk::mem::ProcessVector<int> v{smvk::mem::LinearAllocatorSTL<int>{&alloc}};
+//   tour::ProcessVector<int> v{tour::LinearAllocatorSTL<int>{&alloc}};
 // Container growth past the reservation OOM-crashes (see linear_allocator.h).
 
 #include <cstddef>
@@ -71,9 +71,4 @@ template <typename T> using UploadInFlightVector = std::vector<T, LinearAllocato
 // COMPAT (the boundary audit): LinearAllocatorSTL + the arena vectors
 // live in tour::mem; the smvk aliases keep call sites compiling.
 namespace smvk::mem {
-using ::tour::FrameVector;
-using ::tour::LinearAllocatorSTL;
-using ::tour::ProcessVector;
-using ::tour::TransientVector;
-using ::tour::UploadInFlightVector;
 } // namespace smvk::mem

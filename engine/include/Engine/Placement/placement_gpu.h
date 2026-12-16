@@ -511,42 +511,4 @@ static_assert(sizeof(PlacementDrawBuildPush) == 32,
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::GpuFieldInstr;
-using ::tour::kPlacementConMaxCells;
-using ::tour::kPlacementConMaxInstances;
-using ::tour::kPlacementCullAlive;
-using ::tour::kPlacementCullDistance;
-using ::tour::kPlacementCullFrustum;
-using ::tour::kPlacementDrawBuildCsPath;
-using ::tour::kPlacementFlag_HasNormals;
-using ::tour::kPlacementFlag_HasUVs;
-using ::tour::kPlacementIndirectStride;
-using ::tour::kPlacementMaxFieldInstrs;
-using ::tour::kPlacementMaxProtos;
-using ::tour::kPlacementMaxTileInstances;
-using ::tour::kPlacementPointTileCsPath;
-using ::tour::kPlacementScatterDomain_Heightfield;
-using ::tour::kPlacementScatterDomain_Mesh;
-using ::tour::kPlacementScatterDomain_PointCloud;
-using ::tour::kPlacementTileCsPath;
-using ::tour::kPlacementTileThreads;
-using ::tour::PlacementBinsGpu;
-using ::tour::PlacementConParams;
-using ::tour::PlacementConPush;
-using ::tour::PlacementCountGpu;
-using ::tour::PlacementCullPush;
-using ::tour::PlacementDispatchGroups;
-using ::tour::PlacementDomainParams;
-using ::tour::PlacementDrawBuildPush;
-using ::tour::PlacementEcoView;
-using ::tour::PlacementIndirectCmd;
-using ::tour::PlacementInstanceBuffer;
-using ::tour::PlacementProgramView;
-using ::tour::PlacementProtoRow;
-using ::tour::PlacementScatterPush;
-using ::tour::PlacementScatterVisPush;
-using ::tour::PlacementTilePush;
-using ::tour::ProgramIsGpuEvaluable;
-using ::tour::ProgramUsesEcotopeMask;
-using ::tour::ValidateProgramForGpu;
 } // namespace smvk::placement

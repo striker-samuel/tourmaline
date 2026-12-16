@@ -38,7 +38,7 @@ void Check(bool cond, const char* name) {
 }
 
 void TestResidentBytes() {
-    using smvk::TextureStreamer;
+    using tour::TextureStreamer;
     // BC7: 16 bytes per 4x4 block.
     Check(TextureStreamer::EstimateResidentBytes(4, 4, 0, 1) == 16u,
           "resident: single 4x4 block is 16B");
@@ -67,7 +67,7 @@ void TestResidentBytes() {
 }
 
 void TestWantedMipCoverage() {
-    using smvk::TextureStreamer;
+    using tour::TextureStreamer;
     constexpr uint32_t kMips = 12; // 4K chain
     // 1:1 coverage wants full res.
     Check(TextureStreamer::WantedMipForScreenCoverage(kMips, 4096, 4096.0f, 0.0f) == 0u,
@@ -90,7 +90,7 @@ void TestWantedMipCoverage() {
 }
 
 void TestWantedMipDistance() {
-    using smvk::TextureStreamer;
+    using tour::TextureStreamer;
     constexpr uint32_t kMips = 12;
     constexpr float kH = 1080.0f;
     constexpr float kFov = 1.0471976f; // 60 deg
@@ -122,7 +122,7 @@ void TestWantedMipDistance() {
 }
 
 void TestResolveFullMip() {
-    using smvk::TextureStreamer;
+    using tour::TextureStreamer;
     // Resident level r == full-chain mip residentBase + r.
     Check(TextureStreamer::ResolveFullMip(4, 13, 0) == 4u,
           "resolve: sharpest resident lod maps to residentBase");

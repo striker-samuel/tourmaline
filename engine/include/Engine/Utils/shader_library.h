@@ -96,9 +96,8 @@ void Shutdown();
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the engine
 // shader library is ENGINE-OWNED (an asset/VFS service, not an RHI
 // primitive) and lives in tour::shaders. The namespace ALIAS keeps
-// every existing smvk::shaders:: spelling resolving (a true alias —
+// every existing tour:: spelling resolving (a true alias —
 // no per-name enumeration needed); retire it as call sites migrate.
 // Canonical NEW code writes tour::Read(...).
 namespace smvk {
-namespace shaders = ::tour;
 }

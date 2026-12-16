@@ -28,10 +28,10 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
 struct MeshRecipe {
-    smvk::MeshData upload{};
+    tour::MeshData upload{};
 
     uint32_t Vertex(const glm::vec3& p, const glm::vec3& n, const glm::vec2& uv) {
-        smvk::MeshVertex v{};
+        tour::MeshVertex v{};
         v.pos = p;
         v.normal = glm::normalize(n);
         v.tangent = glm::vec4(glm::abs(v.normal.y) < 0.98f
@@ -59,14 +59,14 @@ struct MeshRecipe {
         Triangle(a, c, d);
     }
 
-    smvk::MeshData Finish() {
+    tour::MeshData Finish() {
         if (!upload.vertices.empty()) {
             upload.aabbMin = upload.aabbMax = upload.vertices.front().pos;
             for (const auto& v : upload.vertices) {
                 upload.aabbMin = glm::min(upload.aabbMin, v.pos);
                 upload.aabbMax = glm::max(upload.aabbMax, v.pos);
             }
-            upload.surfaces.push_back(smvk::Surface{0u, uint32_t(upload.indices.size()), 0});
+            upload.surfaces.push_back(tour::Surface{0u, uint32_t(upload.indices.size()), 0});
         }
         return std::move(upload);
     }
@@ -198,7 +198,7 @@ void HairBundle(MeshRecipe& mesh, float size, int resolution) {
     }
 }
 
-smvk::MeshData MakeFixture(int shape,
+tour::MeshData MakeFixture(int shape,
                            float size,
                            int resolution,
                            float thickness,
@@ -241,8 +241,8 @@ smvk::MeshData MakeFixture(int shape,
     return mesh.Finish();
 }
 
-smvk::MaterialCreateInfo FixtureMaterial(int shape) {
-    smvk::MaterialCreateInfo info{};
+tour::MaterialCreateInfo FixtureMaterial(int shape) {
+    tour::MaterialCreateInfo info{};
     info.metallicFactor = (shape == 2) ? 0.85f : 0.0f;
     info.roughnessFactor = (shape == 3 || shape == 7) ? 0.08f : 0.36f;
     switch (shape) {
@@ -257,7 +257,7 @@ smvk::MaterialCreateInfo FixtureMaterial(int shape) {
         break;
     case 7:
         info.baseColorFactor = {0.52f, 0.79f, 0.95f, 0.25f};
-        info.alphaMode = smvk::AlphaMode::Blend;
+        info.alphaMode = tour::AlphaMode::Blend;
         info.doubleSided = true;
         info.castsShadows = false;
         break;
@@ -278,10 +278,10 @@ void RuntimeProcedurals::ApplyRuntimeProceduralRequest() {
         return;
     }
     const int request = std::exchange(m_runtimeProcRequest, 0);
-    smvk::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
+    tour::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
 
     if (request == 1) {
-        const smvk::MeshData upload = MakeFixture(std::clamp(m_runtimeProcShape, 0, 7),
+        const tour::MeshData upload = MakeFixture(std::clamp(m_runtimeProcShape, 0, 7),
                                                   std::clamp(m_runtimeProcSize, 0.2f, 20.0f),
                                                   std::clamp(m_runtimeProcResolution, 8, 64),
                                                   std::clamp(m_runtimeProcThickness, 0.02f, 5.0f),
@@ -349,7 +349,7 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         return;
     }
     const int request = std::exchange(m_runtimeSpotRequest, 0);
-    smvk::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
+    tour::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
 
     if (request == 1) {
         const auto& cam = m_renderer.CameraPositioner();
@@ -372,7 +372,7 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         def.outerConeAngle = glm::radians(std::clamp(m_spotOuterDeg, 0.0f, 89.0f));
         def.flags = ::tour::SceneLight::kSceneLightFlag_CastShadow;
         def.name = "runtime_spot";
-        const smvk::WorldPageLightHandle handle = dyn.CreateLight(std::move(def));
+        const tour::WorldPageLightHandle handle = dyn.CreateLight(std::move(def));
         if (!handle.valid()) {
             ::tour::RetireNodeSlot(dyn.m_hierarchy, node);
             return;
@@ -429,13 +429,13 @@ void RuntimeProcedurals::DrawRuntimeProceduralsTab() {
 
     ImGui::SeparatorText("Fixture material");
     if (canSpawn && m_runtimeProcMaterial.valid()) {
-        smvk::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
-        if (smvk::Material* mat = dyn.materials.get(m_runtimeProcMaterial)) {
+        tour::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
+        if (tour::Material* mat = dyn.materials.get(m_runtimeProcMaterial)) {
             ImGui::ColorEdit3("Base color", &mat->values.diffuse.x);
             ImGui::SliderFloat("Metallic", &mat->values.params.y, 0, 1);
             ImGui::SliderFloat("Roughness", &mat->values.params.z, 0.02f, 1);
             ImGui::ColorEdit3("Emissive", &mat->values.emissiveFactor.x);
-            if (mat->alphaMode == smvk::AlphaMode::Blend)
+            if (mat->alphaMode == tour::AlphaMode::Blend)
                 ImGui::SliderFloat("Opacity", &mat->values.diffuse.w, 0.01f, 1);
             ImGui::TextDisabled("Material values update live on the runtime GPU table.");
         }

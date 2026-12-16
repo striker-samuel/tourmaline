@@ -146,6 +146,4 @@ class LinearAllocator {
 // COMPAT (the boundary audit): LinearAllocator lives in tour::mem; the
 // smvk aliases keep call sites compiling through the migration.
 namespace smvk::mem {
-using ::tour::LinearAllocator;
-using ::tour::LinearStats;
 } // namespace smvk::mem

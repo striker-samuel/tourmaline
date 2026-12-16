@@ -63,22 +63,22 @@ void EditorApp::DrawLightmapPanel() {
         for (const auto& clusterPtr : m_world->pages) {
             if (!clusterPtr || clusterPtr->giBindings.empty())
                 continue;
-            for (const smvk::GiBinding& b : clusterPtr->giBindings) {
+            for (const tour::GiBinding& b : clusterPtr->giBindings) {
                 const char* kindName = "?";
                 switch (b.kind) {
-                case smvk::GiBinding::Kind::Probe:
+                case tour::GiBinding::Kind::Probe:
                     kindName = "probe";
                     break;
-                case smvk::GiBinding::Kind::Lightmap:
+                case tour::GiBinding::Kind::Lightmap:
                     kindName = "lightmap";
                     break;
-                case smvk::GiBinding::Kind::RegManifest:
+                case tour::GiBinding::Kind::RegManifest:
                     kindName = "regmanifest";
                     break;
-                case smvk::GiBinding::Kind::GiVolumeManifest:
+                case tour::GiBinding::Kind::GiVolumeManifest:
                     kindName = "givolumemanifest";
                     break;
-                case smvk::GiBinding::Kind::Cubemap:
+                case tour::GiBinding::Kind::Cubemap:
                     kindName = "cubemap";
                     break;
                 }
@@ -177,7 +177,7 @@ void EditorApp::DrawTexturePanel() {
     }
     if (m_texMode == TexMode::Coarse)
         ImGui::TextDisabled("floor: single coarsest mip (flat colors).");
-    const smvk::TextureStreamingStats stats = m_textureStreamer->GetStats();
+    const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
     ImGui::Text("%u tex  %.1f/%.1f MiB  full-res %u",
                 stats.textureCount,
                 double(stats.residentBytes) / (1024.0 * 1024.0),
@@ -364,10 +364,10 @@ void EditorApp::DrawRecoverDialog() {
                         m_recoverStamp.empty() ? "unknown time" : m_recoverStamp.c_str(),
                         m_recoverAutosave.c_str());
     if (ImGui::Button("Recover autosave")) {
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
-        if (m_world && smvk::tour::LoadTour(m_recoverAutosave, doc, err, &warns)) {
+        if (m_world && tour::LoadTour(m_recoverAutosave, doc, err, &warns)) {
             for (auto& w : warns)
                 Log(w);
             if (ReplayTourDoc(doc, m_gltfPath)) {

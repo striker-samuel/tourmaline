@@ -1286,7 +1286,7 @@ struct RenderGraph final {
     ResourceManager& ctx_;
     struct PipelineCacheOpaque;
     // Linear process-owned (dtor-only deleter; never freed).
-    mem::LinearPtr<PipelineCacheOpaque> pipelineCacheOpaque_;
+    ::tour::LinearPtr<PipelineCacheOpaque> pipelineCacheOpaque_;
 
     // ---- Transient heap (design B: interval-packed memory aliasing) ----
     // Execute compiles the frame: transient images are created UNBOUND
@@ -1306,7 +1306,7 @@ struct RenderGraph final {
     // Returns true when the packed set was detonated (fresh handles -
     // the caller MUST recompute its usages/sort/snapshot).
     struct TransientHeapOpaque;
-    mem::LinearPtr<TransientHeapOpaque> transientHeapOpaque_{};
+    ::tour::LinearPtr<TransientHeapOpaque> transientHeapOpaque_{};
     bool CompileTransientHeap(const std::vector<PassUsage>& usages,
                               const std::vector<size_t>& sorted);
     // Releases ONE placed transient (FreeImage + the repack detonation):

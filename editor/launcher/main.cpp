@@ -136,7 +136,7 @@ bool IsProjectDir(const std::string& dir) {
 }
 
 // A zero-dep 32-hex GUID mint (the launcher links nothing — the
-// editor's smvk::tour::GenerateUuid shape, satisfied locally: 16
+// editor's tour::GenerateUuid shape, satisfied locally: 16
 // random bytes from random_device, lowercase hex). Minted ONCE at
 // scaffold; every later open just reads the row.
 std::string MintGuid() {

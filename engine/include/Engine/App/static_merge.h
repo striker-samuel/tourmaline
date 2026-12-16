@@ -25,7 +25,6 @@ namespace tour {
 struct WorldPage;
 }
 namespace smvk {
-using ::tour::WorldPage;
 
 struct StaticMergeOptions {
     // Remove the source static nodes after baking (their geometry lives on
@@ -61,7 +60,7 @@ std::vector<uint32_t> CollectStaticRenderNodes(const ::tour::TransformHierarchy&
 // SetRetainUploads(true)); fails otherwise. New block nodes are added as
 // children of node 0 with identity local transforms (vertices are
 // world-baked) and marked static.
-StaticMergeResult CollapseStaticSubtrees(WorldPage& cluster,
+StaticMergeResult CollapseStaticSubtrees(::tour::WorldPage& cluster,
                                          const StaticMergeOptions& opts = StaticMergeOptions{});
 
 } // namespace smvk

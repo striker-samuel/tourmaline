@@ -5,7 +5,7 @@
 // THE ASYNC PAK PAGER (Phase 5 of the consolidated content
 // architecture — docs/pak_vnext.md): page-granular, asynchronous
 // reads over a pak FILE with a bounded residency pool. The container
-// contract it builds on is SMP8 (PakReader::OpenFile's header/footer/
+// contract it builds on is SMP8 (::tour::PakReader::OpenFile's header/footer/
 // TOC-only mount + the per-entry contentCrc); the pager adds the
 // scheduling + residency layers:
 //
@@ -136,7 +136,7 @@ class PakPager {
     }
     // The TOC-resident view: entries / Find / FindBySlot / the mesh
     // plan — NO blob bytes (every payload flows through the pager).
-    [[nodiscard]] const PakReader& Reader() const {
+    [[nodiscard]] const ::tour::PakReader& Reader() const {
         return *m_reader;
     }
 
@@ -144,18 +144,18 @@ class PakPager {
     // Demand read (BLOCKING): the page resident + pinned. Null page +
     // err on failure (a corrupt page names its path — the SMP8 lazy
     // verification, surfaced by the pager).
-    [[nodiscard]] PinnedPage Read(const PakTocEntry& entry, std::string& err);
+    [[nodiscard]] PinnedPage Read(const ::tour::PakTocEntry& entry, std::string& err);
     // Async demand: enqueue (jumping queued prefetches); ATTACH to an
     // in-flight/resident page (dedup by slot). Acquire blocks for the
     // pinned result; State polls; Cancel cancels.
-    [[nodiscard]] Request ReadAsync(const PakTocEntry& entry);
+    [[nodiscard]] Request ReadAsync(const ::tour::PakTocEntry& entry);
     // Early work (the low-priority lane): enqueues unless the page is
     // already queued/loading/resident. PREFETCH IS NEVER A GUARANTEE —
     // demand reads jump the queue and eviction may drop the page
     // before a pin; the later Read is the contract (the design's
     // "prefetch starts work early, only a later synchronization
     // guarantees readiness").
-    void Prefetch(const PakTocEntry& entry);
+    void Prefetch(const ::tour::PakTocEntry& entry);
     // Blocks until the request's page is Resident (pinned) or Failed.
     [[nodiscard]] PinnedPage Acquire(const Request& r, std::string& err);
     // The request's page state RIGHT NOW (poll).
@@ -201,7 +201,7 @@ class PakPager {
 
     std::string m_pakPath;
     std::string m_openError;
-    std::optional<PakReader> m_reader; // the TOC view (file-backed)
+    std::optional<::tour::PakReader> m_reader; // the TOC view (file-backed)
     std::fstream m_file;               // the WORKER's private read handle
 
     mutable std::mutex m_mutex;

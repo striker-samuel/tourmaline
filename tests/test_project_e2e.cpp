@@ -473,14 +473,14 @@ int main(int argc, char** argv) {
         }
         // The offline loader seam: a hand-built cluster registered into
         // the world (the GPU deserialize is the dev-launch lane).
-        scenes.clusterLoader = [](smvk::World& world,
+        scenes.clusterLoader = [](tour::World& world,
                                   smvk::ResourceManager* ctx,
-                                  const smvk::PakReader& reader,
+                                  const tour::PakReader& reader,
                                   uint32_t sceneIndex,
-                                  smvk::TextureStreamer* streamer,
+                                  tour::TextureStreamer* streamer,
                                   std::shared_ptr<const tour::PakImage> imagePin,
                                   const smvk::ExternalTextureResolver* externalTexture,
-                                  std::string& loadErr) -> smvk::WorldPage* {
+                                  std::string& loadErr) -> tour::WorldPage* {
             (void)ctx;
             (void)reader;
             (void)sceneIndex;
@@ -488,14 +488,14 @@ int main(int argc, char** argv) {
             (void)imagePin;
             (void)externalTexture;
             (void)loadErr;
-            auto c = std::make_unique<smvk::WorldPage>(nullptr);
+            auto c = std::make_unique<tour::WorldPage>(nullptr);
             const int node = addNode(c->m_hierarchy, -1, 0);
             (void)node; // one root node: the fold witness
-            smvk::WorldPage* raw = c.get();
+            tour::WorldPage* raw = c.get();
             world.RegisterPage(std::move(c));
             return raw;
         };
-        smvk::World world;
+        tour::World world;
         // The clusterLoader stub above builds a hand-built, BVH-less
         // cluster (no cooked static-cull section). The strict cooked-BVH
         // gate in ApplyCookedStaticFlags would abort that as a pre-section

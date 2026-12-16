@@ -202,7 +202,7 @@ int main() {
     {
         TerrainHField f = FlatField(8, 0.5f);
         MaskSet chk = CheckerMasks();
-        std::vector<smvk::TerrainFarVertex> far;
+        std::vector<tour::TerrainFarVertex> far;
         BakeFarBlockVerts(f, chk, 3, 5, far);
         const size_t surf = size_t(kFarQuads + 1) * size_t(kFarQuads + 1);
         Check(far.size() == surf + 4 * (kFarQuads + 1), "blocks.far-counts");
@@ -300,7 +300,7 @@ int main() {
                   b.verts[0].color[2] == 192 && b.verts[0].color[3] == 0,
               "blocks.near-mask-hole");
         Check(b.verts[1].color[3] == 255, "blocks.near-mask-solid");
-        std::vector<smvk::TerrainFarVertex> fv;
+        std::vector<tour::TerrainFarVertex> fv;
         BakeFarBlockVerts(f, mask, 0, 0, fv);
         Check(fv[0].color[0] == 64 && fv[0].color[1] == 128 && fv[0].color[2] == 192 &&
                   fv[0].color[3] == 0,

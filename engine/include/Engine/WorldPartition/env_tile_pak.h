@@ -241,7 +241,7 @@ inline bool DecodePage(std::span<const uint8_t> b, WorldId expectedWorld,
     return true;
 }
 
-inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTiles& tiles) {
+inline bool AddEnvTiles(tour::PakWriter& writer, WorldId world, const WorldEnvTiles& tiles) {
     if (!world || !tiles.Valid()) return false;
     Manifest manifest{};
     manifest.world = world;
@@ -260,7 +260,7 @@ inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTi
     }
     std::vector<uint8_t> blob;
     if (!EncodeManifest(manifest, blob) ||
-        !writer.AddBlob(smvk::PakAssetKind::EnvTile, EnvManifestPath(world), std::move(blob)))
+        !writer.AddBlob(tour::PakAssetKind::EnvTile, EnvManifestPath(world), std::move(blob)))
         return false;
     for (uint32_t z = 0; z < tiles.DimZ(); ++z)
         for (uint32_t x = 0; x < tiles.DimX(); ++x) {
@@ -276,23 +276,23 @@ inline bool AddEnvTiles(smvk::PakWriter& writer, WorldId world, const WorldEnvTi
             const auto* first = tiles.CandidateIndices() + c.firstCandidate;
             blob.clear();
             if (!EncodePage(world, key, std::span<const uint32_t>(first, c.candidateCount), blob) ||
-                !writer.AddBlob(smvk::PakAssetKind::EnvTile, PagePath(world, key), std::move(blob)))
+                !writer.AddBlob(tour::PakAssetKind::EnvTile, PagePath(world, key), std::move(blob)))
                 return false;
         }
     return true;
 }
-inline bool ReadEnvManifest(const smvk::PakReader& reader, WorldId world, Manifest& out) {
-    const auto* entry = reader.Find(smvk::PakAssetKind::EnvTile, EnvManifestPath(world));
+inline bool ReadEnvManifest(const tour::PakReader& reader, WorldId world, Manifest& out) {
+    const auto* entry = reader.Find(tour::PakAssetKind::EnvTile, EnvManifestPath(world));
     if (!entry) return false;
     try { return DecodeManifest(reader.Payload(*entry), world, out); }
     catch (...) { return false; }
 }
 // Missing page is an intentionally omitted base-only tile. Corrupted
 // pages still fail explicitly (never silently turn into base).
-inline bool ReadEnvPage(const smvk::PakReader& reader, WorldId world,
+inline bool ReadEnvPage(const tour::PakReader& reader, WorldId world,
                         WorldSubcellKey tile, uint32_t recordCount,
                         bool expectedPage, std::vector<uint32_t>& out) {
-    const auto* entry = reader.Find(smvk::PakAssetKind::EnvTile, PagePath(world,tile));
+    const auto* entry = reader.Find(tour::PakAssetKind::EnvTile, PagePath(world,tile));
     if (!entry) {
         if (expectedPage) return false; // missing authored data is corruption
         out = {0};

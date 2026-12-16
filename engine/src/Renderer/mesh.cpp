@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-#include <Engine/Memory/alloc_config.h> // mem::config::Runtime() (the heap budgets)
+#include <Engine/Memory/alloc_config.h> // ::tour::config::Runtime() (the heap budgets)
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/smvk.h>
@@ -105,8 +105,8 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx) {
     const uint64_t lightmapHeapBytes = tour::config::Runtime().staticLightmapHeap;
     // With the 16-byte shading stream the position stream (12 B) is the
     // binding constraint (the old 24-byte shading stream was).
-    const uint64_t maxVertices = std::min(vertexHeapBytes / sizeof(smvk::PackedVertexPosition),
-                                          vertexHeapBytes / sizeof(smvk::PackedVertexShading));
+    const uint64_t maxVertices = std::min(vertexHeapBytes / sizeof(tour::PackedVertexPosition),
+                                          vertexHeapBytes / sizeof(tour::PackedVertexShading));
     staticVertexFmtHeap.m_staticVertexPosBuffer =
         ctx.CreateBuffer(vertexHeapBytes, smvk::BufferType_Vertex, "static vertex pos").release();
     staticVertexFmtHeap.m_staticVertexShadingBuffer =
@@ -134,7 +134,7 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx) {
     // StaticMesh::lightmapBase).
     // ---------------------------------------------------------------------
     staticVertexFmtHeap.m_staticLightmapBlock.Initialize(lightmapHeapBytes /
-                                                         sizeof(smvk::PackedVertexLightmap));
+                                                         sizeof(tour::PackedVertexLightmap));
 
     // ---------------------------------------------------------------------
     // Index virtual allocator — BYTES.

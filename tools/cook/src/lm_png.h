@@ -26,7 +26,7 @@ namespace pakcook {
 // (chunks out of bounds or with a payload/lobeCount stride mismatch are
 // skipped, not fatal — the dump stays useful on half-broken atlases)
 // and writes it as a PNG. Returns false + err on IO failure.
-bool WriteLightmapAtlasPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapAtlasPng(const tour::SgLightmapAtlas& atlas,
                            const std::string& path,
                            std::string& err);
 
@@ -40,7 +40,7 @@ bool WriteLightmapAtlasPng(const smvk::gi::SgLightmapAtlas& atlas,
 // the black separator). margin = the cook's gutterTexels (0 = no ring).
 // Same skip-not-fatal policy as the atlas dump. Returns false + err on
 // IO failure.
-bool WriteLightmapChartsPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapChartsPng(const tour::SgLightmapAtlas& atlas,
                             uint32_t margin,
                             const std::string& path,
                             std::string& err);
@@ -68,7 +68,7 @@ bool WriteLightmapChartsPng(const smvk::gi::SgLightmapAtlas& atlas,
 // samples, not the pre-compression payload. Cook-time only. Same
 // skip-not-fatal policy as the other dumps. Returns false + err on IO
 // failure.
-bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapPinkPng(const tour::SgLightmapAtlas& atlas,
                           const std::vector<char>& hasBakePoints,
                           const std::string& path,
                           std::string& err);

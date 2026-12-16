@@ -4,7 +4,7 @@
 // placement_tests: Phase-0 foundation for PlacementGraph.
 // Hand-rolled runner (repo convention): PASS/FAIL lines, nonzero exit on failure.
 // Covers: stable-ID determinism, channel independence, prototype selection,
-// SoA point storage, RenderInstance ABI vs HLSL mirror.
+// SoA point storage, ::tour::RenderInstance ABI vs HLSL mirror.
 
 #include <cmath>
 #include <cstdint>
@@ -43,14 +43,14 @@ void Check(bool cond, const char* name) {
         std::cout << "FAIL " << name << "\n";
     }
 }
-using smvk::placement::RandomChannel;
-using smvk::placement::StableID;
-using smvk::placement::TileID;
+using tour::RandomChannel;
+using tour::StableID;
+using tour::TileID;
 } // namespace
 
 void TestPaintedPointCloud() {
-    using namespace smvk::placement;
-    PlacementPointCloudData cloud;
+    using namespace tour;
+    ::tour::PlacementPointCloudData cloud;
     cloud.positions = {{2, 3, 4}, {5, 6, 7}, {-1, 9, 0}};
     cloud.normals = {{0, 1, 0}, {1, 0, 0}, {0, 1, 0}};
     Check(cloud.valid() && cloud.pointCount() == 3, "place.pointcloud.valid-count");
@@ -63,96 +63,96 @@ void TestPaintedPointCloud() {
     Check(!cloud.valid(), "place.pointcloud.reject-mismatched-normals");
     cloud.normals.clear();
 
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 44;
-    lb.domainKind = DomainKind::PointCloud;
+    lb.domainKind = ::tour::DomainKind::PointCloud;
     lb.pointCloud = &cloud;
     lb.program.graphSeed = 4321;
     lb.program.nodeId = 3;
-    lb.program.instrs = {OpConst(1.0f)};
+    lb.program.instrs = {::tour::OpConst(1.0f)};
     lb.program.acceptIndex = 0;
     lb.config.candidatesPerTile = 1; // intentionally not the source count
     lb.config.minSpacing = 0.0f;
     lb.config.minScale = lb.config.maxScale = 1.0f;
-    auto instances = EvaluateTile(lb, TileID{});
+    auto instances = ::tour::EvaluateTile(lb, ::tour::TileID{});
     Check(instances.size() == cloud.pointCount(),
           "place.pointcloud.candidates-follow-source-count");
     bool exact = true;
-    for (const RenderInstance& p : instances)
+    for (const ::tour::RenderInstance& p : instances)
         exact &= p.customB < cloud.pointCount() &&
                  glm::distance(p.position, cloud.positions[p.customB]) < 1e-6f;
     Check(exact, "place.pointcloud.one-candidate-per-point");
-    Check(EvaluateTile(lb, TileID{2, 0, 0}).empty(),
+    Check(::tour::EvaluateTile(lb, ::tour::TileID{2, 0, 0}).empty(),
           "place.pointcloud.no-replication-in-other-tiles");
 
-    PlacementProgramView program{0x100, 1, 0};
-    PlacementDomainParams params{};
-    ScatterBDAs bda{};
+    ::tour::PlacementProgramView program{0x100, 1, 0};
+    ::tour::PlacementDomainParams params{};
+    ::tour::ScatterBDAs bda{};
     bda.pos = 0x200;
-    Check(FillScatterParams(lb, program, PlacementEcoView{}, bda, params) &&
-              params.domainKind == kPlacementScatterDomain_PointCloud && params.vertCount == 3 &&
+    Check(FillScatterParams(lb, program, ::tour::PlacementEcoView{}, bda, params) &&
+              params.domainKind == ::tour::kPlacementScatterDomain_PointCloud && params.vertCount == 3 &&
               params.posBDA == 0x200,
           "place.pointcloud.gpu-params");
-    PlacementScatterPush push{};
-    Check(BuildScatterPush(lb, TileID{}, 0xAA, 0xBB, 0xCC, push) && push.candidateCount == 3,
+    ::tour::PlacementScatterPush push{};
+    Check(BuildScatterPush(lb, ::tour::TileID{}, 0xAA, 0xBB, 0xCC, push) && push.candidateCount == 3,
           "place.pointcloud.gpu-dispatch-count");
-    Check(BuildScatterPush(lb, TileID{1, 0, 0}, 0xAA, 0xBB, 0xCC, push) && push.candidateCount == 0,
+    Check(BuildScatterPush(lb, ::tour::TileID{1, 0, 0}, 0xAA, 0xBB, 0xCC, push) && push.candidateCount == 0,
           "place.pointcloud.gpu-other-tile-empty");
     cloud.normals = {{0, 1, 0}, {1, 0, 0}, {0, 1, 0}};
-    Check(!FillScatterParams(lb, program, PlacementEcoView{}, bda, params),
+    Check(!FillScatterParams(lb, program, ::tour::PlacementEcoView{}, bda, params),
           "place.pointcloud.normals-require-device-buffer");
     bda.nrm = 0x300;
-    Check(FillScatterParams(lb, program, PlacementEcoView{}, bda, params) &&
-              (params.flags & kPlacementFlag_HasNormals) != 0,
+    Check(FillScatterParams(lb, program, ::tour::PlacementEcoView{}, bda, params) &&
+              (params.flags & ::tour::kPlacementFlag_HasNormals) != 0,
           "place.pointcloud.optional-normals");
 }
 
 void TestStableDeterminism() {
-    TileID t{3, -1, 7};
-    StableID a = smvk::placement::MakeStableID(1234, 5, t, 9, 42);
-    StableID b = smvk::placement::MakeStableID(1234, 5, t, 9, 42);
+    ::tour::TileID t{3, -1, 7};
+    ::tour::StableID a = tour::MakeStableID(1234, 5, t, 9, 42);
+    ::tour::StableID b = tour::MakeStableID(1234, 5, t, 9, 42);
     Check(a == b, "place.id.deterministic");
-    StableID c = smvk::placement::MakeStableID(1234, 5, t, 9, 43);
+    ::tour::StableID c = tour::MakeStableID(1234, 5, t, 9, 43);
     Check(a != c, "place.id.candidate-varies");
-    StableID d = smvk::placement::MakeStableID(1235, 5, t, 9, 42);
+    ::tour::StableID d = tour::MakeStableID(1235, 5, t, 9, 42);
     Check(a != d, "place.id.seed-varies");
-    TileID t2{4, -1, 7};
-    StableID e = smvk::placement::MakeStableID(1234, 5, t2, 9, 42);
+    ::tour::TileID t2{4, -1, 7};
+    ::tour::StableID e = tour::MakeStableID(1234, 5, t2, 9, 42);
     Check(a != e, "place.id.tile-varies");
     // lanes uncorrelated for neighbours
     Check(a.w[0] != a.w[1] || a.w[2] != a.w[3], "place.id.lanes-split");
 }
 
 void TestChannels() {
-    TileID t{0, 0, 0};
-    StableID id = smvk::placement::MakeStableID(77, 1, t, 0, 0);
-    float rPos = smvk::placement::Random01(id, RandomChannel::Position);
-    float rVar = smvk::placement::Random01(id, RandomChannel::Variant);
-    float rDen = smvk::placement::Random01(id, RandomChannel::Density);
+    ::tour::TileID t{0, 0, 0};
+    ::tour::StableID id = tour::MakeStableID(77, 1, t, 0, 0);
+    float rPos = tour::Random01(id, ::tour::RandomChannel::Position);
+    float rVar = tour::Random01(id, ::tour::RandomChannel::Variant);
+    float rDen = tour::Random01(id, ::tour::RandomChannel::Density);
     Check(rPos >= 0.0f && rPos < 1.0f, "place.rng.range-pos");
     Check(rVar >= 0.0f && rVar < 1.0f, "place.rng.range-var");
     Check(!(rPos == rVar && rVar == rDen), "place.rng.channels-independent");
     // Repeatability
-    float rPos2 = smvk::placement::Random01(id, RandomChannel::Position);
+    float rPos2 = tour::Random01(id, ::tour::RandomChannel::Position);
     Check(rPos == rPos2, "place.rng.repeatable");
     // 24-bit quantization: value * 2^24 is integral
     float scaled = rPos * 16777216.0f;
     Check(scaled == (float)(uint32_t)scaled, "place.rng.24bit-exact");
     // Priority is integer, deterministic
-    Check(smvk::placement::PriorityOf(id) == smvk::placement::PriorityOf(id),
+    Check(tour::PriorityOf(id) == tour::PriorityOf(id),
           "place.rng.priority-deterministic");
 }
 
 void TestPrototypeSelect() {
-    smvk::placement::PrototypeTable table;
+    tour::PrototypeTable table;
     Check(!table.select(0.5f).has_value(), "place.proto.empty-nullopt");
-    smvk::placement::Prototype oak;
+    tour::Prototype oak;
     oak.assetUri = "oak";
     oak.weight = 50.0f;
-    smvk::placement::Prototype pine;
+    tour::Prototype pine;
     pine.assetUri = "pine";
     pine.weight = 30.0f;
-    smvk::placement::Prototype birch;
+    tour::Prototype birch;
     birch.assetUri = "birch";
     birch.weight = 20.0f;
     table.add(oak);
@@ -166,11 +166,11 @@ void TestPrototypeSelect() {
     Check(table.select(0.8f).value() == 2, "place.proto.birch-range");
     Check(table.select(0.999f).value() == 2, "place.proto.last-bucket");
     // Zero-weight entry never selected
-    smvk::placement::PrototypeTable t2;
-    smvk::placement::Prototype z;
+    tour::PrototypeTable t2;
+    tour::Prototype z;
     z.assetUri = "z";
     z.weight = 0.0f;
-    smvk::placement::Prototype nz;
+    tour::Prototype nz;
     nz.assetUri = "nz";
     nz.weight = 1.0f;
     t2.add(z);
@@ -182,11 +182,11 @@ void TestPrototypeSelect() {
 }
 
 void TestPointsSoA() {
-    smvk::placement::PlacementPoints pts;
+    tour::PlacementPoints pts;
     pts.reserve(4);
-    TileID t{1, 2, 3};
+    ::tour::TileID t{1, 2, 3};
     for (uint32_t i = 0; i < 3; ++i) {
-        StableID id = smvk::placement::MakeStableID(9, 2, t, 0, i);
+        ::tour::StableID id = tour::MakeStableID(9, 2, t, 0, i);
         pts.push(glm::vec3((float)i, 0, 0), glm::quat(1, 0, 0, 0), glm::vec3(1), i % 2, id);
     }
     Check(pts.size() == 3, "place.soa.size");
@@ -197,28 +197,28 @@ void TestPointsSoA() {
 }
 
 void TestRenderInstanceAbi() {
-    Check(sizeof(smvk::placement::RenderInstance) == 56, "place.abi.instance-56B");
-    Check(offsetof(smvk::placement::RenderInstance, position) == 0, "place.abi.pos-offset");
-    Check(offsetof(smvk::placement::RenderInstance, padRotAlign) == 12, "place.abi.pad-offset");
-    Check(offsetof(smvk::placement::RenderInstance, rotation) == 16, "place.abi.rotation-offset");
-    Check(offsetof(smvk::placement::RenderInstance, scale) == 32, "place.abi.scale-offset");
-    Check(offsetof(smvk::placement::RenderInstance, prototypeId) == 44, "place.abi.proto-offset");
-    Check(offsetof(smvk::placement::RenderInstance, stableLow) == 48, "place.abi.stable-offset");
-    Check(offsetof(smvk::placement::RenderInstance, customB) == 52, "place.abi.custom-offset");
-    // PlacementRef is params-only: no per-instance data
-    smvk::placement::PlacementRef ref;
+    Check(sizeof(tour::RenderInstance) == 56, "place.abi.instance-56B");
+    Check(offsetof(tour::RenderInstance, position) == 0, "place.abi.pos-offset");
+    Check(offsetof(tour::RenderInstance, padRotAlign) == 12, "place.abi.pad-offset");
+    Check(offsetof(tour::RenderInstance, rotation) == 16, "place.abi.rotation-offset");
+    Check(offsetof(tour::RenderInstance, scale) == 32, "place.abi.scale-offset");
+    Check(offsetof(tour::RenderInstance, prototypeId) == 44, "place.abi.proto-offset");
+    Check(offsetof(tour::RenderInstance, stableLow) == 48, "place.abi.stable-offset");
+    Check(offsetof(tour::RenderInstance, customB) == 52, "place.abi.custom-offset");
+    // ::tour::PlacementRef is params-only: no per-instance data
+    tour::PlacementRef ref;
     Check(ref.densityScale == 1.0f && ref.tileSize == 64.0f, "place.ref.defaults");
 }
 
 void TestGridDomain() {
-    smvk::placement::GridDomain grid;
+    tour::GridDomain grid;
     grid.origin = glm::vec3(0, 5, 0);
     grid.extent = glm::vec2(64.0f, 64.0f);
     grid.cellsX = 8;
     grid.cellsZ = 8;
-    smvk::placement::TileID t{0, 0, 0};
+    tour::TileID t{0, 0, 0};
     // Deterministic: same candidate -> same sample
-    smvk::placement::StableID id = smvk::placement::MakeStableID(1, 0, t, 0, 0);
+    tour::StableID id = tour::MakeStableID(1, 0, t, 0, 0);
     auto a = grid.sample(id, 0);
     auto b = grid.sample(id, 0);
     Check(a.p == b.p, "place.grid.deterministic");
@@ -227,7 +227,7 @@ void TestGridDomain() {
     Check(a.p.y == 5.0f, "place.grid.base-height");
     Check(a.n == glm::vec3(0, 1, 0), "place.grid.up-normal");
     // Different cells land in different 8m bins
-    auto c = grid.sample(smvk::placement::MakeStableID(1, 0, t, 0, 9), 9);
+    auto c = grid.sample(tour::MakeStableID(1, 0, t, 0, 9), 9);
     Check((int)(a.p.x / 8.0f) != (int)(c.p.x / 8.0f) || (int)(a.p.z / 8.0f) != (int)(c.p.z / 8.0f),
           "place.grid.cell-spread");
 }
@@ -235,7 +235,7 @@ void TestGridDomain() {
 void TestMeshAlias() {
     // Two triangles: big (area 50) + small (area 0.5). Alias table must
     // route ~99% of picks to the big one.
-    smvk::placement::PlacementMeshData mesh;
+    tour::PlacementMeshData mesh;
     mesh.positions = {glm::vec3(0, 0, 0),
                       glm::vec3(10, 0, 0),
                       glm::vec3(0, 0, 10),
@@ -243,15 +243,15 @@ void TestMeshAlias() {
                       glm::vec3(21, 0, 0),
                       glm::vec3(20, 0, 1)};
     mesh.indices = {0, 1, 2, 3, 4, 5};
-    smvk::placement::BuildMeshAliasTable(mesh);
+    tour::BuildMeshAliasTable(mesh);
     Check(mesh.hasAlias(), "place.mesh.alias-built");
     Check(mesh.triangleCount() == 2, "place.mesh.tri-count");
     int bigHits = 0;
     const int N = 2000;
     for (int i = 0; i < N; ++i) {
-        smvk::placement::StableID id =
-            smvk::placement::MakeStableID(3, 0, smvk::placement::TileID{0, 0, 0}, 0, (uint32_t)i);
-        auto s = smvk::placement::SampleMeshSurface(mesh, id);
+        tour::StableID id =
+            tour::MakeStableID(3, 0, tour::TileID{0, 0, 0}, 0, (uint32_t)i);
+        auto s = tour::SampleMeshSurface(mesh, id);
         if (s.primitiveId == 0)
             ++bigHits;
         // Point must lie on the triangle plane (y==0) and inside bounds
@@ -262,17 +262,17 @@ void TestMeshAlias() {
     }
     Check(bigHits > N * 95 / 100, "place.mesh.area-weighted");
     // Degenerate mesh: uniform fallback, no crash
-    smvk::placement::PlacementMeshData deg;
+    tour::PlacementMeshData deg;
     deg.positions = {glm::vec3(0), glm::vec3(0), glm::vec3(0)};
     deg.indices = {0, 0, 0};
-    smvk::placement::BuildMeshAliasTable(deg);
-    auto ds = smvk::placement::SampleMeshSurface(
-        deg, smvk::placement::MakeStableID(1, 0, smvk::placement::TileID{}, 0, 0));
+    tour::BuildMeshAliasTable(deg);
+    auto ds = tour::SampleMeshSurface(
+        deg, tour::MakeStableID(1, 0, tour::TileID{}, 0, 0));
     Check(ds.primitiveId == 0, "place.mesh.degenerate-fallback");
 }
 
 void TestHeightfield() {
-    smvk::placement::HeightfieldData hf;
+    tour::HeightfieldData hf;
     hf.width = 4;
     hf.height = 4;
     hf.origin = glm::vec3(0, 0, 0);
@@ -289,11 +289,11 @@ void TestHeightfield() {
     // Plane normal: normalize(-1, 1, -2)
     glm::vec3 expect = glm::normalize(glm::vec3(-1, 1, -2));
     Check(glm::length(n - expect) < 1e-4f, "place.hf.normal");
-    smvk::placement::HeightfieldDomain dom;
+    tour::HeightfieldDomain dom;
     dom.field = &hf;
     dom.extentMin = glm::vec2(0, 0);
     dom.extentMax = glm::vec2(3, 3);
-    auto s = dom.sample(smvk::placement::MakeStableID(5, 0, smvk::placement::TileID{}, 0, 0));
+    auto s = dom.sample(tour::MakeStableID(5, 0, tour::TileID{}, 0, 0));
     Check(s.p.x >= 0 && s.p.x <= 3 && s.p.z >= 0 && s.p.z <= 3, "place.hf.domain-bounds");
     Check(std::abs(s.p.y - hf.sampleHeight(s.p.x, s.p.z)) < 1e-5f, "place.hf.domain-height");
 }
@@ -346,39 +346,39 @@ void TestWorldBridge();
 // ---------------------------------------------------------------------------
 void TestWorldResidency();
 void TestFieldEval() {
-    using namespace smvk::placement;
+    using namespace tour;
     // density = 0.5 * slopeMask(flat=0deg, steep=40deg)
-    PlacementProgram prog;
+    ::tour::PlacementProgram prog;
     prog.graphSeed = 11;
-    FieldInstr c;
-    c.op = FieldOp::Const;
+    ::tour::FieldInstr c;
+    c.op = ::tour::FieldOp::Const;
     c.params[0] = 0.5f;
-    FieldInstr sm;
-    sm.op = FieldOp::SlopeMask;
+    ::tour::FieldInstr sm;
+    sm.op = ::tour::FieldOp::SlopeMask;
     sm.params[0] = 0.0f;
     sm.params[1] = 40.0f;
-    FieldInstr mul;
-    mul.op = FieldOp::Mul;
+    ::tour::FieldInstr mul;
+    mul.op = ::tour::FieldOp::Mul;
     mul.a = 0;
     mul.b = 1;
     prog.instrs = {c, sm, mul};
     prog.acceptIndex = 2;
     Check(prog.valid(), "place.ir.valid");
-    DomainSample flat;
+    ::tour::DomainSample flat;
     flat.p = glm::vec3(0, 10, 0);
     flat.n = glm::vec3(0, 1, 0);
-    auto v = EvaluateProgram(prog, flat);
+    auto v = ::tour::EvaluateProgram(prog, flat);
     Check(std::abs(v[2] - 0.5f) < 1e-5f, "place.eval.flat-density");
-    DomainSample wall;
+    ::tour::DomainSample wall;
     wall.p = glm::vec3(0, 10, 0);
     wall.n = glm::vec3(1, 0, 0);
-    auto v2 = EvaluateProgram(prog, wall);
+    auto v2 = ::tour::EvaluateProgram(prog, wall);
     Check(v2[2] < 1e-5f, "place.eval.steep-rejected");
     // Remap + smoothstep sanity: remap(0.5 from [0,1] to [10,20]) = 15
-    PlacementProgram p2;
-    FieldInstr c2 = OpConst(0.5f);
-    FieldInstr r;
-    r.op = FieldOp::Remap;
+    ::tour::PlacementProgram p2;
+    ::tour::FieldInstr c2 = ::tour::OpConst(0.5f);
+    ::tour::FieldInstr r;
+    r.op = ::tour::FieldOp::Remap;
     r.a = 0;
     r.params[0] = 0;
     r.params[1] = 1;
@@ -386,32 +386,32 @@ void TestFieldEval() {
     r.params[3] = 20;
     p2.instrs = {c2, r};
     p2.acceptIndex = 1;
-    auto v3 = EvaluateProgram(p2, flat);
+    auto v3 = ::tour::EvaluateProgram(p2, flat);
     Check(std::abs(v3[1] - 15.0f) < 1e-4f, "place.eval.remap");
     // AltitudeMask: y=10 inside [0,5]x[15,25] band -> ~1; y=100 -> 0
-    PlacementProgram p3;
-    FieldInstr am;
-    am.op = FieldOp::AltitudeMask;
+    ::tour::PlacementProgram p3;
+    ::tour::FieldInstr am;
+    am.op = ::tour::FieldOp::AltitudeMask;
     am.params[0] = 0;
     am.params[1] = 5;
     am.params[2] = 15;
     am.params[3] = 25;
     p3.instrs = {am};
     p3.acceptIndex = 0;
-    DomainSample mid;
+    ::tour::DomainSample mid;
     mid.p = glm::vec3(0, 10, 0);
     mid.n = glm::vec3(0, 1, 0);
-    DomainSample high;
+    ::tour::DomainSample high;
     high.p = glm::vec3(0, 100, 0);
     high.n = glm::vec3(0, 1, 0);
-    Check(EvaluateProgram(p3, mid)[0] > 0.99f, "place.eval.alt-inside");
-    Check(EvaluateProgram(p3, high)[0] < 1e-5f, "place.eval.alt-outside");
+    Check(::tour::EvaluateProgram(p3, mid)[0] > 0.99f, "place.eval.alt-inside");
+    Check(::tour::EvaluateProgram(p3, high)[0] < 1e-5f, "place.eval.alt-outside");
     // EcotopeMask (PR04): the painted weight at world XZ. The mask is a
     // 2-channel grid: channel 0 = a west->east ramp, channel 1 = constant
     // 0.25. Outside the grid, the edge clamp pins the border texels; a
     // maskless layer reads 0 (the GPU gate refuses such programs).
     {
-        EcotopeMaskData eco;
+        ::tour::EcotopeMaskData eco;
         eco.width = 4;
         eco.height = 4;
         eco.channels = 2;
@@ -439,50 +439,50 @@ void TestFieldEval() {
         Check(eco.Sample(0, -500.0f, 4.0f) == 0.0f, "place.eco.edge-clamp-min");
         Check(eco.Sample(0, 500.0f, 4.0f) > 0.9995f, "place.eco.edge-clamp-max");
         // The op through the evaluator: meadow = ecoMask * altitude.
-        PlacementProgram p4;
-        FieldInstr em;
-        em.op = FieldOp::EcotopeMask;
+        ::tour::PlacementProgram p4;
+        ::tour::FieldInstr em;
+        em.op = ::tour::FieldOp::EcotopeMask;
         em.params[0] = 0.0f;
-        FieldInstr alt;
-        alt.op = FieldOp::AltitudeMask;
+        ::tour::FieldInstr alt;
+        alt.op = ::tour::FieldOp::AltitudeMask;
         alt.params[0] = 0;
         alt.params[1] = 5;
         alt.params[2] = 15;
         alt.params[3] = 25;
-        FieldInstr mm;
-        mm.op = FieldOp::Mul;
+        ::tour::FieldInstr mm;
+        mm.op = ::tour::FieldOp::Mul;
         mm.a = 0;
         mm.b = 1;
         p4.instrs = {em, alt, mm};
         p4.acceptIndex = 2;
-        DomainSample at24;
+        ::tour::DomainSample at24;
         at24.p = glm::vec3(24.0f, 10.0f, 24.0f);
-        DomainSample at4;
+        ::tour::DomainSample at4;
         at4.p = glm::vec3(4.0f, 10.0f, 4.0f);
-        Check(std::abs(EvaluateProgram(p4, at24, &eco)[2] - 1.0f) < 1e-3f,
+        Check(std::abs(::tour::EvaluateProgram(p4, at24, &eco)[2] - 1.0f) < 1e-3f,
               "place.eco.eval-full-weight");
-        Check(std::abs(EvaluateProgram(p4, at4, &eco)[2] - 1.0f / 6.0f) < 1e-5f,
+        Check(std::abs(::tour::EvaluateProgram(p4, at4, &eco)[2] - 1.0f / 6.0f) < 1e-5f,
               "place.eco.eval-mid-weight");
         // No mask bound: reads 0 (the GPU gate refuses loudly).
-        Check(EvaluateProgram(p4, at24)[2] == 0.0f, "place.eco.eval-maskless-zero");
+        Check(::tour::EvaluateProgram(p4, at24)[2] == 0.0f, "place.eco.eval-maskless-zero");
     }
     // Transform helpers use own channels: yaw in [-pi,pi], scale in range
-    StableID id = MakeStableID(1, 0, TileID{}, 0, 0);
-    float yaw = YawFromId(id);
+    ::tour::StableID id = ::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 0);
+    float yaw = ::tour::YawFromId(id);
     Check(yaw >= -3.14159265f && yaw <= 3.14159265f, "place.eval.yaw-range");
-    float s = UniformScaleFromId(id, 0.8f, 1.2f);
+    float s = ::tour::UniformScaleFromId(id, 0.8f, 1.2f);
     Check(s >= 0.8f && s < 1.2001f, "place.eval.scale-range");
 }
 
 void TestAcceptance() {
-    using namespace smvk::placement;
-    TileID t{0, 0, 0};
+    using namespace tour;
+    ::tour::TileID t{0, 0, 0};
     // Stability: accepted(0.3) ⊆ accepted(0.4) — raising density only reveals.
     int lowCount = 0, highCount = 0, violations = 0;
     for (uint32_t i = 0; i < 2000; ++i) {
-        StableID id = MakeStableID(9, 1, t, 0, i);
-        bool low = AcceptCandidate(0.3f, id);
-        bool high = AcceptCandidate(0.4f, id);
+        ::tour::StableID id = ::tour::MakeStableID(9, 1, t, 0, i);
+        bool low = ::tour::AcceptCandidate(0.3f, id);
+        bool high = ::tour::AcceptCandidate(0.4f, id);
         lowCount += low;
         highCount += high;
         if (low && !high)
@@ -492,43 +492,43 @@ void TestAcceptance() {
     Check(lowCount > 400 && lowCount < 800, "place.accept.low-rate");
     Check(highCount > lowCount, "place.accept.high-grows");
     // Edges
-    StableID id = MakeStableID(1, 0, t, 0, 0);
-    Check(!AcceptCandidate(0.0f, id), "place.accept.zero");
-    Check(AcceptCandidate(1.0f, id), "place.accept.one");
+    ::tour::StableID id = ::tour::MakeStableID(1, 0, t, 0, 0);
+    Check(!::tour::AcceptCandidate(0.0f, id), "place.accept.zero");
+    Check(::tour::AcceptCandidate(1.0f, id), "place.accept.one");
     // Quantization: tiny float wobble cannot flip the decision
     float d = 0.374f;
-    bool a1 = AcceptCandidate(d, id);
-    bool a2 = AcceptCandidate(d + 1e-7f, id);
+    bool a1 = ::tour::AcceptCandidate(d, id);
+    bool a2 = ::tour::AcceptCandidate(d + 1e-7f, id);
     Check(a1 == a2, "place.accept.quant-stable");
 }
 
 void TestNoise() {
-    using namespace smvk::placement;
-    float n0 = ValueNoise2D(3.25f, 7.75f, 42);
+    using namespace tour;
+    float n0 = ::tour::ValueNoise2D(3.25f, 7.75f, 42);
     Check(n0 >= 0.0f && n0 <= 1.0f, "place.noise.range");
-    Check(ValueNoise2D(3.25f, 7.75f, 42) == n0, "place.noise.deterministic");
-    Check(ValueNoise2D(3.25f, 7.75f, 43) != n0, "place.noise.seed-varies");
+    Check(::tour::ValueNoise2D(3.25f, 7.75f, 42) == n0, "place.noise.deterministic");
+    Check(::tour::ValueNoise2D(3.25f, 7.75f, 43) != n0, "place.noise.seed-varies");
     // Lattice points interpolate exactly to the hashed corner
-    float corner = ValueNoise2D(2.0f, 5.0f, 42);
+    float corner = ::tour::ValueNoise2D(2.0f, 5.0f, 42);
     Check(corner >= 0.0f && corner <= 1.0f, "place.noise.corner-range");
     // Negative coords don't crash / stay in range (HLSL parity path)
-    float neg = ValueNoise2D(-12.5f, -3.25f, 42);
+    float neg = ::tour::ValueNoise2D(-12.5f, -3.25f, 42);
     Check(neg >= 0.0f && neg <= 1.0f, "place.noise.negative-range");
 }
 
 namespace {
 // Builds a constant-density grid layer for tile tests. Caller owns grid.
-smvk::placement::PlacementSystem::LayerBinding MakeGridLayer(smvk::placement::GridDomain& grid,
+tour::PlacementSystem::LayerBinding MakeGridLayer(tour::GridDomain& grid,
                                                              float density,
                                                              uint32_t candidates) {
-    using namespace smvk::placement;
-    PlacementSystem::LayerBinding lb;
+    using namespace tour;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 101;
     lb.program.graphSeed = 2024;
     lb.program.nodeId = 7;
-    lb.program.instrs = {OpConst(density)};
+    lb.program.instrs = {::tour::OpConst(density)};
     lb.program.acceptIndex = 0;
-    lb.domainKind = DomainKind::Grid;
+    lb.domainKind = ::tour::DomainKind::Grid;
     lb.grid = &grid;
     lb.config.candidatesPerTile = candidates;
     return lb;
@@ -536,22 +536,22 @@ smvk::placement::PlacementSystem::LayerBinding MakeGridLayer(smvk::placement::Gr
 } // namespace
 
 void TestTileDeterminism() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(0, 0, 0);
     grid.extent = glm::vec2(64, 64);
     grid.cellsX = 16;
     grid.cellsZ = 16;
-    PlacementSystem sys;
+    ::tour::PlacementSystem sys;
     sys.registerLayer(MakeGridLayer(grid, 0.5f, 1024));
-    TileID t{2, 0, 3};
-    DependencyVersions deps;
+    ::tour::TileID t{2, 0, 3};
+    ::tour::DependencyVersions deps;
     Check(sys.generateTile(101, t, deps) > 0, "place.tile.nonempty");
-    const PlacementTile* a = sys.findTile(101, t);
+    const ::tour::PlacementTile* a = sys.findTile(101, t);
     size_t n0 = a ? a->instances.size() : 0;
     // Regenerate in place: bit-identical positions + prototypes.
     sys.generateTile(101, t, deps);
-    const PlacementTile* b = sys.findTile(101, t);
+    const ::tour::PlacementTile* b = sys.findTile(101, t);
     bool identical = b && b->instances.size() == n0;
     if (identical) {
         for (size_t i = 0; i < n0; ++i) {
@@ -564,25 +564,25 @@ void TestTileDeterminism() {
     }
     Check(identical, "place.tile.regen-identical");
     // Fresh system, same inputs: identical too (no hidden global RNG).
-    PlacementSystem sys2;
-    GridDomain grid2 = grid;
+    ::tour::PlacementSystem sys2;
+    ::tour::GridDomain grid2 = grid;
     sys2.registerLayer(MakeGridLayer(grid2, 0.5f, 1024));
     sys2.generateTile(101, t, deps);
-    const PlacementTile* c = sys2.findTile(101, t);
+    const ::tour::PlacementTile* c = sys2.findTile(101, t);
     Check(c && c->instances.size() == n0, "place.tile.fresh-identical-count");
 }
 
 void TestTileStreamingOrder() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.cellsX = 8;
     grid.cellsZ = 8;
-    PlacementSystem a, b;
-    GridDomain g2 = grid;
+    ::tour::PlacementSystem a, b;
+    ::tour::GridDomain g2 = grid;
     a.registerLayer(MakeGridLayer(grid, 0.6f, 512));
     b.registerLayer(MakeGridLayer(g2, 0.6f, 512));
-    DependencyVersions deps;
-    TileID t1{0, 0, 0}, t2{1, 0, 0}, t3{0, 0, 1};
+    ::tour::DependencyVersions deps;
+    ::tour::TileID t1{0, 0, 0}, t2{1, 0, 0}, t3{0, 0, 1};
     a.generateTile(101, t1, deps);
     a.generateTile(101, t2, deps);
     a.generateTile(101, t3, deps);
@@ -590,8 +590,8 @@ void TestTileStreamingOrder() {
     b.generateTile(101, t1, deps);
     b.generateTile(101, t2, deps);
     // Tile t1 identical regardless of generation order (stable hashing).
-    const PlacementTile* ta = a.findTile(101, t1);
-    const PlacementTile* tb = b.findTile(101, t1);
+    const ::tour::PlacementTile* ta = a.findTile(101, t1);
+    const ::tour::PlacementTile* tb = b.findTile(101, t1);
     bool same = ta && tb && ta->instances.size() == tb->instances.size();
     if (same) {
         for (size_t i = 0; i < ta->instances.size(); ++i)
@@ -608,43 +608,43 @@ void TestTileStreamingOrder() {
 // density, full density, 0/1/8 prototypes, negative tile coordinates,
 // multi-tile separation.
 void TestOracleEdges() {
-    using namespace smvk::placement;
-    DependencyVersions deps;
+    using namespace tour;
+    ::tour::DependencyVersions deps;
 
     // Zero candidates per tile: empty, no crash.
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         sys.registerLayer(MakeGridLayer(grid, 0.5f, 0));
-        Check(sys.generateTile(101, TileID{0, 0, 0}, deps) == 0, "place.edge.zero-candidates");
+        Check(sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps) == 0, "place.edge.zero-candidates");
     }
 
     // Zero density: nobody accepted; full density: everyone accepted.
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         sys.registerLayer(MakeGridLayer(grid, 0.0f, 256));
-        Check(sys.generateTile(101, TileID{0, 0, 0}, deps) == 0, "place.edge.zero-density");
+        Check(sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps) == 0, "place.edge.zero-density");
     }
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         sys.registerLayer(MakeGridLayer(grid, 1.0f, 256));
-        Check(sys.generateTile(101, TileID{0, 0, 0}, deps) == 256, "place.edge.full-density");
+        Check(sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps) == 256, "place.edge.full-density");
     }
 
     // 0/1/8 prototypes: empty table defaults to proto 0; a full 8-slot
     // table never escapes the kernel's bound and spreads across bins.
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         auto lb = MakeGridLayer(grid, 1.0f, 512);
         lb.prototypes.clear();
         sys.registerLayer(lb);
-        sys.generateTile(101, TileID{0, 0, 0}, deps);
-        const PlacementTile* t = sys.findTile(101, TileID{0, 0, 0});
+        sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+        const ::tour::PlacementTile* t = sys.findTile(101, ::tour::TileID{0, 0, 0});
         bool allZero = t && !t->instances.empty();
-        for (const RenderInstance& in : t->instances)
+        for (const ::tour::RenderInstance& in : t->instances)
             if (in.prototypeId != 0) {
                 allZero = false;
                 break;
@@ -652,17 +652,17 @@ void TestOracleEdges() {
         Check(allZero, "place.edge.no-protos-default-zero");
     }
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         auto lb = MakeGridLayer(grid, 1.0f, 512);
-        Prototype only;
+        ::tour::Prototype only;
         only.weight = 1.0f;
         lb.prototypes.add(only);
         sys.registerLayer(lb);
-        sys.generateTile(101, TileID{0, 0, 0}, deps);
-        const PlacementTile* t = sys.findTile(101, TileID{0, 0, 0});
+        sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+        const ::tour::PlacementTile* t = sys.findTile(101, ::tour::TileID{0, 0, 0});
         bool allZero = t && !t->instances.empty();
-        for (const RenderInstance& in : t->instances)
+        for (const ::tour::RenderInstance& in : t->instances)
             if (in.prototypeId != 0) {
                 allZero = false;
                 break;
@@ -670,21 +670,21 @@ void TestOracleEdges() {
         Check(allZero, "place.edge.one-proto");
     }
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         auto lb = MakeGridLayer(grid, 1.0f, 2048);
         for (int i = 0; i < 8; ++i) {
-            Prototype p;
+            ::tour::Prototype p;
             p.weight = 1.0f;
             lb.prototypes.add(p);
         }
         sys.registerLayer(lb);
-        sys.generateTile(101, TileID{0, 0, 0}, deps);
-        const PlacementTile* t = sys.findTile(101, TileID{0, 0, 0});
+        sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+        const ::tour::PlacementTile* t = sys.findTile(101, ::tour::TileID{0, 0, 0});
         bool inBounds = t && t->instances.size() == 2048;
         bool seen[8] = {};
         int distinct = 0;
-        for (const RenderInstance& in : t->instances) {
+        for (const ::tour::RenderInstance& in : t->instances) {
             if (in.prototypeId >= 8) {
                 inBounds = false;
                 break;
@@ -700,17 +700,17 @@ void TestOracleEdges() {
 
     // Negative tile coordinates: deterministic, non-empty, and a
     // DIFFERENT population than the origin tile (the tile id feeds the
-    // StableID lanes).
+    // ::tour::StableID lanes).
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         sys.registerLayer(MakeGridLayer(grid, 0.6f, 512));
-        const TileID neg{-3, -1, -7};
+        const ::tour::TileID neg{-3, -1, -7};
         const size_t n = sys.generateTile(101, neg, deps);
-        const size_t n0 = sys.generateTile(101, TileID{0, 0, 0}, deps);
-        const PlacementTile* a = sys.findTile(101, neg);
+        const size_t n0 = sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+        const ::tour::PlacementTile* a = sys.findTile(101, neg);
         const size_t nAgain = sys.generateTile(101, neg, deps);
-        const PlacementTile* b = sys.findTile(101, neg);
+        const ::tour::PlacementTile* b = sys.findTile(101, neg);
         bool identical = a && b && a->instances.size() == b->instances.size();
         if (identical) {
             for (size_t i = 0; i < a->instances.size(); ++i)
@@ -724,7 +724,7 @@ void TestOracleEdges() {
         Check(n > 0, "place.edge.negative-tile-nonempty");
         Check(identical, "place.edge.negative-tile-regen-identical");
         Check(a->instances[0].stableLow !=
-                      sys.findTile(101, TileID{0, 0, 0})->instances[0].stableLow ||
+                      sys.findTile(101, ::tour::TileID{0, 0, 0})->instances[0].stableLow ||
                   n != n0,
               "place.edge.tile-id-separates");
     }
@@ -732,31 +732,31 @@ void TestOracleEdges() {
     // Multiple adjacent tiles in one system: all resident, none empty at
     // full density, and the aggregate is the per-tile sum.
     {
-        GridDomain grid;
-        PlacementSystem sys;
+        ::tour::GridDomain grid;
+        ::tour::PlacementSystem sys;
         sys.registerLayer(MakeGridLayer(grid, 1.0f, 128));
         size_t total = 0;
         for (int32_t x = -1; x <= 1; ++x)
             for (int32_t z = -1; z <= 1; ++z)
-                total += sys.generateTile(101, TileID{x, 0, z}, deps);
+                total += sys.generateTile(101, ::tour::TileID{x, 0, z}, deps);
         Check(sys.residentTileCount() == 9 && total == 9 * 128, "place.edge.multi-tile-aggregate");
         Check(sys.residentInstanceCount(101) == total, "place.edge.multi-tile-instance-count");
     }
 }
 
 void TestMinDistance() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.cellsX = 32;
     grid.cellsZ = 32;
-    PlacementSystem sys;
+    ::tour::PlacementSystem sys;
     auto lb = MakeGridLayer(grid, 1.0f, 2048); // accept-all: maximum conflict
     lb.config.minSpacing = 4.0f;
     sys.registerLayer(lb);
-    DependencyVersions deps;
-    size_t n = sys.generateTile(101, TileID{0, 0, 0}, deps);
+    ::tour::DependencyVersions deps;
+    size_t n = sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
     Check(n > 0 && n < 2048, "place.mindist.thins");
-    const PlacementTile* t = sys.findTile(101, TileID{0, 0, 0});
+    const ::tour::PlacementTile* t = sys.findTile(101, ::tour::TileID{0, 0, 0});
     bool ok = true;
     if (t) {
         for (size_t i = 0; i < t->instances.size() && ok; ++i)
@@ -770,42 +770,42 @@ void TestMinDistance() {
     }
     Check(ok, "place.mindist.spacing-holds");
     // Deterministic across regens.
-    sys.generateTile(101, TileID{0, 0, 0}, deps);
-    Check(sys.findTile(101, TileID{0, 0, 0})->instances.size() == n, "place.mindist.regen-stable");
+    sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+    Check(sys.findTile(101, ::tour::TileID{0, 0, 0})->instances.size() == n, "place.mindist.regen-stable");
 }
 
 void TestMinDistanceVolume() {
-    using namespace smvk::placement;
+    using namespace tour;
     auto mk = [](std::vector<glm::vec3> pos) {
-        std::vector<RenderInstance> inst;
-        std::vector<StableID> ids;
+        std::vector<::tour::RenderInstance> inst;
+        std::vector<::tour::StableID> ids;
         for (size_t i = 0; i < pos.size(); ++i) {
-            RenderInstance in;
+            ::tour::RenderInstance in;
             in.position = pos[i];
             in.scale = glm::vec3(1);
             inst.push_back(in);
-            ids.push_back(MakeStableID(11, 0, TileID{}, 0, (uint32_t)i));
+            ids.push_back(::tour::MakeStableID(11, 0, ::tour::TileID{}, 0, (uint32_t)i));
         }
         return std::pair(inst, ids);
     };
     // Unbounded path: two conflicts 1m apart at spacing 4 -> one survives.
     {
         auto [inst, ids] = mk({glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(50, 0, 0)});
-        ConstraintVolume vol; // all-zero dims = unbounded
-        ApplyMinDistance(inst, ids, 4.0f, vol);
+        ::tour::ConstraintVolume vol; // all-zero dims = unbounded
+        ::tour::ApplyMinDistance(inst, ids, 4.0f, vol);
         Check(inst.size() == 2, "place.mindist.unbounded-thins");
     }
     // Bounded skip rule: outsider at the same spot as a survivor neither
     // kills nor dies.
     {
         auto [inst, ids] = mk({glm::vec3(1, 0, 1), glm::vec3(1.5f, 0, 1), glm::vec3(500, 0, 500)});
-        ConstraintVolume vol;
+        ::tour::ConstraintVolume vol;
         vol.origin = glm::vec3(0, -64, 0);
         vol.dimX = 32;
         vol.dimY = 64;
         vol.dimZ = 32;
         vol.spacing = 2.0f;
-        ApplyMinDistance(inst, ids, 2.0f, vol);
+        ::tour::ApplyMinDistance(inst, ids, 2.0f, vol);
         // Inside pair conflicts (0.5m < 2m): one dies; outsider survives.
         Check(inst.size() == 2, "place.mindist.skip-survives");
         bool outsiderKept = false;
@@ -827,9 +827,9 @@ void TestMinDistanceVolume() {
                              glm::vec3(30, 0, 0),
                              glm::vec3(1, 0, 0),
                              glm::vec3(0, 0, 0)});
-        ConstraintVolume vol;
-        ApplyMinDistance(a, aids, 4.0f, vol);
-        ApplyMinDistance(b, bids, 4.0f, vol);
+        ::tour::ConstraintVolume vol;
+        ::tour::ApplyMinDistance(a, aids, 4.0f, vol);
+        ::tour::ApplyMinDistance(b, bids, 4.0f, vol);
         // Same survivor POSITION set regardless of input order (priorities
         // ride the StableIDs, which were built per-position above... note
         // ids differ per order here, so only assert spacing + determinism).
@@ -851,48 +851,48 @@ void TestMinDistanceVolume() {
 }
 
 void TestTileCache() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.cellsX = 4;
     grid.cellsZ = 4;
-    PlacementSystem sys;
+    ::tour::PlacementSystem sys;
     sys.registerLayer(MakeGridLayer(grid, 0.9f, 128));
-    DependencyVersions deps;
-    sys.generateTile(101, TileID{0, 0, 0}, deps);
-    sys.generateTile(101, TileID{1, 0, 0}, deps);
-    sys.generateTile(101, TileID{2, 0, 0}, deps);
+    ::tour::DependencyVersions deps;
+    sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
+    sys.generateTile(101, ::tour::TileID{1, 0, 0}, deps);
+    sys.generateTile(101, ::tour::TileID{2, 0, 0}, deps);
     Check(sys.residentTileCount() == 3, "place.cache.three-resident");
     Check(sys.residentInstanceCount(101) > 0, "place.cache.instances-counted");
     sys.invalidateLayer(101);
-    Check(sys.findTile(101, TileID{0, 0, 0})->state == TileState::Dirty,
+    Check(sys.findTile(101, ::tour::TileID{0, 0, 0})->state == ::tour::TileState::Dirty,
           "place.cache.invalidate-dirty");
-    sys.generateTile(101, TileID{0, 0, 0}, deps); // refresh clears dirty
-    Check(sys.findTile(101, TileID{0, 0, 0})->state == TileState::Resident,
+    sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps); // refresh clears dirty
+    Check(sys.findTile(101, ::tour::TileID{0, 0, 0})->state == ::tour::TileState::Resident,
           "place.cache.refresh-resident");
     sys.evictBeyond(1);
     Check(sys.residentTileCount() == 1, "place.cache.evict-budget");
 }
 
 void TestTransientDraws() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(0, 0, 0);
     grid.extent = glm::vec2(64, 64);
     grid.cellsX = 8;
     grid.cellsZ = 8;
-    PlacementSystem sys;
+    ::tour::PlacementSystem sys;
     sys.registerLayer(MakeGridLayer(grid, 1.0f, 256));
-    DependencyVersions deps;
-    sys.generateTile(101, TileID{0, 0, 0}, deps);
+    ::tour::DependencyVersions deps;
+    sys.generateTile(101, ::tour::TileID{0, 0, 0}, deps);
     size_t total = sys.residentInstanceCount(101);
-    std::vector<TransientDraw> all;
+    std::vector<::tour::TransientDraw> all;
     sys.pushVisibleDraws(101, nullptr, all); // no cull: everything
     Check(all.size() == total, "place.draws.no-cull-all");
-    std::vector<TransientDraw> none;
+    std::vector<::tour::TransientDraw> none;
     sys.pushVisibleDraws(101, [](const glm::vec3&, float) { return false; }, none);
     Check(none.empty(), "place.draws.full-cull-empty");
     // Half-space cull keeps a strict subset with matching prototype IDs.
-    std::vector<TransientDraw> half;
+    std::vector<::tour::TransientDraw> half;
     sys.pushVisibleDraws(101, [](const glm::vec3& c, float) { return c.x < 32.0f; }, half);
     Check(!half.empty() && half.size() < all.size(), "place.draws.partial-cull");
     bool protoOk = true;
@@ -905,44 +905,44 @@ void TestTransientDraws() {
 }
 
 void TestGpuPushAbi() {
-    using namespace smvk::placement;
-    Check(sizeof(PlacementTilePush) == 208, "place.gpu.push-208B");
-    Check(offsetof(PlacementTilePush, candidateCount) == 28, "place.gpu.count-offset");
-    Check(offsetof(PlacementTilePush, gridOrigin) == 48, "place.gpu.grid-offset");
-    Check(offsetof(PlacementTilePush, densityScale) == 80, "place.gpu.density-scale-offset");
-    Check(offsetof(PlacementTilePush, weightsA) == 112, "place.gpu.weights-offset");
-    Check(offsetof(PlacementTilePush, instrBDA) == 144, "place.gpu.instr-bda-offset");
-    Check(offsetof(PlacementTilePush, instrCount) == 152, "place.gpu.instr-count-offset");
-    Check(offsetof(PlacementTilePush, acceptIndex) == 156, "place.gpu.accept-offset");
-    Check(offsetof(PlacementTilePush, ecoBDA) == 168, "place.gpu.eco-bda-offset");
-    Check(offsetof(PlacementTilePush, ecoChannels) == 184, "place.gpu.eco-channels-offset");
-    Check(sizeof(GpuFieldInstr) == 32, "place.gpu.instr-32B");
-    Check(offsetof(GpuFieldInstr, params) == 16, "place.gpu.instr-params-offset");
-    Check(PlacementDispatchGroups(64) == 1, "place.gpu.dispatch-exact");
-    Check(PlacementDispatchGroups(65) == 2, "place.gpu.dispatch-roundup");
-    Check(PlacementDispatchGroups(4096) == 64, "place.gpu.dispatch-4k");
+    using namespace tour;
+    Check(sizeof(::tour::PlacementTilePush) == 208, "place.gpu.push-208B");
+    Check(offsetof(::tour::PlacementTilePush, candidateCount) == 28, "place.gpu.count-offset");
+    Check(offsetof(::tour::PlacementTilePush, gridOrigin) == 48, "place.gpu.grid-offset");
+    Check(offsetof(::tour::PlacementTilePush, densityScale) == 80, "place.gpu.density-scale-offset");
+    Check(offsetof(::tour::PlacementTilePush, weightsA) == 112, "place.gpu.weights-offset");
+    Check(offsetof(::tour::PlacementTilePush, instrBDA) == 144, "place.gpu.instr-bda-offset");
+    Check(offsetof(::tour::PlacementTilePush, instrCount) == 152, "place.gpu.instr-count-offset");
+    Check(offsetof(::tour::PlacementTilePush, acceptIndex) == 156, "place.gpu.accept-offset");
+    Check(offsetof(::tour::PlacementTilePush, ecoBDA) == 168, "place.gpu.eco-bda-offset");
+    Check(offsetof(::tour::PlacementTilePush, ecoChannels) == 184, "place.gpu.eco-channels-offset");
+    Check(sizeof(::tour::GpuFieldInstr) == 32, "place.gpu.instr-32B");
+    Check(offsetof(::tour::GpuFieldInstr, params) == 16, "place.gpu.instr-params-offset");
+    Check(::tour::PlacementDispatchGroups(64) == 1, "place.gpu.dispatch-exact");
+    Check(::tour::PlacementDispatchGroups(65) == 2, "place.gpu.dispatch-roundup");
+    Check(::tour::PlacementDispatchGroups(4096) == 64, "place.gpu.dispatch-4k");
 }
 
 void TestOverrides() {
-    using namespace smvk::placement;
+    using namespace tour;
     // Three instances with known IDs; move one, delete one, swap one's proto.
-    std::vector<RenderInstance> inst(3);
-    std::vector<StableID> ids;
+    std::vector<::tour::RenderInstance> inst(3);
+    std::vector<::tour::StableID> ids;
     for (int i = 0; i < 3; ++i) {
         inst[i].position = glm::vec3((float)i, 0, 0);
         inst[i].prototypeId = 0;
-        ids.push_back(MakeStableID(1, 0, TileID{}, 0, (uint32_t)i));
+        ids.push_back(::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, (uint32_t)i));
     }
-    OverrideLayer layer;
-    PlacementOverride mv;
+    ::tour::OverrideLayer layer;
+    ::tour::PlacementOverride mv;
     mv.target = ids[0];
     mv.position = glm::vec3(99, 0, 0);
     layer.set(mv);
-    PlacementOverride del;
+    ::tour::PlacementOverride del;
     del.target = ids[1];
     del.deleted = true;
     layer.set(del);
-    PlacementOverride sw;
+    ::tour::PlacementOverride sw;
     sw.target = ids[2];
     sw.prototype = 5;
     layer.set(sw);
@@ -950,34 +950,34 @@ void TestOverrides() {
     layer.apply(inst, ids);
     Check(inst.size() == 2 && ids.size() == 2, "place.override.delete-compacts");
     Check(inst[0].position.x == 99.0f, "place.override.move");
-    Check(ids[0] == MakeStableID(1, 0, TileID{}, 0, 0), "place.override.keeps-stable-id");
+    Check(ids[0] == ::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 0), "place.override.keeps-stable-id");
     Check(inst[1].prototypeId == 5, "place.override.proto-swap");
-    // Regen safety: override addresses the same StableID after regen because
+    // Regen safety: override addresses the same ::tour::StableID after regen because
     // IDs derive from seed/node/tile/prim/index, not array position.
-    Check(ids[1] == MakeStableID(1, 0, TileID{}, 0, 2), "place.override.regen-safe");
+    Check(ids[1] == ::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 2), "place.override.regen-safe");
     // Empty layer is a no-op.
-    OverrideLayer empty;
+    ::tour::OverrideLayer empty;
     size_t n = inst.size();
     empty.apply(inst, ids);
     Check(inst.size() == n, "place.override.empty-noop");
 }
 
 void TestOverrideAllAttrs() {
-    using namespace smvk::placement;
-    // Every mutable RenderInstance field is overridable through one
+    using namespace tour;
+    // Every mutable ::tour::RenderInstance field is overridable through one
     // exact rule: position, yaw, scale, prototypeId AND customB.
     // (stableLow is identity, deliberately not overridable.)
-    std::vector<RenderInstance> inst(1);
-    std::vector<StableID> ids;
+    std::vector<::tour::RenderInstance> inst(1);
+    std::vector<::tour::StableID> ids;
     inst[0].position = glm::vec3(1, 2, 3);
-    inst[0].rotation = QuatFromYaw(0.25f);
+    inst[0].rotation = ::tour::QuatFromYaw(0.25f);
     inst[0].scale = glm::vec3(1);
     inst[0].prototypeId = 0;
     inst[0].customB = 7;
     inst[0].stableLow = 1234;
-    ids.push_back(MakeStableID(1, 0, TileID{}, 0, 0));
-    OverrideLayer layer;
-    PlacementOverride o;
+    ids.push_back(::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 0));
+    ::tour::OverrideLayer layer;
+    ::tour::PlacementOverride o;
     o.target = ids[0];
     o.position = glm::vec3(9, 8, 7);
     o.yaw = 1.5f;
@@ -988,37 +988,37 @@ void TestOverrideAllAttrs() {
     layer.apply(inst, ids);
     Check(inst.size() == 1, "place.override-all.kept");
     Check(inst[0].position == glm::vec3(9, 8, 7), "place.override-all.position");
-    Check(inst[0].rotation == QuatFromYaw(1.5f), "place.override-all.yaw");
+    Check(inst[0].rotation == ::tour::QuatFromYaw(1.5f), "place.override-all.yaw");
     Check(inst[0].scale == glm::vec3(2, 3, 4), "place.override-all.scale");
     Check(inst[0].prototypeId == 11, "place.override-all.proto");
     Check(inst[0].customB == 99, "place.override-all.customB");
     Check(inst[0].stableLow == 1234, "place.override-all.stableLow-kept");
-    Check(ids[0] == MakeStableID(1, 0, TileID{}, 0, 0), "place.override-all.id-kept");
+    Check(ids[0] == ::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 0), "place.override-all.id-kept");
 }
 
 namespace {
-std::pair<std::vector<smvk::placement::RenderInstance>, std::vector<smvk::placement::StableID>>
+std::pair<std::vector<tour::RenderInstance>, std::vector<tour::StableID>>
 MakeOverrideTile() {
-    using namespace smvk::placement;
-    std::vector<RenderInstance> inst(3);
-    std::vector<StableID> ids;
+    using namespace tour;
+    std::vector<::tour::RenderInstance> inst(3);
+    std::vector<::tour::StableID> ids;
     for (int i = 0; i < 3; ++i) {
         inst[i].position = glm::vec3((float)i, 0, 0);
         inst[i].prototypeId = 0;
         inst[i].customB = (uint32_t)i;
-        ids.push_back(MakeStableID(77, 5, TileID{}, 0, (uint32_t)i));
+        ids.push_back(::tour::MakeStableID(77, 5, ::tour::TileID{}, 0, (uint32_t)i));
     }
     return {inst, ids};
 }
 } // namespace
 
 void TestOverrideNodeFilter() {
-    using namespace smvk::placement;
+    using namespace tour;
     // Scoped bulk rule: only tiles from (seed 77, node 5) are touched.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride nr;
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride nr;
         nr.scope.graphSeed = 77;
         nr.scope.nodeId = 5;
         nr.scale = glm::vec3(3.0f);
@@ -1036,8 +1036,8 @@ void TestOverrideNodeFilter() {
     // Wrong seed / wrong node: no touch.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride nr;
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride nr;
         nr.scope.graphSeed = 77;
         nr.scope.nodeId = 5;
         nr.prototype = 4;
@@ -1049,16 +1049,16 @@ void TestOverrideNodeFilter() {
     // Later bulk rules win; exact rules win over all bulk rules.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride a;
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride a;
         a.scope.nodeId = 5;
         a.prototype = 1;
-        NodeOverride b;
+        ::tour::NodeOverride b;
         b.scope.nodeId = 5;
         b.prototype = 2;
         layer.addNodeRule(a);
         layer.addNodeRule(b);
-        PlacementOverride exact;
+        ::tour::PlacementOverride exact;
         exact.target = ids[0];
         exact.prototype = 9;
         layer.set(exact);
@@ -1069,19 +1069,19 @@ void TestOverrideNodeFilter() {
     // Global (unscoped) bulk rules apply even through the legacy call.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride g; // empty scope = every tile
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride g; // empty scope = every tile
         g.yaw = 0.5f;
         layer.addNodeRule(g);
         layer.apply(inst, ids);
-        Check(inst[0].rotation == QuatFromYaw(0.5f) && inst[2].rotation == QuatFromYaw(0.5f),
+        Check(inst[0].rotation == ::tour::QuatFromYaw(0.5f) && inst[2].rotation == ::tour::QuatFromYaw(0.5f),
               "place.override-node.global-legacy");
     }
     // Bulk delete clears the scope; exact delete still works.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride del;
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride del;
         del.scope.nodeId = 5;
         del.deleted = true;
         layer.addNodeRule(del);
@@ -1094,11 +1094,11 @@ void TestOverrideNodeFilter() {
     // clear() drops exact and bulk rules together.
     {
         auto [inst, ids] = MakeOverrideTile();
-        OverrideLayer layer;
-        NodeOverride g;
+        ::tour::OverrideLayer layer;
+        ::tour::NodeOverride g;
         g.prototype = 3;
         layer.addNodeRule(g);
-        PlacementOverride exact;
+        ::tour::PlacementOverride exact;
         exact.target = ids[0];
         exact.prototype = 8;
         layer.set(exact);
@@ -1110,88 +1110,88 @@ void TestOverrideNodeFilter() {
 }
 
 void TestExclusions() {
-    using namespace smvk::placement;
-    std::vector<RenderInstance> inst(4);
-    std::vector<StableID> ids;
+    using namespace tour;
+    std::vector<::tour::RenderInstance> inst(4);
+    std::vector<::tour::StableID> ids;
     for (int i = 0; i < 4; ++i) {
         inst[i].position = glm::vec3((float)(i * 10), 0, 0);
-        ids.push_back(MakeStableID(2, 0, TileID{}, 0, (uint32_t)i));
+        ids.push_back(::tour::MakeStableID(2, 0, ::tour::TileID{}, 0, (uint32_t)i));
     }
     // Disc at x=10 r=6 kills instance 1 only (x=0,20,30 survive).
-    size_t kept = ApplyExclusions(inst, ids, {ExclusionDisc{glm::vec2(10, 0), 6.0f}});
+    size_t kept = ::tour::ApplyExclusions(inst, ids, {::tour::ExclusionDisc{glm::vec2(10, 0), 6.0f}});
     Check(kept == 3, "place.excl.disc-kills-one");
     Check(inst[1].position.x == 20.0f, "place.excl.compact-order");
-    Check(ids[1] == MakeStableID(2, 0, TileID{}, 0, 2), "place.excl.ids-track");
-    Check(ApplyExclusions(inst, ids, {}) == 3, "place.excl.empty-noop");
+    Check(ids[1] == ::tour::MakeStableID(2, 0, ::tour::TileID{}, 0, 2), "place.excl.ids-track");
+    Check(::tour::ApplyExclusions(inst, ids, {}) == 3, "place.excl.empty-noop");
 }
 
 void TestCacheRoundTrip() {
-    using namespace smvk::placement;
-    std::vector<RenderInstance> inst(2);
-    std::vector<StableID> ids;
+    using namespace tour;
+    std::vector<::tour::RenderInstance> inst(2);
+    std::vector<::tour::StableID> ids;
     inst[0].position = glm::vec3(1, 2, 3);
     inst[0].prototypeId = 4;
     inst[0].stableLow = 77;
-    ids.push_back(MakeStableID(3, 1, TileID{5, 0, 6}, 0, 0));
-    ids.push_back(MakeStableID(3, 1, TileID{5, 0, 6}, 0, 1));
-    TileID t{5, 0, 6};
-    auto blob = SerializeCache(0xAAAA, 0xBBBB, t, inst, ids);
+    ids.push_back(::tour::MakeStableID(3, 1, ::tour::TileID{5, 0, 6}, 0, 0));
+    ids.push_back(::tour::MakeStableID(3, 1, ::tour::TileID{5, 0, 6}, 0, 1));
+    ::tour::TileID t{5, 0, 6};
+    auto blob = ::tour::SerializeCache(0xAAAA, 0xBBBB, t, inst, ids);
     Check(!blob.empty(), "place.cache.serialize");
-    std::vector<RenderInstance> out;
-    std::vector<StableID> outIds;
-    Check(DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBB, t, out, outIds),
+    std::vector<::tour::RenderInstance> out;
+    std::vector<::tour::StableID> outIds;
+    Check(::tour::DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBB, t, out, outIds),
           "place.cache.deserialize-ok");
     Check(out.size() == 2 && out[0].position == glm::vec3(1, 2, 3) && out[0].prototypeId == 4 &&
               outIds[0] == ids[0],
           "place.cache.bit-roundtrip");
     // Stale keys rejected: wrong graph hash, resource hash, tile, truncation.
-    Check(!DeserializeCache(blob.data(), blob.size(), 0xAAAB, 0xBBBB, t, out, outIds),
+    Check(!::tour::DeserializeCache(blob.data(), blob.size(), 0xAAAB, 0xBBBB, t, out, outIds),
           "place.cache.graph-mismatch");
-    Check(!DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBC, t, out, outIds),
+    Check(!::tour::DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBC, t, out, outIds),
           "place.cache.resource-mismatch");
-    Check(!DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBB, TileID{0, 0, 0}, out, outIds),
+    Check(!::tour::DeserializeCache(blob.data(), blob.size(), 0xAAAA, 0xBBBB, ::tour::TileID{0, 0, 0}, out, outIds),
           "place.cache.tile-mismatch");
-    Check(!DeserializeCache(blob.data(), blob.size() - 1, 0xAAAA, 0xBBBB, t, out, outIds),
+    Check(!::tour::DeserializeCache(blob.data(), blob.size() - 1, 0xAAAA, 0xBBBB, t, out, outIds),
           "place.cache.truncation-rejected");
-    Check(!DeserializeCache(nullptr, 0, 0xAAAA, 0xBBBB, t, out, outIds),
+    Check(!::tour::DeserializeCache(nullptr, 0, 0xAAAA, 0xBBBB, t, out, outIds),
           "place.cache.null-rejected");
-    uint64_t k = HashCombine64(HashCombine64(0, 0xAAAA), 0xBBBB);
+    uint64_t k = ::tour::HashCombine64(::tour::HashCombine64(0, 0xAAAA), 0xBBBB);
     Check(k != 0, "place.cache.key-combines");
 }
 
 void TestPhysicsQuery() {
-    using namespace smvk::placement;
-    PrototypeTable protos;
-    Prototype tree;
+    using namespace tour;
+    ::tour::PrototypeTable protos;
+    ::tour::Prototype tree;
     tree.assetUri = "tree";
     tree.collisionRadius = 1.0f;
     protos.add(tree);
-    std::vector<RenderInstance> inst(2);
+    std::vector<::tour::RenderInstance> inst(2);
     inst[0].position = glm::vec3(0, 0, 10);
     inst[0].scale = glm::vec3(1);
     inst[1].position = glm::vec3(0, 0, 20);
     inst[1].scale = glm::vec3(1);
-    std::vector<StableID> ids = {MakeStableID(4, 0, TileID{}, 0, 0),
-                                 MakeStableID(4, 0, TileID{}, 0, 1)};
-    PlacementQuerySource src{&inst, &ids, &protos, 0.5f};
-    auto hit = RaycastPlacements(src, glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), 100.0f);
+    std::vector<::tour::StableID> ids = {::tour::MakeStableID(4, 0, ::tour::TileID{}, 0, 0),
+                                 ::tour::MakeStableID(4, 0, ::tour::TileID{}, 0, 1)};
+    ::tour::PlacementQuerySource src{&inst, &ids, &protos, 0.5f};
+    auto hit = ::tour::RaycastPlacements(src, glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), 100.0f);
     Check(hit.has_value(), "place.phys.ray-hit");
     if (hit) {
         Check(hit->id == ids[0], "place.phys.ray-nearest");
         Check(hit->distance < 10.0f && hit->distance > 8.0f, "place.phys.ray-t");
     }
-    auto miss = RaycastPlacements(src, glm::vec3(0, 0, 0), glm::vec3(0, 1, 0), 100.0f);
+    auto miss = ::tour::RaycastPlacements(src, glm::vec3(0, 0, 0), glm::vec3(0, 1, 0), 100.0f);
     Check(!miss.has_value(), "place.phys.ray-miss");
-    auto box = QueryPlacementsAABB(src, glm::vec3(-2, -2, 8), glm::vec3(2, 2, 12));
+    auto box = ::tour::QueryPlacementsAABB(src, glm::vec3(-2, -2, 8), glm::vec3(2, 2, 12));
     Check(box.size() == 1 && box[0].id == ids[0], "place.phys.aabb-one");
-    auto boxAll = QueryPlacementsAABB(src, glm::vec3(-50, -50, -50), glm::vec3(50, 50, 50));
+    auto boxAll = ::tour::QueryPlacementsAABB(src, glm::vec3(-50, -50, -50), glm::vec3(50, 50, 50));
     Check(boxAll.size() == 2, "place.phys.aabb-all");
 }
 
 void TestPromotion() {
-    using namespace smvk::placement;
-    PromotionRegistry reg;
-    StableID id = MakeStableID(5, 0, TileID{}, 0, 9);
+    using namespace tour;
+    ::tour::PromotionRegistry reg;
+    ::tour::StableID id = ::tour::MakeStableID(5, 0, ::tour::TileID{}, 0, 9);
     Check(!reg.isSuppressed(id), "place.promo.clean");
     Check(reg.promote(id, 1001) == 1001, "place.promo.promote");
     Check(reg.isSuppressed(id), "place.promo.suppressed");
@@ -1207,36 +1207,36 @@ void TestPromotion() {
 }
 
 void TestPushBridge() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(10, 2, 30);
     grid.extent = glm::vec2(64, 64);
     grid.cellsX = 16;
     grid.cellsZ = 8;
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 7;
     lb.program.graphSeed = 0x123456789ABCull;
     lb.program.nodeId = 3;
     // PR02: a COMPOUND program (noise * slope, no const extraction) — the
     // kernels evaluate the actual SSA; the push carries the program view.
-    lb.program.instrs = {FieldInstr{.op = FieldOp::Noise2, .params = {0.02f, 0.0f, 0.0f, 0.0f}},
-                         FieldInstr{.op = FieldOp::SlopeMask, .params = {10.0f, 40.0f, 0.0f, 0.0f}},
-                         FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1}};
+    lb.program.instrs = {::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.02f, 0.0f, 0.0f, 0.0f}},
+                         ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {10.0f, 40.0f, 0.0f, 0.0f}},
+                         ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1}};
     lb.program.acceptIndex = 2;
     lb.config.densityScale = 1.5f;
-    lb.domainKind = DomainKind::Grid;
+    lb.domainKind = ::tour::DomainKind::Grid;
     lb.grid = &grid;
     lb.config.candidatesPerTile = 2048;
-    Prototype oak;
+    ::tour::Prototype oak;
     oak.weight = 3.0f;
-    Prototype pine;
+    ::tour::Prototype pine;
     pine.weight = 1.0f;
     lb.prototypes.add(oak);
     lb.prototypes.add(pine);
-    PlacementProgramView view{0x3000, 3, 2};
-    PlacementEcoView ecoView{}; // no mask: this program uses none
-    PlacementTilePush push;
-    Check(PlacementPass::BuildTilePush(lb, TileID{1, 2, 3}, view, ecoView, 0x1000, 0x2000, push),
+    ::tour::PlacementProgramView view{0x3000, 3, 2};
+    ::tour::PlacementEcoView ecoView{}; // no mask: this program uses none
+    ::tour::PlacementTilePush push;
+    Check(::tour::PlacementPass::BuildTilePush(lb, ::tour::TileID{1, 2, 3}, view, ecoView, 0x1000, 0x2000, push),
           "place.bridge.build-ok");
     Check(push.seedLo == 0x56789ABCul && push.seedHi == 0x1234u, "place.bridge.seed-split");
     Check(push.nodeId == 3 && push.candidateCount == 2048, "place.bridge.ids");
@@ -1252,48 +1252,48 @@ void TestPushBridge() {
           "place.bridge.weights");
     lb.config.slopeToRock = true;
     lb.config.slopeThresholdDeg = 37.0f;
-    Check(PlacementPass::BuildTilePush(lb, TileID{}, view, ecoView, 0x1000, 0x2000, push) &&
+    Check(::tour::PlacementPass::BuildTilePush(lb, ::tour::TileID{}, view, ecoView, 0x1000, 0x2000, push) &&
               push.slopeToRock == 1 && push.slopeThresholdDeg == 37.0f,
           "place.bridge.slope-rule-upload");
     lb.config.slopeToRock = false;
     Check(push.outInstances == 0x1000 && push.outCount == 0x2000, "place.bridge.bda");
     // An empty program view refuses honestly (invalid-for-GPU layers run
     // the CPU oracle — never a silent approximation).
-    Check(!PlacementPass::BuildTilePush(lb, TileID{}, PlacementProgramView{}, ecoView, 0, 0, push),
+    Check(!::tour::PlacementPass::BuildTilePush(lb, ::tour::TileID{}, ::tour::PlacementProgramView{}, ecoView, 0, 0, push),
           "place.bridge.no-program-refuses");
     // A program that READS the painted layer refuses without a mask.
     {
-        EcotopeMaskData eco; // 2 channels, minimal valid grid
+        ::tour::EcotopeMaskData eco; // 2 channels, minimal valid grid
         eco.width = 8;
         eco.height = 8;
         eco.channels = 2;
         eco.weights.assign(2 * 64, 0.5f);
         auto ecoLb = lb;
         ecoLb.ecotope = &eco;
-        ecoLb.program.instrs = {FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}}};
+        ecoLb.program.instrs = {::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}}};
         ecoLb.program.acceptIndex = 0;
-        Check(!PlacementPass::BuildTilePush(ecoLb, TileID{}, view, PlacementEcoView{}, 0, 0, push),
+        Check(!::tour::PlacementPass::BuildTilePush(ecoLb, ::tour::TileID{}, view, ::tour::PlacementEcoView{}, 0, 0, push),
               "place.bridge.eco-without-mask-refuses");
-        PlacementEcoView okEco{0x777, 8, 8, 2, 0, 0, 1, 1};
-        Check(PlacementPass::BuildTilePush(ecoLb, TileID{}, view, okEco, 0, 0, push) &&
+        ::tour::PlacementEcoView okEco{0x777, 8, 8, 2, 0, 0, 1, 1};
+        Check(::tour::PlacementPass::BuildTilePush(ecoLb, ::tour::TileID{}, view, okEco, 0, 0, push) &&
                   push.ecoBDA == 0x777 && push.ecoChannels == 2 && push.ecoW == 8 && push.ecoH == 8,
               "place.bridge.eco-tail-filled");
         // The layer's own mask binding is part of the gate.
         auto unbound = ecoLb;
         unbound.ecotope = nullptr;
-        Check(!PlacementPass::BuildTilePush(unbound, TileID{}, view, okEco, 0, 0, push),
+        Check(!::tour::PlacementPass::BuildTilePush(unbound, ::tour::TileID{}, view, okEco, 0, 0, push),
               "place.bridge.eco-layer-unbound-refuses");
     }
     // Mesh layer (no kernel for the grid push) refuses honestly.
-    PlacementSystem::LayerBinding mlb = lb;
-    mlb.domainKind = DomainKind::MeshSurface;
+    ::tour::PlacementSystem::LayerBinding mlb = lb;
+    mlb.domainKind = ::tour::DomainKind::MeshSurface;
     mlb.grid = nullptr;
-    Check(!PlacementPass::BuildTilePush(mlb, TileID{}, view, ecoView, 0, 0, push),
+    Check(!::tour::PlacementPass::BuildTilePush(mlb, ::tour::TileID{}, view, ecoView, 0, 0, push),
           "place.bridge.mesh-refuses");
     // Empty prototype table -> single default weight.
-    PlacementSystem::LayerBinding elb = lb;
+    ::tour::PlacementSystem::LayerBinding elb = lb;
     elb.prototypes.clear();
-    Check(PlacementPass::BuildTilePush(elb, TileID{}, view, ecoView, 0, 0, push) &&
+    Check(::tour::PlacementPass::BuildTilePush(elb, ::tour::TileID{}, view, ecoView, 0, 0, push) &&
               push.protoCount == 1 && push.weightsA.x == 1.0f,
           "place.bridge.empty-proto");
 }
@@ -1301,159 +1301,159 @@ void TestPushBridge() {
 // PR02: the GPU-program gate — validation refusals are the difference
 // between a loud CPU fallback and a silently mis-evaluated forest.
 void TestProgramValidation() {
-    using namespace smvk::placement;
+    using namespace tour;
     // A valid compound program (every op class): passes.
     {
-        PlacementProgram p;
+        ::tour::PlacementProgram p;
         p.instrs = {
-            FieldInstr{.op = FieldOp::Noise2, .params = {0.02f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {10, 40, 0, 0}},
-            FieldInstr{.op = FieldOp::AltitudeMask, .params = {0, 5, 15, 25}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
-            FieldInstr{.op = FieldOp::Mul, .a = 3, .b = 2},
-            FieldInstr{.op = FieldOp::Remap, .a = 4, .params = {0, 1, 0.1f, 0.9f}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.02f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {10, 40, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::AltitudeMask, .params = {0, 5, 15, 25}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 3, .b = 2},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Remap, .a = 4, .params = {0, 1, 0.1f, 0.9f}},
         };
         p.acceptIndex = 5;
         const char* err = nullptr;
-        Check(ValidateProgramForGpu(p, err) && err == nullptr, "place.prog.valid-compound");
+        Check(::tour::ValidateProgramForGpu(p, err) && err == nullptr, "place.prog.valid-compound");
     }
     // Empty program refuses.
     {
-        PlacementProgram p;
+        ::tour::PlacementProgram p;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err) && err != nullptr, "place.prog.empty-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err) && err != nullptr, "place.prog.empty-refuses");
     }
     // Instruction cap.
     {
-        PlacementProgram p;
-        p.instrs.assign(kPlacementMaxFieldInstrs + 1, OpConst(0.5f));
+        ::tour::PlacementProgram p;
+        p.instrs.assign(::tour::kPlacementMaxFieldInstrs + 1, ::tour::OpConst(0.5f));
         p.acceptIndex = 0;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err) && err != nullptr, "place.prog.instr-cap-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err) && err != nullptr, "place.prog.instr-cap-refuses");
     }
     // acceptIndex out of range.
     {
-        PlacementProgram p;
-        p.instrs = {OpConst(0.5f)};
+        ::tour::PlacementProgram p;
+        p.instrs = {::tour::OpConst(0.5f)};
         p.acceptIndex = 1;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err), "place.prog.accept-oob-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.accept-oob-refuses");
     }
     // SSA violations: forward/self references refuse.
     {
-        PlacementProgram p;
-        p.instrs = {OpConst(0.5f), FieldInstr{.op = FieldOp::Mul, .a = 1, .b = 0}}; // a == i (self)
+        ::tour::PlacementProgram p;
+        p.instrs = {::tour::OpConst(0.5f), ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 1, .b = 0}}; // a == i (self)
         p.acceptIndex = 1;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err), "place.prog.ssa-self-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.ssa-self-refuses");
         p.instrs[1].a = 2; // forward
-        Check(!ValidateProgramForGpu(p, err), "place.prog.ssa-forward-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.ssa-forward-refuses");
         p.instrs[1].a = 0;
         p.instrs[1].b = 5; // forward b
-        Check(!ValidateProgramForGpu(p, err), "place.prog.ssa-forward-b-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.ssa-forward-b-refuses");
     }
     // Unknown opcode refuses (no HLSL evaluator form).
     {
-        PlacementProgram p;
-        p.instrs = {OpConst(0.5f)};
-        p.instrs[0].op = static_cast<FieldOp>(18);
+        ::tour::PlacementProgram p;
+        p.instrs = {::tour::OpConst(0.5f)};
+        p.instrs[0].op = static_cast<::tour::FieldOp>(18);
         p.acceptIndex = 0;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err), "place.prog.unknown-op-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.unknown-op-refuses");
     }
     // EcotopeMask: the channel gate — no mask refuses, out-of-range
     // channel refuses, a valid channel passes.
     {
-        PlacementProgram p;
-        p.instrs = {FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}}};
+        ::tour::PlacementProgram p;
+        p.instrs = {::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}}};
         p.acceptIndex = 0;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, 0, err) && err != nullptr,
+        Check(!::tour::ValidateProgramForGpu(p, 0, err) && err != nullptr,
               "place.prog.eco-no-mask-refuses");
-        Check(ValidateProgramForGpu(p, 1, err), "place.prog.eco-channel0-with-1-channel-ok");
+        Check(::tour::ValidateProgramForGpu(p, 1, err), "place.prog.eco-channel0-with-1-channel-ok");
         p.instrs[0].params[0] = 1.0f; // channel 1
-        Check(ValidateProgramForGpu(p, 2, err), "place.prog.eco-channel1-with-2-channels-ok");
-        Check(!ValidateProgramForGpu(p, 1, err), "place.prog.eco-channel1-with-1-channel-refuses");
+        Check(::tour::ValidateProgramForGpu(p, 2, err), "place.prog.eco-channel1-with-2-channels-ok");
+        Check(!::tour::ValidateProgramForGpu(p, 1, err), "place.prog.eco-channel1-with-1-channel-refuses");
         p.instrs[0].params[0] = -0.5f; // negative
-        Check(!ValidateProgramForGpu(p, 2, err), "place.prog.eco-negative-channel-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, 2, err), "place.prog.eco-negative-channel-refuses");
     }
     // Non-finite constants refuse.
     {
-        PlacementProgram p;
-        p.instrs = {OpConst(0.5f)};
+        ::tour::PlacementProgram p;
+        p.instrs = {::tour::OpConst(0.5f)};
         p.instrs[0].params[2] = std::numeric_limits<float>::infinity();
         p.acceptIndex = 0;
         const char* err = nullptr;
-        Check(!ValidateProgramForGpu(p, err), "place.prog.nonfinite-refuses");
+        Check(!::tour::ValidateProgramForGpu(p, err), "place.prog.nonfinite-refuses");
     }
     // The quiet query form agrees with the diagnostic form.
     {
-        PlacementProgram ok2;
-        ok2.instrs = {OpConst(0.5f)};
+        ::tour::PlacementProgram ok2;
+        ok2.instrs = {::tour::OpConst(0.5f)};
         ok2.acceptIndex = 0;
-        Check(ProgramIsGpuEvaluable(ok2), "place.prog.quiet-valid");
-        PlacementProgram bad;
-        bad.instrs = {OpConst(0.5f)};
+        Check(::tour::ProgramIsGpuEvaluable(ok2), "place.prog.quiet-valid");
+        ::tour::PlacementProgram bad;
+        bad.instrs = {::tour::OpConst(0.5f)};
         bad.acceptIndex = 9;
-        Check(!ProgramIsGpuEvaluable(bad), "place.prog.quiet-invalid");
+        Check(!::tour::ProgramIsGpuEvaluable(bad), "place.prog.quiet-invalid");
     }
 }
 
 // From-scratch reimplementation of placement_tile.cs.hlsl's documented
 // algorithm (grid path, const density, no noise). Agreement with
-// EvaluateTile() proves the KERNEL's algorithm matches the CPU oracle;
+// ::tour::EvaluateTile() proves the KERNEL's algorithm matches the CPU oracle;
 // HLSL-vs-C++ hash bit-parity itself needs on-device readback via
-// PlacementPass::DownloadTile (exists, not runnable headless).
+// ::tour::PlacementPass::DownloadTile (exists, not runnable headless).
 void TestKernelAlgorithmParity() {
-    using namespace smvk::placement;
-    GridDomain grid;
+    using namespace tour;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(0, 0, 0);
     grid.extent = glm::vec2(64, 64);
     grid.cellsX = 16;
     grid.cellsZ = 16;
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 9;
     lb.program.graphSeed = 777;
     lb.program.nodeId = 2;
-    lb.program.instrs = {OpConst(0.45f)};
+    lb.program.instrs = {::tour::OpConst(0.45f)};
     lb.program.acceptIndex = 0;
-    lb.domainKind = DomainKind::Grid;
+    lb.domainKind = ::tour::DomainKind::Grid;
     lb.grid = &grid;
     lb.config.candidatesPerTile = 1500;
     lb.config.minScale = 0.7f;
     lb.config.maxScale = 1.3f;
-    Prototype a;
+    ::tour::Prototype a;
     a.weight = 2.0f;
-    Prototype b;
+    ::tour::Prototype b;
     b.weight = 1.0f;
-    Prototype c;
+    ::tour::Prototype c;
     c.weight = 1.0f;
     lb.prototypes.add(a);
     lb.prototypes.add(b);
     lb.prototypes.add(c);
 
-    auto oracle = EvaluateTile(lb, TileID{4, 0, 5});
+    auto oracle = ::tour::EvaluateTile(lb, ::tour::TileID{4, 0, 5});
 
     // Kernel mirror (same steps as mainCS, written independently).
-    std::vector<RenderInstance> mirror;
+    std::vector<::tour::RenderInstance> mirror;
     const uint32_t N = lb.config.candidatesPerTile;
     for (uint32_t i = 0; i < N; ++i) {
-        StableID id = MakeStableID(777, 2, TileID{4, 0, 5}, 0, i);
-        DomainSample s = grid.sample(id, i);
-        float q = QuantizeDensity(0.45f);
-        bool keep = (q >= 1.0f) || (Random01(id, RandomChannel::Density) < q);
+        ::tour::StableID id = ::tour::MakeStableID(777, 2, ::tour::TileID{4, 0, 5}, 0, i);
+        ::tour::DomainSample s = grid.sample(id, i);
+        float q = ::tour::QuantizeDensity(0.45f);
+        bool keep = (q >= 1.0f) || (::tour::Random01(id, ::tour::RandomChannel::Density) < q);
         if (!keep)
             continue;
-        float rv = Random01(id, RandomChannel::Variant);
+        float rv = ::tour::Random01(id, ::tour::RandomChannel::Variant);
         uint32_t proto = lb.prototypes.select(rv).value_or(0);
-        RenderInstance in;
+        ::tour::RenderInstance in;
         in.position = s.p;
-        in.rotation = QuatFromYaw(YawFromId(id));
-        float sc = UniformScaleFromId(id, 0.7f, 1.3f);
+        in.rotation = ::tour::QuatFromYaw(::tour::YawFromId(id));
+        float sc = ::tour::UniformScaleFromId(id, 0.7f, 1.3f);
         in.scale = glm::vec3(sc);
         in.prototypeId = proto;
         in.stableLow = id.w[0];
-        in.customB = i; // candidate index (mirrors EvaluateTile + mainCS)
+        in.customB = i; // candidate index (mirrors ::tour::EvaluateTile + mainCS)
         mirror.push_back(in);
     }
     bool same = oracle.size() == mirror.size();
@@ -1474,52 +1474,52 @@ void TestKernelAlgorithmParity() {
 }
 
 void TestScatterParams() {
-    using namespace smvk::placement;
-    Check(sizeof(PlacementDomainParams) == 232, "place.scatter.params-232B");
-    Check(offsetof(PlacementDomainParams, instrBDA) == 176 &&
-              offsetof(PlacementDomainParams, instrCount) == 184 &&
-              offsetof(PlacementDomainParams, acceptIndex) == 188,
+    using namespace tour;
+    Check(sizeof(::tour::PlacementDomainParams) == 232, "place.scatter.params-232B");
+    Check(offsetof(::tour::PlacementDomainParams, instrBDA) == 176 &&
+              offsetof(::tour::PlacementDomainParams, instrCount) == 184 &&
+              offsetof(::tour::PlacementDomainParams, acceptIndex) == 188,
           "place.scatter.program-tail");
-    Check(offsetof(PlacementDomainParams, slopeToRock) == 24 &&
-              offsetof(PlacementDomainParams, slopeThresholdDeg) == 212,
+    Check(offsetof(::tour::PlacementDomainParams, slopeToRock) == 24 &&
+              offsetof(::tour::PlacementDomainParams, slopeThresholdDeg) == 212,
           "place.scatter.slope-reuses-reserved-slots");
-    Check(offsetof(PlacementDomainParams, ecoBDA) == 192 &&
-              offsetof(PlacementDomainParams, ecoW) == 200 &&
-              offsetof(PlacementDomainParams, ecoChannels) == 208 &&
-              offsetof(PlacementDomainParams, ecoOX) == 216,
+    Check(offsetof(::tour::PlacementDomainParams, ecoBDA) == 192 &&
+              offsetof(::tour::PlacementDomainParams, ecoW) == 200 &&
+              offsetof(::tour::PlacementDomainParams, ecoChannels) == 208 &&
+              offsetof(::tour::PlacementDomainParams, ecoOX) == 216,
           "place.scatter.eco-tail");
-    Check(sizeof(PlacementScatterPush) == 64, "place.scatter.push-64B");
+    Check(sizeof(::tour::PlacementScatterPush) == 64, "place.scatter.push-64B");
     // The append-counter triple ABI (the capacity-guard contract).
-    Check(sizeof(PlacementCountGpu) == 16, "place.count.16B");
-    Check(offsetof(PlacementCountGpu, count) == 0 && offsetof(PlacementCountGpu, overflow) == 4 &&
-              offsetof(PlacementCountGpu, capacity) == 8,
+    Check(sizeof(::tour::PlacementCountGpu) == 16, "place.count.16B");
+    Check(offsetof(::tour::PlacementCountGpu, count) == 0 && offsetof(::tour::PlacementCountGpu, overflow) == 4 &&
+              offsetof(::tour::PlacementCountGpu, capacity) == 8,
           "place.count.fields");
-    Check(offsetof(PlacementScatterPush, params) == 16, "place.scatter.params-bda");
-    Check(offsetof(PlacementScatterPush, candidateCount) == 44, "place.scatter.count");
+    Check(offsetof(::tour::PlacementScatterPush, params) == 16, "place.scatter.params-bda");
+    Check(offsetof(::tour::PlacementScatterPush, candidateCount) == 44, "place.scatter.count");
     // Mesh mapping.
-    PlacementMeshData mesh;
+    ::tour::PlacementMeshData mesh;
     mesh.positions = {glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(0, 0, 1)};
     mesh.normals = {glm::vec3(0, 1, 0), glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)};
     mesh.indices = {0, 1, 2};
-    BuildMeshAliasTable(mesh);
-    PlacementSystem::LayerBinding mlb;
+    ::tour::BuildMeshAliasTable(mesh);
+    ::tour::PlacementSystem::LayerBinding mlb;
     mlb.programId = 21;
     mlb.program.graphSeed = 5;
-    mlb.program.instrs = {OpConst(0.7f)};
+    mlb.program.instrs = {::tour::OpConst(0.7f)};
     mlb.program.acceptIndex = 0;
-    mlb.domainKind = DomainKind::MeshSurface;
+    mlb.domainKind = ::tour::DomainKind::MeshSurface;
     mlb.mesh = &mesh;
     mlb.config.candidatesPerTile = 64;
     mlb.config.densityScale = 1.25f;
-    ScatterBDAs b{11, 22, 0, 33, 44, 55, 0};
-    PlacementProgramView view{0x500, 1, 0};
-    PlacementEcoView ecoView{}; // this program uses no mask
-    PlacementDomainParams prm;
+    ::tour::ScatterBDAs b{11, 22, 0, 33, 44, 55, 0};
+    ::tour::PlacementProgramView view{0x500, 1, 0};
+    ::tour::PlacementEcoView ecoView{}; // this program uses no mask
+    ::tour::PlacementDomainParams prm;
     Check(FillScatterParams(mlb, view, ecoView, b, prm), "place.scatter.mesh-ok");
-    Check(prm.domainKind == kPlacementScatterDomain_Mesh, "place.scatter.mesh-kind");
+    Check(prm.domainKind == ::tour::kPlacementScatterDomain_Mesh, "place.scatter.mesh-kind");
     Check(prm.triCount == 1 && prm.vertCount == 3, "place.scatter.mesh-counts");
-    Check((prm.flags & kPlacementFlag_HasNormals) != 0, "place.scatter.mesh-normals");
-    Check((prm.flags & kPlacementFlag_HasUVs) == 0, "place.scatter.mesh-no-uvs");
+    Check((prm.flags & ::tour::kPlacementFlag_HasNormals) != 0, "place.scatter.mesh-normals");
+    Check((prm.flags & ::tour::kPlacementFlag_HasUVs) == 0, "place.scatter.mesh-no-uvs");
     Check(prm.posBDA == 11 && prm.idxBDA == 33 && prm.probBDA == 44, "place.scatter.mesh-bda");
     Check(prm.densityScale == 1.25f, "place.scatter.mesh-density-scale");
     mlb.config.slopeToRock = true;
@@ -1530,30 +1530,30 @@ void TestScatterParams() {
     Check(prm.instrBDA == 0x500 && prm.instrCount == 1 && prm.acceptIndex == 0,
           "place.scatter.program-fields");
     // An empty program view refuses (explicit CPU fallback).
-    Check(!FillScatterParams(mlb, PlacementProgramView{}, ecoView, b, prm),
+    Check(!FillScatterParams(mlb, ::tour::PlacementProgramView{}, ecoView, b, prm),
           "place.scatter.no-program-refuses");
     // Heightfield mapping.
-    HeightfieldData hf;
+    ::tour::HeightfieldData hf;
     hf.width = 3;
     hf.height = 3;
     hf.origin = glm::vec3(100, 0, 200);
     hf.spacing = glm::vec2(2.0f, 2.0f);
     hf.heights.assign(9, 1.0f);
-    HeightfieldDomain hdom;
+    ::tour::HeightfieldDomain hdom;
     hdom.field = &hf;
     hdom.extentMin = glm::vec2(100, 200);
     hdom.extentMax = glm::vec2(104, 204);
-    PlacementSystem::LayerBinding hlb;
+    ::tour::PlacementSystem::LayerBinding hlb;
     hlb.program.graphSeed = 6;
-    hlb.program.instrs = {OpConst(0.4f)};
+    hlb.program.instrs = {::tour::OpConst(0.4f)};
     hlb.program.acceptIndex = 0;
-    hlb.domainKind = DomainKind::Heightfield;
+    hlb.domainKind = ::tour::DomainKind::Heightfield;
     hlb.heightfield = &hdom;
     hlb.config.candidatesPerTile = 32;
-    ScatterBDAs hb{0, 0, 0, 0, 0, 0, 77};
-    PlacementDomainParams hprm;
+    ::tour::ScatterBDAs hb{0, 0, 0, 0, 0, 0, 77};
+    ::tour::PlacementDomainParams hprm;
     Check(FillScatterParams(hlb, view, ecoView, hb, hprm), "place.scatter.hf-ok");
-    Check(hprm.domainKind == kPlacementScatterDomain_Heightfield, "place.scatter.hf-kind");
+    Check(hprm.domainKind == ::tour::kPlacementScatterDomain_Heightfield, "place.scatter.hf-kind");
     Check(hprm.hfW == 3 && hprm.hfH == 3, "place.scatter.hf-dims");
     Check(hprm.hfOX == 100.0f && hprm.hfOZ == 200.0f, "place.scatter.hf-origin");
     Check(hprm.hfSX == 2.0f && hprm.extMaxX == 104.0f, "place.scatter.hf-extent");
@@ -1564,37 +1564,37 @@ void TestScatterParams() {
               hprm.slopeThresholdDeg == 31.0f,
           "place.scatter.hf-slope-rule-upload");
     // Grid layer refuses scatter params (has its own kernel+push).
-    GridDomain grid;
-    PlacementSystem::LayerBinding glb;
-    glb.domainKind = DomainKind::Grid;
+    ::tour::GridDomain grid;
+    ::tour::PlacementSystem::LayerBinding glb;
+    glb.domainKind = ::tour::DomainKind::Grid;
     glb.grid = &grid;
-    glb.program.instrs = {OpConst(0.5f)};
+    glb.program.instrs = {::tour::OpConst(0.5f)};
     glb.program.acceptIndex = 0;
-    PlacementDomainParams gprm;
+    ::tour::PlacementDomainParams gprm;
     Check(!FillScatterParams(glb, view, ecoView, hb, gprm), "place.scatter.grid-refuses");
     // A program that READS the painted layer refuses without a mask.
     {
-        EcotopeMaskData eco; // 2 channels, minimal valid grid
+        ::tour::EcotopeMaskData eco; // 2 channels, minimal valid grid
         eco.width = 16;
         eco.height = 16;
         eco.channels = 2;
         eco.weights.assign(2 * 256, 0.5f);
         auto ecoLb = mlb;
         ecoLb.ecotope = &eco;
-        ecoLb.program.instrs = {FieldInstr{.op = FieldOp::EcotopeMask, .params = {1.0f, 0, 0, 0}}};
+        ecoLb.program.instrs = {::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {1.0f, 0, 0, 0}}};
         ecoLb.program.acceptIndex = 0;
-        PlacementDomainParams eprm;
-        Check(!FillScatterParams(ecoLb, view, PlacementEcoView{}, b, eprm),
+        ::tour::PlacementDomainParams eprm;
+        Check(!FillScatterParams(ecoLb, view, ::tour::PlacementEcoView{}, b, eprm),
               "place.scatter.eco-without-mask-refuses");
-        PlacementEcoView okEco{0x999, 16, 16, 2, 4.0f, 6.0f, 1.0f, 2.0f};
+        ::tour::PlacementEcoView okEco{0x999, 16, 16, 2, 4.0f, 6.0f, 1.0f, 2.0f};
         Check(FillScatterParams(ecoLb, view, okEco, b, eprm) && eprm.ecoBDA == 0x999 &&
                   eprm.ecoChannels == 2 && eprm.ecoW == 16 && eprm.ecoH == 16 &&
                   eprm.ecoOX == 4.0f && eprm.ecoSZ == 2.0f,
               "place.scatter.eco-tail-filled");
     }
     // Push build.
-    PlacementScatterPush push;
-    Check(BuildScatterPush(mlb, TileID{7, 0, 8}, 0xAAA, 0xBBB, 0xCCC, push),
+    ::tour::PlacementScatterPush push;
+    Check(BuildScatterPush(mlb, ::tour::TileID{7, 0, 8}, 0xAAA, 0xBBB, 0xCCC, push),
           "place.scatter.push-ok");
     Check(push.params == 0xCCC && push.outInstances == 0xAAA && push.outCount == 0xBBB,
           "place.scatter.push-bda");
@@ -1604,9 +1604,9 @@ void TestScatterParams() {
 }
 
 void TestMeshKernelParity() {
-    using namespace smvk::placement;
+    using namespace tour;
     // Independent reimplementation of placement_mesh_tile.cs.hlsl mainCS.
-    PlacementMeshData mesh;
+    ::tour::PlacementMeshData mesh;
     mesh.positions = {glm::vec3(0, 0, 0),
                       glm::vec3(10, 0, 0),
                       glm::vec3(0, 0, 10),
@@ -1614,33 +1614,33 @@ void TestMeshKernelParity() {
                       glm::vec3(21, 0, 0),
                       glm::vec3(20, 0, 1)};
     mesh.indices = {0, 1, 2, 3, 4, 5};
-    BuildMeshAliasTable(mesh);
-    PlacementSystem::LayerBinding lb;
+    ::tour::BuildMeshAliasTable(mesh);
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 31;
     lb.program.graphSeed = 4242;
     lb.program.nodeId = 1;
-    lb.program.instrs = {OpConst(0.6f)};
+    lb.program.instrs = {::tour::OpConst(0.6f)};
     lb.program.acceptIndex = 0;
-    lb.domainKind = DomainKind::MeshSurface;
+    lb.domainKind = ::tour::DomainKind::MeshSurface;
     lb.mesh = &mesh;
     lb.config.candidatesPerTile = 800;
     lb.config.minScale = 0.9f;
     lb.config.maxScale = 1.1f;
-    Prototype p;
+    ::tour::Prototype p;
     p.weight = 1.0f;
     lb.prototypes.add(p);
-    auto oracle = EvaluateTile(lb, TileID{0, 0, 0});
-    std::vector<RenderInstance> mirror;
+    auto oracle = ::tour::EvaluateTile(lb, ::tour::TileID{0, 0, 0});
+    std::vector<::tour::RenderInstance> mirror;
     for (uint32_t i = 0; i < 800; ++i) {
-        StableID id = MakeStableID(4242, 1, TileID{0, 0, 0}, 0, i);
-        DomainSample s = SampleMeshSurface(mesh, id);
-        float q = QuantizeDensity(0.6f);
-        if (q < 1.0f && !(Random01(id, RandomChannel::Density) < q))
+        ::tour::StableID id = ::tour::MakeStableID(4242, 1, ::tour::TileID{0, 0, 0}, 0, i);
+        ::tour::DomainSample s = ::tour::SampleMeshSurface(mesh, id);
+        float q = ::tour::QuantizeDensity(0.6f);
+        if (q < 1.0f && !(::tour::Random01(id, ::tour::RandomChannel::Density) < q))
             continue;
-        RenderInstance in;
+        ::tour::RenderInstance in;
         in.position = s.p;
-        in.rotation = QuatFromYaw(YawFromId(id));
-        float sc = UniformScaleFromId(id, 0.9f, 1.1f);
+        in.rotation = ::tour::QuatFromYaw(::tour::YawFromId(id));
+        float sc = ::tour::UniformScaleFromId(id, 0.9f, 1.1f);
         in.scale = glm::vec3(sc);
         in.prototypeId = 0;
         in.stableLow = id.w[0];
@@ -1663,8 +1663,8 @@ void TestMeshKernelParity() {
 }
 
 void TestHfKernelParity() {
-    using namespace smvk::placement;
-    HeightfieldData hf;
+    using namespace tour;
+    ::tour::HeightfieldData hf;
     hf.width = 5;
     hf.height = 5;
     hf.origin = glm::vec3(0, 0, 0);
@@ -1673,34 +1673,34 @@ void TestHfKernelParity() {
     for (uint32_t z = 0; z < 5; ++z)
         for (uint32_t x = 0; x < 5; ++x)
             hf.heights[z * 5 + x] = (float)(x * x) * 0.1f + (float)z * 0.3f;
-    HeightfieldDomain dom;
+    ::tour::HeightfieldDomain dom;
     dom.field = &hf;
     dom.extentMin = glm::vec2(0, 0);
     dom.extentMax = glm::vec2(4, 4);
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 32;
     lb.program.graphSeed = 99;
     lb.program.nodeId = 4;
-    lb.program.instrs = {OpConst(0.8f)};
+    lb.program.instrs = {::tour::OpConst(0.8f)};
     lb.program.acceptIndex = 0;
-    lb.domainKind = DomainKind::Heightfield;
+    lb.domainKind = ::tour::DomainKind::Heightfield;
     lb.heightfield = &dom;
     lb.config.candidatesPerTile = 500;
-    Prototype p;
+    ::tour::Prototype p;
     p.weight = 1.0f;
     lb.prototypes.add(p);
-    auto oracle = EvaluateTile(lb, TileID{1, 0, 1});
-    std::vector<RenderInstance> mirror;
+    auto oracle = ::tour::EvaluateTile(lb, ::tour::TileID{1, 0, 1});
+    std::vector<::tour::RenderInstance> mirror;
     for (uint32_t i = 0; i < 500; ++i) {
-        StableID id = MakeStableID(99, 4, TileID{1, 0, 1}, 0, i);
-        DomainSample s = dom.sample(id);
-        float q = QuantizeDensity(0.8f);
-        if (q < 1.0f && !(Random01(id, RandomChannel::Density) < q))
+        ::tour::StableID id = ::tour::MakeStableID(99, 4, ::tour::TileID{1, 0, 1}, 0, i);
+        ::tour::DomainSample s = dom.sample(id);
+        float q = ::tour::QuantizeDensity(0.8f);
+        if (q < 1.0f && !(::tour::Random01(id, ::tour::RandomChannel::Density) < q))
             continue;
-        RenderInstance in;
+        ::tour::RenderInstance in;
         in.position = s.p;
-        in.rotation = QuatFromYaw(YawFromId(id));
-        float sc = UniformScaleFromId(id, 0.8f, 1.2f);
+        in.rotation = ::tour::QuatFromYaw(::tour::YawFromId(id));
+        float sc = ::tour::UniformScaleFromId(id, 0.8f, 1.2f);
         in.scale = glm::vec3(sc);
         in.prototypeId = 0;
         in.stableLow = id.w[0];
@@ -1722,99 +1722,99 @@ void TestHfKernelParity() {
 }
 
 void TestConBridge() {
-    using namespace smvk::placement;
-    Check(sizeof(PlacementConParams) == 64, "place.con.params-64B");
-    Check(sizeof(PlacementConPush) == 64, "place.con.push-64B");
-    Check(offsetof(PlacementConPush, flag2) == 24, "place.con.flag2-offset");
-    Check(offsetof(PlacementConPush, countBuf) == 40, "place.con.count-offset");
-    Check(kPlacementConMaxCells == 262144, "place.con.max-cells");
+    using namespace tour;
+    Check(sizeof(::tour::PlacementConParams) == 64, "place.con.params-64B");
+    Check(sizeof(::tour::PlacementConPush) == 64, "place.con.push-64B");
+    Check(offsetof(::tour::PlacementConPush, flag2) == 24, "place.con.flag2-offset");
+    Check(offsetof(::tour::PlacementConPush, countBuf) == 40, "place.con.count-offset");
+    Check(::tour::kPlacementConMaxCells == 262144, "place.con.max-cells");
     // Volume eligibility.
-    ConstraintVolume ok;
+    ::tour::ConstraintVolume ok;
     ok.origin = glm::vec3(0, -64, 0);
     ok.dimX = 18;
     ok.dimY = 34;
     ok.dimZ = 18;
     ok.spacing = 4.0f;
-    Check(PlacementConstraint::VolumeFitsGpu(ok), "place.con.fits");
-    ConstraintVolume unbounded; // zero dims
+    Check(::tour::PlacementConstraint::VolumeFitsGpu(ok), "place.con.fits");
+    ::tour::ConstraintVolume unbounded; // zero dims
     unbounded.spacing = 4.0f;
-    Check(!PlacementConstraint::VolumeFitsGpu(unbounded), "place.con.unbounded-refuses");
-    ConstraintVolume huge = ok;
+    Check(!::tour::PlacementConstraint::VolumeFitsGpu(unbounded), "place.con.unbounded-refuses");
+    ::tour::ConstraintVolume huge = ok;
     huge.dimX = 65; // flattened grid: X may exceed 64 when total fits
-    Check(PlacementConstraint::VolumeFitsGpu(huge), "place.con.rectangular-axis-fits");
+    Check(::tour::PlacementConstraint::VolumeFitsGpu(huge), "place.con.rectangular-axis-fits");
     huge.dimX = 9999;
-    Check(!PlacementConstraint::VolumeFitsGpu(huge), "place.con.oversized-axis-refuses");
-    ConstraintVolume cells = ok;
+    Check(!::tour::PlacementConstraint::VolumeFitsGpu(huge), "place.con.oversized-axis-refuses");
+    ::tour::ConstraintVolume cells = ok;
     cells.dimX = 64;
     cells.dimY = 64;
     cells.dimZ = 64; // 262144 cells exactly
-    Check(PlacementConstraint::VolumeFitsGpu(cells), "place.con.max-exact-fits");
+    Check(::tour::PlacementConstraint::VolumeFitsGpu(cells), "place.con.max-exact-fits");
     cells.dimZ = 65; // 266240 > max
-    Check(!PlacementConstraint::VolumeFitsGpu(cells), "place.con.cellcount-refuses");
+    Check(!::tour::PlacementConstraint::VolumeFitsGpu(cells), "place.con.cellcount-refuses");
     // Params fill + push build.
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.program.graphSeed = 0xFEDCBA9876543210ull;
     lb.program.nodeId = 9;
-    PlacementConParams prm;
-    Check(PlacementConstraint::FillConParams(lb, TileID{5, -2, 7}, ok, prm), "place.con.fill-ok");
+    ::tour::PlacementConParams prm;
+    Check(::tour::PlacementConstraint::FillConParams(lb, ::tour::TileID{5, -2, 7}, ok, prm), "place.con.fill-ok");
     Check(prm.seedLo == 0x76543210ul && prm.seedHi == 0xFEDCBA98ul, "place.con.fill-seed");
     Check(prm.nodeId == 9 && prm.spacing == 4.0f, "place.con.fill-ids");
     Check(prm.dimX == 18 && prm.dimY == 34 && prm.dimZ == 18, "place.con.fill-dims");
     Check(prm.tileX == 5 && prm.tileY == -2 && prm.tileZ == 7, "place.con.fill-tile-roundtrip");
-    Check(!PlacementConstraint::FillConParams(lb, TileID{5, -2, 7}, unbounded, prm),
+    Check(!::tour::PlacementConstraint::FillConParams(lb, ::tour::TileID{5, -2, 7}, unbounded, prm),
           "place.con.fill-refuses");
-    PlacementConPush push;
-    Check(PlacementConstraint::BuildConPush(1, 2, 3, 4, 5, 6, push), "place.con.push-ok");
+    ::tour::PlacementConPush push;
+    Check(::tour::PlacementConstraint::BuildConPush(1, 2, 3, 4, 5, 6, push), "place.con.push-ok");
     Check(push.instances == 1 && push.head == 2 && push.next == 3 && push.flag2 == 4 &&
               push.params == 5 && push.countBuf == 6,
           "place.con.push-bda");
     // Layer volume helper: grid bounded, mesh unbounded.
-    GridDomain grid;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(0, 0, 0);
     grid.extent = glm::vec2(64, 64);
-    PlacementSystem::LayerBinding glb;
-    glb.domainKind = DomainKind::Grid;
+    ::tour::PlacementSystem::LayerBinding glb;
+    glb.domainKind = ::tour::DomainKind::Grid;
     glb.grid = &grid;
     glb.config.minSpacing = 4.0f;
-    ConstraintVolume gv = ConstraintVolumeForLayer(glb);
+    ::tour::ConstraintVolume gv = ::tour::ConstraintVolumeForLayer(glb);
     Check(gv.dimX == 18 && gv.dimZ == 18 && gv.spacing == 4.0f, "place.con.layer-grid-vol");
-    Check(PlacementConstraint::VolumeFitsGpu(gv), "place.con.layer-grid-fits");
-    PlacementMeshData mesh;
-    PlacementSystem::LayerBinding mlb;
-    mlb.domainKind = DomainKind::MeshSurface;
+    Check(::tour::PlacementConstraint::VolumeFitsGpu(gv), "place.con.layer-grid-fits");
+    ::tour::PlacementMeshData mesh;
+    ::tour::PlacementSystem::LayerBinding mlb;
+    mlb.domainKind = ::tour::DomainKind::MeshSurface;
     mlb.mesh = &mesh;
     mlb.config.minSpacing = 4.0f;
-    ConstraintVolume mv = ConstraintVolumeForLayer(mlb);
+    ::tour::ConstraintVolume mv = ::tour::ConstraintVolumeForLayer(mlb);
     Check(mv.dimX == 0 && mv.spacing == 4.0f, "place.con.layer-mesh-unbounded");
-    HeightfieldData hf;
+    ::tour::HeightfieldData hf;
     hf.width = 4;
     hf.height = 4;
     hf.origin = glm::vec3(0.0f);
     hf.spacing = glm::vec2(1.0f);
     hf.heights.assign(16, 10.0f);
-    HeightfieldDomain hd;
+    ::tour::HeightfieldDomain hd;
     hd.field = &hf;
     hd.extentMin = glm::vec2(0.0f);
     hd.extentMax = glm::vec2(64.0f);
-    PlacementSystem::LayerBinding hlb;
-    hlb.domainKind = DomainKind::Heightfield;
+    ::tour::PlacementSystem::LayerBinding hlb;
+    hlb.domainKind = ::tour::DomainKind::Heightfield;
     hlb.heightfield = &hd;
     hlb.config.minSpacing = 1.0f;
-    const ConstraintVolume hv = ConstraintVolumeForLayer(hlb);
+    const ::tour::ConstraintVolume hv = ::tour::ConstraintVolumeForLayer(hlb);
     Check(hv.dimX == 66 && hv.dimY == 3 && hv.dimZ == 66 && hv.origin.y == 9.0f,
           "place.con.heightfield-tight-vertical-band");
-    Check(PlacementConstraint::VolumeFitsGpu(hv), "place.con.heightfield-one-meter-fits");
+    Check(::tour::PlacementConstraint::VolumeFitsGpu(hv), "place.con.heightfield-one-meter-fits");
 }
 
 namespace {
 // Independent O(n^2) reference for the snapshot rule: no grids, no maps,
-// no shared code with ApplyMinDistance. Bounded volumes use an explicit
+// no shared code with ::tour::ApplyMinDistance. Bounded volumes use an explicit
 // linear key; unbounded uses raw cell coords.
 std::vector<uint32_t> BruteForceSurvivors(const std::vector<glm::vec3>& pos,
-                                          const std::vector<smvk::placement::StableID>& ids,
+                                          const std::vector<tour::StableID>& ids,
                                           float spacing,
-                                          const smvk::placement::ConstraintVolume& vol) {
-    using namespace smvk::placement;
+                                          const tour::ConstraintVolume& vol) {
+    using namespace tour;
     const size_t n = pos.size();
     const bool bounded = vol.dimX > 0 && vol.dimY > 0 && vol.dimZ > 0 && vol.spacing > 0.0f;
     const float cs = bounded ? vol.spacing : spacing;
@@ -1838,7 +1838,7 @@ std::vector<uint32_t> BruteForceSurvivors(const std::vector<glm::vec3>& pos,
         }
     }
     auto beats = [&](size_t a, size_t b) { // true when b beats a
-        uint64_t pa = PriorityOf(ids[a]), pb = PriorityOf(ids[b]);
+        uint64_t pa = ::tour::PriorityOf(ids[a]), pb = ::tour::PriorityOf(ids[b]);
         return pb > pa || (pb == pa && b < a);
     };
     std::vector<uint8_t> winner(n, 0);
@@ -1883,17 +1883,17 @@ std::vector<uint32_t> BruteForceSurvivors(const std::vector<glm::vec3>& pos,
 } // namespace
 
 void TestConBruteForce() {
-    using namespace smvk::placement;
-    // Seeded pseudo-random point sets (SplitMix32 chain — hermetic, no <random>).
+    using namespace tour;
+    // Seeded pseudo-random point sets (::tour::SplitMix32 chain — hermetic, no <random>).
     for (uint32_t trial = 0; trial < 6; ++trial) {
         uint32_t s = 0xC0FFEEu + trial * 0x9e3779b9u;
         auto rnd = [&]() {
-            s = SplitMix32(s + 0x85ebca6bu);
+            s = ::tour::SplitMix32(s + 0x85ebca6bu);
             return (s >> 8) * (1.0f / 16777216.0f);
         };
         const size_t N = 120 + trial * 40;
         std::vector<glm::vec3> pos;
-        std::vector<StableID> ids;
+        std::vector<::tour::StableID> ids;
         for (size_t i = 0; i < N; ++i) {
             float x = rnd() * 40.0f, z = rnd() * 40.0f;
             if (trial % 2 == 1 && i % 7 == 0) {
@@ -1901,25 +1901,25 @@ void TestConBruteForce() {
                 z += 500.0f;
             } // outsiders
             pos.push_back(glm::vec3(x, 0.0f, z));
-            ids.push_back(MakeStableID(1000 + trial, 3, TileID{0, 0, 0}, 0, (uint32_t)i));
+            ids.push_back(::tour::MakeStableID(1000 + trial, 3, ::tour::TileID{0, 0, 0}, 0, (uint32_t)i));
         }
         // Bounded.
-        ConstraintVolume vol;
+        ::tour::ConstraintVolume vol;
         vol.origin = glm::vec3(0, -64, 0);
         vol.dimX = 22;
         vol.dimY = 66;
         vol.dimZ = 22;
         vol.spacing = 2.0f;
-        std::vector<RenderInstance> inst;
+        std::vector<::tour::RenderInstance> inst;
         for (auto& p : pos) {
-            RenderInstance in;
+            ::tour::RenderInstance in;
             in.position = p;
             in.scale = glm::vec3(1);
             inst.push_back(in);
         }
-        std::vector<RenderInstance> instCopy = inst;
-        std::vector<StableID> idsCopy = ids; // ApplyMinDistance compacts ids in parallel
-        ApplyMinDistance(inst, ids, 2.0f, vol);
+        std::vector<::tour::RenderInstance> instCopy = inst;
+        std::vector<::tour::StableID> idsCopy = ids; // ::tour::ApplyMinDistance compacts ids in parallel
+        ::tour::ApplyMinDistance(inst, ids, 2.0f, vol);
         std::vector<uint32_t> ref = BruteForceSurvivors(pos, idsCopy, 2.0f, vol);
         bool same = inst.size() == ref.size();
         if (same) {
@@ -1938,11 +1938,11 @@ void TestConBruteForce() {
         snprintf(name, sizeof(name), "place.con.brute-bounded-%u", trial);
         Check(same, name);
         // Unbounded.
-        ConstraintVolume unvol;
+        ::tour::ConstraintVolume unvol;
         unvol.spacing = 2.0f;
-        std::vector<RenderInstance> inst2 = instCopy;
-        std::vector<StableID> ids2 = idsCopy;
-        ApplyMinDistance(inst2, ids2, 2.0f, unvol);
+        std::vector<::tour::RenderInstance> inst2 = instCopy;
+        std::vector<::tour::StableID> ids2 = idsCopy;
+        ::tour::ApplyMinDistance(inst2, ids2, 2.0f, unvol);
         std::vector<uint32_t> ref2 = BruteForceSurvivors(pos, idsCopy, 2.0f, unvol);
         bool same2 = inst2.size() == ref2.size();
         if (same2) {
@@ -1960,61 +1960,61 @@ void TestConBruteForce() {
     }
     // Degenerate inputs.
     {
-        std::vector<RenderInstance> empty;
-        std::vector<StableID> emptyIds;
-        ConstraintVolume vol;
-        ApplyMinDistance(empty, emptyIds, 2.0f, vol);
+        std::vector<::tour::RenderInstance> empty;
+        std::vector<::tour::StableID> emptyIds;
+        ::tour::ConstraintVolume vol;
+        ::tour::ApplyMinDistance(empty, emptyIds, 2.0f, vol);
         Check(empty.empty(), "place.con.brute-empty");
     }
 }
 
 void TestDrawFeed() {
-    using namespace smvk::placement;
-    Check(sizeof(PlacementVsPush) == 32, "place.draw.push-32B");
-    Check(offsetof(PlacementVsPush, visible) == 0, "place.draw.visible-offset");
-    Check(offsetof(PlacementVsPush, instances) == 8, "place.draw.instances-offset");
-    Check(offsetof(PlacementVsPush, cullFlags) == 28, "place.draw.flags-offset");
-    Check(kPlacementVsPushOffset == 192, "place.draw.tail-offset");
+    using namespace tour;
+    Check(sizeof(::tour::PlacementVsPush) == 32, "place.draw.push-32B");
+    Check(offsetof(::tour::PlacementVsPush, visible) == 0, "place.draw.visible-offset");
+    Check(offsetof(::tour::PlacementVsPush, instances) == 8, "place.draw.instances-offset");
+    Check(offsetof(::tour::PlacementVsPush, cullFlags) == 28, "place.draw.flags-offset");
+    Check(::tour::kPlacementVsPushOffset == 192, "place.draw.tail-offset");
     // PR03 chain ABI: the bins slab, the indirect command, the cull push.
-    // The bins slab is sized to kPlacementMaxProtos (1024) — the runtime
+    // The bins slab is sized to ::tour::kPlacementMaxProtos (1024) — the runtime
     // prototype count, not the fixed 8 — so the per-tile bin capacity is
     // 3*1024 words + the total + pad.
-    Check(sizeof(PlacementBinsGpu) == (3u * kPlacementMaxProtos + 8u) * sizeof(uint32_t),
+    Check(sizeof(::tour::PlacementBinsGpu) == (3u * ::tour::kPlacementMaxProtos + 8u) * sizeof(uint32_t),
           "place.draw.bins-sized-to-max-protos");
-    Check(sizeof(PlacementProtoRow) == 32, "place.draw.proto-row-32B");
-    Check(sizeof(PlacementIndirectCmd) == 20 && kPlacementIndirectStride == 20,
+    Check(sizeof(::tour::PlacementProtoRow) == 32, "place.draw.proto-row-32B");
+    Check(sizeof(::tour::PlacementIndirectCmd) == 20 && ::tour::kPlacementIndirectStride == 20,
           "place.draw.indirect-20B");
-    Check(sizeof(PlacementCullPush) == 96, "place.draw.cull-push-96B");
-    Check(offsetof(PlacementCullPush, protoTable) == 48 &&
-              offsetof(PlacementCullPush, camPos) == 80,
+    Check(sizeof(::tour::PlacementCullPush) == 96, "place.draw.cull-push-96B");
+    Check(offsetof(::tour::PlacementCullPush, protoTable) == 48 &&
+              offsetof(::tour::PlacementCullPush, camPos) == 80,
           "place.draw.cull-push-tail");
-    Check(sizeof(PlacementScatterVisPush) == 48, "place.draw.scatter-vis-48B");
+    Check(sizeof(::tour::PlacementScatterVisPush) == 48, "place.draw.scatter-vis-48B");
     // The prototype table (PR2: bounds/distance + index ranges moved off the
     // 256-byte push onto a BDA buffer, so the draw-build push is a 32-byte
     // header carrying the table's BDA).
-    Check(sizeof(PlacementDrawBuildPush) == 32, "place.draw.build-push-32B");
-    Check(offsetof(PlacementDrawBuildPush, protoTable) == 16, "place.draw.build-push-table-offset");
+    Check(sizeof(::tour::PlacementDrawBuildPush) == 32, "place.draw.build-push-32B");
+    Check(offsetof(::tour::PlacementDrawBuildPush, protoTable) == 16, "place.draw.build-push-table-offset");
     // FillCullPush: the per-proto metadata now rides a BDA table, so the
     // push carries its address + count (the cooked-mesh bounds -> spheres
     // move to SeedIndirect's table build).
     {
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.config.maxScale = 2.5f;
-        Prototype a;
+        ::tour::Prototype a;
         a.boundsMin = glm::vec3(-1, 0, -1);
         a.boundsMax = glm::vec3(1, 2, 1);
         a.maxDrawDistance = 40.0f;
-        Prototype b;
+        ::tour::Prototype b;
         b.boundsMin = glm::vec3(-0.5f);
         b.boundsMax = glm::vec3(0.5f);
-        Prototype c;
+        ::tour::Prototype c;
         c.boundsMin = glm::vec3(-2, -2, -2);
         c.boundsMax = glm::vec3(2, 2, 2);
         c.maxDrawDistance = 120.0f;
         lb.prototypes.add(a);
         lb.prototypes.add(b);
         lb.prototypes.add(c);
-        PlacementCullPush cp;
+        ::tour::PlacementCullPush cp;
         FillCullPush(lb,
                      0x11,
                      0x22,
@@ -2026,61 +2026,61 @@ void TestDrawFeed() {
                      0x77,
                      3,
                      glm::vec3(7, 8, 9),
-                     kPlacementCullFrustum | kPlacementCullAlive,
+                     ::tour::kPlacementCullFrustum | ::tour::kPlacementCullAlive,
                      cp);
         Check(cp.instances == 0x11 && cp.count == 0x22 && cp.mask == 0x33 && cp.bins == 0x44 &&
                   cp.alive == 0x55 && cp.renderViews == 0x66,
               "place.draw.cull-fill-bdas");
         Check(cp.protoTable == 0x77 && cp.protoCount == 3 && cp.renderViewIndex == 2 &&
-                  cp.cullFlags == (kPlacementCullFrustum | kPlacementCullAlive),
+                  cp.cullFlags == (::tour::kPlacementCullFrustum | ::tour::kPlacementCullAlive),
               "place.draw.cull-fill-flags");
         Check(cp.camPos == glm::vec3(7, 8, 9) && cp.maxInstanceScale == 2.5f,
               "place.draw.cull-fill-view");
     }
     // Matrix convention: yaw=0 -> identity rotation + translation.
-    glm::mat4 m0 = ComposeInstanceMatrix(glm::vec3(1, 2, 3), QuatFromYaw(0.0f), glm::vec3(2));
+    glm::mat4 m0 = ::tour::ComposeInstanceMatrix(glm::vec3(1, 2, 3), ::tour::QuatFromYaw(0.0f), glm::vec3(2));
     Check(m0[3] == glm::vec4(1, 2, 3, 1), "place.draw.matrix-translation");
     Check(std::abs(m0[0].x - 2.0f) < 1e-6f && std::abs(m0[1].y - 2.0f) < 1e-6f,
           "place.draw.matrix-scale");
     Check(std::abs(m0[0].z) < 1e-6f && std::abs(m0[2].x) < 1e-6f, "place.draw.matrix-yaw0");
     // yaw=pi/2 rotates +X to -Z (right-handed RotY, matches the VS).
-    glm::mat4 m1 = ComposeInstanceMatrix(glm::vec3(0), QuatFromYaw(1.5707963f), glm::vec3(1));
+    glm::mat4 m1 = ::tour::ComposeInstanceMatrix(glm::vec3(0), ::tour::QuatFromYaw(1.5707963f), glm::vec3(1));
     Check(std::abs(m1[0].x) < 1e-5f && std::abs(m1[0].z + 1.0f) < 1e-5f, "place.draw.matrix-yaw90");
     // Round-trip through the VS formula implicitly: column-major layout.
     Check(m1[3] == glm::vec4(0, 0, 0, 1), "place.draw.matrix-origin");
 
     // Multi-prototype tile: sorted runs, bounds, coarse cull.
-    GridDomain grid;
+    ::tour::GridDomain grid;
     grid.origin = glm::vec3(0, 0, 0);
     grid.extent = glm::vec2(64, 64);
     grid.cellsX = 16;
     grid.cellsZ = 16;
-    PlacementSystem sys;
-    PlacementSystem::LayerBinding lb;
+    ::tour::PlacementSystem sys;
+    ::tour::PlacementSystem::LayerBinding lb;
     lb.programId = 55;
     lb.program.graphSeed = 31337;
     lb.program.nodeId = 1;
-    lb.program.instrs = {OpConst(0.9f)};
+    lb.program.instrs = {::tour::OpConst(0.9f)};
     lb.program.acceptIndex = 0;
-    lb.domainKind = DomainKind::Grid;
+    lb.domainKind = ::tour::DomainKind::Grid;
     lb.grid = &grid;
     lb.config.candidatesPerTile = 1024;
-    Prototype p0;
+    ::tour::Prototype p0;
     p0.weight = 1.0f;
-    Prototype p1;
+    ::tour::Prototype p1;
     p1.weight = 1.0f;
-    Prototype p2;
+    ::tour::Prototype p2;
     p2.weight = 1.0f;
     lb.prototypes.add(p0);
     lb.prototypes.add(p1);
     lb.prototypes.add(p2);
     sys.registerLayer(lb);
-    DependencyVersions deps;
-    TileID t{0, 0, 0};
+    ::tour::DependencyVersions deps;
+    ::tour::TileID t{0, 0, 0};
     sys.generateTile(55, t, deps);
-    const PlacementTile* tile = sys.findTile(55, t);
+    const ::tour::PlacementTile* tile = sys.findTile(55, t);
     Check(tile && !tile->instances.empty(), "place.draw.tile-nonempty");
-    // Sorted by (proto, StableID): protos non-decreasing.
+    // Sorted by (proto, ::tour::StableID): protos non-decreasing.
     bool sorted = true;
     if (tile) {
         for (size_t i = 1; i < tile->instances.size(); ++i)
@@ -2104,8 +2104,8 @@ void TestDrawFeed() {
     }
     Check(enclosed, "place.draw.bounds-enclose");
     // Collect: runs cover all instances, contiguous, proto-matching.
-    std::vector<TileDrawSet> sets;
-    CollectTileDrawSets(sys, 55, nullptr, sets);
+    std::vector<::tour::TileDrawSet> sets;
+    ::tour::CollectTileDrawSets(sys, 55, nullptr, sets);
     Check(sets.size() == 1, "place.draw.one-set");
     bool runsOk = false;
     if (!sets.empty()) {
@@ -2125,31 +2125,31 @@ void TestDrawFeed() {
     }
     Check(runsOk, "place.draw.runs-cover");
     // Coarse cull: rejecting test yields nothing; accepting yields the set.
-    std::vector<TileDrawSet> culled;
-    CollectTileDrawSets(sys, 55, [](const glm::vec3&, float) { return false; }, culled);
+    std::vector<::tour::TileDrawSet> culled;
+    ::tour::CollectTileDrawSets(sys, 55, [](const glm::vec3&, float) { return false; }, culled);
     Check(culled.empty(), "place.draw.coarse-cull-empty");
     // aliveBDA passthrough (white-box: GPU-constrained tiles carry flag2).
-    const_cast<PlacementTile*>(tile)->aliveBDA = 0xDEAD;
-    std::vector<TileDrawSet> alive;
-    CollectTileDrawSets(sys, 55, nullptr, alive);
+    const_cast<::tour::PlacementTile*>(tile)->aliveBDA = 0xDEAD;
+    std::vector<::tour::TileDrawSet> alive;
+    ::tour::CollectTileDrawSets(sys, 55, nullptr, alive);
     Check(!alive.empty() && alive[0].aliveBDA == 0xDEAD, "place.draw.alive-passthrough");
-    const_cast<PlacementTile*>(tile)->aliveBDA = 0;
+    const_cast<::tour::PlacementTile*>(tile)->aliveBDA = 0;
     // Radius sane: covers the 64m tile, not absurd.
     Check(!alive.empty() && alive[0].radius > 30.0f && alive[0].radius < 100.0f,
           "place.draw.radius-sane");
 }
 
 void TestTerrainUpload() {
-    using namespace smvk::placement;
-    TerrainParams p;
+    using namespace tour;
+    ::tour::TerrainParams p;
     p.origin = glm::vec2(10, 20);
     p.size = 32.0f;
     p.res = 9;
     p.height = 5.0f;
     p.freq = 0.05f;
     p.seed = 42;
-    smvk::MeshData up;
-    Check(BuildTerrainUpload(p, up), "place.terr.upload-ok");
+    tour::MeshData up;
+    Check(::tour::BuildTerrainUpload(p, up), "place.terr.upload-ok");
     Check(up.vertices.size() == 81, "place.terr.vert-count");
     Check(up.indices.size() == 8u * 8u * 6u, "place.terr.index-count");
     Check(up.surfaces.size() == 1, "place.terr.single-surface");
@@ -2163,7 +2163,7 @@ void TestTerrainUpload() {
     Check(up.aabbMin.y >= 0.0f && up.aabbMax.y <= 5.0f, "place.terr.height-range");
     // Normals unit, indices in range, UVs in [0,1].
     bool blobOk = true;
-    for (const smvk::MeshVertex& v : up.vertices) {
+    for (const tour::MeshVertex& v : up.vertices) {
         if (std::abs(glm::length(v.normal) - 1.0f) > 1e-4f) {
             blobOk = false;
             break;
@@ -2189,8 +2189,8 @@ void TestTerrainUpload() {
         Check(fn.y > 0.0f, "place.terr.winding-up");
     }
     // Determinism: identical positions on rebuild.
-    smvk::MeshData up2;
-    Check(BuildTerrainUpload(p, up2), "place.terrain.rebuild-ok");
+    tour::MeshData up2;
+    Check(::tour::BuildTerrainUpload(p, up2), "place.terrain.rebuild-ok");
     bool same = up2.vertices.size() == up.vertices.size();
     if (same) {
         for (size_t k = 0; k < up.vertices.size(); ++k)
@@ -2202,11 +2202,11 @@ void TestTerrainUpload() {
     Check(same, "place.terr.deterministic");
     // Vertex heights match the heightfield at absolute coords (interior
     // verts; the far edge clamps to avoid OOB reads by design).
-    HeightfieldData hf = BuildTerrainHeights(p);
+    ::tour::HeightfieldData hf = ::tour::BuildTerrainHeights(p);
     bool match = true;
     for (uint32_t z = 0; z + 1 < 9; ++z)
         for (uint32_t x = 0; x + 1 < 9; ++x) {
-            const smvk::MeshVertex& v = up.vertices[z * 9 + x];
+            const tour::MeshVertex& v = up.vertices[z * 9 + x];
             const float h = hf.sampleHeight(10.0f + v.pos.x, 20.0f + v.pos.z);
             if (std::abs(h - v.pos.y) > 1e-4f) {
                 match = false;
@@ -2217,10 +2217,10 @@ void TestTerrainUpload() {
 }
 
 void TestTerrainGroups() {
-    using namespace smvk::placement;
+    using namespace tour;
     // 64m, 65 samples, 2x2 tiles: each tile spans 32 intervals; tile 0
     // covers samples [0..32], tile 1 [32..64] — shared edge sample.
-    TerrainGroupData g;
+    ::tour::TerrainGroupData g;
     g.params.origin = glm::vec2(10, 20);
     g.params.size = 64.0f;
     g.params.res = 65;
@@ -2229,18 +2229,18 @@ void TestTerrainGroups() {
     g.params.seed = 42;
     g.tilesX = 2;
     g.tilesZ = 2;
-    g.heights = BuildTerrainHeights(g.params);
+    g.heights = ::tour::BuildTerrainHeights(g.params);
     uint32_t x0, x1, z0, z1;
-    TerrainTileRange(g, 0, 0, x0, x1, z0, z1);
+    ::tour::TerrainTileRange(g, 0, 0, x0, x1, z0, z1);
     Check(x0 == 0 && x1 == 32 && z0 == 0 && z1 == 32, "place.tgroup.range00");
-    TerrainTileRange(g, 1, 1, x0, x1, z0, z1);
+    ::tour::TerrainTileRange(g, 1, 1, x0, x1, z0, z1);
     Check(x0 == 32 && x1 == 64 && z0 == 32 && z1 == 64, "place.tgroup.range11");
     // Edge continuity: tile00's last COLUMN (global x=32) matches tile
     // (1,0)'s first column — same global samples => identical heights
     // and normals across the shared border.
-    smvk::MeshData t00, t10;
-    Check(BuildTerrainTileUpload(g, 0, 0, t00), "place.tgroup.upload00");
-    Check(BuildTerrainTileUpload(g, 1, 0, t10), "place.tgroup.upload10");
+    tour::MeshData t00, t10;
+    Check(::tour::BuildTerrainTileUpload(g, 0, 0, t00), "place.tgroup.upload00");
+    Check(::tour::BuildTerrainTileUpload(g, 1, 0, t10), "place.tgroup.upload10");
     Check(t00.vertices.size() == 33u * 33u, "place.tgroup.tile-verts");
     Check(t00.aabbMin.x == 0.0f && t00.aabbMax.x == 32.0f && t00.aabbMin.z == 0.0f &&
               t00.aabbMax.z == 32.0f,
@@ -2256,12 +2256,12 @@ void TestTerrainGroups() {
     }
     Check(edge, "place.tgroup.edge-continuity");
     // Degenerate tile index rejected.
-    smvk::MeshData dummy;
-    Check(!BuildTerrainTileUpload(g, 2, 0, dummy), "place.tgroup.bad-tile");
+    tour::MeshData dummy;
+    Check(!::tour::BuildTerrainTileUpload(g, 2, 0, dummy), "place.tgroup.bad-tile");
     // 1x1 group == legacy single-node upload (same vertex count/AABB).
-    smvk::MeshData single, t11;
-    Check(BuildTerrainTileUpload(g, 1, 1, t11), "place.tgroup.upload11");
-    Check(BuildTerrainUpload(g.params, single), "place.tgroup.single-ok");
+    tour::MeshData single, t11;
+    Check(::tour::BuildTerrainTileUpload(g, 1, 1, t11), "place.tgroup.upload11");
+    Check(::tour::BuildTerrainUpload(g.params, single), "place.tgroup.single-ok");
     Check(single.vertices.size() == 65u * 65u, "place.tgroup.single-verts");
 
     // ---- the NON-DIVISIBLE split: 64 samples / 64 m / 4x4 tiles ----
@@ -2269,7 +2269,7 @@ void TestTerrainGroups() {
     // tile 0's edge at sample 15 (= 15.238 m) while the even metric
     // split would put tile 1 at 16 m — a 0.76 m GAP. TerrainTileOrigin
     // (position by actual first sample) must seam every border exactly.
-    TerrainGroupData g4;
+    ::tour::TerrainGroupData g4;
     g4.params.origin = glm::vec2(10, 20);
     g4.params.size = 64.0f;
     g4.params.res = 64;
@@ -2278,30 +2278,30 @@ void TestTerrainGroups() {
     g4.params.seed = 43;
     g4.tilesX = 4;
     g4.tilesZ = 4;
-    g4.heights = BuildTerrainHeights(g4.params);
+    g4.heights = ::tour::BuildTerrainHeights(g4.params);
     const float sp4 = g4.heights.spacing.x; // 64/63
-    TerrainTileRange(g4, 0, 0, x0, x1, z0, z1);
+    ::tour::TerrainTileRange(g4, 0, 0, x0, x1, z0, z1);
     Check(x0 == 0 && x1 == 15, "place.tgroup.nondiv-range0"); // 63/4=15
-    TerrainTileRange(g4, 1, 0, x0, x1, z0, z1);
+    ::tour::TerrainTileRange(g4, 1, 0, x0, x1, z0, z1);
     Check(x0 == 15 && x1 == 31, "place.tgroup.nondiv-range1"); // 126/4=31
-    TerrainTileRange(g4, 3, 3, x0, x1, z0, z1);
+    ::tour::TerrainTileRange(g4, 3, 3, x0, x1, z0, z1);
     Check(x0 == 47 && x1 == 63 && z0 == 47 && z1 == 63, "place.tgroup.nondiv-range3");
     const uint32_t hz4 = 15u - 0u + 1u; // every tz=0 tile spans z [0..15]
-    // World-space seam contract: for every internal border, tile tx's
+    // ::tour::World-space seam contract: for every internal border, tile tx's
     // RIGHT edge coincides EXACTLY with tile tx+1's LEFT edge (no gap,
     // no overlap), and the shared boundary VERTICES match (height +
     // normal + world XZ). Vertex world pos = groupOrigin + tileOrigin
     // + local — the caller positioning contract.
     {
-        smvk::MeshData t[4];
+        tour::MeshData t[4];
         glm::vec2 org[4];
         uint32_t w[4];
         bool built = true;
         for (uint32_t tx = 0; tx < 4; ++tx) {
-            built = built && BuildTerrainTileUpload(g4, tx, 0, t[tx]);
-            org[tx] = TerrainTileOrigin(g4, tx, 0);
+            built = built && ::tour::BuildTerrainTileUpload(g4, tx, 0, t[tx]);
+            org[tx] = ::tour::TerrainTileOrigin(g4, tx, 0);
             uint32_t rx0, rx1, rz0, rz1;
-            TerrainTileRange(g4, tx, 0, rx0, rx1, rz0, rz1);
+            ::tour::TerrainTileRange(g4, tx, 0, rx0, rx1, rz0, rz1);
             w[tx] = rx1 - rx0 + 1;
         }
         Check(built, "place.tgroup.nondiv-builds");
@@ -2334,14 +2334,14 @@ void TestTerrainGroups() {
         // Same contract along Z (tiles (0,tz) vs (0,tz+1)).
         bool seamZ = true;
         for (uint32_t tz = 0; tz + 1 < 4 && seamZ; ++tz) {
-            smvk::MeshData za, zb;
-            if (!BuildTerrainTileUpload(g4, 0, tz, za) ||
-                !BuildTerrainTileUpload(g4, 0, tz + 1, zb)) {
+            tour::MeshData za, zb;
+            if (!::tour::BuildTerrainTileUpload(g4, 0, tz, za) ||
+                !::tour::BuildTerrainTileUpload(g4, 0, tz + 1, zb)) {
                 seamZ = false;
                 break;
             }
-            const glm::vec2 oa = TerrainTileOrigin(g4, 0, tz);
-            const glm::vec2 ob = TerrainTileOrigin(g4, 0, tz + 1);
+            const glm::vec2 oa = ::tour::TerrainTileOrigin(g4, 0, tz);
+            const glm::vec2 ob = ::tour::TerrainTileOrigin(g4, 0, tz + 1);
             if (std::abs((oa.y + za.aabbMax.z) - ob.y) > 1e-5f) {
                 seamZ = false;
                 break;
@@ -2349,9 +2349,9 @@ void TestTerrainGroups() {
         }
         Check(seamZ, "place.tgroup.nondiv-z-seam");
         // The full group span is covered exactly: [0, size] on both axes.
-        smvk::MeshData last;
-        Check(BuildTerrainTileUpload(g4, 3, 3, last), "place.tgroup.nondiv-last");
-        const glm::vec2 lastOrg = TerrainTileOrigin(g4, 3, 3);
+        tour::MeshData last;
+        Check(::tour::BuildTerrainTileUpload(g4, 3, 3, last), "place.tgroup.nondiv-last");
+        const glm::vec2 lastOrg = ::tour::TerrainTileOrigin(g4, 3, 3);
         Check(std::abs(lastOrg.x + last.aabbMax.x - 64.0f) < 1e-4f &&
                   std::abs(lastOrg.y + last.aabbMax.z - 64.0f) < 1e-4f,
               "place.tgroup.nondiv-full-span");
@@ -2359,21 +2359,21 @@ void TestTerrainGroups() {
 
     // ---- UNEQUAL X/Z tile counts: 2x3 over 65 samples ----
     {
-        TerrainGroupData gu;
+        ::tour::TerrainGroupData gu;
         gu.params = g.params; // 64 m, 65 samples, seed 42
-        gu.heights = BuildTerrainHeights(gu.params);
+        gu.heights = ::tour::BuildTerrainHeights(gu.params);
         gu.tilesX = 2; // 64/2 = 32 (divisible)
         gu.tilesZ = 3; // 64/3 -> 21|21|22 intervals (NOT divisible)
         bool seam = true;
         for (uint32_t tz = 0; tz + 1 < 3 && seam; ++tz) {
-            smvk::MeshData za, zb;
-            if (!BuildTerrainTileUpload(gu, 0, tz, za) ||
-                !BuildTerrainTileUpload(gu, 0, tz + 1, zb)) {
+            tour::MeshData za, zb;
+            if (!::tour::BuildTerrainTileUpload(gu, 0, tz, za) ||
+                !::tour::BuildTerrainTileUpload(gu, 0, tz + 1, zb)) {
                 seam = false;
                 break;
             }
-            const glm::vec2 oa = TerrainTileOrigin(gu, 0, tz);
-            const glm::vec2 ob = TerrainTileOrigin(gu, 0, tz + 1);
+            const glm::vec2 oa = ::tour::TerrainTileOrigin(gu, 0, tz);
+            const glm::vec2 ob = ::tour::TerrainTileOrigin(gu, 0, tz + 1);
             if (std::abs((oa.y + za.aabbMax.z) - ob.y) > 1e-5f)
                 seam = false;
         }
@@ -2382,41 +2382,41 @@ void TestTerrainGroups() {
 
     // ---- MINIMUM resolutions: degenerate splits are rejected ----
     {
-        TerrainGroupData gm;
+        ::tour::TerrainGroupData gm;
         gm.params.size = 64.0f;
         gm.params.res = 2; // ONE interval: only a 1x1 split is valid
-        gm.heights = BuildTerrainHeights(gm.params);
-        smvk::MeshData up;
+        gm.heights = ::tour::BuildTerrainHeights(gm.params);
+        tour::MeshData up;
         gm.tilesX = 1;
         gm.tilesZ = 1;
-        Check(BuildTerrainTileUpload(gm, 0, 0, up) && up.vertices.size() == 4u,
+        Check(::tour::BuildTerrainTileUpload(gm, 0, 0, up) && up.vertices.size() == 4u,
               "place.tgroup.min-res-1x1");
         Check(up.vertices[0].texCoord == glm::vec2(0.0f, 0.0f) &&
                   up.vertices[3].texCoord == glm::vec2(1.0f, 1.0f),
               "place.tgroup.min-res-uvs");
         gm.tilesX = 2; // 2 tiles > 1 interval
-        Check(!BuildTerrainTileUpload(gm, 0, 0, up), "place.tgroup.min-res-reject-2x");
+        Check(!::tour::BuildTerrainTileUpload(gm, 0, 0, up), "place.tgroup.min-res-reject-2x");
         gm.tilesX = 1;
         gm.tilesZ = 2;
-        Check(!BuildTerrainTileUpload(gm, 0, 0, up), "place.tgroup.min-res-reject-2z");
+        Check(!::tour::BuildTerrainTileUpload(gm, 0, 0, up), "place.tgroup.min-res-reject-2z");
         // 16 tiles need >= 16 intervals: res 16 (15) rejects, res 17 fits.
-        TerrainGroupData g16;
+        ::tour::TerrainGroupData g16;
         g16.params.size = 64.0f;
         g16.params.res = 16;
-        g16.heights = BuildTerrainHeights(g16.params);
+        g16.heights = ::tour::BuildTerrainHeights(g16.params);
         g16.tilesX = 16;
         g16.tilesZ = 1;
-        Check(!BuildTerrainTileUpload(g16, 0, 0, up), "place.tgroup.tiles-exceed-intervals");
+        Check(!::tour::BuildTerrainTileUpload(g16, 0, 0, up), "place.tgroup.tiles-exceed-intervals");
         g16.params.res = 17;
-        g16.heights = BuildTerrainHeights(g16.params);
-        Check(BuildTerrainTileUpload(g16, 0, 0, up), "place.tgroup.tiles-fit-intervals");
+        g16.heights = ::tour::BuildTerrainHeights(g16.params);
+        Check(::tour::BuildTerrainTileUpload(g16, 0, 0, up), "place.tgroup.tiles-fit-intervals");
     }
 }
 
 void TestTerrainBrush() {
-    using namespace smvk::placement;
+    using namespace tour;
     // Flat field: deterministic raise/flatten/smooth checks.
-    TerrainGroupData g;
+    ::tour::TerrainGroupData g;
     g.params.origin = glm::vec2(0, 0);
     g.params.size = 64.0f;
     g.params.res = 65;
@@ -2428,45 +2428,45 @@ void TestTerrainBrush() {
     g.heights.spacing = glm::vec2(1.0f, 1.0f);
     g.heights.heights.assign(65 * 65, 0.0f);
     // Raise at center: center rises by strength, far samples untouched.
-    TerrainBrushStamp(g, TerrainBrushOp::Raise, 32.0f, 32.0f, 4.0f, 1.0f, 0.0f);
+    ::tour::TerrainBrushStamp(g, ::tour::TerrainBrushOp::Raise, 32.0f, 32.0f, 4.0f, 1.0f, 0.0f);
     Check(g.heights.heights[32 * 65 + 32] == 1.0f, "place.brush.raise-center");
     Check(g.heights.heights[0] == 0.0f, "place.brush.raise-far-untouched");
     // Undo box round-trip restores the pre-stamp state exactly.
     uint32_t x0, x1, z0, z1;
-    TerrainBrushBox(g, 32.0f, 32.0f, 4.0f, x0, x1, z0, z1);
+    ::tour::TerrainBrushBox(g, 32.0f, 32.0f, 4.0f, x0, x1, z0, z1);
     std::vector<float> box;
     uint32_t bw, bh;
-    TerrainCopyBox(g, x0, x1, z0, z1, box, bw, bh);
+    ::tour::TerrainCopyBox(g, x0, x1, z0, z1, box, bw, bh);
     for (float& v : box)
         v = 0.0f; // "before" was all-zero
-    TerrainWriteBox(g, x0, x1, z0, z1, box, bw);
+    ::tour::TerrainWriteBox(g, x0, x1, z0, z1, box, bw);
     Check(g.heights.heights[32 * 65 + 32] == 0.0f, "place.brush.undo-restores");
     // Determinism: identical stamps from identical starts.
-    TerrainGroupData a = g, b = g;
-    TerrainBrushStamp(a, TerrainBrushOp::Raise, 10.5f, 12.25f, 6.0f, 2.0f, 0.0f);
-    TerrainBrushStamp(b, TerrainBrushOp::Raise, 10.5f, 12.25f, 6.0f, 2.0f, 0.0f);
+    ::tour::TerrainGroupData a = g, b = g;
+    ::tour::TerrainBrushStamp(a, ::tour::TerrainBrushOp::Raise, 10.5f, 12.25f, 6.0f, 2.0f, 0.0f);
+    ::tour::TerrainBrushStamp(b, ::tour::TerrainBrushOp::Raise, 10.5f, 12.25f, 6.0f, 2.0f, 0.0f);
     bool same = a.heights.heights == b.heights.heights;
     Check(same, "place.brush.deterministic");
     // Flatten pulls toward the target.
-    TerrainBrushStamp(a, TerrainBrushOp::Flatten, 10.5f, 12.25f, 6.0f, 1.0f, 0.0f);
+    ::tour::TerrainBrushStamp(a, ::tour::TerrainBrushOp::Flatten, 10.5f, 12.25f, 6.0f, 1.0f, 0.0f);
     const float after = a.heights.heights[12 * 65 + 10];
     Check(after > 0.0f && after < 2.0f, "place.brush.flatten-blends");
     // Smooth reduces the max slope magnitude (3x3 averaging).
-    TerrainGroupData s;
+    ::tour::TerrainGroupData s;
     s.params = g.params;
     s.heights = g.heights;
     s.heights.heights.assign(65 * 65, 0.0f);
     s.heights.heights[32 * 65 + 32] = 10.0f; // spike
-    TerrainBrushStamp(s, TerrainBrushOp::Smooth, 32.0f, 32.0f, 3.0f, 1.0f, 0.0f);
+    ::tour::TerrainBrushStamp(s, ::tour::TerrainBrushOp::Smooth, 32.0f, 32.0f, 3.0f, 1.0f, 0.0f);
     Check(s.heights.heights[32 * 65 + 32] < 10.0f, "place.brush.smooth-softens");
     Check(s.heights.heights[32 * 65 + 31] > 0.0f, "place.brush.smooth-spreads");
     // Touched tiles: a stamp in the NW quadrant of a 2x2 split touches
     // exactly tile (0,0).
     std::vector<uint32_t> tiles;
-    TerrainBrushTouchedTiles(0, 8, 0, 8, 65, 2, 2, tiles);
+    ::tour::TerrainBrushTouchedTiles(0, 8, 0, 8, 65, 2, 2, tiles);
     Check(tiles.size() == 1 && tiles[0] == 0u, "place.brush.tiles-one");
     // Across both shared edges: touches all four tiles of the 2x2 split.
-    TerrainBrushTouchedTiles(30, 34, 30, 34, 65, 2, 2, tiles);
+    ::tour::TerrainBrushTouchedTiles(30, 34, 30, 34, 65, 2, 2, tiles);
     Check(tiles.size() == 4, "place.brush.tiles-across-edge");
     bool hasAll = tiles[0] == 0u && tiles[1] == (1u | (0u << 16)) &&
                   tiles[2] == (0u | (1u << 16)) && tiles[3] == (1u | (1u << 16));
@@ -2474,8 +2474,8 @@ void TestTerrainBrush() {
 }
 
 void TestTerrainRaycast() {
-    using namespace smvk::placement;
-    HeightfieldData hf;
+    using namespace tour;
+    ::tour::HeightfieldData hf;
     hf.width = 65;
     hf.height = 65;
     hf.origin = glm::vec3(0, 0, 0);
@@ -2483,33 +2483,33 @@ void TestTerrainRaycast() {
     hf.heights.assign(65 * 65, 5.0f); // flat plateau at y=5
     float t = 0.0f;
     // Straight down from above: hits the plateau.
-    Check(TerrainRaycast(hf, glm::vec3(32, 50, 32), glm::vec3(0, -1, 0), 100.0f, t),
+    Check(::tour::TerrainRaycast(hf, glm::vec3(32, 50, 32), glm::vec3(0, -1, 0), 100.0f, t),
           "place.raycast.hits");
     Check(std::abs(t - 45.0f) < 0.05f, "place.raycast.t");
     // Above the plateau looking up: miss.
-    Check(!TerrainRaycast(hf, glm::vec3(32, 50, 32), glm::vec3(0, 1, 0), 100.0f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(32, 50, 32), glm::vec3(0, 1, 0), 100.0f, t),
           "place.raycast.miss");
     // Grazing ray beyond maxDist: miss.
-    Check(!TerrainRaycast(hf, glm::vec3(-500, 6, 0), glm::vec3(0, 0, 1), 10.0f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(-500, 6, 0), glm::vec3(0, 0, 1), 10.0f, t),
           "place.raycast.maxdist");
     // Origin below the surface: immediate hit at t=0.
-    Check(TerrainRaycast(hf, glm::vec3(32, 1, 32), glm::vec3(0, 1, 0), 100.0f, t) && t == 0.0f,
+    Check(::tour::TerrainRaycast(hf, glm::vec3(32, 1, 32), glm::vec3(0, 1, 0), 100.0f, t) && t == 0.0f,
           "place.raycast.start-under");
     // ---- the domain-clip regressions ----
     // Origin OUTSIDE horizontally but BELOW the boundary height: the
     // clamped sampler used to fabricate a hit at t=0 (the boundary wall
     // extruded to infinity). The XZ-domain clip must refuse.
-    Check(!TerrainRaycast(hf, glm::vec3(100.0f, 1.0f, 32.0f), glm::vec3(0, -1, 0), 10.0f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(100.0f, 1.0f, 32.0f), glm::vec3(0, -1, 0), 10.0f, t),
           "place.raycast.no-false-hit-outside");
-    Check(!TerrainRaycast(hf, glm::vec3(-500.0f, 1.0f, 32.0f), glm::vec3(1, 0, 0), 10.0f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(-500.0f, 1.0f, 32.0f), glm::vec3(1, 0, 0), 10.0f, t),
           "place.raycast.outside-march-misses");
     // A ray that never enters the domain sideways: miss.
-    Check(!TerrainRaycast(hf, glm::vec3(-10.0f, 6.0f, 32.0f), glm::vec3(-1, 0, 0), 50.0f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(-10.0f, 6.0f, 32.0f), glm::vec3(-1, 0, 0), 50.0f, t),
           "place.raycast.never-enters");
     // A ray ENTERING the domain from outside: the march starts at the
     // entry param (hit t stays along the original ray). This ray enters
     // at x=0 (t=10) already below the plateau -> hit exactly at entry.
-    Check(TerrainRaycast(
+    Check(::tour::TerrainRaycast(
               hf, glm::vec3(-10.0f, 5.5f, 32.0f), glm::vec3(1.0f, -0.1f, 0.0f), 100.0f, t) &&
               std::abs(t - 10.0f) < 1e-3f,
           "place.raycast.entry-clip");
@@ -2517,14 +2517,14 @@ void TestTerrainRaycast() {
     // SHORT ray (maxDist < one step, step = 0.5): the final endpoint is
     // still evaluated (the old loop broke on ti > maxDist before ever
     // sampling it). From 5.2 down 0.3 -> 4.9 crosses the plateau at 0.2.
-    Check(TerrainRaycast(hf, glm::vec3(32, 5.2f, 32), glm::vec3(0, -1, 0), 0.3f, t) &&
+    Check(::tour::TerrainRaycast(hf, glm::vec3(32, 5.2f, 32), glm::vec3(0, -1, 0), 0.3f, t) &&
               std::abs(t - 0.2f) < 0.05f,
           "place.raycast.short-ray-endpoint");
-    Check(!TerrainRaycast(hf, glm::vec3(32, 6.0f, 32), glm::vec3(0, -1, 0), 0.3f, t),
+    Check(!::tour::TerrainRaycast(hf, glm::vec3(32, 6.0f, 32), glm::vec3(0, -1, 0), 0.3f, t),
           "place.raycast.short-ray-clean-miss");
     // maxDist NOT a step multiple (2.25 vs step 0.5): the crossing in
     // the final partial interval [2.0, 2.25] is found.
-    Check(TerrainRaycast(hf, glm::vec3(32, 7.2f, 32), glm::vec3(0, -1, 0), 2.25f, t) &&
+    Check(::tour::TerrainRaycast(hf, glm::vec3(32, 7.2f, 32), glm::vec3(0, -1, 0), 2.25f, t) &&
               std::abs(t - 2.2f) < 0.05f,
           "place.raycast.partial-step-endpoint");
 }
@@ -2538,7 +2538,7 @@ void TestTerrainRaycast() {
 // mask's 4 channels (the "ride" contract).
 // ---------------------------------------------------------------------------
 void TestWorldBridge() {
-    using namespace smvk::placement;
+    using namespace tour;
     using namespace smvk::terrain;
 
     // ---- the fake world: 4x4 H-tiles x 4 texels (16m world) ----
@@ -2593,8 +2593,8 @@ void TestWorldBridge() {
         }
 
     // ---- heights: a 6m window with a 1-texel halo ----
-    HeightfieldData hf;
-    Check(HarvestWorldHeightfield(field, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), 1, hf),
+    ::tour::HeightfieldData hf;
+    Check(::tour::HarvestWorldHeightfield(field, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), 1, hf),
           "place.world.hf-harvest-ok");
     Check(hf.valid(), "place.world.hf-valid");
     // The window: x texels [5..12], z texels [7..14] (rect + halo,
@@ -2623,19 +2623,19 @@ void TestWorldBridge() {
               "place.world.hf-matches-world-sampler");
     }
     // An out-of-world rect refuses.
-    HeightfieldData bad;
-    Check(!HarvestWorldHeightfield(
+    ::tour::HeightfieldData bad;
+    Check(!::tour::HarvestWorldHeightfield(
               field, glm::vec2(100.0f, 100.0f), glm::vec2(120.0f, 120.0f), 0, bad),
           "place.world.hf-outside-refuses");
 
     // ---- ecotope: the same window, no halo ----
-    WorldMaskGrid grid{&sTiles, 2, sRes};
+    ::tour::WorldMaskGrid grid{&sTiles, 2, sRes};
     // The mask grid's gBlock: worldSize/tilesPerAxis = 8m per S-tile.
     // The bridge derives texel = gBlock/tileRes from the META, so give
     // the meta the matching gBlock (production: 256/256).
     field.meta.gBlock = 8.0f;
-    EcotopeMaskData eco;
-    Check(HarvestWorldEcotope(field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
+    ::tour::EcotopeMaskData eco;
+    Check(::tour::HarvestWorldEcotope(field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
           "place.world.eco-harvest-ok");
     Check(eco.valid() && eco.channels == 4, "place.world.eco-valid");
     // The eco window: x texels [6..11], z texels [8..13]; origin = the
@@ -2660,30 +2660,30 @@ void TestWorldBridge() {
     // — the ecotope program over the harvested heightfield produces a
     // deterministic population (the PR05 world-tile residency shape).
     {
-        HeightfieldDomain hdom;
+        ::tour::HeightfieldDomain hdom;
         hdom.field = &hf;
         hdom.extentMin = glm::vec2(-2.0f, 0.0f);
         hdom.extentMax = glm::vec2(4.0f, 6.0f);
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.programId = 77;
         lb.program.graphSeed = 4242;
         lb.program.nodeId = 1;
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {30.0f, 70.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {30.0f, 70.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         };
         lb.program.acceptIndex = 2;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.heightfield = &hdom;
         lb.ecotope = &eco; // THE PAINTED LAYER RIDES THE WORLD TILE
         lb.config.candidatesPerTile = 512;
-        Prototype p;
+        ::tour::Prototype p;
         p.weight = 1.0f;
         lb.prototypes.add(p);
-        const TileID tile{0, 0, 0};
-        std::vector<RenderInstance> a = EvaluateTile(lb, tile);
-        std::vector<RenderInstance> b = EvaluateTile(lb, tile);
+        const ::tour::TileID tile{0, 0, 0};
+        std::vector<::tour::RenderInstance> a = ::tour::EvaluateTile(lb, tile);
+        std::vector<::tour::RenderInstance> b = ::tour::EvaluateTile(lb, tile);
         bool identical = a.size() == b.size() && !a.empty();
         if (identical)
             for (size_t i = 0; i < a.size(); ++i)
@@ -2702,26 +2702,26 @@ void TestWorldBridge() {
 // world meadow flow over the bridge.
 // ---------------------------------------------------------------------------
 void TestWorldResidency() {
-    using namespace smvk::placement;
-    DependencyVersions deps;
+    using namespace tour;
+    ::tour::DependencyVersions deps;
 
     // ---- the CPU residency tick (a plain grid layer over 64m tiles). ----
-    GridDomain grid; // the domain binding (per-tile origins are derived)
+    ::tour::GridDomain grid; // the domain binding (per-tile origins are derived)
     grid.extent = glm::vec2(64.0f, 64.0f);
     grid.cellsX = 16;
     grid.cellsZ = 16;
-    PlacementSystem sys;
+    ::tour::PlacementSystem sys;
     sys.registerLayer(MakeGridLayer(grid, 0.5f, 512));
 
     // Fresh interest: ONE rect covering [0,128) x [0,64) activates the
     // tiles {0,0} and {1,0} — the HALF-OPEN rule (128 lands exactly on
     // the 2-tile boundary; the third tile must NOT activate).
-    std::vector<PlacementSystem::ActivationRequest> acts;
+    std::vector<::tour::PlacementSystem::ActivationRequest> acts;
     const glm::vec4 rects[1] = {glm::vec4(0.0f, 0.0f, 128.0f, 64.0f)};
     sys.UpdateResidency(101, 64.0f, rects, 1, deps, 16, acts);
     Check(acts.size() == 2, "place.res.fresh-two-tiles");
-    bool tileKeysOk = acts.size() == 2 && acts[0].key.tile == TileID{0, 0, 0} &&
-                      acts[1].key.tile == TileID{1, 0, 0} && !acts[0].regenerate &&
+    bool tileKeysOk = acts.size() == 2 && acts[0].key.tile == ::tour::TileID{0, 0, 0} &&
+                      acts[1].key.tile == ::tour::TileID{1, 0, 0} && !acts[0].regenerate &&
                       !acts[1].regenerate;
     Check(tileKeysOk, "place.res.half-open-tile-math");
 
@@ -2741,7 +2741,7 @@ void TestWorldResidency() {
     Check(acts.empty(), "place.res.idle-no-regen");
 
     // Deps change (a paint under the residents): both regenerate.
-    DependencyVersions deps2;
+    ::tour::DependencyVersions deps2;
     deps2.terrain = 7;
     sys.UpdateResidency(101, 64.0f, rects, 1, deps2, 16, acts);
     Check(acts.size() == 2 && acts[0].regenerate && acts[1].regenerate,
@@ -2756,7 +2756,7 @@ void TestWorldResidency() {
 
     // THE STALE-TOKEN REFUSAL: a delayed publish after a re-activation.
     {
-        DependencyVersions deps3; // a paint under tile A
+        ::tour::DependencyVersions deps3; // a paint under tile A
         deps3.terrain = 11;
         sys.UpdateResidency(101, 64.0f, rects, 1, deps3, 16, acts);
         Check(acts.size() == 2 && acts[0].regenerate, "place.res.stale-setup-regen");
@@ -2764,29 +2764,29 @@ void TestWorldResidency() {
         // The delayed job is still running when ANOTHER paint lands:
         // the tick re-activates A with a NEW token (the in-flight result
         // evaluated the older deps — its publish must be refused).
-        DependencyVersions deps4;
+        ::tour::DependencyVersions deps4;
         deps4.terrain = 12;
         sys.UpdateResidency(101, 64.0f, rects, 1, deps4, 16, acts);
         Check(acts.size() >= 1, "place.res.stale-reactivation");
         bool aReactivated = false;
         uint64_t freshGen = 0;
         for (const auto& a : acts)
-            if (a.key.tile == TileID{0, 0, 0} && a.regenerate) {
+            if (a.key.tile == ::tour::TileID{0, 0, 0} && a.regenerate) {
                 aReactivated = true;
                 freshGen = a.generation;
             }
         Check(aReactivated && freshGen > staleGen, "place.res.region-dirty-regen");
         // The delayed publish with the OLD token refuses.
-        Check(!sys.PublishActivation(TileKey{TileID{0, 0, 0}, 101}, staleGen),
+        Check(!sys.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, staleGen),
               "place.res.stale-token-refused");
         // The fresh flow generates + publishes cleanly.
         uint64_t gen = 0;
-        Check(sys.GenerateTilePending(101, TileID{0, 0, 0}, deps4, gen) && gen == freshGen,
+        Check(sys.GenerateTilePending(101, ::tour::TileID{0, 0, 0}, deps4, gen) && gen == freshGen,
               "place.res.new-pending");
-        Check(sys.PublishActivation(TileKey{TileID{0, 0, 0}, 101}, gen), "place.res.new-publish");
+        Check(sys.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, gen), "place.res.new-publish");
         // Complete tile B's pending flow too (it was also re-activated).
         for (const auto& a : acts)
-            if (a.key.tile == TileID{1, 0, 0}) {
+            if (a.key.tile == ::tour::TileID{1, 0, 0}) {
                 uint64_t g = 0;
                 sys.GenerateTilePending(101, a.key.tile, deps4, g);
                 sys.PublishActivation(a.key, g);
@@ -2800,14 +2800,14 @@ void TestWorldResidency() {
     // token. UpdateResidency keeps a Generating tile's token when the
     // deps match, so the invalidation itself must retire it.
     {
-        PlacementSystem sysE;
-        GridDomain gridE;
+        ::tour::PlacementSystem sysE;
+        ::tour::GridDomain gridE;
         gridE.extent = glm::vec2(64.0f, 64.0f);
         gridE.cellsX = 16;
         gridE.cellsZ = 16;
         sysE.registerLayer(MakeGridLayer(gridE, 0.5f, 512));
         const glm::vec4 rectE[1] = {glm::vec4(0.0f, 0.0f, 64.0f, 64.0f)};
-        std::vector<PlacementSystem::ActivationRequest> actsE;
+        std::vector<::tour::PlacementSystem::ActivationRequest> actsE;
         sysE.UpdateResidency(101, 64.0f, rectE, 1, deps, 16, actsE);
         Check(actsE.size() == 1, "place.res.edits-setup");
         const uint64_t inFlightGen = actsE[0].generation;
@@ -2820,14 +2820,14 @@ void TestWorldResidency() {
         Check(actsE.size() == 1 && actsE[0].regenerate && actsE[0].generation > inFlightGen,
               "place.res.edits-retires-inflight-token");
         // The delayed OLD job's publish refuses.
-        Check(!sysE.PublishActivation(TileKey{TileID{0, 0, 0}, 101}, inFlightGen),
+        Check(!sysE.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, inFlightGen),
               "place.res.edits-stale-publish-refused");
         // The fresh flow completes and the tile serves.
         uint64_t genE = 0;
-        Check(sysE.GenerateTilePending(101, TileID{0, 0, 0}, deps, genE) &&
+        Check(sysE.GenerateTilePending(101, ::tour::TileID{0, 0, 0}, deps, genE) &&
                   genE == actsE[0].generation,
               "place.res.edits-new-pending");
-        Check(sysE.PublishActivation(TileKey{TileID{0, 0, 0}, 101}, genE),
+        Check(sysE.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, genE),
               "place.res.edits-new-publish");
         Check(sysE.residentTileCount() == 1, "place.res.edits-resident");
     }
@@ -2862,7 +2862,7 @@ void TestWorldResidency() {
         // half-open rule keeps it a single activation).
         const glm::vec4 far1[1] = {glm::vec4(1024.0f, 1024.0f, 1088.0f, 1088.0f)};
         sys.UpdateResidency(101, 64.0f, far1, 1, deps2, 2, acts); // budget 2
-        Check(acts.size() == 1 && acts[0].key.tile == TileID{16, 0, 16},
+        Check(acts.size() == 1 && acts[0].key.tile == ::tour::TileID{16, 0, 16},
               "place.res.new-interest-activates");
         uint64_t gen = 0;
         sys.GenerateTilePending(101, acts[0].key.tile, deps2, gen);
@@ -2871,7 +2871,7 @@ void TestWorldResidency() {
         Check(sys.residentTileCount() == 2, "place.res.evict-beyond-budget");
         // A GPU slot eviction must also forget the CPU mirror: neither
         // the stale activation nor a cache hit may resurrect that tenant.
-        const TileKey evicted = acts[0].key;
+        const ::tour::TileKey evicted = acts[0].key;
         const uint64_t oldGeneration = acts[0].generation;
         sys.ForgetTile(evicted);
         Check(sys.findTile(evicted.programId, evicted.tile) == nullptr,
@@ -2889,7 +2889,7 @@ void TestWorldResidency() {
     {
         std::vector<glm::vec4> bounded;
         const glm::vec4 nine(10.0f - 64.0f, 10.0f - 64.0f, 10.0f + 64.0f, 10.0f + 64.0f);
-        PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 8, bounded);
+        ::tour::PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 8, bounded);
         Check(bounded.size() == 8, "place.res.budget-eight-not-nine");
         bool unique = true;
         for (size_t i = 0; i < bounded.size(); ++i) {
@@ -2901,29 +2901,29 @@ void TestWorldResidency() {
         }
         Check(unique, "place.res.budget-no-duplicates");
         std::vector<glm::vec4> repeat;
-        PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 8, repeat);
+        ::tour::PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 8, repeat);
         Check(repeat == bounded, "place.res.budget-deterministic");
         const glm::vec4 second(128.0f, 0.0f, 192.0f, 64.0f);
         const glm::vec4 prioritized[2]{second, nine};
-        PlacementWorldRuntime::BudgetTileInterests(prioritized, 2, 64.0f, 1, bounded);
+        ::tour::PlacementWorldRuntime::BudgetTileInterests(prioritized, 2, 64.0f, 1, bounded);
         Check(bounded.size() == 1 && bounded[0] == second,
               "place.res.budget-priority-before-nearness");
-        PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 0, bounded);
+        ::tour::PlacementWorldRuntime::BudgetTileInterests(&nine, 1, 64.0f, 0, bounded);
         Check(bounded.empty(), "place.res.budget-zero");
     }
 
     // ---- the GPU slot map. ----
     {
-        PlacementGpuTiles gpuTiles;
+        ::tour::PlacementGpuTiles gpuTiles;
         gpuTiles.Init(2);
         Check(gpuTiles.Valid(), "place.gpu-tiles-init");
-        const TileKey kA{TileID{0, 0, 0}, 101};
-        const TileKey kB{TileID{1, 0, 0}, 101};
+        const ::tour::TileKey kA{::tour::TileID{0, 0, 0}, 101};
+        const ::tour::TileKey kB{::tour::TileID{1, 0, 0}, 101};
         int32_t sa = gpuTiles.Claim(kA);
         int32_t sb = gpuTiles.Claim(kB);
         Check(sa == 0 && sb == 1, "place.gpu-tiles-claim-free");
         // All slots mid-generation: a third claim refuses.
-        Check(gpuTiles.Claim(TileKey{TileID{2, 0, 0}, 101}) == -1, "place.gpu-tiles-full-refuses");
+        Check(gpuTiles.Claim(::tour::TileKey{::tour::TileID{2, 0, 0}, 101}) == -1, "place.gpu-tiles-full-refuses");
         // Publish A; find A back; a stale finish refuses.
         Check(gpuTiles.Finish(sa, kA, gpuTiles.slots[size_t(sa)].generation),
               "place.gpu-tiles-finish-ok");
@@ -2932,7 +2932,7 @@ void TestWorldResidency() {
         Check(!gpuTiles.Finish(sa, kA, staleGen), "place.gpu-tiles-stale-refuses");
         // Claim C reassigns the PUBLISHED slot (LRU) — A's generation
         // bumped; B (still generating) stays.
-        const TileKey kC{TileID{2, 0, 0}, 101};
+        const ::tour::TileKey kC{::tour::TileID{2, 0, 0}, 101};
         int32_t sc = gpuTiles.Claim(kC);
         Check(sc == sa, "place.gpu-tiles-evict-published-lru");
         Check(gpuTiles.Find(kA) == -1, "place.gpu-tiles-evicted-not-found");
@@ -2945,24 +2945,24 @@ void TestWorldResidency() {
         Check(gpuTiles.Find(kC) == -1, "place.gpu-tiles-released");
     }
 
-    // Runtime revision invalidates live tile generation on scalar and
+    // ::tour::config::Runtime revision invalidates live tile generation on scalar and
     // prototype-weight edits even when the caller's dependency counter
     // is unchanged (the old revision only hashed SSA instructions).
     {
-        PlacementSystem::LayerBinding versioned;
+        ::tour::PlacementSystem::LayerBinding versioned;
         versioned.programId = 202;
         versioned.program.graphSeed = 6;
-        versioned.program.instrs = {OpConst(1.0f)};
+        versioned.program.instrs = {::tour::OpConst(1.0f)};
         versioned.program.acceptIndex = 0;
-        DependencyVersions ver{};
-        const uint64_t base = PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
+        ::tour::DependencyVersions ver{};
+        const uint64_t base = ::tour::PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
         versioned.config.densityScale = 0.25f;
-        const uint64_t density = PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
+        const uint64_t density = ::tour::PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
         versioned.config.slopeToRock = true;
-        const uint64_t slope = PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
-        Prototype proto;
+        const uint64_t slope = ::tour::PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
+        ::tour::Prototype proto;
         versioned.prototypes.add(proto);
-        const uint64_t prototype = PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
+        const uint64_t prototype = ::tour::PlacementWorldRuntime::ProgramRevisionHash(versioned, ver, 4);
         Check(base != density && density != slope && slope != prototype,
               "place.res.gpu-program-revision-includes-scalar-and-proto-edits");
     }
@@ -2993,7 +2993,7 @@ void TestWorldResidency() {
                 auto& tile = field.tiles[size_t(tz) * nH + tx];
                 for (uint32_t py = 0; py < field.meta.hRes; ++py)
                     for (uint32_t pxx = 0; pxx < field.meta.hRes; ++pxx) {
-                        // World texel (tx*4+pxx, tz*4+py): a smooth plane —
+                        // ::tour::World texel (tx*4+pxx, tz*4+py): a smooth plane —
                         // ~30deg under the LOCKED range (420m), so the
                         // SlopeMask(20,60) band gates meaningfully.
                         const float h01 = (float)(tx * 4 + pxx + tz * 4 + py) / 1024.0f;
@@ -3018,15 +3018,15 @@ void TestWorldResidency() {
                         tile[o + 3] = 255;                                // ch3 full
                     }
             }
-        WorldMaskGrid grid2{&sTiles, 2, sRes};
+        ::tour::WorldMaskGrid grid2{&sTiles, 2, sRes};
 
         // Build ONE tile's domain (tile (0,0) covers [0,8) x [0,8) —
         // inside the world's [-8,8] span; the world-covering 8m tiles are
         // (-1,-1)..(0,0), so this exercises NEGATIVE-adjacent coords).
-        WorldTileData td;
-        const float halo = WorldTileHaloMeters(2.0f, 1.0f);
+        ::tour::WorldTileData td;
+        const float halo = ::tour::WorldTileHaloMeters(2.0f, 1.0f);
         Check(halo == 2.0f, "place.res.halo-math");
-        Check(BuildWorldTileDomain(field, grid2, 8.0f, 0, 0, halo, td),
+        Check(::tour::BuildWorldTileDomain(field, grid2, 8.0f, 0, 0, halo, td),
               "place.res.tile-domain-built");
         // The tile rect (world): [8-8, 16-8) = [0, 8] — the extent.
         Check(td.domain.extentMin == glm::vec2(0.0f, 0.0f) &&
@@ -3040,44 +3040,44 @@ void TestWorldResidency() {
 
         // The meadow layer OVER the tile: the binding REPOINTS at the
         // per-tile data, then the pending/publish residency flow.
-        PlacementSystem sys2;
-        PlacementSystem::LayerBinding lb;
+        ::tour::PlacementSystem sys2;
+        ::tour::PlacementSystem::LayerBinding lb;
         lb.programId = 202;
         lb.program.graphSeed = 99;
         lb.program.nodeId = 5;
         lb.program.instrs = {
-            FieldInstr{.op = FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
-            FieldInstr{.op = FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
-            FieldInstr{.op = FieldOp::Mul, .a = 0, .b = 1},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::EcotopeMask, .params = {0.0f, 0, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {20.0f, 60.0f, 0, 0}},
+            ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         };
         lb.program.acceptIndex = 2;
-        lb.domainKind = DomainKind::Heightfield;
+        lb.domainKind = ::tour::DomainKind::Heightfield;
         lb.heightfield = &td.domain;
         lb.ecotope = &td.eco;
         lb.config.candidatesPerTile = 256;
-        Prototype p;
+        ::tour::Prototype p;
         p.weight = 1.0f;
         lb.prototypes.add(p);
         sys2.registerLayer(lb);
-        // Map the WORLD tile (0,0) onto the placement TileID (0,0) via
+        // Map the WORLD tile (0,0) onto the placement ::tour::TileID (0,0) via
         // the residency tick (interest = the tile rect).
         const glm::vec4 tRect[1] = {glm::vec4(0.0f, 0.0f, 8.0f, 8.0f)};
-        std::vector<PlacementSystem::ActivationRequest> acts2;
+        std::vector<::tour::PlacementSystem::ActivationRequest> acts2;
         sys2.UpdateResidency(202, 8.0f, tRect, 1, deps, 4, acts2);
-        Check(acts2.size() == 1 && acts2[0].key.tile == TileID{0, 0, 0},
+        Check(acts2.size() == 1 && acts2[0].key.tile == ::tour::TileID{0, 0, 0},
               "place.res.world-tile-activation");
         uint64_t gen = 0;
         Check(sys2.GenerateTilePending(202, acts2[0].key.tile, deps, gen),
               "place.res.world-meadow-pending");
         Check(sys2.PublishActivation(acts2[0].key, acts2[0].generation),
               "place.res.world-meadow-publish");
-        const PlacementTile* tile = sys2.findTile(202, acts2[0].key.tile);
+        const ::tour::PlacementTile* tile = sys2.findTile(202, acts2[0].key.tile);
         Check(tile && !tile->instances.empty(), "place.res.world-meadow-populated");
         // Every instance lives INSIDE the tile's half-open rect (the
         // seam rule: neighbors never duplicate borders).
         bool inside = tile && !tile->instances.empty();
         if (inside)
-            for (const RenderInstance& in : tile->instances)
+            for (const ::tour::RenderInstance& in : tile->instances)
                 if (in.position.x < td.domain.extentMin.x ||
                     in.position.x >= td.domain.extentMax.x ||
                     in.position.z < td.domain.extentMin.y ||
@@ -3095,7 +3095,7 @@ void TestWorldResidency() {
         uint64_t gen2 = 0;
         sys2.GenerateTilePending(202, acts2[0].key.tile, deps, gen2);
         sys2.PublishActivation(acts2[0].key, acts2[0].generation);
-        const PlacementTile* tile2 = sys2.findTile(202, acts2[0].key.tile);
+        const ::tour::PlacementTile* tile2 = sys2.findTile(202, acts2[0].key.tile);
         bool stable = tile2 && tile2->instances.size() == n0;
         if (stable)
             for (size_t i = 0; i < n0; ++i)
@@ -3110,12 +3110,12 @@ void TestWorldResidency() {
 }
 
 void TestBakedPlacement() {
-    using namespace smvk::placement;
+    using namespace tour;
     // ---- Build a small asset: 4 live points across 2 tiles + 3 prototypes,
     // plus one NeedsGeometryBake point that the tiling must skip (not drop
     // silently — it is counted and reported). ----
-    BakedPlacementAsset asset;
-    BakedRenderPrototype rp0, rp1, rp2;
+    ::tour::BakedPlacementAsset asset;
+    ::tour::BakedRenderPrototype rp0, rp1, rp2;
     rp0.meshKey = 0; // asset 0
     rp0.surfaceIndex = 0;
     rp1.meshKey = 0; // asset 0, a different surface
@@ -3126,7 +3126,7 @@ void TestBakedPlacement() {
     const float rotId[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const float rotTilt[4] = {0.0f, 0.38268343f, 0.0f, 0.92387953f}; // +45° pitch
     const auto add = [&](glm::vec3 p, const float r[4], uint32_t proto, uint32_t lo, uint32_t f) {
-        BakedPlacementPoint pt;
+        ::tour::BakedPlacementPoint pt;
         pt.position = p;
         for (int i = 0; i < 4; ++i)
             pt.rotation[i] = r[i];
@@ -3147,15 +3147,15 @@ void TestBakedPlacement() {
         tour::BakedPointFlag::NeedsGeometryBake); // skipped
 
     size_t skipped = 0;
-    std::vector<BakedPlacementTile> tiles = BucketBakedPlacement(asset, 16.0f, &skipped);
+    std::vector<::tour::BakedPlacementTile> tiles = ::tour::BucketBakedPlacement(asset, 16.0f, &skipped);
     Check(skipped == 1, "baked.tiling.skips-needs-bake");
     Check(tiles.size() == 2, "baked.tiling.two-tiles");
-    Check(tiles[0].key == TileID{0, 0, 0} && tiles[1].key == TileID{1, 0, 0},
+    Check(tiles[0].key == ::tour::TileID{0, 0, 0} && tiles[1].key == ::tour::TileID{1, 0, 0},
           "baked.tiling.sorted-keys");
 
     // Tile (0,0): 3 instances, local palette {0,1}; tile (1,0): 1 instance, {2}.
-    const BakedPlacementTile& t0 = tiles[0];
-    const BakedPlacementTile& t1 = tiles[1];
+    const ::tour::BakedPlacementTile& t0 = tiles[0];
+    const ::tour::BakedPlacementTile& t1 = tiles[1];
     Check(t0.instances.size() == 3 && t1.instances.size() == 1, "baked.tiling.instance-counts");
     Check(t0.localProtos.size() == 2 && t0.localProtos[0] == 0 && t0.localProtos[1] == 1,
           "baked.tiling.local-palette-t0");
@@ -3180,25 +3180,25 @@ void TestBakedPlacement() {
 
     // Serialization round-trip (Phase 1) — exact byte-for-byte point fidelity.
     std::vector<uint8_t> blob;
-    Check(SerializeBakedPlacement(asset, blob), "baked.serialize");
-    BakedPlacementAsset back;
-    Check(DeserializeBakedPlacement(blob.data(), blob.size(), back), "baked.deserialize");
+    Check(::tour::SerializeBakedPlacement(asset, blob), "baked.serialize");
+    ::tour::BakedPlacementAsset back;
+    Check(::tour::DeserializeBakedPlacement(blob.data(), blob.size(), back), "baked.deserialize");
     Check(back.renderPrototypes.size() == 3 && back.points.size() == 5, "baked.roundtrip-counts");
     Check(std::memcmp(back.points.data(),
                       asset.points.data(),
-                      sizeof(BakedPlacementPoint) * asset.points.size()) == 0 &&
+                      sizeof(::tour::BakedPlacementPoint) * asset.points.size()) == 0 &&
               std::memcmp(back.renderPrototypes.data(),
                           asset.renderPrototypes.data(),
-                          sizeof(BakedRenderPrototype) * 3) == 0,
+                          sizeof(::tour::BakedRenderPrototype) * 3) == 0,
           "baked.roundtrip-exact");
 
-    // ResolveBakedPrototypes: the cook/load mesh-registry bridge — map each
+    // ::tour::ResolveBakedPrototypes: the cook/load mesh-registry bridge — map each
     // (meshKey, surfaceIndex) to its indexed range + bounds, keyed by the global
     // renderPrototypeId. An out-of-range asset/surface refuses the WHOLE asset.
-    std::vector<BakedProtoGeometry> geo;
-    const bool resolved = ResolveBakedPrototypes(
+    std::vector<::tour::BakedProtoGeometry> geo;
+    const bool resolved = ::tour::ResolveBakedPrototypes(
         asset,
-        [](uint64_t meshKey, uint32_t surfaceIndex, BakedSurfaceRef& out) {
+        [](uint64_t meshKey, uint32_t surfaceIndex, ::tour::BakedSurfaceRef& out) {
             out.indexCount = 300;
             out.firstIndex = uint32_t(meshKey) * 64u + surfaceIndex * 16u;
             out.vertexOffset = 0;
@@ -3215,12 +3215,12 @@ void TestBakedPlacement() {
     // The pixel-error distance: bounds ±1 -> radius √3 ≈ 1.732 -> drawDistance
     // = radius * referenceProjection / budget (a rock culls closer than a tree).
     Check(std::abs(geo[0].drawDistance -
-                   1.7320508f * kBakedReferenceProjection / kBakedPixelBudget) < 0.5f,
+                   1.7320508f * ::tour::kBakedReferenceProjection / ::tour::kBakedPixelBudget) < 0.5f,
           "baked.resolve-draw-distance");
-    std::vector<BakedProtoGeometry> refused;
-    const bool refusedOk = ResolveBakedPrototypes(
+    std::vector<::tour::BakedProtoGeometry> refused;
+    const bool refusedOk = ::tour::ResolveBakedPrototypes(
         asset,
-        [](uint64_t meshKey, uint32_t, BakedSurfaceRef& out) {
+        [](uint64_t meshKey, uint32_t, ::tour::BakedSurfaceRef& out) {
             out.indexCount = 300;
             out.firstIndex = uint32_t(meshKey);
             return meshKey != 1u; // proto 2's asset is out of range
@@ -3230,12 +3230,12 @@ void TestBakedPlacement() {
 
     // Cook + cooked round-trip: resolve the prototypes + bucket the points into
     // the pak-able cooked form, then serialize/deserialize losslessly.
-    BakedPlacementCooked cooked;
+    ::tour::BakedPlacementCooked cooked;
     size_t cookedSkipped = 0;
-    const bool cookedOk = CookBakedPlacement(
+    const bool cookedOk = ::tour::CookBakedPlacement(
         asset,
         16.0f,
-        [](uint64_t meshKey, uint32_t surfaceIndex, BakedSurfaceRef& out) {
+        [](uint64_t meshKey, uint32_t surfaceIndex, ::tour::BakedSurfaceRef& out) {
             out.indexCount = 300;
             out.firstIndex = uint32_t(meshKey) * 64u + surfaceIndex * 16u;
             out.vertexOffset = 0;
@@ -3255,9 +3255,9 @@ void TestBakedPlacement() {
               cooked.boundsMax == glm::vec3(17.0f, 0.0f, 3.0f),
           "baked.cook-cloud-bounds");
     std::vector<uint8_t> cookedBlob;
-    Check(SerializeBakedPlacementCooked(cooked, cookedBlob), "baked.cooked-serialize");
-    BakedPlacementCooked cookedBack;
-    Check(DeserializeBakedPlacementCooked(cookedBlob.data(), cookedBlob.size(), cookedBack),
+    Check(::tour::SerializeBakedPlacementCooked(cooked, cookedBlob), "baked.cooked-serialize");
+    ::tour::BakedPlacementCooked cookedBack;
+    Check(::tour::DeserializeBakedPlacementCooked(cookedBlob.data(), cookedBlob.size(), cookedBack),
           "baked.cooked-deserialize");
     Check(cookedBack.tileSize == 16.0f && cookedBack.protoGeometry.size() == 3 &&
               cookedBack.tiles.size() == 2 && cookedBack.instancerPath == cooked.instancerPath,
@@ -3265,32 +3265,32 @@ void TestBakedPlacement() {
     Check(cookedBack.protoUris == cooked.protoUris, "baked.cooked-roundtrip-uris");
     bool cookedExact = std::memcmp(cookedBack.protoGeometry.data(),
                                    cooked.protoGeometry.data(),
-                                   sizeof(BakedProtoGeometry) * 3) == 0 &&
+                                   sizeof(::tour::BakedProtoGeometry) * 3) == 0 &&
                        cookedBack.tiles.size() == cooked.tiles.size();
     for (size_t i = 0; cookedExact && i < cooked.tiles.size(); ++i) {
-        const BakedPlacementTile& a = cooked.tiles[i];
-        const BakedPlacementTile& b = cookedBack.tiles[i];
+        const ::tour::BakedPlacementTile& a = cooked.tiles[i];
+        const ::tour::BakedPlacementTile& b = cookedBack.tiles[i];
         cookedExact = a.key == b.key && a.boundsMin == b.boundsMin && a.boundsMax == b.boundsMax &&
                       a.localProtos == b.localProtos && a.instances.size() == b.instances.size() &&
                       std::memcmp(a.instances.data(),
                                   b.instances.data(),
-                                  sizeof(RenderInstance) * a.instances.size()) == 0;
+                                  sizeof(::tour::RenderInstance) * a.instances.size()) == 0;
     }
     Check(cookedExact, "baked.cooked-roundtrip-exact");
 
     // Configure wires a cooked form into a runtime (the host load path).
-    BakedPlacementRuntime brt;
+    ::tour::BakedPlacementRuntime brt;
     Check(brt.Configure(cookedBack, 8, 2), "baked.configure");
     Check(brt.tiles == &cookedBack.tiles && brt.protoGeometry == &cookedBack.protoGeometry &&
               brt.tileSize == 16.0f && brt.slotBudget == 8 && brt.viewBudget == 2,
           "baked.configure-wires");
-    Check(!brt.Configure(BakedPlacementCooked{}, 8, 1), "baked.configure-empty-refuses");
+    Check(!brt.Configure(::tour::BakedPlacementCooked{}, 8, 1), "baked.configure-empty-refuses");
 
     // The world-level declaration (the "prespecified instancer"): default
     // residency knobs + the .geometry -> sidecar path derivation.
-    BakedPlacementRef ref;
+    ::tour::BakedPlacementRef ref;
     Check(ref.interestRadius == 64.0f && ref.slotBudget == 32, "baked.ref-defaults");
-    Check(BakedPlacementSidecarPath("models/st_b.geometry") == "models/st_b.baked_placement_cooked",
+    Check(::tour::BakedPlacementSidecarPath("models/st_b.geometry") == "models/st_b.baked_placement_cooked",
           "baked.ref-sidecar-path");
 }
 

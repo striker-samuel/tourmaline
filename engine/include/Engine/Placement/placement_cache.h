@@ -61,11 +61,4 @@ uint64_t HashCombine64(uint64_t acc, uint64_t lane);
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::CachedInstance;
-using ::tour::DeserializeCache;
-using ::tour::HashCombine64;
-using ::tour::kPlacementCacheMagic;
-using ::tour::kPlacementCacheVersion;
-using ::tour::PlacementCacheHeader;
-using ::tour::SerializeCache;
 } // namespace smvk::placement

@@ -72,7 +72,7 @@ void Check(bool cond, const char* name) {
 }
 
 // The command ABI (VkDrawIndexedIndirectCommand, 20 bytes - the same
-// shape smvk::placement::PlacementIndirectCmd pins with its own
+// shape tour::PlacementIndirectCmd pins with its own
 // static_assert).
 struct IndirectCmd {
     uint32_t indexCount = 0;
@@ -157,7 +157,7 @@ int main() {
     smvk::ShaderProgram csProgram{}, drawProgram{};
     {
         std::vector<char> code =
-            smvk::shaders::Read("content/shaders/rhitest_indirect_write.cs.hlsl.spv");
+            tour::Read("content/shaders/rhitest_indirect_write.cs.hlsl.spv");
         Check(!code.empty(), "rhi.shader.cs.present");
         if (code.empty())
             return 1;
@@ -166,12 +166,12 @@ int main() {
             .module = csModule, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
         csProgram = {.shaders = {cs}, .shaderCount = 1};
 
-        code = smvk::shaders::Read("content/shaders/rhitest_triangle.vert.hlsl.spv");
+        code = tour::Read("content/shaders/rhitest_triangle.vert.hlsl.spv");
         Check(!code.empty(), "rhi.shader.vs.present");
         if (code.empty())
             return 1;
         vsModule = rm.CreateShaderModule(code, "rhiTestTriVS");
-        code = smvk::shaders::Read("content/shaders/rhitest_triangle.frag.hlsl.spv");
+        code = tour::Read("content/shaders/rhitest_triangle.frag.hlsl.spv");
         Check(!code.empty(), "rhi.shader.ps.present");
         if (code.empty())
             return 1;

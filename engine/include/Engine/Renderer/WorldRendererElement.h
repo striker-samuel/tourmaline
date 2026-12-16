@@ -43,7 +43,7 @@ namespace tour {
 
 class WorldRendererElement : public IAppElement {
   public:
-    explicit WorldRendererElement(smvk::App& host);
+    explicit WorldRendererElement(tour::App& host);
     const char* ElementName() const override {
         return m_renderer.RendererName();
     }
@@ -114,14 +114,14 @@ class WorldRendererElement : public IAppElement {
     // cursor, mouselook).
     void UpdateCamera(float dt);
 
-    smvk::App& m_host;
+    tour::App& m_host;
     Input& m_input;
     WorldRenderer m_renderer;
     bool m_automaticWorldTiming = true;
     float m_defaultShaderTime = 0.0f;
     uint32_t m_defaultParticleTick = 0;
     // Lifetime owner of the optional ImGui context.
-    smvk::mem::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
+    tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
     // Control state (moved from the renderer):
     bool m_uiMode = false;
     bool m_disableControl = false;

@@ -152,10 +152,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::EndDisabled();
                     // Transparency technique for Blend materials.
                     const char* transpModes[] = {"Dithered (default)", "Alpha blend"};
-                    int transpIdx = (m_transparentMode == smvk::TransparentMode::Blended) ? 1 : 0;
+                    int transpIdx = (m_transparentMode == tour::TransparentMode::Blended) ? 1 : 0;
                     if (ImGui::Combo("Transparency", &transpIdx, transpModes, 2))
-                        m_transparentMode = (transpIdx == 1) ? smvk::TransparentMode::Blended
-                                                             : smvk::TransparentMode::Dithered;
+                        m_transparentMode = (transpIdx == 1) ? tour::TransparentMode::Blended
+                                                             : tour::TransparentMode::Dithered;
                     // Texture filtering: applies to the bindless samplers
                     // (slots 0 + 2) via in-place recreate.
                     const char* filtNames[] = {"Trilinear",
@@ -1228,52 +1228,52 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // config (takes effect next frame). FlipWinding
                     // default-off is pinned by gfxfilter_tests.
                     bool b =
-                        (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_Degenerate) != 0;
+                        (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Degenerate) != 0;
                     if (ImGui::Checkbox("Cull degenerate", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_Degenerate
-                              : m_gfxRenderer.config.cullFlags & ~smvk::gfx::CullFlagBit_Degenerate;
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_Backface) != 0;
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Degenerate
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_Degenerate;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Backface) != 0;
                     if (ImGui::Checkbox("Cull backface", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_Backface
-                              : m_gfxRenderer.config.cullFlags & ~smvk::gfx::CullFlagBit_Backface;
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_Frustum) != 0;
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Backface
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_Backface;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Frustum) != 0;
                     if (ImGui::Checkbox("Cull frustum", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_Frustum
-                              : m_gfxRenderer.config.cullFlags & ~smvk::gfx::CullFlagBit_Frustum;
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_SmallPrim) != 0;
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Frustum
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_Frustum;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_SmallPrim) != 0;
                     if (ImGui::Checkbox("Cull small prims", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_SmallPrim
-                              : m_gfxRenderer.config.cullFlags & ~smvk::gfx::CullFlagBit_SmallPrim;
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_FlipWinding) != 0;
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_SmallPrim
+                              : m_gfxRenderer.config.cullFlags & ~tour::CullFlagBit_SmallPrim;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_FlipWinding) != 0;
                     if (ImGui::Checkbox("Flip winding (debug)", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_FlipWinding
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_FlipWinding
                               : m_gfxRenderer.config.cullFlags &
-                                    ~smvk::gfx::CullFlagBit_FlipWinding;
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_HzbSkipMasked) !=
+                                    ~tour::CullFlagBit_FlipWinding;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_HzbSkipMasked) !=
                         0;
                     if (ImGui::Checkbox("Exclude MASK from HZB test", &b))
                         m_gfxRenderer.config.cullFlags =
                             b ? m_gfxRenderer.config.cullFlags |
-                                    smvk::gfx::CullFlagBit_HzbSkipMasked
+                                    tour::CullFlagBit_HzbSkipMasked
                               : m_gfxRenderer.config.cullFlags &
-                                    ~smvk::gfx::CullFlagBit_HzbSkipMasked;
+                                    ~tour::CullFlagBit_HzbSkipMasked;
                     // HZB occlusion CULL toggle: the occluder-depth fill +
                     // the pyramid are a FIXED COST; the flag gates only the
                     // filter's occlusion TEST.
                     {
                         bool occ = (m_gfxRenderer.config.cullFlags &
-                                    smvk::gfx::CullFlagBit_HzbOcclusion) != 0;
+                                    tour::CullFlagBit_HzbOcclusion) != 0;
                         if (ImGui::Checkbox("HZB occlusion cull", &occ))
                             m_gfxRenderer.config.cullFlags =
                                 occ ? (m_gfxRenderer.config.cullFlags |
-                                       smvk::gfx::CullFlagBit_HzbOcclusion)
+                                       tour::CullFlagBit_HzbOcclusion)
                                     : (m_gfxRenderer.config.cullFlags &
-                                       ~smvk::gfx::CullFlagBit_HzbOcclusion);
+                                       ~tour::CullFlagBit_HzbOcclusion);
                     }
                     static bool s_aliasingOn = smvk::TargetHeapAliasingEnabled();
                     if (ImGui::Checkbox("Target-heap memory aliasing (next rebuild)",
@@ -1282,12 +1282,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::SliderFloat("Occluder min px", &m_hizOccluderMinPixels, 0.0f, 128.0f);
                     ImGui::SliderFloat(
                         "Occluder min radius m", &m_hizOccluderMinRadius, 0.0f, 5.0f);
-                    b = (m_gfxRenderer.config.cullFlags & smvk::gfx::CullFlagBit_Contribution) != 0;
+                    b = (m_gfxRenderer.config.cullFlags & tour::CullFlagBit_Contribution) != 0;
                     if (ImGui::Checkbox("Contribution cull (T4)", &b))
                         m_gfxRenderer.config.cullFlags =
-                            b ? m_gfxRenderer.config.cullFlags | smvk::gfx::CullFlagBit_Contribution
+                            b ? m_gfxRenderer.config.cullFlags | tour::CullFlagBit_Contribution
                               : m_gfxRenderer.config.cullFlags &
-                                    ~smvk::gfx::CullFlagBit_Contribution;
+                                    ~tour::CullFlagBit_Contribution;
                     {
                         float mc = m_gfxRenderer.MinContribution();
                         if (ImGui::SliderFloat("Min contribution px^2", &mc, 0.0f, 16.0f))
@@ -2009,13 +2009,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 (unsigned)m_gfxRenderer.LastBatchCount());
                     {
                         const bool occOn = (m_gfxRenderer.config.cullFlags &
-                                            smvk::gfx::CullFlagBit_HzbOcclusion) != 0;
+                                            tour::CullFlagBit_HzbOcclusion) != 0;
                         uint32_t hw = 0, hh = 0, hm = 0;
                         const uint32_t gfxSlot = m_gfxRenderer.LastSlot();
                         if (gfxSlot != smvk::RenderViewSet::kInvalidIndex &&
                             gfxSlot < m_gfxRenderer.State().temporals.size()) {
-                            const smvk::gfx::HizResources& hz =
-                                smvk::gfx::Hiz(m_gfxRenderer.State(), gfxSlot);
+                            const tour::HizResources& hz =
+                                tour::Hiz(m_gfxRenderer.State(), gfxSlot);
                             hw = hz.width;
                             hh = hz.height;
                             hm = hz.mipCount;
@@ -2494,7 +2494,7 @@ void WorldRenderer::DrawHudOverlay() {
     ImGui::Text("exp %.5f (tgt %.5f)", (double)FrameExposure(), (double)m_exposureTarget);
     // Texture streaming residency.
     if (m_textureStreamer) {
-        const smvk::TextureStreamingStats tstats = m_textureStreamer->GetStats();
+        const tour::TextureStreamingStats tstats = m_textureStreamer->GetStats();
         const double resMiB = (double)tstats.residentBytes / 1048576.0;
         const double fullMiB = (double)tstats.fullBytes / 1048576.0;
         ImGui::Text("stream %u tex %.0f/%.0f MiB (%.0f%%) +%u -%u",
@@ -3092,7 +3092,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         // where the GI actually is. The lattice AABB footprint is the
         // hull's XZ extent (axis-aligned by construction).
         for (const GiVolumeResources& res : m_giVolumes) {
-            const smvk::gi::GiVolume& vol = res.volume;
+            const tour::GiVolume& vol = res.volume;
             if (vol.dims[0] == 0 || vol.dims[1] == 0 || vol.dims[2] == 0)
                 continue;
             ++nGiVolumes;
@@ -3139,7 +3139,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         // probes show — you are looking between 0.5 m-spaced sites.
         float minSpacing = std::numeric_limits<float>::max();
         for (const GiVolumeResources& res : m_giVolumes) {
-            const smvk::gi::GiVolume& vol = res.volume;
+            const tour::GiVolume& vol = res.volume;
             if (vol.dims[0] == 0 || vol.dims[1] == 0 || vol.dims[2] == 0)
                 continue;
             minSpacing = std::min(minSpacing, vol.spacing);
@@ -3155,7 +3155,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         // the worst-case across each XZ column's Y stack.
         std::vector<float> visMin(size_t(cols) * size_t(rows), 1e30f);
         for (const GiVolumeResources& res : m_giVolumes) {
-            const smvk::gi::GiVolume& vol = res.volume;
+            const tour::GiVolume& vol = res.volume;
             if (vol.dims[0] == 0 || vol.dims[1] == 0 || vol.dims[2] == 0)
                 continue;
             nProbes += vol.dims[0] * vol.dims[1] * vol.dims[2];
@@ -3368,10 +3368,10 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
 
     // Frame-time histogram (View-menu / programmatic toggle): SEPARATE UI
     // from the debug panel - a full-width bottom strip (see
-    // profiler::DrawFrameHistogramUi). Zero cost while disabled: one flag
+    // ::tour::profiler::DrawFrameHistogramUi). Zero cost while disabled: one flag
     // check.
-    if (smvk::profiler::FrameHistogramEnabled())
-        smvk::profiler::DrawFrameHistogramUi();
+    if (tour::profiler::FrameHistogramEnabled())
+        tour::profiler::DrawFrameHistogramUi();
     // Texture inspector (aux-texture debug view): SEPARATE floating
     // window, never part of the debug panel - it only opens on the
     // backtick shortcut (keybind::TEXTURE_VIEWER_TOGGLE). Closing (X
@@ -3663,8 +3663,8 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                              useMats = 0;
                     const size_t slotCount = m_world->materialLocations.size();
                     for (size_t i = 0; i < slotCount; ++i) {
-                        const smvk::Material* mat =
-                            static_cast<const smvk::World&>(*m_world).GetMaterial((uint32_t)i);
+                        const tour::Material* mat =
+                            static_cast<const tour::World&>(*m_world).GetMaterial((uint32_t)i);
                         if (!mat)
                             continue;
                         bool uses = false;
@@ -3993,7 +3993,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                     uint64_t geoBytes = 0;
                     size_t meshCount = 0;
                     std::unordered_map<const void*, size_t> clusterIdx;
-                    std::vector<const smvk::WorldPage*> clusterPtrs;
+                    std::vector<const tour::WorldPage*> clusterPtrs;
                     if (m_world) {
                         std::set<std::pair<const void*, uint32_t>> seenMesh;
                         std::set<uint32_t> seenTex;
@@ -4039,7 +4039,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                             // Geometry: unique meshes only.
                             if (!seenMesh.insert({loc.cluster, loc.handle.index()}).second)
                                 continue;
-                            const smvk::StaticMesh* m = loc.cluster->staticMeshes.get(loc.handle);
+                            const tour::StaticMesh* m = loc.cluster->staticMeshes.get(loc.handle);
                             if (!m)
                                 continue;
                             ++meshCount;
@@ -4087,7 +4087,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                     // (not attributable to one cluster — it stays
                     // in the geometry total but outside the rows).
                     uint64_t filterIdxBytes = 0;
-                    if (smvk::gfx::Valid(m_gfxRenderer.gfx))
+                    if (tour::Valid(m_gfxRenderer.gfx))
                         filterIdxBytes = 4ull * m_gfxRenderer.gfx.filterIndices.size();
                     geoBytes += filterIdxBytes;
                     const uint64_t heapUsed = vramUsed + hostUsed;

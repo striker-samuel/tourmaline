@@ -68,9 +68,9 @@ const char* kSpirvPath2 = "content/shaders/testonly.sky.frag.hlsl.spv";
 
 void WritePak(const fs::path& pakPath,
               const std::vector<std::pair<std::string, std::vector<uint8_t>>>& blobs) {
-    smvk::PakWriter writer;
+    tour::PakWriter writer;
     for (const auto& [path, payload] : blobs) {
-        if (!writer.AddBlob(smvk::PakAssetKind::Shader, path, payload)) {
+        if (!writer.AddBlob(tour::PakAssetKind::Shader, path, payload)) {
             std::cout << "  (AddBlob failed for " << path << ")\n";
         }
     }
@@ -81,39 +81,39 @@ void WritePak(const fs::path& pakPath,
 
 void TestDetect() {
     const std::vector<uint8_t> spirv = SpirvPayload();
-    Check(smvk::shaders::DetectBytecode(spirv.data(), spirv.size()) ==
-              smvk::shaders::Bytecode::Spirv,
+    Check(tour::DetectBytecode(spirv.data(), spirv.size()) ==
+              tour::Bytecode::Spirv,
           "detect.spirv");
     const std::vector<uint8_t> dxbc{'D', 'X', 'B', 'C', 0, 0, 0, 0};
-    Check(smvk::shaders::DetectBytecode(dxbc.data(), dxbc.size()) == smvk::shaders::Bytecode::Dxil,
+    Check(tour::DetectBytecode(dxbc.data(), dxbc.size()) == tour::Bytecode::Dxil,
           "detect.dxil");
     const std::vector<uint8_t> garbage{1, 2, 3, 4, 5};
-    Check(smvk::shaders::DetectBytecode(garbage.data(), garbage.size()) ==
-              smvk::shaders::Bytecode::Unknown,
+    Check(tour::DetectBytecode(garbage.data(), garbage.size()) ==
+              tour::Bytecode::Unknown,
           "detect.garbage");
-    Check(smvk::shaders::DetectBytecode(spirv.data(), 2) == smvk::shaders::Bytecode::Unknown,
+    Check(tour::DetectBytecode(spirv.data(), 2) == tour::Bytecode::Unknown,
           "detect.truncated");
-    Check(smvk::shaders::DetectBytecode(nullptr, 0) == smvk::shaders::Bytecode::Unknown,
+    Check(tour::DetectBytecode(nullptr, 0) == tour::Bytecode::Unknown,
           "detect.empty");
 }
 
 void TestPakKind() {
     // The kind round trip: PakWriter -> image -> PakReader, served by
     // PakBackend through the SAME VFS surface textures/sounds use.
-    smvk::PakWriter writer;
+    tour::PakWriter writer;
     const std::vector<uint8_t> spirv = SpirvPayload();
-    Check(writer.AddBlob(smvk::PakAssetKind::Shader, kSpirvPath, spirv), "pakkind.add-blob");
+    Check(writer.AddBlob(tour::PakAssetKind::Shader, kSpirvPath, spirv), "pakkind.add-blob");
     const std::vector<uint8_t> image = writer.Finalize();
     std::string err;
-    auto reader = smvk::PakReader::Open(image, err);
+    auto reader = tour::PakReader::Open(image, err);
     Check(bool(reader), "pakkind.image-opens");
     if (!reader)
         return;
-    Check(reader->Find(smvk::PakAssetKind::Shader, kSpirvPath) != nullptr, "pakkind.find-by-path");
-    Check(reader->BlobsOfKind(smvk::PakAssetKind::Shader).size() == 1, "pakkind.blobs-of-kind");
+    Check(reader->Find(tour::PakAssetKind::Shader, kSpirvPath) != nullptr, "pakkind.find-by-path");
+    Check(reader->BlobsOfKind(tour::PakAssetKind::Shader).size() == 1, "pakkind.blobs-of-kind");
     // The backend serves it through the VFS surface.
     auto backend =
-        smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "test.pak", err);
+        tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "test.pak", err);
     Check(bool(backend), "pakkind.backend-opens");
     if (!backend)
         return;
@@ -137,14 +137,14 @@ void TestLibrary() {
     fs::create_directories(tmp, ec);
 
     // A clean library state for the scenario (the process-wide lib).
-    smvk::shaders::Shutdown();
-    Check(!smvk::shaders::Initialized(), "lib.starts-uninitialized");
+    tour::Shutdown();
+    Check(!tour::Initialized(), "lib.starts-uninitialized");
 
     // MISSING everywhere: the named diagnostic lists the mounts.
     {
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(!smvk::shaders::TryRead(kSpirvPath, out, provider, err) &&
+        Check(!tour::TryRead(kSpirvPath, out, provider, err) &&
                   err.find(kSpirvPath) != std::string::npos,
               "lib.missing-names-path");
     }
@@ -157,7 +157,7 @@ void TestLibrary() {
     WritePak(pak, {{kSpirvPath, spirv1}, {kSpirvPath2, spirv2}});
     {
         std::string err;
-        Check(smvk::shaders::MountPak(pak.generic_string(), err), "lib.mounts-pak");
+        Check(tour::MountPak(pak.generic_string(), err), "lib.mounts-pak");
         // A CORRUPT package refuses to mount (the CRC gate).
         const fs::path bad = tmp / "corrupt.pak";
         {
@@ -165,14 +165,14 @@ void TestLibrary() {
             f << "SMP8garbage-not-a-pak";
         }
         std::string berr;
-        Check(!smvk::shaders::MountPak(bad.generic_string(), berr) &&
+        Check(!tour::MountPak(bad.generic_string(), berr) &&
                   berr.find("corrupt.pak") != std::string::npos,
               "lib.corrupt-pak-refuses");
     }
     {
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(smvk::shaders::TryRead(kSpirvPath, out, provider, err) && out == spirv1 &&
+        Check(tour::TryRead(kSpirvPath, out, provider, err) && out == spirv1 &&
                   provider.find("engine-shaders-test.pak") != std::string::npos,
               "lib.reads-from-pak");
     }
@@ -180,7 +180,7 @@ void TestLibrary() {
     {
         bool threw = false;
         try {
-            const std::vector<char> code = smvk::shaders::Read(kSpirvPath2);
+            const std::vector<char> code = tour::Read(kSpirvPath2);
             threw = code.size() != spirv2.size();
         } catch (const std::runtime_error&) {
             threw = true;
@@ -194,28 +194,28 @@ void TestLibrary() {
         const fs::path bad = tmp / "engine-shaders-bad.pak";
         WritePak(bad, {{kSpirvPath, {1, 2, 3, 4, 5, 6, 7, 8}}});
         std::string merr;
-        Check(smvk::shaders::MountPak(bad.generic_string(), merr), "lib.mounts-bad-pak");
+        Check(tour::MountPak(bad.generic_string(), merr), "lib.mounts-bad-pak");
         // The DEV OVERRIDE below masks it in this scenario — prove the
         // validation directly by unmounting everything else first.
-        smvk::shaders::Unmount("shaderpak:engine-shaders-bad.pak");
-        smvk::shaders::Unmount("shaderpak:engine-shaders-test.pak");
+        tour::Unmount("shaderpak:engine-shaders-bad.pak");
+        tour::Unmount("shaderpak:engine-shaders-test.pak");
         const fs::path only = tmp / "only-bad.pak";
         WritePak(only, {{kSpirvPath, {1, 2, 3, 4, 5, 6, 7, 8}}});
         std::string err2;
-        Check(smvk::shaders::MountPak(only.generic_string(), err2), "lib.mounts-only-bad");
+        Check(tour::MountPak(only.generic_string(), err2), "lib.mounts-only-bad");
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(!smvk::shaders::TryRead(kSpirvPath, out, provider, err) &&
+        Check(!tour::TryRead(kSpirvPath, out, provider, err) &&
                   err.find("validation failed") != std::string::npos,
               "lib.garbage-fails-validation");
         bool threw = false;
         try {
-            (void)smvk::shaders::Read(kSpirvPath);
+            (void)tour::Read(kSpirvPath);
         } catch (const std::runtime_error& e) {
             threw = std::string(e.what()).find("validation failed") != std::string::npos;
         }
         Check(threw, "lib.garbage-throws-named");
-        smvk::shaders::Unmount("shaderpak:only-bad.pak");
+        tour::Unmount("shaderpak:only-bad.pak");
     }
 
     // The DEV OVERRIDE: an explicitly mounted loose tree wins over the
@@ -231,34 +231,34 @@ void TestLibrary() {
                     std::streamsize(devBytes.size()));
         }
         std::string merr;
-        Check(smvk::shaders::MountLooseDir(devRoot.generic_string(), "dev-override", merr),
+        Check(tour::MountLooseDir(devRoot.generic_string(), "dev-override", merr),
               "lib.mounts-dev-override");
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(smvk::shaders::TryRead(kSpirvPath, out, provider, err) && out == devBytes,
+        Check(tour::TryRead(kSpirvPath, out, provider, err) && out == devBytes,
               "lib.dev-override-wins");
         // Unmounted: the packages serve again.
-        Check(smvk::shaders::Unmount("dev-override"), "lib.unmounts-dev-override");
+        Check(tour::Unmount("dev-override"), "lib.unmounts-dev-override");
         std::vector<uint8_t> out2;
         std::string provider2, err2;
         // (Re-mount the good package — the validation scenario
         // unmounted it above.)
         std::string merr2;
-        (void)smvk::shaders::MountPak(pak.generic_string(), merr2);
-        Check(smvk::shaders::TryRead(kSpirvPath, out2, provider2, err2) && out2 == spirv1,
+        (void)tour::MountPak(pak.generic_string(), merr2);
+        Check(tour::TryRead(kSpirvPath, out2, provider2, err2) && out2 == spirv1,
               "lib.pak-serves-after-override-gone");
     }
 
     // Shutdown resets (the test hygiene + the full-graphics-shutdown
     // contract).
-    smvk::shaders::Shutdown();
-    Check(!smvk::shaders::Initialized(), "lib.shutdown-resets");
+    tour::Shutdown();
+    Check(!tour::Initialized(), "lib.shutdown-resets");
     {
         std::vector<uint8_t> out;
         std::string provider, err;
         // A read after shutdown lazily re-initializes (exe-relative
         // discovery only — no test mounts) and misses cleanly.
-        Check(!smvk::shaders::TryRead(kSpirvPath, out, provider, err),
+        Check(!tour::TryRead(kSpirvPath, out, provider, err),
               "lib.post-shutdown-misses-cleanly");
     }
 }
@@ -321,23 +321,23 @@ void TestCookerPack() {
     }
     // The package serves through the library; the STALE blob never
     // shipped (the declared-list discipline).
-    smvk::shaders::Shutdown();
+    tour::Shutdown();
     {
         std::string merr;
-        Check(smvk::shaders::MountPak(pak.generic_string(), merr), "cook.mounts-package");
+        Check(tour::MountPak(pak.generic_string(), merr), "cook.mounts-package");
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(smvk::shaders::TryRead(
+        Check(tour::TryRead(
                   "content/shaders/testonly.a.vert.hlsl.spv", out, provider, err) &&
                   out.size() == 32,
               "cook.reads-declared-a");
         Check(
-            smvk::shaders::TryRead("content/shaders/testonly.b.frag.hlsl.spv", out, provider, err),
+            tour::TryRead("content/shaders/testonly.b.frag.hlsl.spv", out, provider, err),
             "cook.reads-declared-b");
-        Check(!smvk::shaders::TryRead(
+        Check(!tour::TryRead(
                   "content/shaders/testonly.stale.frag.hlsl.spv", out, provider, err),
               "cook.stale-never-shipped");
-        smvk::shaders::Shutdown();
+        tour::Shutdown();
     }
     // A declared list naming a CORRUPT blob fails the pack (never
     // ships, never reaches a driver).

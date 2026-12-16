@@ -23,17 +23,17 @@
 
 namespace tourworld {
 
-std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const smvk::tour::Doc& doc,
+std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const tour::Doc& doc,
                                               const BuildOptions& opt,
                                               std::vector<std::string>& warnings,
                                               std::string& err) {
     namespace fs = std::filesystem;
-    auto world = std::make_unique<smvk::World>();
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto world = std::make_unique<tour::World>();
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0); // empty scene root
     size_t refsApplied = 0;
-    std::vector<std::unique_ptr<smvk::WorldPage>> partPages;
+    std::vector<std::unique_ptr<tour::WorldPage>> partPages;
     std::vector<std::string> partNames;
     if (!doc.references.empty()) {
         const std::string ownerBase = smvk::vfs::BaseDir(doc.references[0].source);
@@ -135,7 +135,7 @@ std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const smvk::tour::Doc& doc,
     }
     std::vector<std::string> rwarn;
     std::string rerr;
-    if (!smvk::tour::ApplyTourToCluster(*cluster, doc, &rwarn, &rerr)) {
+    if (!tour::ApplyTourToCluster(*cluster, doc, &rwarn, &rerr)) {
         err = "Tour replay failed: " + rerr;
         tool::err() << err << std::endl;
         return nullptr;

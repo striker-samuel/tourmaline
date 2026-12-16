@@ -312,14 +312,14 @@ int main() {
     constexpr size_t kScratchEnd = 256;
 
     // 1. Overlay-scratch discipline.
-    Check(smvk::gfx::kFilteredVsPushOffset == kScratchStart, "contract.filtered-offset-192");
-    Check(sizeof(smvk::gfx::FilteredVsPush) == 48, "contract.filtered-size-48");
-    Check(smvk::gfx::kFilteredVsPushOffset + sizeof(smvk::gfx::FilteredVsPush) <= kScratchEnd,
+    Check(tour::kFilteredVsPushOffset == kScratchStart, "contract.filtered-offset-192");
+    Check(sizeof(tour::FilteredVsPush) == 48, "contract.filtered-size-48");
+    Check(tour::kFilteredVsPushOffset + sizeof(tour::FilteredVsPush) <= kScratchEnd,
           "contract.filtered-fits-scratch");
-    Check(smvk::placement::kPlacementVsPushOffset == kScratchStart,
+    Check(tour::kPlacementVsPushOffset == kScratchStart,
           "contract.placement-offset-192");
-    Check(sizeof(smvk::placement::PlacementVsPush) == 32, "contract.placement-size-32");
-    Check(smvk::placement::kPlacementVsPushOffset + sizeof(smvk::placement::PlacementVsPush) <=
+    Check(sizeof(tour::PlacementVsPush) == 32, "contract.placement-size-32");
+    Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <=
               kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch
@@ -328,15 +328,15 @@ int main() {
     // motion pass pushes this tail before its draws, a different
     // pipeline's full-word overlay). Pin the claim (docs/
     // shader_library_design.md Phase A's scratch census).
-    Check(smvk::gfx::kFilteredMotionPrevTailOffset == 240, "contract.motionprev-offset-240");
-    Check(smvk::gfx::kFilteredMotionPrevTailOffset + sizeof(smvk::gfx::FilteredMotionPrevTail) ==
+    Check(tour::kFilteredMotionPrevTailOffset == 240, "contract.motionprev-offset-240");
+    Check(tour::kFilteredMotionPrevTailOffset + sizeof(tour::FilteredMotionPrevTail) ==
               kScratchEnd,
           "contract.motionprev-ends-scratch");
     // The GPU draw-record ABI (C++ Draw == HLSL GfxDraw, 112B since the
     // userdata word + stride pads landed — the design's documented
     // 96->112 growth; the upload/build/cull math all derive from
     // sizeof, so this pin is the test-side guard of the whole ring).
-    Check(sizeof(smvk::gfx::Draw) == 112, "contract.draw-stride-112");
+    Check(sizeof(tour::Draw) == 112, "contract.draw-stride-112");
     // The direct legs' per-draw scratch pair: dither flag at 240
     // (padEnd_[0]) + resolved material userdata at 244 (padEnd_[1]).
     Check(offsetof(PC, padEnd_) == 240, "contract.padend-240");
@@ -346,10 +346,10 @@ int main() {
     }
 
     // 2. Mesh eligibility truth table.
-    Check(smvk::gfx::MeshDrawEligible(smvk::gfx::DrawSetBit_Opaque, 0), "contract.mesh-opaque");
-    Check(!smvk::gfx::MeshDrawEligible(smvk::gfx::DrawSetBit_Masked, 0),
+    Check(tour::MeshDrawEligible(tour::DrawSetBit_Opaque, 0), "contract.mesh-opaque");
+    Check(!tour::MeshDrawEligible(tour::DrawSetBit_Masked, 0),
           "contract.mesh-masked-excluded");
-    Check(!smvk::gfx::MeshDrawEligible(0, 0), "contract.mesh-empty-set-excluded");
+    Check(!tour::MeshDrawEligible(0, 0), "contract.mesh-empty-set-excluded");
 
     // 3. GPU-driven culling is the only path (no kill switch, no legacy
     // CPU regime — the chain always runs; TOURMALINE_GFX_GPU_CULL is an
@@ -363,12 +363,12 @@ int main() {
     }
 
     // 4. Filtered/motion tail prefix identity (192..216 shared).
-    Check(offsetof(smvk::gfx::FilteredVsPush, draws) == 0, "contract.tail-draws-0");
-    Check(offsetof(smvk::gfx::FilteredVsPush, renderViews) == 8, "contract.tail-renderviews-8");
-    Check(offsetof(smvk::gfx::FilteredVsPush, renderViewIndex) == 16, "contract.tail-viewindex-16");
+    Check(offsetof(tour::FilteredVsPush, draws) == 0, "contract.tail-draws-0");
+    Check(offsetof(tour::FilteredVsPush, renderViews) == 8, "contract.tail-renderviews-8");
+    Check(offsetof(tour::FilteredVsPush, renderViewIndex) == 16, "contract.tail-viewindex-16");
     // reservedLmXforms still rides bytes 216..224 (lightmaps retired) the
     // motion VS overwrites with its FrameUniforms BDA — same offset.
-    Check(offsetof(smvk::gfx::FilteredVsPush, reservedLmXforms) == 24, "contract.tail-lmxforms-24");
+    Check(offsetof(tour::FilteredVsPush, reservedLmXforms) == 24, "contract.tail-lmxforms-24");
 
     // Scratch invariant anchor: shared fields end exactly at 192.
     Check(offsetof(PC, prevModel) == kScratchStart, "contract.scratch-starts-192");

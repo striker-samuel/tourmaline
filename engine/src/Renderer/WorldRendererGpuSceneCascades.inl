@@ -53,11 +53,11 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
         try {
             if (m_gpuSceneShadowVsModule.empty())
                 m_gpuSceneShadowVsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gpu_scene_shadow.vert.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_shadow.vert.hlsl.spv"),
                     "gpuSceneShadowVS");
             if (m_gpuSceneShadowFsModule.empty())
                 m_gpuSceneShadowFsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gpu_scene_shadow.frag.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_shadow.frag.hlsl.spv"),
                     "gpuSceneShadowMaskedFS");
             if (!m_gpuSceneShadowVsModule.empty() && !m_gpuSceneShadowFsModule.empty()) {
                 smvk::Shader vs{.module = m_gpuSceneShadowVsModule,
@@ -169,7 +169,7 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
                     : m_context->GetBufferDeviceAddress(prevHz.buffer);
                 const bool hizOcclusion =
                     (uint32_t(m_gfxRenderer.config.cullFlags) &
-                     uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u;
+                     uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                 const uint32_t mainView = m_renderViews.MainViewIndex();
                 if (hizBda != 0 && prevHz.mipCount != 0u && prevHz.width != 0u &&
                     prevHz.height != 0u && hizOcclusion && m_sdsmStatsValid &&
@@ -227,7 +227,7 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
                     pw = pz.width; ph = pz.height; pm = pz.mipCount;
                 }
                 const bool hizOcc = (uint32_t(m_gfxRenderer.config.cullFlags) &
-                    uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u;
+                    uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                 std::fprintf(stderr,
                              "[ShadowHiz] ready=%d hizBda=%llu prevHz=%ux%u mips=%u "
                              "hizOcc=%d sdsmValid=%d zMax=%.1f\n",
@@ -618,7 +618,7 @@ if (m_hierarchyRenderActive && s_gpuSceneShadows && m_gpuSceneRasterEnabled &&
         if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
             continue;
         try {
-            auto bytes = smvk::shaders::Read(scanPaths[i]);
+            auto bytes = tour::Read(scanPaths[i]);
             m_gpuSceneWorkScanModules[i] =
                 m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
             if (!m_gpuSceneWorkScanModules[i].empty()) {

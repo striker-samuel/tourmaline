@@ -356,5 +356,4 @@ class App {
 // COMPAT (the namespace/RHI boundary audit): App is ENGINE-OWNED and
 // lives in tour; the smvk alias keeps the existing call sites compiling.
 namespace smvk {
-using ::tour::App;
 }

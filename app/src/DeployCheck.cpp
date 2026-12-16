@@ -74,7 +74,7 @@ bool ValidatePakFile(const std::string& pakPath, std::string& err) {
     // surfaces pre-launch; never inside the game).
     {
         std::string openErr;
-        auto reader = smvk::PakReader::Open(std::span<const uint8_t>(image), openErr);
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), openErr);
         if (!reader) {
             err = "pak failed its integrity check: '" + pakPath + "' (" + openErr +
                   ") — the file is corrupt or"

@@ -225,13 +225,13 @@ void TestStringViewArena() {
 }
 
 void TestTextureSourceLifetime() {
-    // TextureStreamer retains a borrowed pointer into WorldPage's source
+    // ::tour::TextureStreamer retains a borrowed pointer into ::tour::WorldPage's source
     // bytes. Both the initial stash and UriMap growth must preserve it.
-    // HEAP-ALLOCATE the WorldPage: sizeof(WorldPage) is ~6.5 MB (the embedded
+    // HEAP-ALLOCATE the ::tour::WorldPage: sizeof(::tour::WorldPage) is ~6.5 MB (the embedded
     // Scene tables), and a stack instance overflows the default 1 MB
     // Windows thread stack (0xC00000FD) before the first check runs.
     // Linux's larger default stack masked this in the PR's CI lane.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     std::vector<uint8_t> bytes(4096, 0xAB);
     const uint8_t* original = bytes.data();
     cluster->SetTextureSource("textures/pinned.ktx2", std::move(bytes));
@@ -255,22 +255,22 @@ void TestShapePakBlobs() {
     const std::string placements =
         "shapeInstance -name \"Cloud\" -source \"content/shapes/cloud.shape\" "
         "-t 0 1 0 -color 1 0.5 0.2 -enabled on;\n";
-    PakWriter writer;
-    Check(writer.AddBlob(PakAssetKind::Shape,
+    ::tour::PakWriter writer;
+    Check(writer.AddBlob(::tour::PakAssetKind::Shape,
                          "content/shapes/cloud.shape",
                          std::vector<uint8_t>(source.begin(), source.end())),
           "shape.pak.write-source");
-    Check(writer.AddBlob(PakAssetKind::ShapePlacements,
+    Check(writer.AddBlob(::tour::PakAssetKind::ShapePlacements,
                          ::tour::kShapePlacementsPakPath,
                          std::vector<uint8_t>(placements.begin(), placements.end())),
           "shape.pak.write-placement-sidecar");
     const auto image = writer.Finalize();
     std::string error;
-    auto reader = PakReader::Open(std::span<const uint8_t>(image), error);
+    auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(image), error);
     Check(reader.has_value(), "shape.pak.open");
     if (!reader)
         return;
-    const auto* shapeRow = reader->Find(PakAssetKind::Shape, "content/shapes/cloud.shape");
+    const auto* shapeRow = reader->Find(::tour::PakAssetKind::Shape, "content/shapes/cloud.shape");
     Check(shapeRow != nullptr, "shape.pak.source-blob-kind");
     if (shapeRow) {
         const auto bytes = reader->Payload(*shapeRow);
@@ -283,7 +283,7 @@ void TestShapePakBlobs() {
               "shape.pak.source-valid");
     }
     const auto* placementRow =
-        reader->Find(PakAssetKind::ShapePlacements, ::tour::kShapePlacementsPakPath);
+        reader->Find(::tour::PakAssetKind::ShapePlacements, ::tour::kShapePlacementsPakPath);
     Check(placementRow != nullptr, "shape.pak.internal-placement-kind");
     if (placementRow) {
         const auto bytes = reader->Payload(*placementRow);
@@ -298,29 +298,29 @@ void TestShapePakBlobs() {
 }
 
 void TestPakRoundTrip() {
-    smvk::PakWriter w;
-    Check(!w.AddBlob(smvk::PakAssetKind::Texture, "../evil", {1}), "pak.reject.escape");
-    Check(w.AddBlob(smvk::PakAssetKind::Texture, "textures/a.ktx2", {1, 2, 3, 4}), "pak.add.tex");
+    tour::PakWriter w;
+    Check(!w.AddBlob(tour::PakAssetKind::Texture, "../evil", {1}), "pak.reject.escape");
+    Check(w.AddBlob(tour::PakAssetKind::Texture, "textures/a.ktx2", {1, 2, 3, 4}), "pak.add.tex");
     std::vector<uint8_t> scene = {9, 9, 9};
-    Check(w.AddBlob(smvk::PakAssetKind::Scene, "<cluster-local>#scene", scene), "pak.add.scene");
+    Check(w.AddBlob(tour::PakAssetKind::Scene, "<cluster-local>#scene", scene), "pak.add.scene");
     std::vector<uint8_t> img = w.Finalize();
     Check(img.size() > 64, "pak.finalize.size");
 
     std::string err;
-    auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+    auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
     Check(r.has_value(), "pak.open.ok");
     if (!r) {
         std::cout << "  pak error: " << err << "\n";
         return;
     }
     Check(r->EntryCount() == 2, "pak.entry.count");
-    const auto* tex = r->Find(smvk::PakAssetKind::Texture, "textures/a.ktx2");
+    const auto* tex = r->Find(tour::PakAssetKind::Texture, "textures/a.ktx2");
     Check(tex != nullptr, "pak.find.tex");
     if (tex) {
         auto payload = r->Payload(*tex);
         Check(payload.size() == 4 && payload[0] == 1, "pak.payload");
     }
-    Check(r->Find(smvk::PakAssetKind::Mesh, "textures/a.ktx2") == nullptr, "pak.find.kindmiss");
+    Check(r->Find(tour::PakAssetKind::Mesh, "textures/a.ktx2") == nullptr, "pak.find.kindmiss");
 
     // SMP8 PAGE VERIFICATION: a corrupt PAGE byte passes the small
     // mount (the footer CRC covers the TOC metadata only) and fails
@@ -330,11 +330,11 @@ void TestPakRoundTrip() {
         std::vector<uint8_t> bad = img;
         bad[32] ^= 0xFF; // the tex blob's first payload byte
         std::string err2;
-        auto rBad = smvk::PakReader::Open(std::span<const uint8_t>(bad), err2);
+        auto rBad = tour::PakReader::Open(std::span<const uint8_t>(bad), err2);
         Check(rBad.has_value(), "pak.corrupt.mount-tolerates-page");
         bool threw = false;
         if (rBad) {
-            const auto* tex2 = rBad->Find(smvk::PakAssetKind::Texture, "textures/a.ktx2");
+            const auto* tex2 = rBad->Find(tour::PakAssetKind::Texture, "textures/a.ktx2");
             if (tex2) {
                 try {
                     (void)rBad->Payload(*tex2);
@@ -349,17 +349,17 @@ void TestPakRoundTrip() {
         // The untouched scene page still serves (selective integrity:
         // a corrupt page never poisons its neighbors).
         if (rBad) {
-            const auto* sc = rBad->Find(smvk::PakAssetKind::Scene, "<cluster-local>#scene");
+            const auto* sc = rBad->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene");
             Check(sc != nullptr && rBad->Payload(*sc).size() == 3,
                   "pak.corrupt.sibling-page-clean");
         }
     }
 
     // Texture payload helpers.
-    auto tp = smvk::BuildTexturePayload(
+    auto tp = tour::BuildTexturePayload(
         "textures/a.ktx2", 1, 2, 3, 4, std::span<const uint8_t>(std::vector<uint8_t>{7, 8}));
-    smvk::PakTexturePayload parsed;
-    Check(smvk::ParseTexturePayload(tp, parsed), "pak.texpayload.parse");
+    tour::PakTexturePayload parsed;
+    Check(tour::ParseTexturePayload(tp, parsed), "pak.texpayload.parse");
     Check(parsed.uri == "textures/a.ktx2" && parsed.magFilter == 1 && parsed.minFilter == 2 &&
               parsed.wrapS == 3 && parsed.wrapT == 4 && parsed.ktxBytes.size() == 2 &&
               parsed.ktxBytes[0] == 7,
@@ -367,7 +367,7 @@ void TestPakRoundTrip() {
 }
 
 // CRC-32 combine (the primitive behind the parallel whole-image verify
-// in PakReader::Open): linear over GF(2), so the CRC of a concatenation
+// in ::tour::PakReader::Open): linear over GF(2), so the CRC of a concatenation
 // rebuilds from part CRCs. Deterministic LCG buffers, no <random> dep.
 void TestPakCrcCombine() {
     auto fill = [](std::vector<uint8_t>& v, uint32_t seed) {
@@ -381,22 +381,22 @@ void TestPakCrcCombine() {
     fill(a, 1);
     fill(b, 2);
     fill(c, 3);
-    const uint32_t crcA = smvk::PakCrc32(a.data(), a.size());
-    const uint32_t crcB = smvk::PakCrc32(b.data(), b.size());
-    const uint32_t crcC = smvk::PakCrc32(c.data(), c.size());
+    const uint32_t crcA = tour::PakCrc32(a.data(), a.size());
+    const uint32_t crcB = tour::PakCrc32(b.data(), b.size());
+    const uint32_t crcC = tour::PakCrc32(c.data(), c.size());
     std::vector<uint8_t> ab(a);
     ab.insert(ab.end(), b.begin(), b.end());
     std::vector<uint8_t> abc(ab);
     abc.insert(abc.end(), c.begin(), c.end());
-    const uint32_t whole = smvk::PakCrc32(abc.data(), abc.size());
+    const uint32_t whole = tour::PakCrc32(abc.data(), abc.size());
     // Two-way combine matches the CRC of the concatenation.
-    Check(smvk::PakCrc32Combine(crcA, crcB, b.size()) == smvk::PakCrc32(ab.data(), ab.size()),
+    Check(tour::PakCrc32Combine(crcA, crcB, b.size()) == tour::PakCrc32(ab.data(), ab.size()),
           "pak.crc.combine.two");
-    // Right-to-left fold (exactly what PakCrc32Parallel does).
-    const uint32_t bc = smvk::PakCrc32Combine(crcB, crcC, c.size());
-    Check(smvk::PakCrc32Combine(crcA, bc, b.size() + c.size()) == whole, "pak.crc.combine.three");
+    // Right-to-left fold (exactly what ::tour::PakCrc32Parallel does).
+    const uint32_t bc = tour::PakCrc32Combine(crcB, crcC, c.size());
+    Check(tour::PakCrc32Combine(crcA, bc, b.size() + c.size()) == whole, "pak.crc.combine.three");
     // Empty tail keeps crc1.
-    Check(smvk::PakCrc32Combine(0xDEADBEEFu, 0x12345678u, 0) == 0xDEADBEEFu,
+    Check(tour::PakCrc32Combine(0xDEADBEEFu, 0x12345678u, 0) == 0xDEADBEEFu,
           "pak.crc.combine.empty");
 }
 
@@ -410,14 +410,14 @@ void TestPakCrcParallel() {
         s = s * 1664525u + 1013904223u;
         b = static_cast<uint8_t>(s >> 24);
     }
-    const uint32_t serial = smvk::PakCrc32(data.data(), data.size());
-    Check(smvk::PakCrc32Parallel(std::span<const uint8_t>(data), 100 * 1024) == serial,
+    const uint32_t serial = tour::PakCrc32(data.data(), data.size());
+    Check(tour::PakCrc32Parallel(std::span<const uint8_t>(data), 100 * 1024) == serial,
           "pak.crc.parallel.fold");
     // Chunk >= size stays serial inside.
-    Check(smvk::PakCrc32Parallel(std::span<const uint8_t>(data), data.size() + 1) == serial,
+    Check(tour::PakCrc32Parallel(std::span<const uint8_t>(data), data.size() + 1) == serial,
           "pak.crc.parallel.singlechunk");
     // Degenerate empty input.
-    Check(smvk::PakCrc32Parallel({}) == 0u, "pak.crc.parallel.empty");
+    Check(tour::PakCrc32Parallel({}) == 0u, "pak.crc.parallel.empty");
 }
 
 // Tail-upload digest: kind + tailFirstMip round-trip, embedded in a v4
@@ -427,46 +427,46 @@ void TestPakTextureDigest() {
     smvk::TextureStreamMeta meta{};
     meta.tailFirstMip = 2;
     std::vector<uint8_t> digestBytes;
-    Check(smvk::BuildTextureDigest(meta, digestBytes), "pak.digest.build.ok");
+    Check(tour::BuildTextureDigest(meta, digestBytes), "pak.digest.build.ok");
     Check(digestBytes.size() == 8, "pak.digest.build.bytes");
     smvk::TextureStreamMeta back{};
-    Check(smvk::ParseTextureDigest(std::span<const uint8_t>(digestBytes), back),
+    Check(tour::ParseTextureDigest(std::span<const uint8_t>(digestBytes), back),
           "pak.digest.parse.ok");
     Check(back.tailFirstMip == 2, "pak.digest.fields");
     // Garbage is rejected (wrong kind, short/long buffer).
     std::vector<uint8_t> bad = digestBytes;
     bad[0] ^= 0xFF;
     smvk::TextureStreamMeta junk{};
-    Check(!smvk::ParseTextureDigest(std::span<const uint8_t>(bad), junk), "pak.digest.reject.kind");
-    Check(!smvk::ParseTextureDigest(std::span<const uint8_t>(digestBytes.data(), 7), junk),
+    Check(!tour::ParseTextureDigest(std::span<const uint8_t>(bad), junk), "pak.digest.reject.kind");
+    Check(!tour::ParseTextureDigest(std::span<const uint8_t>(digestBytes.data(), 7), junk),
           "pak.digest.reject.short");
-    Check(!smvk::ParseTextureDigest(std::span<const uint8_t>(digestBytes.data(), 9), junk),
+    Check(!tour::ParseTextureDigest(std::span<const uint8_t>(digestBytes.data(), 9), junk),
           "pak.digest.reject.long");
     // Payload embedding: V4 parser finds the digest, legacy parser
     // rejects the digested shape but accepts the digest-less shape.
     const std::vector<uint8_t> ktx = {9, 8, 7, 6};
-    auto blob = smvk::BuildTexturePayloadV4("textures/d.ktx2",
+    auto blob = tour::BuildTexturePayloadV4("textures/d.ktx2",
                                             1,
                                             2,
                                             3,
                                             4,
                                             std::span<const uint8_t>(ktx),
                                             std::span<const uint8_t>(digestBytes));
-    smvk::PakTexturePayload p4;
-    Check(smvk::ParseTexturePayloadV4(std::span<const uint8_t>(blob), p4),
+    tour::PakTexturePayload p4;
+    Check(tour::ParseTexturePayloadV4(std::span<const uint8_t>(blob), p4),
           "pak.digest.payload.v4.parse");
     smvk::TextureStreamMeta m4{};
-    Check(smvk::ParseTextureDigest(p4.digest, m4) && m4.tailFirstMip == 2,
+    Check(tour::ParseTextureDigest(p4.digest, m4) && m4.tailFirstMip == 2,
           "pak.digest.payload.v4.fields");
     Check(p4.ktxBytes.size() == 4 && p4.ktxBytes[0] == 9 && p4.uri == "textures/d.ktx2",
           "pak.digest.payload.v4.bytes");
-    smvk::PakTexturePayload legacy;
-    Check(!smvk::ParseTexturePayload(std::span<const uint8_t>(blob), legacy),
+    tour::PakTexturePayload legacy;
+    Check(!tour::ParseTexturePayload(std::span<const uint8_t>(blob), legacy),
           "pak.digest.payload.legacy.rejects.digest");
     auto blobLegacy =
-        smvk::BuildTexturePayload("textures/e.ktx2", 1, 2, 3, 4, std::span<const uint8_t>(ktx));
-    smvk::PakTexturePayload p3;
-    Check(smvk::ParseTexturePayload(std::span<const uint8_t>(blobLegacy), p3),
+        tour::BuildTexturePayload("textures/e.ktx2", 1, 2, 3, 4, std::span<const uint8_t>(ktx));
+    tour::PakTexturePayload p3;
+    Check(tour::ParseTexturePayload(std::span<const uint8_t>(blobLegacy), p3),
           "pak.digest.payload.legacy.parse");
     Check(p3.digest.empty() && p3.ktxBytes.size() == 4, "pak.digest.payload.legacy.fields");
 }
@@ -484,10 +484,10 @@ void TestPakStreamingWrite() {
     const std::string streamPath = (dir / "stream.pak").string();
 
     // A mix of sizes (exercises 16-byte alignment padding + the LZ4 path).
-    auto build = [](smvk::PakWriter& w, bool compressed) {
+    auto build = [](tour::PakWriter& w, bool compressed) {
         w.SetCompression(compressed ? smvk::PakCompression::Lz4 : smvk::PakCompression::None);
-        std::vector<smvk::PakAssetKind> kinds = {
-            smvk::PakAssetKind::Texture, smvk::PakAssetKind::Mesh, smvk::PakAssetKind::Scene};
+        std::vector<tour::PakAssetKind> kinds = {
+            tour::PakAssetKind::Texture, tour::PakAssetKind::Mesh, tour::PakAssetKind::Scene};
         std::vector<size_t> sizes = {1, 4, 15, 16, 17, 20, 31, 32, 33, 100, 1000, 4000, 20000};
         for (size_t i = 0; i < sizes.size(); ++i) {
             std::vector<uint8_t> blob(sizes[i]);
@@ -504,12 +504,12 @@ void TestPakStreamingWrite() {
 
     for (const bool compressed : {false, true}) {
         // In-memory reference.
-        smvk::PakWriter wMem;
+        tour::PakWriter wMem;
         build(wMem, compressed);
         const std::vector<uint8_t> imgMem = wMem.Finalize();
 
         // Streaming (tiny threshold forces several flush cycles).
-        smvk::PakWriter wStream(/*flushThresholdBytes=*/64);
+        tour::PakWriter wStream(/*flushThresholdBytes=*/64);
         std::string err;
         Check(wStream.BeginFile(streamPath, &err), "pak.stream.begin");
         build(wStream, compressed);
@@ -527,7 +527,7 @@ void TestPakStreamingWrite() {
         Check(imgStream == imgMem, "pak.stream.byte-identical");
         // And the streamed pak opens through the real reader.
         std::string openErr;
-        auto reader = smvk::PakReader::Open(std::span<const uint8_t>(imgStream), openErr);
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(imgStream), openErr);
         Check(reader.has_value() && reader->EntryCount() == 13, "pak.stream.open");
     }
     fs::remove_all(dir, ec);
@@ -536,7 +536,7 @@ void TestPakStreamingWrite() {
 // The WORLD MANIFEST (the scene-list table): blob round-trip + the
 // SerializeClusters emission (one "#world" blob carrying the scene AABB,
 // hash and counts in scene-index order).
-smvk::MeshData MakeQuad(); // forward (defined below the pak tests)
+tour::MeshData MakeQuad(); // forward (defined below the pak tests)
 void TestWorldManifestBlob() {
     using namespace smvk;
     // Round-trip the FIXED-SIZE blob format directly (offset-indexed rows).
@@ -597,7 +597,7 @@ void TestWorldManifestBlob() {
     // ReadWorldManifest reads it back as a fixed-size view (rows in
     // scene-index order, addressed by content hash).
     auto makeScene = [](const char* uri, const char* nodeName) {
-        auto c = std::make_unique<WorldPage>(nullptr);
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const auto mh = c->UploadMesh(MakeQuad());
         c->RegisterMeshUri(uri, mh);
@@ -610,17 +610,17 @@ void TestWorldManifestBlob() {
     };
     auto a = makeScene("m#a", "A");
     auto b = makeScene("m#b", "B");
-    PakWriter writer;
+    ::tour::PakWriter writer;
     WorldPageSerializeStats stats;
     Check(SerializeClusters({a.get(), b.get()}, {"Alpha", "Beta"}, writer, &stats, &err),
           "worldman.serialize");
     std::vector<uint8_t> img = writer.Finalize();
     std::string openErr;
-    auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+    auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "worldman.open");
     if (reader) {
         const auto* wm =
-            reader->Find(PakAssetKind::WorldManifest, ::tour::kPakWorldManifestPath);
+            reader->Find(::tour::PakAssetKind::WorldManifest, ::tour::kPakWorldManifestPath);
         Check(wm != nullptr, "worldman.blob-present");
         if (wm) {
             std::string werr;
@@ -629,8 +629,8 @@ void TestWorldManifestBlob() {
             if (view && view->sceneCount == 2) {
                 // Rows are content-hash addressed (the scene names were the
                 // cook-side hash input); order is scene-index order.
-                Check(view->ContentHash(0) == PakHashPath("Alpha") &&
-                          view->ContentHash(1) == PakHashPath("Beta"),
+                Check(view->ContentHash(0) == ::tour::PakHashPath("Alpha") &&
+                          view->ContentHash(1) == ::tour::PakHashPath("Beta"),
                       "worldman.order");
                 glm::vec3 mn, mx;
                 view->Aabb(0, mn, mx);
@@ -646,25 +646,25 @@ void TestPakStreamingCapacity() {
     namespace fs = std::filesystem;
     const fs::path path = fs::temp_directory_path() / "tourmaline_pak_stream_capacity.pak";
     const std::vector<size_t> sizes = {35, 70, 95, 1024, 3, 180, 1};
-    auto populate = [&](smvk::PakWriter& writer) {
+    auto populate = [&](tour::PakWriter& writer) {
         for (size_t i = 0; i < sizes.size(); ++i) {
             std::vector<uint8_t> bytes(sizes[i]);
             for (size_t j = 0; j < bytes.size(); ++j)
                 bytes[j] = static_cast<uint8_t>((i * 13 + j * 37) & 0xff);
-            Check(writer.AddBlob(smvk::PakAssetKind::Texture,
+            Check(writer.AddBlob(tour::PakAssetKind::Texture,
                                  "capacity/" + std::to_string(i),
                                  std::move(bytes)),
                   "pak.capacity.add");
         }
     };
 
-    smvk::PakWriter reference;
+    tour::PakWriter reference;
     populate(reference);
     const auto expected = reference.Finalize();
 
     // 64-byte threshold + 64-byte slack: multiple pre-flushes and
     // direct-write blobs (1024 and 180 bytes) exceed the 128-byte reserve.
-    smvk::PakWriter streaming(/*flushThresholdBytes=*/64);
+    tour::PakWriter streaming(/*flushThresholdBytes=*/64);
     std::string err;
     Check(streaming.BeginFile(path.string(), &err), "pak.capacity.begin");
     populate(streaming);
@@ -681,7 +681,7 @@ void TestPakStreamingCapacity() {
     Check(actual == expected, "pak.capacity.byte-identical");
 
     std::string readErr;
-    auto reader = smvk::PakReader::OpenFile(path.string(), readErr);
+    auto reader = tour::PakReader::OpenFile(path.string(), readErr);
     Check(reader.has_value() && reader->EntryCount() == sizes.size(), "pak.capacity.reader");
     input.close();
     std::error_code ec;
@@ -697,14 +697,14 @@ void TestPakAppend() {
     const std::string pakPath = (dir / "grown.pak").string();
 
     std::string err;
-    std::vector<smvk::PakAppendInfo> infos;
-    // Fresh file: batch of two, then read back through PakReader.
+    std::vector<tour::PakAppendInfo> infos;
+    // Fresh file: batch of two, then read back through ::tour::PakReader.
     {
         const std::vector<uint8_t> a = {1, 2, 3, 4, 5};
         const std::vector<uint8_t> b(200, 0x5A);
         std::vector<std::pair<std::string, std::span<const uint8_t>>> blobs = {
             {"textures/a.bin", a}, {"textures/b.bin", b}};
-        Check(smvk::AppendPakBlobs(pakPath, smvk::PakAssetKind::Texture, blobs, infos, err),
+        Check(tour::AppendPakBlobs(pakPath, tour::PakAssetKind::Texture, blobs, infos, err),
               "pak.append.fresh");
         Check(infos.size() == 2 && infos[1].offset > infos[0].offset, "pak.append.info");
     }
@@ -715,11 +715,11 @@ void TestPakAppend() {
         img.resize(size_t(f.tellg()));
         f.seekg(0);
         f.read(reinterpret_cast<char*>(img.data()), std::streamsize(img.size()));
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
         Check(r.has_value(), "pak.append.reader.open");
         if (r) {
             Check(r->EntryCount() == 2, "pak.append.entries");
-            const auto* eA = r->Find(smvk::PakAssetKind::Texture, "textures/a.bin");
+            const auto* eA = r->Find(tour::PakAssetKind::Texture, "textures/a.bin");
             Check(eA != nullptr, "pak.append.find.a");
             if (eA) {
                 auto p = r->Payload(*eA);
@@ -729,7 +729,7 @@ void TestPakAppend() {
                 Check(eA->offset == infos[0].offset && eA->size == infos[0].size,
                       "pak.append.direct.addressing");
             }
-            const auto* eB = r->Find(smvk::PakAssetKind::Texture, "textures/b.bin");
+            const auto* eB = r->Find(tour::PakAssetKind::Texture, "textures/b.bin");
             Check(eB != nullptr && r->Payload(*eB).size() == 200, "pak.append.payload.b");
         }
     }
@@ -740,7 +740,7 @@ void TestPakAppend() {
         const std::vector<uint8_t> a2 = {6, 7, 8};
         std::vector<std::pair<std::string, std::span<const uint8_t>>> blobs = {
             {"textures/c.bin", c}, {"textures/a.bin", a2}};
-        Check(smvk::AppendPakBlobs(pakPath, smvk::PakAssetKind::Texture, blobs, infos, err),
+        Check(tour::AppendPakBlobs(pakPath, tour::PakAssetKind::Texture, blobs, infos, err),
               "pak.append.grow");
     }
     {
@@ -750,23 +750,23 @@ void TestPakAppend() {
         img.resize(size_t(f.tellg()));
         f.seekg(0);
         f.read(reinterpret_cast<char*>(img.data()), std::streamsize(img.size()));
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
         Check(r.has_value(), "pak.append.grow.reader.open");
         if (r) {
             Check(r->EntryCount() == 3, "pak.append.grow.unique.toc");
-            const auto* eA = r->Find(smvk::PakAssetKind::Texture, "textures/a.bin");
+            const auto* eA = r->Find(tour::PakAssetKind::Texture, "textures/a.bin");
             Check(eA != nullptr && eA->size == 3 && r->Payload(*eA)[0] == 6,
                   "pak.append.grow.latest.wins");
-            Check(r->Find(smvk::PakAssetKind::Texture, "textures/c.bin") != nullptr,
+            Check(r->Find(tour::PakAssetKind::Texture, "textures/c.bin") != nullptr,
                   "pak.append.grow.find.c");
         }
     }
-    // Interop: a PakWriter-produced (LZ4) pak still grows + reads.
+    // Interop: a ::tour::PakWriter-produced (LZ4) pak still grows + reads.
     {
-        smvk::PakWriter w;
+        tour::PakWriter w;
         w.SetCompression(smvk::PakCompression::Lz4, 1);
         Check(w.AddBlob(
-                  smvk::PakAssetKind::Texture, "textures/w.ktx2", std::vector<uint8_t>(4096, 0x33)),
+                  tour::PakAssetKind::Texture, "textures/w.ktx2", std::vector<uint8_t>(4096, 0x33)),
               "pak.append.w.add");
         const auto img = w.Finalize();
         const std::string lzPath = (dir / "writer.pak").string();
@@ -777,7 +777,7 @@ void TestPakAppend() {
         const std::vector<uint8_t> n = {4, 4, 4};
         std::vector<std::pair<std::string, std::span<const uint8_t>>> blobs = {
             {"textures/append.ktx2", n}};
-        Check(smvk::AppendPakBlobs(lzPath, smvk::PakAssetKind::Texture, blobs, infos, err),
+        Check(tour::AppendPakBlobs(lzPath, tour::PakAssetKind::Texture, blobs, infos, err),
               "pak.append.into.writer.pak");
         std::vector<uint8_t> img2;
         std::ifstream f(lzPath, std::ios::binary);
@@ -785,11 +785,11 @@ void TestPakAppend() {
         img2.resize(size_t(f.tellg()));
         f.seekg(0);
         f.read(reinterpret_cast<char*>(img2.data()), std::streamsize(img2.size()));
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img2), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img2), err);
         Check(r.has_value(), "pak.append.writer.reader.open");
         if (r) {
-            Check(r->Find(smvk::PakAssetKind::Texture, "textures/w.ktx2") &&
-                      r->Find(smvk::PakAssetKind::Texture, "textures/append.ktx2") != nullptr,
+            Check(r->Find(tour::PakAssetKind::Texture, "textures/w.ktx2") &&
+                      r->Find(tour::PakAssetKind::Texture, "textures/append.ktx2") != nullptr,
                   "pak.append.writer.both.served");
         }
     }
@@ -808,7 +808,7 @@ void TestPakAppend() {
 // ---------------------------------------------------------------------------
 
 // Hand-rolled minimal pak image (the fuzz corpus needs field-level
-// control PakWriter does not expose): header | 16B payload | TOC(1
+// control ::tour::PakWriter does not expose): header | 16B payload | TOC(1
 // entry, path "a") | footer, all little-endian, the SMP8 entry layout
 // (slot + contentCrc + pathLen after offset/size). Mutators patch
 // fields and recompute the TOC CRC so the reader's CRC gate always
@@ -829,7 +829,7 @@ struct RawPak {
     // SMP8 reseat: the footer CRC covers ONLY the TOC bytes
     // [tocOffset, footerOff) (the small mount metadata).
     void Reseat() {
-        const uint32_t crc = smvk::PakCrc32(bytes.data() + tocOffset, footerOff - tocOffset);
+        const uint32_t crc = tour::PakCrc32(bytes.data() + tocOffset, footerOff - tocOffset);
         Put32(footerOff + 16, crc);
     }
 };
@@ -843,13 +843,13 @@ RawPak BuildRawPak(uint64_t entryOffset, uint64_t entrySize, const std::string& 
     // slot, contentCrc, pathLen) + the path.
     p.footerOff = p.tocOffset + 44 + path.size();
     p.bytes.assign(p.footerOff + 24, 0);
-    p.Put32(0, smvk::kPakMagic);
+    p.Put32(0, tour::kPakMagic);
     p.Put64(12, p.tocOffset);
     p.Put64(20, 1); // tocCount
     for (size_t i = 0; i < payloadLen; ++i)
         p.bytes[payloadOff + i] = static_cast<uint8_t>(i);
-    p.Put64(p.entryOff + 0, smvk::PakHashPath(path));
-    p.Put32(p.entryOff + 8, static_cast<uint32_t>(smvk::PakAssetKind::Texture));
+    p.Put64(p.entryOff + 0, tour::PakHashPath(path));
+    p.Put32(p.entryOff + 8, static_cast<uint32_t>(tour::PakAssetKind::Texture));
     p.Put32(p.entryOff + 12, 0); // flags
     p.Put64(p.entryOff + 16, entryOffset);
     p.Put64(p.entryOff + 24, entrySize);
@@ -857,13 +857,13 @@ RawPak BuildRawPak(uint64_t entryOffset, uint64_t entrySize, const std::string& 
     // The page's contentCrc over the payload bytes (the baseline case
     // serves the page; the tampered-offset cases reject at the range
     // checks before any fetch).
-    p.Put32(p.entryOff + 36, smvk::PakCrc32(p.bytes.data() + payloadOff, payloadLen));
+    p.Put32(p.entryOff + 36, tour::PakCrc32(p.bytes.data() + payloadOff, payloadLen));
     p.Put32(p.entryOff + 40, static_cast<uint32_t>(path.size()));
     if (!path.empty())
         memcpy(&p.bytes[p.entryOff + 44], path.data(), path.size());
     p.Put64(p.footerOff + 0, p.tocOffset);
     p.Put64(p.footerOff + 8, 1);
-    p.Put32(p.footerOff + 20, smvk::kPakFooterMagic);
+    p.Put32(p.footerOff + 20, tour::kPakFooterMagic);
     p.Reseat();
     return p;
 }
@@ -878,7 +878,7 @@ void SetTocOffset(RawPak& p, uint64_t v) {
 
 bool OpenRaw(const RawPak& p) {
     std::string err;
-    return smvk::PakReader::Open(std::span<const uint8_t>(p.bytes), err).has_value();
+    return tour::PakReader::Open(std::span<const uint8_t>(p.bytes), err).has_value();
 }
 
 void TestPakMalformedBounds() {
@@ -888,9 +888,9 @@ void TestPakMalformedBounds() {
         RawPak p = BuildRawPak(32, 16);
         Check(OpenRaw(p), "pak.bounds.baseline.opens");
         std::string err;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(p.bytes), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(p.bytes), err);
         if (r) {
-            const auto* e = r->Find(smvk::PakAssetKind::Texture, "a");
+            const auto* e = r->Find(tour::PakAssetKind::Texture, "a");
             Check(e != nullptr && r->Payload(*e).size() == 16, "pak.bounds.baseline.payload");
         }
     }
@@ -977,7 +977,7 @@ void TestPakMalformedBounds() {
     {
         RawPak p = BuildRawPak(32, 16, "");
         std::string err;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(p.bytes), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(p.bytes), err);
         Check(r.has_value(), "pak.bounds.zero.pathlen.accepted");
         if (r)
             Check(r->EntryCount() == 1, "pak.bounds.zero.pathlen.entry");
@@ -988,7 +988,7 @@ void TestPakMalformedBounds() {
     {
         RawPak p = BuildRawPak(32, 16, "a");
         p.Put32(p.entryOff + 40, 0); // pathLen 0, the "a" byte stays
-        p.Put64(p.entryOff + 0, smvk::PakHashPath(""));
+        p.Put64(p.entryOff + 0, tour::PakHashPath(""));
         p.Reseat();
         Check(!OpenRaw(p), "pak.bounds.toc.slack.rejected");
     }
@@ -1029,9 +1029,9 @@ void TestPakAppendConcurrentFirstUse() {
                 const std::vector<uint8_t> payload(64, static_cast<uint8_t>(t * 16 + a));
                 std::vector<std::pair<std::string, std::span<const uint8_t>>> blobs = {
                     {"textures/t" + std::to_string(t) + "_" + std::to_string(a) + ".bin", payload}};
-                std::vector<smvk::PakAppendInfo> infos;
+                std::vector<tour::PakAppendInfo> infos;
                 std::string err;
-                if (!smvk::AppendPakBlobs(pakPath, smvk::PakAssetKind::Texture, blobs, infos, err))
+                if (!tour::AppendPakBlobs(pakPath, tour::PakAssetKind::Texture, blobs, infos, err))
                     ++failures;
             }
         });
@@ -1057,7 +1057,7 @@ void TestPakAppendConcurrentFirstUse() {
         f.seekg(0);
         f.read(reinterpret_cast<char*>(img.data()), std::streamsize(img.size()));
         std::string err;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
         if (r) {
             ++opened;
             entries += int(r->EntryCount());
@@ -1112,28 +1112,28 @@ void TestLz4Codec() {
 }
 
 void TestPakCompressedRoundTrip() {
-    smvk::PakWriter w;
+    tour::PakWriter w;
     w.SetCompression(smvk::PakCompression::Lz4);
     // Compressible mesh-like payload (repeated vertex-ish pattern).
     std::vector<uint8_t> big(32 * 1024, 0);
     for (size_t i = 0; i < big.size(); ++i)
         big[i] = static_cast<uint8_t>((i * 7) & 0xFF);
-    Check(w.AddBlob(smvk::PakAssetKind::Mesh, "models/big#mesh.0", big), "paklz4.add.big");
+    Check(w.AddBlob(tour::PakAssetKind::Mesh, "models/big#mesh.0", big), "paklz4.add.big");
     std::vector<uint8_t> scene = {9, 9, 9};
-    Check(w.AddBlob(smvk::PakAssetKind::Scene, "<cluster-local>#scene", scene), "paklz4.add.scene");
+    Check(w.AddBlob(tour::PakAssetKind::Scene, "<cluster-local>#scene", scene), "paklz4.add.scene");
     Check(w.CompressedEntryCount() == 1, "paklz4.compressed.count");
     std::vector<uint8_t> img = w.Finalize();
     Check(img.size() > 64, "paklz4.finalize.size");
 
     std::string err;
-    auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+    auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
     Check(r.has_value(), "paklz4.open.ok");
     if (!r) {
         std::cout << "  paklz4 error: " << err << "\n";
         return;
     }
     Check(r->CompressedEntryCount() == 1, "paklz4.reader.count");
-    const auto* mesh = r->Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
+    const auto* mesh = r->Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
     Check(mesh != nullptr, "paklz4.find.mesh");
     if (mesh) {
         auto payload = r->Payload(*mesh);
@@ -1148,11 +1148,11 @@ void TestPakCompressedRoundTrip() {
         if (bad.size() > 80)
             bad[60] ^= 0xFF; // inside the stored (compressed) blob
         std::string err2;
-        auto rBad = smvk::PakReader::Open(std::span<const uint8_t>(bad), err2);
+        auto rBad = tour::PakReader::Open(std::span<const uint8_t>(bad), err2);
         Check(rBad.has_value(), "paklz4.corrupt.mount-tolerates-page");
         bool threw = false;
         if (rBad) {
-            const auto* m2 = rBad->Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
+            const auto* m2 = rBad->Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
             if (m2) {
                 try {
                     (void)rBad->Payload(*m2);
@@ -1167,15 +1167,15 @@ void TestPakCompressedRoundTrip() {
     }
 
     // Compressed textures stay servable through the VFS backend.
-    smvk::PakWriter w2;
+    tour::PakWriter w2;
     w2.SetCompression(smvk::PakCompression::Lz4);
     std::vector<uint8_t> ktx(4096, 0x5A);
     auto tp =
-        smvk::BuildTexturePayload("textures/big.ktx2", 1, 2, 3, 4, std::span<const uint8_t>(ktx));
-    w2.AddBlob(smvk::PakAssetKind::Texture, "textures/big.ktx2", std::move(tp));
-    w2.AddBlob(smvk::PakAssetKind::Scene, "<cluster-local>#scene", {1});
+        tour::BuildTexturePayload("textures/big.ktx2", 1, 2, 3, 4, std::span<const uint8_t>(ktx));
+    w2.AddBlob(tour::PakAssetKind::Texture, "textures/big.ktx2", std::move(tp));
+    w2.AddBlob(tour::PakAssetKind::Scene, "<cluster-local>#scene", {1});
     auto img2 = std::make_shared<const std::vector<uint8_t>>(w2.Finalize());
-    auto backend = smvk::PakBackend::Open(img2, "lz4.pak", err);
+    auto backend = tour::PakBackend::Open(img2, "lz4.pak", err);
     Check(backend != nullptr, "paklz4.backend.open");
     if (backend) {
         smvk::OverlayVfs vfs;
@@ -1199,17 +1199,17 @@ void TestPakSmp8() {
 
     // The plan codec: write/parse round trip + malformed refusals.
     {
-        std::vector<smvk::PakMeshPlanFamily> fams = {
+        std::vector<tour::PakMeshPlanFamily> fams = {
             {"content/models/tree.geometry",
              {{"content/models/tree.geometry#mesh.0/prim.0", 0},
               {"content/models/tree.geometry#mesh.0/prim.0/lod1", 1},
               {"content/models/tree.geometry#mesh.0/prim.0/lod2", 2}}},
             {"content/models/rock.geometry", {{"content/models/rock.geometry#mesh.0/prim.0", 0}}},
         };
-        const std::vector<uint8_t> blob = smvk::WriteMeshPlanBlob(fams);
-        std::vector<smvk::PakMeshPlanFamily> back;
+        const std::vector<uint8_t> blob = tour::WriteMeshPlanBlob(fams);
+        std::vector<tour::PakMeshPlanFamily> back;
         std::string perr;
-        Check(smvk::ParseMeshPlanBlob(std::span<const uint8_t>(blob), back, perr) &&
+        Check(tour::ParseMeshPlanBlob(std::span<const uint8_t>(blob), back, perr) &&
                   back.size() == 2 && back[0].familyPath == fams[0].familyPath &&
                   back[0].members.size() == 3 &&
                   back[0].members[0].tocPath == fams[0].members[0].tocPath &&
@@ -1219,32 +1219,32 @@ void TestPakSmp8() {
                   back[1].familyPath == fams[1].familyPath && back[1].members.size() == 1,
               "smp8.plan.roundtrip");
         // Truncated + trailing junk refuse.
-        std::vector<smvk::PakMeshPlanFamily> junk;
-        Check(!smvk::ParseMeshPlanBlob(
+        std::vector<tour::PakMeshPlanFamily> junk;
+        Check(!tour::ParseMeshPlanBlob(
                   std::span<const uint8_t>(blob.data(), blob.size() - 3), junk, perr),
               "smp8.plan.truncated-refused");
         std::vector<uint8_t> trailing = blob;
         trailing.push_back(0);
-        Check(!smvk::ParseMeshPlanBlob(std::span<const uint8_t>(trailing), junk, perr),
+        Check(!tour::ParseMeshPlanBlob(std::span<const uint8_t>(trailing), junk, perr),
               "smp8.plan.trailing-refused");
     }
 
     // A pak carrying a plan + slots; the join serves through
     // MeshPlanFamily.
-    smvk::PakWriter w;
+    tour::PakWriter w;
     const std::string treeFamily = "content/models/tree.geometry";
-    Check(w.AddBlob(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0", {1, 2, 3, 4}),
+    Check(w.AddBlob(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0", {1, 2, 3, 4}),
           "smp8.add.base");
-    Check(w.AddBlob(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1", {5, 6, 7, 8}),
+    Check(w.AddBlob(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1", {5, 6, 7, 8}),
           "smp8.add.lod");
-    Check(w.AddBlob(smvk::PakAssetKind::Texture, "textures/a.ktx2", {9, 9, 9}), "smp8.add.tex");
+    Check(w.AddBlob(tour::PakAssetKind::Texture, "textures/a.ktx2", {9, 9, 9}), "smp8.add.tex");
     {
-        std::vector<smvk::PakMeshPlanFamily> fams = {
+        std::vector<tour::PakMeshPlanFamily> fams = {
             {treeFamily,
              {{treeFamily + "#mesh.0/prim.0", 0}, {treeFamily + "#mesh.0/prim.0/lod1", 1}}},
         };
         Check(w.AddBlob(
-                  smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(fams)),
+                  tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(fams)),
               "smp8.add.plan");
     }
     const std::vector<uint8_t> img = w.Finalize();
@@ -1257,7 +1257,7 @@ void TestPakSmp8() {
     // Image-backed: slots + the join.
     {
         std::string err;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), err);
         Check(r.has_value(), "smp8.open.ok");
         if (r) {
             // Slots: sequential writer ordinals, FindBySlot resolves.
@@ -1265,11 +1265,11 @@ void TestPakSmp8() {
                       r->FindBySlot(0)->path == treeFamily + "#mesh.0/prim.0" &&
                       r->FindBySlot(1)->path == treeFamily + "#mesh.0/prim.0/lod1" &&
                       r->FindBySlot(2)->path == "textures/a.ktx2" &&
-                      r->FindBySlot(3)->path == smvk::kPakMeshPlanPath &&
+                      r->FindBySlot(3)->path == tour::kPakMeshPlanPath &&
                       r->FindBySlot(999) == nullptr,
                   "smp8.slots");
             // The join: base + lod sibling with LOD indices.
-            std::vector<smvk::PakMeshPlanMember> members;
+            std::vector<tour::PakMeshPlanMember> members;
             std::string jerr;
             Check(r->MeshPlanFamily(treeFamily, members, jerr) && members.size() == 2 &&
                       members[0].lodIndex == 0 && members[1].lodIndex == 1,
@@ -1285,19 +1285,19 @@ void TestPakSmp8() {
     // false + ImageData null.
     {
         std::string err;
-        auto r = smvk::PakReader::OpenFile(pakPath.generic_string(), err);
+        auto r = tour::PakReader::OpenFile(pakPath.generic_string(), err);
         Check(r.has_value(), "smp8.file.open");
         if (r) {
             Check(!r->HasImage() && r->ImageData() == nullptr, "smp8.file.no-image");
             Check(r->EntryCount() == 4, "smp8.file.entries");
-            const auto* base = r->Find(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0");
+            const auto* base = r->Find(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0");
             Check(base != nullptr, "smp8.file.find");
             if (base) {
                 const auto payload = r->Payload(*base);
                 Check(payload.size() == 4 && payload[0] == 1, "smp8.file.page-parity");
             }
             // The join serves identically from the file-backed reader.
-            std::vector<smvk::PakMeshPlanMember> members;
+            std::vector<tour::PakMeshPlanMember> members;
             std::string jerr;
             Check(r->MeshPlanFamily(treeFamily, members, jerr) && members.size() == 2,
                   "smp8.file.join");
@@ -1307,7 +1307,7 @@ void TestPakSmp8() {
         }
         // A MISSING file refuses loudly.
         std::string merr;
-        Check(!smvk::PakReader::OpenFile((tmp / "missing.pak").generic_string(), merr) &&
+        Check(!tour::PakReader::OpenFile((tmp / "missing.pak").generic_string(), merr) &&
                   !merr.empty(),
               "smp8.file.missing-refused");
     }
@@ -1324,10 +1324,10 @@ void TestPakSmp8() {
             f.write(reinterpret_cast<const char*>(bad.data()), std::streamsize(bad.size()));
         }
         std::string err;
-        auto r = smvk::PakReader::OpenFile(badPath.generic_string(), err);
+        auto r = tour::PakReader::OpenFile(badPath.generic_string(), err);
         Check(r.has_value(), "smp8.file.corrupt.mount-tolerant");
         if (r) {
-            const auto* base = r->Find(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0");
+            const auto* base = r->Find(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0");
             bool threw = false;
             if (base) {
                 try {
@@ -1337,7 +1337,7 @@ void TestPakSmp8() {
                 }
             }
             Check(threw, "smp8.file.corrupt.page-throws");
-            const auto* lod = r->Find(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1");
+            const auto* lod = r->Find(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1");
             Check(lod != nullptr && r->Payload(*lod).size() == 4,
                   "smp8.file.corrupt.sibling-clean");
             std::string verr;
@@ -1355,7 +1355,7 @@ void TestPakSmp8() {
         memcpy(smp7.data(), &oldMagic, 4);
         memcpy(smp7.data() + smp7.size() - 4, &oldFooter, 4);
         std::string err;
-        Check(!smvk::PakReader::Open(std::span<const uint8_t>(smp7), err) &&
+        Check(!tour::PakReader::Open(std::span<const uint8_t>(smp7), err) &&
                   err.find("recook") != std::string::npos,
               "smp8.smp7-rejected");
         {
@@ -1363,7 +1363,7 @@ void TestPakSmp8() {
             f.write(reinterpret_cast<const char*>(smp7.data()), std::streamsize(smp7.size()));
         }
         std::string ferr2;
-        Check(!smvk::PakReader::OpenFile((tmp / "smp7.pak").generic_string(), ferr2) &&
+        Check(!tour::PakReader::OpenFile((tmp / "smp7.pak").generic_string(), ferr2) &&
                   ferr2.find("recook") != std::string::npos,
               "smp8.smp7-file-rejected");
     }
@@ -1384,17 +1384,17 @@ void TestPakPager() {
 
     // A pak: a compressible mesh payload (LZ4), a plain scene blob, a
     // texture envelope.
-    smvk::PakWriter w;
+    tour::PakWriter w;
     w.SetCompression(smvk::PakCompression::Lz4);
     std::vector<uint8_t> big(64 * 1024);
     for (size_t i = 0; i < big.size(); ++i)
         big[i] = static_cast<uint8_t>((i * 7) & 0xFF);
-    Check(w.AddBlob(smvk::PakAssetKind::Mesh, "models/big#mesh.0", big), "pager.add.mesh");
-    Check(w.AddBlob(smvk::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}), "pager.add.scene");
+    Check(w.AddBlob(tour::PakAssetKind::Mesh, "models/big#mesh.0", big), "pager.add.mesh");
+    Check(w.AddBlob(tour::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}), "pager.add.scene");
     const std::vector<uint8_t> ktx = {7, 8, 9, 10};
-    w.AddBlob(smvk::PakAssetKind::Texture,
+    w.AddBlob(tour::PakAssetKind::Texture,
               "textures/a.ktx2",
-              smvk::BuildTexturePayload(
+              tour::BuildTexturePayload(
                   "textures/a.ktx2", -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
     const std::vector<uint8_t> img = w.Finalize();
     const fs::path pakPath = tmp / "pager.pak";
@@ -1409,7 +1409,7 @@ void TestPakPager() {
     {
         smvk::PakPager pager(pak);
         Check(pager.Valid(), "pager.open");
-        const auto* mesh = pager.Reader().Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
+        const auto* mesh = pager.Reader().Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
         Check(mesh != nullptr, "pager.find.mesh");
         std::string err;
         auto page = pager.Read(*mesh, err);
@@ -1432,7 +1432,7 @@ void TestPakPager() {
         Check(allServed && pager.PageStats().diskReads == 1, "pager.dedup-attaches");
         // Prefetch satisfies a later demand read (attach to the
         // queued/in-flight/resident page - still one read).
-        const auto* scene = pager.Reader().Find(smvk::PakAssetKind::Scene, "scene/only");
+        const auto* scene = pager.Reader().Find(tour::PakAssetKind::Scene, "scene/only");
         pager.Prefetch(*scene);
         std::string serr;
         auto spage = pager.Read(*scene, serr);
@@ -1455,8 +1455,8 @@ void TestPakPager() {
     {
         smvk::PakPager pager(pak);
         pager.SetBudget(1024); // far below any page
-        const auto* mesh = pager.Reader().Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
-        const auto* scene = pager.Reader().Find(smvk::PakAssetKind::Scene, "scene/only");
+        const auto* mesh = pager.Reader().Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
+        const auto* scene = pager.Reader().Find(tour::PakAssetKind::Scene, "scene/only");
         std::string err;
         auto pinned = pager.Read(*mesh, err);
         Check(bool(pinned), "pager.pin-read");
@@ -1486,10 +1486,10 @@ void TestPakPager() {
     // surfaced by the pager) — its neighbors stay servable.
     {
         std::string serr;
-        auto imgReader = smvk::PakReader::Open(std::span<const uint8_t>(img), serr);
+        auto imgReader = tour::PakReader::Open(std::span<const uint8_t>(img), serr);
         Check(imgReader.has_value(), "pager.corrupt.source-open");
         if (imgReader) {
-            const auto* scene = imgReader->Find(smvk::PakAssetKind::Scene, "scene/only");
+            const auto* scene = imgReader->Find(tour::PakAssetKind::Scene, "scene/only");
             Check(scene != nullptr, "pager.corrupt.find-scene");
             if (scene) {
                 std::vector<uint8_t> bad = img;
@@ -1501,9 +1501,9 @@ void TestPakPager() {
                 }
                 smvk::PakPager pager(badPath.generic_string());
                 Check(pager.Valid(), "pager.corrupt.open");
-                const auto* scene2 = pager.Reader().Find(smvk::PakAssetKind::Scene, "scene/only");
+                const auto* scene2 = pager.Reader().Find(tour::PakAssetKind::Scene, "scene/only");
                 const auto* mesh2 =
-                    pager.Reader().Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
+                    pager.Reader().Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
                 std::string perr;
                 auto page = pager.Read(*scene2, perr);
                 Check(!page && perr.find("corrupt page") != std::string::npos,
@@ -1535,13 +1535,13 @@ void TestPakPager() {
     // exactly once).
     {
         smvk::PakPager pager(pak);
-        const auto* mesh = pager.Reader().Find(smvk::PakAssetKind::Mesh, "models/big#mesh.0");
-        const auto* scene = pager.Reader().Find(smvk::PakAssetKind::Scene, "scene/only");
+        const auto* mesh = pager.Reader().Find(tour::PakAssetKind::Mesh, "models/big#mesh.0");
+        const auto* scene = pager.Reader().Find(tour::PakAssetKind::Scene, "scene/only");
         std::atomic<int> failures{0};
         std::vector<std::thread> threads;
         for (int t = 0; t < 8; ++t) {
             threads.emplace_back([&, t] {
-                const smvk::PakTocEntry& e = (t % 2) ? *mesh : *scene;
+                const tour::PakTocEntry& e = (t % 2) ? *mesh : *scene;
                 for (int i = 0; i < 16; ++i) {
                     std::string err;
                     auto page = pager.Read(e, err);
@@ -1666,15 +1666,15 @@ void TestNodeSchemas() {
               "schema.registry-truncated-refused");
 
         // Through a pak: the Schema-kind blob at the reserved path.
-        smvk::PakWriter w;
-        Check(w.AddBlob(smvk::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath, blob),
+        tour::PakWriter w;
+        Check(w.AddBlob(tour::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath, blob),
               "schema.pak-add");
         const std::vector<uint8_t> img = w.Finalize();
         std::string oerr;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), oerr);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), oerr);
         Check(r.has_value(), "schema.pak-open");
         if (r) {
-            const auto* e = r->Find(smvk::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath);
+            const auto* e = r->Find(tour::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath);
             Check(e != nullptr, "schema.pak-find");
             std::vector<smvk::NodeSchema> loaded;
             std::string lerr;
@@ -1687,7 +1687,7 @@ void TestNodeSchemas() {
     // schema association cooks + reads back byte-exact (through
     // ParseSceneBlob, the GPU-less reader).
     {
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const int root = addNode(c->m_hierarchy, -1, 0);
         const int child = addNode(c->m_hierarchy, root, 1);
@@ -1698,16 +1698,16 @@ void TestNodeSchemas() {
                         f.defaultValue.data(),
                         std::min(f.defaultValue.size(), values.size() - f.offset));
         Check(SetSchemaAssoc(c->m_hierarchy, ::tour::NodeId(child), 3001, values), "schema.set-assoc");
-        smvk::PakWriter w;
+        tour::PakWriter w;
         std::string serr;
         smvk::WorldPageSerializeStats stats;
         Check(smvk::SerializeCluster(*c, w, &stats, &serr, &schema, 1), "schema.serialize");
         const std::vector<uint8_t> img = w.Finalize();
         std::string oerr;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(img), oerr);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(img), oerr);
         Check(r.has_value(), "schema.scene-pak-open");
         if (r) {
-            const auto* e = r->Find(smvk::PakAssetKind::Scene, "<cluster-local>#scene");
+            const auto* e = r->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene");
             Check(e != nullptr, "schema.scene-find");
             ::tour::TransformHierarchy scene;
             std::string name;
@@ -1720,7 +1720,7 @@ void TestNodeSchemas() {
                       FindSchemaAssoc(scene, scene.tables.schemaAssocs[0].node) != nullptr,
                   "schema.scene-row-roundtrip");
             // The registry blob rides the same pak.
-            const auto* reg = r->Find(smvk::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath);
+            const auto* reg = r->Find(tour::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath);
             std::vector<smvk::NodeSchema> loaded;
             std::string lerr;
             Check(reg && smvk::ParseSchemaRegistryBlob(r->Payload(*reg), loaded, lerr) &&
@@ -1730,16 +1730,16 @@ void TestNodeSchemas() {
         // A schema-less cluster: the v19 section is UNIFORM (zero
         // rows) — old-shape blobs still parse.
         {
-            auto bare = std::make_unique<smvk::WorldPage>(nullptr);
+            auto bare = std::make_unique<tour::WorldPage>(nullptr);
             bare->SetOfflineMode(true);
             addNode(bare->m_hierarchy, -1, 0);
-            smvk::PakWriter w2;
+            tour::PakWriter w2;
             Check(smvk::SerializeCluster(*bare, w2, nullptr, &serr), "schema.serialize-bare");
             auto img2 = w2.Finalize();
-            auto r2 = smvk::PakReader::Open(std::span<const uint8_t>(img2), oerr);
+            auto r2 = tour::PakReader::Open(std::span<const uint8_t>(img2), oerr);
             Check(r2.has_value(), "schema.bare-pak-open");
             if (r2) {
-                const auto* e = r2->Find(smvk::PakAssetKind::Scene, "<cluster-local>#scene");
+                const auto* e = r2->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene");
                 ::tour::TransformHierarchy scene;
                 std::string name;
                 std::string perr;
@@ -1767,21 +1767,21 @@ void TestPakLayoutFingerprint() {
         std::ofstream f(tmp / name, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(img.data()), std::streamsize(img.size()));
     };
-    smvk::PakWriter w;
-    w.AddBlob(smvk::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3, 4});
-    w.AddBlob(smvk::PakAssetKind::Texture,
+    tour::PakWriter w;
+    w.AddBlob(tour::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3, 4});
+    w.AddBlob(tour::PakAssetKind::Texture,
               "textures/a.ktx2",
-              smvk::BuildTexturePayload("textures/a.ktx2",
+              tour::BuildTexturePayload("textures/a.ktx2",
                                         -1,
                                         -1,
                                         -1,
                                         -1,
                                         std::span<const uint8_t>(std::vector<uint8_t>{9, 9, 9})));
     {
-        std::vector<smvk::PakMeshPlanFamily> plan = {
+        std::vector<tour::PakMeshPlanFamily> plan = {
             {"content/models/tree.geometry", {{"content/models/tree.geometry#mesh.0/prim.0", 0}}},
         };
-        w.AddBlob(smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+        w.AddBlob(tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
     }
     const std::vector<uint8_t> img = w.Finalize();
     writePak("a.pak", img);
@@ -1790,9 +1790,9 @@ void TestPakLayoutFingerprint() {
     std::vector<uint8_t> repixel = img;
     {
         std::string oerr;
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(repixel), oerr);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(repixel), oerr);
         if (r) {
-            if (const auto* e = r->Find(smvk::PakAssetKind::Texture, "textures/a.ktx2"))
+            if (const auto* e = r->Find(tour::PakAssetKind::Texture, "textures/a.ktx2"))
                 repixel[size_t(e->offset + e->size - 1)] ^= 0xFF;
         }
     }
@@ -1800,55 +1800,55 @@ void TestPakLayoutFingerprint() {
     // A LAYOUT variant: one entry's LENGTH changes (a re-cooked
     // payload of a different size).
     {
-        smvk::PakWriter w2;
+        tour::PakWriter w2;
         w2.AddBlob(
-            smvk::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3});
+            tour::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3});
         w2.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             "textures/a.ktx2",
-            smvk::BuildTexturePayload("textures/a.ktx2",
+            tour::BuildTexturePayload("textures/a.ktx2",
                                       -1,
                                       -1,
                                       -1,
                                       -1,
                                       std::span<const uint8_t>(std::vector<uint8_t>{9, 9, 9})));
-        std::vector<smvk::PakMeshPlanFamily> plan = {
+        std::vector<tour::PakMeshPlanFamily> plan = {
             {"content/models/tree.geometry", {{"content/models/tree.geometry#mesh.0/prim.0", 0}}},
         };
-        w2.AddBlob(smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+        w2.AddBlob(tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
         writePak("relayout.pak", w2.Finalize());
     }
     // A MESH-PLAN variant: the same entries, the JOIN changes (a new
     // LOD member reference).
     {
-        smvk::PakWriter w3;
+        tour::PakWriter w3;
         w3.AddBlob(
-            smvk::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3, 4});
+            tour::PakAssetKind::Mesh, "content/models/tree.geometry#mesh.0/prim.0", {1, 2, 3, 4});
         w3.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             "textures/a.ktx2",
-            smvk::BuildTexturePayload("textures/a.ktx2",
+            tour::BuildTexturePayload("textures/a.ktx2",
                                       -1,
                                       -1,
                                       -1,
                                       -1,
                                       std::span<const uint8_t>(std::vector<uint8_t>{9, 9, 9})));
-        std::vector<smvk::PakMeshPlanFamily> plan = {
+        std::vector<tour::PakMeshPlanFamily> plan = {
             {"content/models/tree.geometry",
              {{"content/models/tree.geometry#mesh.0/prim.0", 0},
               {"content/models/tree.geometry"
                "#mesh.0/prim.0/lod1",
                1}}},
         };
-        w3.AddBlob(smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+        w3.AddBlob(tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
         writePak("replan.pak", w3.Finalize());
     }
 
     const auto fpOf = [&](const char* name) -> std::string {
         std::string oerr;
-        auto r = smvk::PakReader::OpenFile((tmp / name).generic_string(), oerr);
+        auto r = tour::PakReader::OpenFile((tmp / name).generic_string(), oerr);
         Check(r.has_value(), (std::string("planfp.open.") + name).c_str());
-        return r ? smvk::PakLayoutFingerprint(*r) : std::string();
+        return r ? tour::PakLayoutFingerprint(*r) : std::string();
     };
     const std::string fpA = fpOf("a.pak");
     // Determinism: the same file folds the same.
@@ -1865,32 +1865,32 @@ void TestPakLayoutFingerprint() {
     {
         const std::string names[2] = {"one.pak", "two.pak"};
         const std::string fps[2] = {fpA, fpA};
-        const std::string listA = smvk::FoldPakLayouts(names, fps, 2);
-        Check(smvk::FoldPakLayouts(names, fps, 2) == listA, "planfp.list-deterministic");
+        const std::string listA = tour::FoldPakLayouts(names, fps, 2);
+        Check(tour::FoldPakLayouts(names, fps, 2) == listA, "planfp.list-deterministic");
         // The order matters (mount order is an assumption).
         const std::string swapped[2] = {"two.pak", "one.pak"};
-        Check(smvk::FoldPakLayouts(swapped, fps, 2) != listA, "planfp.list-order-covered");
+        Check(tour::FoldPakLayouts(swapped, fps, 2) != listA, "planfp.list-order-covered");
         // A pak's layout change moves the list.
         const std::string fps2[2] = {fpOf("relayout.pak"), fpA};
-        Check(smvk::FoldPakLayouts(names, fps2, 2) != listA, "planfp.list-pak-covered");
+        Check(tour::FoldPakLayouts(names, fps2, 2) != listA, "planfp.list-pak-covered");
     }
     fs::remove_all(tmp, ec);
 }
 
 void TestPakBackendServesTextures() {
-    smvk::PakWriter w;
-    auto tp = smvk::BuildTexturePayload("textures/brick.ktx2",
+    tour::PakWriter w;
+    auto tp = tour::BuildTexturePayload("textures/brick.ktx2",
                                         -1,
                                         -1,
                                         -1,
                                         -1,
                                         std::span<const uint8_t>(std::vector<uint8_t>{10, 20, 30}));
-    w.AddBlob(smvk::PakAssetKind::Texture, "textures/brick.ktx2", std::move(tp));
+    w.AddBlob(tour::PakAssetKind::Texture, "textures/brick.ktx2", std::move(tp));
     std::vector<uint8_t> scene = {1};
-    w.AddBlob(smvk::PakAssetKind::Scene, "<cluster-local>#scene", scene);
+    w.AddBlob(tour::PakAssetKind::Scene, "<cluster-local>#scene", scene);
     auto img = std::make_shared<const std::vector<uint8_t>>(w.Finalize());
     std::string err;
-    auto backend = smvk::PakBackend::Open(img, "test.pak", err);
+    auto backend = tour::PakBackend::Open(img, "test.pak", err);
     Check(backend != nullptr, "pakbackend.open");
     if (!backend) {
         std::cout << "  backend error: " << err << "\n";
@@ -1905,10 +1905,10 @@ void TestPakBackendServesTextures() {
     Check(dir.size() == 1 && dir[0] == "textures/brick.ktx2", "pakbackend.listdir");
 }
 
-smvk::MeshData MakeQuad() {
-    smvk::MeshData u;
+tour::MeshData MakeQuad() {
+    tour::MeshData u;
     for (int i = 0; i < 4; ++i) {
-        smvk::MeshVertex v{};
+        tour::MeshVertex v{};
         v.pos = {(i & 1) ? 1.0f : 0.0f, (i & 2) ? 1.0f : 0.0f, 0.0f};
         v.color = {1, 1, 1, 1};
         v.texCoord = {v.pos.x, v.pos.y};
@@ -1930,11 +1930,11 @@ smvk::MeshData MakeQuad() {
 // parameterization without error. chartOf receives one chart id per
 // vertex (parallel to the vertices); each vertex also carries its id
 // in chartId, like a stamped cook upload.
-smvk::MeshData MakeTwoChartGrid(std::vector<uint32_t>& chartOf) {
+tour::MeshData MakeTwoChartGrid(std::vector<uint32_t>& chartOf) {
     chartOf.clear();
-    smvk::MeshData u;
+    tour::MeshData u;
     auto vert = [&](float x, float y, uint32_t chart, float cu, float cv) {
-        smvk::MeshVertex v{};
+        tour::MeshVertex v{};
         v.pos = {x, y, 0.0f};
         v.color = {1, 1, 1, 1};
         v.texCoord = {x * 0.5f, y * 0.5f};
@@ -2001,7 +2001,7 @@ void TestMeshOpt() {
     Check(ws.outVertices == 4, "meshopt.weld.merged");
 
     // Degenerate input fails softly.
-    smvk::MeshData empty;
+    tour::MeshData empty;
     smvk::LodInfo elod;
     Check(!smvk::OptimizeMeshData(empty, cfg, 0, nullptr, &elod), "meshopt.empty.false");
     Check(elod.lodIndex == 0, "meshopt.empty.lodmarker");
@@ -2022,9 +2022,9 @@ void TestSmoothNormalRepair() {
     // (0,1,0) fallback, which disagrees with both faces (dot == 0) and
     // shades black where it interpolates backwards (NdotL <= 0 kills
     // the sun, the GI SH samples the dark lobe).
-    smvk::MeshData u;
+    tour::MeshData u;
     auto vert = [&](float x, float y, float z) {
-        smvk::MeshVertex v{};
+        tour::MeshVertex v{};
         v.pos = {x, y, z};
         v.color = {1, 1, 1, 1};
         v.texCoord = {x, y};
@@ -2059,9 +2059,9 @@ void TestSmoothNormalRepair() {
     // Clean single-sided quad (consistent CCW winding — note MakeQuad
     // itself mixes windings, so this control builds its own): pure
     // accumulation, repair must not fire (exact +Z preserved).
-    smvk::MeshData q;
+    tour::MeshData q;
     for (int i = 0; i < 4; ++i) {
-        smvk::MeshVertex v{};
+        tour::MeshVertex v{};
         v.pos = {(i & 1) ? 1.0f : 0.0f, (i & 2) ? 1.0f : 0.0f, 0.0f};
         v.color = {1, 1, 1, 1};
         v.texCoord = {v.pos.x, v.pos.y};
@@ -2079,11 +2079,11 @@ void TestSmoothNormalRepair() {
               "smoothnorm.repair.clean");
 }
 
-smvk::MeshData MakeGrid(int n) {
-    smvk::MeshData u;
+tour::MeshData MakeGrid(int n) {
+    tour::MeshData u;
     for (int iy = 0; iy <= n; ++iy)
         for (int ix = 0; ix <= n; ++ix) {
-            smvk::MeshVertex v{};
+            tour::MeshVertex v{};
             v.pos = {(float)ix, (float)iy, 0.1f * sinf((float)ix * 0.7f) * cosf((float)iy * 0.7f)};
             v.color = {1, 1, 1, 1};
             v.texCoord = {(float)ix / n, (float)iy / n};
@@ -2105,11 +2105,11 @@ smvk::MeshData MakeGrid(int n) {
 // Flat grid with adversarial checker UVs: geometrically a perfect plane
 // (positions-only simplify would nuke it for ~zero error) but every edge
 // spans the full texture, so any collapse destroys the parameterization.
-smvk::MeshData MakeCheckerGrid(int n) {
-    smvk::MeshData u;
+tour::MeshData MakeCheckerGrid(int n) {
+    tour::MeshData u;
     for (int iy = 0; iy <= n; ++iy)
         for (int ix = 0; ix <= n; ++ix) {
-            smvk::MeshVertex v{};
+            tour::MeshVertex v{};
             v.pos = {(float)ix, (float)iy, 0.0f};
             v.color = {1, 1, 1, 1};
             const float c = ((ix + iy) & 1) ? 1.0f : 0.0f;
@@ -2249,7 +2249,7 @@ void TestLodChain() {
     }
 
     // Degenerate input fails softly.
-    smvk::MeshData empty;
+    tour::MeshData empty;
     std::vector<smvk::CookedLod> deg;
     Check(!smvk::BuildLodChainForUpload(empty, cfg, deg), "lod.empty.false");
 
@@ -2405,10 +2405,10 @@ void TestLodSelection() {
                   "lod.hyst.broken.refine");
         }
     }
-    // World chain resolution over cooked "/lodN" siblings (headless: cook
-    // cluster registered with a World, no GPU involved).
+    // ::tour::World chain resolution over cooked "/lodN" siblings (headless: cook
+    // cluster registered with a ::tour::World, no GPU involved).
     {
-        auto cluster = std::make_unique<WorldPage>(nullptr);
+        auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         auto q = MakeQuad();
         const auto mh = cluster->UploadMesh(q);
@@ -2433,10 +2433,10 @@ void TestLodSelection() {
         const int root = addNode(cluster->m_hierarchy, -1, 0);
         const int n1 = addNode(cluster->m_hierarchy, root, 1);
         SetMesh(cluster->m_hierarchy, uint32_t(n1), mh.index());
-        // Explicit opt-in: the ShaderLodPolicy default is vertex-lit OFF
+        // Explicit opt-in: the ::tour::ShaderLodPolicy default is vertex-lit OFF
         // (the derivation only stamps it when DeriveConfig::shaderLods
         // is set), so this test material programs it on by hand.
-        MaterialCreateInfo shaderLodCi{};
+        ::tour::MaterialCreateInfo shaderLodCi{};
         shaderLodCi.allowFarVertexLit = true;
         const auto shaderLodMatH = cluster->CreateMaterial(shaderLodCi);
         SetMaterial(cluster->m_hierarchy, uint32_t(n1), shaderLodMatH.index());
@@ -2446,10 +2446,10 @@ void TestLodSelection() {
         // (No finalize: the sibling error stays MESH-LOCAL. The node's
         // world scale (3x) turns it into the 1.5 world error AT THE PICK -
         // SelectLodIndex's instanceWorldScale, exactly like
-        // World::LodIndexForNode composes MaxScaleOfMatrix(globalTransform)
+        // ::tour::World::LodIndexForNode composes MaxScaleOfMatrix(globalTransform)
         // per node.)
 
-        World world;
+        ::tour::World world;
         world.RegisterPage(std::move(cluster));
         world.ResolveAndFixup_pages();
         Check(world.meshLocations.size() == 1, "lod.world.meshes");
@@ -2471,7 +2471,7 @@ void TestLodSelection() {
         // on LOD0 for a 3x-scaled instance.
         Check(world.SelectLodIndex(0, 5000.0f, h, fov, 1.0f) == 1, "lod.world.far.unscaled");
         Check(world.GetLodMesh(0, 1) != nullptr, "lod.world.mesh");
-        // Hysteresis through the World (sibling world error 1.5): 1.1 px is
+        // Hysteresis through the ::tour::World (sibling world error 1.5): 1.1 px is
         // inside the loose side of the band but over the plain bar — the
         // stateless pick is LOD0, the band keeps LOD1; 1.3 px refines.
         {
@@ -2521,7 +2521,7 @@ void TestLodSelection() {
         // The farthest level stays on lit: default quality = default
         // shading, and a non-default quality resolves specialized (and
         // back). allowFarVertexLit is dead — it never demotes.
-        if (smvk::Material* m = world.GetMaterial(shaderLodMat)) {
+        if (tour::Material* m = world.GetMaterial(shaderLodMat)) {
             m->shaderLod.allowFarVertexLit = false;
             const auto fsOpt = world.FarShadingAt(0, 1, shaderLodMat);
             Check(fsOpt.isDefault() && !fsOpt.vertexLit, "lod.shader.optout");
@@ -2545,7 +2545,7 @@ void TestLodSelection() {
         ::tour::NodeId rn = 0;
         for (const ::tour::MeshRow& row : world.m_hierarchy.tables.meshes)
             rn = row.node; // the single renderable node
-        LodFrameInputs in{};
+        ::tour::LodFrameInputs in{};
         in.viewportHeight = h;
         in.fovY = fov;
         in.pixelBudget = 1.0f;
@@ -2635,10 +2635,10 @@ void TestLodSelection() {
         // Uncooked chains (LOD0 alone, no "/lodN" siblings) never downgrade
         // shading: level 0 is the only level and stays full-lit. A fresh
         // resolve must also re-stamp the cooked chain's farthest level.
-        // (World mesh indices follow unordered_map iteration order after
+        // (::tour::World mesh indices follow unordered_map iteration order after
         // the re-resolve, so look the two meshes up by URI.)
         {
-            WorldPage& c = *world.pages.front();
+            ::tour::WorldPage& c = *world.pages.front();
             const auto h2 = c.UploadMesh(q);
             const std::string uri2 = "models/q.gltf#mesh.5/prim.0";
             c.RegisterMeshUri(uri2, h2);
@@ -2740,7 +2740,7 @@ void TestLodLightmapAudit() {
     // catastrophic atlas-smear shape) — counted on every triangle, no
     // projection needed (chart-id mismatch flags it).
     {
-        smvk::MeshData mix;
+        tour::MeshData mix;
         mix.vertices = {grid.vertices[0],
                         grid.vertices[9],
                         grid.vertices[11],
@@ -2759,7 +2759,7 @@ void TestLodLightmapAudit() {
 
 void TestCookLodSiblingsLightmap() {
     using namespace smvk;
-    auto cluster = std::make_unique<WorldPage>(nullptr);
+    auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     std::vector<uint32_t> chartOf;
     auto grid = MakeTwoChartGrid(chartOf);
@@ -2778,7 +2778,7 @@ void TestCookLodSiblingsLightmap() {
                                                     {1.0f, 1.0f, 0.0f, 0.0f}};
     // Node + opaque material (Blend/MASK would divert to the coverage
     // path, which is never lightmapped).
-    MaterialCreateInfo ci{};
+    ::tour::MaterialCreateInfo ci{};
     const auto matH = cluster->CreateMaterial(ci);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int n1 = addNode(cluster->m_hierarchy, root, 1);
@@ -2811,19 +2811,19 @@ void TestCookLodSiblingsLightmap() {
     auto sibH = cluster->FindMeshByUri(uri1);
     Check(sibH && sibH->valid(), "lmlod.sib.handle");
     if (sibH) {
-        const StaticMesh* sib = cluster->staticMeshes.get(*sibH);
+        const ::tour::StaticMesh* sib = cluster->staticMeshes.get(*sibH);
         Check(sib && sib->lmChunk == 9, "lmlod.sib.lmchunk");
         Check(sib && sib->lmChartXforms.size() == 2, "lmlod.sib.xforms");
-        const MeshData* up = cluster->GetRetainedUpload(*sibH);
+        const ::tour::MeshData* up = cluster->GetRetainedUpload(*sibH);
         Check(up && !up->indices.empty(), "lmlod.sib.retained");
         bool spansOk = true;
         bool chartsOk = true;
         bool anyUv = false;
         if (up) {
             for (size_t t = 0; t + 2 < up->indices.size() / 3; ++t) {
-                const MeshVertex& va = up->vertices[up->indices[t * 3 + 0]];
-                const MeshVertex& vb = up->vertices[up->indices[t * 3 + 1]];
-                const MeshVertex& vc = up->vertices[up->indices[t * 3 + 2]];
+                const ::tour::MeshVertex& va = up->vertices[up->indices[t * 3 + 0]];
+                const ::tour::MeshVertex& vb = up->vertices[up->indices[t * 3 + 1]];
+                const ::tour::MeshVertex& vc = up->vertices[up->indices[t * 3 + 2]];
                 // Core invariant: no sibling triangle mixes charts.
                 if (va.chartId != vb.chartId || va.chartId != vc.chartId) {
                     chartsOk = false;
@@ -2872,7 +2872,7 @@ void TestCookLodSiblingsLightmap() {
     auto sib2H = cluster->FindMeshByUri(uri2 + "/lod1");
     Check(sib2H && sib2H->valid(), "lmlod.unlit.sib");
     if (sib2H) {
-        const StaticMesh* sib2 = cluster->staticMeshes.get(*sib2H);
+        const ::tour::StaticMesh* sib2 = cluster->staticMeshes.get(*sib2H);
         Check(sib2 && sib2->lmChunk == 0xFFFFFFFFu, "lmlod.unlit.nolmchunk");
     }
 }
@@ -2880,9 +2880,9 @@ void TestCookLodSiblingsLightmap() {
 void TestLightmapChartTable() {
     using namespace smvk;
     // Scene-wide chart transform table (headless: offline cluster
-    // registered with a World, no GPU involved). Mesh A carries 2
+    // registered with a ::tour::World, no GPU involved). Mesh A carries 2
     // charts, mesh B 1 chart, mesh C is unbaked (contributes nothing).
-    auto cluster = std::make_unique<WorldPage>(nullptr);
+    auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     std::vector<uint32_t> chartOf;
     auto gridA = MakeTwoChartGrid(chartOf);
@@ -2900,7 +2900,7 @@ void TestLightmapChartTable() {
     auto gridC = MakeQuad();
     const auto mhC = cluster->UploadMesh(gridC);
     cluster->RegisterMeshUri("models/lm.gltf#mesh.2/prim.0", mhC);
-    MaterialCreateInfo ci{};
+    ::tour::MaterialCreateInfo ci{};
     const auto matH = cluster->CreateMaterial(ci);
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int nA = addNode(cluster->m_hierarchy, root, 1);
@@ -2915,11 +2915,11 @@ void TestLightmapChartTable() {
     ::tour::markAsChanged(cluster->m_hierarchy, root);
     ::tour::recalculateGlobalTransforms(cluster->m_hierarchy);
 
-    World world;
+    ::tour::World world;
     world.RegisterPage(std::move(cluster));
     world.ResolveAndFixup_pages();
     Check(world.meshLocations.size() == 3, "lmchart.meshes");
-    // World mesh indices follow table row order — look them up by pool
+    // ::tour::World mesh indices follow table row order — look them up by pool
     // handle.
     auto worldIndexOf = [&](uint32_t poolIdx) -> uint32_t {
         for (uint32_t i = 0; i < (uint32_t)world.meshLocations.size(); ++i)
@@ -2951,7 +2951,7 @@ void TestLightmapChartTable() {
     // CPU mirror of the VS unpack (atlasUv = chartUv * xy + zw) lands
     // inside the owning chart's rect for a stamped vertex.
     {
-        const MeshVertex& v = gridA.vertices[6]; // chart 1 corner
+        const ::tour::MeshVertex& v = gridA.vertices[6]; // chart 1 corner
         const glm::vec4& xf = world.lmChartTable[baseA + v.chartId];
         const glm::vec2 atlas = v.texCoord2 * glm::vec2(xf.x, xf.y) + glm::vec2(xf.z, xf.w);
         Check(v.chartId == 1, "lmchart.vert.chart");
@@ -3022,13 +3022,13 @@ bool SceneTailMatchesWithBvhSection(std::span<const uint8_t> p,
 void TestClusterSerializeCook() {
     using namespace smvk;
     // GPU-free offline cluster: CPU geometry + minted texture ids only.
-    auto cluster = std::make_unique<WorldPage>(nullptr);
+    auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     Check(cluster->IsOfflineMode(), "offline.mode.on");
 
     // Mesh (cook path retains uploads for serialization).
     auto quad = MakeQuad();
-    const WorldPageStaticMeshHandle mh = cluster->UploadMesh(quad);
+    const ::tour::WorldPageStaticMeshHandle mh = cluster->UploadMesh(quad);
     Check(mh.valid(), "cook.mesh.handle");
     Check(cluster->GetRetainedUpload(mh) != nullptr, "cook.mesh.retained");
     Check(cluster->GetRetainedUpload(mh)->vertices.size() == 4, "cook.mesh.retained.verts");
@@ -3052,22 +3052,22 @@ void TestClusterSerializeCook() {
     cluster->SetTextureSource(texUri, fakeKtx);
     Check(cluster->GetTextureSource(texUri) != nullptr, "cook.tex.src");
 
-    // Material referencing the minted texture slot.
-    MaterialCreateInfo ci{};
+    // ::tour::Material referencing the minted texture slot.
+    ::tour::MaterialCreateInfo ci{};
     ci.baseColorTexture = th;
     ci.metallicFactor = 0.25f;
     ci.roughnessFactor = 0.75f;
-    ci.shadingModel = ShadingModel::Masked;
-    ci.alphaMode = AlphaMode::Mask;
+    ci.shadingModel = ::tour::ShadingModel::Masked;
+    ci.alphaMode = ::tour::AlphaMode::Mask;
     ci.alphaCutoff = 0.33f;
     ci.doubleSided = true;
-    const WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
+    const ::tour::WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
     Check(math.valid(), "cook.mat.handle");
     Check(cluster->RegisterMaterialUri("models/q.gltf#mat.0", math), "cook.mat.uri");
     Check(cluster->FindMaterialByUri("models/q.gltf#mat.0") == math, "cook.mat.find");
     {
-        const Material* m = cluster->materials.get(math);
-        Check(m && m->values.textures[0] == 0 && m->doubleSided && m->alphaMode == AlphaMode::Mask,
+        const ::tour::Material* m = cluster->materials.get(math);
+        Check(m && m->values.textures[0] == 0 && m->doubleSided && m->alphaMode == ::tour::AlphaMode::Mask,
               "cook.mat.values");
     }
 
@@ -3102,14 +3102,14 @@ void TestClusterSerializeCook() {
     lightDef.outerConeAngle = glm::radians(30.0f);
     lightDef.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     lightDef.name = "STATIC_LampA";
-    const WorldPageLightHandle lh = cluster->CreateLight(lightDef);
+    const ::tour::WorldPageLightHandle lh = cluster->CreateLight(lightDef);
     Check(lh.valid(), "cook.light.handle");
     Check(cluster->RegisterLightUri("models/q.gltf#light.0", lh), "cook.light.uri");
     const int lightNode = addNode(cluster->m_hierarchy, root, 1);
     SetLight(cluster->m_hierarchy, ::tour::NodeId(lightNode), lh.index());
     ::tour::setNodeName(cluster->m_hierarchy, lightNode, "LampNode");
 
-    PakWriter writer;
+    ::tour::PakWriter writer;
     WorldPageSerializeStats stats;
     std::string err;
     Check(SerializeCluster(*cluster, writer, &stats, &err), "cook.serialize.ok");
@@ -3121,22 +3121,22 @@ void TestClusterSerializeCook() {
 
     std::vector<uint8_t> img = writer.Finalize();
     std::string openErr;
-    auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+    auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "cook.pak.open");
     if (!reader)
         return;
-    Check(reader->BlobsOfKind(PakAssetKind::Mesh).size() == 1, "cook.pak.mesh1");
-    Check(reader->BlobsOfKind(PakAssetKind::Material).size() == 1, "cook.pak.mat1");
-    Check(reader->BlobsOfKind(PakAssetKind::Texture).size() == 1, "cook.pak.tex1");
-    Check(reader->BlobsOfKind(PakAssetKind::Scene).size() == 1, "cook.pak.scene1");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Mesh).size() == 1, "cook.pak.mesh1");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Material).size() == 1, "cook.pak.mat1");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Texture).size() == 1, "cook.pak.tex1");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Scene).size() == 1, "cook.pak.scene1");
     // SMP8: the cook emits the MESH PLAN (the family -> member join)
     // alongside the mesh blobs — the runtime join reads it, never a
     // TOC string scan. A static scene also carries the per-scene
     // leaf-bake Plan (gpu_scene_leaf_bake.h), so the kind holds >= 1 blob;
     // the MeshPlanFamily check below verifies the mesh plan specifically.
-    Check(reader->BlobsOfKind(PakAssetKind::Plan).size() >= 1, "cook.pak.plan1");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Plan).size() >= 1, "cook.pak.plan1");
     {
-        std::vector<PakMeshPlanMember> planMembers;
+        std::vector<::tour::PakMeshPlanMember> planMembers;
         std::string planErr;
         Check(reader->MeshPlanFamily("models/q.gltf", planMembers, planErr) &&
                   planMembers.size() == 1 &&
@@ -3145,7 +3145,7 @@ void TestClusterSerializeCook() {
               "cook.pak.plan-family");
         // A family the plan does not carry refuses loudly (a version
         // skew - recook, never a silent empty join).
-        std::vector<PakMeshPlanMember> none;
+        std::vector<::tour::PakMeshPlanMember> none;
         std::string noneErr;
         Check(!reader->MeshPlanFamily("models/ghost.geometry", none, noneErr) &&
                   noneErr.find("recook") != std::string::npos,
@@ -3157,7 +3157,7 @@ void TestClusterSerializeCook() {
     // be exactly those bytes — the reader (ParseSceneBlob's mirror parse)
     // consumes them and the trailing-bytes check demands an exact end.
     {
-        const auto sceneBlobs = reader->BlobsOfKind(PakAssetKind::Scene);
+        const auto sceneBlobs = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
         if (sceneBlobs.size() == 1) {
             const std::span<const uint8_t> p = reader->Payload(*sceneBlobs[0]);
             // Expected tail: u32(2) + u32(len)+"a" + u32(len)+"b".
@@ -3182,7 +3182,7 @@ void TestClusterSerializeCook() {
             // refs - v16's "last section" contract - and has failed
             // every FRESH build since v17 appended the caster bytes
             // (811b461f): unnoticed locally because the stale
-            // AssetTests.exe kept passing (the targeted App-only
+            // AssetTests.exe kept passing (the targeted ::tour::App-only
             // rebuilds never relinked it), loud in CI where every build
             // is fresh.
             putU32(uint32_t(cluster->m_hierarchy.hierarchy.size()));
@@ -3221,7 +3221,7 @@ void TestClusterSerializeCook() {
             if (!tailDiag.empty())
                 std::cout << "  DIAG: " << tailDiag << "\n";
             // (The authored static mark's serialization is covered by the
-            // real-pak stamptest flow — the pak cooker stamps + the App
+            // real-pak stamptest flow — the pak cooker stamps + the ::tour::App
             // honors the marks; the manual light-blob parse above pins
             // the section pattern style.)
         }
@@ -3230,7 +3230,7 @@ void TestClusterSerializeCook() {
     // Light blob round-trip: definition fields + the trailing flags
     // section (kSceneLightFlag_Static) the bake harvest reads back.
     {
-        const auto lightBlobs = reader->BlobsOfKind(PakAssetKind::Light);
+        const auto lightBlobs = reader->BlobsOfKind(::tour::PakAssetKind::Light);
         Check(lightBlobs.size() == 1, "cook.pak.light1");
         if (lightBlobs.size() == 1) {
             const std::span<const uint8_t> p = reader->Payload(*lightBlobs[0]);
@@ -3307,11 +3307,11 @@ void TestClusterSerializeCook() {
     }
 
     // Texture payload round-trip (bytes + sampler).
-    const PakTocEntry* tex = reader->Find(PakAssetKind::Texture, texUri);
+    const ::tour::PakTocEntry* tex = reader->Find(::tour::PakAssetKind::Texture, texUri);
     Check(tex != nullptr, "cook.pak.tex.find");
     if (tex) {
-        PakTexturePayload p;
-        Check(ParseTexturePayload(reader->Payload(*tex), p), "cook.pak.tex.parse");
+        ::tour::PakTexturePayload p;
+        Check(::tour::ParseTexturePayload(reader->Payload(*tex), p), "cook.pak.tex.parse");
         Check(p.uri == texUri && p.magFilter == 9729 && p.minFilter == 9987 && p.wrapS == 10497 &&
                   p.wrapT == 10497,
               "cook.pak.tex.sampler");
@@ -3324,7 +3324,7 @@ void TestClusterSerializeCook() {
     // exact GPU heap layout) addressed by recorded blob-relative offsets.
     // Chart data rides the SEPARATE lightmap stream (the uncharted quad is
     // lmOff = 0 here).
-    const auto meshes = reader->BlobsOfKind(PakAssetKind::Mesh);
+    const auto meshes = reader->BlobsOfKind(::tour::PakAssetKind::Mesh);
     Check(!meshes.empty(), "cook.pak.mesh.find");
     if (!meshes.empty()) {
         const std::span<const uint8_t> pay = reader->Payload(*meshes[0]);
@@ -3341,8 +3341,8 @@ void TestClusterSerializeCook() {
         memcpy(&shadeOff, pay.data() + header + 12, 8);
         memcpy(&lmOff, pay.data() + header + 20, 8);
         memcpy(&idxOff, pay.data() + header + 28, 8);
-        const size_t posBytes = 4 * sizeof(PackedVertexPosition);
-        const size_t shadeBytes = 4 * sizeof(PackedVertexShading);
+        const size_t posBytes = 4 * sizeof(::tour::PackedVertexPosition);
+        const size_t shadeBytes = 4 * sizeof(::tour::PackedVertexShading);
         const size_t idxBytes = 6 * sizeof(uint32_t);
         // Stream starts: marker section end aligned up to 16, then the
         // streams back-to-back (the uncharted quad skips the lightmap
@@ -3361,17 +3361,17 @@ void TestClusterSerializeCook() {
         // vertices + the raw index buffer.
         bool streamsOk = true;
         for (uint32_t v = 0; v < 4; ++v) {
-            PackedVertexPosition pos{};
-            PackedVertexShading shade{};
-            PackedVertexLightmap lm{};
-            PackMeshVertex(quad.vertices[v], pos, shade, lm);
+            ::tour::PackedVertexPosition pos{};
+            ::tour::PackedVertexShading shade{};
+            ::tour::PackedVertexLightmap lm{};
+            ::tour::PackMeshVertex(quad.vertices[v], pos, shade, lm);
             streamsOk = streamsOk &&
-                        memcmp(pay.data() + posOff + v * sizeof(PackedVertexPosition),
+                        memcmp(pay.data() + posOff + v * sizeof(::tour::PackedVertexPosition),
                                &pos,
-                               sizeof(PackedVertexPosition)) == 0 &&
-                        memcmp(pay.data() + shadeOff + v * sizeof(PackedVertexShading),
+                               sizeof(::tour::PackedVertexPosition)) == 0 &&
+                        memcmp(pay.data() + shadeOff + v * sizeof(::tour::PackedVertexShading),
                                &shade,
-                               sizeof(PackedVertexShading)) == 0;
+                               sizeof(::tour::PackedVertexShading)) == 0;
         }
         for (uint32_t i = 0; i < 6; ++i) {
             uint32_t idx = 0;
@@ -3445,7 +3445,7 @@ void TestMeshlets() {
           "meshlet.disabled.false");
     Check(empty.empty(), "meshlet.disabled.empty");
     // Degenerate input fails softly.
-    smvk::MeshData deg;
+    tour::MeshData deg;
     Check(!smvk::BuildMeshletsForUpload(deg, cfg, &empty, nullptr, nullptr), "meshlet.empty.false");
 
     // Containment invariant: every cooked bound sphere must contain its
@@ -3453,11 +3453,11 @@ void TestMeshlets() {
     // violation false-culls visible meshlets). Grid + one long sliver
     // forces disparate verts into shared meshlets (cf. sponza prim.49).
     {
-        smvk::MeshData u;
+        tour::MeshData u;
         const int N = 8;
         for (int iy = 0; iy <= N; ++iy)
             for (int ix = 0; ix <= N; ++ix) {
-                smvk::MeshVertex v{};
+                tour::MeshVertex v{};
                 v.pos = {(float)ix, (float)iy, 0.0f};
                 u.vertices.push_back(v);
             }
@@ -3470,11 +3470,11 @@ void TestMeshlets() {
             }
         // Long sliver: two verts in the grid, one 60 units away.
         uint32_t s0 = (uint32_t)u.vertices.size();
-        smvk::MeshVertex a{};
+        tour::MeshVertex a{};
         a.pos = {0.0f, 0.0f, 0.0f};
-        smvk::MeshVertex b{};
+        tour::MeshVertex b{};
         b.pos = {0.5f, 0.0f, 0.0f};
-        smvk::MeshVertex c{};
+        tour::MeshVertex c{};
         c.pos = {60.0f, 0.5f, 0.0f};
         u.vertices.push_back(a);
         u.vertices.push_back(b);
@@ -3523,17 +3523,17 @@ void TestVertexPack() {
     // ::tour::Static/::tour::Skinned bind color at 0/uv at 4/normal
     // at 8/tangent at 12; the lightmapped layout's binding 2 fetches chartUv as RG16_UNorm and
     // chart as R32_UInt from its own stream).
-    Check(sizeof(PackedVertexShading) == 16, "vpack.sizeof");
-    Check(offsetof(PackedVertexShading, color) == 0 && offsetof(PackedVertexShading, uv) == 4 &&
-              offsetof(PackedVertexShading, normal) == 8 &&
-              offsetof(PackedVertexShading, tangent) == 12,
+    Check(sizeof(::tour::PackedVertexShading) == 16, "vpack.sizeof");
+    Check(offsetof(::tour::PackedVertexShading, color) == 0 && offsetof(::tour::PackedVertexShading, uv) == 4 &&
+              offsetof(::tour::PackedVertexShading, normal) == 8 &&
+              offsetof(::tour::PackedVertexShading, tangent) == 12,
           "vpack.offsets");
-    Check(sizeof(PackedVertexLightmap) == 8, "vpack.lm.sizeof");
-    Check(offsetof(PackedVertexLightmap, chartUv) == 0 &&
-              offsetof(PackedVertexLightmap, chartId) == 4,
+    Check(sizeof(::tour::PackedVertexLightmap) == 8, "vpack.lm.sizeof");
+    Check(offsetof(::tour::PackedVertexLightmap, chartUv) == 0 &&
+              offsetof(::tour::PackedVertexLightmap, chartId) == 4,
           "vpack.lm.offsets");
     // Default record = the uncharted sentinel (never carves a stream).
-    Check(PackedVertexLightmap{}.chartId == 0xFFFFFFFFu, "vpack.lm.uncharted");
+    Check(::tour::PackedVertexLightmap{}.chartId == 0xFFFFFFFFu, "vpack.lm.uncharted");
 
     // Normal oct round-trip: axes, diagonals, skewed, degenerate zero.
     const glm::vec3 normalCases[] = {
@@ -3707,7 +3707,7 @@ void TestVertexLayoutShaderAbi() {
         bool abiOk = true;
         int reflected = 0;
         for (const auto& [spvPath, layout] : pairs) {
-            const std::vector<char> code = smvk::shaders::Read(spvPath);
+            const std::vector<char> code = tour::Read(spvPath);
             if (code.empty()) {
                 std::cout << "  missing shader: " << spvPath << "\n";
                 abiOk = false;
@@ -3752,21 +3752,21 @@ void TestVertexLayoutShaderAbi() {
 
 void TestStaticCollapse() {
     using namespace smvk;
-    auto cluster = std::make_unique<WorldPage>(nullptr);
+    auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
 
     // Two quads sharing one material; second translated +1 on X.
     auto q1 = MakeQuad();
     auto q2 = MakeQuad();
-    MaterialCreateInfo ci{};
-    const WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
+    ::tour::MaterialCreateInfo ci{};
+    const ::tour::WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
     const uint32_t matIdx = math.index();
 
     const int root = addNode(cluster->m_hierarchy, -1, 0);
     const int n1 = addNode(cluster->m_hierarchy, root, 1);
     const int n2 = addNode(cluster->m_hierarchy, root, 1);
-    const WorldPageStaticMeshHandle h1 = cluster->UploadMesh(q1);
-    const WorldPageStaticMeshHandle h2 = cluster->UploadMesh(q2);
+    const ::tour::WorldPageStaticMeshHandle h1 = cluster->UploadMesh(q1);
+    const ::tour::WorldPageStaticMeshHandle h2 = cluster->UploadMesh(q2);
     SetMesh(cluster->m_hierarchy, uint32_t(n1), h1.index());
     SetMesh(cluster->m_hierarchy, uint32_t(n2), h2.index());
     SetMaterial(cluster->m_hierarchy, uint32_t(n1), matIdx);
@@ -3786,7 +3786,7 @@ void TestStaticCollapse() {
     Check(mr.blocks.size() == 1, "collapse.singleblock");
     if (!mr.blocks.empty()) {
         const auto h = cluster->staticMeshes.getHandle(mr.blocks[0].meshPoolIndex);
-        const MeshData* up = cluster->GetRetainedUpload(h);
+        const ::tour::MeshData* up = cluster->GetRetainedUpload(h);
         Check(up && up->vertices.size() == 8 && up->indices.size() == 12, "collapse.baked.size");
         if (up && up->vertices.size() == 8) {
             // Second quad baked at +1 X: its min.x must be 1, first quad 0.
@@ -3807,13 +3807,13 @@ void TestMultiSceneSerialize() {
     // Two offline clusters sharing one mesh URI: the shared blob must land
     // once, both scenes reference it, discovery lists both in order.
     auto makeScene = [](const char* meshUri, const char* matUri, const char* nodeName) {
-        auto cluster = std::make_unique<WorldPage>(nullptr);
+        auto cluster = std::make_unique<::tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         auto quad = MakeQuad();
-        const WorldPageStaticMeshHandle mh = cluster->UploadMesh(quad);
+        const ::tour::WorldPageStaticMeshHandle mh = cluster->UploadMesh(quad);
         cluster->RegisterMeshUri(meshUri, mh);
-        MaterialCreateInfo ci{};
-        const WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
+        ::tour::MaterialCreateInfo ci{};
+        const ::tour::WorldPageMaterialHandle math = cluster->CreateMaterial(ci);
         cluster->RegisterMaterialUri(matUri, math);
         const int root = addNode(cluster->m_hierarchy, -1, 0);
         const int n = addNode(cluster->m_hierarchy, root, 1);
@@ -3824,22 +3824,22 @@ void TestMultiSceneSerialize() {
     };
     auto a = makeScene("m#shared", "m#matA", "NodeA");
     auto b = makeScene("m#shared", "m#matB", "NodeB");
-    PakWriter writer;
+    ::tour::PakWriter writer;
     WorldPageSerializeStats stats;
     std::string err;
-    const std::vector<const WorldPage*> clusters{a.get(), b.get()};
+    const std::vector<const ::tour::WorldPage*> clusters{a.get(), b.get()};
     Check(SerializeClusters(clusters, {"Alpha", "Beta"}, writer, &stats, &err),
           "multiscene.serialize.ok");
     Check(stats.meshes == 1 && stats.materials == 2, "multiscene.stats.shared");
     Check(stats.nodes == 4, "multiscene.stats.nodes");
     std::vector<uint8_t> img = writer.Finalize();
     std::string openErr;
-    auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+    auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "multiscene.pak.open");
     if (!reader)
         return;
-    Check(reader->BlobsOfKind(PakAssetKind::Mesh).size() == 1, "multiscene.mesh.dedup");
-    Check(reader->BlobsOfKind(PakAssetKind::Scene).size() == 2, "multiscene.scene2");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Mesh).size() == 1, "multiscene.mesh.dedup");
+    Check(reader->BlobsOfKind(::tour::PakAssetKind::Scene).size() == 2, "multiscene.scene2");
     std::string lerr;
     auto scenes = ListPakScenes(*reader, &lerr);
     Check(scenes.size() == 2, "multiscene.list.count");
@@ -3852,26 +3852,26 @@ void TestMultiSceneSerialize() {
     // Named GI bake files round-trip through one Gi blob (union across
     // scenes; parse needs no cluster). The dither flag rides along so
     // the v6 section walk is covered by the listing below.
-    a->RegisterGiBinding(GiBinding::Kind::Lightmap, "town");
-    b->RegisterGiBinding(GiBinding::Kind::Probe, "town_probe");
+    a->RegisterGiBinding(::tour::GiBinding::Kind::Lightmap, "town");
+    b->RegisterGiBinding(::tour::GiBinding::Kind::Probe, "town_probe");
     // Bake-asset GUID names ride the same blob (see
     // Engine/Asset/bake_asset.h): the manifest kinds resolve the guided
     // runtime manifests, the payload names stay opaque strings here.
-    a->RegisterGiBinding(GiBinding::Kind::RegManifest, "0123456789abcdef0123456789abcdef");
-    b->RegisterGiBinding(GiBinding::Kind::GiVolumeManifest, "fedcba9876543210fedcba9876543210");
-    a->RegisterGiBinding(GiBinding::Kind::Cubemap, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    a->RegisterGiBinding(::tour::GiBinding::Kind::RegManifest, "0123456789abcdef0123456789abcdef");
+    b->RegisterGiBinding(::tour::GiBinding::Kind::GiVolumeManifest, "fedcba9876543210fedcba9876543210");
+    a->RegisterGiBinding(::tour::GiBinding::Kind::Cubemap, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     ::tour::MarkDitherCloseup(a->m_hierarchy, 1);
-    PakWriter writerGi;
+    ::tour::PakWriter writerGi;
     Check(SerializeClusters(clusters, {"Alpha", "Beta"}, writerGi, nullptr, &err),
           "multiscene.gi.serialize.ok");
     std::vector<uint8_t> imgGi = writerGi.Finalize();
-    auto readerGi = PakReader::Open(std::span<const uint8_t>(imgGi), openErr);
+    auto readerGi = ::tour::PakReader::Open(std::span<const uint8_t>(imgGi), openErr);
     Check(readerGi.has_value(), "multiscene.gi.open");
     if (readerGi) {
-        const auto giBlobs = readerGi->BlobsOfKind(PakAssetKind::Gi);
+        const auto giBlobs = readerGi->BlobsOfKind(::tour::PakAssetKind::Gi);
         Check(giBlobs.size() == 1, "multiscene.gi.oneblob");
         if (!giBlobs.empty()) {
-            std::vector<GiBinding> bindings;
+            std::vector<::tour::GiBinding> bindings;
             std::string gerr;
             Check(ParseGiRegistryBlob(readerGi->Payload(*giBlobs[0]), bindings, gerr),
                   "multiscene.gi.parse");
@@ -3879,28 +3879,28 @@ void TestMultiSceneSerialize() {
             if (bindings.size() == 5) {
                 // Union order: cluster a's bindings (registration order)
                 // first, then cluster b's.
-                Check(bindings[0].kind == GiBinding::Kind::Lightmap && bindings[0].name == "town",
+                Check(bindings[0].kind == ::tour::GiBinding::Kind::Lightmap && bindings[0].name == "town",
                       "multiscene.gi.lm");
-                Check(bindings[1].kind == GiBinding::Kind::RegManifest &&
+                Check(bindings[1].kind == ::tour::GiBinding::Kind::RegManifest &&
                           bindings[1].name == "0123456789abcdef0123456789abcdef",
                       "multiscene.gi.regmanifest");
-                Check(bindings[2].kind == GiBinding::Kind::Cubemap &&
+                Check(bindings[2].kind == ::tour::GiBinding::Kind::Cubemap &&
                           bindings[2].name == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "multiscene.gi.cubemap");
-                Check(bindings[3].kind == GiBinding::Kind::Probe &&
+                Check(bindings[3].kind == ::tour::GiBinding::Kind::Probe &&
                           bindings[3].name == "town_probe",
                       "multiscene.gi.probe");
-                Check(bindings[4].kind == GiBinding::Kind::GiVolumeManifest &&
+                Check(bindings[4].kind == ::tour::GiBinding::Kind::GiVolumeManifest &&
                           bindings[4].name == "fedcba9876543210fedcba9876543210",
                       "multiscene.gi.givolumemanifest");
             }
         }
     }
     // Legacy single-scene layout still lists exactly one scene.
-    PakWriter w2;
+    ::tour::PakWriter w2;
     Check(SerializeCluster(*a, w2, nullptr, &err), "multiscene.legacy.ok");
     std::vector<uint8_t> img2 = w2.Finalize();
-    auto r2 = PakReader::Open(std::span<const uint8_t>(img2), openErr);
+    auto r2 = ::tour::PakReader::Open(std::span<const uint8_t>(img2), openErr);
     Check(r2.has_value(), "multiscene.legacy.open");
     if (r2) {
         auto s2 = ListPakScenes(*r2, &lerr);
@@ -3918,7 +3918,7 @@ void TestMultiSceneSerialize() {
 void TestAudioSceneSection() {
     using namespace smvk;
     auto mkCluster = []() {
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         addNode(c->m_hierarchy, -1, 0);                    // root (slot 0)
         const int emitter = addNode(c->m_hierarchy, 0, 1); // slot 1
@@ -3944,7 +3944,7 @@ void TestAudioSceneSection() {
     // u32 loop)).
     {
         auto c = mkCluster();
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         WorldPageSerializeStats stats;
         Check(SerializeClusters({c.get()}, {"Audio"}, w, &stats, &err, nullptr, 0, paths, ids, 1),
@@ -3952,10 +3952,10 @@ void TestAudioSceneSection() {
         Check(stats.audioSources == 1, "audio.serialize.stats");
         std::vector<uint8_t> img = w.Finalize();
         std::string openErr;
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
         Check(reader.has_value(), "audio.pak.open");
         if (reader) {
-            const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+            const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
             Check(scenes.size() == 1, "audio.pak.scene1");
             if (scenes.size() == 1) {
                 const std::span<const uint8_t> p = reader->Payload(*scenes[0]);
@@ -4019,7 +4019,7 @@ void TestAudioSceneSection() {
     // FAILS (the project contract — the error names the sound).
     {
         auto c = mkCluster();
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         const std::string otherPaths[1] = {"content/audio/other.wav"};
         const uint64_t otherIds[1] = {0x4001};
@@ -4033,14 +4033,14 @@ void TestAudioSceneSection() {
     // stamp 0 (= unresolved — the emitter exists, plays nothing).
     {
         auto c = mkCluster();
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         Check(SerializeClusters(
                   {c.get()}, {"Audio"}, w, nullptr, &err, nullptr, 0, nullptr, nullptr, 0),
               "audio.serialize.bare-cook-ok");
         std::vector<uint8_t> img = w.Finalize();
         std::string openErr;
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
         if (reader) {
             std::string lerr;
             auto listed = ListPakScenes(*reader, &lerr);
@@ -4056,7 +4056,7 @@ void TestAudioSceneSection() {
 void TestAudioRoomSection() {
     using namespace smvk;
     auto mkCluster = []() {
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         addNode(c->m_hierarchy, -1, 0);                     // root (slot 0)
         const int roomNode = addNode(c->m_hierarchy, 0, 1); // slot 1
@@ -4079,7 +4079,7 @@ void TestAudioRoomSection() {
     };
     {
         auto c = mkCluster();
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         WorldPageSerializeStats stats;
         Check(SerializeClusters(
@@ -4088,10 +4088,10 @@ void TestAudioRoomSection() {
         Check(stats.audioRooms == 2, "room.serialize.stats");
         std::vector<uint8_t> img = w.Finalize();
         std::string openErr;
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), openErr);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
         Check(reader.has_value(), "room.pak.open");
         if (reader) {
-            const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+            const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
             Check(scenes.size() == 1, "room.pak.scene1");
             if (scenes.size() == 1) {
                 const std::span<const uint8_t> p = reader->Payload(*scenes[0]);
@@ -4178,7 +4178,7 @@ void TestAudioRoomSection() {
         ::tour::AudioRoomRow orphan;
         orphan.node = 99; // no such slot in the 2-node cluster
         c->m_hierarchy.tables.audioRooms.push_back(orphan);
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         Check(!SerializeClusters(
                   {c.get()}, {"Room"}, w, nullptr, &err, nullptr, 0, nullptr, nullptr, 0) &&
@@ -4187,19 +4187,19 @@ void TestAudioRoomSection() {
     }
 }
 
-// The static-cull BVH section (WorldPage::cookedStaticBvh): the cook bakes
+// The static-cull BVH section (::tour::WorldPage::cookedStaticBvh): the cook bakes
 // the frustum-cull tree over the scene's STATIC mesh rows (LOD-family
 // union bounds under the node's global transform); the reader recovers
 // the tree + the adoption-guard hash. Pins the populated form, the
 // prim/node bookkeeping, the baked bounds, hash sensitivity (an edited
-// local transform flips the fold — the World adoption's whole contract),
+// local transform flips the fold — the ::tour::World adoption's whole contract),
 // and the absent-section fallback on the pre-section grammar.
 void TestStaticBvhSection() {
     using namespace smvk;
     auto mkCluster = [] {
-        auto c = std::make_unique<WorldPage>(nullptr);
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
-        const WorldPageStaticMeshHandle mh = c->UploadMesh(MakeQuad());
+        const ::tour::WorldPageStaticMeshHandle mh = c->UploadMesh(MakeQuad());
         c->RegisterMeshUri("models/bvh.gltf#mesh.0", mh);
         const int root = addNode(c->m_hierarchy, -1, 0);
         const int child = addNode(c->m_hierarchy, root, 1);
@@ -4208,8 +4208,8 @@ void TestStaticBvhSection() {
         ::tour::recalculateGlobalTransforms(c->m_hierarchy);
         return c;
     };
-    auto cook = [](WorldPage& c, std::vector<uint8_t>& img, WorldPageSerializeStats& stats) {
-        PakWriter w;
+    auto cook = [](::tour::WorldPage& c, std::vector<uint8_t>& img, WorldPageSerializeStats& stats) {
+        ::tour::PakWriter w;
         std::string err;
         const bool ok =
             SerializeClusters({&c}, {"Bvh"}, w, &stats, &err, nullptr, 0, nullptr, nullptr, 0);
@@ -4221,11 +4221,11 @@ void TestStaticBvhSection() {
                     CookedStaticBvhOut& out,
                     const char* tag) {
         std::string err;
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), err);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), err);
         Check(reader.has_value(), std::string(tag) + ".open");
         if (!reader)
             return false;
-        const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+        const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
         Check(scenes.size() == 1, std::string(tag) + ".scene1");
         if (scenes.size() != 1)
             return false;
@@ -4267,7 +4267,7 @@ void TestStaticBvhSection() {
             Check(cooked.stateHash != 0, "bvh.parse.hash-nonzero");
             // (c) The pre-section grammar: strip the section's framing
             // bytes -> the parser treats the payload as an old pak (no
-            // BVH, clean parse) — the World's rebuild fallback.
+            // BVH, clean parse) — the ::tour::World's rebuild fallback.
             std::vector<uint8_t> treeBytes;
             Check(::tour::SerializeBvh(cooked.tree, treeBytes), "bvh.reserialize");
             // The full section tail: len + payload + bakedNodeCount +
@@ -4278,10 +4278,10 @@ void TestStaticBvhSection() {
             // The section lives inside the SCENE blob, not the pak image:
             // re-open, take the scene payload, strip, reparse.
             std::string err;
-            auto reader = PakReader::Open(std::span<const uint8_t>(img), err);
+            auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), err);
             Check(reader.has_value(), "bvh.strip.open");
             if (reader) {
-                const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+                const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
                 Check(scenes.size() == 1, "bvh.strip.scene1");
                 if (scenes.size() == 1) {
                     const std::span<const uint8_t> p = reader->Payload(*scenes[0]);
@@ -4346,22 +4346,22 @@ void TestNodeNameStripping() {
     {
         // (a) The WRITER strip: a named cluster cooks to zero-count name
         // sections; the structure round-trips unchanged.
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         addNode(c->m_hierarchy, -1, 0);
         const int child = addNode(c->m_hierarchy, 0, 1);
         ::tour::setNodeName(c->m_hierarchy, child, "QuadNode");
-        PakWriter w;
+        ::tour::PakWriter w;
         std::string err;
         Check(SerializeClusters(
                   {c.get()}, {"Names"}, w, nullptr, &err, nullptr, 0, nullptr, nullptr, 0) &&
                   err.empty(),
               "names.serialize.ok");
         const std::vector<uint8_t> img = w.Finalize();
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), err);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), err);
         Check(reader.has_value(), "names.pak.open");
         if (reader) {
-            const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+            const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
             Check(scenes.size() == 1, "names.pak.scene1");
             if (scenes.size() == 1) {
                 ::tour::TransformHierarchy scene;
@@ -4443,9 +4443,9 @@ void TestNodeNameStripping() {
 void TestHierarchyInstanceSection() {
     using namespace smvk;
     auto mkCluster = [] {
-        auto c = std::make_unique<WorldPage>(nullptr);
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
-        const WorldPageStaticMeshHandle mh = c->UploadMesh(MakeQuad());
+        const ::tour::WorldPageStaticMeshHandle mh = c->UploadMesh(MakeQuad());
         c->RegisterMeshUri("models/hier.gltf#mesh.0", mh);
         const int root = addNode(c->m_hierarchy, -1, 0);  // 0
         const int ph = addNode(c->m_hierarchy, root, 1);  // 1 placeholder
@@ -4455,8 +4455,8 @@ void TestHierarchyInstanceSection() {
         ::tour::recalculateGlobalTransforms(c->m_hierarchy);
         return c;
     };
-    auto cook = [](WorldPage& c, std::vector<uint8_t>& img) {
-        PakWriter w;
+    auto cook = [](::tour::WorldPage& c, std::vector<uint8_t>& img) {
+        ::tour::PakWriter w;
         std::string err;
         WorldPageSerializeStats stats;
         Check(SerializeClusters({&c}, {"Hier"}, w, &stats, &err, nullptr, 0, nullptr, nullptr, 0) &&
@@ -4465,12 +4465,12 @@ void TestHierarchyInstanceSection() {
         img = w.Finalize();
     };
     auto parse = [](const std::vector<uint8_t>& img,
-                    std::vector<WorldPage::HierarchyInstanceRecord>& out) {
+                    std::vector<::tour::WorldPage::HierarchyInstanceRecord>& out) {
         std::string err;
-        auto reader = PakReader::Open(std::span<const uint8_t>(img), err);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), err);
         if (!reader)
             return false;
-        const auto scenes = reader->BlobsOfKind(PakAssetKind::Scene);
+        const auto scenes = reader->BlobsOfKind(::tour::PakAssetKind::Scene);
         if (scenes.size() != 1)
             return false;
         ::tour::TransformHierarchy scene;
@@ -4492,7 +4492,7 @@ void TestHierarchyInstanceSection() {
     // v23 section appended after the static-bvh tail.
     {
         auto c = mkCluster();
-        WorldPage::HierarchyInstanceRecord rec;
+        ::tour::WorldPage::HierarchyInstanceRecord rec;
         rec.hierarchyStart = 2;
         rec.hierarchyCount = 1;
         rec.translate = glm::vec3(10.0f, 20.0f, 30.0f);
@@ -4501,7 +4501,7 @@ void TestHierarchyInstanceSection() {
         c->hierarchyInstances.push_back(rec);
         std::vector<uint8_t> img;
         cook(*c, img);
-        std::vector<WorldPage::HierarchyInstanceRecord> out;
+        std::vector<::tour::WorldPage::HierarchyInstanceRecord> out;
         Check(parse(img, out), "hier.pak.parse");
         Check(out.size() == 1, "hier.pak.count");
         if (out.size() == 1) {
@@ -4520,7 +4520,7 @@ void TestHierarchyInstanceSection() {
         auto c = mkCluster();
         std::vector<uint8_t> img;
         cook(*c, img);
-        std::vector<WorldPage::HierarchyInstanceRecord> out;
+        std::vector<::tour::WorldPage::HierarchyInstanceRecord> out;
         Check(parse(img, out), "hier.absent.parse");
         Check(out.empty(), "hier.absent.empty");
     }

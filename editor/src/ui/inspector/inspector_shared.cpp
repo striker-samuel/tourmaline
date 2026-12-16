@@ -57,7 +57,7 @@
 namespace editor {
 const EditorApp::TexPreview& EditorApp::ResolveDiffusePreview(uint32_t matWorld) {
     TexPreview& pv = m_texPreview;
-    smvk::Material* mat = m_world ? m_world->GetMaterial(matWorld) : nullptr;
+    tour::Material* mat = m_world ? m_world->GetMaterial(matWorld) : nullptr;
     tour::WorldPage* cluster = nullptr;
     int slot = -1;
     if (mat && matWorld < m_world->materialLocations.size()) {
@@ -248,13 +248,13 @@ void EditorApp::DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint) {
         ImGui::SetTooltip("%s", pv.status.c_str());
 }
 
-static const char* AlphaModeName(smvk::AlphaMode m) {
+static const char* AlphaModeName(tour::AlphaMode m) {
     switch (m) {
-    case smvk::AlphaMode::Opaque:
+    case tour::AlphaMode::Opaque:
         return "Opaque";
-    case smvk::AlphaMode::Mask:
+    case tour::AlphaMode::Mask:
         return "Mask (cutout)";
-    case smvk::AlphaMode::Blend:
+    case tour::AlphaMode::Blend:
         return "Blend";
     }
     return "?";

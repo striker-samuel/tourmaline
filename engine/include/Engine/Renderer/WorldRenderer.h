@@ -4,7 +4,7 @@
 #pragma once
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
-// arrive as a resolved smvk::World whose clusters/resources are already
+// arrive as a resolved tour::World whose clusters/resources are already
 // uploaded to the context and render by handles. The renderer knows
 // nothing about paks, scene files or scene discovery; it owns every
 // framegraph resource (pipelines, targets, per-frame buffers) and
@@ -363,7 +363,7 @@ struct RenderQualityConfig {
     // Display.
     float renderScale = 1.0f; // 0.25..2 (RENDER_SCALE_MIN/MAX)
     smvk::DlssMode dlssMode = smvk::DlssMode::Off;
-    smvk::TransparentMode transparentMode = smvk::TransparentMode::Blended;
+    tour::TransparentMode transparentMode = tour::TransparentMode::Blended;
     TextureFiltering textureFiltering = TextureFiltering::Trilinear;
     // Directional cascades.
     uint32_t cascadeResolution = 1024; // 512/1024/2048/4096
@@ -1804,9 +1804,9 @@ class WorldRenderer : public IRenderer {
     bool SetColorLutRgba(const uint8_t* rgba, size_t bytes, std::string_view assetName);
     void ClearColorLut();
 
-    explicit WorldRenderer(smvk::App& host);
+    explicit WorldRenderer(tour::App& host);
     ~WorldRenderer();
-    smvk::App& Host() {
+    tour::App& Host() {
         return m_host;
     }
 
@@ -1966,7 +1966,7 @@ class WorldRenderer : public IRenderer {
     //    the world alive across every rendered frame (stop or relaunch
     //    the renderer before the world dies).
     using WorldSource =
-        std::function<smvk::mem::LinearPtr<smvk::World>(smvk::ResourceManager& ctx,
+        std::function<tour::LinearPtr<tour::World>(smvk::ResourceManager& ctx,
                                                         smvk::OverlayVfs& contentVfs)>;
     void SetWorldSource(WorldSource source) {
         m_worldSource = std::move(source);
@@ -1974,7 +1974,7 @@ class WorldRenderer : public IRenderer {
     // The borrowed form above (mutually exclusive with a set source; the
     // last one installed wins — an unset source + a null borrowed world
     // fails onAttach with an error, same as before).
-    void SetBorrowedWorld(smvk::World* world) {
+    void SetBorrowedWorld(tour::World* world) {
         m_borrowedWorld = world;
         m_worldSource = nullptr;
     }
@@ -1985,7 +1985,7 @@ class WorldRenderer : public IRenderer {
     // The host's world source reads it to register pak digest textures
     // for demand upgrades; pak blobs without digests stay full-resident
     // (the pre-v4 behavior).
-    smvk::TextureStreamer* GetTextureStreamer() const {
+    tour::TextureStreamer* GetTextureStreamer() const {
         return m_textureStreamer.get();
     }
     // Active GI permutation variant based on loaded GI assets
@@ -2552,7 +2552,7 @@ class WorldRenderer : public IRenderer {
     // element owns the input and drives the camera; this class never
     // polls it (the gamepad widgets below read m_inputUi, a UI-config
     // back-pointer the element installs).
-    smvk::App& m_host;
+    tour::App& m_host;
     WorldRenderTimingMailbox m_timingMailbox;
     WorldRenderTiming m_renderTiming{};
     // Borrowed graphics members (onAttach resolves them off the host —
@@ -2561,11 +2561,11 @@ class WorldRenderer : public IRenderer {
     // arrives through the host's WorldSource).
     smvk::ResourceManager* m_context = nullptr;
     smvk::Swapchain* m_swapchain = nullptr;
-    smvk::mem::LinearPtr<smvk::RenderGraph> m_rendergraph;
+    tour::LinearPtr<smvk::RenderGraph> m_rendergraph;
     // The WORLD the frame reads (owned OR borrowed — see the WORLD
     // SOURCE contract): owned = the moved-in source result (below),
     // borrowed = the host's live pointer (kept alive by the host).
-    smvk::World* m_world = nullptr;
+    tour::World* m_world = nullptr;
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
@@ -2725,7 +2725,7 @@ class WorldRenderer : public IRenderer {
     // ceil(clusterCount/32) over every live instance, resolving each
     // instance's mesh -> resident LODs -> submeshes -> gfx cluster count.
     // Cached by m_gpuSceneTaskTotalGroupsRevision. See ComputeTaskMeshTotalGroups.
-    uint64_t ComputeTaskMeshTotalGroups(const smvk::gfx::State& gfx) const;
+    uint64_t ComputeTaskMeshTotalGroups(const tour::State& gfx) const;
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneTaskTemporalClearModule{};
     smvk::ShaderProgram m_gpuSceneTaskTemporalClearProgram{};
     tour::gpu_scene::TaskMeshTemporalFrame m_gpuSceneTaskTemporalFrame{};
@@ -3046,7 +3046,7 @@ class WorldRenderer : public IRenderer {
     // Reuse unchanged flight snapshots: transform dirties update instance
     // rows, not source-to-raster ownership. Only topology/geometry changes
     // rebuild the generation array, so steady-state mask uploads are O(0).
-    std::array<const smvk::World*, smvk::limits::MaxFramesInFlight>
+    std::array<const tour::World*, smvk::limits::MaxFramesInFlight>
         m_gpuSceneRasterOwnerMaskWorld{};
     std::array<uint64_t, smvk::limits::MaxFramesInFlight> m_gpuSceneRasterOwnerMaskTopologyRev{};
     std::array<uint64_t, smvk::limits::MaxFramesInFlight> m_gpuSceneRasterOwnerMaskGeometryRev{};
@@ -3081,7 +3081,7 @@ class WorldRenderer : public IRenderer {
     uint32_t m_gpuSceneRasterInvalidCount = 0;
     // Prototype production cutover: only all-supported static/opaque scenes
     // may substitute their Main draws. Unsupported content uses GfxFilter.
-    const smvk::World* m_gpuSceneRasterEligibilityWorld = nullptr;
+    const tour::World* m_gpuSceneRasterEligibilityWorld = nullptr;
     uint64_t m_gpuSceneRasterEligibilityTopologyRevision = ~uint64_t(0);
     uint64_t m_gpuSceneRasterEligibilityGeometryRevision = ~uint64_t(0);
     bool m_gpuSceneRasterEligible = false;
@@ -3130,7 +3130,7 @@ class WorldRenderer : public IRenderer {
     std::array<uint32_t, smvk::limits::MaxFramesInFlight> m_gpuSceneRasterTemporalCommandCapacity{};
     std::array<uint32_t, smvk::limits::MaxFramesInFlight> m_gpuSceneRasterTemporalHistoryCapacity{};
     uint32_t m_gpuSceneRasterLastHistoryFlight = UINT32_MAX;
-    const smvk::World* m_gpuSceneRasterHistoryWorld = nullptr;
+    const tour::World* m_gpuSceneRasterHistoryWorld = nullptr;
     uint64_t m_gpuSceneRasterHistoryTopologyRevision = ~uint64_t(0);
     uint64_t m_gpuSceneRasterHistoryGeometryRevision = ~uint64_t(0);
     uint32_t m_gpuSceneRasterHistoryWidth = 0;
@@ -3169,11 +3169,11 @@ class WorldRenderer : public IRenderer {
     // meshleted ids); the frame uses this to ALSO submit the indexed-raster
     // prepass for the native-suffix subset (mixed path).
     bool m_gpuSceneNativeSuffixPresent = false;
-    const smvk::World* m_gpuScenePhysicalWorld = nullptr;
+    const tour::World* m_gpuScenePhysicalWorld = nullptr;
     uint64_t m_gpuScenePhysicalTopologyRevision = ~uint64_t(0);
     void RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly = false);
-    smvk::mem::LinearPtr<smvk::World> m_worldOwned; // the source-moved form
-    smvk::World* m_borrowedWorld = nullptr;         // the embedded-host form
+    tour::LinearPtr<tour::World> m_worldOwned; // the source-moved form
+    tour::World* m_borrowedWorld = nullptr;         // the embedded-host form
 
     // (Camera drive + UI-mode switching moved to WorldRendererElement:
     // the element polls the input, accumulates the virtual cursor and
@@ -3427,7 +3427,7 @@ class WorldRenderer : public IRenderer {
     // consumers land. The field set closes at the first GPU publish.
     void InitWorldFields();
     // J: lazily builds the CPU pick BVH (scene triangle soup, see
-    // smvk::gi::BuildTraceSceneFromCluster) and raycasts the camera
+    // tour::BuildTraceSceneFromCluster) and raycasts the camera
     // center ray; on hit spawns a blood-splat ENTITY (World::
     // CreateDecalAt into the dynamic cluster).
     void SpawnDecalAtCrosshair();
@@ -3509,7 +3509,7 @@ class WorldRenderer : public IRenderer {
     // from their world-space simplifier error projected to pixels at the
     // instance distance. Returns the LOD mesh (LOD0 fallback when disabled
     // or uncooked). `outLod` receives the selected index for stats.
-    smvk::StaticMesh* LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
+    tour::StaticMesh* LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
     // Cheap LOD index for filter/direct split decisions (cached chains, no
     // mesh fetch). Returns 0 when LODs are disabled or uncooked.
     uint32_t LodIndexForNode(::tour::NodeId node, uint32_t worldMesh) const;
@@ -3553,7 +3553,7 @@ class WorldRenderer : public IRenderer {
     // threshold, Frobenius radius); TOURMALINE_LOD_HYSTERESIS>0 restores the
     // sticky anti-flicker band on the CPU legs.
     bool m_lodEnabled = true;
-    smvk::LodFrameInputs m_lodFrameInputs{};
+    tour::LodFrameInputs m_lodFrameInputs{};
     float m_lodPixelBudget = 1.0f;       // mirrors m_lodFrameInputs.pixelBudget
     float m_lodViewportHeight = 1080.0f; // mirrors m_lodFrameInputs.viewportHeight
     // Shadow-caster LOD budget (the cascade work-select's pixel budget). A
@@ -3604,7 +3604,7 @@ class WorldRenderer : public IRenderer {
     // geometry consumer, so shading and geometry always resolve off the
     // SAME level within a frame. Full-lit when LODs/shader-LODs are
     // disabled, uncooked, or the program is missing.
-    smvk::World::FarShading FarShadingForNode(::tour::NodeId node,
+    tour::World::FarShading FarShadingForNode(::tour::NodeId node,
                                               uint32_t worldMesh,
                                               uint32_t material) const;
     // Far-level specialized lit twins (see ShaderLodQuality):
@@ -3625,7 +3625,7 @@ class WorldRenderer : public IRenderer {
     // Programs are empty when the base twins are missing — the caller
     // falls back to the plain twins then. Never null (unordered_map
     // nodes stay put, so the pointer survives later inserts).
-    FarSpecPrograms* FarSpecProgramsFor(const smvk::ShaderLodQuality& quality);
+    FarSpecPrograms* FarSpecProgramsFor(const tour::ShaderLodQuality& quality);
     // True when prog is one of the cached far-level specialized twins
     // (for the wireframe twin swap — they shade through the lit FS
     // family like mainProgram, so they take the same flat twin).
@@ -3697,7 +3697,7 @@ class WorldRenderer : public IRenderer {
     // smvk owns the per-flight dirty journal; the existing RHI buffer owns
     // physical storage and retains its BDA and fixed MaxMaterials stride.
     tour::Materials m_materialRows;
-    const smvk::World* m_materialObservedWorld = nullptr;
+    const tour::World* m_materialObservedWorld = nullptr;
     uint64_t m_materialObservedTopology = ~uint64_t(0);
     uint64_t m_materialObservedTextureEpoch = ~uint64_t(0);
     uint64_t m_materialObservedRegistryEpoch = ~uint64_t(0);
@@ -3762,7 +3762,7 @@ class WorldRenderer : public IRenderer {
     // 0 = not built, 1 = ready, -1 = unavailable (cooked worlds carry no
     // CPU triangle soup — consumers fail open).
     int m_decalPickState = 0;
-    std::unique_ptr<smvk::gi::GiTraceScene> m_decalPickScene;
+    std::unique_ptr<tour::GiTraceScene> m_decalPickScene;
     // ---- GPU particles (compute emitters, see ParticleDemo + smvk::Particles) ----
     // Single gate for every consumer (Ensure, emitter ring upload, emit/sim
     // dispatches, draw pass) so the flag and the GPU state can never
@@ -4558,7 +4558,7 @@ class WorldRenderer : public IRenderer {
     void RecordVolumetricShadowCasters(smvk::CommandBuffer& cmd,
                                        smvk::ShaderProgram& opaqueProgram,
                                        const IRenderer::PushConstants& pc);
-    smvk::mem::LinearPtr<smvk::ThreadPool> m_shadowWorkers;
+    tour::LinearPtr<smvk::ThreadPool> m_shadowWorkers;
     std::vector<std::future<void>> m_shadowFutures;
     // ---- Option A: occluder-only HZB depth ----
     // (The m_hizOccluderDepth toggle is GONE: the occluder-depth fill +
@@ -4603,11 +4603,11 @@ class WorldRenderer : public IRenderer {
     // leg; skydome, cone-line overlays and the depth prepass stay Fill so
     // lines keep hidden-line removal against the prepass depth.
     bool m_wireframe = false;
-    smvk::TransparentMode m_transparentMode = smvk::TransparentMode::Blended;
+    tour::TransparentMode m_transparentMode = tour::TransparentMode::Blended;
     // How blended transparent geometry is ordered/submitted (TOURMALINE_TRANSPARENCY).
     // Direct = the existing CPU walk; the GPU modes are staged in
     // docs/gpu_scene_transparent_tile_depth_binning.md and not yet implemented.
-    smvk::TransparentSubmitMode m_transparentSubmitMode = smvk::TransparentSubmitMode::Direct;
+    tour::TransparentSubmitMode m_transparentSubmitMode = tour::TransparentSubmitMode::Direct;
     bool m_dumpIndirectAudit = false; // one-shot: dump GPU indirect cmds (stderr)
     // Opt-in EVSM atlas debug dump (TOURMALINE_EVSM_DUMP=<frame>): one-shot
     // after Execute — per-stage stats (moments/temp/blurred) + a log-encoded
@@ -4773,7 +4773,7 @@ class WorldRenderer : public IRenderer {
     // TOURMALINE_LIGHTMAP=1. Missing file = not baked yet (non-fatal).
     bool m_lmLoaded = false;
     bool m_lmEnabled = false;
-    smvk::gi::SgLightmapAtlas m_lmAtlas; // CPU mirror (chunk table + debug views)
+    tour::SgLightmapAtlas m_lmAtlas; // CPU mirror (chunk table + debug views)
     // Atlas texture mirrors: 12 slots — the uncompressed path fills 9
     // (kLightmapLayerCount RGBA16F stream layers, kind 0), the BC6H
     // path fills scene-lobe-count one-per-lobe textures (kind 1).
@@ -4858,7 +4858,7 @@ class WorldRenderer : public IRenderer {
     bool m_regLoaded = false;
     bool m_regEnabled = false; // UI toggle (dynamic-object GI)
     struct RegVolume {
-        smvk::gi::SgRegularVolume volume;            // CPU mirror (OBB; coeffs freed)
+        tour::SgRegularVolume volume;            // CPU mirror (OBB; coeffs freed)
         smvk::Holder<smvk::TextureHandle> layers[7]; // RGBA16F 3D
         uint32_t layerSlots[7] = {};                 // bindless slots
     };
@@ -4883,7 +4883,7 @@ class WorldRenderer : public IRenderer {
                                      // frame-safety regression pin)
     bool m_giVolumesEnabled = false; // UI toggle (confined-volume GI)
     struct GiVolumeResources {
-        smvk::gi::GiVolume volume; // CPU mirror (def; coeffs freed)
+        tour::GiVolume volume; // CPU mirror (def; coeffs freed)
         // 9 BC6H 3D layers (the GV6H canon, one per SG lobe) or 7
         // RGBA16F (a legacy GVOL file) — the volume's bc6hFormat picks;
         // unused tail slots stay invalid.
@@ -5586,7 +5586,7 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::RayTracingInstance> m_rayTracingCachedInstances;
     // Derived only when RT caster candidates change; editor inspection is free per frame.
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
-    const smvk::World* m_rayTracingCachedWorld = nullptr;
+    const tour::World* m_rayTracingCachedWorld = nullptr;
     uint64_t m_rayTracingCachedTopologyRevision = 0;
     uint64_t m_rayTracingCachedTextureRevision = 0;
     bool m_rayTracingCacheValid = false;
@@ -6178,8 +6178,8 @@ class WorldRenderer : public IRenderer {
     // world still holds deferred siblings, cleared when the last one
     // promotes.
     bool m_geometryStreamingActive = false;
-    smvk::GeometryStreamer m_geometryStreamer{};
-    smvk::mem::LinearPtr<smvk::TextureStreamer> m_textureStreamer;
+    tour::GeometryStreamer m_geometryStreamer{};
+    tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
     // ---- Async readback ticket (exposure histogram + deferred-shadow
     // counters) ----
     // Submit + non-blocking poll each tick: the render thread NEVER waits

@@ -21,10 +21,7 @@ struct GiBinding;
 class TextureStreamer;
 } // namespace tour
 namespace smvk {
-using ::tour::WorldPage;
 
-using ::tour::GiBinding;
-using ::tour::TextureStreamer; // (moved: engine-owned streamer, tour::)
 class ResourceManager;
 
 struct WorldPageSerializeStats {
@@ -37,7 +34,7 @@ struct WorldPageSerializeStats {
     // textures load objects + tail without a KTX parse.
     uint32_t digestedTextures = 0;
     // Named GI bake files registered on the cooked clusters (see
-    // WorldPage::giBindings), written as one PakAssetKind::Gi blob.
+    // ::tour::WorldPage::giBindings), written as one ::tour::PakAssetKind::Gi blob.
     uint32_t giBindings = 0;
     // Meshlet cook output (indirect-path foundation): meshes carrying a
     // meshlet section, and the total meshlet count across them.
@@ -51,16 +48,16 @@ struct WorldPageSerializeStats {
     // Static-subtree roots persisted in the Scene blob.
     uint32_t staticRoots = 0;
     // Cooked punctual lights (KHR_lights_punctual) persisted as
-    // PakAssetKind::Light blobs (one per light, URI-keyed); the Scene
+    // ::tour::PakAssetKind::Light blobs (one per light, URI-keyed); the Scene
     // blob carries the node links as (node, pakId) pairs.
     uint32_t lights = 0;
-    // Authored cameras persisted as PakAssetKind::Camera blobs (one per
+    // Authored cameras persisted as ::tour::PakAssetKind::Camera blobs (one per
     // camera, URI-keyed); the Scene blob carries the node links as
     // (node, pakId) pairs.
     uint32_t cameras = 0;
     // Authored audio sources persisted in the Scene blob's v18 section
     // (inline emitter payloads — no separate blobs; the referenced
-    // sounds ship as PakAssetKind::Sound blobs keyed by VFS path).
+    // sounds ship as ::tour::PakAssetKind::Sound blobs keyed by VFS path).
     uint32_t audioSources = 0;
     // Authored audio rooms persisted in the Scene blob's v20 section
     // (the environmental-reverb volume rows — inline payloads, the
@@ -68,8 +65,8 @@ struct WorldPageSerializeStats {
     // artifact).
     uint32_t audioRooms = 0;
     // Static-cull BVH prims baked into the Scene blob's static-cull
-    // section (one per static mesh row; the World's adoption source —
-    // see WorldPage::cookedStaticBvh).
+    // section (one per static mesh row; the ::tour::World's adoption source —
+    // see ::tour::WorldPage::cookedStaticBvh).
     uint32_t staticBvhPrims = 0;
 };
 
@@ -83,7 +80,7 @@ struct PakSceneInfo {
 
 // Cooked static-cull BVH out of ParseSceneBlob: the tree (over the scene's
 // static mesh rows, prim ids = scene SLOT ids) + the adoption-guard hash
-// (tour::StaticCullStateHash — the fold the World recomputes over its own
+// (tour::StaticCullStateHash — the fold the ::tour::World recomputes over its own
 // scene and compares before adopting; see Engine/Utils/bvh.h). `present`
 // distinguishes "old blob, no section" (adopt nothing) from a zero-prim
 // section (a scene with no static meshes — adopt the empty tree, i.e. no
@@ -102,27 +99,27 @@ struct CookedStaticBvhOut {
 
 // Serializes clusters (scene + meshes + materials + embedded textures)
 // into writer. Mesh/material/texture/light blobs are keyed by their
-// registered asset URIs (see WorldPage::GetMeshUri); assets without a
+// registered asset URIs (see ::tour::WorldPage::GetMeshUri); assets without a
 // registered URI get a "<cluster-local>#..." fallback so the scene remap
 // stays lossless. Asset blobs are shared by URI: cooking several scenes
 // of one model writes each unique blob once, and every scene blob
 // references the shared ids. Scene blobs land at "<cluster-local>#scene"
 // (index 0) and "<cluster-local>#scene.<i>" with a trailing name section
 // (v5; always written, possibly empty).
-// Texture blobs embed the .ktx2 source bytes from WorldPage::GetTextureSource
+// Texture blobs embed the .ktx2 source bytes from ::tour::WorldPage::GetTextureSource
 // — the importer stashes them; a missing payload fails that texture with
 // an error (cooker must fail loudly, never silently drop).
 // excludeTextureVfsPaths/excludeTextureVfsCount (optional, the recipe
 // build's multi-pak ownership surface): VFS texture paths this pak must
 // NOT embed because a DEPENDENCY pak owns them — the materials keep
 // their texture refs and resolve them cross-pak through the mounted pak
-// backends at runtime (pak.h's interop contract: PakBackend serves
+// backends at runtime (pak.h's interop contract: ::tour::PakBackend serves
 // Texture-kind blobs by VFS path). Null/0 = embed everything (the
 // default, byte-identical to the historical output).
 // Returns false on error (err filled).
-bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
+bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                        const std::vector<std::string>& sceneNames, // parallel, may be short
-                       PakWriter& writer,
+                       ::tour::PakWriter& writer,
                        WorldPageSerializeStats* stats = nullptr,
                        std::string* err = nullptr,
                        const std::string* excludeTextureVfsPaths = nullptr,
@@ -146,23 +143,23 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
 // Single-scene form (identical layout: index-0 scene blob). The
 // schema params forward to SerializeClusters (the pak-level
 // "#schemas" registry).
-bool SerializeCluster(const WorldPage& cluster,
-                      PakWriter& writer,
+bool SerializeCluster(const ::tour::WorldPage& cluster,
+                      ::tour::PakWriter& writer,
                       WorldPageSerializeStats* stats = nullptr,
                       std::string* err = nullptr,
                       const NodeSchema* schemas = nullptr,
                       size_t schemaCount = 0);
 
-// Parses a PakAssetKind::Gi registry blob (u32 count | u32 kind |
+// Parses a ::tour::PakAssetKind::Gi registry blob (u32 count | u32 kind |
 // str name) into bindings. Used by DeserializeCluster and by tools
 // that only inspect (see PakCooker --dump-pak).
 bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
-                         std::vector<GiBinding>& out,
+                         std::vector<::tour::GiBinding>& out,
                          std::string& err);
 
 // Lists the scenes of a parsed pak in index order (names may be empty;
 // old single-scene paks report one unnamed entry). No cluster is built.
-std::vector<PakSceneInfo> ListPakScenes(const PakReader& reader, std::string* err = nullptr);
+std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader, std::string* err = nullptr);
 
 // Cross-pak texture resolution hook (the multi-pak recipe build): a
 // material's texture URI with NO blob in this pak names a texture a
@@ -174,14 +171,14 @@ std::vector<PakSceneInfo> ListPakScenes(const PakReader& reader, std::string* er
 // empty (the historical behavior). This is what makes pak.h's interop
 // contract — materials in one pak referencing textures stored in
 // another via plain VFS paths — true at load time.
-using ExternalTextureResolver = std::function<TextureHandle(WorldPage&, const std::string& uri)>;
+using ExternalTextureResolver = std::function<TextureHandle(::tour::WorldPage&, const std::string& uri)>;
 
-// Rebuilds a WorldPage from a parsed pak: textures (parallel from embedded
+// Rebuilds a ::tour::WorldPage from a parsed pak: textures (parallel from embedded
 // .ktx2 bytes) -> materials (texture URIs re-resolved) -> meshes (GPU
-// upload via WorldPage::UploadMesh, streamer-batched, caller issues
+// upload via ::tour::WorldPage::UploadMesh, streamer-batched, caller issues
 // ctx.FlushUploads() afterwards) -> scene graph (pak-local ids remapped to
 // fresh handles, global transforms recomputed). Asset URI maps are
-// re-registered so AssetRef resolution works on the loaded cluster.
+// re-registered so ::tour::AssetRef resolution works on the loaded cluster.
 // sceneIndex selects which Scene blob to load (0 = default; see
 // ListPakScenes). Returns nullptr on error (err filled).
 // v4 fast-load textures: when `streamer` is non-null AND a texture blob
@@ -192,12 +189,12 @@ using ExternalTextureResolver = std::function<TextureHandle(WorldPage&, const st
 // the streamer==nullptr case keep today's full-resident ktx path. When
 // streamer != nullptr the per-texture SetTextureSource copies are skipped
 // (payloads are borrowed, not owned).
-std::unique_ptr<WorldPage> DeserializeCluster(
+std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     ResourceManager& ctx,
-    const PakReader& reader,
+    const ::tour::PakReader& reader,
     std::string* err = nullptr,
     uint32_t sceneIndex = 0,
-    TextureStreamer* streamer = nullptr,
+    ::tour::TextureStreamer* streamer = nullptr,
     std::shared_ptr<const tour::PakImage> imagePin = {},
     const ExternalTextureResolver* externalTexture = nullptr,
     size_t sceneNodeBudget = 0,
@@ -209,11 +206,11 @@ std::unique_ptr<WorldPage> DeserializeCluster(
 // structure-only walk: links are skipped but the cursor still
 // walks + validates — the ListPakScenes + test lane).
 struct SceneLinkMaps {
-    const std::vector<WorldPageStaticMeshHandle>* meshes = nullptr;
-    const std::vector<WorldPageMaterialHandle>* materials = nullptr;
-    const std::vector<WorldPageLightHandle>* lights = nullptr;
-    const std::vector<WorldPageCameraHandle>* cameras = nullptr;
-    const std::vector<WorldPageDecalHandle>* decals = nullptr;
+    const std::vector<::tour::WorldPageStaticMeshHandle>* meshes = nullptr;
+    const std::vector<::tour::WorldPageMaterialHandle>* materials = nullptr;
+    const std::vector<::tour::WorldPageLightHandle>* lights = nullptr;
+    const std::vector<::tour::WorldPageCameraHandle>* cameras = nullptr;
+    const std::vector<::tour::WorldPageDecalHandle>* decals = nullptr;
 };
 // The shared Scene-blob reader (the writer's v1..v19 sections):
 // hierarchy + transforms + node links + names + the trailing
@@ -227,14 +224,14 @@ struct SceneLinkMaps {
 // world-load lane passes false and the blob's node-name pair table +
 // string table are cursor-skipped with ZERO allocations (a flat
 // stress grid carries ~1M of each; materializing them was 1M heap
-// strings nobody read). Material names always load (diagnostics).
+// strings nobody read). ::tour::Material names always load (diagnostics).
 bool ParseSceneBlob(
     std::span<const uint8_t> payload,
     ::tour::TransformHierarchy& scene,
     std::string& nameOut,
     const SceneLinkMaps* maps,
     std::string& err,
-    smvk::touranim::Skeleton* skeletonOut = nullptr,
+    tour::Skeleton* skeletonOut = nullptr,
     bool* hasSkeletonOut = nullptr,
     bool wantNodeNames = true,
     // Static-cull BVH section out (optional, the skeleton
@@ -245,7 +242,7 @@ bool ParseSceneBlob(
     // skip; non-null fills the placement records the
     // `reference -instance` cells authored. Missing section
     // (pre-instancing paks) leaves it empty.
-    std::vector<WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut = nullptr);
+    std::vector<::tour::WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut = nullptr);
 
 } // namespace smvk
 

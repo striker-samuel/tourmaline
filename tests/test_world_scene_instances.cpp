@@ -189,11 +189,11 @@ int main() {
         tour::CookedMapPlacement persistent = tiled;
         persistent.mapNodeId = 2;
         compiled.persistent = {persistent};
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         CHECK(tour::AddMapTiles(writer, compiled));
         auto bytes = writer.Finalize();
         std::string mapError;
-        auto reader = smvk::PakReader::Open(bytes, mapError);
+        auto reader = tour::PakReader::Open(bytes, mapError);
         CHECK(reader.has_value());
         if (reader) {
             CHECK(stream.BindMap(*reader, 300));
@@ -254,11 +254,11 @@ int main() {
         tile.sceneAssetId = 9002;
         tile.worldTransform = glm::dmat4(1.0);
         compiled.tiles[{0, 0}] = {tile};
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         CHECK(tour::AddMapTiles(writer, compiled));
         auto bytes = writer.Finalize();
         std::string err;
-        auto reader = smvk::PakReader::Open(bytes, err);
+        auto reader = tour::PakReader::Open(bytes, err);
         CHECK(reader && stream.BindMap(*reader, 400));
         if (reader) {
             wp::WorldPartition partition;

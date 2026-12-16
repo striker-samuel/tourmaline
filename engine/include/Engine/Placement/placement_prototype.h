@@ -77,7 +77,4 @@ uint32_t SelectBySlope(const PrototypeTable& table,
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::Prototype;
-using ::tour::PrototypeTable;
-using ::tour::SelectBySlope;
 } // namespace smvk::placement

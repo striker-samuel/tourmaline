@@ -64,8 +64,8 @@ int EnvInt(const char* name, int def) {
 
 } // namespace
 
-class FuzzApp : public smvk::App {
-    using Super = smvk::App;
+class FuzzApp : public tour::App {
+    using Super = tour::App;
 
   public:
     FuzzApp() = default;

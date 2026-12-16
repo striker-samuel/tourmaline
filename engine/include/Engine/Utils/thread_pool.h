@@ -25,7 +25,7 @@ namespace smvk {
 // adding a new translation unit.
 //
 // Task queue: bounded ring of task slots pre-allocated in PROCESS
-// linear memory (capacity = mem::config::kThreadPoolQueueSlots, the single
+// linear memory (capacity = ::tour::config::kThreadPoolQueueSlots, the single
 // place to resize). Process, not transient: slots live for the pool's whole
 // lifetime, and any transient reset while the pool lives would be a UAF
 // ring queue (the transient allocator is UploadInFlight-monotonic — see
@@ -103,7 +103,7 @@ class ThreadPool {
         // crashes with the OOM diagnostic — no fallback). Slots are
         // default-constructed (empty std::function: no allocation) and
         // torn down explicitly; the storage itself is never freed.
-        slots_ = static_cast<std::function<void()>*>(mem::ProcessAllocator().Allocate(
+        slots_ = static_cast<std::function<void()>*>(::tour::ProcessAllocator().Allocate(
             capacity_ * sizeof(std::function<void()>), alignof(std::function<void()>)));
         for (size_t i = 0; i < capacity_; ++i)
             new (&slots_[i]) std::function<void()>();
@@ -211,7 +211,7 @@ class ThreadPool {
     // compile-time default loudly — same fallback policy as the env
     // parse).
     static size_t RingSlotCount() {
-        size_t slots = mem::config::Runtime().threadPoolQueueSlots;
+        size_t slots = ::tour::config::Runtime().threadPoolQueueSlots;
         if (slots == 0 ||
             slots > (std::numeric_limits<size_t>::max)() / sizeof(std::function<void()>)) {
             std::fprintf(stderr,
@@ -219,8 +219,8 @@ class ThreadPool {
                          " allocation (%zu-byte slots); using default %zu\n",
                          slots,
                          sizeof(std::function<void()>),
-                         size_t(mem::config::kThreadPoolQueueSlots));
-            slots = mem::config::kThreadPoolQueueSlots;
+                         size_t(::tour::config::kThreadPoolQueueSlots));
+            slots = ::tour::config::kThreadPoolQueueSlots;
         }
         return slots;
     }

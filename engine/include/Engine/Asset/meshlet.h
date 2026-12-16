@@ -4,8 +4,8 @@
 #pragma once
 
 // Cook-time meshlet path (meshoptimizer). Cooked once in the pak cooker from
-// the optimized `MeshData`, persisted in the Mesh blob, loaded into
-// `StaticMesh::meshlets` at runtime. Nothing in the renderer consumes this
+// the optimized `::tour::MeshData`, persisted in the Mesh blob, loaded into
+// `::tour::StaticMesh::meshlets` at runtime. Nothing in the renderer consumes this
 // yet — it is the data foundation for a future indirect/mesh-shader pass.
 //
 // Layout mirrors meshoptimizer: each meshlet references `vertexCount`
@@ -19,14 +19,13 @@
 
 #include <glm/glm.hpp>
 
-// (moved: MeshData is ENGINE-OWNED/tour:: — the smvk fwd decl
+// (moved: ::tour::MeshData is ENGINE-OWNED/tour:: — the smvk fwd decl
 // became a using-declaration so it cannot collide with mesh.h's compat
 // re-export; CookedMeshlets stays smvk::)
 namespace tour {
 struct MeshData;
 }
 namespace smvk {
-using ::tour::MeshData;
 struct CookedMeshlets;
 
 // THE meshlet size limits (kMax constants — the one place the number lives).
@@ -119,7 +118,7 @@ struct CookedMeshlets {
 // Builds meshlets from an (already vertex-cache-optimized) upload.
 // Returns false on degenerate input / disabled config / builder failure,
 // leaving `out` empty. `err` describes the failure when non-null.
-bool BuildMeshletsForUpload(const MeshData& upload,
+bool BuildMeshletsForUpload(const ::tour::MeshData& upload,
                             const MeshletConfig& config,
                             CookedMeshlets* out,
                             MeshletStats* outStats = nullptr,

@@ -11,12 +11,12 @@
 namespace smvk {
 
 Arena& AppArena() {
-    static Arena arena(mem::config::Runtime().appArenaBlock, &mem::ProcessAllocator());
+    static Arena arena(::tour::config::Runtime().appArenaBlock, &::tour::ProcessAllocator());
     return arena;
 }
 
 Arena& FrameArena() {
-    static Arena arena(mem::config::Runtime().frameArenaBlock, &mem::FrameAllocator());
+    static Arena arena(::tour::config::Runtime().frameArenaBlock, &::tour::FrameAllocator());
     return arena;
 }
 
@@ -28,19 +28,19 @@ void ResetFrameArena() {
     // Safe only because this runs at frame start, when no frame-lifetime
     // allocation is live (see mem::memory.h reset discipline).
     FrameArena().ResetForFrameReuse();
-    mem::FrameAllocator().ResetAll();
+    ::tour::FrameAllocator().ResetAll();
 }
 
 namespace {
 struct FlightArenaStorage {
-    mem::LinearAllocator backing;
+    ::tour::LinearAllocator backing;
     Arena arena;
 
     FlightArenaStorage()
         : backing("flight",
-                  mem::config::Runtime().flightReserve,
-                  mem::config::Runtime().commitQuantum),
-          arena(mem::config::Runtime().frameArenaBlock, &backing) {}
+                  ::tour::config::Runtime().flightReserve,
+                  ::tour::config::Runtime().commitQuantum),
+          arena(::tour::config::Runtime().frameArenaBlock, &backing) {}
 
     void Reset() {
         // The slot fence has retired; invalidate all its CPU views.

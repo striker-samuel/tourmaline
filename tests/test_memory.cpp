@@ -12,7 +12,7 @@
 //      placement-constructs; Used() tracks the high-water mark.
 //   3. mark/reset: Reset(mark) rewinds and hands out the same address
 //      again; ResetAll rewinds to zero.
-//   4. STL adapter: ProcessVector grows from the allocator (contents
+//   4. STL adapter: ::tour::ProcessVector grows from the allocator (contents
 //      intact across growth); deallocate is a no-op that never throws.
 // OOM-crashes are NOT tested here (they abort the process by design).
 
@@ -60,28 +60,28 @@ bool IsAligned(const void* p, size_t align) {
 }
 
 void TestConfig() {
-    using namespace smvk::mem::config;
-    Check(kAppArenaBlock > 0 && kFrameArenaBlock > 0, "memory.config.arena-blocks-nonzero");
-    Check(kProcessReserve > 0 && kFrameReserve > 0 && kTransientReserve > 0,
+    using namespace tour::config;
+    Check(::tour::config::kAppArenaBlock > 0 && ::tour::config::kFrameArenaBlock > 0, "memory.config.arena-blocks-nonzero");
+    Check(::tour::config::kProcessReserve > 0 && ::tour::config::kFrameReserve > 0 && ::tour::config::kTransientReserve > 0,
           "memory.config.reserves-nonzero");
-    Check(kCommitQuantum >= 4096 && (kCommitQuantum % 4096) == 0, "memory.config.quantum-is-pages");
-    Check(kAppArenaBlock % 4096 == 0 && kFrameArenaBlock % 4096 == 0,
+    Check(::tour::config::kCommitQuantum >= 4096 && (::tour::config::kCommitQuantum % 4096) == 0, "memory.config.quantum-is-pages");
+    Check(::tour::config::kAppArenaBlock % 4096 == 0 && ::tour::config::kFrameArenaBlock % 4096 == 0,
           "memory.config.arena-blocks-are-pages");
-    Check(kProcessReserve % kCommitQuantum == 0 && kFrameReserve % kCommitQuantum == 0 &&
-              kTransientReserve % kCommitQuantum == 0,
+    Check(::tour::config::kProcessReserve % ::tour::config::kCommitQuantum == 0 && ::tour::config::kFrameReserve % ::tour::config::kCommitQuantum == 0 &&
+              ::tour::config::kTransientReserve % ::tour::config::kCommitQuantum == 0,
           "memory.config.reserves-divisible-by-quantum");
     // Epoch 6: staging/readback sizes centralized, sane, and ordered.
-    Check(kStagingRingPerThread > 0 && kBulkRingCapacity >= kStagingRingPerThread &&
-              kStreamerTotalBudget >= kStagingRingPerThread,
+    Check(::tour::config::kStagingRingPerThread > 0 && ::tour::config::kBulkRingCapacity >= ::tour::config::kStagingRingPerThread &&
+              ::tour::config::kStreamerTotalBudget >= ::tour::config::kStagingRingPerThread,
           "memory.config.staging-sizes-ordered");
-    Check(kUploadFlushThreshold > 0 && kUploadFlushThreshold <= kBulkRingCapacity,
+    Check(::tour::config::kUploadFlushThreshold > 0 && ::tour::config::kUploadFlushThreshold <= ::tour::config::kBulkRingCapacity,
           "memory.config.flush-threshold-sane");
-    Check(kReadbackStagingMin > 0 && kReadbackStagingMin <= kReadbackStagingMax,
+    Check(::tour::config::kReadbackStagingMin > 0 && ::tour::config::kReadbackStagingMin <= ::tour::config::kReadbackStagingMax,
           "memory.config.readback-range-sane");
-    Check(kDefaultAlign >= alignof(void*), "memory.config.align-sane");
-    // Runtime sizes (program-entry TOURMALINE_MEM_* overrides): always sane,
+    Check(::tour::config::kDefaultAlign >= alignof(void*), "memory.config.align-sane");
+    // ::tour::config::Runtime sizes (program-entry TOURMALINE_MEM_* overrides): always sane,
     // whatever the ambient environment says.
-    const RuntimeConfig& rt = Runtime();
+    const ::tour::config::RuntimeConfig& rt = ::tour::config::Runtime();
     Check(rt.processReserve > 0 && rt.frameReserve > 0 && rt.transientReserve > 0,
           "memory.config.runtime-reserves-nonzero");
     Check(rt.commitQuantum >= 4096 && (rt.commitQuantum & (rt.commitQuantum - 1)) == 0,
@@ -94,17 +94,17 @@ void TestConfig() {
     Check(rt.threadPoolQueueSlots > 0 && rt.staticVertexHeap > 0 && rt.staticIndexHeap > 0 &&
               rt.targetHeapBlock > 0,
           "memory.config.runtime-heaps-nonzero");
-    // The CLI-override seam (main's ApplyMemCliOverrides, applied before
-    // this function's first Runtime() call): the overridden field wins,
+    // The CLI-override seam (main's ::tour::config::ApplyMemCliOverrides, applied before
+    // this function's first ::tour::config::Runtime() call): the overridden field wins,
     // the unset (0) fields keep the env/compile-time path.
-    Check(rt.frameReserve == 512ull * kMiB, "memory.config.cli-override-wins");
+    Check(rt.frameReserve == 512ull * ::tour::config::kMiB, "memory.config.cli-override-wins");
     Check(rt.transientReserve > 0, "memory.config.cli-unset-keeps-default");
 }
 
 void TestBump() {
     // Small reservation keeps the test fast; quantum smaller than the
     // reservation exercises multi-commit growth.
-    smvk::mem::LinearAllocator alloc("test-bump", 64 * 1024, 16 * 1024);
+    tour::LinearAllocator alloc("test-bump", 64 * 1024, 16 * 1024);
     Check(!alloc.IsInitialized(), "memory.bump.lazy-before-first-alloc");
     void* a = alloc.Allocate(64, 16);
     Check(alloc.IsInitialized(), "memory.bump.init-on-first-alloc");
@@ -124,14 +124,14 @@ struct Probe {
 };
 
 void TestCreate() {
-    smvk::mem::LinearAllocator alloc("test-create", 64 * 1024, 16 * 1024);
+    tour::LinearAllocator alloc("test-create", 64 * 1024, 16 * 1024);
     Probe* p = alloc.Create<Probe>(3, 4);
     Check(p != nullptr && p->x == 3 && p->y == 4, "memory.create.placement-constructs");
     Check(IsAligned(p, alignof(Probe)), "memory.create.aligned");
 }
 
 void TestMarkReset() {
-    smvk::mem::LinearAllocator alloc("test-reset", 64 * 1024, 16 * 1024);
+    tour::LinearAllocator alloc("test-reset", 64 * 1024, 16 * 1024);
     void* a = alloc.Allocate(128, 16);
     const size_t mark = alloc.Mark();
     void* b = alloc.Allocate(256, 16);
@@ -146,25 +146,25 @@ void TestMarkReset() {
 }
 
 void TestGlobals() {
-    using namespace smvk::mem;
-    InitMemory(); // idempotent; reserves VA for all three lifetimes
-    Check(ProcessAllocator().IsInitialized(), "memory.globals.process-initialized");
-    Check(FrameAllocator().IsInitialized(), "memory.globals.frame-initialized");
-    Check(TransientAllocator().IsInitialized(), "memory.globals.transient-initialized");
-    Check(ProcessAllocator().Reserved() == config::Runtime().processReserve,
+    using namespace tour;
+    ::tour::InitMemory(); // idempotent; reserves VA for all three lifetimes
+    Check(::tour::ProcessAllocator().IsInitialized(), "memory.globals.process-initialized");
+    Check(::tour::FrameAllocator().IsInitialized(), "memory.globals.frame-initialized");
+    Check(::tour::TransientAllocator().IsInitialized(), "memory.globals.transient-initialized");
+    Check(::tour::ProcessAllocator().Reserved() == config::Runtime().processReserve,
           "memory.globals.process-reserve-from-config");
-    Check(FrameAllocator().Reserved() == config::Runtime().frameReserve,
+    Check(::tour::FrameAllocator().Reserved() == config::Runtime().frameReserve,
           "memory.globals.frame-reserve-from-config");
-    Check(TransientAllocator().Reserved() == config::Runtime().transientReserve,
+    Check(::tour::TransientAllocator().Reserved() == config::Runtime().transientReserve,
           "memory.globals.transient-reserve-from-config");
-    InitMemory(); // second call must be a no-op, never crash
-    Check(ProcessAllocator().IsInitialized(), "memory.globals.init-idempotent");
+    ::tour::InitMemory(); // second call must be a no-op, never crash
+    Check(::tour::ProcessAllocator().IsInitialized(), "memory.globals.init-idempotent");
 }
 
 void TestArenaBacking() {
     // Backed arena: block storage comes from the linear allocator and
     // Reset() rewinds it instead of freeing.
-    smvk::mem::LinearAllocator backing("test-arena", 1 * 1024 * 1024, 64 * 1024);
+    tour::LinearAllocator backing("test-arena", 1 * 1024 * 1024, 64 * 1024);
     {
         smvk::Arena arena(4096, &backing);
         Check(arena.Backing() == &backing, "memory.arena.backing-attached");
@@ -197,9 +197,9 @@ void TestArenaBacking() {
               "memory.arena.unbacked-reset-frees");
     }
     // Global arenas are wired to their lifetime allocators.
-    Check(smvk::AppArena().Backing() == &smvk::mem::ProcessAllocator(),
+    Check(smvk::AppArena().Backing() == &tour::ProcessAllocator(),
           "memory.arena.app-backed-by-process");
-    Check(smvk::FrameArena().Backing() == &smvk::mem::FrameAllocator(),
+    Check(smvk::FrameArena().Backing() == &tour::FrameAllocator(),
           "memory.arena.frame-backed-by-frame");
 }
 struct Counted {
@@ -215,9 +215,9 @@ struct Counted {
 
 void TestLinearPtr() {
     Counted::alive = 0;
-    smvk::mem::LinearAllocator alloc("test-ptr", 64 * 1024, 16 * 1024);
+    tour::LinearAllocator alloc("test-ptr", 64 * 1024, 16 * 1024);
     {
-        auto p = smvk::mem::MakeLinear<Counted>(alloc, 42);
+        auto p = tour::MakeLinear<Counted>(alloc, 42);
         Check(p && p->value == 42 && Counted::alive == 1, "memory.ptr.make-constructs");
         auto q = std::move(p);
         Check(!p && q && Counted::alive == 1, "memory.ptr.move-transfers");
@@ -226,7 +226,7 @@ void TestLinearPtr() {
     // reset() destroys the old object and takes the new one; the storage
     // itself is never freed (linear) — Used() only grows.
     const size_t usedBefore = alloc.Used();
-    auto r = smvk::mem::MakeLinear<Counted>(alloc);
+    auto r = tour::MakeLinear<Counted>(alloc);
     r.reset(alloc.Create<Counted>(7));
     Check(Counted::alive == 1 && r->value == 7, "memory.ptr.reset-destroys-old");
     Check(alloc.Used() >= usedBefore, "memory.ptr.storage-never-freed");
@@ -234,18 +234,18 @@ void TestLinearPtr() {
     Check(!r && raw != nullptr && Counted::alive == 1, "memory.ptr.release-skips-dtor");
     raw->~Counted(); // manual teardown matches linear ownership
     Check(Counted::alive == 0, "memory.ptr.manual-dtor");
-    // MakeProcess allocates from the real process allocator.
-    auto g = smvk::mem::MakeProcess<Counted>(1);
+    // ::tour::MakeProcess allocates from the real process allocator.
+    auto g = tour::MakeProcess<Counted>(1);
     Check(g && g->value == 1, "memory.ptr.make-process");
 }
 void TestFrameReset() {
     // Models the DrawFrame discipline: a backed arena and frame vectors
     // share one allocator; at the frame boundary the arena drops its blocks
     // and the allocator rewinds wholesale; the next frame recaptures marks.
-    smvk::mem::LinearAllocator frame("test-frame-reset", 1 * 1024 * 1024, 64 * 1024);
+    tour::LinearAllocator frame("test-frame-reset", 1 * 1024 * 1024, 64 * 1024);
     smvk::Arena arena(4096, &frame);
     {
-        smvk::mem::FrameVector<int> tmp{smvk::mem::LinearAllocatorSTL<int>{&frame}};
+        tour::FrameVector<int> tmp{tour::LinearAllocatorSTL<int>{&frame}};
         for (int i = 0; i < 64; ++i)
             tmp.push_back(i);
         (void)arena.Allocate(128, 16);
@@ -265,7 +265,7 @@ void TestFrameReset() {
     // The real global boundary: FrameArena + frame allocator rewind.
     (void)smvk::FrameArena().Allocate(64, 16);
     smvk::ResetFrameArena();
-    Check(smvk::FrameArena().UsedBytes() == 0 && smvk::mem::FrameAllocator().Used() == 0,
+    Check(smvk::FrameArena().UsedBytes() == 0 && tour::FrameAllocator().Used() == 0,
           "memory.framereset.global-boundary");
     void* b = smvk::FrameArena().Allocate(64, 16);
     Check(b != nullptr, "memory.framereset.global-reuse-after-boundary");
@@ -273,9 +273,9 @@ void TestFrameReset() {
 void TestTransientVector() {
     // Models ThreadUploadState scratch: plain-data vectors on the transient
     // allocator grow with contents intact and never touch malloc.
-    smvk::mem::LinearAllocator transient("test-transient", 1 * 1024 * 1024, 64 * 1024);
-    smvk::mem::TransientVector<uint32_t> ranges{
-        smvk::mem::LinearAllocatorSTL<uint32_t>{&transient}};
+    tour::LinearAllocator transient("test-transient", 1 * 1024 * 1024, 64 * 1024);
+    tour::TransientVector<uint32_t> ranges{
+        tour::LinearAllocatorSTL<uint32_t>{&transient}};
     for (uint32_t i = 0; i < 512; ++i)
         ranges.push_back(i * 16);
     bool ok = ranges.size() == 512 && ranges.front() == 0 && ranges.back() == 511 * 16;
@@ -293,9 +293,9 @@ void TestUploadInFlightSplit() {
     // vectors model multi-frame streamer ranges — high-water retained,
     // per-element erase reclaims logically, and a "hasPending" guard
     // blocks the rewind a frame boundary would otherwise do.
-    smvk::mem::LinearAllocator backing("test-inflight", 1 * 1024 * 1024, 64 * 1024);
-    smvk::mem::UploadInFlightVector<uint64_t> pending{
-        smvk::mem::LinearAllocatorSTL<uint64_t>{&backing}};
+    tour::LinearAllocator backing("test-inflight", 1 * 1024 * 1024, 64 * 1024);
+    tour::UploadInFlightVector<uint64_t> pending{
+        tour::LinearAllocatorSTL<uint64_t>{&backing}};
     // Frame 1 submits 3 ranges; frame 2 retires 1 (fence arrived).
     pending.push_back(0);
     pending.push_back(100);
@@ -314,10 +314,10 @@ void TestUploadInFlightSplit() {
     if (!hasPending)
         backing.ResetAll();
     Check(backing.Used() == 0, "memory.inflight.idle-reset-allowed");
-    // FrameScratch side: FrameVector dies before the boundary (see
-    // TestFrameReset); UploadInFlightVector is layout-identical to
-    // TransientVector so existing streamer code keeps working.
-    smvk::mem::TransientVector<uint64_t> legacy{smvk::mem::LinearAllocatorSTL<uint64_t>{&backing}};
+    // FrameScratch side: ::tour::FrameVector dies before the boundary (see
+    // TestFrameReset); ::tour::UploadInFlightVector is layout-identical to
+    // ::tour::TransientVector so existing streamer code keeps working.
+    tour::TransientVector<uint64_t> legacy{tour::LinearAllocatorSTL<uint64_t>{&backing}};
     legacy.push_back(7);
     Check(sizeof(pending) == sizeof(legacy), "memory.inflight.same-layout");
 }
@@ -331,21 +331,21 @@ void TestThreadPoolResidency() {
     // We verify indirectly: process allocator grew (ring committed) and a
     // transient ResetAll would be unsafe — documented by construction.
     // Direct check: allocate a sentinel from each and confirm disjoint.
-    void* proc = smvk::mem::ProcessAllocator().Allocate(16, 16);
-    void* trans = smvk::mem::TransientAllocator().Allocate(16, 16);
-    Check(smvk::mem::ProcessAllocator().Contains(proc) &&
-              !smvk::mem::ProcessAllocator().Contains(trans),
+    void* proc = tour::ProcessAllocator().Allocate(16, 16);
+    void* trans = tour::TransientAllocator().Allocate(16, 16);
+    Check(tour::ProcessAllocator().Contains(proc) &&
+              !tour::ProcessAllocator().Contains(trans),
           "memory.pool.process-residency-disjoint");
-    Check(smvk::mem::TransientAllocator().Contains(trans) &&
-              !smvk::mem::TransientAllocator().Contains(proc),
+    Check(tour::TransientAllocator().Contains(trans) &&
+              !tour::TransientAllocator().Contains(proc),
           "memory.pool.transient-disjoint");
     (void)pool;
 }
 
 void TestAllocatorStats() {
     // Introspection: Contains pinpoints linear residency, GetStats stays
-    // ordered, DumpStats renders all three lifetimes.
-    smvk::mem::LinearAllocator alloc("test-stats", 1 * 1024 * 1024, 64 * 1024);
+    // ordered, ::tour::DumpStats renders all three lifetimes.
+    tour::LinearAllocator alloc("test-stats", 1 * 1024 * 1024, 64 * 1024);
     Check(!alloc.Contains(nullptr), "memory.stats.null-outside");
     int stackVar = 0;
     Check(!alloc.Contains(&stackVar), "memory.stats.stack-outside");
@@ -353,20 +353,20 @@ void TestAllocatorStats() {
     Check(alloc.Contains(p) && alloc.Contains(static_cast<uint8_t*>(p) + 127) &&
               !alloc.Contains(static_cast<const uint8_t*>(alloc.Base()) + alloc.Reserved()),
           "memory.stats.contains-range");
-    const smvk::mem::LinearStats s = alloc.GetStats();
+    const tour::LinearStats s = alloc.GetStats();
     Check(s.used <= s.committed && s.committed <= s.reserved && s.reserved == 1 * 1024 * 1024 &&
               s.used >= 128,
           "memory.stats.ordered");
     // Pool sharding aliases match the centralized config.
-    Check(smvk::kNumPoolShards == smvk::mem::config::kNumPoolShards &&
-              smvk::kShardCapacity == smvk::mem::config::kShardCapacity &&
+    Check(smvk::kNumPoolShards == tour::config::kNumPoolShards &&
+              smvk::kShardCapacity == tour::config::kShardCapacity &&
               smvk::kShardedMaxSize == 8192u,
           "memory.stats.pool-config-centralized");
-    // DumpStats renders without crashing and names every lifetime.
+    // ::tour::DumpStats renders without crashing and names every lifetime.
     std::FILE* tmp = std::tmpfile();
     Check(tmp != nullptr, "memory.stats.tmpfile");
     if (tmp) {
-        smvk::mem::DumpStats(tmp);
+        tour::DumpStats(tmp);
         std::rewind(tmp);
         char buf[1024] = {};
         const size_t n = std::fread(buf, 1, sizeof(buf) - 1, tmp);
@@ -406,7 +406,7 @@ void TestThreadPoolShardLeases() {
     // Runs AFTER TestThreadPool (its pool is destroyed — every lease back
     // in the registry; the hog below must get ALL worker shards).
     // ZERO-WORKER FAIL-FAST (concurrent pools): a pool holding every
-    // worker shard (kNumPoolShards - 1 = 15) exhausts the lease registry —
+    // worker shard (::tour::config::kNumPoolShards - 1 = 15) exhausts the lease registry —
     // a SECOND pool constructed while it lives must REFUSE (throw) rather
     // than construct with zero workers, which would accept enqueues
     // nobody executes (every future.get() blocking forever — the silent
@@ -450,7 +450,7 @@ void TestBenchmarks() {
     using Clock = std::chrono::steady_clock;
     // 1. Bump mean: 1M small allocs, single thread.
     {
-        smvk::mem::LinearAllocator alloc("bench-bump", 128 * 1024 * 1024, 16 * 1024);
+        tour::LinearAllocator alloc("bench-bump", 128 * 1024 * 1024, 16 * 1024);
         const int N = 1000000;
         const auto t0 = Clock::now();
         volatile size_t sink = 0;
@@ -465,7 +465,7 @@ void TestBenchmarks() {
     // 2. Bump batch-p99: 100 batches of 10k; worst batch-mean approximates
     // tail latency (catches commit-path stalls leaking into the fast path).
     {
-        smvk::mem::LinearAllocator alloc("bench-p99", 256 * 1024 * 1024, 16 * 1024);
+        tour::LinearAllocator alloc("bench-p99", 256 * 1024 * 1024, 16 * 1024);
         double worst = 0.0;
         volatile size_t sink = 0;
         for (int b = 0; b < 100; ++b) {
@@ -484,8 +484,8 @@ void TestBenchmarks() {
     // 3. Commit cold vs warm: first touch commits a quantum (ms-scale,
     // informational); reuse inside committed pages runs at bump speed.
     {
-        smvk::mem::LinearAllocator alloc(
-            "bench-commit", 256 * 1024 * 1024, smvk::mem::config::kCommitQuantum);
+        tour::LinearAllocator alloc(
+            "bench-commit", 256 * 1024 * 1024, tour::config::kCommitQuantum);
         const auto t0 = Clock::now();
         void* cold = alloc.Allocate(1024 * 1024, 16);
         const auto t1 = Clock::now();
@@ -506,7 +506,7 @@ void TestBenchmarks() {
     // 4. Frame cycle: mark, 500 mixed allocs (barrier-sized structs +
     // strings), reset — x1000 frames. Models the DrawFrame scratch rhythm.
     {
-        smvk::mem::LinearAllocator frame("bench-frame", 256 * 1024 * 1024, 4 * 1024 * 1024);
+        tour::LinearAllocator frame("bench-frame", 256 * 1024 * 1024, 4 * 1024 * 1024);
         struct Barrier96 {
             uint64_t words[12];
         };
@@ -529,10 +529,10 @@ void TestBenchmarks() {
     // 5. Vector growth vs malloc baseline (informational only — the malloc
     // baseline varies by machine; linear must simply be in the same league).
     {
-        smvk::mem::LinearAllocator alloc("bench-vec", 64 * 1024 * 1024, 64 * 1024);
+        tour::LinearAllocator alloc("bench-vec", 64 * 1024 * 1024, 64 * 1024);
         auto t0 = Clock::now();
         {
-            smvk::mem::TransientVector<int> v{smvk::mem::LinearAllocatorSTL<int>{&alloc}};
+            tour::TransientVector<int> v{tour::LinearAllocatorSTL<int>{&alloc}};
             for (int i = 0; i < 100000; ++i)
                 v.push_back(i);
             volatile int sink = v.back();
@@ -555,8 +555,8 @@ void TestBenchmarks() {
     }
 }
 void TestLifetimeCounters() {
-    using smvk::mem::LinearAllocator;
-    LinearAllocator alloc("test-lifetime", 1024 * 1024, 64 * 1024);
+    using tour::LinearAllocator;
+    ::tour::LinearAllocator alloc("test-lifetime", 1024 * 1024, 64 * 1024);
     Check(alloc.AllocationCount() == 0 && alloc.TotalRequested() == 0 && alloc.PeakUsed() == 0,
           "memory.telemetry.initial-zero");
     (void)alloc.Allocate(100, 16);
@@ -606,16 +606,16 @@ void TestFlightArenas() {
 }
 
 void TestStlAdapter() {
-    smvk::mem::LinearAllocator alloc("test-stl", 1 * 1024 * 1024, 64 * 1024);
-    smvk::mem::ProcessVector<int> v{smvk::mem::LinearAllocatorSTL<int>{&alloc}};
+    tour::LinearAllocator alloc("test-stl", 1 * 1024 * 1024, 64 * 1024);
+    tour::ProcessVector<int> v{tour::LinearAllocatorSTL<int>{&alloc}};
     for (int i = 0; i < 1000; ++i)
         v.push_back(i);
     const bool contentsOk = v.size() == 1000 && v.front() == 0 && v.back() == 999 &&
                             std::accumulate(v.begin(), v.end(), 0) == 999 * 1000 / 2;
     Check(contentsOk, "memory.stl.grows-with-contents-intact");
     // Allocator equality follows the backing instance.
-    smvk::mem::LinearAllocator other("test-stl-other", 64 * 1024, 16 * 1024);
-    smvk::mem::LinearAllocatorSTL<int> sameA(&alloc), sameB(&alloc), diff(&other);
+    tour::LinearAllocator other("test-stl-other", 64 * 1024, 16 * 1024);
+    tour::LinearAllocatorSTL<int> sameA(&alloc), sameB(&alloc), diff(&other);
     Check(sameA == sameB && !(sameA != sameB), "memory.stl.same-allocator-equal");
     Check(sameA != diff && !(sameA == diff), "memory.stl.different-allocator-unequal");
 }
@@ -623,13 +623,13 @@ void TestStlAdapter() {
 } // namespace
 
 int main() {
-    // The CLI-override seam (the App's --mem-* flags) must be exercised
-    // BEFORE the first Runtime() call - the config is a function-local
+    // The CLI-override seam (the ::tour::App's --mem-* flags) must be exercised
+    // BEFORE the first ::tour::config::Runtime() call - the config is a function-local
     // static that bakes on first use, and TestConfig below makes that
     // first call. Override ONE field (frame), leave the others at 0: the
     // pin then proves an explicit override wins while unset fields keep
     // the env/compile-time path.
-    smvk::mem::config::ApplyMemCliOverrides({0, 512, 0});
+    tour::config::ApplyMemCliOverrides({0, 512, 0});
     TestConfig();
     TestBump();
     TestCreate();

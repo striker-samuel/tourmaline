@@ -39,17 +39,17 @@ int main() {
     // masked/transparent variants require consistent layered coverage in
     // depth, shadow, G-buffer and temporal passes first.
     {
-        smvk::Material material{};
+        tour::Material material{};
         CHECK(OpaqueLayeredRasterEligible(material)); // plain opaque
-        material.alphaMode = smvk::AlphaMode::Mask;
+        material.alphaMode = tour::AlphaMode::Mask;
         CHECK(OpaqueLayeredRasterEligible(material)); // plain MASK remains supported
-        material.alphaMode = smvk::AlphaMode::Blend;
+        material.alphaMode = tour::AlphaMode::Blend;
         CHECK(OpaqueLayeredRasterEligible(material)); // plain BLEND unchanged
         material.values.layerMaterials.w = 2;
         CHECK(!OpaqueLayeredRasterEligible(material)); // layered BLEND
-        material.alphaMode = smvk::AlphaMode::Mask;
+        material.alphaMode = tour::AlphaMode::Mask;
         CHECK(!OpaqueLayeredRasterEligible(material)); // layered MASK
-        material.alphaMode = smvk::AlphaMode::Opaque;
+        material.alphaMode = tour::AlphaMode::Opaque;
         CHECK(OpaqueLayeredRasterEligible(material));
         material.values.layerMaterials.w = 3;
         CHECK(OpaqueLayeredRasterEligible(material));
@@ -58,9 +58,9 @@ int main() {
         material.values.layerMaterials.w = 5;
         CHECK(!OpaqueLayeredRasterEligible(material)); // outside shader contract
         material.values.layerMaterials.w = 2;
-        material.shadingModel = smvk::ShadingModel::Masked;
+        material.shadingModel = tour::ShadingModel::Masked;
         CHECK(!OpaqueLayeredRasterEligible(material)); // cutout even if alpha mode opaque
-        material.shadingModel = smvk::ShadingModel::DefaultLit;
+        material.shadingModel = tour::ShadingModel::DefaultLit;
         CHECK(OpaqueLayeredRasterEligible(material));
     }
     // Dither-enabled GPUScene instances must choose masked depth and
@@ -480,7 +480,7 @@ int main() {
     // the complete instance registry. The empty World tests the control
     // path without requiring Vulkan or a cooked cluster.
     {
-        smvk::World world{};
+        tour::World world{};
         RenderDatabase snapshot{};
         WorldSynchronizer sync{};
         const auto first = sync.Synchronize(world, snapshot, 1);
@@ -503,11 +503,11 @@ int main() {
     // The fixture uses the resolved World mesh row directly; gameplay's
     // AssetManager-backed SetMesh path writes the same Scene mesh row.
     {
-        smvk::World world{};
-        auto owned = std::make_unique<smvk::WorldPage>(nullptr);
+        tour::World world{};
+        auto owned = std::make_unique<tour::WorldPage>(nullptr);
         owned->SetOfflineMode(true);
         const int authored = addNode(owned->m_hierarchy, -1, 0);
-        const auto mesh = owned->staticMeshes.create(smvk::StaticMesh{});
+        const auto mesh = owned->staticMeshes.create(tour::StaticMesh{});
         CHECK(SetMesh(owned->m_hierarchy, uint32_t(authored), mesh.index()));
         world.RegisterPage(std::move(owned));
         world.ResolveAndFixup_pages();
@@ -872,7 +872,7 @@ int main() {
     CHECK(scene.gpuSceneGlobalChanges.size() == pendingBefore);
     // Mutable material access is conservatively journaled; duplicate
     // marks coalesce and the renderer consumes the list only once.
-    smvk::World dirtyWorld;
+    tour::World dirtyWorld;
     dirtyWorld.materialLocations.resize(3);
     dirtyWorld.MarkMaterialDirty(2);
     dirtyWorld.MarkMaterialDirty(2);

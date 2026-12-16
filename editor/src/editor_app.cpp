@@ -161,7 +161,7 @@ bool EditorApp::Initialize() {
     // Static mesh heap (VMA virtual blocks + GPU buffers) backing
     // WorldPage::UploadMesh. Without this, the first glTF import
     // crashes in vmaVirtualAllocate on a null m_staticVertexBlock.
-    smvk::AllocateStaticVertexFmt(*m_context);
+    tour::AllocateStaticVertexFmt(*m_context);
     {
         namespace fs = std::filesystem;
         char* docs = nullptr;
@@ -354,10 +354,10 @@ bool EditorApp::Initialize() {
         const auto tempDir = std::filesystem::temp_directory_path(tempError);
         if (!tempError) {
             const auto tempScene =
-                tempDir / ("tourmaline-editor-" + smvk::tour::GenerateUuid() + ".tour");
-            smvk::tour::Doc emptyScene;
+                tempDir / ("tourmaline-editor-" + tour::GenerateUuid() + ".tour");
+            tour::Doc emptyScene;
             std::string saveError;
-            if (smvk::tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
+            if (tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
                 if (OpenTourFile(tempScene.string()))
                     m_startupTempTour = tempScene.string();
                 else
@@ -615,7 +615,7 @@ bool EditorApp::OpenCacheDb() {
             continue; // no artifacts of this class yet
         auto image = std::make_shared<const std::vector<uint8_t>>(std::move(img));
         std::string berr;
-        auto backend = smvk::PakBackend::Open(image, std::string("registry-") + klass, berr);
+        auto backend = tour::PakBackend::Open(image, std::string("registry-") + klass, berr);
         if (!backend)
             continue; // stale/corrupt class pak: cache, disposable
         const std::string name = std::string("registry-") + klass;
@@ -813,7 +813,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_refResolved.clear();
     std::string rootSource; // bound source ("" = sourceless scene)
     {
-        smvk::tour::Doc refDoc;
+        tour::Doc refDoc;
         std::string refErr;
         std::vector<std::string> refWarns;
         // The tour FILE (never the autosave): recovery from an autosave
@@ -828,7 +828,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
             masterTour.replace_extension(".tour");
         const std::string latestTour = masterTour.string();
         const bool haveDoc =
-            !latestTour.empty() && smvk::tour::LoadTour(latestTour, refDoc, refErr, &refWarns);
+            !latestTour.empty() && tour::LoadTour(latestTour, refDoc, refErr, &refWarns);
         if (haveDoc)
             for (auto& w : refWarns)
                 Log(w);
@@ -836,7 +836,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         // the source (the file the user opened wins over any recorded
         // variant); tour opens take the doc's root reference as-is.
         if (directOpen) {
-            smvk::tour::ReferenceCmd rootRef{};
+            tour::ReferenceCmd rootRef{};
             rootRef.root = true;
             rootRef.parent = 0;
             rootRef.source = loadPath;
@@ -934,7 +934,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     {
         uint32_t meshedMeshes = 0, meshletTotal = 0;
         cluster.staticMeshes.forEachHandle([&](tour::WorldPageStaticMeshHandle h) {
-            if (const smvk::StaticMesh* m = cluster.staticMeshes.get(h)) {
+            if (const tour::StaticMesh* m = cluster.staticMeshes.get(h)) {
                 if (m->meshlets && !m->meshlets->empty()) {
                     ++meshedMeshes;
                     meshletTotal += static_cast<uint32_t>(m->meshlets->meshlets.size());
@@ -961,7 +961,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     }
     RebuildTexHandleMap();
     if (m_textureStreamer) {
-        const smvk::TextureStreamingStats stats = m_textureStreamer->GetStats();
+        const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
         char sbuf[256];
         std::snprintf(sbuf,
                       sizeof(sbuf),
@@ -980,7 +980,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_gltfHostPath = loadPath;
     m_tourPath = TourPath(); // fresh scene: default target (save-as changes it)
     m_hasSglm = false;
-    m_sglm = smvk::gi::SgLightmapAtlas{};
+    m_sglm = tour::SgLightmapAtlas{};
     m_sglmPath.clear();
     ClearSglmLayers();
     m_sglmStatus = "no atlas loaded (glTF source has no bake)";
@@ -1027,10 +1027,10 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         // Temp-doc reload (reference Reload): the snapshot — not the
         // on-disk file — is the document. No autosave offer either:
         // the temp already IS the latest working state.
-        smvk::tour::Doc tmpDoc;
+        tour::Doc tmpDoc;
         std::string tmpErr;
         std::vector<std::string> tmpWarns;
-        if (smvk::tour::LoadTour(tourOverride, tmpDoc, tmpErr, &tmpWarns)) {
+        if (tour::LoadTour(tourOverride, tmpDoc, tmpErr, &tmpWarns)) {
             for (auto& w : tmpWarns)
                 Log(w);
             ReplayTourDoc(tmpDoc, path);
@@ -1146,7 +1146,7 @@ std::string EditorApp::SceneIdForHost() const {
 
 bool EditorApp::TryLoadSceneSglm() {
     m_hasSglm = false;
-    m_sglm = smvk::gi::SgLightmapAtlas{};
+    m_sglm = tour::SgLightmapAtlas{};
     m_sglmPath.clear();
     // Candidate stems: the clusters' lightmap Gi bindings first (the
     // live-view rebind resolved the bake stems), then the scene id (the
@@ -1157,8 +1157,8 @@ bool EditorApp::TryLoadSceneSglm() {
         for (const auto& clusterPtr : m_world->pages) {
             if (!clusterPtr)
                 continue;
-            for (const smvk::GiBinding& b : clusterPtr->giBindings) {
-                if (b.kind == smvk::GiBinding::Kind::Lightmap && !b.name.empty() &&
+            for (const tour::GiBinding& b : clusterPtr->giBindings) {
+                if (b.kind == tour::GiBinding::Kind::Lightmap && !b.name.empty() &&
                     std::find(stems.begin(), stems.end(), b.name) == stems.end())
                     stems.push_back(b.name);
             }
@@ -1197,9 +1197,9 @@ bool EditorApp::TryLoadSceneSglm() {
 }
 
 bool EditorApp::LoadSglm(const std::string& sglmPath) {
-    smvk::gi::SgLightmapAtlas atlas;
+    tour::SgLightmapAtlas atlas;
     std::string err;
-    if (!smvk::gi::SgLightmapAtlas::ReadFile(sglmPath, atlas, err)) {
+    if (!tour::SgLightmapAtlas::ReadFile(sglmPath, atlas, err)) {
         m_hasSglm = false;
         m_sglmStatus = "sglm load failed: " + err;
         Log("Lightmap atlas load failed '" + sglmPath + "': " + err);
@@ -1316,7 +1316,7 @@ bool EditorApp::TryLoadGiVolumes() {
             Log("Convex volume discovery failed '" + b.path + "': " + err);
             continue;
         }
-        smvk::gi::GiVolume vol;
+        tour::GiVolume vol;
         if (!vol.ReadFromMemory(*bytes, err)) {
             Log("Convex volume load failed '" + volPath.string() + "': " + err);
             continue;
@@ -1335,7 +1335,7 @@ bool EditorApp::TryLoadGiVolumes() {
         // huge grids ImGui-cheap — 526k voxels draw as ~4k dots).
         {
             constexpr uint32_t kCvSampleCap = 4096;
-            const uint32_t lobes = smvk::gi::kSgLobeCount;
+            const uint32_t lobes = tour::kSgLobeCount;
             for (int a = 0; a < 3; ++a)
                 pv.sampleStep[a] = 1;
             auto samples = [&]() {
@@ -1426,7 +1426,7 @@ bool EditorApp::TryLoadGiVolumes() {
             for (int f = 0; f < 6; ++f)
                 polys.push_back(
                     {q[kFaces[f][0]], q[kFaces[f][1]], q[kFaces[f][2]], q[kFaces[f][3]]});
-            for (const smvk::gi::GiVolumePlane& plane : vol.def.planes) {
+            for (const tour::GiVolumePlane& plane : vol.def.planes) {
                 const auto inside = [&](const glm::vec3& p) {
                     return glm::dot(plane.normal, p) + plane.d <= 0.0f;
                 };
@@ -1478,19 +1478,19 @@ bool EditorApp::TryLoadGiVolumes() {
     }
     // Commit the complete generation only after the registry delivered
     // and the CPU validated every bound volume.
-    smvk::WorldPage& carrier = *m_world->pages.front();
+    tour::WorldPage& carrier = *m_world->pages.front();
     for (const std::string& stale : m_editorGiInjectedPaths)
         carrier.RemoveBakePayload(stale);
     m_editorGiInjectedPaths.clear();
     carrier.giBindings.erase(std::remove_if(carrier.giBindings.begin(),
                                             carrier.giBindings.end(),
-                                            [](const smvk::GiBinding& b) {
-                                                return b.kind == smvk::GiBinding::Kind::GiVolume;
+                                            [](const tour::GiBinding& b) {
+                                                return b.kind == tour::GiBinding::Kind::GiVolume;
                                             }),
                              carrier.giBindings.end());
     for (auto& entry : staged) {
         carrier.AddBakePayload(entry.first, std::move(entry.second));
-        carrier.RegisterGiBinding(smvk::GiBinding::Kind::GiVolume, entry.first);
+        carrier.RegisterGiBinding(tour::GiBinding::Kind::GiVolume, entry.first);
         m_editorGiInjectedPaths.push_back(entry.first);
     }
     m_giVolumePreviews = std::move(freshPreviews);
@@ -1513,7 +1513,7 @@ void EditorApp::UploadSglmLayers() {
     if (!m_context || !m_hasSglm || m_sglm.chunks.empty() || m_sglm.width == 0 ||
         m_sglm.height == 0)
         return;
-    const bool bc6h = m_sglm.compression != smvk::gi::SgLightmapCompression::Uncompressed;
+    const bool bc6h = m_sglm.compression != tour::SgLightmapCompression::Uncompressed;
     if (bc6h) {
         const size_t blockBytes = size_t(m_sglm.width / 4) * (m_sglm.height / 4) * 16;
         for (uint32_t l = 0; l < m_sglm.bc6hLobes; ++l) {
@@ -1535,9 +1535,9 @@ void EditorApp::UploadSglmLayers() {
         }
         m_lmLayerKind = 1;
     } else {
-        std::vector<uint16_t> layers[smvk::gi::kLightmapLayerCount];
+        std::vector<uint16_t> layers[tour::kLightmapLayerCount];
         m_sglm.PackGpuLayers(layers);
-        for (uint32_t t = 0; t < smvk::gi::kLightmapLayerCount; ++t) {
+        for (uint32_t t = 0; t < tour::kLightmapLayerCount; ++t) {
             smvk::ImageCreateInfo ci{};
             ci.extent = {m_sglm.width, m_sglm.height, 1};
             ci.format = smvk::Format::RGBA16_Float;
@@ -1590,10 +1590,10 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
                 minDist[s] = dist;
         };
         m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_Renderable, [&](const tour::World::RenderItem& item) {
+            tour::IteratorFlagBit_Renderable, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
-                const smvk::Material* mat = m_world->GetMaterial(item.material);
+                const tour::Material* mat = m_world->GetMaterial(item.material);
                 if (!mat)
                     return;
                 const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -1642,7 +1642,7 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
         }
     }
     m_textureStreamer->Update(streamFrame);
-    const smvk::TextureStreamingStats stats = m_textureStreamer->GetStats();
+    const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
     if (stats.upgradesLastUpdate > 0 || stats.downgradesLastUpdate > 0)
         m_context->FlushUploads();
 }
@@ -1695,7 +1695,7 @@ void EditorApp::DumpStreamerStats() {
         Log("Streamer: none (full-resident textures).");
         return;
     }
-    const smvk::TextureStreamingStats stats = m_textureStreamer->GetStats();
+    const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
     char buf[256];
     std::snprintf(
         buf,
@@ -1832,7 +1832,7 @@ bool EditorApp::SelectionBounds(glm::vec3& outCenter, float& outRadius) {
         const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
         if (!meshRow)
             continue;
-        smvk::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
+        tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
         if (!mesh)
             continue;
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
@@ -1908,7 +1908,7 @@ bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
             const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
             if (!meshRow)
                 continue;
-            smvk::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
+            tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
             if (!mesh)
                 continue;
             const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
@@ -1956,7 +1956,7 @@ void EditorApp::DrawFrame() {
     // arena + advances the clock every frame — see app.cpp).
     // Frame-time histogram hook (View menu only; zero cost while
     // disabled): the single record per editor frame.
-    smvk::profiler::RecordFrameTime(real_delta_time_s * 1000.0);
+    tour::profiler::RecordFrameTime(real_delta_time_s * 1000.0);
     {
         SMVK_PROFILE_SCOPE("Editor_Update");
         Update();

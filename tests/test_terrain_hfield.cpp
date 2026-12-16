@@ -237,7 +237,7 @@ int main() {
               "hfield.metablob-minmax");
         blob[0] ^= 0xFF; // corrupt magic
         Check(!ParseTerrainMetaBlob(blob, back, mmBack), "hfield.metablob-reject-magic");
-        // World-size-driven layout: a NON-default grid round-trips (the old
+        // ::tour::World-size-driven layout: a NON-default grid round-trips (the old
         // fixed 4x4/16x16 gate is gone); a non-integer grid is rejected.
         {
             TerrainMeta scaled = m;
@@ -268,16 +268,16 @@ int main() {
     {
         using namespace smvk;
         // SMP7 writer with one Terrain blob re-opens with the blob visible.
-        PakWriter w;
+        ::tour::PakWriter w;
         std::vector<uint8_t> payload(64, 0xAB);
-        Check(w.AddBlob(PakAssetKind::Terrain, "terrain/h_00_00", payload),
+        Check(w.AddBlob(::tour::PakAssetKind::Terrain, "terrain/h_00_00", payload),
               "hfield.pak-add-terrain");
         std::vector<uint8_t> image = w.Finalize();
         std::string perr;
-        auto reader = PakReader::Open(image, perr);
+        auto reader = ::tour::PakReader::Open(image, perr);
         Check(reader.has_value(), "hfield.pak-smp7-open");
         if (reader) {
-            Check(reader->BlobsOfKind(PakAssetKind::Terrain).size() == 1,
+            Check(reader->BlobsOfKind(::tour::PakAssetKind::Terrain).size() == 1,
                   "hfield.pak-smp7-terrain-visible");
         }
         // ONE CANONICAL PATH: forge older-epoch images (SMP6 and SMP5
@@ -290,7 +290,7 @@ int main() {
                 memcpy(img.data() + 0, &magic, 4);
                 const size_t fOff = img.size() - 24;
                 memcpy(img.data() + fOff + 20, &footerMagic, 4);
-                const uint32_t crc = PakCrc32(img.data(), fOff + 16);
+                const uint32_t crc = ::tour::PakCrc32(img.data(), fOff + 16);
                 memcpy(img.data() + fOff + 16, &crc, 4);
                 return img;
             };
@@ -298,21 +298,21 @@ int main() {
             const uint32_t kSmp7 = 0x37504D53; // "SMP7" LE (dead epoch - the SMP8 paged break)
             const uint32_t kKpm7 = 0x374D504B; // "KPM7" LE
             std::string lerr;
-            Check(!PakReader::Open(forgeEpoch(image, kSmp7, kKpm7), lerr),
+            Check(!::tour::PakReader::Open(forgeEpoch(image, kSmp7, kKpm7), lerr),
                   "hfield.pak-smp7-rejected");
         }
         {
             const uint32_t kSmp6 = 0x36504D53; // "SMP6" LE (dead epoch)
             const uint32_t kKpm6 = 0x364D504B; // "KPM6" LE
             std::string lerr;
-            Check(!PakReader::Open(forgeEpoch(image, kSmp6, kKpm6), lerr),
+            Check(!::tour::PakReader::Open(forgeEpoch(image, kSmp6, kKpm6), lerr),
                   "hfield.pak-smp6-rejected");
         }
         {
             const uint32_t kSmp5 = 0x35504D53; // "SMP5" LE (dead epoch)
             const uint32_t kKpm5 = 0x354D504B; // "KPM5" LE
             std::string lerr;
-            Check(!PakReader::Open(forgeEpoch(image, kSmp5, kKpm5), lerr),
+            Check(!::tour::PakReader::Open(forgeEpoch(image, kSmp5, kKpm5), lerr),
                   "hfield.pak-smp5-rejected");
         }
     }

@@ -52,14 +52,14 @@ static_assert(sizeof(LineDebugPush) == 80, "LineDebugPush must be 80 bytes");
 // Per-view filter config (persistent resource-side config lives on the
 // renderer; per-frame inputs arrive via FrameContext).
 struct GfxConfig {
-    smvk::gfx::CullFlags cullFlags =
-        smvk::gfx::CullFlagBit_Backface | smvk::gfx::CullFlagBit_Frustum |
-        smvk::gfx::CullFlagBit_Degenerate |
-        smvk::gfx::CullFlagBit_HzbOcclusion
+    tour::CullFlags cullFlags =
+        tour::CullFlagBit_Backface | tour::CullFlagBit_Frustum |
+        tour::CullFlagBit_Degenerate |
+        tour::CullFlagBit_HzbOcclusion
         // MASK draws stay out of the HZB occlusion test by default: the
         // cutout pyramid poison over-culls foliage visible through its own
         // holes (sky-through flicker). Checkbox in the culling panel.
-        | smvk::gfx::CullFlagBit_HzbSkipMasked;
+        | tour::CullFlagBit_HzbSkipMasked;
 };
 
 // Depth-phase raster state per material, resolved at RECORD time (the
@@ -76,7 +76,7 @@ struct MaterialDepthState {
 };
 
 struct GfxRenderer : public smvk::IFrameRenderer {
-    smvk::gfx::State gfx{};
+    tour::State gfx{};
     GfxConfig config{};
     smvk::Holder<smvk::ShaderModuleHandle> filteredVsModule;
     smvk::ShaderProgram filteredProgram{};
@@ -151,7 +151,7 @@ struct GfxRenderer : public smvk::IFrameRenderer {
     // the alpha-test FS for the masked seed phase).
     bool Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) override;
     void Destroy(smvk::RenderGraph& rg) override {
-        smvk::gfx::Destroy(gfx, rg);
+        tour::Destroy(gfx, rg);
     }
     // The gfx-filter render path is retired: this IFrameRenderer hook is a
     // no-op (the GPU-scene backends schedule Hi-Z through
@@ -388,8 +388,8 @@ struct GfxRenderer : public smvk::IFrameRenderer {
     // Consume side (caller has bound FilteredProgram() with its own PSO).
     // PushViewConstants writes the 24B VS tail push once per pass;
     // DrawRange issues one multi-draw over the material's command range.
-    [[nodiscard]] const std::vector<smvk::gfx::MaterialRange>& MaterialRanges(uint32_t slot) const {
-        return smvk::gfx::MaterialRanges(gfx, slot);
+    [[nodiscard]] const std::vector<tour::MaterialRange>& MaterialRanges(uint32_t slot) const {
+        return tour::MaterialRanges(gfx, slot);
     }
     [[nodiscard]] smvk::ShaderProgram& FilteredProgram() {
         return filteredProgram;
@@ -541,7 +541,7 @@ struct GfxRenderer : public smvk::IFrameRenderer {
     [[nodiscard]] smvk::ShaderProgram FilteredProgramWith(
         smvk::ResourceManager& ctx,
         const smvk::Holder<smvk::ShaderModuleHandle>& frag);
-    [[nodiscard]] smvk::gfx::State& State() {
+    [[nodiscard]] tour::State& State() {
         return gfx;
     }
     [[nodiscard]] smvk::ShaderProgram& MeshDebugProgram() {

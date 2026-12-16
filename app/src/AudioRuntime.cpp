@@ -9,7 +9,7 @@
 
 #include "AudioRuntime.h"
 
-#include <Engine/App/app.h> // smvk::App (m_audio)
+#include <Engine/App/app.h> // tour::App (m_audio)
 #include <Engine/App/world.h>
 #include <Engine/Audio/audio.h>
 #include <Engine/Camera/camera.h> // tour::CameraPositioner_FirstPerson

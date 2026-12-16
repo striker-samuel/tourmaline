@@ -27,7 +27,7 @@ AssetStore::AssetStore(ProjectRuntime& runtime, smvk::ResourceManager* ctx)
     // production lane — pinned by every cooked project launch). Null
     // ctx refuses loudly; the GPU-less tests override the seam.
     clusterSource = [this](tour::World& world,
-                           const smvk::PakReader& reader,
+                           const tour::PakReader& reader,
                            uint32_t sceneIndex,
                            std::string& err) -> tour::WorldPage* {
         if (!m_ctx) {
@@ -58,7 +58,7 @@ tour::WorldPage* AssetStore::AcquireFamilyCluster(
     tour::World& world,
     const std::string& pakName,
     const std::string& familyPath,
-    const std::vector<smvk::PakMeshPlanMember>& members,
+    const std::vector<tour::PakMeshPlanMember>& members,
     bool resident,
     std::string& err) {
     err.clear();
@@ -91,7 +91,7 @@ tour::WorldPage* AssetStore::AcquireFamilyCluster(
     // scenes SPLIT one .geometry family refuses loudly; the
     // subset-load follow-up addresses it).
     std::string perr;
-    std::shared_ptr<smvk::PakBackend> backend = m_runtime.OpenPak(pakName, perr);
+    std::shared_ptr<tour::PakBackend> backend = m_runtime.OpenPak(pakName, perr);
     if (!backend) {
         err = perr;
         return nullptr;
@@ -134,7 +134,7 @@ tour::WorldPage* AssetStore::AcquireFamilyCluster(
 }
 
 tour::WorldPage* AssetStore::AcquireFamilyClusterByPlan(tour::World& world,
-                                                        const smvk::MeshPlanRef& plan,
+                                                        const tour::MeshPlanRef& plan,
                                                         bool resident,
                                                         std::string& err) {
     err.clear();
@@ -155,8 +155,8 @@ tour::WorldPage* AssetStore::AcquireFamilyClusterByPlan(tour::World& world,
         err = perr;
         return nullptr;
     }
-    const smvk::PakTocEntry* base = pager->Reader().FindBySlot(plan.baseSlot);
-    if (!base || base->kind != smvk::PakAssetKind::Mesh) {
+    const tour::PakTocEntry* base = pager->Reader().FindBySlot(plan.baseSlot);
+    if (!base || base->kind != tour::PakAssetKind::Mesh) {
         err = "the compiled plan's slot " + std::to_string(plan.baseSlot) + " in pak '" + pakName +
               "' is not a mesh entry — the deployed content's layout"
               " does not match the compiled plans (redeploy or"
@@ -179,8 +179,8 @@ tour::WorldPage* AssetStore::AcquireFamilyClusterByPlan(tour::World& world,
     // held/world searches + the cluster-source walk) — the plan names
     // the ADDRESS; the ownership machinery is shared, never
     // duplicated.
-    std::vector<smvk::PakMeshPlanMember> members;
-    members.push_back(smvk::PakMeshPlanMember{base->path, 0});
+    std::vector<tour::PakMeshPlanMember> members;
+    members.push_back(tour::PakMeshPlanMember{base->path, 0});
     return AcquireFamilyCluster(world, pakName, plan.familyPath, members, resident, err);
 }
 
@@ -227,9 +227,9 @@ void AssetStore::ReleaseAll() {
 
 // ---- the join + the searches -----------------------------------------------
 
-bool AssetStore::FamilyMembers(const smvk::PakBackend& backend,
+bool AssetStore::FamilyMembers(const tour::PakBackend& backend,
                                const std::string& familyPath,
-                               std::vector<smvk::PakMeshPlanMember>& out,
+                               std::vector<tour::PakMeshPlanMember>& out,
                                std::string& err) {
     // The COOKED MESH PLAN (SMP8): the cook resolved the family ->
     // member join; the runtime never string-scans the TOC. A missing
@@ -247,7 +247,7 @@ bool AssetStore::HoldsCluster(tour::WorldPage* cluster) const {
 
 tour::WorldPage* AssetStore::FindHeldWithFamily(
     tour::World& world,
-    const std::vector<smvk::PakMeshPlanMember>& members) const {
+    const std::vector<tour::PakMeshPlanMember>& members) const {
     // A held cluster is refcounted alive (every record implies >= 1
     // world assetRef) — the dereference is safe by construction. A
     // record against ANOTHER world is skipped: a cluster lives in one
@@ -259,8 +259,8 @@ tour::WorldPage* AssetStore::FindHeldWithFamily(
 }
 
 bool AssetStore::clusterHasFamily(tour::WorldPage& cluster,
-                                  const std::vector<smvk::PakMeshPlanMember>& members) {
-    for (const smvk::PakMeshPlanMember& m : members)
+                                  const std::vector<tour::PakMeshPlanMember>& members) {
+    for (const tour::PakMeshPlanMember& m : members)
         if (cluster.FindMeshByUri(m.tocPath))
             return true;
     return false;

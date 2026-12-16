@@ -540,7 +540,7 @@ struct WorldPage {
     // the full mesh at far distance. Get returns nullptr when the base mesh
     // has no proxy (the common case — no per-mesh field on StaticMesh).
     void RegisterImpostorProxy(WorldPageStaticMeshHandle base, WorldPageStaticMeshHandle proxy);
-    const smvk::ImpostorProxy* GetImpostorProxy(WorldPageStaticMeshHandle base) const;
+    const tour::ImpostorProxy* GetImpostorProxy(WorldPageStaticMeshHandle base) const;
 
     // Enumerates registered texture URIs for serialization
     // ({uri, RHI handle} pairs, sorted by uri for deterministic paks).
@@ -694,7 +694,7 @@ struct WorldPage {
     // Impostor RT proxies keyed by the BASE mesh pool index (sparse — only
     // meshes with a baked proxy get a record; the value is the proxy's heap
     // offsets, see RegisterImpostorProxy). Load-time only.
-    std::unordered_map<uint32_t, smvk::ImpostorProxy> impostorProxies_;
+    std::unordered_map<uint32_t, tour::ImpostorProxy> impostorProxies_;
     // Pak-image pin for borrowed texture payloads (see PinPakImage).
     std::shared_ptr<const tour::PakImage> pakImagePin_;
     // Bake payloads by VFS path (see the public block): borrowed spans
@@ -795,13 +795,4 @@ inline bool WorldPage::ResolveAssetRef<WorldPageTextureHandle>(
 // ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
 // call sites compiling through the consumer migration.
 namespace smvk {
-using ::tour::AssetRef;
-using ::tour::GiBinding;
-using ::tour::WorldPage;
-using ::tour::WorldPageCameraHandle;
-using ::tour::WorldPageDecalHandle;
-using ::tour::WorldPageLightHandle;
-using ::tour::WorldPageMaterialHandle;
-using ::tour::WorldPageStaticMeshHandle;
-using ::tour::WorldPageTextureHandle;
 } // namespace smvk

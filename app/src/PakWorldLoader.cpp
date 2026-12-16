@@ -106,9 +106,9 @@ void AttachClips(tour::WorldPage& c, const std::string& stem, app::ProjectRuntim
         auto bytes = session.ReadAssetPath(norm.empty() ? path : norm, rErr);
         if (!bytes || bytes->empty())
             continue;
-        smvk::touranim::AnimDoc doc;
+        tour::AnimDoc doc;
         std::string aerr;
-        if (!smvk::touranim::LoadTourAnimText(
+        if (!tour::LoadTourAnimText(
                 std::string(bytes->begin(), bytes->end()), doc, aerr)) {
             std::cerr << "[App] anim load failed: " << aerr << " (bind-pose palette)\n";
             return;
@@ -182,12 +182,12 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
         waxEnv && *waxEnv && *waxEnv != '0') {
         uint32_t waxed = 0, total = 0;
         for (uint32_t mi = 0;; ++mi) {
-            smvk::Material* m = world.GetMaterial(mi);
+            tour::Material* m = world.GetMaterial(mi);
             if (!m)
                 break;
             ++total;
-            if (m->shadingModel != smvk::ShadingModel::DefaultLit ||
-                m->alphaMode != smvk::AlphaMode::Opaque)
+            if (m->shadingModel != tour::ShadingModel::DefaultLit ||
+                m->alphaMode != tour::AlphaMode::Opaque)
                 continue;
             m->values.params.z = 0.04f; // roughness -> the clamp floor
             ++waxed;
@@ -292,7 +292,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
         return nullptr;
     }
     std::cerr << "[App] loading pak '" << pre.scenePak << "'\n";
-    const smvk::PakReader& reader = pre.backend->Reader();
+    const tour::PakReader& reader = pre.backend->Reader();
     std::cerr << "[App] pak parsed (" << reader.EntryCount() << " entries)\n";
     // Scene discovery: list, default to index 0.
     std::string lerr;
@@ -306,7 +306,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
         // world carrying just the harvested terrain. The renderer bakes
         // G-blocks from it; the camera needs explicit TOURMALINE_CAM_*
         // pins (empty-scene framing has no bounds to fit).
-        if (!reader.BlobsOfKind(smvk::PakAssetKind::Terrain).empty()) {
+        if (!reader.BlobsOfKind(tour::PakAssetKind::Terrain).empty()) {
             std::cerr << "[App] no scenes: terrain-only pak, loading "
                          "terrain without a scene\n";
             auto world = tour::MakeProcess<tour::World>();
@@ -456,7 +456,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     }
 
     const PakPreload& entry = preloads[entryPakIndex];
-    const smvk::PakReader& reader = entry.backend->Reader();
+    const tour::PakReader& reader = entry.backend->Reader();
     std::cerr << "[App] project: entry pak '" << entry.scenePak << "' (" << reader.EntryCount()
               << " entries, " << preloads.size() << " pak(s) mounted)\n";
     // Resolve the entry scene BY IDENTITY: the manifest's scene name
@@ -561,8 +561,8 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
         for (const PakPreload& p : preloads) {
             if (!p.backend)
                 continue;
-            const smvk::PakReader& r = p.backend->Reader();
-            if (r.BlobsOfKind(smvk::PakAssetKind::Terrain).empty())
+            const tour::PakReader& r = p.backend->Reader();
+            if (r.BlobsOfKind(tour::PakAssetKind::Terrain).empty())
                 continue;
             std::string terrErr;
             if (!world->LoadTerrainFromPak(r, terrErr)) {

@@ -166,21 +166,6 @@ struct GpuPassScope {
 // aliases keep the existing call sites (incl. the macros below, which
 // spell ::smvk::profiler::) compiling through the consumer migration.
 namespace smvk::profiler {
-using ::tour::profiler::DrawFrameHistogramUi;
-using ::tour::profiler::Enabled;
-using ::tour::profiler::FrameHistogramData;
-using ::tour::profiler::FrameHistogramEnabled;
-using ::tour::profiler::GetFrameHistogramData;
-using ::tour::profiler::GpuEnabled;
-using ::tour::profiler::GpuPassScope;
-using ::tour::profiler::InitBackendGpuTimelines;
-using ::tour::profiler::InitBackendGpuTimelinesImpl;
-using ::tour::profiler::InitVulkanGPU;
-using ::tour::profiler::RecordFrameTime;
-using ::tour::profiler::SetEnabled;
-using ::tour::profiler::SetFrameHistogramEnabled;
-using ::tour::profiler::SetGpuEnabled;
-using ::tour::profiler::Shutdown;
 } // namespace smvk::profiler
 
 // Dynamic CPU+GPU scope for run-time strings (rendergraph pass names, ...).
@@ -188,4 +173,4 @@ using ::tour::profiler::Shutdown;
 #define SMVK_CONCAT_IMPL(x, y) x##y
 #define SMVK_CONCAT(x, y) SMVK_CONCAT_IMPL(x, y)
 #define SMVK_PROFILE_GPU_PASS(NAME)                                                                \
-    ::smvk::profiler::GpuPassScope SMVK_CONCAT(_smvk_gpu_pass_, __LINE__)(NAME, __FILE__, __LINE__)
+    ::tour::profiler::GpuPassScope SMVK_CONCAT(_smvk_gpu_pass_, __LINE__)(NAME, __FILE__, __LINE__)

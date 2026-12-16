@@ -888,17 +888,4 @@ inline void BakedPlacementRuntime::SelectTiles(const glm::vec4* interests,
 
 // COMPAT (the namespace/RHI boundary audit): smvk::placement aliases.
 namespace smvk::placement {
-using ::tour::BakedDrawDistance;
-using ::tour::BakedPlacementCooked;
-using ::tour::BakedPlacementRuntime;
-using ::tour::BakedPlacementTile;
-using ::tour::BakedProtoGeometry;
-using ::tour::BakedSurfaceRef;
-using ::tour::BucketBakedPlacement;
-using ::tour::CookBakedPlacement;
-using ::tour::DeserializeBakedPlacementCooked;
-using ::tour::kBakedPixelBudget;
-using ::tour::kBakedReferenceProjection;
-using ::tour::ResolveBakedPrototypes;
-using ::tour::SerializeBakedPlacementCooked;
 } // namespace smvk::placement

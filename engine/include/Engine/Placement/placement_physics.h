@@ -90,11 +90,4 @@ class PromotionRegistry {
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::EntityId;
-using ::tour::kInvalidEntity;
-using ::tour::PlacementHit;
-using ::tour::PlacementQuerySource;
-using ::tour::PromotionRegistry;
-using ::tour::QueryPlacementsAABB;
-using ::tour::RaycastPlacements;
 } // namespace smvk::placement

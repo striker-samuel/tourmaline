@@ -253,7 +253,7 @@ bool EditorApp::EnsureBuffers(uint32_t flightCount) {
                                                    smvk::BufferType_Uniform,
                                                    "editor inset frame");
     m_materialsBuf =
-        m_context->CreateBuffer(sizeof(smvk::MaterialValues) * kMaxMaterials * flightCount,
+        m_context->CreateBuffer(sizeof(tour::MaterialValues) * kMaxMaterials * flightCount,
                                 smvk::BufferType_Storage,
                                 "editor materials");
     m_editorMaterialRows.Reset();
@@ -602,9 +602,9 @@ void EditorApp::UploadMaterials(uint32_t flight) {
     };
     const uint32_t slotCount =
         std::min<uint32_t>(uint32_t(m_world->materialLocations.size()), kMaxMaterials);
-    std::vector<smvk::MaterialValues> mats(slotCount);
+    std::vector<tour::MaterialValues> mats(slotCount);
     for (uint32_t i = 0; i < slotCount; ++i) {
-        if (const auto* mat = static_cast<const smvk::World&>(*m_world).GetMaterial(i)) {
+        if (const auto* mat = static_cast<const tour::World&>(*m_world).GetMaterial(i)) {
             mats[i] = mat->values;
             mats[i].textures.x = remap(mat->values.textures.x);
             mats[i].textures.y = remap(mat->values.textures.y);
@@ -622,11 +622,11 @@ void EditorApp::UploadMaterials(uint32_t flight) {
         m_editorMaterialWorld = m_world.get();
     }
     if (flight >= smvk::limits::MaxFramesInFlight ||
-        !m_editorMaterialRows.Sync(std::span<const smvk::MaterialValues>(mats))) {
+        !m_editorMaterialRows.Sync(std::span<const tour::MaterialValues>(mats))) {
         std::fprintf(stderr, "[Editor] GPU material table synchronization failed\\n");
         return;
     }
-    const size_t stride = sizeof(smvk::MaterialValues) * kMaxMaterials;
+    const size_t stride = sizeof(tour::MaterialValues) * kMaxMaterials;
     const bool ok = m_editorMaterialRows.Publish(
         flight, m_editorMaterialFull[flight], [&](size_t offset, const void* bytes, size_t count) {
             if (offset > stride || count > stride - offset)
@@ -1031,9 +1031,9 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
     (void)basePc;
     if (!m_world)
         return;
-    const smvk::IteratorFlags req =
-        smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                            smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req =
+        tour::IteratorFlags(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                            tour::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
@@ -1041,21 +1041,21 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
             return; // live visibility overrides apply without a Resolve
         if (selectedOnly && !IsSelected(item.node))
             return;
-        const bool isMasked = (item.flags & smvk::IteratorFlagBit_Masked) != 0;
+        const bool isMasked = (item.flags & tour::IteratorFlagBit_Masked) != 0;
         if (isMasked != maskedPhase)
             return;
         if (selectedOnly && item.node != m_selected)
             return;
         if (!shadowPass) {
-            const smvk::Material* mat = m_world->GetMaterial(item.material);
+            const tour::Material* mat = m_world->GetMaterial(item.material);
             if (mat && mat->isTransparent())
                 return; // transparent leg draws separately
         } else {
             // Shadow pass: opaque casters only (transparent never casts).
-            if ((item.flags & smvk::IteratorFlagBit_CastShadow) == 0)
+            if ((item.flags & tour::IteratorFlagBit_CastShadow) == 0)
                 return;
         }
-        smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
             return;
         // Baked-irradiance view: only baked draws (the direct path has no
@@ -1158,8 +1158,8 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
                            smvk::MSAASettings{},
                            smvk::RasterSettings{.cullMode = smvk::CullMode::None});
     cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-    const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                        smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
@@ -1167,7 +1167,7 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
             return;
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
-        const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
             return;
         uint32_t matId = item.material;
@@ -1180,7 +1180,7 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
     });
 }
 
-void EditorApp::BuildFlatUvWires(std::vector<smvk::DebugLineVertex>& outLines,
+void EditorApp::BuildFlatUvWires(std::vector<tour::DebugLineVertex>& outLines,
                                  ViewMode mode,
                                  uint32_t subtreeRoot,
                                  float zoom,
@@ -1217,7 +1217,7 @@ void EditorApp::BuildFlatUvWires(std::vector<smvk::DebugLineVertex>& outLines,
         const uint32_t meshIdx = row.mesh;
         if (!wholeScene && !subtree.contains(node))
             continue;
-        const smvk::MeshData* up = MeshUploadOf(meshIdx);
+        const tour::MeshData* up = MeshUploadOf(meshIdx);
         if (!up || up->vertices.empty() || up->indices.empty())
             continue; // no exact geometry: no wires
         const size_t vcount = up->vertices.size();
@@ -1493,15 +1493,15 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
         tpc.pad_pc = 1;
         cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
         if (self->m_world) {
-            const smvk::IteratorFlags req = smvk::IteratorFlags(
-                smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Transparent |
-                smvk::IteratorFlagBit_StaticVertexFmt);
+            const tour::IteratorFlags req = tour::IteratorFlags(
+                tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
+                tour::IteratorFlagBit_StaticVertexFmt);
             self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
                 if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
                     return;
-                smvk::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
+                tour::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
                 if (!mesh)
                     return;
                 const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
@@ -1597,15 +1597,15 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
         tpc.pad_pc = 1; // classic alpha blend
         cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
         if (self->m_world) {
-            const smvk::IteratorFlags req = smvk::IteratorFlags(
-                smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Transparent |
-                smvk::IteratorFlagBit_StaticVertexFmt);
+            const tour::IteratorFlags req = tour::IteratorFlags(
+                tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
+                tour::IteratorFlagBit_StaticVertexFmt);
             self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
                 if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
                     return;
-                smvk::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
+                tour::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
                 if (!mesh)
                     return;
                 if (bakedOnly && mesh->lmChunk == 0xFFFFFFFFu)
@@ -1668,7 +1668,7 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     const uint64_t lightsAddr =
         m_context->GetBufferDeviceAddress(m_lightsBuf) + flight * sizeof(smvk::Light) * kMaxLights;
     const uint64_t matsAddr = m_context->GetBufferDeviceAddress(m_materialsBuf) +
-                              flight * sizeof(smvk::MaterialValues) * kMaxMaterials;
+                              flight * sizeof(tour::MaterialValues) * kMaxMaterials;
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
@@ -1757,7 +1757,7 @@ void EditorApp::RecordInsetPass(smvk::LogicalImageViewHandle swapView, uint32_t 
     const uint64_t lightsAddr =
         m_context->GetBufferDeviceAddress(m_lightsBuf) + flight * sizeof(smvk::Light) * kMaxLights;
     const uint64_t matsAddr = m_context->GetBufferDeviceAddress(m_materialsBuf) +
-                              flight * sizeof(smvk::MaterialValues) * kMaxMaterials;
+                              flight * sizeof(tour::MaterialValues) * kMaxMaterials;
     const uint64_t cascadeAddr = m_context->GetBufferDeviceAddress(m_cascadeBuf) +
                                  flight * sizeof(smvk::GpuDirectionalLightDescription);
 
@@ -1913,7 +1913,7 @@ bool EditorApp::EnsureMeshletDebug() {
     std::vector<uint32_t> indices;
     uint32_t meshletCount = 0;
     for (uint32_t mi = 0; mi < uint32_t(m_world->meshLocations.size()); ++mi) {
-        const smvk::StaticMesh* mesh = m_world->GetMesh(mi);
+        const tour::StaticMesh* mesh = m_world->GetMesh(mi);
         if (!mesh || !mesh->meshlets || mesh->meshlets->empty())
             continue;
         const smvk::CookedMeshlets& cooked = *mesh->meshlets;
@@ -1990,9 +1990,9 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
                                                 .cullMode = smvk::CullMode::None});
     tour::MeshDebugPush dp{};
     std::memcpy(dp.viewProj, glm::value_ptr(m_lastViewProj), sizeof(dp.viewProj));
-    const smvk::IteratorFlags req =
-        smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                            smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req =
+        tour::IteratorFlags(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                            tour::IteratorFlagBit_StaticVertexFmt);
     // Fallback leg (static monoblock indices): meshes without cooked
     // meshlets draw dim gray — nothing vanishes in the debug view.
     // (Pre-scaled per the contract above, like the palette leg below.)
@@ -2005,7 +2005,7 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
             return;
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
-        const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh || (mesh->meshlets && !mesh->meshlets->empty()))
             return; // meshlet leg below
         std::memcpy(dp.model,
@@ -2319,7 +2319,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             auto it = m_terrainGroups.find(group);
             float tHit = 0.0f;
             if (group != UINT32_MAX && it != m_terrainGroups.end() &&
-                smvk::placement::TerrainRaycast(
+                tour::TerrainRaycast(
                     it->second.data.heights, rayOrigin, rayDir, 5000.0f, tHit)) {
                 const glm::vec3 hit = rayOrigin + rayDir * tHit;
                 const glm::vec2 hitXZ(hit.x, hit.z);

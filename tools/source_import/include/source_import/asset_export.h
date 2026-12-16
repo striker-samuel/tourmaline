@@ -165,7 +165,7 @@ std::vector<std::string> PartitionedPartFiles(const std::filesystem::path& geome
 struct MaterialAsset {
     std::string guid;
     std::string name;
-    smvk::MaterialCreateInfo info{};
+    tour::MaterialCreateInfo info{};
     struct TexRef {
         std::string path;
         bool srgb = false;
@@ -263,15 +263,15 @@ struct MeshAsset {
     };
     std::vector<CameraDef> cameras;
     struct Geometry {
-        std::vector<smvk::PackedVertexPosition> positions;
-        std::vector<smvk::PackedVertexShading> shading;
+        std::vector<tour::PackedVertexPosition> positions;
+        std::vector<tour::PackedVertexShading> shading;
         // OPTIONAL lightmap stream parallel to positions/shading — the
         // split-packed SoA (the engine blob's marker 2): chartUv/chartId
         // words for every vertex; empty when the geometry is uncharted
         // (lightmaps deprecated — usually empty).
-        std::vector<smvk::PackedVertexLightmap> lightmap;
+        std::vector<tour::PackedVertexLightmap> lightmap;
         std::vector<uint32_t> indices;
-        std::vector<smvk::Surface> surfaces;
+        std::vector<tour::Surface> surfaces;
         glm::vec3 aabbMin{0.0f};
         glm::vec3 aabbMax{0.0f};
         // Registry (the derivation's cluster registration): the mesh's
@@ -295,13 +295,13 @@ struct MeshAsset {
         // filled the retained upload); LOD siblings stay static for now
         // (the runtime skinning slice owns per-LOD skin propagation).
         // Empty = a static mesh.
-        std::vector<smvk::PackedSkinInfluences> skin;
+        std::vector<tour::PackedSkinInfluences> skin;
         // Optional impostor ray-tracing proxy: a view-independent triangle
         // soup (BakeImpostorProxy — six orthographic depth views combined)
         // that can replace the full mesh in the TLAS at far distance. The
         // streams are the exact heap layout (PackedVertexPosition + u32
         // indices) the RT builder uploads; empty = no proxy (the default).
-        std::vector<smvk::PackedVertexPosition> impostorPositions;
+        std::vector<tour::PackedVertexPosition> impostorPositions;
         std::vector<uint32_t> impostorIndices;
     };
     std::vector<Geometry> geometry;
@@ -311,7 +311,7 @@ struct MeshAsset {
     // so the joint ids ARE asset node indices); BuildFromMeshAsset
     // remaps them through its node mapping on restore. hasSkeleton
     // false = no skinned blobs.
-    smvk::touranim::Skeleton skeleton;
+    tour::Skeleton skeleton;
     bool hasSkeleton = false;
     // LOD chains, PARALLEL to geometry (per base blob): the derived
     // sibling blobs ("<fragment>/lodK"). Loaded as cluster meshes (not
@@ -588,7 +588,7 @@ bool SaveAssetManifest(const std::filesystem::path& gltfPath,
 // afterwards — editor-side state). ctx == nullptr (cook): pool + URI +
 // source registration only; no GPU work.
 // Returns the cluster material handle (empty + err on failure).
-smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& cluster,
+tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& cluster,
                                                            const std::filesystem::path& assetPath,
                                                            smvk::ResourceManager* ctx,
                                                            std::string& err);
@@ -596,7 +596,7 @@ smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& clus
 // reuses the registered handle when one exists, else creates it (metallic
 // 0, roughness 0.9). The editor wraps this with its world materialLocations
 // bookkeeping; cooks call it directly when a tour carries the seed record.
-smvk::WorldPageMaterialHandle EnsureClusterDefaultMaterial(smvk::WorldPage& cluster);
+tour::WorldPageMaterialHandle EnsureClusterDefaultMaterial(tour::WorldPage& cluster);
 // The BUILT-IN solid-pink error texture asset ("editor://error_texture"):
 // reuses the registered handle when one exists, else mints it from the
 // standalone pink KTX2 (64x64 sRGB RGBA8 — see ktx_error_texture.h).
@@ -605,7 +605,7 @@ smvk::WorldPageMaterialHandle EnsureClusterDefaultMaterial(smvk::WorldPage& clus
 // reads as an unmistakable pink surface — reported, never invisible and
 // never fatal. Cook mode mints the pool id + stash only (the cook
 // embeds the pink payload; the runtime streams it like any texture).
-smvk::TextureHandle EnsureClusterErrorTexture(smvk::WorldPage& cluster, smvk::ResourceManager* ctx);
+smvk::TextureHandle EnsureClusterErrorTexture(tour::WorldPage& cluster, smvk::ResourceManager* ctx);
 
 // ---- shared texture-asset import (editor + cook) --------------------------
 // The SINGLE import path for .texture assets (a .texture + its source image
@@ -636,7 +636,7 @@ smvk::TextureHandle EnsureClusterErrorTexture(smvk::WorldPage& cluster, smvk::Re
 // pool indices — the caller owns the cross-cluster rewrite + its
 // pool->bindless map rebuild). Default false keeps the dedupe
 // contract everywhere else.
-smvk::TextureHandle ImportTextureAssetToCluster(smvk::WorldPage& cluster,
+smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
                                                 const std::filesystem::path& assetPath,
                                                 smvk::ResourceManager* ctx,
                                                 std::string& err,

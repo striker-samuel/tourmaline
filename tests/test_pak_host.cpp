@@ -185,9 +185,9 @@ void TestCliParse() {
     {
         app::PakAppConfig cfg;
         bool hookRan = false;
-        cfg.extraElements.push_back([&hookRan](smvk::App&,
+        cfg.extraElements.push_back([&hookRan](tour::App&,
                                                tour::WorldRenderer&,
-                                               std::shared_ptr<smvk::World*>,
+                                               std::shared_ptr<tour::World*>,
                                                const std::shared_ptr<app::ProjectRuntime>&) {
             hookRan = true;
             return nullptr;
@@ -327,20 +327,20 @@ void TestPakPathResolution() {
 void TestAnimPakKind() {
     const std::string path = "content/models/knight/walk.anim";
     const std::string text = "tourAnim test clip bytes";
-    smvk::PakWriter writer;
+    tour::PakWriter writer;
     Check(writer.AddBlob(
-              smvk::PakAssetKind::Anim, path, std::vector<uint8_t>(text.begin(), text.end())),
+              tour::PakAssetKind::Anim, path, std::vector<uint8_t>(text.begin(), text.end())),
           "anim.writer-adds-dedicated-kind");
     const auto image = writer.Finalize();
     std::string err;
     auto backend =
-        smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "anim-test", err);
+        tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "anim-test", err);
     Check(backend != nullptr, "anim.pak-opens");
     if (!backend)
         return;
     const auto& reader = backend->Reader();
-    Check(reader.Find(smvk::PakAssetKind::Anim, path) != nullptr &&
-              reader.BlobsOfKind(smvk::PakAssetKind::Texture).empty(),
+    Check(reader.Find(tour::PakAssetKind::Anim, path) != nullptr &&
+              reader.BlobsOfKind(tour::PakAssetKind::Texture).empty(),
           "anim.not-classified-as-texture");
     Check(backend->Exists(path), "anim.vfs-exists");
     auto bytes = backend->TryRead(path);
@@ -351,34 +351,34 @@ void TestAnimPakKind() {
     Check(std::find(listing.begin(), listing.end(), path) != listing.end(), "anim.vfs-listed");
 }
 
-// ---- Corruption handling (smvk::PakBackend::Open fail-closed) ----
+// ---- Corruption handling (tour::PakBackend::Open fail-closed) ----
 
 void TestPakCorruption() {
     // A minimal VALID pak via PakWriter (a single Scene-kind blob).
-    smvk::PakWriter writer;
-    Check(writer.AddBlob(smvk::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}),
+    tour::PakWriter writer;
+    Check(writer.AddBlob(tour::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}),
           "pakcorruption.writer-adds-blob");
     const std::vector<uint8_t> image = writer.Finalize();
     {
         std::string err;
         auto backend =
-            smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "ok", err);
+            tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(image), "ok", err);
         Check(backend != nullptr, "pakcorruption.valid-pak-opens");
     }
     // Payload must reject copied and foreign TOC entries before touching
     // the per-reader verification/decompression caches.
     {
         std::string err;
-        auto first = smvk::PakReader::Open(image, err);
-        auto second = smvk::PakReader::Open(image, err);
+        auto first = tour::PakReader::Open(image, err);
+        auto second = tour::PakReader::Open(image, err);
         Check(first.has_value() && second.has_value(), "pakcorruption.provenance-readers-open");
         if (first && second) {
-            const auto* owned = first->Find(smvk::PakAssetKind::Scene, "scene/only");
-            const auto* foreign = second->Find(smvk::PakAssetKind::Scene, "scene/only");
+            const auto* owned = first->Find(tour::PakAssetKind::Scene, "scene/only");
+            const auto* foreign = second->Find(tour::PakAssetKind::Scene, "scene/only");
             bool valid = owned && first->Payload(*owned).size() == 4;
             bool copiedRejected = false, foreignRejected = false;
             if (owned) {
-                const smvk::PakTocEntry copy = *owned;
+                const tour::PakTocEntry copy = *owned;
                 try {
                     (void)first->Payload(copy);
                 } catch (const std::invalid_argument&) {
@@ -401,7 +401,7 @@ void TestPakCorruption() {
         std::string err;
         const std::vector<uint8_t> garbage(64, 0xAB);
         auto backend =
-            smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(garbage), "bad", err);
+            tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(garbage), "bad", err);
         Check(backend == nullptr && !err.empty(), "pakcorruption.garbage-rejected");
     }
     // A torn page write (SMP8): the small mount still opens (the TOC
@@ -413,12 +413,12 @@ void TestPakCorruption() {
         torn[32] ^= 0xFF; // the scene blob's first payload byte
         std::string err;
         auto backend =
-            smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(torn), "torn", err);
+            tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(torn), "torn", err);
         Check(backend != nullptr, "pakcorruption.torn-mount-tolerates");
         bool caught = false;
         if (backend) {
             try {
-                const auto* e = backend->Reader().Find(smvk::PakAssetKind::Scene, "scene/only");
+                const auto* e = backend->Reader().Find(tour::PakAssetKind::Scene, "scene/only");
                 if (e)
                     (void)backend->Reader().Payload(*e);
             } catch (const std::runtime_error&) {
@@ -433,7 +433,7 @@ void TestPakCorruption() {
         std::vector<uint8_t> trunc(image.begin(), image.begin() + std::ptrdiff_t(image.size() / 2));
         std::string err;
         auto backend =
-            smvk::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(trunc), "short", err);
+            tour::PakBackend::Open(std::make_shared<std::vector<uint8_t>>(trunc), "short", err);
         Check(backend == nullptr && !err.empty(), "pakcorruption.truncated-rejected");
     }
 }
@@ -446,9 +446,9 @@ void TestPakCorruption() {
 // One offline cluster with a two-node hierarchy, optionally carrying the
 // serialized-static-section flag (the cooked discriminator) and/or a
 // skeleton.
-std::unique_ptr<smvk::World> WorldWithOneCluster(bool staticsSerialized, bool skeleton) {
-    auto world = std::make_unique<smvk::World>();
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+std::unique_ptr<tour::World> WorldWithOneCluster(bool staticsSerialized, bool skeleton) {
+    auto world = std::make_unique<tour::World>();
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
     addNode(cluster->m_hierarchy, 0, 1);
@@ -460,7 +460,7 @@ std::unique_ptr<smvk::World> WorldWithOneCluster(bool staticsSerialized, bool sk
     return world;
 }
 
-bool AllNodesDynamic(const smvk::World& world) {
+bool AllNodesDynamic(const tour::World& world) {
     const ::tour::TransformHierarchy& s = world.pages.front()->m_hierarchy;
     return s.staticRoot.size() == s.hierarchy.size() &&
            std::all_of(s.staticRoot.begin(), s.staticRoot.end(), [](uint8_t v) { return v == 0; });
@@ -475,8 +475,8 @@ void TestDeployCheck() {
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp, ec);
     // A minimal VALID pak.
-    smvk::PakWriter writer;
-    Check(writer.AddBlob(smvk::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}),
+    tour::PakWriter writer;
+    Check(writer.AddBlob(tour::PakAssetKind::Scene, "scene/only", {1, 2, 3, 4}),
           "deploycheck.writer-adds-blob");
     const std::vector<uint8_t> image = writer.Finalize();
     // The content-addressed name: <stem>-<fnv1a64>.pak (exactly what
@@ -606,7 +606,7 @@ void TestParallelCrcFirstUse() {
     std::vector<uint8_t> blob(4 * 1024 * 1024);
     for (size_t i = 0; i < blob.size(); ++i)
         blob[i] = uint8_t(i * 31u + (i >> 9));
-    const uint32_t serial = smvk::PakCrc32(blob.data(), blob.size());
+    const uint32_t serial = tour::PakCrc32(blob.data(), blob.size());
     // One thread takes the PARALLEL path with small chunks (every worker
     // first-touches the table concurrently — the old race window); the
     // others first-touch it serially at the same time. All must agree
@@ -616,8 +616,8 @@ void TestParallelCrcFirstUse() {
     for (int t = 0; t < 8; ++t)
         threads.emplace_back([&, t] {
             const uint32_t got = (t == 0)
-                                     ? smvk::PakCrc32Parallel(std::span<const uint8_t>(blob), 4096)
-                                     : smvk::PakCrc32(blob.data(), blob.size());
+                                     ? tour::PakCrc32Parallel(std::span<const uint8_t>(blob), 4096)
+                                     : tour::PakCrc32(blob.data(), blob.size());
             if (got != serial)
                 mismatches.fetch_add(1);
         });
@@ -640,11 +640,11 @@ void TestProjectRuntime() {
     const std::vector<uint8_t> ktx = {
         0xAB, 'K', 'T', 'X', ' ', '2', '0', 0x0D, 0x0A, 1, 2, 3, 4, 5};
     {
-        smvk::PakWriter w;
+        tour::PakWriter w;
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             vfsPath,
-            smvk::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
+            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
         // THE PER-PAK IDENTITY TABLE (the "#ids" registry blob): the
         // runtime reads the records from THE PAK (the discovery lane —
         // the manifest's [ids] mirror is a vestigial compatibility
@@ -654,7 +654,7 @@ void TestProjectRuntime() {
             {0x3000, smvk::kCatalogKindMesh, "content/models/s/rock.geometry", ""},
             {0x1000, smvk::kCatalogKindScene, "content/scenes/s.tour", ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
@@ -756,10 +756,10 @@ void TestProjectRuntime() {
             ktxMod.push_back(0xCCu);
             const fs::path modPak = tmp / "mod.pak";
             {
-                smvk::PakWriter w;
-                w.AddBlob(smvk::PakAssetKind::Texture,
+                tour::PakWriter w;
+                w.AddBlob(tour::PakAssetKind::Texture,
                           vfsPath,
-                          smvk::BuildTexturePayload(
+                          tour::BuildTexturePayload(
                               vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktxMod)));
                 const std::vector<uint8_t> image = w.Finalize();
                 std::ofstream f(modPak, std::ios::binary | std::ios::trunc);
@@ -869,12 +869,12 @@ void TestProjectScenes() {
     // two.pak: TWO scenes — the multi-scene refusal without a recorded
     // name.
     {
-        smvk::PakWriter w;
-        w.AddBlob(smvk::PakAssetKind::Scene, "recording/one", NamedSceneBlob("Church"));
+        tour::PakWriter w;
+        w.AddBlob(tour::PakAssetKind::Scene, "recording/one", NamedSceneBlob("Church"));
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             texPath,
-            smvk::BuildTexturePayload(texPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
+            tour::BuildTexturePayload(texPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
         // The catalog LUT travels in the same texture VFS channel,
         // preserving the original PNG bytes instead of KTX2.
         const fs::path lutFile = tmp / "neutral.png";
@@ -885,12 +885,12 @@ void TestProjectScenes() {
         const std::vector<uint8_t> encodedPng((std::istreambuf_iterator<char>(pngIn)),
                                               std::istreambuf_iterator<char>());
         Check(!encodedPng.empty() &&
-                  w.AddBlob(smvk::PakAssetKind::Texture,
+                  w.AddBlob(tour::PakAssetKind::Texture,
                             lutPath,
-                            smvk::BuildTexturePayload(
+                            tour::BuildTexturePayload(
                                 lutPath, -1, -1, -1, -1, std::span<const uint8_t>(encodedPng))),
               "am.lut-packed-by-catalog-path");
-        w.AddBlob(smvk::PakAssetKind::Sound, wavPath, wav);
+        w.AddBlob(tour::PakAssetKind::Sound, wavPath, wav);
         // THE PER-PAK IDENTITY TABLE (the records the runtime reads —
         // the manifest's [ids] mirror is vestigial): the scene row
         // carries the cooked NAME (the id->scene join).
@@ -900,7 +900,7 @@ void TestProjectScenes() {
             {0x2002, smvk::kCatalogKindTexture, lutPath, ""},
             {0x4000, smvk::kCatalogKindSound, wavPath, ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
@@ -908,16 +908,16 @@ void TestProjectScenes() {
         f.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
     }
     {
-        smvk::PakWriter w;
-        w.AddBlob(smvk::PakAssetKind::Scene, "recording/two-a", NamedSceneBlob("Alpha"));
-        w.AddBlob(smvk::PakAssetKind::Scene, "recording/two-b", NamedSceneBlob("Beta"));
+        tour::PakWriter w;
+        w.AddBlob(tour::PakAssetKind::Scene, "recording/two-a", NamedSceneBlob("Alpha"));
+        w.AddBlob(tour::PakAssetKind::Scene, "recording/two-b", NamedSceneBlob("Beta"));
         // The scene row WITHOUT a name: the multi-scene pak refuses
         // loudly at load time (the single-scene inference has no
         // ground here — the exact refusal the battery pins).
         const std::vector<tour::PakAssetIdRow> idRows = {
             {0x1001, smvk::kCatalogKindScene, "content/scenes/two.tour", ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
@@ -1081,14 +1081,14 @@ void TestProjectScenes() {
     }
 
     // --- loads (the GPU-less offline cluster seam) ---
-    scenes.clusterLoader = [](smvk::World& world,
+    scenes.clusterLoader = [](tour::World& world,
                               smvk::ResourceManager* ctx,
-                              const smvk::PakReader& reader,
+                              const tour::PakReader& reader,
                               uint32_t sceneIndex,
-                              smvk::TextureStreamer* streamer,
+                              tour::TextureStreamer* streamer,
                               std::shared_ptr<const tour::PakImage> imagePin,
                               const smvk::ExternalTextureResolver* externalTexture,
-                              std::string& loadErr) -> smvk::WorldPage* {
+                              std::string& loadErr) -> tour::WorldPage* {
         (void)ctx;
         (void)reader;
         (void)sceneIndex;
@@ -1100,7 +1100,7 @@ void TestProjectScenes() {
         // root node + one light, registered into the world — the
         // resolve folds it into the merged scene and the light table
         // proves the fold happened.
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         ::tour::SceneLight def{};
         def.type = ::tour::SceneLight::Type::Point;
         def.intensity = 100.0f;
@@ -1108,11 +1108,11 @@ void TestProjectScenes() {
         auto handle = c->CreateLight(def);
         const int node = addNode(c->m_hierarchy, -1, 0);
         SetLight(c->m_hierarchy, uint32_t(node), handle.index());
-        smvk::WorldPage* raw = c.get();
+        tour::WorldPage* raw = c.get();
         world.RegisterPage(std::move(c));
         return raw;
     };
-    smvk::World world;
+    tour::World world;
     app::SceneHandle h1 = scenes.LoadSceneAdditive(world, nullptr, nullptr, 0x1000, err);
     Check(bool(h1) && err.empty(), "pscenes.load-additive");
     Check(scenes.LoadedSceneCount() == 1, "pscenes.count-1");
@@ -1264,14 +1264,14 @@ void TestProjectScenes() {
         const uint32_t beforeCount = scenes.LoadedSceneCount();
         const size_t beforeLights = world.lightLocations.size();
         auto workingLoader = scenes.clusterLoader;
-        scenes.clusterLoader = [](smvk::World&,
+        scenes.clusterLoader = [](tour::World&,
                                   smvk::ResourceManager*,
-                                  const smvk::PakReader&,
+                                  const tour::PakReader&,
                                   uint32_t,
-                                  smvk::TextureStreamer*,
+                                  tour::TextureStreamer*,
                                   std::shared_ptr<const tour::PakImage>,
                                   const smvk::ExternalTextureResolver*,
-                                  std::string& loadErr) -> smvk::WorldPage* {
+                                  std::string& loadErr) -> tour::WorldPage* {
             loadErr = "injected loader failure";
             return nullptr;
         };
@@ -1349,14 +1349,14 @@ void TestProjectScenes() {
 // GPU-less mesh-lane recipe: a pool mesh + its URI registration + a
 // scene node row so the world resolve folds it into meshLocations -
 // no GPU, no deserialize, the exact seam contract).
-std::unique_ptr<smvk::WorldPage> MeshFamilyCluster(const std::string& uri) {
-    auto c = std::make_unique<smvk::WorldPage>(nullptr);
-    smvk::StaticMesh m{};
+std::unique_ptr<tour::WorldPage> MeshFamilyCluster(const std::string& uri) {
+    auto c = std::make_unique<tour::WorldPage>(nullptr);
+    tour::StaticMesh m{};
     m.geometry.vertexCount = 3;
     m.geometry.indexCount = 3;
     m.geometry.aabbMin = glm::vec3(-1.0f);
     m.geometry.aabbMax = glm::vec3(1.0f);
-    m.geometry.surfaces.push_back(smvk::Surface{0, 3, 0});
+    m.geometry.surfaces.push_back(tour::Surface{0, 3, 0});
     const auto h = c->staticMeshes.create(std::move(m));
     c->RegisterMeshUri(uri, h);
     const int node = addNode(c->m_hierarchy, -1, 0);
@@ -1390,11 +1390,11 @@ void TestAssetManager() {
         // envelope).
         const std::vector<uint8_t> ktx = {
             0xAB, 'K', 'T', 'X', ' ', '2', '0', 0x0D, 0x0A, 1, 2, 3, 4, 5};
-        smvk::PakWriter w;
+        tour::PakWriter w;
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             texPath,
-            smvk::BuildTexturePayload(texPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
+            tour::BuildTexturePayload(texPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx)));
         // The catalog LUT travels in the same texture VFS channel,
         // preserving the original PNG bytes instead of KTX2 (the
         // am.lut-* checks below load it back through World::LoadLut).
@@ -1407,16 +1407,16 @@ void TestAssetManager() {
             const std::vector<uint8_t> encodedPng((std::istreambuf_iterator<char>(pngIn)),
                                                   std::istreambuf_iterator<char>());
             Check(!encodedPng.empty() &&
-                      w.AddBlob(smvk::PakAssetKind::Texture,
+                      w.AddBlob(tour::PakAssetKind::Texture,
                                 lutPath,
-                                smvk::BuildTexturePayload(
+                                tour::BuildTexturePayload(
                                     lutPath, -1, -1, -1, -1, std::span<const uint8_t>(encodedPng))),
                   "am.lut-packed-by-catalog-path");
         }
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             "content/gi/day.givolumemanifest",
-            smvk::BuildTexturePayload(
+            tour::BuildTexturePayload(
                 "content/gi/day.givolumemanifest",
                 -1,
                 -1,
@@ -1431,22 +1431,22 @@ void TestAssetManager() {
         // TOC paths are the join. The GHOST family carries blobs + an
         // [ids] row but NO plan entry - the join must refuse loudly
         // (a version skew - recook), never a silent empty.
-        w.AddBlob(smvk::PakAssetKind::Scene, "recording/one", NamedSceneBlob("Meshes"));
-        w.AddBlob(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0", {1, 2, 3, 4});
-        w.AddBlob(smvk::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1", {5, 6, 7, 8});
-        w.AddBlob(smvk::PakAssetKind::Mesh, rockFamily + "#mesh.0/prim.0", {9, 10, 11, 12});
+        w.AddBlob(tour::PakAssetKind::Scene, "recording/one", NamedSceneBlob("Meshes"));
+        w.AddBlob(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0", {1, 2, 3, 4});
+        w.AddBlob(tour::PakAssetKind::Mesh, treeFamily + "#mesh.0/prim.0/lod1", {5, 6, 7, 8});
+        w.AddBlob(tour::PakAssetKind::Mesh, rockFamily + "#mesh.0/prim.0", {9, 10, 11, 12});
         w.AddBlob(
-            smvk::PakAssetKind::Mesh, "content/models/ghost.geometry#mesh.0/prim.0", {13, 14});
+            tour::PakAssetKind::Mesh, "content/models/ghost.geometry#mesh.0/prim.0", {13, 14});
         // SMP8: the cooked mesh plan (the family -> member join the
         // runtime reads - never a TOC string scan).
         {
-            std::vector<smvk::PakMeshPlanFamily> plan = {
+            std::vector<tour::PakMeshPlanFamily> plan = {
                 {treeFamily,
                  {{treeFamily + "#mesh.0/prim.0", 0}, {treeFamily + "#mesh.0/prim.0/lod1", 1}}},
                 {rockFamily, {{rockFamily + "#mesh.0/prim.0", 0}}},
             };
             w.AddBlob(
-                smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+                tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
         }
         // THE PER-PAK IDENTITY TABLE (the records the runtime reads —
         // the manifest's [ids] mirror is vestigial): the scene row
@@ -1461,7 +1461,7 @@ void TestAssetManager() {
             {0x3002, smvk::kCatalogKindMesh, "content/models/ghost.geometry", ""},
             {0x6000, smvk::kCatalogKindGi, "content/gi/day.givolumemanifest", ""},
         };
-        w.AddBlob(smvk::PakAssetKind::Identity,
+        w.AddBlob(tour::PakAssetKind::Identity,
                   tour::kPakAssetIdsPath,
                   tour::WriteAssetIdsBlob(idRows));
         const std::vector<uint8_t> image = w.Finalize();
@@ -1497,7 +1497,7 @@ void TestAssetManager() {
     // Runtime-owned service: no AssetManager in gameplay code. Mirror
     // PakApp's World-source setup and verify the World facade works.
     {
-        auto gameWorld = std::make_unique<smvk::World>();
+        auto gameWorld = std::make_unique<tour::World>();
         auto service = std::make_shared<app::AssetManager>(*rtOpt, *gameWorld, nullptr, nullptr);
         gameWorld->OwnGameAssets(std::move(service));
         Check(gameWorld->HasAssetService(), "am.world-internal-assets-installed");
@@ -1508,7 +1508,7 @@ void TestAssetManager() {
         // The service is destroyed first, while the World is alive.
         gameWorld.reset();
     }
-    smvk::World world;
+    tour::World world;
     app::AssetManager assets(*rtOpt, world, nullptr, nullptr);
     // ---- the GI lane ----
     {
@@ -1588,14 +1588,14 @@ void TestAssetManager() {
         Check(scenes.Valid(), "am.mesh-scenes-ctor");
         // The scene loader builds a mesh-carrying cluster per instance
         // (the pscenes GPU-less seam recipe + one mesh family row).
-        scenes.clusterLoader = [](smvk::World& w,
+        scenes.clusterLoader = [](tour::World& w,
                                   smvk::ResourceManager* ctx,
-                                  const smvk::PakReader& reader,
+                                  const tour::PakReader& reader,
                                   uint32_t sceneIndex,
-                                  smvk::TextureStreamer* streamer,
+                                  tour::TextureStreamer* streamer,
                                   std::shared_ptr<const tour::PakImage> imagePin,
                                   const smvk::ExternalTextureResolver* externalTexture,
-                                  std::string& loadErr) -> smvk::WorldPage* {
+                                  std::string& loadErr) -> tour::WorldPage* {
             (void)ctx;
             (void)reader;
             (void)sceneIndex;
@@ -1604,7 +1604,7 @@ void TestAssetManager() {
             (void)externalTexture;
             (void)loadErr;
             auto c = MeshFamilyCluster("content/models/tree.geometry#mesh.0/prim.0");
-            smvk::WorldPage* raw = c.get();
+            tour::WorldPage* raw = c.get();
             w.RegisterPage(std::move(c));
             return raw;
         };
@@ -1617,10 +1617,10 @@ void TestAssetManager() {
         // world-cluster search - the load seam must never run: an
         // already-loaded scene IS the carrier).
         bool seamRan = false;
-        assets.Store().clusterSource = [&seamRan](smvk::World&,
-                                                  const smvk::PakReader&,
+        assets.Store().clusterSource = [&seamRan](tour::World&,
+                                                  const tour::PakReader&,
                                                   uint32_t,
-                                                  std::string&) -> smvk::WorldPage* {
+                                                  std::string&) -> tour::WorldPage* {
             seamRan = true;
             return nullptr;
         };
@@ -1729,16 +1729,16 @@ void TestAssetManager() {
     // with the handle.
     {
         int seamCalls = 0;
-        assets.Store().clusterSource = [&seamCalls](smvk::World& w,
-                                                    const smvk::PakReader& reader,
+        assets.Store().clusterSource = [&seamCalls](tour::World& w,
+                                                    const tour::PakReader& reader,
                                                     uint32_t sceneIndex,
-                                                    std::string& seamErr) -> smvk::WorldPage* {
+                                                    std::string& seamErr) -> tour::WorldPage* {
             (void)reader;
             (void)sceneIndex;
             (void)seamErr;
             ++seamCalls;
             auto c = MeshFamilyCluster("content/models/rock.geometry#mesh.0/prim.0");
-            smvk::WorldPage* raw = c.get();
+            tour::WorldPage* raw = c.get();
             w.RegisterPage(std::move(c));
             return raw;
         };
@@ -1808,8 +1808,8 @@ void TestAssetManager() {
         std::shared_ptr<smvk::PakPager> pager = rt.OpenPakPager("one.pak", perr);
         Check(pager != nullptr, "planlane.pager-opens");
         const std::string names[1] = {"one.pak"};
-        const std::string fps[1] = {smvk::PakLayoutFingerprint(pager->Reader())};
-        const std::string hash = smvk::FoldPakLayouts(names, fps, 1);
+        const std::string fps[1] = {tour::PakLayoutFingerprint(pager->Reader())};
+        const std::string hash = tour::FoldPakLayouts(names, fps, 1);
         std::string gerr;
         Check(rt.AttachCompiledPlans(1, hash.c_str(), gerr) && gerr.empty(),
               "planlane.gate-matches");
@@ -1824,13 +1824,13 @@ void TestAssetManager() {
         // plan; the CONSTANT carries it in the real game).
         uint32_t treeBaseSlot = UINT32_MAX;
         {
-            std::vector<smvk::PakMeshPlanMember> members;
+            std::vector<tour::PakMeshPlanMember> members;
             std::string merr;
             Check(pager->Reader().MeshPlanFamily(treeFamily, members, merr) && !members.empty(),
                   "planlane.family-resolves");
-            for (const smvk::PakMeshPlanMember& m : members)
+            for (const tour::PakMeshPlanMember& m : members)
                 if (m.lodIndex == 0) {
-                    if (const auto* e = pager->Reader().Find(smvk::PakAssetKind::Mesh, m.tocPath))
+                    if (const auto* e = pager->Reader().Find(tour::PakAssetKind::Mesh, m.tocPath))
                         treeBaseSlot = e->slot;
                     break;
                 }
@@ -1841,16 +1841,16 @@ void TestAssetManager() {
             // goes through the SAME seam as the catalog lane (this
             // block's source builds the TREE family — the seam
             // battery's rock source is spent).
-            assets.Store().clusterSource = [](smvk::World& w,
-                                              const smvk::PakReader&,
+            assets.Store().clusterSource = [](tour::World& w,
+                                              const tour::PakReader&,
                                               uint32_t,
-                                              std::string&) -> smvk::WorldPage* {
+                                              std::string&) -> tour::WorldPage* {
                 auto c = MeshFamilyCluster("content/models/tree.geometry#mesh.0/prim.0");
-                smvk::WorldPage* raw = c.get();
+                tour::WorldPage* raw = c.get();
                 w.RegisterPage(std::move(c));
                 return raw;
             };
-            const smvk::MeshPlanRef treePlan{0u, treeBaseSlot, treeFamily.c_str()};
+            const tour::MeshPlanRef treePlan{0u, treeBaseSlot, treeFamily.c_str()};
             std::string lerr;
             const app::MeshHandle byPlan = assets.LoadMeshByPlan(treePlan, lerr);
             Check(bool(byPlan) && lerr.empty(), "planlane.load-by-plan");
@@ -1867,18 +1867,18 @@ void TestAssetManager() {
             // entry (a MESH slot, but not the plan's family) - the
             // per-asset fail-closed contract.
             uint32_t ghostSlot = UINT32_MAX;
-            if (const auto* e = pager->Reader().Find(smvk::PakAssetKind::Mesh,
+            if (const auto* e = pager->Reader().Find(tour::PakAssetKind::Mesh,
                                                      "content/models/ghost.geometry#mesh.0/prim.0"))
                 ghostSlot = e->slot;
             if (ghostSlot != UINT32_MAX) {
-                const smvk::MeshPlanRef wrong{0u, ghostSlot, treeFamily.c_str()};
+                const tour::MeshPlanRef wrong{0u, ghostSlot, treeFamily.c_str()};
                 std::string werr;
                 Check(!assets.LoadMeshByPlan(wrong, werr) &&
                           werr.find("never a dynamic fallback") != std::string::npos,
                       "planlane.wrong-slot-fails-closed");
             }
             // A bad pak index refuses loudly.
-            const smvk::MeshPlanRef badPak{9u, treeBaseSlot, treeFamily.c_str()};
+            const tour::MeshPlanRef badPak{9u, treeBaseSlot, treeFamily.c_str()};
             std::string berr;
             Check(!assets.LoadMeshByPlan(badPak, berr) &&
                       berr.find("version skew") != std::string::npos,
@@ -1895,9 +1895,9 @@ void TestAssetManager() {
 // re-parenting UnregisterPage pulls a parked cluster back out.
 // ---------------------------------------------------------------------------
 void TestWorldRetention() {
-    smvk::World world;
+    tour::World world;
     const auto mkCluster = [] {
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         ::tour::SceneLight def{};
         def.type = ::tour::SceneLight::Type::Point;
         def.intensity = 100.0f;
@@ -1907,8 +1907,8 @@ void TestWorldRetention() {
         SetLight(c->m_hierarchy, uint32_t(node), h.index());
         return c;
     };
-    smvk::WorldPage* a = nullptr;
-    smvk::WorldPage* b = nullptr;
+    tour::WorldPage* a = nullptr;
+    tour::WorldPage* b = nullptr;
     {
         auto ca = mkCluster();
         auto cb = mkCluster();
@@ -1945,7 +1945,7 @@ void TestWorldRetention() {
     Check(world.RetainPage(*b) && b->assetRefs == 1, "wretain.retain-for-reparent");
     world.UnloadCluster(*b);
     Check(world.retainedPages.size() == 1, "wretain.park-for-reparent");
-    std::unique_ptr<smvk::WorldPage> detached = world.UnregisterPage(*b);
+    std::unique_ptr<tour::WorldPage> detached = world.UnregisterPage(*b);
     Check(bool(detached) && detached.get() == b && world.retainedPages.empty(),
           "wretain.unregister-pulled-from-retained");
     // The re-parenting holder owns the detached cluster now; its ref

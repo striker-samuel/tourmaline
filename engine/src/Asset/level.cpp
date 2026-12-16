@@ -133,13 +133,13 @@ bool ParseLevelBlob(std::span<const uint8_t> blob, LevelBlob& out) {
     if (!c.ok || subCount > 4096)
         return false;
     // Pass 1: kind/key columns.
-    std::vector<PakAssetKind> kinds(subCount);
+    std::vector<::tour::PakAssetKind> kinds(subCount);
     std::vector<std::string> keys(subCount);
     for (uint32_t i = 0; i < subCount; ++i) {
         const uint32_t kind = c.u32();
-        if (!tour::IsPakAssetKind(PakAssetKind(kind)))
+        if (!tour::IsPakAssetKind(::tour::PakAssetKind(kind)))
             return false; // unknown kind: fail closed (recook)
-        kinds[i] = PakAssetKind(kind);
+        kinds[i] = ::tour::PakAssetKind(kind);
         keys[i] = c.str();
     }
     // Pass 2: offset/size columns.
@@ -172,8 +172,8 @@ bool ParseLevelBlob(std::span<const uint8_t> blob, LevelBlob& out) {
     return true;
 }
 
-std::vector<const PakTocEntry*> ListPakLevels(const PakReader& reader) {
-    return reader.BlobsOfKind(PakAssetKind::Level);
+std::vector<const ::tour::PakTocEntry*> ListPakLevels(const ::tour::PakReader& reader) {
+    return reader.BlobsOfKind(::tour::PakAssetKind::Level);
 }
 
 } // namespace smvk

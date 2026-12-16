@@ -51,7 +51,7 @@ std::string EditorApp::CreateCookAsset(bool gi, const std::string& dir) {
     std::string scene;
     if (!SceneEmpty())
         scene = SceneIdForHost();
-    const std::string guid = smvk::tour::GenerateUuid();
+    const std::string guid = tour::GenerateUuid();
     std::string werr;
     bool ok = false;
     if (gi) {
@@ -140,7 +140,7 @@ std::string EditorApp::CreateCubemapAsset(const std::string& dir) {
     if (!SceneEmpty())
         scene = SceneIdForHost();
     smvk::cook::CubemapAsset a = smvk::cook::DefaultCubemapAsset(path.stem().string(), scene);
-    a.guid = smvk::tour::GenerateUuid();
+    a.guid = tour::GenerateUuid();
     a.size = ExportCfg().cubemapSize;
     a.rays = ExportCfg().cubemapRays;
     a.capture = scene; // capture sets are NAMELESS (scene stem)
@@ -197,7 +197,7 @@ std::string EditorApp::CreateGivolumeAsset(const std::string& dir, uint32_t node
     }
     smvk::cook::GivolumeAsset a =
         smvk::cook::DefaultGivolumeAsset(path.stem().string(), scene, useNode);
-    a.guid = smvk::tour::GenerateUuid();
+    a.guid = tour::GenerateUuid();
     a.priority = priority;
     std::string werr;
     if (!smvk::cook::SaveGivolumeAsset(path.generic_string(), a, werr)) {
@@ -252,8 +252,8 @@ void EditorApp::RecordBakeAssetsFromCook() {
     // old artifacts were already deleted BY RECORD (the bake owner's
     // stamp did it — nothing left to derive here, no stems anywhere).
     const std::string worldBlob = [&] {
-        for (const smvk::tour::GiAssetCmd& ga : m_giAssets)
-            if (ga.kind == smvk::tour::GiAssetCmd::Kind::World)
+        for (const tour::GiAssetCmd& ga : m_giAssets)
+            if (ga.kind == tour::GiAssetCmd::Kind::World)
                 return ga.source;
         return std::string();
     }();
@@ -298,7 +298,7 @@ void EditorApp::RecordBakeAssetsFromCook() {
         // Fresh mint: <content>/<scene>.gicook (suffixed until free).
         if (fresh) {
             a = smvk::cook::DefaultGiCookAsset(scene, scene);
-            a.guid = smvk::tour::GenerateUuid();
+            a.guid = tour::GenerateUuid();
             for (int i = 0; i < 10000; ++i) {
                 const std::string stem = scene + (i == 0 ? std::string() : std::to_string(i));
                 const fs::path p = fs::path(contentDir) / (stem + smvk::cook::kGiCookExt);
@@ -385,7 +385,7 @@ void EditorApp::RecordBakeAssetsFromCook() {
                 cmFresh = false;
             else {
                 cm = smvk::cook::DefaultCubemapAsset(scene, scene);
-                cm.guid = smvk::tour::GenerateUuid();
+                cm.guid = tour::GenerateUuid();
             }
         }
         cm.scene = scene;
@@ -436,7 +436,7 @@ void EditorApp::RecordBakeAssetsFromCook() {
                     cvFresh = false;
                 else {
                     cv = smvk::cook::DefaultGivolumeAsset(stem, scene, node);
-                    cv.guid = smvk::tour::GenerateUuid();
+                    cv.guid = tour::GenerateUuid();
                 }
             }
             cv.scene = scene;

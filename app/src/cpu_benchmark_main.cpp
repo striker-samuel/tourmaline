@@ -20,7 +20,7 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 using Ns = std::chrono::nanoseconds;
-using smvk::World;
+using tour::World;
 
 int Integer(const char* str, int min, int max) {
     const std::string text(str);
@@ -74,8 +74,8 @@ FrameStats RunFrame(const World& world, const Config& config, int frame) {
     std::vector<uint32_t> pushed;
     pushed.reserve(4096);
     const auto start = Clock::now();
-    const auto mask = smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                      smvk::IteratorFlagBit_StaticVertexFmt;
+    const auto mask = tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                      tour::IteratorFlagBit_StaticVertexFmt;
     world.forEachRenderItem(mask, [&](const World::RenderItem& item) {
         ++stats.processed;
         if (item.material == World::kInvalidIndex)
@@ -164,15 +164,15 @@ int main(int argc, char** argv) {
             item.node = static_cast<tour::NodeId>(i);
             item.mesh = static_cast<uint32_t>(i % 128);
             item.material = static_cast<uint32_t>(i % 32);
-            item.flags = smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                         smvk::IteratorFlagBit_StaticVertexFmt;
+            item.flags = tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                         tour::IteratorFlagBit_StaticVertexFmt;
             world.drawItems.push_back(item);
             world.itemFlags.push_back(item.flags);
         }
 
         // Prime the real lazy World::ItemIndicesFor list outside measurement.
-        (void)world.ItemIndicesFor(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                                   smvk::IteratorFlagBit_StaticVertexFmt);
+        (void)world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                                   tour::IteratorFlagBit_StaticVertexFmt);
         FrameStats total;
         for (int i = -cfg.warmup; i < cfg.frames; ++i) {
             const FrameStats frame = RunFrame(world, cfg, std::max(0, i));

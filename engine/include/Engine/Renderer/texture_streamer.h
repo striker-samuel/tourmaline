@@ -319,8 +319,4 @@ class TextureStreamer {
 // the editor's stats panels, the cooker's digest parity) compiling
 // through the consumer migration. Retire as call sites move.
 namespace smvk {
-using ::tour::TextureStreamEntryDebug;
-using ::tour::TextureStreamer;
-using ::tour::TextureStreamerConfig;
-using ::tour::TextureStreamingStats;
 } // namespace smvk

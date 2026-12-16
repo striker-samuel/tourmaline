@@ -16,7 +16,7 @@ namespace tour::worldfields {
 // clamp to [0, 65504]; the convention outlived the .sggi dense layer
 // that first introduced it).
 static inline uint16_t PackHalfClamped(float v) {
-    return smvk::gi::PackHalf(std::min(std::max(v, 0.0f), 65504.0f));
+    return tour::PackHalf(std::min(std::max(v, 0.0f), 65504.0f));
 }
 
 size_t Bc4EncodeBrick(const uint8_t* storedTexels,
@@ -136,9 +136,9 @@ size_t Bc6hEncodeBrick(const uint16_t* halves,
                         // [0, 65504] — BC6H-UF is unsigned).
                         const uint16_t* texel =
                             &slice[(size_t(by * 4 + y) * storedSize + (bx * 4 + x)) * 3];
-                        const float r = smvk::gi::UnpackHalf(texel[0]);
-                        const float g = smvk::gi::UnpackHalf(texel[1]);
-                        const float b = smvk::gi::UnpackHalf(texel[2]);
+                        const float r = tour::UnpackHalf(texel[0]);
+                        const float g = tour::UnpackHalf(texel[1]);
+                        const float b = tour::UnpackHalf(texel[2]);
                         block[y * 4 + x] = DirectX::XMVectorSet(r, g, b, 1.0f);
                     }
                 DirectX::D3DXEncodeBC6HU(sliceOut + (size_t(by) * blocksX + bx) * 16u, block, 0);

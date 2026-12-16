@@ -741,7 +741,7 @@ void EditorApp::DrawWorldMapPanel() {
         for (uint32_t tz = 0; tz < data->tilesZ; ++tz)
             for (uint32_t tx = 0; tx < data->tilesX; ++tx) {
                 uint32_t x0, x1, z0, z1;
-                smvk::placement::TerrainTileRange(*data, tx, tz, x0, x1, z0, z1);
+                tour::TerrainTileRange(*data, tx, tz, x0, x1, z0, z1);
                 draw->AddRect(toPixel(p->origin + glm::vec2(x0 * step, z0 * step)),
                               toPixel(p->origin + glm::vec2(x1 * step, z1 * step)),
                               IM_COL32(240, 203, 113, 220));
@@ -1288,8 +1288,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // full-width horizontal bucket graph pinned to the bottom of the
     // screen, drawn last so it sits on top of the panels/docks. Zero cost
     // while disabled: one flag check.
-    if (smvk::profiler::FrameHistogramEnabled())
-        smvk::profiler::DrawFrameHistogramUi();
+    if (tour::profiler::FrameHistogramEnabled())
+        tour::profiler::DrawFrameHistogramUi();
     DrawCommandPalette();
 }
 
@@ -2328,7 +2328,7 @@ void EditorApp::DrawMenuBar() {
         // separate full-width bottom strip drawn at the end of DrawUI.
         // Zero cost while disabled.
         if (ImGui::MenuItem(
-                "Frame-time histogram", nullptr, smvk::profiler::FrameHistogramEnabled()))
+                "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
             ModalFrameHistogramToggle();
         ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
                               " frames): a full-width horizontal bucket graph pinned to the"

@@ -168,14 +168,14 @@ void EditorApp::DrawInspector() {
         }
     }
     const std::string nodeName = ::tour::getNodeName(scene, int(node));
-    for (const auto& entry : {std::pair{smvk::tour::OverrideAttr::Visibility, "Visibility"},
-                              {smvk::tour::OverrideAttr::Material, "Material"},
-                              {smvk::tour::OverrideAttr::Lightmap, "Bake lightmaps"},
-                              {smvk::tour::OverrideAttr::NoLightmap, "Exclude lightmaps"},
-                              {smvk::tour::OverrideAttr::DitherCloseup, "Dither closeup"},
-                              {smvk::tour::OverrideAttr::Static, "Static"},
-                              {smvk::tour::OverrideAttr::VolumetricShadow, "Volumetric shadow"},
-                              {smvk::tour::OverrideAttr::IgnoreSdfBake, "Ignore SDF bake"}}) {
+    for (const auto& entry : {std::pair{tour::OverrideAttr::Visibility, "Visibility"},
+                              {tour::OverrideAttr::Material, "Material"},
+                              {tour::OverrideAttr::Lightmap, "Bake lightmaps"},
+                              {tour::OverrideAttr::NoLightmap, "Exclude lightmaps"},
+                              {tour::OverrideAttr::DitherCloseup, "Dither closeup"},
+                              {tour::OverrideAttr::Static, "Static"},
+                              {tour::OverrideAttr::VolumetricShadow, "Volumetric shadow"},
+                              {tour::OverrideAttr::IgnoreSdfBake, "Ignore SDF bake"}}) {
         if (LastWideRuleFor(entry.first, nodeName))
             mark(entry.second, 2);
     }
@@ -747,9 +747,9 @@ void EditorApp::DrawInspector() {
             c.beforeFlag = visible;
             Do(c);
         }
-        if (HasLocalOverride(node, smvk::tour::OverrideAttr::Visibility)) {
+        if (HasLocalOverride(node, tour::OverrideAttr::Visibility)) {
             if (ImGui::SmallButton("Clear local visibility override"))
-                ClearLocalOverrides(node, smvk::tour::OverrideAttr::Visibility);
+                ClearLocalOverrides(node, tour::OverrideAttr::Visibility);
         }
     }
 

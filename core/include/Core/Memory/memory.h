@@ -85,14 +85,4 @@ template <typename T, typename... Args> [[nodiscard]] LinearPtr<T> MakeProcess(A
 // aliases keep the existing call sites compiling through the consumer
 // migration. RETIRE them as call sites move to tour::mem.
 namespace smvk::mem {
-using ::tour::DumpStats;
-using ::tour::FrameAllocator;
-using ::tour::InitMemory;
-using ::tour::LinearDeleter;
-using ::tour::LinearPtr;
-using ::tour::MakeLinear;
-using ::tour::MakeProcess;
-using ::tour::ProcessAllocator;
-using ::tour::ShutdownMemory;
-using ::tour::TransientAllocator;
 } // namespace smvk::mem

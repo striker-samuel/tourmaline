@@ -25,11 +25,11 @@ namespace tour {
 // Reads + deserializes the cooked baked placement blob for a .geometry family.
 // Returns false when the pak carries no baked placement for that family (the
 // scene had no PointInstancer) or the blob is malformed.
-[[nodiscard]] inline bool LoadBakedPlacementFromPak(const smvk::PakReader& reader,
+[[nodiscard]] inline bool LoadBakedPlacementFromPak(const tour::PakReader& reader,
                                                     const std::string& familyPath,
                                                     BakedPlacementCooked& out) {
     const auto* entry =
-        reader.Find(smvk::PakAssetKind::BakedPlacement, BakedPlacementSidecarPath(familyPath));
+        reader.Find(tour::PakAssetKind::BakedPlacement, BakedPlacementSidecarPath(familyPath));
     if (!entry)
         return false;
     try {
@@ -43,6 +43,4 @@ namespace tour {
 } // namespace tour
 
 namespace smvk::placement {
-using ::tour::BakedPlacementSidecarPath;
-using ::tour::LoadBakedPlacementFromPak;
 } // namespace smvk::placement

@@ -64,10 +64,4 @@ float ValueNoise2D(float x, float z, uint64_t seed);
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::AcceptCandidate;
-using ::tour::EvaluateProgram;
-using ::tour::QuantizeDensity;
-using ::tour::UniformScaleFromId;
-using ::tour::ValueNoise2D;
-using ::tour::YawFromId;
 } // namespace smvk::placement

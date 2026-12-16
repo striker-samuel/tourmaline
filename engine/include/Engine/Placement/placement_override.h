@@ -165,11 +165,4 @@ size_t ApplyExclusions(std::vector<RenderInstance>& instances,
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::ApplyExclusions;
-using ::tour::ExclusionDisc;
-using ::tour::NodeOverride;
-using ::tour::OverrideLayer;
-using ::tour::OverrideScope;
-using ::tour::PlacementOverride;
-using ::tour::StableIDHash;
 } // namespace smvk::placement

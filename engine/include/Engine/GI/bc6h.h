@@ -38,6 +38,4 @@ void Bc6hDecodeImage(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<
 // existing call sites compiling through the consumer migration.
 namespace smvk {} // namespace smvk
 namespace smvk::gi {
-using ::tour::Bc6hDecodeImage;
-using ::tour::Bc6hEncodeImage;
 } // namespace smvk::gi

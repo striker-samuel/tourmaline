@@ -86,10 +86,10 @@ bool BuildSphere(ResourceManager& ctx, ProbeBallVisual& v) {
     // function declaration — the most vexing parse; same as terrain.cpp.)
     const size_t vertCountSz = size_t(verts);
     const size_t idxCountSz = size_t(tris) * 3u;
-    std::vector<TerrainVertex> vertices(vertCountSz);
+    std::vector<::tour::TerrainVertex> vertices(vertCountSz);
     std::vector<uint32_t> indices(idxCountSz);
     {
-        TerrainVertex* out = vertices.data();
+        ::tour::TerrainVertex* out = vertices.data();
         for (int j = 0; j <= kStacks; ++j) {
             const float phi = kPi * float(j) / float(kStacks);
             const float sinPhi = std::sin(phi);
@@ -97,12 +97,12 @@ bool BuildSphere(ResourceManager& ctx, ProbeBallVisual& v) {
             for (int i = 0; i <= kSlices; ++i) {
                 const float theta = 2.0f * kPi * float(i) / float(kSlices);
                 const glm::vec3 n(sinPhi * std::cos(theta), cosPhi, sinPhi * std::sin(theta));
-                TerrainVertexSrc src{};
+                ::tour::TerrainVertexSrc src{};
                 src.pos = n;
                 src.normal = n;
                 src.tangent = glm::vec3(1.0f, 0.0f, 0.0f);
                 src.color = glm::vec4(1.0f);
-                PackTerrainVertex(src, *out);
+                ::tour::PackTerrainVertex(src, *out);
                 ++out;
             }
         }
@@ -137,7 +137,7 @@ bool BuildSphere(ResourceManager& ctx, ProbeBallVisual& v) {
     }
 
     v.sphereVB = ctx.CreateBuffer(
-        sizeof(TerrainVertex) * size_t(verts), BufferType_Vertex, "probe ball sphere");
+        sizeof(::tour::TerrainVertex) * size_t(verts), BufferType_Vertex, "probe ball sphere");
     v.sphereIB = ctx.CreateBuffer(
         sizeof(uint32_t) * size_t(tris) * 3u, BufferType_Index, "probe ball indices");
     if (v.sphereVB.empty() || v.sphereIB.empty()) {
@@ -148,7 +148,7 @@ bool BuildSphere(ResourceManager& ctx, ProbeBallVisual& v) {
     }
     ctx.UploadDataToBuffer(v.sphereVB,
                            vertices.data(),
-                           sizeof(TerrainVertex) * size_t(verts),
+                           sizeof(::tour::TerrainVertex) * size_t(verts),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
                            0,
@@ -175,10 +175,10 @@ bool ProbeBallVisual::Ensure(ResourceManager& ctx) {
     try {
         if (vsModule.empty())
             vsModule =
-                ctx.CreateShaderModule(smvk::shaders::Read(kProbeBallVsPath), "probeBallVert");
+                ctx.CreateShaderModule(tour::Read(kProbeBallVsPath), "probeBallVert");
         if (psModule.empty())
             psModule =
-                ctx.CreateShaderModule(smvk::shaders::Read(kProbeBallPsPath), "probeBallFrag");
+                ctx.CreateShaderModule(tour::Read(kProbeBallPsPath), "probeBallFrag");
     } catch (...) {
         ok = false;
     }

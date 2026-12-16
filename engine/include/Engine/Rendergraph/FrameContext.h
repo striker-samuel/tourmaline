@@ -60,7 +60,7 @@ struct AppFrameContext : public smvk::FrameContext {
     // lodInputs.frameId; all passes therefore observe identical per-node
     // decisions within a frame.
     bool lodEnabled = false;
-    smvk::LodFrameInputs lodInputs{};
+    tour::LodFrameInputs lodInputs{};
     // Shader LODs: the Main pass draws instances whose selected level
     // shades vertex-lit (see World::UseVertexLitShaderAt) with the cheap
     // program (direct leg); the gfx filter excludes them from the

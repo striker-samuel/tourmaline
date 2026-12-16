@@ -41,7 +41,7 @@ int main() {
     for (int v = 0; v < 4; ++v)
         g.positions[v].pos = glm::vec3(float(v & 1), float((v >> 1) & 1), 0.0f);
     g.indices = {0, 1, 2, 2, 1, 3};
-    g.surfaces.push_back(smvk::Surface{0, 6, 0});
+    g.surfaces.push_back(tour::Surface{0, 6, 0});
     g.aabbMin = glm::vec3(0.0f);
     g.aabbMax = glm::vec3(1.0f);
     g.uriFragment = "mesh.0/prim.0";
@@ -86,7 +86,7 @@ int main() {
     pg.positions.resize(3);
     pg.shading.resize(3);
     pg.indices = {0, 1, 2};
-    pg.surfaces.push_back(smvk::Surface{0, 3, 0});
+    pg.surfaces.push_back(tour::Surface{0, 3, 0});
     pg.aabbMin = glm::vec3(0.0f);
     pg.aabbMax = glm::vec3(1.0f);
     plain.geometry.push_back(pg);
@@ -127,9 +127,9 @@ int main() {
     // ---- sparse cluster registration (offline, GPU-free) ----------------
     // Only a SMALL subset of meshes carry a proxy; the rest resolve to null.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
-        smvk::MeshData base{};
+        tour::MeshData base{};
         base.vertices.resize(3);
         base.vertices[0].pos = glm::vec3(0, 0, 0);
         base.vertices[1].pos = glm::vec3(1, 0, 0);
@@ -139,7 +139,7 @@ int main() {
         base.aabbMax = glm::vec3(1);
         const auto baseH = cluster->UploadMesh(base);
 
-        smvk::MeshData proxy{};
+        tour::MeshData proxy{};
         proxy.vertices.resize(4); // proxy soup: 4 verts, 2 tris
         proxy.indices = {0, 1, 2, 2, 1, 3};
         proxy.aabbMin = glm::vec3(0);
@@ -150,13 +150,13 @@ int main() {
         Check(cluster->GetImpostorProxy(baseH) == nullptr, "proxy.cluster.none");
 
         cluster->RegisterImpostorProxy(baseH, proxyH);
-        const smvk::ImpostorProxy* entry = cluster->GetImpostorProxy(baseH);
+        const tour::ImpostorProxy* entry = cluster->GetImpostorProxy(baseH);
         Check(entry != nullptr, "proxy.cluster.registered");
         Check(entry->indexCount == 6, "proxy.cluster.index-count");
         Check(entry->vertexCount == 4, "proxy.cluster.vertex-count");
 
         // A different mesh still has no proxy (sparse).
-        smvk::MeshData other{};
+        tour::MeshData other{};
         other.vertices.resize(3);
         other.indices = {0, 1, 2};
         other.aabbMin = glm::vec3(0);

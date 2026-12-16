@@ -51,7 +51,7 @@ void Check(bool cond, const char* name) {
 // (the honest route: a later ResolveAndFixup folds them into the merged
 // world — the cluster-scene light table stores the CLUSTER-LOCAL pool
 // index, the resolve remap rewrites it to the world lightLocations index).
-smvk::WorldPageLightHandle AddLight(smvk::WorldPage& cl, const char* name, float intensity) {
+tour::WorldPageLightHandle AddLight(tour::WorldPage& cl, const char* name, float intensity) {
     ::tour::SceneLight def{};
     def.type = ::tour::SceneLight::Type::Point;
     def.intensity = intensity;
@@ -63,7 +63,7 @@ smvk::WorldPageLightHandle AddLight(smvk::WorldPage& cl, const char* name, float
 }
 
 // True when any world light location points into `cluster`.
-bool WorldHasLightFrom(const smvk::World& w, const smvk::WorldPage* cluster) {
+bool WorldHasLightFrom(const tour::World& w, const tour::WorldPage* cluster) {
     for (const auto& loc : w.lightLocations)
         if (loc.cluster == cluster)
             return true;
@@ -71,20 +71,20 @@ bool WorldHasLightFrom(const smvk::World& w, const smvk::WorldPage* cluster) {
 }
 
 void TestUnloadAndDynamicCluster() {
-    smvk::World w;
+    tour::World w;
 
     // Two "pak" clusters, each carrying one light.
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
-    smvk::WorldPage* ap = a.get();
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
+    tour::WorldPage* ap = a.get();
     AddLight(*a, "a_light", 100.0f);
     w.RegisterPage(std::move(a));
-    auto b = std::make_unique<smvk::WorldPage>(nullptr);
-    smvk::WorldPage* bp = b.get();
+    auto b = std::make_unique<tour::WorldPage>(nullptr);
+    tour::WorldPage* bp = b.get();
     AddLight(*b, "b_light", 200.0f);
     w.RegisterPage(std::move(b));
 
     // A runtime-created entity in the dynamic cluster.
-    smvk::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
+    tour::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
     Check(dyn.isDynamic, "dyn.flag");
     AddLight(dyn, "dyn_light", 300.0f);
 
@@ -129,14 +129,14 @@ void TestUnloadAndDynamicCluster() {
     Check(w.pages.size() == 1, "unregister.dyn.count.intact");
 }
 
-// Runtime audio-source entities (the gameplay-handle surface —
-// World::SpawnAudioSource/DestroyAudioSource + the AudioSourceHandle
+// ::tour::config::Runtime audio-source entities (the gameplay-handle surface —
+// ::tour::World::SpawnAudioSource/DestroyAudioSource + the AudioSourceHandle
 // registry; GPU-less, headless): spawn → rows + nodes + a live
 // handle; resolve → the handle STAYS, the internal node remaps
 // (the entity-model contract); destroy → the generation bump
 // invalidates every stale copy; the rows drop.
 void TestAudioSourceEntities() {
-    smvk::World w;
+    tour::World w;
 
     ::tour::SceneAudioSource def{};
     def.volume = 0.8f;
@@ -150,7 +150,7 @@ void TestAudioSourceEntities() {
     Check(w.IsAudioSourceAlive(h), "audio.spawn-alive");
     // The durable row (dynamic cluster's own scene) + the merged
     // mirror both carry the payload.
-    smvk::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
+    tour::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
     Check(dyn.m_hierarchy.tables.audioSources.size() == 1 && w.m_hierarchy.tables.audioSources.size() == 1,
           "audio.spawn-rows");
     const uint32_t mergedNode = w.AudioSourceNode(h);
@@ -201,8 +201,8 @@ void TestAudioSourceEntities() {
           "audio.garbage-handle-refused");
 }
 
-// Runtime MESH entities + the ANIMATOR component (the gameplay-handle
-// surface — World::SpawnMeshFromNode/DestroyMesh + AddAnimator and the
+// ::tour::config::Runtime MESH entities + the ANIMATOR component (the gameplay-handle
+// surface — ::tour::World::SpawnMeshFromNode/DestroyMesh + AddAnimator and the
 // playback engine; GPU-less, headless). Pins: the instancing rows +
 // the resolve RE-MIRROR (the handle stays, the binding re-establishes),
 // the animator's rest capture + track flush into the target cluster
@@ -210,13 +210,13 @@ void TestAudioSourceEntities() {
 // wrap), and the attachment cleanup (DestroyMesh kills the animator).
 void TestMeshEntitiesAndAnimators() {
     using namespace smvk;
-    World w;
+    ::tour::World w;
 
     // A "pak" cluster: root(0) + a joint child(1) + a mesh node(2),
     // with a 2-joint skeleton (the v1 single-skeleton contract).
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
     a->SetOfflineMode(true);
-    WorldPage* ap = a.get();
+    ::tour::WorldPage* ap = a.get();
     addNode(a->m_hierarchy, -1, 0);                       // 0: root
     const int jointChild = addNode(a->m_hierarchy, 0, 1); // 1
     const int meshNode = addNode(a->m_hierarchy, 0, 1);   // 2
@@ -224,9 +224,9 @@ void TestMeshEntitiesAndAnimators() {
     a->skeleton.inverseBind = {glm::mat4(1.0f), glm::mat4(1.0f)};
     a->skeleton.root = 0;
     a->hasSkeleton = true;
-    const auto mh = a->staticMeshes.create(StaticMesh{});
+    const auto mh = a->staticMeshes.create(::tour::StaticMesh{});
     SetMesh(a->m_hierarchy, ::tour::NodeId(meshNode), mh.index());
-    Material matDef{};
+    ::tour::Material matDef{};
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
     SetMaterial(a->m_hierarchy, ::tour::NodeId(meshNode), math.index());
@@ -269,12 +269,12 @@ void TestMeshEntitiesAndAnimators() {
               "meshent.resolve-remirror");
     }
 
-    // The KEY-DRIVEN spawn (World::SpawnMesh by row — the typed-key
+    // The KEY-DRIVEN spawn (::tour::World::SpawnMesh by row — the typed-key
     // gameplay lane: a loaded project mesh key resolves to its CURRENT
     // world row and spawns with NO authored source node).
     {
         const glm::mat4 rowFrame = glm::translate(glm::mat4(1.0f), glm::vec3(-10.0f, 0.0f, 0.0f));
-        // Material-less: no material row on the mirror.
+        // ::tour::Material-less: no material row on the mirror.
         const MeshEntityHandle rh = w.SpawnMesh(sourceMeshIdx, rowFrame, UINT32_MAX);
         Check(bool(rh) && w.IsMeshEntityAlive(rh), "meshent.rowspawn-alive");
         const uint32_t rnode = w.MeshEntityNode(rh);
@@ -298,17 +298,17 @@ void TestMeshEntitiesAndAnimators() {
     }
 
     // The animator: a 1s translate clip on the child joint (0 -> y=2).
-    touranim::Clip clip;
+    tour::Clip clip;
     clip.name = "rise";
     clip.duration = 1.0;
-    touranim::Track track;
+    tour::Track track;
     track.joint = uint32_t(jointChild);
-    track.channel = touranim::Channel::Translate;
-    track.spline = touranim::Spline::Linear;
-    track.keys = {touranim::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
-                  touranim::AnimKey{1.0, glm::vec4(0, 2, 0, 0)}};
+    track.channel = tour::Channel::Translate;
+    track.spline = tour::Spline::Linear;
+    track.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
+                  tour::AnimKey{1.0, glm::vec4(0, 2, 0, 0)}};
     clip.tracks.push_back(track);
-    Animator anim = w.AddAnimator(h, clip);
+    ::tour::Animator anim = w.AddAnimator(h, clip);
     Check(bool(anim) && anim.Playing(), "anim.add-ok");
 
     // The playback engine: Update advances + flushes the pose into the
@@ -370,15 +370,15 @@ void TestMeshEntitiesAndAnimators() {
     // fade midpoint: rise has advanced to 0.75 (y=1.5), sink sits at
     // its 0.5 point (y=-1), the 0.5/0.5 blend -> y = 0.25.
     anim.SetSpeed(1.0f);
-    touranim::Clip sink;
+    tour::Clip sink;
     sink.name = "sink";
     sink.duration = 1.0;
-    touranim::Track sinkTrack;
+    tour::Track sinkTrack;
     sinkTrack.joint = uint32_t(jointChild);
-    sinkTrack.channel = touranim::Channel::Translate;
-    sinkTrack.spline = touranim::Spline::Linear;
-    sinkTrack.keys = {touranim::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
-                      touranim::AnimKey{1.0, glm::vec4(0, -2, 0, 0)}};
+    sinkTrack.channel = tour::Channel::Translate;
+    sinkTrack.spline = tour::Spline::Linear;
+    sinkTrack.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
+                      tour::AnimKey{1.0, glm::vec4(0, -2, 0, 0)}};
     sink.tracks.push_back(sinkTrack);
     anim.CrossFade(sink, 1.0f);
     w.Update(0.5f);
@@ -401,11 +401,11 @@ void TestMeshEntitiesAndAnimators() {
 
     // A static cluster (no skeleton) refuses the animator.
     {
-        World w2;
-        auto s = std::make_unique<smvk::WorldPage>(nullptr);
+        ::tour::World w2;
+        auto s = std::make_unique<tour::WorldPage>(nullptr);
         s->SetOfflineMode(true);
         addNode(s->m_hierarchy, -1, 0);
-        const auto smh = s->staticMeshes.create(StaticMesh{});
+        const auto smh = s->staticMeshes.create(::tour::StaticMesh{});
         SetMesh(s->m_hierarchy, 0, smh.index());
         w2.RegisterPage(std::move(s));
         w2.ResolveAndFixup_pages();
@@ -414,7 +414,7 @@ void TestMeshEntitiesAndAnimators() {
             src = row.node;
         MeshEntityHandle sh = w2.SpawnMeshFromNode(src, glm::mat4(1.0f), UINT32_MAX);
         Check(bool(sh), "anim.static-spawn");
-        Animator refused = w2.AddAnimator(sh, clip);
+        ::tour::Animator refused = w2.AddAnimator(sh, clip);
         Check(!bool(refused), "anim.static-refused");
     }
 }
@@ -423,8 +423,8 @@ void TestMeshEntitiesAndAnimators() {
 // metadata and association tables without rebuilding nodes through addNode.
 void TestSingleClusterBulkResolve() {
     using namespace smvk;
-    World w;
-    auto c = std::make_unique<WorldPage>(nullptr);
+    ::tour::World w;
+    auto c = std::make_unique<::tour::WorldPage>(nullptr);
     c->SetOfflineMode(true);
     const int root = addNode(c->m_hierarchy, -1, 0);
     const int child = addNode(c->m_hierarchy, root, 1);
@@ -434,7 +434,7 @@ void TestSingleClusterBulkResolve() {
     ::tour::UnlinkNodeFromParent(c->m_hierarchy, retired);
     ::tour::RetireNodeSlot(c->m_hierarchy, ::tour::NodeId(retired));
     const size_t sourceSlots = c->m_hierarchy.hierarchy.size();
-    WorldPage* ptr = c.get();
+    ::tour::WorldPage* ptr = c.get();
     w.RegisterPage(std::move(c));
     w.ResolveAndFixup_pages();
     // FLAT WORLD: no synthetic root — the merged scene is the source
@@ -473,9 +473,9 @@ void TestSceneNodeBudget() {
     Check(slots.hierarchy.size() == 3 && slots.hierarchy.data() == initial,
           "budget.exact-capacity-no-realloc");
 
-    World w;
+    ::tour::World w;
     w.ConfigureSceneNodeBudget(3); // 3 cluster nodes, no synthetic root slot
-    auto c = std::make_unique<WorldPage>(nullptr);
+    auto c = std::make_unique<::tour::WorldPage>(nullptr);
     for (int i = 0; i < 3; ++i)
         addNode(c->m_hierarchy, -1, 0, false);
     w.RegisterPage(std::move(c));
@@ -505,7 +505,7 @@ void TestSceneNodeBudget() {
 }
 
 // ---------------------------------------------------------------------------
-// Material runtime state + material instances (the 32-bit userdata lane,
+// ::tour::Material runtime state + material instances (the 32-bit userdata lane,
 // docs/shader_library_design.md Phase A): the base-material default, the
 // per-entity instance override, the resolve/re-key survival, the drawItems
 // linkage (including the entity items — the mirror loop now runs BEFORE
@@ -514,16 +514,16 @@ void TestSceneNodeBudget() {
 
 void TestMaterialInstances() {
     using namespace smvk;
-    World w;
+    ::tour::World w;
     // One cluster with a mesh + material (the TestMeshEntities setup,
     // static — instances are a value lane, not a geometry one).
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
     a->SetOfflineMode(true);
-    smvk::WorldPage* ap = a.get();
+    tour::WorldPage* ap = a.get();
     const int meshNode = addNode(a->m_hierarchy, -1, 0);
-    const auto mh = a->staticMeshes.create(StaticMesh{});
+    const auto mh = a->staticMeshes.create(::tour::StaticMesh{});
     SetMesh(a->m_hierarchy, ::tour::NodeId(meshNode), mh.index());
-    Material matDef{};
+    ::tour::Material matDef{};
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
     SetMaterial(a->m_hierarchy, ::tour::NodeId(meshNode), math.index());
@@ -544,14 +544,14 @@ void TestMaterialInstances() {
     Check(w.SetMaterialUserData(materialIdx, 0x12345678u), "matinst.default-set");
     Check(!w.SetMaterialUserData(UINT32_MAX, 1u), "matinst.default-bad-index-refused");
     Check(w.MaterialUserData(materialIdx) == 0x12345678u, "matinst.default-reads");
-    const auto findItem = [&](::tour::NodeId node) -> const World::RenderItem* {
-        for (const World::RenderItem& item : w.drawItems)
+    const auto findItem = [&](::tour::NodeId node) -> const ::tour::World::RenderItem* {
+        for (const ::tour::World::RenderItem& item : w.drawItems)
             if (item.node == node)
                 return &item;
         return nullptr;
     };
     {
-        const World::RenderItem* srcItem = findItem(sourceNode);
+        const ::tour::World::RenderItem* srcItem = findItem(sourceNode);
         Check(srcItem != nullptr, "matinst.source-item");
         Check(srcItem && w.ResolvedItemUserData(*srcItem) == 0x12345678u,
               "matinst.default-resolves");
@@ -587,8 +587,8 @@ void TestMaterialInstances() {
     w.ResolveAndFixup_pages();
     w.SetMaterialInstanceUserData(inst, 0x000000FFu);
     {
-        const World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
-        const World::RenderItem* itemB = findItem(w.MeshEntityNode(eB));
+        const ::tour::World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
+        const ::tour::World::RenderItem* itemB = findItem(w.MeshEntityNode(eB));
         // A: the override. B: the base default. Value updates are LIVE
         // pool writes — no resolve between the set and this read.
         Check(itemA && w.ResolvedItemUserData(*itemA) == 0x000000FFu, "matinst.override-resolves");
@@ -598,7 +598,7 @@ void TestMaterialInstances() {
     // Clear the override: back to the base default.
     Check(w.ClearMaterialInstanceUserDataOverride(inst), "matinst.clear-override");
     {
-        const World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
+        const ::tour::World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
         Check(itemA && w.ResolvedItemUserData(*itemA) == 0x12345678u, "matinst.cleared-inherits");
     }
     // Destroy the instance: the entity falls back to the base default
@@ -608,7 +608,7 @@ void TestMaterialInstances() {
     Check(!w.IsMaterialInstanceAlive(inst), "matinst.destroy-invalidates");
     Check(!w.SetMaterialInstanceUserData(inst, 1u), "matinst.stale-set-refused");
     {
-        const World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
+        const ::tour::World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
         Check(itemA && w.ResolvedItemUserData(*itemA) == 0x12345678u, "matinst.destroy-falls-back");
     }
     // Slot reuse: a NEW instance over the same slot keeps the OLD
@@ -618,7 +618,7 @@ void TestMaterialInstances() {
     Check(bool(inst2) && inst2 != inst, "matinst.slot-reuse");
     w.SetMaterialInstanceUserData(inst2, 0xDEADBEEFu);
     {
-        const World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
+        const ::tour::World::RenderItem* itemA = findItem(w.MeshEntityNode(eA));
         Check(itemA && w.ResolvedItemUserData(*itemA) == 0x12345678u,
               "matinst.reuse-stale-link-dead");
     }
@@ -627,7 +627,7 @@ void TestMaterialInstances() {
     w.ResolveAndFixup_pages();
     Check(w.MaterialUserData(materialIdx) == 0x12345678u, "matinst.default-survives-resolve");
     {
-        const World::RenderItem* itemB = findItem(w.MeshEntityNode(eB));
+        const ::tour::World::RenderItem* itemB = findItem(w.MeshEntityNode(eB));
         Check(itemB && w.ResolvedItemUserData(*itemB) == 0x12345678u,
               "matinst.default-resolves-after-rekey");
     }
@@ -649,22 +649,22 @@ void TestMaterialInstances() {
 
 void TestMaterialShaderFamily() {
     using namespace smvk;
-    World w;
+    ::tour::World w;
     // One cluster, one material (allowFarVertexLit ON so the far gate is
     // observable), and a TWO-LEVEL LOD chain (LOD0 + a /lod1 sibling
     // with a LOD marker) so FarShadingAt has a farthest level to read.
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
     a->SetOfflineMode(true);
     const int meshNode = addNode(a->m_hierarchy, -1, 0);
-    const auto mh = a->staticMeshes.create(StaticMesh{});
+    const auto mh = a->staticMeshes.create(::tour::StaticMesh{});
     a->RegisterMeshUri("assets://rock", mh);
     SetMesh(a->m_hierarchy, ::tour::NodeId(meshNode), mh.index());
-    Material matDef{};
+    ::tour::Material matDef{};
     matDef.shaderLod.allowFarVertexLit = true;
     matDef.rebuildPipeline();
     const auto math = a->materials.create(std::move(matDef));
     SetMaterial(a->m_hierarchy, ::tour::NodeId(meshNode), math.index());
-    const auto mh1 = a->staticMeshes.create(StaticMesh{});
+    const auto mh1 = a->staticMeshes.create(::tour::StaticMesh{});
     a->RegisterMeshUri("assets://rock/lod1", mh1);
     LodInfo lod1{};
     lod1.lodIndex = 1;
@@ -683,19 +683,19 @@ void TestMaterialShaderFamily() {
     Check(materialIdx != UINT32_MAX, "family.source-found");
 
     // Default family: StandardLit everywhere (never-set + bad index).
-    Check(w.ShaderFamilyOf(materialIdx) == MaterialShaderFamily::StandardLit,
+    Check(w.ShaderFamilyOf(materialIdx) == ::tour::MaterialShaderFamily::StandardLit,
           "family.default-standard");
-    Check(w.ShaderFamilyOf(UINT32_MAX) == MaterialShaderFamily::StandardLit,
+    Check(w.ShaderFamilyOf(UINT32_MAX) == ::tour::MaterialShaderFamily::StandardLit,
           "family.bad-index-reads-standard");
     // Set + read + refusal.
-    Check(w.SetMaterialShaderFamily(materialIdx, MaterialShaderFamily::ProjectLit), "family.set");
-    Check(!w.SetMaterialShaderFamily(UINT32_MAX, MaterialShaderFamily::ProjectLit),
+    Check(w.SetMaterialShaderFamily(materialIdx, ::tour::MaterialShaderFamily::ProjectLit), "family.set");
+    Check(!w.SetMaterialShaderFamily(UINT32_MAX, ::tour::MaterialShaderFamily::ProjectLit),
           "family.bad-index-refused");
-    Check(w.ShaderFamilyOf(materialIdx) == MaterialShaderFamily::ProjectLit, "family.reads");
+    Check(w.ShaderFamilyOf(materialIdx) == ::tour::MaterialShaderFamily::ProjectLit, "family.reads");
     // The re-key capture: the family assignment survives resolves (the
     // stable (owner, handle) pair re-emits into the new index layout).
     w.ResolveAndFixup_pages();
-    Check(w.ShaderFamilyOf(materialIdx) == MaterialShaderFamily::ProjectLit,
+    Check(w.ShaderFamilyOf(materialIdx) == ::tour::MaterialShaderFamily::ProjectLit,
           "family.survives-resolve");
     // Instances over a family material are the VALUE lane only — the
     // family inherits from the base, nothing per-instance exists.
@@ -710,18 +710,18 @@ void TestMaterialShaderFamily() {
     Check(w.FarShadingAt(meshIdx, 1, materialIdx).vertexLit == false, "family.far-stays-lit");
     Check(w.FarShadingAt(meshIdx, 1, materialIdx).isDefault(), "family.far-no-spec");
     Check(w.FarShadingAt(meshIdx, 0, materialIdx).vertexLit == false, "family.near-stays-lit");
-    w.SetMaterialShaderFamily(materialIdx, MaterialShaderFamily::StandardLit);
+    w.SetMaterialShaderFamily(materialIdx, ::tour::MaterialShaderFamily::StandardLit);
     Check(w.FarShadingAt(meshIdx, 1, materialIdx).vertexLit == false,
           "family.standard-far-stays-lit");
 }
 
 void TestDecalEntities() {
-    smvk::World w;
+    tour::World w;
 
     // One pak cluster carrying a COOKED decal (node + pool def in the
     // cluster's own scene — the resolve-foldable route).
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
-    smvk::WorldPage* ap = a.get();
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
+    tour::WorldPage* ap = a.get();
     {
         ::tour::SceneDecal def{};
         def.albedoUri = "decals/blood_albedo";
@@ -739,7 +739,7 @@ void TestDecalEntities() {
     Check(w.decalLocations[0].cluster == ap && w.decalLocations[0].handle.valid(),
           "decal.resolve.location");
 
-    // Runtime creation (the app-preset / J-spawn route): node + def land
+    // ::tour::config::Runtime creation (the app-preset / J-spawn route): node + def land
     // in the DYNAMIC cluster, linked incrementally (no resolve).
     const glm::mat4 frame = ::tour::DecalNodeFrame(glm::vec3(1.0f, 0.5f, 2.0f),
                                              glm::vec3(0, -1, 0),
@@ -794,9 +794,9 @@ void TestDecalEntities() {
 // cluster first (runtime quick-bakes override pak payloads), then pak
 // clusters in registration order; cluster unload drops its payloads.
 void TestBakePayloadChannel() {
-    smvk::World w;
-    auto a = std::make_unique<smvk::WorldPage>(nullptr);
-    smvk::WorldPage* ap = a.get();
+    tour::World w;
+    auto a = std::make_unique<tour::WorldPage>(nullptr);
+    tour::WorldPage* ap = a.get();
     a->AddBakePayload("gi/scene.sggi", {1, 2, 3, 4});
     a->AddBakePayload("gi/scene_0.sgrv", {5});
     w.RegisterPage(std::move(a));
@@ -805,9 +805,9 @@ void TestBakePayloadChannel() {
     auto s = w.ReadBakeBytes("gi/scene_0.sgrv");
     Check(s.size() == 1 && s[0] == 5, "bake.pak.read");
 
-    // Runtime injection on the DYNAMIC cluster overrides the pak payload
+    // ::tour::config::Runtime injection on the DYNAMIC cluster overrides the pak payload
     // at the same path and adds new ones.
-    smvk::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
+    tour::WorldPage& dyn = w.EnsureDynamicPage(nullptr);
     dyn.AddBakePayload("gi/scene.sggi", {9, 9});
     dyn.AddBakePayload("gi/quick.sgrv", {7});
     auto over = w.ReadBakeBytes("gi/scene.sggi");
@@ -926,10 +926,10 @@ void TestEnvZones() {
         Check(::tour::ZoneAtPosition(scene, glm::vec3(scene.globalTransform[size_t(n)][3])) == zoneB,
               "zone.fornode.origin");
     }
-    // World-level wrapper (the merged-scene API the hosts use).
+    // ::tour::World-level wrapper (the merged-scene API the hosts use).
     {
-        smvk::World w;
-        auto c = std::make_unique<smvk::WorldPage>(nullptr);
+        tour::World w;
+        auto c = std::make_unique<tour::WorldPage>(nullptr);
         c->m_hierarchy = scene;
         w.RegisterPage(std::move(c));
         w.ResolveAndFixup_pages();
@@ -940,9 +940,9 @@ void TestEnvZones() {
 }
 
 void TestActiveEnvironmentFirstWins() {
-    // WorldPage carrying env blocks: root + numbered env nodes, one
+    // ::tour::WorldPage carrying env blocks: root + numbered env nodes, one
     // elevation per block (exact floats — resolve copies verbatim).
-    auto addEnvBlock = [](smvk::WorldPage& cl, int parent, float sunEl) {
+    auto addEnvBlock = [](tour::WorldPage& cl, int parent, float sunEl) {
         const int n = addNode(cl.m_hierarchy, parent, 0);
         tour::SceneEnv e{};
         e.sunElevation = sunEl;
@@ -953,8 +953,8 @@ void TestActiveEnvironmentFirstWins() {
     // A's stored look is deliberately stale (el 99) so only the pick —
     // not the first-wins value copy — can produce el 20.
     {
-        smvk::World w;
-        auto a = std::make_unique<smvk::WorldPage>(nullptr);
+        tour::World w;
+        auto a = std::make_unique<tour::WorldPage>(nullptr);
         const int aRoot = addNode(a->m_hierarchy, -1, 0);
         addEnvBlock(*a, aRoot, 10.0f);
         const int aSel = addEnvBlock(*a, aRoot, 20.0f);
@@ -962,7 +962,7 @@ void TestActiveEnvironmentFirstWins() {
         a->m_hierarchy.environment.sunElevation = 99.0f;
         a->m_hierarchy.envAuthored = true;
         w.RegisterPage(std::move(a));
-        auto b = std::make_unique<smvk::WorldPage>(nullptr);
+        auto b = std::make_unique<tour::WorldPage>(nullptr);
         const int bRoot = addNode(b->m_hierarchy, -1, 0);
         const int bSel = addEnvBlock(*b, bRoot, 30.0f);
         b->m_hierarchy.activeEnvironment = uint32_t(bSel);
@@ -978,13 +978,13 @@ void TestActiveEnvironmentFirstWins() {
     }
     // An unselected first scene defers: A selects nothing, B's pick wins.
     {
-        smvk::World w;
-        auto a = std::make_unique<smvk::WorldPage>(nullptr);
+        tour::World w;
+        auto a = std::make_unique<tour::WorldPage>(nullptr);
         const int aRoot = addNode(a->m_hierarchy, -1, 0);
         addEnvBlock(*a, aRoot, 10.0f);
         a->m_hierarchy.activeEnvironment = UINT32_MAX;
         w.RegisterPage(std::move(a));
-        auto b = std::make_unique<smvk::WorldPage>(nullptr);
+        auto b = std::make_unique<tour::WorldPage>(nullptr);
         const int bRoot = addNode(b->m_hierarchy, -1, 0);
         const int bSel = addEnvBlock(*b, bRoot, 30.0f);
         b->m_hierarchy.activeEnvironment = uint32_t(bSel);
@@ -996,8 +996,8 @@ void TestActiveEnvironmentFirstWins() {
     // Dangling selection (valid node, no block) clears to none and the
     // look falls back to the default block.
     {
-        smvk::World w;
-        auto a = std::make_unique<smvk::WorldPage>(nullptr);
+        tour::World w;
+        auto a = std::make_unique<tour::WorldPage>(nullptr);
         const int aRoot = addNode(a->m_hierarchy, -1, 0);
         addEnvBlock(*a, aRoot, 10.0f);
         const int aDangle = addNode(a->m_hierarchy, aRoot, 0);
@@ -1014,13 +1014,13 @@ void TestActiveEnvironmentFirstWins() {
 // tables (giVolume/cubemap/export) + metadata uuids into the world
 // scene, with overlapping cluster-local node numbers remapped apart.
 void TestResolveCarriesInlineTables() {
-    smvk::World w;
-    auto c1 = std::make_unique<smvk::WorldPage>(nullptr);
+    tour::World w;
+    auto c1 = std::make_unique<tour::WorldPage>(nullptr);
     c1->SetOfflineMode(true);
-    auto c2 = std::make_unique<smvk::WorldPage>(nullptr);
+    auto c2 = std::make_unique<tour::WorldPage>(nullptr);
     c2->SetOfflineMode(true);
     // OVERLAPPING local ids: node 1 in both clusters.
-    for (smvk::WorldPage* c : {c1.get(), c2.get()}) {
+    for (tour::WorldPage* c : {c1.get(), c2.get()}) {
         addNode(c->m_hierarchy, -1, 0);
         addNode(c->m_hierarchy, 0, 1);
     }
@@ -1095,14 +1095,14 @@ void TestResolveCarriesInlineTables() {
 // row's node transform readable from the merged scene (the
 // instance-qualified identity gameplay iterates).
 void TestSchemaAssocFold() {
-    smvk::World w;
-    auto c1 = std::make_unique<smvk::WorldPage>(nullptr);
+    tour::World w;
+    auto c1 = std::make_unique<tour::WorldPage>(nullptr);
     c1->SetOfflineMode(true);
-    auto c2 = std::make_unique<smvk::WorldPage>(nullptr);
+    auto c2 = std::make_unique<tour::WorldPage>(nullptr);
     c2->SetOfflineMode(true);
     // OVERLAPPING local ids: node 1 in both clusters, each carrying a
     // schema association with DISTINCT cooked bytes.
-    for (smvk::WorldPage* c : {c1.get(), c2.get()}) {
+    for (tour::WorldPage* c : {c1.get(), c2.get()}) {
         addNode(c->m_hierarchy, -1, 0);
         addNode(c->m_hierarchy, 0, 1);
     }
@@ -1158,8 +1158,8 @@ void TestSchemaAssocFold() {
 // intact links, the hole never enters the world scene, and node-id
 // refs (defaultCameraNode) ride the map instead of +offset arithmetic.
 void TestResolveHoledCluster() {
-    smvk::World w;
-    auto c = std::make_unique<smvk::WorldPage>(nullptr);
+    tour::World w;
+    auto c = std::make_unique<tour::WorldPage>(nullptr);
     c->SetOfflineMode(true);
     ::tour::TransformHierarchy& cs = c->m_hierarchy;
     const int root = addNode(cs, -1, 0);
@@ -1194,12 +1194,12 @@ void TestResolveHoledCluster() {
     Check(s.defaultCameraNode == 2, "holedresolve.default-camera-through-map");
 }
 
-// Node-first World gameplay API: independently create transform nodes,
+// Node-first ::tour::World gameplay API: independently create transform nodes,
 // add inline (non-catalog) components and retire with generation checks.
 // Mesh binding is tested separately through app::AssetManager, since the
 // engine has no dependency on the generated project catalog.
 void TestGameOwnedNodes() {
-    smvk::World w;
+    tour::World w;
     const glm::mat4 frame = glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 5.0f, 6.0f));
     const ::tour::NodeHandle node = w.AddNode(frame);
     Check(w.IsGameNode(node), "game-node: added independently of asset");
@@ -1262,8 +1262,8 @@ void TestGameOwnedNodes() {
 // worlds used to publish the same revision (1) after their first rebuild,
 // making the renderer reuse the previous scene's chart-transform buffer.
 void TestLightmapChartRevisionAcrossWorlds() {
-    smvk::World first;
-    smvk::World second;
+    tour::World first;
+    tour::World second;
     first.RebuildLightmapChartTable();
     const uint64_t firstRevision = first.lmChartVersion;
     second.RebuildLightmapChartTable();
@@ -1278,7 +1278,7 @@ void TestLightmapChartRevisionAcrossWorlds() {
 } // namespace
 
 // ---------------------------------------------------------------------------
-// FLAT WORLD (no synthetic root): the World is a container, not a node.
+// FLAT WORLD (no synthetic root): the ::tour::World is a container, not a node.
 // Top level = every live root of every merged cluster scene, parent
 // relationships preserved verbatim, ownership = the REGION set.
 // ---------------------------------------------------------------------------
@@ -1288,8 +1288,8 @@ void TestFlatWorldResolve() {
     // (1) ONE scene: ids, parents, levels preserved verbatim; no extra
     // node; the root registers as the ownership region.
     {
-        World w;
-        auto c = std::make_unique<WorldPage>(nullptr);
+        ::tour::World w;
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const int r = addNode(c->m_hierarchy, -1, 0);
         const int m1 = addNode(c->m_hierarchy, r, 1);
@@ -1312,16 +1312,16 @@ void TestFlatWorldResolve() {
     // (2) TWO scenes (the legacy merge): both preserved, roots
     // independent, each root its own region.
     {
-        World w;
-        auto a = std::make_unique<WorldPage>(nullptr);
+        ::tour::World w;
+        auto a = std::make_unique<::tour::WorldPage>(nullptr);
         a->SetOfflineMode(true);
         const int ar = addNode(a->m_hierarchy, -1, 0);
         const int ac = addNode(a->m_hierarchy, ar, 1);
-        auto b = std::make_unique<WorldPage>(nullptr);
+        auto b = std::make_unique<::tour::WorldPage>(nullptr);
         b->SetOfflineMode(true);
         const int br = addNode(b->m_hierarchy, -1, 0);
         const int bc = addNode(b->m_hierarchy, br, 1);
-        WorldPage* bp = b.get();
+        ::tour::WorldPage* bp = b.get();
         w.RegisterPage(std::move(a));
         w.RegisterPage(std::move(b));
         w.ResolveAndFixup_pages();
@@ -1345,8 +1345,8 @@ void TestFlatWorldResolve() {
     // (3) MULTI-ROOT cluster scene: EVERY root stays independent and
     // registers its own region (not just the first live slot).
     {
-        World w;
-        auto c = std::make_unique<WorldPage>(nullptr);
+        ::tour::World w;
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const int r1 = addNode(c->m_hierarchy, -1, 0);
         const int r1c = addNode(c->m_hierarchy, r1, 1);
@@ -1371,11 +1371,11 @@ void TestFlatWorldResolve() {
         Check(reached == 2, "flatworld.multiroot.traverse-all-roots");
     }
 
-    // (4) Runtime spawn: root-level by default, and NO existing node's
+    // (4) ::tour::config::Runtime spawn: root-level by default, and NO existing node's
     // parent changes (no synthetic reparenting at resolve).
     {
-        World w;
-        auto c = std::make_unique<WorldPage>(nullptr);
+        ::tour::World w;
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const int r = addNode(c->m_hierarchy, -1, 0);
         const int m = addNode(c->m_hierarchy, r, 1);
@@ -1411,14 +1411,14 @@ void TestStaticBvhAdoptionGuard() {
     // 6 static mesh rows under one root (7 nodes): enough prims that
     // leafSize 1 (~11 nodes) and the rebuild's leafSize 4 (~3 nodes)
     // are unambiguous.
-    auto mkBaked = [](WorldPage*& out) {
-        auto c = std::make_unique<WorldPage>(nullptr);
+    auto mkBaked = [](::tour::WorldPage*& out) {
+        auto c = std::make_unique<::tour::WorldPage>(nullptr);
         c->SetOfflineMode(true);
         const int r = addNode(c->m_hierarchy, -1, 0);
         std::vector<uint32_t> meshNodes;
         for (int i = 0; i < 6; ++i) {
             const int n = addNode(c->m_hierarchy, r, 1);
-            const auto mh = c->staticMeshes.create(StaticMesh{});
+            const auto mh = c->staticMeshes.create(::tour::StaticMesh{});
             SetMesh(c->m_hierarchy, ::tour::NodeId(n), mh.index());
             meshNodes.push_back(uint32_t(n));
         }
@@ -1430,7 +1430,7 @@ void TestStaticBvhAdoptionGuard() {
         std::vector<::tour::StaticCullRow> rows;
         for (uint32_t n : meshNodes) {
             const ::tour::MeshRow* row = FindMesh(c->m_hierarchy, ::tour::NodeId(n));
-            const StaticMesh* mesh =
+            const ::tour::StaticMesh* mesh =
                 row ? c->staticMeshes.get(c->staticMeshes.getHandle(row->mesh)) : nullptr;
             if (!row || !mesh)
                 continue;
@@ -1481,8 +1481,8 @@ void TestStaticBvhAdoptionGuard() {
     // (a) Unchanged world: the baked tree is ADOPTED (the leafSize-1
     // shape lands; the seed is consumed).
     {
-        World w;
-        WorldPage* cp = nullptr;
+        ::tour::World w;
+        ::tour::WorldPage* cp = nullptr;
         auto c = mkBaked(cp);
         w.RegisterPage(std::move(c));
         w.ResolveAndFixup_pages();
@@ -1502,8 +1502,8 @@ void TestStaticBvhAdoptionGuard() {
     // (b) Edited local transform BEFORE the first resolve: stale tree
     // rejected (the rebuild shape lands, the seed consumed).
     {
-        World w;
-        WorldPage* cp = nullptr;
+        ::tour::World w;
+        ::tour::WorldPage* cp = nullptr;
         auto c = mkBaked(cp);
         glm::mat4 moved(1.0f);
         moved[3] = glm::vec4(2.0f, 0.0f, 0.0f, 1.0f);
@@ -1517,8 +1517,8 @@ void TestStaticBvhAdoptionGuard() {
 
     // (c) Reparented static mesh BEFORE the first resolve: rejected.
     {
-        World w;
-        WorldPage* cp = nullptr;
+        ::tour::World w;
+        ::tour::WorldPage* cp = nullptr;
         auto c = mkBaked(cp);
         // The structural edit the fold must catch (no public scene
         // reparent mutator — the editor owns that lane; the field write
@@ -1533,10 +1533,10 @@ void TestStaticBvhAdoptionGuard() {
     // (d) Changed static mesh binding BEFORE the first resolve: the row
     // bytes differ (a different AABB) — rejected.
     {
-        World w;
-        WorldPage* cp = nullptr;
+        ::tour::World w;
+        ::tour::WorldPage* cp = nullptr;
         auto c = mkBaked(cp);
-        StaticMesh other{};
+        ::tour::StaticMesh other{};
         other.geometry.aabbMin = {-4.0f, -4.0f, -4.0f};
         other.geometry.aabbMax = {4.0f, 4.0f, 4.0f};
         const auto mh = cp->staticMeshes.create(std::move(other));
@@ -1554,15 +1554,15 @@ void TestStaticBvhAdoptionGuard() {
 // RebuildDerivedCaches per batch re-derives the caches. GPU-less.
 void TestIncrementalMergeUnmerge() {
     using namespace smvk;
-    auto makePage = [](WorldPage*& out, int nodes) {
-        auto p = std::make_unique<WorldPage>(nullptr);
+    auto makePage = [](::tour::WorldPage*& out, int nodes) {
+        auto p = std::make_unique<::tour::WorldPage>(nullptr);
         p->SetOfflineMode(true);
         out = p.get();
         for (int n = 0; n < nodes; ++n) {
             const int root = addNode(p->m_hierarchy, -1, 0);
-            const auto mh = p->staticMeshes.create(StaticMesh{});
+            const auto mh = p->staticMeshes.create(::tour::StaticMesh{});
             SetMesh(p->m_hierarchy, ::tour::NodeId(root), mh.index());
-            Material matDef{};
+            ::tour::Material matDef{};
             matDef.rebuildPipeline();
             const auto math = p->materials.create(std::move(matDef));
             SetMaterial(p->m_hierarchy, ::tour::NodeId(root), math.index());
@@ -1571,8 +1571,8 @@ void TestIncrementalMergeUnmerge() {
         return p;
     };
 
-    World w;
-    WorldPage* aPtr = nullptr;
+    ::tour::World w;
+    ::tour::WorldPage* aPtr = nullptr;
     w.RegisterPage(makePage(aPtr, 1));
     w.ResolveAndFixup_pages();
     const size_t aNodes = w.m_hierarchy.hierarchy.size();
@@ -1583,7 +1583,7 @@ void TestIncrementalMergeUnmerge() {
     Check(w.HasStaticBvh() && w.EnsureStaticBvh().primIndices.size() == 1, "incr.entry-static-bvh");
 
     // Stream in page B (incremental fold, ordinal 1).
-    WorldPage* bPtr = nullptr;
+    ::tour::WorldPage* bPtr = nullptr;
     w.RegisterPage(makePage(bPtr, 1));
     w.MergePage(*bPtr, 1, false);
     w.RebuildDerivedCaches();
@@ -1597,7 +1597,7 @@ void TestIncrementalMergeUnmerge() {
     Check(w.drawItems.size() == 2 &&
               std::is_sorted(w.drawItems.begin(),
                              w.drawItems.end(),
-                             [](const World::RenderItem& a, const World::RenderItem& b) {
+                             [](const ::tour::World::RenderItem& a, const ::tour::World::RenderItem& b) {
                                  return a.material < b.material;
                              }),
           "incr.merge-draw-list");
@@ -1630,7 +1630,7 @@ void TestIncrementalMergeUnmerge() {
     // Re-merge a FRESH page at the same ordinal B held: its stable
     // pageOrdinal differs, so the dedup key cannot collide with B's
     // (erased) entries.
-    WorldPage* cPtr = nullptr;
+    ::tour::WorldPage* cPtr = nullptr;
     w.RegisterPage(makePage(cPtr, 1));
     w.MergePage(*cPtr, 1, false);
     w.RebuildDerivedCaches();
@@ -1647,8 +1647,8 @@ void TestIncrementalMergeUnmerge() {
 }
 
 static void TestRenderPoseSnapshot() {
-    smvk::World source;
-    smvk::World target;
+    tour::World source;
+    tour::World target;
     const ::tour::NodeHandle src = source.AddNode();
     const ::tour::NodeHandle dst = target.AddNode();
     const ::tour::NodeHandle srcNodes[] = {src};

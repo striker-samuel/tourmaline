@@ -68,8 +68,6 @@ struct World;
 
 } // namespace tour
 namespace smvk {
-using ::tour::World;
-using ::tour::WorldPage;
 } // namespace smvk
 
 namespace tour {
@@ -617,19 +615,4 @@ std::optional<GiTraceTexelData> GiDecodeKtxTexelData(std::span<const uint8_t> kt
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::BuildTraceSceneFromCluster;
-using ::tour::BuildTraceSceneFromWorld;
-using ::tour::CollectStaticBakeLights;
-using ::tour::ExtractTraceSceneFromWorld;
-using ::tour::GiAverageKtxTexel;
-using ::tour::GiDecodeKtxTexelData;
-using ::tour::GiSceneBuildOptions;
-using ::tour::GiStaticLightCounts;
-using ::tour::GiTraceMaterial;
-using ::tour::GiTraceScene;
-using ::tour::GiTraceSpot;
-using ::tour::GiTraceTexelData;
-using ::tour::kGiBakeTexelMaxDim;
-using ::tour::kMaskWeaveTransmittance;
-using ::tour::Pcg32;
 } // namespace smvk::gi

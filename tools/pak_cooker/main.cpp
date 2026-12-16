@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // pak.exe: offline ARTIFACT -> .pak cooker that works exclusively on the
-// VFS and needs NO GPU (offline-mode WorldPage, see WorldPage::SetOfflineMode).
+// VFS and needs NO GPU (offline-mode ::tour::WorldPage, see ::tour::WorldPage::SetOfflineMode).
 // The COOK-SPLIT (the clean separation): the cook inputs are the
 // ALREADY-PROCESSED .geometry artifacts (import.exe / the MeshImporter /
 // the editor's open-drop produce them - glTF is IMPORT-ONLY, never a
@@ -50,7 +50,7 @@
 // lookup rules as the runtime). In tour mode, replays an editor scene
 // definition. Both paths cook geometry and write a pak with embedded
 // textures and metadata. There is intentionally no external pak manifest:
-// --dump-manifest reads the data back through PakReader and prints it to
+// --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
 #include <algorithm>
@@ -139,7 +139,7 @@ struct Args {
     bool meshopt = true;
     float overdraw = 1.05f;
     bool dumpManifest = false; // print pak contents to stdout (pak-sourced)
-    bool verify = true;        // re-open the written pak with PakReader (self-check)
+    bool verify = true;        // re-open the written pak with ::tour::PakReader (self-check)
     // SKIP the loose VFS bake-file discovery (-1 = the tour's
     // exportSettings node decides; 0/1 = CLI-pinned). On = the pak
     // embeds ONLY the scene's own content (meshes/materials/textures,
@@ -156,7 +156,7 @@ struct Args {
     float sunAzimuth = 30.0f; // mirrors the runtime environment defaults
     float sunElevation = 55.0f;
     float sunIntensity = 10000.0f;
-    // World-sun color (linear RGB): with the angles/intensity above it IS
+    // ::tour::World-sun color (linear RGB): with the angles/intensity above it IS
     // the cooked world sun — the bake env AND the pak runtime sun (a
     // directional is synthesized from it when the cluster has none).
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
@@ -167,7 +167,7 @@ struct Args {
     float skyIntensity = 600.0f;
     // Probe-volume bake files this pak's scenes sample (repeatable):
     // registers gi/<name>.sggi names into the clusters (bake the matching
-    // volumes with GiBaker --out). Runtime resolves by name.
+    // volumes with GiBaker --out). ::tour::config::Runtime resolves by name.
     std::vector<std::string> giProbes;
     // ---- the multi-pak content-set surface (the recipe build) ----
     // VFS paths to embed directly as Texture-kind blobs (an ASSET-ONLY
@@ -243,7 +243,7 @@ struct BakeEnv {
     float sunIntensity = 10000.0f, skyIntensity = 600.0f;
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
 };
-BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
+BakeEnv EnvForBake(const tour::WorldPage& c, const Args& args) {
     BakeEnv e{};
     if (c.m_hierarchy.envAuthored) {
         const tour::SceneEnv& se = c.m_hierarchy.environment;
@@ -262,19 +262,19 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
     return e;
 }
 
-// World sun: the pak's first directional is the runtime sun (the App
+// ::tour::World sun: the pak's first directional is the runtime sun (the ::tour::App
 // seeds its env from it, first-wins). Pages that already carry one
 // (imported KHR punctual or tour-created/edited) are untouched; sunless
 // scenes get a "WorldSun" node synthesized from the ENV BLOCK (see
 // EnvForBake — one authored sun everywhere) so the editor's environment
-// settings travel pak -> App. STATIC by design: the bake harvest
-// (CollectStaticBakeLights) picks up static lights only, so the
+// settings travel pak -> ::tour::App. STATIC by design: the bake harvest
+// (::tour::CollectStaticBakeLights) picks up static lights only, so the
 // bake-time sun rides the in-pak bakes (convex volumes); the runtime
 // still renders it as the analytic/CSM sun (static directionals are
 // exempt from the bake-only rule), so nothing double-counts.
-bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
+bool EnsureWorldSun(tour::WorldPage& cluster, const BakeEnv& be) {
     bool hasDir = false;
-    cluster.lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
+    cluster.lights.forEachHandle([&](tour::WorldPageLightHandle h) {
         if (const ::tour::SceneLight* l = cluster.lights.get(h))
             if (l->type == ::tour::SceneLight::Type::Directional)
                 hasDir = true;
@@ -294,7 +294,7 @@ bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     // root the plain +Z read flips (az/el inverted on the seed — the
     // verify cook caught it); parent under the SCENE root (addNode -1)
     // instead, whose global frame is the raw identity, so the -Z read
-    // is exact and the App decode matches this construction 1:1.
+    // is exact and the ::tour::App decode matches this construction 1:1.
     const glm::vec3 z = toSun;
     glm::vec3 up(0.0f, 1.0f, 0.0f);
     const float facing = glm::dot(z, up);
@@ -728,13 +728,13 @@ struct DumpCursor {
 };
 
 // Prints meshes/materials/textures read back from the written pak (never
-// from the in-memory WorldPage, so the dump reflects the actual bytes).
-void DumpManifestFromPak(const smvk::PakReader& reader,
+// from the in-memory ::tour::WorldPage, so the dump reflects the actual bytes).
+void DumpManifestFromPak(const tour::PakReader& reader,
                          const std::vector<uint32_t>& onlyNodes = {}) {
     tool::out() << "  manifest (pak-sourced):\n";
 
     // Meshes.
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Mesh)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Mesh)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t vc = c.u32();
@@ -785,8 +785,8 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         // ---- stream layout (packed-SoA; see cluster_serializer.cpp) ----
         // Mesh blobs (marker 2): [u32 layout marker | u64 posOff |
         // u64 shadeOff | u64 lmOff | u64 idxOff |
-        // PackedVertexPosition[] | PackedVertexShading[16B] |
-        // PackedVertexLightmap[8B, optional] | u32[]]. Chart data rides
+        // ::tour::PackedVertexPosition[] | ::tour::PackedVertexShading[16B] |
+        // ::tour::PackedVertexLightmap[8B, optional] | u32[]]. Chart data rides
         // the SEPARATE lightmap stream (lmOff = 0 = none); positions
         // are float3 at pos, stride 12.
         size_t posBase = 0, lmBase = 0, idxBase = 0;
@@ -797,9 +797,9 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
             const uint64_t lmOff = c.u64();
             const uint64_t idxOff = c.u64();
             if (!c.ok || layout != 2u ||
-                (size_t)posOff + (size_t)vc * sizeof(smvk::PackedVertexPosition) > c.img.size() ||
-                (size_t)shadeOff + (size_t)vc * sizeof(smvk::PackedVertexShading) > c.img.size() ||
-                lmOff + size_t(lmOff != 0) * vc * sizeof(smvk::PackedVertexLightmap) >
+                (size_t)posOff + (size_t)vc * sizeof(tour::PackedVertexPosition) > c.img.size() ||
+                (size_t)shadeOff + (size_t)vc * sizeof(tour::PackedVertexShading) > c.img.size() ||
+                lmOff + size_t(lmOff != 0) * vc * sizeof(tour::PackedVertexLightmap) >
                     c.img.size() ||
                 (size_t)idxOff + (size_t)ic * 4 > c.img.size()) {
                 tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
@@ -814,7 +814,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         auto chartAt = [&](size_t v) -> std::tuple<float, float, uint32_t> {
             if (lmBase == 0)
                 return {0.0f, 0.0f, 0xFFFFFFFFu};
-            const uint8_t* p = c.img.data() + lmBase + v * sizeof(smvk::PackedVertexLightmap);
+            const uint8_t* p = c.img.data() + lmBase + v * sizeof(tour::PackedVertexLightmap);
             uint32_t cuv = 0, cid = 0;
             memcpy(&cuv, p + 0, 4);
             memcpy(&cid, p + 4, 4);
@@ -909,7 +909,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
             auto posAt = [&](size_t v) {
                 float p[3];
-                memcpy(p, c.img.data() + posBase + v * sizeof(smvk::PackedVertexPosition), 12);
+                memcpy(p, c.img.data() + posBase + v * sizeof(tour::PackedVertexPosition), 12);
                 return glm::vec3(p[0], p[1], p[2]);
             };
             for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
@@ -1159,18 +1159,18 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         tool::out() << "\n";
     }
 
-    // Materials (blob: str uri | 128B MaterialValues | u32 shading |
+    // Materials (blob: str uri | 128B ::tour::MaterialValues | u32 shading |
     // u32 alpha | f32 cutoff | u32 doubleSided | 5x str texUris
     // (baseColor, metallicRoughness, normal, occlusion, emissive) |
     // u32 castsShadows).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Material)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Material)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         if (c.off + 128 > c.img.size()) {
             tool::out() << "    mat  " << uri << " [truncated values]\n";
             continue;
         }
-        // Decode the texture-slot indices baked into MaterialValues
+        // Decode the texture-slot indices baked into ::tour::MaterialValues
         // (textures ivec4 at byte 32, textures2 ivec4 at byte 48;
         // see Engine/Renderer/mesh.h) alongside the URI strings the
         // runtime remaps them through. Metallic/roughness ride params
@@ -1213,8 +1213,8 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
     }
 
     // GI registry (named bake files: kind + stem).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Gi)) {
-        std::vector<smvk::GiBinding> bindings;
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Gi)) {
+        std::vector<tour::GiBinding> bindings;
         std::string gerr;
         if (!smvk::ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr)) {
             tool::out() << "    [malformed gi registry blob: " << e->path << "]\n";
@@ -1222,7 +1222,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         }
         for (const auto& b : bindings) {
             tool::out() << "    gi   "
-                        << (b.kind == smvk::GiBinding::Kind::Lightmap ? "lightmap" : "probe")
+                        << (b.kind == tour::GiBinding::Kind::Lightmap ? "lightmap" : "probe")
                         << " '" << b.name << "'\n";
         }
     }
@@ -1230,10 +1230,10 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
     // Textures (embedded .ktx2 byte sizes; v4 digested payloads parse
     // through the v4 reader first — the legacy v3 parse alone reads
     // every digested blob as malformed).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Texture)) {
-        smvk::PakTexturePayload p;
-        if (smvk::ParseTexturePayloadV4(reader.Payload(*e), p) ||
-            smvk::ParseTexturePayload(reader.Payload(*e), p)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
+        tour::PakTexturePayload p;
+        if (tour::ParseTexturePayloadV4(reader.Payload(*e), p) ||
+            tour::ParseTexturePayload(reader.Payload(*e), p)) {
             tool::out() << "    tex  " << p.uri << " (" << p.ktxBytes.size() << " B"
                         << (p.digest.empty() ? "" : " digested") << ")\n";
         } else {
@@ -1243,7 +1243,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 
     // Lights (blob: str uri | u32 type | vec3 color | f32 intensity |
     // f32 range | f32 inner | f32 outer | str name).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Light)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Light)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t type = c.u32();
@@ -1266,7 +1266,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 
     // Cameras (blob: str uri | u32 projection | f32 fovY | f32 orthoHalfH
     // | f32 near | f32 far | str name).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Camera)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Camera)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t proj = c.u32();
@@ -1298,7 +1298,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
             sceneInfo[infos[i].tocPath] = {i, infos[i].name};
     }
     size_t sceneIdx = 0;
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Scene)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Scene)) {
         DumpCursor c{reader.Payload(*e), 0};
         const uint32_t nodeCount = c.u32();
         if (!c.ok || nodeCount == 0 || nodeCount > 1024 * 1024) {
@@ -1491,7 +1491,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 // magic, adds it as a Shader-kind blob under `vfsPath`.
 bool PackShaderBlob(const std::string& hostPath,
                     const std::string& vfsPath,
-                    smvk::PakWriter& writer) {
+                    tour::PakWriter& writer) {
     std::ifstream in(hostPath, std::ios::binary);
     if (!in) {
         tool::err() << "shader blob unreadable: " << hostPath << std::endl;
@@ -1499,14 +1499,14 @@ bool PackShaderBlob(const std::string& hostPath,
     }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());
-    if (bytes.size() < 4 || smvk::shaders::DetectBytecode(bytes.data(), bytes.size()) !=
-                                smvk::shaders::Bytecode::Spirv) {
+    if (bytes.size() < 4 || tour::DetectBytecode(bytes.data(), bytes.size()) !=
+                                tour::Bytecode::Spirv) {
         tool::err() << "shader blob failed SPIR-V validation"
                        " (truncated or wrong backend?): "
                     << hostPath << std::endl;
         return false;
     }
-    if (!writer.AddBlob(smvk::PakAssetKind::Shader, vfsPath, std::move(bytes))) {
+    if (!writer.AddBlob(tour::PakAssetKind::Shader, vfsPath, std::move(bytes))) {
         tool::err() << "Shader AddBlob failed: " << vfsPath << std::endl;
         return false;
     }
@@ -1518,7 +1518,7 @@ bool PackShaderBlob(const std::string& hostPath,
 // "content/shaders/<basename>". Packing the LIST (not a directory
 // walk) is what keeps retired variants' stale .spv out of the
 // package — the list is the single source of truth.
-bool PackShaderList(const std::string& listPath, smvk::PakWriter& writer) {
+bool PackShaderList(const std::string& listPath, tour::PakWriter& writer) {
     std::ifstream in(listPath);
     if (!in) {
         tool::err() << "--shaders-list file not found: " << listPath << std::endl;
@@ -1559,7 +1559,7 @@ bool PackShaderList(const std::string& listPath, smvk::PakWriter& writer) {
 // is validated — a corrupt/truncated blob FAILS the pack here; the
 // runtime's read-time validation is the second gate, never the only
 // one. False + a printed reason on failure.
-bool PackShaderTree(const std::string& dir, smvk::PakWriter& writer) {
+bool PackShaderTree(const std::string& dir, tour::PakWriter& writer) {
     size_t embedded = 0;
     std::error_code walkEc;
     if (!std::filesystem::is_directory(dir, walkEc)) {
@@ -1641,7 +1641,7 @@ int Run(const PakArgs& c) {
             tool::err() << "Required: --out-pak <host path>" << std::endl;
             return 1;
         }
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         writer.SetCompression(
             args.compress ? smvk::PakCompression::Lz4 : smvk::PakCompression::None, args.lz4Accel);
         if (!args.shaderDir.empty() && !PackShaderTree(args.shaderDir, writer))
@@ -1671,13 +1671,13 @@ int Run(const PakArgs& c) {
         // only the header + footer + TOC, never the whole image.
         if (args.verify) {
             std::string verr;
-            auto reader = smvk::PakReader::OpenFile(args.outPak, verr);
+            auto reader = tour::PakReader::OpenFile(args.outPak, verr);
             if (!reader) {
-                tool::err() << "Verify: PakReader rejected: " << verr << std::endl;
+                tool::err() << "Verify: ::tour::PakReader rejected: " << verr << std::endl;
                 return 1;
             }
             tool::out() << "Verify: " << reader->EntryCount() << " entries, "
-                        << reader->BlobsOfKind(smvk::PakAssetKind::Shader).size()
+                        << reader->BlobsOfKind(tour::PakAssetKind::Shader).size()
                         << " shader blob(s) read back OK\n";
         }
         return 0;
@@ -1686,20 +1686,20 @@ int Run(const PakArgs& c) {
     // Read-only inspection path: no VFS, no cooking, no writes.
     if (!args.dumpPak.empty()) {
         std::string verr;
-        auto reader = smvk::PakReader::OpenFile(args.dumpPak, verr);
+        auto reader = tour::PakReader::OpenFile(args.dumpPak, verr);
         if (!reader) {
-            tool::err() << "PakReader rejected: " << verr << std::endl;
+            tool::err() << "::tour::PakReader rejected: " << verr << std::endl;
             return 1;
         }
         tool::out() << "Pak " << args.dumpPak << ": entries=" << reader->EntryCount()
-                    << " meshes=" << reader->BlobsOfKind(smvk::PakAssetKind::Mesh).size()
-                    << " materials=" << reader->BlobsOfKind(smvk::PakAssetKind::Material).size()
-                    << " textures=" << reader->BlobsOfKind(smvk::PakAssetKind::Texture).size()
-                    << " lights=" << reader->BlobsOfKind(smvk::PakAssetKind::Light).size()
-                    << " cameras=" << reader->BlobsOfKind(smvk::PakAssetKind::Camera).size()
-                    << " scenes=" << reader->BlobsOfKind(smvk::PakAssetKind::Scene).size()
-                    << " gi=" << reader->BlobsOfKind(smvk::PakAssetKind::Gi).size()
-                    << " terrain=" << reader->BlobsOfKind(smvk::PakAssetKind::Terrain).size()
+                    << " meshes=" << reader->BlobsOfKind(tour::PakAssetKind::Mesh).size()
+                    << " materials=" << reader->BlobsOfKind(tour::PakAssetKind::Material).size()
+                    << " textures=" << reader->BlobsOfKind(tour::PakAssetKind::Texture).size()
+                    << " lights=" << reader->BlobsOfKind(tour::PakAssetKind::Light).size()
+                    << " cameras=" << reader->BlobsOfKind(tour::PakAssetKind::Camera).size()
+                    << " scenes=" << reader->BlobsOfKind(tour::PakAssetKind::Scene).size()
+                    << " gi=" << reader->BlobsOfKind(tour::PakAssetKind::Gi).size()
+                    << " terrain=" << reader->BlobsOfKind(tour::PakAssetKind::Terrain).size()
                     << " levels=" << smvk::ListPakLevels(*reader).size() << "\n";
         {
             std::string lerr;
@@ -1712,7 +1712,7 @@ int Run(const PakArgs& c) {
         }
         // Level detail: every level blob's name, scene key + sub-blob
         // list (kind + key + bytes) — the playable units this pak packs.
-        for (const smvk::PakTocEntry* e : smvk::ListPakLevels(*reader)) {
+        for (const tour::PakTocEntry* e : smvk::ListPakLevels(*reader)) {
             smvk::LevelBlob lv;
             if (!smvk::ParseLevelBlob(reader->Payload(*e), lv)) {
                 tool::err() << "  level '" << e->path << "' malformed\n";
@@ -1729,7 +1729,7 @@ int Run(const PakArgs& c) {
         return 0;
     }
 
-    // The map-only packaging lane is a real SMP8 cooker path: no WorldPage,
+    // The map-only packaging lane is a real SMP8 cooker path: no ::tour::WorldPage,
     // geometry import, Vulkan device, or local Scene is required.
     if (!args.mapFile.empty() && args.tour.empty() && args.inVfsList.empty() &&
         args.contentSet.empty() && args.terrainDir.empty() && args.shaderDir.empty() &&
@@ -1752,7 +1752,7 @@ int Run(const PakArgs& c) {
             tool::err() << "Map compile failed" << std::endl;
             return 1;
         }
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         writer.SetCompression(
             args.compress ? smvk::PakCompression::Lz4 : smvk::PakCompression::None, args.lz4Accel);
         if (!tour::AddMapTiles(writer, compiled)) {
@@ -1773,7 +1773,7 @@ int Run(const PakArgs& c) {
         out.close();
         if (args.verify) {
             std::string verr;
-            auto reader = smvk::PakReader::OpenFile(args.outPak, verr);
+            auto reader = tour::PakReader::OpenFile(args.outPak, verr);
             if (!reader) {
                 tool::err() << "Map pak verify failed: " << verr << std::endl;
                 return 1;
@@ -1859,9 +1859,9 @@ int Run(const PakArgs& c) {
     // source glTF, inlined under the scene root exactly like the
     // editor binds it). No source resolution, no side imports — the
     // reference machinery builds the whole scene.
-    std::vector<std::unique_ptr<smvk::WorldPage>> scenePages;
+    std::vector<std::unique_ptr<tour::WorldPage>> scenePages;
     std::vector<std::string> sceneNames;
-    smvk::tour::Doc tour;
+    tour::Doc tour;
     bool haveTour = false;
 
     if (!args.tour.empty()) {
@@ -1869,7 +1869,7 @@ int Run(const PakArgs& c) {
         // other references inline beneath it, commands replay on top).
         std::string terr;
         std::vector<std::string> twarn;
-        if (!smvk::tour::LoadTour(args.tour, tour, terr, &twarn)) {
+        if (!tour::LoadTour(args.tour, tour, terr, &twarn)) {
             tool::err() << "Tour load failed: " << terr << std::endl;
             return 1;
         }
@@ -1915,7 +1915,7 @@ int Run(const PakArgs& c) {
         {
             ::tour::SceneExportSettings es{};
             std::string esWarn;
-            const bool haveEs = smvk::tour::ExportSettingsFromDoc(tour, es, &esWarn);
+            const bool haveEs = tour::ExportSettingsFromDoc(tour, es, &esWarn);
             if (haveEs) {
                 auto use = [&](const char* key, auto& dst, auto val) {
                     if (!args.explicitSet.contains(key)) {
@@ -1946,7 +1946,7 @@ int Run(const PakArgs& c) {
         // editor session that authored the tour (the cooker inherits
         // the editor's working directory).
         {
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             // Names are authoring-only and absent from pak blobs. Only omit
             // them for name-independent tours: commands/overrides can use
@@ -1956,7 +1956,7 @@ int Run(const PakArgs& c) {
             addNode(cluster->m_hierarchy, -1, 0); // empty scene root
             // Partitioned-family part clusters (P1): appended beside the main
             // cluster and serialized as additional scene blobs.
-            std::vector<std::unique_ptr<smvk::WorldPage>> partPages;
+            std::vector<std::unique_ptr<tour::WorldPage>> partPages;
             std::vector<std::string> partNames;
             const auto referenceBindStart = std::chrono::steady_clock::now();
             if (!tour.references.empty()) {
@@ -2026,7 +2026,7 @@ int Run(const PakArgs& c) {
             if (!tour.textureAssets.empty())
                 tool::out() << "Definition: imported " << tour.textureAssets.size()
                             << " texture asset(s)\n";
-            // Material-asset POOL imports (ordered; see the tour's
+            // ::tour::Material-asset POOL imports (ordered; see the tour's
             // materialAsset records): the editor session minted these into
             // the cluster pool beyond the reference-bound materials, and the
             // tour's assignMaterial/-m indices were recorded against that
@@ -2072,7 +2072,7 @@ int Run(const PakArgs& c) {
             std::vector<std::string> rwarn;
             std::string rerr;
             const auto replayStart = std::chrono::steady_clock::now();
-            if (!smvk::tour::ApplyTourToCluster(*cluster, tour, &rwarn, &rerr)) {
+            if (!tour::ApplyTourToCluster(*cluster, tour, &rwarn, &rerr)) {
                 tool::err() << "Tour replay failed: " << rerr << std::endl;
                 return 1;
             }
@@ -2190,11 +2190,11 @@ int Run(const PakArgs& c) {
                     return vfs.TryRead(p);
                 return std::nullopt;
             };
-            // NOTE: heap-allocated — WorldPage embeds multi-MB pool arrays
+            // NOTE: heap-allocated — ::tour::WorldPage embeds multi-MB pool arrays
             // and must never live on the (1MB) thread stack. Cook mode =
             // GPU-free: CPU geometry + retained uploads only, textures
             // are minted cook ids.
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             // Direct artifact assembly has no .tour name-addressed replay.
             cluster->m_hierarchy.namesStripped = true;
@@ -2221,7 +2221,7 @@ int Run(const PakArgs& c) {
             }
             {
                 size_t nDir = 0, nPoint = 0, nSpot = 0;
-                cluster->lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
+                cluster->lights.forEachHandle([&](tour::WorldPageLightHandle h) {
                     const ::tour::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
@@ -2294,14 +2294,14 @@ int Run(const PakArgs& c) {
     // from that artifact (scene.animClipRefs — the scene blob's trailing
     // ref section) and EMBEDS the clip files as Anim-kind blobs at the
     // same paths (the .cubemanifest text-in-a-Texture-payload pattern:
-    // PakBackend serves by path, so the runtime's mounted pak resolves
+    // ::tour::PakBackend serves by path, so the runtime's mounted pak resolves
     // the refs with no loose files). The old runtime discovery enumerated
     // the loose demo/ dir for '<stem>.anim*' — a pak that depended on
     // loose files for its own skinning.
     // ---------------------------------------------------------------------------
     std::vector<std::pair<std::string, std::vector<uint8_t>>> animBlobs;
     {
-        std::map<std::string, std::vector<smvk::WorldPage*>> byArtifact;
+        std::map<std::string, std::vector<tour::WorldPage*>> byArtifact;
         for (auto& sc : scenePages) {
             std::unordered_set<std::string> files;
             for (const ::tour::MeshRow& row : sc->m_hierarchy.tables.meshes) {
@@ -2336,7 +2336,7 @@ int Run(const PakArgs& c) {
                 // Stamp the ref on every cluster of this artifact (the
                 // runtime attaches to the first SKELETON cluster; refs on
                 // the others are inert bookkeeping).
-                for (smvk::WorldPage* c : artClusters) {
+                for (tour::WorldPage* c : artClusters) {
                     auto& refs = c->m_hierarchy.animClipRefs;
                     if (std::find(refs.begin(), refs.end(), animVfs) == refs.end())
                         refs.push_back(animVfs);
@@ -2422,7 +2422,7 @@ int Run(const PakArgs& c) {
     // ---------------------------------------------------------------------------
     size_t staticMarked = 0;
     for (auto& sc : scenePages) {
-        smvk::WorldPage& c = *sc;
+        tour::WorldPage& c = *sc;
         if (c.m_hierarchy.hierarchy.empty())
             continue;
         const bool hasAuthoredMarks =
@@ -2457,7 +2457,7 @@ int Run(const PakArgs& c) {
     // cluster-> and *cluster forms keep working through the pointer.
     // Null in terrain-only cooks (no clusters); every use below is
     // guarded by a scenePages loop, so no null flows anywhere.
-    smvk::WorldPage* cluster = scenePages.empty() ? nullptr : scenePages.front().get();
+    tour::WorldPage* cluster = scenePages.empty() ? nullptr : scenePages.front().get();
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
 
@@ -2480,10 +2480,10 @@ int Run(const PakArgs& c) {
         // un-flagged bake derives; CLI-overridden bakes mismatch by
         // design).
         ::tour::SceneExportSettings esNode{};
-        smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
+        tour::ExportSettingsFromDoc(tour, esNode, nullptr);
         // The FIRST scene cluster carries the replayed binding state
         // (multi-scene paks share the tour's records).
-        smvk::WorldPage* gateCluster = scenePages.empty() ? nullptr : scenePages.front().get();
+        tour::WorldPage* gateCluster = scenePages.empty() ? nullptr : scenePages.front().get();
         bool gateFailed = false;
         auto gateRefuse = [&](const std::string& what, const std::string& detail) {
             tool::err() << "STALE BAKE REFUSED: " << what << " — " << detail
@@ -2494,20 +2494,20 @@ int Run(const PakArgs& c) {
         // The gate's component hashes (the refuse lines name the
         // diverging side — env / lights / grid — so an asymmetry is
         // diagnosable from the log alone).
-        auto diagParts = [&](const smvk::WorldPage& c) {
-            const smvk::gi::BakeCellGrid diag =
-                smvk::gi::BuildBakeCellGrid(const_cast<smvk::WorldPage&>(c));
-            return "env=" + smvk::gi::BakeEnvHash(c.m_hierarchy) +
-                   " lights=" + smvk::gi::BakeLightsHash(c) + " grid=" + diag.root + " (" +
+        auto diagParts = [&](const tour::WorldPage& c) {
+            const tour::BakeCellGrid diag =
+                tour::BuildBakeCellGrid(const_cast<tour::WorldPage&>(c));
+            return "env=" + tour::BakeEnvHash(c.m_hierarchy) +
+                   " lights=" + tour::BakeLightsHash(c) + " grid=" + diag.root + " (" +
                    std::to_string(diag.meshCount) + " meshes, " +
                    std::to_string(diag.cells.size()) + " cells)";
         };
-        smvk::gi::BakeCellGrid grid;
+        tour::BakeCellGrid grid;
         bool gridBuilt = false;
-        auto ensureGrid = [&]() -> const smvk::gi::BakeCellGrid& {
+        auto ensureGrid = [&]() -> const tour::BakeCellGrid& {
             if (!gridBuilt) {
                 if (gateCluster)
-                    grid = smvk::gi::BuildBakeCellGrid(*gateCluster);
+                    grid = tour::BuildBakeCellGrid(*gateCluster);
                 gridBuilt = true;
             }
             return grid;
@@ -2535,7 +2535,7 @@ int Run(const PakArgs& c) {
 
         if (gateCluster) {
             const auto& sn = gateCluster->m_hierarchy;
-            // ---- World field (giAsset kind world): RETIRED ------------
+            // ---- ::tour::World field (giAsset kind world): RETIRED ------------
             // The runtime stopped loading the .sggi octree (stage 1 of
             // the retirement plan); stage 2 stops
             // REQUIRING the artifact. The pak neither embeds nor
@@ -2547,7 +2547,7 @@ int Run(const PakArgs& c) {
             // reads them). Per-volume .givolume bakes + the cubemap sets
             // below keep their full freshness gates.
             if (!sn.giWorldSource.empty()) {
-                tool::out() << "World field '" << sn.giWorldSource
+                tool::out() << "::tour::World field '" << sn.giWorldSource
                             << "' record ignored (the .sggi octree is retired at"
                                " runtime — not embedded, not freshness-gated)\n";
             }
@@ -2559,12 +2559,12 @@ int Run(const PakArgs& c) {
                     continue; // authored but never baked: embeds nothing
                 const std::string fresh =
                     node < sn.globalTransform.size()
-                        ? smvk::gi::GiVolumeBakeUnitHash(
+                        ? tour::GiVolumeBakeUnitHash(
                               ensureGrid(),
                               *gateCluster,
                               def,
                               sn.globalTransform[node],
-                              smvk::gi::CanonicalGiVolumeCfgHash(esNode.maskTransmission))
+                              tour::CanonicalGiVolumeCfgHash(esNode.maskTransmission))
                         : std::string();
                 if (def.bakeInputHash.empty())
                     gateRefuse("the GI volume '" + def.bakeSource + "'",
@@ -2576,7 +2576,7 @@ int Run(const PakArgs& c) {
                                    " fresh=" + fresh + "; gate " + diagParts(*gateCluster));
                 else if (embedGi(def.bakeSource, "GI-volume bake"))
                     for (auto& sc : scenePages)
-                        sc->RegisterGiBinding(smvk::GiBinding::Kind::GiVolume, def.bakeSource);
+                        sc->RegisterGiBinding(tour::GiBinding::Kind::GiVolume, def.bakeSource);
             }
             // ---- The cubemap capture set (giAsset kind captures) ----
             if (!sn.giCapturesSource.empty()) {
@@ -2602,8 +2602,8 @@ int Run(const PakArgs& c) {
                             manifestVfs.substr(0, manifestVfs.size() - 13) + "reach";
                         const std::vector<uint8_t> reachBytes =
                             ReadLooseBakeFile(args.contentDir, reachVfs);
-                        smvk::gi::CaptureReachFile reach;
-                        if (reachBytes.empty() || !smvk::gi::ParseCaptureReach(reachBytes.data(),
+                        tour::CaptureReachFile reach;
+                        if (reachBytes.empty() || !tour::ParseCaptureReach(reachBytes.data(),
                                                                                reachBytes.size(),
                                                                                reach)) {
                             gateRefuse("the capture set '" + manifestVfs + "'",
@@ -2614,10 +2614,10 @@ int Run(const PakArgs& c) {
                                 for (const auto& e : reach.entries)
                                     if (e.rowIndex == row)
                                         return &e.cells;
-                                return static_cast<const std::vector<smvk::gi::CellId>*>(nullptr);
+                                return static_cast<const std::vector<tour::CellId>*>(nullptr);
                             };
-                            const smvk::gi::CubemapBakeConfigHashInputs cfgHash =
-                                smvk::gi::CanonicalCubemapCfgHash(esNode);
+                            const tour::CubemapBakeConfigHashInputs cfgHash =
+                                tour::CanonicalCubemapCfgHash(esNode);
                             // The set-level fast path: the recorded fold
                             // matches → every row is fresh.
                             std::string folded;
@@ -2625,7 +2625,7 @@ int Run(const PakArgs& c) {
                                 folded += r.inputHash;
                             const bool setFresh =
                                 !sn.giCapturesHash.empty() &&
-                                smvk::gi::BakeInputHash(folded) == sn.giCapturesHash;
+                                tour::BakeInputHash(folded) == sn.giCapturesHash;
                             if (!setFresh) {
                                 for (size_t r = 0; r < rows.size(); ++r) {
                                     const auto& row = rows[r];
@@ -2637,7 +2637,7 @@ int Run(const PakArgs& c) {
                                         continue;
                                     }
                                     const auto* cells = rowCells(uint32_t(r));
-                                    const std::string fresh = smvk::gi::CubemapBakeUnitHash(
+                                    const std::string fresh = tour::CubemapBakeUnitHash(
                                         ensureGrid(),
                                         *gateCluster,
                                         row.position,
@@ -2647,7 +2647,7 @@ int Run(const PakArgs& c) {
                                         row.boxMax,
                                         row.pinned,
                                         cfgHash,
-                                        cells ? *cells : std::vector<smvk::gi::CellId>{});
+                                        cells ? *cells : std::vector<tour::CellId>{});
                                     if (fresh != row.inputHash) {
                                         // The same shape as the volume
                                         // refusal: recorded vs fresh plus
@@ -2671,7 +2671,7 @@ int Run(const PakArgs& c) {
                                 for (const auto& row : rows)
                                     embedGi(row.vfsPath, "cubemap capture");
                                 for (auto& sc : scenePages)
-                                    sc->RegisterGiBinding(smvk::GiBinding::Kind::Cubemap,
+                                    sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
                                                           manifestVfs);
                                 tool::out()
                                     << "Registered + embedded capture set '" << manifestVfs << "' ("
@@ -2731,7 +2731,7 @@ int Run(const PakArgs& c) {
                     }
                 }
                 for (auto& sc : scenePages)
-                    sc->RegisterGiBinding(smvk::GiBinding::Kind::RegManifest, stem);
+                    sc->RegisterGiBinding(tour::GiBinding::Kind::RegManifest, stem);
                 tool::out() << "Registered regmanifest GI '" << stem << "'\n";
             }
         }
@@ -2741,19 +2741,19 @@ int Run(const PakArgs& c) {
                        "bake payloads, no bindings)\n";
     }
 
-    // World sun per scene (App parity: first directional wins as the
+    // ::tour::World sun per scene (::tour::App parity: first directional wins as the
     // runtime sun). Authored directionals always survive; sunless scenes
     // synthesize one from the ENV BLOCK (EnvForBake — one authored sun).
     size_t synthesizedSuns = 0;
     for (auto& sc : scenePages)
         synthesizedSuns += EnsureWorldSun(*sc, EnvForBake(*sc, args)) ? 1u : 0u;
     if (synthesizedSuns)
-        tool::out() << "World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
+        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
 
     // Sun of record -> the scene's look env (sun fields only): an
     // AUTHORED directional (imported KHR punctual or tour-created) is
     // scene CONTENT — it wins over the env block's sun fields so exactly
-    // ONE sun reaches the App (the env keeps its sky/fog/exposure). The
+    // ONE sun reaches the ::tour::App (the env keeps its sky/fog/exposure). The
     // env block is lux-native, so the light's lux copies straight in (no
     // conversion). A synthesized WorldSun already carries the env's own
     // values — the seed is a no-op there (float-exact round trip).
@@ -2767,7 +2767,7 @@ int Run(const PakArgs& c) {
         bool hasSun = false;
         // Deterministic node order (the table's row storage order is
         // not); the aim axis after the coordFix basis change (the same
-        // plain read as ResolveSceneLights / CollectStaticBakeLights).
+        // plain read as ResolveSceneLights / ::tour::CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
         for (const ::tour::LightRow& row : scene.tables.lights)
@@ -2780,7 +2780,7 @@ int Run(const PakArgs& c) {
             const ::tour::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
-            const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
+            const tour::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
             if (!handle.valid())
                 continue;
             const ::tour::SceneLight* L = sc->lights.get(handle);
@@ -2822,7 +2822,7 @@ int Run(const PakArgs& c) {
     // nothing; cook + GiBaker own every bake): the discovered GiBaker
     // bake files (probe octree, regular/convex manifests + rows) and the
     // lightmap .sglm. Every entry is (vfsPath, bytes) — Texture blobs
-    // at gi/... paths embedded after Serialize below (PakBackend serves
+    // at gi/... paths embedded after Serialize below (::tour::PakBackend serves
     // by path).
 
     // ---------------------------------------------------------------------------
@@ -2831,7 +2831,7 @@ int Run(const PakArgs& c) {
     // CubemapVfsPath/CubemapManifestVfsPath — the ID-keyed capture-set
     // paths under the canonical gi/ bake-asset home); the loose
     // discovery below embeds them as Texture blobs after SerializeClusters
-    // (PakBackend serves by path). Pak never captures — bake flags are
+    // (::tour::PakBackend serves by path). Pak never captures — bake flags are
     // rejected above (run cook.exe).
     // ---------------------------------------------------------------------------
     std::vector<std::pair<std::string, std::vector<uint8_t>>> cubemapKtx;
@@ -2843,7 +2843,7 @@ int Run(const PakArgs& c) {
     // the runtime resolves gi/<name>.sggi by path, pak or loose.
     for (const std::string& probe : args.giProbes) {
         for (auto& sc : scenePages)
-            sc->RegisterGiBinding(smvk::GiBinding::Kind::Probe, probe);
+            sc->RegisterGiBinding(tour::GiBinding::Kind::Probe, probe);
         tool::out() << "Registered probe GI '" << probe << "'\n";
     }
 
@@ -2863,7 +2863,7 @@ int Run(const PakArgs& c) {
             std::filesystem::remove(path, ec);
         }
     } outPakCleanup{args.outPak};
-    smvk::PakWriter writer;
+    tour::PakWriter writer;
     writer.SetCompression(args.compress ? smvk::PakCompression::Lz4 : smvk::PakCompression::None,
                           args.lz4Accel);
     // Stream the pak straight to disk (blobs flush at 512 MB) instead of
@@ -2901,7 +2901,7 @@ int Run(const PakArgs& c) {
             cookSchemas.push_back(std::move(s));
     }
     std::string err;
-    std::vector<const smvk::WorldPage*> cookPtrs;
+    std::vector<const tour::WorldPage*> cookPtrs;
     for (auto& sc : scenePages)
         cookPtrs.push_back(sc.get());
     // The sound-id map as PARALLEL arrays (the SerializeClusters raw-
@@ -3034,9 +3034,9 @@ int Run(const PakArgs& c) {
                         << std::endl;
             return 1;
         }
-        const std::string source = smvk::tour::SerializeShapePlacements(tour);
-        if (!writer.AddBlob(smvk::PakAssetKind::ShapePlacements,
-                            smvk::tour::kShapePlacementsPakPath,
+        const std::string source = tour::SerializeShapePlacements(tour);
+        if (!writer.AddBlob(tour::PakAssetKind::ShapePlacements,
+                            tour::kShapePlacementsPakPath,
                             std::vector<uint8_t>(source.begin(), source.end()))) {
             tool::err() << "Shape placement AddBlob failed" << std::endl;
             return 1;
@@ -3047,15 +3047,15 @@ int Run(const PakArgs& c) {
                     << " path(s) not embedded"
                     << " (dependency-owned; resolved through the mounted paks)" << std::endl;
     // Preconvolved cubemaps ride as Texture blobs under their VFS paths
-    // (PakBackend serves them; CubemapLibrary::Load resolves them). Added
+    // (::tour::PakBackend serves them; CubemapLibrary::Load resolves them). Added
     // after the cluster serialize so the cook stages above never see
     // synthetic textures in the asset pool. The .cubemanifest (if any) is
     // text inside a Texture payload — served by path, decoded by the
     // cubemap manifest parser, never as an image.
     for (auto& [vfsPath, ktx] : cubemapKtx) {
         std::vector<uint8_t> payload =
-            smvk::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx));
-        if (!writer.AddBlob(smvk::PakAssetKind::Texture, vfsPath, std::move(payload))) {
+            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx));
+        if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
             tool::err() << "Cubemap AddBlob failed: " << vfsPath << std::endl;
             return 1;
         }
@@ -3066,15 +3066,15 @@ int Run(const PakArgs& c) {
     }
     // GI payloads embedded into the pak (the discovered GiBaker
     // bake files + the lightmap .sglm — pak bakes nothing): Texture
-    // blobs at their gi/... paths — PakBackend serves by path, so the
+    // blobs at their gi/... paths — ::tour::PakBackend serves by path, so the
     // runtime's binding-first loaders read everything straight out of
     // this pak (no loose bake files needed; loose files still override
     // through the overlay by the same paths). Same path-embed pattern
     // as the .cubemanifest text above.
     for (auto& [vfsPath, bytes] : giBlobs) {
         std::vector<uint8_t> payload =
-            smvk::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(bytes));
-        if (!writer.AddBlob(smvk::PakAssetKind::Texture, vfsPath, std::move(payload))) {
+            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(bytes));
+        if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
             tool::err() << "GI AddBlob failed: " << vfsPath << std::endl;
             return 1;
         }
@@ -3084,7 +3084,7 @@ int Run(const PakArgs& c) {
     // tourAnim text directly; no texture envelope or KTX interpretation.
     for (auto& [vfsPath, bytes] : animBlobs) {
         const size_t size = bytes.size();
-        if (!writer.AddBlob(smvk::PakAssetKind::Anim, vfsPath, std::move(bytes))) {
+        if (!writer.AddBlob(tour::PakAssetKind::Anim, vfsPath, std::move(bytes))) {
             tool::err() << "Anim AddBlob failed: " << vfsPath << std::endl;
             return 1;
         }
@@ -3092,10 +3092,10 @@ int Run(const PakArgs& c) {
     }
     // Baked placement cooked blobs: the PointInstancer cloud's resolved
     // physical ranges + bounds + bucketed tiles, as their own kind (read via
-    // PakReader::Find by path — not VFS, not a content-id asset).
+    // ::tour::PakReader::Find by path — not VFS, not a content-id asset).
     for (auto& [vfsPath, bytes] : bakedPlacementBlobs) {
         const size_t size = bytes.size();
-        if (!writer.AddBlob(smvk::PakAssetKind::BakedPlacement, vfsPath, std::move(bytes))) {
+        if (!writer.AddBlob(tour::PakAssetKind::BakedPlacement, vfsPath, std::move(bytes))) {
             tool::err() << "Baked placement AddBlob failed: " << vfsPath << std::endl;
             return 1;
         }
@@ -3110,7 +3110,7 @@ int Run(const PakArgs& c) {
         return 1;
     // ---- content-set blobs (asset-only paks; the recipe build) ---------
     // Direct VFS embeds: no scene, no clusters — the SHARED-TEXTURE pak.
-    // PakBackend serves them by path so any mounted pak's materials can
+    // ::tour::PakBackend serves them by path so any mounted pak's materials can
     // reference them (the cross-pak interop contract). Source images
     // transcode to KTX2 sRGB (authored color content — linear content
     // ships as authored .ktx2); .ktx2 and text manifests embed verbatim
@@ -3130,11 +3130,11 @@ int Run(const PakArgs& c) {
             ch = char(std::tolower(static_cast<unsigned char>(ch)));
         if (ext == ".wav") {
             // A SOUND asset: raw .wav bytes as a Sound-kind blob (the
-            // second VFS-addressable kind - PakBackend serves it by
+            // second VFS-addressable kind - ::tour::PakBackend serves it by
             // path, the runtime decodes via LoadWavFromMemory). Never
             // transcoded.
             const size_t wavBytes = bytes->size();
-            if (!writer.AddBlob(smvk::PakAssetKind::Sound, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::Sound, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3148,15 +3148,15 @@ int Run(const PakArgs& c) {
             // kind - the shader library validates + serves it by path).
             // The SPIR-V magic is validated here - a corrupt blob
             // never ships (the runtime's read gate is the second one).
-            if (smvk::shaders::DetectBytecode(bytes->data(), bytes->size()) !=
-                smvk::shaders::Bytecode::Spirv) {
+            if (tour::DetectBytecode(bytes->data(), bytes->size()) !=
+                tour::Bytecode::Spirv) {
                 tool::err() << "Content-set shader failed SPIR-V"
                                " validation (truncated or wrong backend?): "
                             << vfsPath << std::endl;
                 return 1;
             }
             const size_t spvBytes = bytes->size();
-            if (!writer.AddBlob(smvk::PakAssetKind::Shader, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::Shader, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3175,7 +3175,7 @@ int Run(const PakArgs& c) {
                             << std::endl;
                 return 1;
             }
-            if (!writer.AddBlob(smvk::PakAssetKind::Shape, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::Shape, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set shape AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3199,8 +3199,8 @@ int Run(const PakArgs& c) {
                     return 1;
                 }
             }
-            const auto kind = ext == ".statemachine" ? smvk::PakAssetKind::StateMachine
-                                                     : smvk::PakAssetKind::NavMesh;
+            const auto kind = ext == ".statemachine" ? tour::PakAssetKind::StateMachine
+                                                     : tour::PakAssetKind::NavMesh;
             if (!writer.AddBlob(kind, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set gameplay graph/navmesh AddBlob failed: " << vfsPath
                             << std::endl;
@@ -3222,7 +3222,7 @@ int Run(const PakArgs& c) {
                             << std::endl;
                 return 1;
             }
-            if (!writer.AddBlob(smvk::PakAssetKind::SpriteSet, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::SpriteSet, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3246,7 +3246,7 @@ int Run(const PakArgs& c) {
                 return 1;
             }
             const size_t agBytes = bytes->size();
-            if (!writer.AddBlob(smvk::PakAssetKind::AudioGraph, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::AudioGraph, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3289,8 +3289,8 @@ int Run(const PakArgs& c) {
             }
         }
         std::vector<uint8_t> payload =
-            smvk::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(embed));
-        if (!writer.AddBlob(smvk::PakAssetKind::Texture, vfsPath, std::move(payload))) {
+            tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(embed));
+        if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
             tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
             return 1;
         }
@@ -3327,7 +3327,7 @@ int Run(const PakArgs& c) {
                 return 1;
             }
             const size_t wavBytes = bytes->size();
-            if (!writer.AddBlob(smvk::PakAssetKind::Sound, vfsPath, std::move(*bytes))) {
+            if (!writer.AddBlob(tour::PakAssetKind::Sound, vfsPath, std::move(*bytes))) {
                 tool::err() << "Sound AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
@@ -3353,17 +3353,17 @@ int Run(const PakArgs& c) {
     // vfs paths the standalone blobs ride), so loaders consume the
     // unpacked bytes unchanged — the LEVEL owns the data; the
     // scene-stem bake-file association dies at the pak level.
-    // ORDERING: this runs AFTER the pak file write + AppendPakBlobs —
+    // ORDERING: this runs AFTER the pak file write + ::tour::AppendPakBlobs —
     // the scene sub-blob comes straight out of the WRITTEN pak (the
     // index-0 "#scene" entry), never a second serialize (the cluster
     // was consumed by the main SerializeClusters; serializing again
     // double-registers URIs — the access violation the first cut hit).
     std::vector<smvk::LevelSubInput> levelSubs;
     for (auto& [vfsPath, ktx] : cubemapKtx)
-        levelSubs.push_back({smvk::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(ktx)});
+        levelSubs.push_back({tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(ktx)});
     for (auto& [vfsPath, bytes] : giBlobs)
         levelSubs.push_back(
-            {smvk::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(bytes)});
+            {tour::PakAssetKind::Texture, vfsPath, std::span<const uint8_t>(bytes)});
     const auto serializeStageEnd = std::chrono::steady_clock::now();
     std::string finishErr;
     if (!writer.FinishFile(&finishErr)) {
@@ -3382,24 +3382,24 @@ int Run(const PakArgs& c) {
     // Level append: read the scene blob back from the JUST-WRITTEN pak
     // (the exact bytes the standalone scene blob rides), pack it + the
     // data sub-blobs above, append the level blob to the pak file
-    // (AppendPakBlobs keeps the image valid at every step).
+    // (::tour::AppendPakBlobs keeps the image valid at every step).
     if (!args.levelName.empty()) {
         // File-backed read-back: OpenFile reads only the header + footer +
         // TOC; Payload() fetches the scene blob page positionally (the
         // reader caches it, so the span stays valid for its lifetime).
         std::string lOpenErr;
-        auto pakReader = smvk::PakReader::OpenFile(args.outPak, lOpenErr);
+        auto pakReader = tour::PakReader::OpenFile(args.outPak, lOpenErr);
         if (!pakReader) {
             tool::err() << "Level read-back failed: " << lOpenErr << std::endl;
             return 1;
         }
-        const smvk::PakTocEntry* sceneEntry = nullptr;
-        for (const smvk::PakTocEntry* e : pakReader->BlobsOfKind(smvk::PakAssetKind::Scene))
+        const tour::PakTocEntry* sceneEntry = nullptr;
+        for (const tour::PakTocEntry* e : pakReader->BlobsOfKind(tour::PakAssetKind::Scene))
             if (!sceneEntry || e->path < sceneEntry->path)
                 sceneEntry = e; // "#scene" sorts first
         std::vector<smvk::LevelSubInput> subs;
         if (sceneEntry)
-            subs.push_back({smvk::PakAssetKind::Scene, "scene", pakReader->Payload(*sceneEntry)});
+            subs.push_back({tour::PakAssetKind::Scene, "scene", pakReader->Payload(*sceneEntry)});
         else
             tool::err() << "Level: no scene blob in the pak - packing"
                            " a data-only level\n";
@@ -3413,10 +3413,10 @@ int Run(const PakArgs& c) {
         const std::string levelPath = "levels/" + args.levelName + ".level";
         std::vector<std::pair<std::string, std::span<const uint8_t>>> append;
         append.emplace_back(levelPath, std::span<const uint8_t>(levelBlob));
-        std::vector<smvk::PakAppendInfo> appendInfo;
+        std::vector<tour::PakAppendInfo> appendInfo;
         std::string appendErr;
-        if (!smvk::AppendPakBlobs(
-                args.outPak, smvk::PakAssetKind::Level, append, appendInfo, appendErr)) {
+        if (!tour::AppendPakBlobs(
+                args.outPak, tour::PakAssetKind::Level, append, appendInfo, appendErr)) {
             tool::err() << "Level append failed: " << levelPath
                         << (appendErr.empty() ? "" : ": " + appendErr) << std::endl;
             return 1;
@@ -3443,7 +3443,7 @@ int Run(const PakArgs& c) {
         [&] {
             size_t n = 0;
             for (const auto& e : writer.Entries()) {
-                if (e.kind == smvk::PakAssetKind::Terrain)
+                if (e.kind == tour::PakAssetKind::Terrain)
                     ++n;
             }
             return n;
@@ -3497,12 +3497,12 @@ int Run(const PakArgs& c) {
     // runtime pager uses. We must NOT slurp the whole (multi-GB) image into
     // a std::vector; that is the exact O(pak) memory the streaming writer
     // just eliminated.
-    std::optional<smvk::PakReader> verifyReader;
+    std::optional<tour::PakReader> verifyReader;
     if (args.verify || args.dumpManifest) {
         std::string verr;
-        auto reader = smvk::PakReader::OpenFile(args.outPak, verr);
+        auto reader = tour::PakReader::OpenFile(args.outPak, verr);
         if (!reader) {
-            tool::err() << "Verify: PakReader rejected: " << verr << std::endl;
+            tool::err() << "Verify: ::tour::PakReader rejected: " << verr << std::endl;
             return 1;
         }
         verifyReader = std::move(reader);
@@ -3511,27 +3511,27 @@ int Run(const PakArgs& c) {
         const auto& reader = *verifyReader;
         size_t badPayloads = 0;
         size_t digested = 0;
-        for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Texture)) {
-            smvk::PakTexturePayload p;
+        for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
+            tour::PakTexturePayload p;
             // v4 digested shape first (validates digest + tail section),
             // legacy/digest-less fallback second — mirrors the runtime
             // split in DeserializeCluster.
-            if (smvk::ParseTexturePayloadV4(reader.Payload(*e), p)) {
+            if (tour::ParseTexturePayloadV4(reader.Payload(*e), p)) {
                 ++digested;
                 // Digest sanity: kind + tail split must parse.
                 smvk::TextureStreamMeta meta{};
-                if (!smvk::ParseTextureDigest(p.digest, meta))
+                if (!tour::ParseTextureDigest(p.digest, meta))
                     ++badPayloads;
-            } else if (!smvk::ParseTexturePayload(reader.Payload(*e), p))
+            } else if (!tour::ParseTexturePayload(reader.Payload(*e), p))
                 ++badPayloads;
         }
         tool::out() << "  verify: entries=" << reader.EntryCount()
-                    << " meshes=" << reader.BlobsOfKind(smvk::PakAssetKind::Mesh).size()
-                    << " materials=" << reader.BlobsOfKind(smvk::PakAssetKind::Material).size()
-                    << " textures=" << reader.BlobsOfKind(smvk::PakAssetKind::Texture).size()
+                    << " meshes=" << reader.BlobsOfKind(tour::PakAssetKind::Mesh).size()
+                    << " materials=" << reader.BlobsOfKind(tour::PakAssetKind::Material).size()
+                    << " textures=" << reader.BlobsOfKind(tour::PakAssetKind::Texture).size()
                     << " digested=" << digested
-                    << " cameras=" << reader.BlobsOfKind(smvk::PakAssetKind::Camera).size()
-                    << " scene=" << reader.BlobsOfKind(smvk::PakAssetKind::Scene).size()
+                    << " cameras=" << reader.BlobsOfKind(tour::PakAssetKind::Camera).size()
+                    << " scene=" << reader.BlobsOfKind(tour::PakAssetKind::Scene).size()
                     << (badPayloads ? " BAD PAYLOADS!" : " OK") << "\n";
         if (badPayloads) {
             tool::err() << "Verify: " << badPayloads << " malformed texture payload(s)\n";

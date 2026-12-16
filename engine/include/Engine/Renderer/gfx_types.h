@@ -86,7 +86,7 @@
 // namespace's own WorldPage with tour::WorldPage for every
 // using-namespace-gfx consumer (the ambiguity that decided this shape).
 // The smvk::gfx namespace ALIAS at the bottom keeps every
-// smvk::gfx::* spelling resolving.
+// tour::* spelling resolving.
 namespace tour {
 
 // Must match gfxfilter.hlsli GFX_CULL_*.

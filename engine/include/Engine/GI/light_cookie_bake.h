@@ -57,6 +57,4 @@ bool BakeSpotLightCookie(World& world,
 // COMPAT (the namespace/RHI boundary audit): the smvk::gi aliases keep
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::BakeSpotLightCookie;
-using ::tour::LightCookieBakeResult;
 } // namespace smvk::gi

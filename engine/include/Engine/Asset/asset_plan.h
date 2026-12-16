@@ -72,7 +72,4 @@ struct MeshPlanRef {
 } // namespace tour
 
 namespace smvk {
-using ::tour::FoldPakLayouts;
-using ::tour::MeshPlanRef;
-using ::tour::PakLayoutFingerprint;
 } // namespace smvk

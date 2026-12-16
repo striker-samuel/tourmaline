@@ -46,7 +46,7 @@ struct CookArgs {
     uint32_t lmAtlasWidth = 1024;
     uint32_t lmMaxHeight = 8192;
     uint32_t lmGutter = 1;
-    smvk::gi::SgLightmapCompression lmCompress = smvk::gi::SgLightmapCompression::Bc6HOpt;
+    tour::SgLightmapCompression lmCompress = tour::SgLightmapCompression::Bc6HOpt;
     uint32_t lmRays = 1024;
     uint32_t lmBounces = 3;
     int lmProxyRes = 256;

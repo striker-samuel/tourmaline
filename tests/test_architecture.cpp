@@ -722,80 +722,11 @@ int main() {
             int usings;
             int aliases;
         };
-        static const AliasBaseline kBaseline[] = {
-            {"App/app.h", 1, 0},
-            {"App/static_merge.h", 1, 0},
-            {"App/animator.h", 6, 0},
-            {"App/world_page.h", 9, 0},
-            {"App/world.h", 18, 0},
-            {"Asset/asset_plan.h", 3, 0},
-            // 3 = WorldPage + GiBinding + TextureStreamer (the streamer moved
-            // to tour, audit finding 3; the smvk:: serializer surface
-            // forward-uses it through the compat using-declaration).
-            {"Asset/cluster_serializer.h", 3, 0},
-            {"Asset/mesh_optimizer.h", 1, 0},
-            {"Asset/pak.h", 29, 0},
-            {"Asset/tour.h", 1, 1},     // namespace tour = ::tour::asset
-            {"Asset/touranim.h", 0, 1}, // namespace touranim = ::tour::asset
-            {"Asset/meshlet.h", 1, 0},  // MeshData fwd-becomes-using (mesh.h move)
-            {"Audio/audio.h", 6, 0},
-            {"GI/bake.h", 17, 0},
-            {"GI/bake_inputs.h", 18, 0},
-            {"GI/bc6h.h", 2, 0},
-            {"GI/cubemap_volume.h", 17, 0},
-            {"GI/light_cookie_bake.h", 2, 0}, // BakeSpotLightCookie + LightCookieBakeResult
-            {"GI/lightmap.h", 37, 0},
-            {"GI/regular_volume.h", 6, 0},
-            {"GI/sg.h", 21, 0},
-            {"GI/triangle_bvh.h", 1, 0},
-            // (The engine Memory/* headers became pure forwarding
-            // shims over Core/Memory in the frame-arena extraction
-            // (#251): zero compat aliases remain, so their R7 rows are
-            // deleted rather than shrunk.)
-            {"Placement/baked_placement.h", 6, 0},
-            {"Placement/baked_placement_pak.h", 2, 0},
-            {"Placement/baked_placement_runtime.h", 13, 0},
-            {"Placement/placement_cache.h", 7, 0},
-            {"Placement/placement_domain.h",
-             11,
-             0}, // +1 (#126): the
-                 // Painted PointCloud domain's PlacementPointCloudData —
-                 // deliberate smvk::placement compat growth, review at gate.
-            {"Placement/placement_draw.h", 7, 0},
-            {"Placement/placement_eval.h", 6, 0},
-            {"Placement/placement_gpu.h", 38, 0}, // +2 (#126): paint-mask
-                                                  // + PointCloud GPU surface inputs — deliberate
-                                                  // compat growth, review at gate.
-            {"Placement/placement_ids.h", 12, 0},
-            {"Placement/placement_ir.h", 9, 0},
-            {"Placement/placement_override.h", 7, 0},
-            {"Placement/placement_physics.h", 7, 0},
-            {"Placement/placement_point.h", 4, 0},
-            {"Placement/placement_prototype.h", 3, 0},
-            {"Placement/placement_terrain.h", 21, 0},
-            {"Placement/placement_tile.h", 14, 0},
-            {"Profile/profile.h", 15, 0},
-            {"Rendergraph/placement_pass.h",
-             17,
-             0}, // -2 (the #251-era core
-                 // memory extraction retired two; see the R7 shrink rule)
-            // using ::tour::World (FrameContext::world pointer): the
-            // placement/post-effect headers include renderer.h for the
-            // FrameContext without pulling world.h's placement cycle, so
-            // World is forward-declared and compat-reexported through smvk.
-            {"Rendergraph/renderer.h", 1, 0},
-            {"Utils/shader_library.h", 0, 1}, // namespace shaders = ::tour::shaders
-            {"Renderer/geometry_streamer.h", 10, 0},
-            {"Renderer/texture_streamer.h", 4, 0},
-            {"Renderer/mesh.h", 37, 0}, // the data model: Material/StaticMesh/packed-vertex
-                                        // families (vertex layout descriptions are engine-owned)
-                                        // + the ImpostorProxy compact record (sparse RT-proxy
-                                        // heap offsets; +1 over the prior 35) + the
-                                        // TransparentSubmitMode submit-mode knob (+1 over 36)
-            {"Renderer/gpu_scene_static.h",
-             1,
-             1}, // MeshData fwd-becomes-using + namespace gfx = ::tour::gfx
-        };
+        // The smvk:: compat re-export blocks have been retired: every
+        // `using ::tour::X;` / `namespace X = ::tour;` inside namespace smvk
+        // was removed and its consumers re-pointed at tour::. The baseline is
+        // now empty - any NEW compat re-export fails outright.
+        static const std::vector<AliasBaseline> kBaseline;
         // using ::tour::X / using namespace ::tour (the per-name and
         // the namespace-directive import), and the namespace ALIAS
         // (namespace X = ::tour...).
@@ -905,8 +836,10 @@ int main() {
             // exposure, reviewed at the gate.
             {"Renderer/WorldRenderer.h", 9, 1},
             {"Renderer/WorldRenderer.h", 10, 1},
-            // GfxRenderer.h gfx::State rows retired: tour::gfx flattened to
-            // tour, so the gfx::State token no longer matches.
+            // tour::State (the geometry/material state struct) moved from
+            // tour::gfx to flat tour; the exposure is unchanged, just renamed.
+            {"Renderer/GfxRenderer.h", 6, 2},   // tour::State
+            {"Renderer/WorldRenderer.h", 6, 1}, // tour::State
             {"Rendergraph/mipchain.h", 9, 1},
             {"Rendergraph/renderer.h", 7, 1},
             {"Rendergraph/renderer.h", 9, 1},

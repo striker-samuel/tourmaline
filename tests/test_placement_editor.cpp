@@ -29,7 +29,7 @@ void Check(bool cond, const char* name) {
     }
 }
 using namespace editor::placement;
-using namespace smvk::placement;
+using namespace tour;
 } // namespace
 
 void TestScaffoldCompiles() {
@@ -44,10 +44,10 @@ void TestScaffoldCompiles() {
     Check(cr.gpuOk, "pe.scaffold.gpu-ok");
     Check(cr.prototypes.size() == 2, "pe.scaffold.two-protos");
     // Default program at a flat sample: Density 0.5 x scale 1.
-    DomainSample s;
+    ::tour::DomainSample s;
     s.p = glm::vec3(0, 0, 0);
     s.n = glm::vec3(0, 1, 0);
-    std::vector<float> v = EvaluateProgram(cr.program, s);
+    std::vector<float> v = ::tour::EvaluateProgram(cr.program, s);
     Check(std::abs(v[cr.program.acceptIndex] - 0.5f) < 1e-5f, "pe.scaffold.density-half");
 }
 
@@ -59,9 +59,9 @@ void TestAcceptScale() {
             n.f[0] = 2.0f;
     CompileResult cr = CompileGraph(doc, 1);
     Check(cr.ok, "pe.scale.compiles");
-    DomainSample s;
+    ::tour::DomainSample s;
     s.n = glm::vec3(0, 1, 0);
-    std::vector<float> v = EvaluateProgram(cr.program, s);
+    std::vector<float> v = ::tour::EvaluateProgram(cr.program, s);
     Check(std::abs(v[cr.program.acceptIndex] - 1.0f) < 1e-5f, "pe.scale.folds");
 }
 
@@ -88,11 +88,11 @@ void TestFieldChain() {
     Check(cr.ok, "pe.chain.compiles");
     if (!cr.ok)
         std::cout << "  err: " << cr.error << "\n";
-    DomainSample s;
+    ::tour::DomainSample s;
     s.p = glm::vec3(10, 0, 20);
     s.n = glm::vec3(0, 1, 0);
-    std::vector<float> v = EvaluateProgram(cr.program, s);
-    const float n = ValueNoise2D(10 * 0.02f, 20 * 0.02f, cr.program.graphSeed);
+    std::vector<float> v = ::tour::EvaluateProgram(cr.program, s);
+    const float n = ::tour::ValueNoise2D(10 * 0.02f, 20 * 0.02f, cr.program.graphSeed);
     const float ssv = n * n * (3.0f - 2.0f * n); // smoothstep(0,1,n)
     const float expect = 0.25f * ssv;
     Check(std::abs(v[cr.program.acceptIndex] - expect) < 1e-5f, "pe.chain.eval-matches");
@@ -262,12 +262,12 @@ void TestTerrain() {
     Check(cr.ok, "pe.terrain.compiles");
     if (!cr.ok)
         std::cout << "  err: " << cr.error << "\n";
-    Check(cr.domainKind == DomainKind::Heightfield, "pe.terrain.kind");
+    Check(cr.domainKind == ::tour::DomainKind::Heightfield, "pe.terrain.kind");
     Check(cr.terrain.res == 64, "pe.terrain.default-res");
     Check(cr.terrain.size == 64.0f, "pe.terrain.default-size");
     // Field generation: dims, range, determinism.
-    HeightfieldData a = BuildTerrainHeights(cr.terrain);
-    HeightfieldData b = BuildTerrainHeights(cr.terrain);
+    ::tour::HeightfieldData a = ::tour::BuildTerrainHeights(cr.terrain);
+    ::tour::HeightfieldData b = ::tour::BuildTerrainHeights(cr.terrain);
     Check(a.valid(), "pe.terrain.valid");
     Check(a.width == 64 && a.height == 64, "pe.terrain.dims");
     bool inRange = true, varies = false;
@@ -284,19 +284,19 @@ void TestTerrain() {
     Check(inRange, "pe.terrain.range-deterministic");
     Check(varies, "pe.terrain.hills-vary");
     // Res clamp: tiny -> 8, huge -> 256.
-    TerrainParams lo = cr.terrain;
+    ::tour::TerrainParams lo = cr.terrain;
     lo.res = 0;
-    Check(BuildTerrainHeights(lo).width == 2, "pe.terrain.clamp-lo");
-    TerrainParams hi = cr.terrain;
+    Check(::tour::BuildTerrainHeights(lo).width == 2, "pe.terrain.clamp-lo");
+    ::tour::TerrainParams hi = cr.terrain;
     hi.res = 100000;
-    Check(BuildTerrainHeights(hi).width == 512, "pe.terrain.clamp-hi");
+    Check(::tour::BuildTerrainHeights(hi).width == 512, "pe.terrain.clamp-hi");
     // Domain sampling lands on the field.
-    HeightfieldDomain dom;
+    ::tour::HeightfieldDomain dom;
     dom.field = &a;
     dom.extentMin = glm::vec2(0, 0);
     dom.extentMax = glm::vec2(64, 64);
-    StableID id = MakeStableID(1, 0, TileID{}, 0, 0);
-    DomainSample s = dom.sample(id);
+    ::tour::StableID id = ::tour::MakeStableID(1, 0, ::tour::TileID{}, 0, 0);
+    ::tour::DomainSample s = dom.sample(id);
     Check(std::abs(s.p.y - a.sampleHeight(s.p.x, s.p.z)) < 1e-5f, "pe.terrain.sample-on-field");
     // Round-trip preserves the Terrain node (kind 20 + seed int).
     const std::string text = SerializeGraph(doc);
@@ -305,7 +305,7 @@ void TestTerrain() {
     const PNode* tn = back.find(terr);
     Check(tn && tn->kind == NodeKind::Terrain, "pe.terrain.roundtrip-kind");
     CompileResult cr2 = CompileGraph(back, 11);
-    Check(cr2.ok && cr2.domainKind == DomainKind::Heightfield, "pe.terrain.roundtrip-compiles");
+    Check(cr2.ok && cr2.domainKind == ::tour::DomainKind::Heightfield, "pe.terrain.roundtrip-compiles");
 }
 
 void TestUndo() {
@@ -365,7 +365,7 @@ void TestPaintedCloudGraphDomain() {
     const uint32_t cloudId = doc.addNode(NodeKind::PointCloud, 10, 80);
     Check(doc.addLink(cloudId, "domain", layer, "domain") != 0, "pe.cloud.domain-wire");
     CompileResult compiled = CompileGraph(doc, 51);
-    Check(compiled.ok && compiled.domainKind == DomainKind::PointCloud &&
+    Check(compiled.ok && compiled.domainKind == ::tour::DomainKind::PointCloud &&
               compiled.pointStroke == -1 && compiled.gpuOk,
           "pe.cloud.compiles-as-gpu-domain");
     doc.nodes[cloudId].i[0] = 2;

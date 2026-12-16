@@ -176,8 +176,8 @@ smvk::ShaderProgram& WorldRenderer::MainLitProgramFor(uint32_t materialId) {
     const bool layered = [&]() {
         if (!m_world)
             return true;
-        const smvk::Material* mat =
-            static_cast<const smvk::World&>(*m_world).GetMaterial(materialId);
+        const tour::Material* mat =
+            static_cast<const tour::World&>(*m_world).GetMaterial(materialId);
         return mat ? (mat->values.layerMaterials.w > 1) : true;
     }();
     // ProjectLit family first (design §9: the SAME hook code on
@@ -250,7 +250,7 @@ smvk::ShaderProgram& WorldRenderer::MainLitProgramFor(uint32_t materialId) {
 }
 
 bool WorldRenderer::MaterialUsesProjectLit(uint32_t materialId) {
-    if (!m_world || m_world->ShaderFamilyOf(materialId) != smvk::MaterialShaderFamily::ProjectLit)
+    if (!m_world || m_world->ShaderFamilyOf(materialId) != tour::MaterialShaderFamily::ProjectLit)
         return false;
     if (m_resources.mainProjectProgram.shaderCount == 2)
         return true;
@@ -375,7 +375,7 @@ bool WorldRenderer::ReloadLitShaders(const std::vector<std::string>& recompiled)
         try {
             // The shader library serves the dev override tree FIRST —
             // the recompiled bytes the service landed there win.
-            auto fresh = m_context->CreateShaderModule(smvk::shaders::Read(path), debugName);
+            auto fresh = m_context->CreateShaderModule(tour::Read(path), debugName);
             if (!member.empty())
                 retired.push_back(member.release());
             member = std::move(fresh);
@@ -415,12 +415,12 @@ bool WorldRenderer::ReloadLitShaders(const std::vector<std::string>& recompiled)
                    "fragLitStd");
         if (familyLoaded) {
             swapModule(
-                m_resources.fragProjectLitModule, smvk::gfx::kProjectLitFsPath, "fragProjectLit");
+                m_resources.fragProjectLitModule, tour::kProjectLitFsPath, "fragProjectLit");
             swapModule(m_resources.fragProjectLitA2CModule,
-                       smvk::gfx::kProjectLitA2CFsPath,
+                       tour::kProjectLitA2CFsPath,
                        "fragProjectLitA2C");
-            const std::string stem = std::string(smvk::gfx::kProjectLitFsPath)
-                                         .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4);
+            const std::string stem = std::string(tour::kProjectLitFsPath)
+                                         .substr(0, strlen(tour::kProjectLitFsPath) - 4);
             for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
                 const std::string path =
                     stem + ".sg" + std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
@@ -561,23 +561,23 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     // Resolve the transparent submit mode ONCE here (RecordMain runs after the
     // frame's producers, so it is too late to select the path for RenderFrame).
     // gpu_bucket is the only GPU mode implemented; the rest fall back to direct.
-    static const smvk::TransparentSubmitMode s_requestedSubmitMode = []() {
+    static const tour::TransparentSubmitMode s_requestedSubmitMode = []() {
         const char* e = std::getenv("TOURMALINE_TRANSPARENCY");
         if (e && std::strcmp(e, "gpu_bucket") == 0)
-            return smvk::TransparentSubmitMode::GpuBucket;
+            return tour::TransparentSubmitMode::GpuBucket;
         if (e && std::strcmp(e, "gpu_sorted") == 0)
-            return smvk::TransparentSubmitMode::GpuSorted;
+            return tour::TransparentSubmitMode::GpuSorted;
         if (e && std::strcmp(e, "gpu_tiled") == 0)
-            return smvk::TransparentSubmitMode::GpuTiled;
-        return smvk::TransparentSubmitMode::Direct;
+            return tour::TransparentSubmitMode::GpuTiled;
+        return tour::TransparentSubmitMode::Direct;
     }();
     m_transparentSubmitMode = s_requestedSubmitMode;
-    if (s_requestedSubmitMode != smvk::TransparentSubmitMode::Direct &&
-        s_requestedSubmitMode != smvk::TransparentSubmitMode::GpuBucket) {
+    if (s_requestedSubmitMode != tour::TransparentSubmitMode::Direct &&
+        s_requestedSubmitMode != tour::TransparentSubmitMode::GpuBucket) {
         std::fprintf(stderr,
                      "[Transparency] TOURMALINE_TRANSPARENCY requests a GPU mode; "
                      "not implemented yet, using direct\n");
-        m_transparentSubmitMode = smvk::TransparentSubmitMode::Direct;
+        m_transparentSubmitMode = tour::TransparentSubmitMode::Direct;
     }
     ApplyRunConfig(run);
 }
@@ -775,11 +775,11 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
 // definitions follow.
 namespace tour {
 
-// HOST (the App this element rides on - see the header): cheap
+// HOST (the ::tour::App this element rides on - see the header): cheap
 // construction, everything resolves at onAttach (Run time, after the
 // host's Initialize). The dtor only releases what onDetach did not
-// (onDetach runs at host Shutdown while every member is alive).
-WorldRenderer::WorldRenderer(smvk::App& host) : m_host(host) {}
+// (onDetach runs at host ::tour::profiler::Shutdown while every member is alive).
+WorldRenderer::WorldRenderer(tour::App& host) : m_host(host) {}
 WorldRenderer::~WorldRenderer() = default;
 
 // Headless volumetric pins (see the header): the Configure snapshot wins
@@ -1033,7 +1033,7 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_cubemapEnabled = false;
     // ---- GI / ambient quality pins (the getenv twins live in
     // onAttach). Quality config is HOST-OWNED (the editor prefs'
-    // PushRenderQuality / the App's panels — never a scene seed),
+    // PushRenderQuality / the ::tour::App's panels — never a scene seed),
     // so nothing below re-applies against these today; the block is
     // the layering-contract guard — any future seed-side writer
     // gets stomped here, pins keep winning.
@@ -1086,21 +1086,21 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
 }
 
 bool WorldRenderer::onAttach() {
-    // The host booted before attaching (App::Run: Initialize then
+    // The host booted before attaching (::tour::App::Run: Initialize then
     // onAttach): resolve the borrowed graphics members off it. The
     // rendergraph + world below are the ELEMENT's own.
     m_context = m_host.GetResourceManager();
     m_swapchain = m_host.GetSwapchain();
     if (!m_context || !m_swapchain)
         return false;
-    m_rendergraph = smvk::mem::MakeProcess<smvk::RenderGraph>(*m_context);
+    m_rendergraph = tour::MakeProcess<smvk::RenderGraph>(*m_context);
 
     // Static geo heaps FIRST (3 x 512 MB device buffers + VMA virtual
     // blocks): everything downstream (pak world source upload below,
     // shader/pipeline setup) can overlap their use, and the pak loader's
     // heap writes must not wait behind shader loading. Idempotent, so
     // a second caller stays safe.
-    smvk::AllocateStaticVertexFmt(*m_context);
+    tour::AllocateStaticVertexFmt(*m_context);
 
     // DLSS capability is fixed per run (adapter + driver + Streamline
     // runtime): the device exists now, so ask once. Failure leaves the
@@ -1128,9 +1128,9 @@ bool WorldRenderer::onAttach() {
     // note). TOURMALINE_CULLFLAGS stays the full-flags override.
     if (const char* hizEnv = std::getenv("TOURMALINE_HIZ")) {
         if (std::atoi(hizEnv) == 0)
-            m_gfxRenderer.config.cullFlags = static_cast<smvk::gfx::CullFlags>(
+            m_gfxRenderer.config.cullFlags = static_cast<tour::CullFlags>(
                 static_cast<uint32_t>(m_gfxRenderer.config.cullFlags) &
-                ~uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion));
+                ~uint32_t(tour::CullFlagBit_HzbOcclusion));
     }
     // Headless LOD kill (TOURMALINE_LOD=0 forces LOD0).
     if (const char* lodEnv = std::getenv("TOURMALINE_LOD")) {
@@ -1207,11 +1207,11 @@ bool WorldRenderer::onAttach() {
     }
     // Headless filter cull-flags override (hex, base-0 auto): A/B the
     // GPU filter stages without UI interaction. Bits mirror
-    // smvk::gfx::CullFlagBits (e.g. 0xb = degenerate|backface|frustum,
+    // tour::CullFlagBits (e.g. 0xb = degenerate|backface|frustum,
     // 0x4b adds HZB occlusion, 0x24b the default + MASK exclusion).
     if (const char* cullEnv = std::getenv("TOURMALINE_CULLFLAGS")) {
         const unsigned long long flags = std::strtoull(cullEnv, nullptr, 0);
-        m_gfxRenderer.config.cullFlags = static_cast<smvk::gfx::CullFlags>(flags);
+        m_gfxRenderer.config.cullFlags = static_cast<tour::CullFlags>(flags);
     }
     // Headless culling-freeze override (same checkbox semantics: batch
     // expansion + the filter CS hold the frozen (view, eye) while the
@@ -1280,7 +1280,7 @@ bool WorldRenderer::onAttach() {
         // visibility against the CSM/EVSM factor, channel-coded).
         else if (dv == "contact" || dv == "contact_shadows" || dv == "contactshadows")
             m_debugView = ViewMode::ContactShadows;
-        // PBR Material Validation Debugger (the six validation/readout
+        // PBR ::tour::Material Validation Debugger (the six validation/readout
         // views; green = passes the configured checks, see the ViewMode
         // block in WorldRenderer.h).
         else if (dv == "pbrhealth" || dv == "pbr_health" || dv == "materialhealth")
@@ -1411,7 +1411,7 @@ bool WorldRenderer::onAttach() {
     }
 
     // Deferred shadows override for A/B runs without UI interaction
-    // (1 | 0). Runtime H toggle + the ImGui checkbox stay live after.
+    // (1 | 0). ::tour::config::Runtime H toggle + the ImGui checkbox stay live after.
     if (const char* dsEnv = std::getenv("TOURMALINE_DS")) {
         const std::string_view ds = trimEnv(dsEnv);
         if (ds == "1" || ds == "on")
@@ -1852,7 +1852,7 @@ bool WorldRenderer::onAttach() {
 
     // Tear-free VSync without the strict-FIFO 30fps lock (see PresentMode);
     // the overlay combo can change it later (the HOST applies it at the
-    // next frame's rebuild check - App::SetPresentMode / DrawFrame pump).
+    // next frame's rebuild check - ::tour::App::SetPresentMode / DrawFrame pump).
     m_swapchain->SetPresentMode(m_host.GetPresentMode());
     {
         const auto vkExt = m_swapchain->GetExtent();
@@ -1881,7 +1881,7 @@ bool WorldRenderer::onAttach() {
         smvk::BufferType_Storage,
         "lights buffer");
     m_resources.materialsBuffer = m_context->CreateBuffer(
-        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials *
+        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials *
             m_swapchain->framesInFlight(),
         smvk::BufferType_Storage,
         "materials buffer");
@@ -1919,7 +1919,7 @@ bool WorldRenderer::onAttach() {
         "forwardplus decals buffer");
     m_resources.decalsLogical =
         m_rendergraph->AddExternalBuffer(m_resources.decalsBuffer, "forwardplus decals");
-    // World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the
+    // ::tour::World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the
     // rework of the old per-frame zone ring): the LOOK records
     // (EnvTileRecord[kEnvTileMaxRecords], a FIXED buffer — records[0]
     // is the base). The CELLS buffer is created at the grid extent in
@@ -2013,8 +2013,8 @@ bool WorldRenderer::onAttach() {
 
     // Main ShaderProgram (scene-owned; shadow/bloom/tonemap programs live
     // in their engine builders with defaults + Ensure).
-    auto vertCode = smvk::shaders::Read("content/shaders/default.vert.hlsl.spv");
-    auto fragCode = smvk::shaders::Read("content/shaders/default_lit.frag.hlsl.spv");
+    auto vertCode = tour::Read("content/shaders/default.vert.hlsl.spv");
+    auto fragCode = tour::Read("content/shaders/default_lit.frag.hlsl.spv");
     m_resources.vertShader = m_context->CreateShaderModule(vertCode, "vert");
     m_resources.fragShader = m_context->CreateShaderModule(fragCode, "fragLit");
 
@@ -2030,7 +2030,7 @@ bool WorldRenderer::onAttach() {
     // of discard for 2x MSAA Main. Non-fatal: missing module keeps every
     // material on the discard variant.
     try {
-        auto a2cCode = smvk::shaders::Read("content/shaders/default_lit_a2c.frag.hlsl.spv");
+        auto a2cCode = tour::Read("content/shaders/default_lit_a2c.frag.hlsl.spv");
         m_resources.fragA2CShader = m_context->CreateShaderModule(a2cCode, "fragLitA2C");
     } catch (...) {
         std::cerr
@@ -2044,7 +2044,7 @@ bool WorldRenderer::onAttach() {
             const std::string path = std::string("content/shaders/default_lit.frag.hlsl.sg") +
                                      std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) +
                                      ".spv";
-            auto sgCode = smvk::shaders::Read(path);
+            auto sgCode = tour::Read(path);
             m_resources.fragLitSgModules[li] = m_context->CreateShaderModule(sgCode, "fragLitSg");
         } catch (...) {
             std::cerr << "[WorldRenderer] SG lobe-count lit variant " << li
@@ -2064,7 +2064,7 @@ bool WorldRenderer::onAttach() {
         try {
             const std::string path = std::string("content/shaders/default_lit.frag.hlsl.gi") +
                                      std::to_string(gi) + ".spv";
-            auto giCode = smvk::shaders::Read(path);
+            auto giCode = tour::Read(path);
             m_resources.fragLitGiModules[gi] = m_context->CreateShaderModule(giCode, "fragLitGi");
         } catch (...) {
             std::cerr << "[WorldRenderer] GI permutation lit variant " << gi
@@ -2076,7 +2076,7 @@ bool WorldRenderer::onAttach() {
     // Non-fatal: missing modules fall back to the monolith picks.
     try {
         m_resources.fragStdModule = m_context->CreateShaderModule(
-            smvk::shaders::Read("content/shaders/default_lit.frag.hlsl.std.spv"), "fragLitStd");
+            tour::Read("content/shaders/default_lit.frag.hlsl.std.spv"), "fragLitStd");
         m_resources.mainProgramStd = {
             .shaders = {smvk::Shader{.module = m_resources.vertShader,
                                      .entryPoint = "mainVS",
@@ -2096,7 +2096,7 @@ bool WorldRenderer::onAttach() {
             const std::string path = std::string("content/shaders/default_lit.frag.hlsl.gi") +
                                      std::to_string(gi) + "std.spv";
             m_resources.fragLitGiStdModules[gi] =
-                m_context->CreateShaderModule(smvk::shaders::Read(path), "fragLitGiStd");
+                m_context->CreateShaderModule(tour::Read(path), "fragLitGiStd");
             m_resources.mainProgramGiStd[gi] = {
                 .shaders = {smvk::Shader{.module = m_resources.vertShader,
                                          .entryPoint = "mainVS",
@@ -2137,13 +2137,13 @@ bool WorldRenderer::onAttach() {
             [this](const std::string& path,
                    const char* debugName) -> smvk::Holder<smvk::ShaderModuleHandle> {
             try {
-                return m_context->CreateShaderModule(smvk::shaders::Read(path), debugName);
+                return m_context->CreateShaderModule(tour::Read(path), debugName);
             } catch (...) {
                 return {};
             }
         };
         m_resources.fragProjectLitModule =
-            tryLoadModule(smvk::gfx::kProjectLitFsPath, "fragProjectLit");
+            tryLoadModule(tour::kProjectLitFsPath, "fragProjectLit");
         if (!m_resources.fragProjectLitModule.empty()) {
             smvk::Shader vertP{.module = m_resources.vertShader,
                                .entryPoint = "mainVS",
@@ -2159,15 +2159,15 @@ bool WorldRenderer::onAttach() {
             m_resources.mainProjectProgram = familyProgram(m_resources.fragProjectLitModule);
             // A2C twin (base-only, same as the stock A2C set).
             m_resources.fragProjectLitA2CModule =
-                tryLoadModule(smvk::gfx::kProjectLitA2CFsPath, "fragProjectLitA2C");
+                tryLoadModule(tour::kProjectLitA2CFsPath, "fragProjectLitA2C");
             if (!m_resources.fragProjectLitA2CModule.empty())
                 m_resources.mainProjectProgramA2C =
                     familyProgram(m_resources.fragProjectLitA2CModule);
             // SG lobe-count twins (the filtered leg's modules).
             for (uint32_t li = 0; li < tour::GfxRenderer::LitSgVariantCount(); ++li) {
                 m_resources.fragProjectLitSgModules[li] = tryLoadModule(
-                    std::string(smvk::gfx::kProjectLitFsPath)
-                            .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4) +
+                    std::string(tour::kProjectLitFsPath)
+                            .substr(0, strlen(tour::kProjectLitFsPath) - 4) +
                         ".sg" + std::to_string(tour::GfxRenderer::LitSgVariantLobes(li)) + ".spv",
                     "fragProjectLitSg");
                 if (m_resources.fragProjectLitSgModules[li].empty())
@@ -2182,8 +2182,8 @@ bool WorldRenderer::onAttach() {
                 if (gi == 1u)
                     continue;
                 m_resources.fragProjectLitGiModules[gi] =
-                    tryLoadModule(std::string(smvk::gfx::kProjectLitFsPath)
-                                          .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4) +
+                    tryLoadModule(std::string(tour::kProjectLitFsPath)
+                                          .substr(0, strlen(tour::kProjectLitFsPath) - 4) +
                                       ".gi" + std::to_string(gi) + ".spv",
                                   "fragProjectLitGi");
                 if (!m_resources.fragProjectLitGiModules[gi].empty())
@@ -2196,8 +2196,8 @@ bool WorldRenderer::onAttach() {
             }
             // Standard-material twins.
             m_resources.fragProjectLitStdModule =
-                tryLoadModule(std::string(smvk::gfx::kProjectLitFsPath)
-                                      .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4) +
+                tryLoadModule(std::string(tour::kProjectLitFsPath)
+                                      .substr(0, strlen(tour::kProjectLitFsPath) - 4) +
                                   ".std.spv",
                               "fragProjectLitStd");
             if (!m_resources.fragProjectLitStdModule.empty())
@@ -2207,8 +2207,8 @@ bool WorldRenderer::onAttach() {
                 if (gi == 1u)
                     continue;
                 m_resources.fragProjectLitGiStdModules[gi] =
-                    tryLoadModule(std::string(smvk::gfx::kProjectLitFsPath)
-                                          .substr(0, strlen(smvk::gfx::kProjectLitFsPath) - 4) +
+                    tryLoadModule(std::string(tour::kProjectLitFsPath)
+                                          .substr(0, strlen(tour::kProjectLitFsPath) - 4) +
                                       ".gi" + std::to_string(gi) + "std.spv",
                                   "fragProjectLitGiStd");
                 if (!m_resources.fragProjectLitGiStdModules[gi].empty())
@@ -2225,21 +2225,21 @@ bool WorldRenderer::onAttach() {
     // colors): same VS as main. Failure is non-fatal (program stays at
     // shaderCount 0 and the view falls back to Lit at record time).
     try {
-        auto unlitCode = smvk::shaders::Read("content/shaders/default_unlit.frag.hlsl.spv");
+        auto unlitCode = tour::Read("content/shaders/default_unlit.frag.hlsl.spv");
         m_resources.fragUnlitShader = m_context->CreateShaderModule(unlitCode, "fragUnlit");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_unlit unavailable - F2 falls back to Lit\n";
     }
     try {
         auto cascadeCode =
-            smvk::shaders::Read("content/shaders/default_cascade_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_cascade_debug.frag.hlsl.spv");
         m_resources.fragCascadeShader = m_context->CreateShaderModule(cascadeCode, "fragCascade");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_cascade_debug unavailable - F4 falls back to Lit\n";
     }
     try {
         auto vcolorCode =
-            smvk::shaders::Read("content/shaders/default_vertexcolor_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_vertexcolor_debug.frag.hlsl.spv");
         m_resources.fragVertexColorShader =
             m_context->CreateShaderModule(vcolorCode, "fragVertexColor");
     } catch (...) {
@@ -2264,26 +2264,26 @@ bool WorldRenderer::onAttach() {
     }
 
     try {
-        auto uv0Code = smvk::shaders::Read("content/shaders/default_uv0_debug.frag.hlsl.spv");
+        auto uv0Code = tour::Read("content/shaders/default_uv0_debug.frag.hlsl.spv");
         m_resources.fragUv0DebugShader = m_context->CreateShaderModule(uv0Code, "fragUv0Debug");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_uv0_debug unavailable - F9 falls back to Lit\n";
     }
     try {
-        auto uv1Code = smvk::shaders::Read("content/shaders/default_uv1_debug.frag.hlsl.spv");
+        auto uv1Code = tour::Read("content/shaders/default_uv1_debug.frag.hlsl.spv");
         m_resources.fragUv1DebugShader = m_context->CreateShaderModule(uv1Code, "fragUv1Debug");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_uv1_debug unavailable - F10 falls back to Lit\n";
     }
     try {
-        auto pomCode = smvk::shaders::Read("content/shaders/default_pom.frag.hlsl.spv");
+        auto pomCode = tour::Read("content/shaders/default_pom.frag.hlsl.spv");
         m_resources.fragPomShader = m_context->CreateShaderModule(pomCode, "fragPom");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_pom unavailable - F11 falls back to Lit\n";
     }
     try {
         auto ssrmaskCode =
-            smvk::shaders::Read("content/shaders/default_ssrmask_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_ssrmask_debug.frag.hlsl.spv");
         m_resources.fragSsrMaskDebugShader =
             m_context->CreateShaderModule(ssrmaskCode, "fragSsrMaskDebug");
     } catch (...) {
@@ -2292,7 +2292,7 @@ bool WorldRenderer::onAttach() {
     }
     try {
         auto normalsCode =
-            smvk::shaders::Read("content/shaders/default_normals_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_normals_debug.frag.hlsl.spv");
         m_resources.fragNormalsDebugShader =
             m_context->CreateShaderModule(normalsCode, "fragNormalsDebug");
     } catch (...) {
@@ -2301,7 +2301,7 @@ bool WorldRenderer::onAttach() {
     }
     try {
         auto normalsMappedCode =
-            smvk::shaders::Read("content/shaders/default_normals_mapped_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_normals_mapped_debug.frag.hlsl.spv");
         m_resources.fragNormalsMappedDebugShader =
             m_context->CreateShaderModule(normalsMappedCode, "fragNormalsMappedDebug");
     } catch (...) {
@@ -2310,15 +2310,15 @@ bool WorldRenderer::onAttach() {
     }
     try {
         auto contactCode =
-            smvk::shaders::Read("content/shaders/default_contact_debug.frag.hlsl.spv");
+            tour::Read("content/shaders/default_contact_debug.frag.hlsl.spv");
         m_resources.fragContactDebugShader =
             m_context->CreateShaderModule(contactCode, "fragContactDebug");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_contact_debug unavailable - Contact shadows view "
                      "falls back to Lit\n";
     }
-    // PBR Material Validation Debugger (combo/env only): the base compile
-    // (Material Health, PBR_MODE=0) + the five PBR_MODE twins. Index order
+    // PBR ::tour::Material Validation Debugger (combo/env only): the base compile
+    // (::tour::Material Health, PBR_MODE=0) + the five PBR_MODE twins. Index order
     // matches DebugFs::PbrHealth..PbrF0 exactly. Failure per module is
     // non-fatal (that mode's pair stays shaderCount 0 and falls back to
     // Lit at record time).
@@ -2342,7 +2342,7 @@ bool WorldRenderer::onAttach() {
         for (size_t i = 0; i < 6; ++i) {
             try {
                 m_resources.fragPbrDebugShaders[i] =
-                    m_context->CreateShaderModule(smvk::shaders::Read(pbrPaths[i]), pbrNames[i]);
+                    m_context->CreateShaderModule(tour::Read(pbrPaths[i]), pbrNames[i]);
             } catch (...) {
                 std::cerr << "[WorldRenderer] " << pbrPaths[i]
                           << " unavailable - that PBR view falls back to Lit\n";
@@ -2352,21 +2352,21 @@ bool WorldRenderer::onAttach() {
     // Naive shading-model previews (SSS / hair / water - the development
     // test beds; same non-fatal contract).
     try {
-        auto sssCode = smvk::shaders::Read("content/shaders/default_sss_debug.frag.hlsl.spv");
+        auto sssCode = tour::Read("content/shaders/default_sss_debug.frag.hlsl.spv");
         m_resources.fragSssDebugShader = m_context->CreateShaderModule(sssCode, "fragSssDebug");
     } catch (...) {
         std::cerr
             << "[WorldRenderer] default_sss_debug unavailable - SSS preview falls back to Lit\n";
     }
     try {
-        auto hairCode = smvk::shaders::Read("content/shaders/default_hair_debug.frag.hlsl.spv");
+        auto hairCode = tour::Read("content/shaders/default_hair_debug.frag.hlsl.spv");
         m_resources.fragHairDebugShader = m_context->CreateShaderModule(hairCode, "fragHairDebug");
     } catch (...) {
         std::cerr
             << "[WorldRenderer] default_hair_debug unavailable - Hair preview falls back to Lit\n";
     }
     try {
-        auto waterCode = smvk::shaders::Read("content/shaders/default_water_debug.frag.hlsl.spv");
+        auto waterCode = tour::Read("content/shaders/default_water_debug.frag.hlsl.spv");
         m_resources.fragWaterDebugShader =
             m_context->CreateShaderModule(waterCode, "fragWaterDebug");
     } catch (...) {
@@ -2436,13 +2436,13 @@ bool WorldRenderer::onAttach() {
             pairVsFs(m_resources.vertShader, m_resources.fragSsrContributionDebugShader);
     }
 
-    // Shader-LOD program (farthest level, see World::
+    // Shader-LOD program (farthest level, see ::tour::World::
     // UseVertexLitShaderAt): vertex-lit VS + pass-through FS. Failure
     // is non-fatal - the subsystem falls back to full-lit everywhere
     // (ShaderLodActive).
     try {
-        auto vlVertCode = smvk::shaders::Read("content/shaders/default_vertexlit.vert.hlsl.spv");
-        auto vlFragCode = smvk::shaders::Read("content/shaders/default_vertexlit.frag.hlsl.spv");
+        auto vlVertCode = tour::Read("content/shaders/default_vertexlit.vert.hlsl.spv");
+        auto vlFragCode = tour::Read("content/shaders/default_vertexlit.frag.hlsl.spv");
         m_resources.vertexLitVertShader = m_context->CreateShaderModule(vlVertCode, "vertLitLod");
         m_resources.vertexLitFragShader = m_context->CreateShaderModule(vlFragCode, "fragLitLod");
     } catch (...) {
@@ -2464,7 +2464,7 @@ bool WorldRenderer::onAttach() {
     // with any of them). Failure is non-fatal - wireframe keeps the
     // shaded FS (raster override only).
     try {
-        auto wireCode = smvk::shaders::Read("content/shaders/default_wire.frag.hlsl.spv");
+        auto wireCode = tour::Read("content/shaders/default_wire.frag.hlsl.spv");
         m_resources.fragWireShader = m_context->CreateShaderModule(wireCode, "fragWire");
     } catch (...) {
         std::cerr << "[WorldRenderer] default_wire unavailable - wireframe keeps the shaded FS\n";
@@ -2491,8 +2491,8 @@ bool WorldRenderer::onAttach() {
     }
 
     // Masked shadow-depth program (leaf-shaped shadows for cutout).
-    auto shadowVertCode = smvk::shaders::Read("content/shaders/shadow.vert.hlsl.spv");
-    auto shadowFragCode = smvk::shaders::Read("content/shaders/shadow.frag.hlsl.spv");
+    auto shadowVertCode = tour::Read("content/shaders/shadow.vert.hlsl.spv");
+    auto shadowFragCode = tour::Read("content/shaders/shadow.frag.hlsl.spv");
     m_resources.shadowMaskedVertShader =
         m_context->CreateShaderModule(shadowVertCode, "shadowMaskedVert");
     m_resources.shadowMaskedFragShader =
@@ -2502,7 +2502,7 @@ bool WorldRenderer::onAttach() {
     // flight's stats never races the other's rewrite (the exposure
     // histogram's ring guarantee - see UpdateReadbacks).
     try {
-        auto sdsmStatsCode = smvk::shaders::Read("content/shaders/sdsm_stats.cs.hlsl.spv");
+        auto sdsmStatsCode = tour::Read("content/shaders/sdsm_stats.cs.hlsl.spv");
         m_resources.sdsmStatsModule = m_context->CreateShaderModule(sdsmStatsCode, "sdsmStatsCS");
         m_resources.sdsmStatsProgram = {
             .shaders = {smvk::Shader{.module = m_resources.sdsmStatsModule,
@@ -2535,7 +2535,7 @@ bool WorldRenderer::onAttach() {
     // correctness requirement - the passthrough write satisfies both
     // bounds).
     try {
-        auto shadowRevCode = smvk::shaders::Read("content/shaders/shadow_rev.frag.hlsl.spv");
+        auto shadowRevCode = tour::Read("content/shaders/shadow_rev.frag.hlsl.spv");
         m_resources.shadowMaskedFragRevShader =
             m_context->CreateShaderModule(shadowRevCode, "shadowMaskedFragRev");
     } catch (...) {
@@ -2565,9 +2565,9 @@ bool WorldRenderer::onAttach() {
     // + prepassMaskedProgram when the G-buffer layer is wanted; Main is
     // untouched (no MRT, no stencil classification).
     try {
-        auto gbufferCode = smvk::shaders::Read("content/shaders/gbuffer.frag.hlsl.spv");
+        auto gbufferCode = tour::Read("content/shaders/gbuffer.frag.hlsl.spv");
         auto gbufferMaskedCode =
-            smvk::shaders::Read("content/shaders/gbuffer_masked.frag.hlsl.spv");
+            tour::Read("content/shaders/gbuffer_masked.frag.hlsl.spv");
         m_resources.gbufferFragShader = m_context->CreateShaderModule(gbufferCode, "gbufferFrag");
         m_resources.gbufferMaskedFragShader =
             m_context->CreateShaderModule(gbufferMaskedCode, "gbufferMaskedFrag");
@@ -2600,7 +2600,7 @@ bool WorldRenderer::onAttach() {
     // comment on m_ssrHzb*). Failure is non-fatal: the trace keeps the
     // plain adaptive-stride march (the HZB skip stays off, BDA 0).
     try {
-        auto hzbMaxCode = smvk::shaders::Read("content/shaders/hzb_max.cs.hlsl.spv");
+        auto hzbMaxCode = tour::Read("content/shaders/hzb_max.cs.hlsl.spv");
         m_ssrHzbModule = m_context->CreateShaderModule(hzbMaxCode, "ssrHzbMaxCS");
         if (!m_ssrHzbModule.empty()) {
             smvk::Shader cs{.module = m_ssrHzbModule,
@@ -2617,7 +2617,7 @@ bool WorldRenderer::onAttach() {
     // A/B + verify env contract). Failure is non-fatal: the renderer
     // falls back to the per-mip hzb_max build (same resources).
     try {
-        auto hzbSpdCode = smvk::shaders::Read("content/shaders/hzb_spd.cs.hlsl.spv");
+        auto hzbSpdCode = tour::Read("content/shaders/hzb_spd.cs.hlsl.spv");
         m_ssrHzbSpdModule = m_context->CreateShaderModule(hzbSpdCode, "ssgiHzbSpdCS");
         if (!m_ssrHzbSpdModule.empty()) {
             smvk::Shader cs{.module = m_ssrHzbSpdModule,
@@ -2664,7 +2664,7 @@ bool WorldRenderer::onAttach() {
             m_mapStreamingRadius = metres;
     }
     if (m_textureStreamingEnabled && !m_textureStreamer) {
-        smvk::TextureStreamerConfig streamCfg;
+        tour::TextureStreamerConfig streamCfg;
         streamCfg.budgetBytes = 256ull * 1024 * 1024;
         streamCfg.minResidentMips = 2;
         streamCfg.initialResidentDimCap = 1024;
@@ -2674,14 +2674,14 @@ bool WorldRenderer::onAttach() {
         // RunConfig::texstreamMipBias (ApplyRunConfig ran before
         // attach): the scaling study's asset-quality pin.
         streamCfg.mipBias = m_texstreamMipBias;
-        m_textureStreamer = smvk::mem::MakeProcess<smvk::TextureStreamer>(*m_context, streamCfg);
+        m_textureStreamer = tour::MakeProcess<tour::TextureStreamer>(*m_context, streamCfg);
     }
-    smvk::TextureStreamer* sceneStreamer =
+    tour::TextureStreamer* sceneStreamer =
         (m_textureStreamingEnabled && m_textureStreamer) ? m_textureStreamer.get() : nullptr;
 
     // WORLD acquisition: the host owns all content loading; this
     // renderer never imports a scene of its own. The host-installed
-    // world source (SetWorldSource - the App's main.cpp loads the
+    // world source (SetWorldSource - the ::tour::App's main.cpp loads the
     // pak) runs here, after the context exists. The world arrives
     // RESOLVED, its clusters/resources already uploaded to the
     // context - everything from here on renders by handles; this
@@ -2708,14 +2708,14 @@ bool WorldRenderer::onAttach() {
         return false;
     }
     // Auto-load the prespecified baked placement instancers the world loader
-    // registered (World::LoadBakedPlacement) — one runtime per cloud, no
+    // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()
               << " meshes=" << m_world->meshLocations.size()
               << " materials=" << m_world->materialLocations.size() << std::endl;
 
-    // World voxel fields (Engine/WorldFields): the field set registers
+    // ::tour::World voxel fields (Engine/WorldFields): the field set registers
     // ONCE, here — after the world resolves, before the first frame
     // (field ids are registration order and the set closes at the
     // first GPU publish). Re-attach keeps the set (idempotent inside).
@@ -2775,10 +2775,10 @@ bool WorldRenderer::onAttach() {
     // The camera-driven district page streamer (partitioned-family worlds) is
     // a Scene-layer provider: its district `.geometry` residency rides the
     // shared interest/commit sequence (ScenePageStreamer::CommitFrame) instead
-    // of the ad-hoc World::StreamPages tick.
+    // of the ad-hoc ::tour::World::StreamPages tick.
     if (m_world && m_world->PageStreamer())
         m_worldPartition.AddProvider(m_world->PageStreamer());
-    // Debug: force the World Map (C) window open — headless smoke
+    // Debug: force the ::tour::World Map (C) window open — headless smoke
     // evidence. Frame captures are scene-only BY DESIGN (the grading
     // reference — ImGui layers never appear in exports), so the map's
     // fields/cells layers are verified by the FIRST-DRAW stderr log
@@ -2819,9 +2819,9 @@ bool WorldRenderer::onAttach() {
                 // transform (forward = node -Z, engine space - the
                 // same convention as the editor's locked
                 // look-through), lens from the cameras-pool def.
-                // Perspective lens swaps the App defaults (fov/near/
+                // Perspective lens swaps the ::tour::App defaults (fov/near/
                 // far; far fitted to cover the authored view). An
-                // ORTHO lens keeps the App's perspective defaults
+                // ORTHO lens keeps the ::tour::App's perspective defaults
                 // (the FPS camera has no ortho path - the pose still
                 // applies).
                 const ::tour::TransformHierarchy* fs = &m_world->m_hierarchy;
@@ -3006,14 +3006,14 @@ bool WorldRenderer::onAttach() {
         // binds a base FS with the GI branches compiled out — no GI
         // ambient, no F8 debug views, on the whole clustered scene.
         FeedGfxRendererShaderModules();
-        // Material layered-ness for the std-twin pick (same lazy-resolve
+        // ::tour::Material layered-ness for the std-twin pick (same lazy-resolve
         // pattern as ConfigureMaterialDepth - the world's material table
         // is authoritative; unknown = layered = monolith, fail-safe).
         m_gfxRenderer.ConfigureMaterialLayered([this](uint32_t materialId) -> bool {
             if (!m_world)
                 return true;
-            const smvk::Material* mat =
-                static_cast<const smvk::World&>(*m_world).GetMaterial(materialId);
+            const tour::Material* mat =
+                static_cast<const tour::World&>(*m_world).GetMaterial(materialId);
             return mat ? (mat->values.layerMaterials.w > 1) : true;
         });
         // PROJECT-LIT family: the same modules the direct family
@@ -3028,21 +3028,21 @@ bool WorldRenderer::onAttach() {
         // fail-safe). The family's MODULES ride the shared feed above.
         m_gfxRenderer.ConfigureMaterialFamily([this](uint32_t materialId) -> bool {
             return m_world &&
-                   m_world->ShaderFamilyOf(materialId) == smvk::MaterialShaderFamily::ProjectLit;
+                   m_world->ShaderFamilyOf(materialId) == tour::MaterialShaderFamily::ProjectLit;
         });
-        // Material depth-phase state (cull + alpha-tested) for the range-
+        // ::tour::Material depth-phase state (cull + alpha-tested) for the range-
         // based depth recorders (seed/remainder/shadow/filtered depth).
-        // Resolved lazily at record time so it always sees the live World.
+        // Resolved lazily at record time so it always sees the live ::tour::World.
         m_gfxRenderer.ConfigureMaterialDepth(
             [this](uint32_t materialId) -> tour::MaterialDepthState {
                 if (!m_world)
                     return {};
-                const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*m_world).GetMaterial(materialId);
+                const tour::Material* mat =
+                    static_cast<const tour::World&>(*m_world).GetMaterial(materialId);
                 if (!mat)
                     return {};
                 return {mat->pipeline.raster.cullMode,
-                        mat->shadingModel == smvk::ShadingModel::Masked};
+                        mat->shadingModel == tour::ShadingModel::Masked};
             });
         // Wireframe twin of the filtered program (flat lines in P).
         // (The A2C feed rides FeedGfxRendererShaderModules.)
@@ -3057,14 +3057,14 @@ bool WorldRenderer::onAttach() {
         if (cookedMeshletBackend) {
             // Only optional task/mesh needs the duplicate cooked cluster
             // index/meshlet streams. Vulkan 1.3 indexed raster resolves
-            // physical World surfaces without registering them in Gfx.
-            smvk::gfx::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
-            smvk::gfx::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
+            // physical ::tour::World surfaces without registering them in Gfx.
+            tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
+            tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
         }
         ++m_gpuSceneGeometryRevision;
         RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
         {
-            // Geometry LOD streaming census: the cluster loads
+            // ::tour::Geometry LOD streaming census: the cluster loads
             // deferred their middle LOD siblings (the serializer's
             // stderr line carries the per-cluster numbers); arm the
             // per-frame tick + the touch tracking while any streaming
@@ -3072,8 +3072,8 @@ bool WorldRenderer::onAttach() {
             // the tick keeps enforcing the budget after everything
             // promoted). Pinned coarsest fallbacks + bases are
             // already resident.
-            m_geometryStreamer = smvk::GeometryStreamer{};
-            m_geometryStreamer.config = smvk::GeometryStreamingRuntimeConfig();
+            m_geometryStreamer = tour::GeometryStreamer{};
+            m_geometryStreamer.config = tour::GeometryStreamingRuntimeConfig();
             m_geometryStreamer.stats.deferredAtLoad = 0;
             m_geometryStreamer.stats.deferredBytesAtLoad = 0;
             for (const auto& clusterPtr : m_world->pages) {
@@ -3084,9 +3084,9 @@ bool WorldRenderer::onAttach() {
             }
             m_geometryStreamingActive = m_world->HasLodRecords();
             m_world->SetLodTouchTracking(m_geometryStreamingActive);
-            std::cerr << "[Scene] gfx clusters=" << smvk::gfx::ClusterCount(m_gfxRenderer.State())
+            std::cerr << "[Scene] gfx clusters=" << tour::ClusterCount(m_gfxRenderer.State())
                       << std::endl;
-            if (smvk::gfx::ClusterCount(m_gfxRenderer.State()) == 0) {
+            if (tour::ClusterCount(m_gfxRenderer.State()) == 0) {
                 std::cerr << "[WorldRenderer] GfxFilter: no clusters - direct draws\n";
             }
         }
@@ -3139,7 +3139,7 @@ bool WorldRenderer::onAttach() {
         std::cerr << "[WorldRenderer] SMAA LUT upload failed - SMAA unavailable\n";
     m_context->FlushUploads();
     // Artistic LUTs: seed the neutral strip + list editable strips.
-    // Catalog LUTs are loaded explicitly by World::LoadLut; no scan.
+    // Catalog LUTs are loaded explicitly by ::tour::World::LoadLut; no scan.
     ExportNeutralLut();
 
     // FRAME RESOURCES
@@ -3218,7 +3218,7 @@ bool WorldRenderer::onAttach() {
         std::cerr << "[WorldRenderer] Skydome program unavailable - running without sky\n";
     }
     // Tiled terrain heightfield (baked G-blocks from the world's
-    // harvested TerrainSource; Rendergraph/terrain.h): built when the
+    // harvested ::tour::TerrainSource; Rendergraph/terrain.h): built when the
     // pass is enabled AND the loaded pak carried Terrain blobs.
     // Failure is non-fatal (Main skips the field).
     if (m_passes.terrain) {
@@ -3235,7 +3235,7 @@ bool WorldRenderer::onAttach() {
         // surrounding init flushed earlier uploads before this block).
         m_context->FlushUploads();
     }
-    // World env tiles (Engine/WorldPartition/WorldEnvTiles.h) need no
+    // ::tour::World env tiles (Engine/WorldPartition/WorldEnvTiles.h) need no
     // init-time bake either: UpdateEnvTiles runs the dirty-hash bake
     // right before UpdateFrameUniforms (the first frame after load
     // builds; a zone edit rebuilds; no per-frame cost).
@@ -3404,7 +3404,7 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
                 const smvk::StringViewT meshUri = loc.cluster->GetMeshUri(loc.handle);
                 if (meshUri.empty() || meshUri != uri)
                     continue;
-                const smvk::StaticMesh* sm = loc.cluster->staticMeshes.get(loc.handle);
+                const tour::StaticMesh* sm = loc.cluster->staticMeshes.get(loc.handle);
                 if (!sm || sm->geometry.surfaces.empty())
                     return false;
                 ref.indexCount = sm->geometry.surfaces[0].indexCount;
@@ -3467,7 +3467,7 @@ void WorldRenderer::onDetach() {
     m_gpuPlacementViewLogical = {};
     m_gpuPlacementReady = false;
     m_bakedPlacementReady = false;
-    // World fields: drain every in-flight async generation and
+    // ::tour::World fields: drain every in-flight async generation and
     // detach the work pool BEFORE it dies (member destruction order
     // would otherwise leave the system pointing at a dead pool).
     m_worldFields.WaitForInFlightBricks();
@@ -3547,7 +3547,7 @@ void WorldRenderer::onDetach() {
 
 // ---------------------------------------------------------------------------
 // SG-GI baked probe volume (tools/gi_baker output, see smvk::gi).
-// Reads the CLUSTER-OWNED bake payload (World::ReadBakeBytes - pak-
+// Reads the CLUSTER-OWNED bake payload (::tour::World::ReadBakeBytes - pak-
 // embedded or editor-injected), packs the GPU payload and uploads it
 // once; per-frame state is only the BDAs + the user toggles
 // (FrameUniforms.gi*). A missing payload is the normal "not baked
@@ -3561,7 +3561,7 @@ void WorldRenderer::LoadGiLightmaps() {
     // geometry work, NO buffers beyond the textures happen here.
     m_lmLoaded = false;
     m_lmLayerKind = 0;
-    m_lmAtlas = smvk::gi::SgLightmapAtlas{};
+    m_lmAtlas = tour::SgLightmapAtlas{};
     for (auto& layer : m_lmLayers)
         layer = {};
     for (uint32_t& slot : m_lmLayerSlots)
@@ -3596,7 +3596,7 @@ void WorldRenderer::LoadGiLightmaps() {
     // BC6H: the cooked blocks upload verbatim as one BC6H_UFloat
     // texture per lobe (kind 1; slots past the scene's lobe count
     // stay invalid). Hardware filtering is identical in both.
-    const bool bc6h = m_lmAtlas.compression != smvk::gi::SgLightmapCompression::Uncompressed;
+    const bool bc6h = m_lmAtlas.compression != tour::SgLightmapCompression::Uncompressed;
     uint32_t lmLayerKind = 0;
     if (bc6h) {
         const size_t blockBytes = size_t(m_lmAtlas.width / 4) * (m_lmAtlas.height / 4) * 16;
@@ -3621,9 +3621,9 @@ void WorldRenderer::LoadGiLightmaps() {
         }
         lmLayerKind = 1;
     } else {
-        std::vector<uint16_t> layers[smvk::gi::kLightmapLayerCount];
+        std::vector<uint16_t> layers[tour::kLightmapLayerCount];
         m_lmAtlas.PackGpuLayers(layers);
-        for (uint32_t t = 0; t < smvk::gi::kLightmapLayerCount; ++t) {
+        for (uint32_t t = 0; t < tour::kLightmapLayerCount; ++t) {
             smvk::ImageCreateInfo ci{};
             ci.extent = {m_lmAtlas.width, m_lmAtlas.height, 1};
             ci.format = smvk::Format::RGBA16_Float;
@@ -3693,7 +3693,7 @@ void WorldRenderer::LoadCubemaps() {
         // gi/cubemaps/<uuid>.cubemanifest. A bare base (a legacy
         // editor injection) wraps through CubemapManifestVfsPath.
         // Positions ride the manifest in cook/world meters (trace
-        // BVH space = World::ComputeSceneBounds space - both apply
+        // BVH space = ::tour::World::ComputeSceneBounds space - both apply
         // the scene global transforms).
         const std::string manifestVfs =
             base.find('/') != std::string::npos ? base : smvk::CubemapManifestVfsPath(base);
@@ -4084,7 +4084,7 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
 // and uploads ONLY the 9 RGBA16F atlas
 // layers. The chart uvs + per-chart atlas transforms + per-mesh lobe
 // counts are COOKED into the pak (texCoord2/chartId +
-// StaticMesh::lmChartXforms, StaticMesh::lmChunk riding the draw
+// ::tour::StaticMesh::lmChartXforms, ::tour::StaticMesh::lmChunk riding the draw
 // ring) - no chunk buffer exists at runtime. Missing file =
 // "not baked yet" - non-fatal.
 // ---------------------------------------------------------------------------
@@ -4197,7 +4197,7 @@ void WorldRenderer::LoadGiRegularVolumes() {
     // OBB descriptor buffer (float4-padded layout, see RegObbGpu).
     std::vector<RegObbGpu> obbs(m_regVolumes.size());
     for (size_t v = 0; v < m_regVolumes.size(); ++v) {
-        const smvk::gi::SgRegularObb& o = m_regVolumes[v].volume.obb;
+        const tour::SgRegularObb& o = m_regVolumes[v].volume.obb;
         RegObbGpu& g = obbs[v];
         g.center[0] = o.center.x;
         g.center[1] = o.center.y;
@@ -4755,7 +4755,7 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
     buf = {};
     addr = 0;
 
-    // The volume list: the scene's per-volume GiVolume bindings FIRST
+    // The volume list: the scene's per-volume ::tour::GiVolume bindings FIRST
     // (FULL vfs paths — the tour giAsset hard identification, one
     // binding per authored GI volume, manifest-free), else the
     // LEGACY givolumemanifest channel (old paks: the GiVolumeManifest
@@ -5051,7 +5051,7 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
     GiVolumesGpu descs{};
     uint32_t planeBase = 0;
     for (size_t v = 0; v < built.size(); ++v) {
-        const smvk::gi::GiVolume& vol = built[v].volume;
+        const tour::GiVolume& vol = built[v].volume;
         GiVolumeGpu& g = descs.volumes[v];
         // Fade-expanded hull AABB (broad-phase reject): Bounds() is
         // already a generous superset of the convex hull, grown by the
@@ -5061,7 +5061,7 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
         // before: a huge box means the per-pixel plane tests decide.
         glm::vec3 mn = glm::vec3(-1e30f), mx = glm::vec3(1e30f);
         float fadeOut = 0.0f;
-        for (const smvk::gi::GiVolumePlane& pl : vol.def.planes)
+        for (const tour::GiVolumePlane& pl : vol.def.planes)
             fadeOut = std::max(fadeOut, pl.outsideFade);
         {
             glm::vec3 bmn, bmx;
@@ -5115,7 +5115,7 @@ bool WorldRenderer::BuildGiVolumeSet(std::vector<GiVolumeResources>& built,
         // FrameUniforms.giVolumeLayerTable).
         g.planeCountBase[2] = vol.bc6hFormat ? 1u : 0u;
         for (uint32_t p = 0; p < planeCount; ++p) {
-            const smvk::gi::GiVolumePlane& pl = vol.def.planes[p];
+            const tour::GiVolumePlane& pl = vol.def.planes[p];
             GiVolumePlaneGpu& pg = descs.planes[planeBase + p];
             // Folded ramp: t = saturate(dot(wEq.xyz, pos) + wEq.w)
             // with wEq = (-n * fadeScale, fadeBias - d * fadeScale)
@@ -5401,11 +5401,11 @@ bool WorldRenderer::BuildGiVolumeSetFromPaths(const std::vector<std::string>& li
     GiVolumesGpu descs{};
     uint32_t planeBase = 0;
     for (size_t v = 0; v < built.size(); ++v) {
-        const smvk::gi::GiVolume& vol = built[v].volume;
+        const tour::GiVolume& vol = built[v].volume;
         GiVolumeGpu& g = descs.volumes[v];
         glm::vec3 mn = glm::vec3(-1e30f), mx = glm::vec3(1e30f);
         float fadeOut = 0.0f;
-        for (const smvk::gi::GiVolumePlane& pl : vol.def.planes)
+        for (const tour::GiVolumePlane& pl : vol.def.planes)
             fadeOut = std::max(fadeOut, pl.outsideFade);
         {
             glm::vec3 bmn, bmx;
@@ -5438,7 +5438,7 @@ bool WorldRenderer::BuildGiVolumeSetFromPaths(const std::vector<std::string>& li
         g.planeCountBase[1] = planeBase;
         g.planeCountBase[2] = vol.bc6hFormat ? 1u : 0u;
         for (uint32_t p = 0; p < planeCount; ++p) {
-            const smvk::gi::GiVolumePlane& pl = vol.def.planes[p];
+            const tour::GiVolumePlane& pl = vol.def.planes[p];
             GiVolumePlaneGpu& pg = descs.planes[planeBase + p];
             const float span = std::max(pl.insideFade + pl.outsideFade, 1e-5f);
             const float fadeScale = 1.0f / span;
@@ -5563,7 +5563,7 @@ void WorldRenderer::EnsureGiProbeInstances() {
     uint32_t built = 0;
     for (size_t vi = 0; vi < m_giVolumes.size() && vi < 8; ++vi) {
         GiVolumeResources& res = m_giVolumes[vi];
-        const smvk::gi::GiVolume& vol = res.volume;
+        const tour::GiVolume& vol = res.volume;
         if (vol.dims[0] == 0 || vol.dims[1] == 0 || vol.dims[2] == 0)
             continue;
         const size_t n = size_t(vol.VoxelCount());
@@ -5909,7 +5909,7 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
 // authored absolute scattering converts to a ratio of the resolved
 // base (1 = the same intensity as the global pass, 0 = off).
 // =====================================================================
-// World voxel fields (Engine/WorldFields) — the FOG consumer's field:
+// ::tour::World voxel fields (Engine/WorldFields) — the FOG consumer's field:
 // a procedural world-space density field paged through the full
 // virtual-addressing + atlas + page-table machinery and CONSUMED by
 // the volumetric march (volumetric_integrate.frag.hlsl adds the
@@ -6508,7 +6508,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     }
     data.evsmMode = EvsmActive() ? 1u : 0u;
 
-    // ---- World env tiles (Engine/WorldPartition/WorldEnvTiles.h —
+    // ---- ::tour::World env tiles (Engine/WorldPartition/WorldEnvTiles.h —
     // the runtime rework of the old OBB-volume zone system): the bake
     // ran just before this function (UpdateEnvTiles — a dirty-hash
     // rebuild, NOT a per-frame pack); envZoneCount > 0 + flags bit0
@@ -6576,7 +6576,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.decalCount = 0;
     }
 
-    // World-field table (Engine/WorldFields): BDA + live count for
+    // ::tour::World-field table (Engine/WorldFields): BDA + live count for
     // the shared sampler (world_field.hlsli). The BDA is stable
     // (allocated once at first publish); with the subsystem off this
     // is a cheap 0/0 read and every consumer takes its fallback path.
@@ -6640,11 +6640,11 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
             {
                 glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
                 m_world->forEachRenderItem(
-                    smvk::IteratorFlagBit_StaticVertexFmt |
-                        smvk::IteratorFlagBit_CastVolumetricShadow | smvk::IteratorFlagBit_Opaque,
-                    [&](const smvk::World::RenderItem& item) {
+                    tour::IteratorFlagBit_StaticVertexFmt |
+                        tour::IteratorFlagBit_CastVolumetricShadow | tour::IteratorFlagBit_Opaque,
+                    [&](const tour::World::RenderItem& item) {
                         ++markedCount;
-                        const smvk::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
+                        const tour::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
                         if (!meshDesc)
                             return;
                         glm::vec3 sphereCenter;
@@ -7057,9 +7057,9 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
         } else {
             glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
             m_world->forEachRenderItem(
-                smvk::IteratorFlagBit_StaticVertexFmt | smvk::IteratorFlagBit_CastShadow,
-                [&](const smvk::World::RenderItem& item) {
-                    const smvk::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
+                tour::IteratorFlagBit_StaticVertexFmt | tour::IteratorFlagBit_CastShadow,
+                [&](const tour::World::RenderItem& item) {
+                    const tour::StaticMesh* meshDesc = m_world->GetMesh(item.mesh);
                     if (!meshDesc)
                         return;
                     glm::vec3 sphereCenter;
@@ -7161,7 +7161,7 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
 
 // Pool index -> bindless slot for the world's cluster textures (see
 // the header). The pool==bindless identity is CREATION-ORDER LUCK that
-// the windowed App gets by loading its world first into a fresh context
+// the windowed ::tour::App gets by loading its world first into a fresh context
 // - long-lived editing sessions do not: bindless entries churn across\r
 // + scene re-imports (envzone map, LUT,
 // GI dense layers) and a re-import allocates cluster textures BEHIND
@@ -7224,7 +7224,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
 
     if (slotCount > tour::renderer::limits::MaxMaterials && topologyDirty) {
         std::fprintf(stderr,
-                     "[WorldRenderer] Material slots (%u) exceed MaxMaterials (%u); clamping\\n",
+                     "[WorldRenderer] ::tour::Material slots (%u) exceed MaxMaterials (%u); clamping\\n",
                      slotCount,
                      tour::renderer::limits::MaxMaterials);
     }
@@ -7255,10 +7255,10 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
         }
         return static_cast<int>(hit->second);
     };
-    const auto sourceMaterial = [&](uint32_t i) -> const smvk::Material* {
+    const auto sourceMaterial = [&](uint32_t i) -> const tour::Material* {
         // Never use the mutable accessor while the renderer is merely
         // reading: that would spuriously mark every row dirty.
-        return static_cast<const smvk::World&>(*m_world).GetMaterial(i);
+        return static_cast<const tour::World&>(*m_world).GetMaterial(i);
     };
     const auto ensureChecker = [&]() {
         if (m_debugTexBindlessIndex != UINT32_MAX)
@@ -7307,9 +7307,9 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     const bool texOverride = std::getenv("TOURMALINE_TEX_OVERRIDE") != nullptr;
     if (texOverride)
         ensureChecker();
-    const auto resolve = [&](uint32_t i) -> smvk::MaterialValues {
-        smvk::MaterialValues row{};
-        if (const smvk::Material* mat = sourceMaterial(i)) {
+    const auto resolve = [&](uint32_t i) -> tour::MaterialValues {
+        tour::MaterialValues row{};
+        if (const tour::Material* mat = sourceMaterial(i)) {
             row = mat->values;
             if (texOverride && m_debugTexBindlessIndex != UINT32_MAX) {
                 const int idx = static_cast<int>(m_debugTexBindlessIndex);
@@ -7402,7 +7402,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
             recordTextureUsage(i);
         }
     } else {
-        // Material edit access marks only the touched world slots.
+        // ::tour::Material edit access marks only the touched world slots.
         for (uint32_t i : dirtySlots) {
             if (i >= uploadCount)
                 continue;
@@ -7447,7 +7447,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
         if (!s_matDumpDone) {
             s_matDumpDone = true;
             for (uint32_t i = 0; i < uploadCount; ++i) {
-                if (const smvk::Material* mat = sourceMaterial(i)) {
+                if (const tour::Material* mat = sourceMaterial(i)) {
                     const auto& v = mat->values;
                     std::fprintf(stderr,
                                  "[MatDump] i=%u diffuse=(%.3f,%.3f,%.3f) texBase=%d\n",
@@ -7545,7 +7545,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     }
 
     constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
+        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
     const size_t frameOffset = size_t(currentFrame) * MATERIAL_FRAME_STRIDE;
     if (currentFrame >= smvk::limits::MaxFramesInFlight)
         return;
@@ -7588,10 +7588,10 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     m_materialForceFull[currentFrame] = false;
 
     if (std::getenv("TOURMALINE_MAT_READBACK")) {
-        constexpr size_t MAT_STRIDE = sizeof(smvk::MaterialValues);
+        constexpr size_t MAT_STRIDE = sizeof(tour::MaterialValues);
         const size_t frameBytes =
             size_t(currentFrame) * (MAT_STRIDE * tour::renderer::limits::MaxMaterials);
-        smvk::MaterialValues gpu70{}, gpu220{};
+        tour::MaterialValues gpu70{}, gpu220{};
         const bool ok70 = m_context->DownloadDataFromBuffer(
             m_resources.materialsBuffer, &gpu70, MAT_STRIDE, frameBytes + 70u * MAT_STRIDE);
         const bool ok220 = m_context->DownloadDataFromBuffer(
@@ -7640,7 +7640,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                                std::equal_to<uint32_t>,
                                tour::LinearAllocatorSTL<std::pair<const uint32_t, float>>>;
         const glm::vec3 eye = m_cameraPositioner.cameraPosition_;
-        // Demand is keyed by BINDLESS slot, but MaterialValues.textures store
+        // Demand is keyed by BINDLESS slot, but ::tour::MaterialValues.textures store
         // POOL indices (see UpdateMaterials: pool==bindless only holds by
         // creation-order luck). Materials are few (hundreds) against millions
         // of instances, so remap pool->bindless and dense-index the distinct
@@ -7673,7 +7673,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
         // materialDense[material * 5 + t] = dense lane, UINT32_MAX = none.
         std::vector<uint32_t> materialDense(size_t(materialCount) * 5u, UINT32_MAX);
         for (uint32_t i = 0; i < materialCount; ++i) {
-            const smvk::Material* mat = static_cast<const smvk::World&>(*m_world).GetMaterial(i);
+            const tour::Material* mat = static_cast<const tour::World&>(*m_world).GetMaterial(i);
             if (!mat)
                 continue;
             uint32_t* slot = &materialDense[size_t(i) * 5u];
@@ -7691,7 +7691,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
         // over the GPU-scene instance table (dense SoA, cache-friendly): each
         // instance carries its world position + world material directly, so
         // this avoids the per-item matrix loads / material fetches / drawItems
-        // indirection of the old World drawItems walk while keeping the EXACT
+        // indirection of the old ::tour::World drawItems walk while keeping the EXACT
         // instance-origin distance. (A leaf-AABB proxy under-estimates the
         // distance on the huge conservative leaf bounds and made the streamer
         // over-upgrade to full mips — the retarget churn dwarfed the pass.)
@@ -7735,7 +7735,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
         SMVK_PROFILE_STREAM("TexStreamingUpdate");
         m_textureStreamer->Update(streamFrame);
     }
-    const smvk::TextureStreamingStats stats = m_textureStreamer->GetStats();
+    const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
     if (stats.upgradesLastUpdate > 0 || stats.downgradesLastUpdate > 0) {
         // Streamed base-color mip ranges can change in-place behind a
         // stable bindless descriptor: refresh their baked alpha OMMs.
@@ -7858,16 +7858,16 @@ void WorldRenderer::UpdateGeometryStreaming() {
             ++m_gpuSceneGeometryRevision;
             m_world->RebuildLightmapChartTable();
         }
-        // The core Vulkan 1.3 indexed backend owns raw World ranges.
+        // The core Vulkan 1.3 indexed backend owns raw ::tour::World ranges.
         // Re-cook the additional cluster index/meshlet allocation only on
         // devices that actually expose the optional mesh/task backend.
         const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
         if (cookedMeshletBackend) {
             SMVK_PROFILE_STREAM("GeoStreaming_RegisterMeshes");
-            smvk::gfx::ResetStaticRegistrations(m_gfxRenderer.State());
-            smvk::gfx::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
+            tour::ResetStaticRegistrations(m_gfxRenderer.State());
+            tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
             SMVK_PROFILE_STREAM("GeoStreaming_UploadStaticData");
-            smvk::gfx::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
+            tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
         }
         ++m_gpuSceneGeometryRevision;
         RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
@@ -7888,15 +7888,15 @@ void WorldRenderer::UpdateGeometryStreaming() {
 void WorldRenderer::UpdateGfxTextureDemand(uint32_t frameIndex) {
     if (!m_textureStreamingEnabled || !m_textureStreamer)
         return;
-    smvk::gfx::State& gfx = m_gfxRenderer.State();
-    if (!smvk::gfx::Valid(gfx))
+    tour::State& gfx = m_gfxRenderer.State();
+    if (!tour::Valid(gfx))
         return;
-    // THIS frame's MaterialValues slice (same resolution the main view
+    // THIS frame's ::tour::MaterialValues slice (same resolution the main view
     // uses for pc.materialsBuffer: base + frameIndex * slab).
     const uint64_t materialsBda =
         m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
-        frameIndex * sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
-    smvk::gfx::SetDemandInputs(
+        frameIndex * sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
+    tour::SetDemandInputs(
         gfx, *m_context, materialsBda, m_textureStreamer->GetConfig().mipBias);
     const uint64_t epoch = m_textureStreamer->SlotMetaEpoch();
     if (epoch == m_gfxMetaEpochUploaded)
@@ -7908,19 +7908,19 @@ void WorldRenderer::UpdateGfxTextureDemand(uint32_t frameIndex) {
     SMVK_PROFILE_STREAM("TextureMeta_RebuildUpload");
     // Typed copy (streamer -> gfx layouts are deliberately decoupled;
     // the loop is the trust boundary).
-    tour::FrameVector<smvk::TextureStreamer::TextureSlotMeta> slots{
-        tour::LinearAllocatorSTL<smvk::TextureStreamer::TextureSlotMeta>{
+    tour::FrameVector<tour::TextureStreamer::TextureSlotMeta> slots{
+        tour::LinearAllocatorSTL<tour::TextureStreamer::TextureSlotMeta>{
             &tour::FrameAllocator()}};
     m_textureStreamer->BuildSlotMeta(slots);
-    tour::FrameVector<smvk::gfx::TextureMeta> meta(
+    tour::FrameVector<tour::TextureMeta> meta(
         slots.size(),
-        smvk::gfx::TextureMeta{},
-        tour::LinearAllocatorSTL<smvk::gfx::TextureMeta>{&tour::FrameAllocator()});
+        tour::TextureMeta{},
+        tour::LinearAllocatorSTL<tour::TextureMeta>{&tour::FrameAllocator()});
     for (size_t i = 0; i < slots.size(); ++i) {
         meta[i].longSide = slots[i].longSide;
         meta[i].fullMips = slots[i].fullMips;
     }
-    if (smvk::gfx::UploadTextureMeta(gfx, *m_context, epoch, meta.data(), meta.size()))
+    if (tour::UploadTextureMeta(gfx, *m_context, epoch, meta.data(), meta.size()))
         m_gfxMetaEpochUploaded = epoch;
     SMVK_PROFILE_TAG("slots", meta.size());
     // Upload failure: the gfx-cached epoch stays stale, so this
@@ -8088,13 +8088,13 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
     // the filter runs AND the meta table is live (streaming enabled +
     // at least one streamed slot). Gated off => no download leg, no
     // per-frame clear (the shader's publisher is gated off too).
-    smvk::gfx::State& gfx = m_gfxRenderer.State();
+    tour::State& gfx = m_gfxRenderer.State();
     const bool gfxDemandActive = m_textureStreamingEnabled && m_textureStreamer &&
-                                 smvk::gfx::Valid(gfx) && smvk::gfx::TextureMetaCount(gfx) > 0;
+                                 tour::Valid(gfx) && tour::TextureMetaCount(gfx) > 0;
     // GPU-cull kept-counter leg: active whenever the GPU cull chain ran
     // (the word rides the cullState slice the dispatches wrote).
     const bool gfxKeptActive =
-        smvk::gfx::Valid(gfx) && !smvk::gfx::CullStateBuffer(gfx, frameSlot).empty();
+        tour::Valid(gfx) && !tour::CullStateBuffer(gfx, frameSlot).empty();
     // Layout helper: the SAME span shape must accompany the submit and
     // its poll (destinations are stable members; handles/sizes are fixed).
     std::array<smvk::BufferDownload, 5> dls{};
@@ -8108,7 +8108,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             ++n;
         }
         if (m_pendingReadbackHasGfxDemand) {
-            dls[n] = {smvk::gfx::DemandBuffer(gfx, m_pendingReadbackSlot),
+            dls[n] = {tour::DemandBuffer(gfx, m_pendingReadbackSlot),
                       m_pendingGfxDemand.data(),
                       m_pendingGfxDemand.size() * sizeof(uint32_t),
                       0};
@@ -8133,7 +8133,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             // final kept-entry count of that retired dispatch chain. The
             // word offset is the SUBMIT-time capture (a mid-flight
             // capacity grow moves the runtime suffix).
-            dls[n] = {smvk::gfx::CullStateBuffer(gfx, m_pendingReadbackSlot),
+            dls[n] = {tour::CullStateBuffer(gfx, m_pendingReadbackSlot),
                       &m_pendingGfxKept,
                       sizeof(uint32_t),
                       m_pendingGfxKeptWord * sizeof(uint32_t)};
@@ -8148,7 +8148,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             m_asyncReadbackTicket = 0;
             // GPU-scene LOD demand feedback (the work selector's DemandEntry
             // stream): fold the GPU-selected drawn/desired LODs into the
-            // GeometryStreamer lanes (drained next UpdateGeometryStreaming).
+            // ::tour::GeometryStreamer lanes (drained next UpdateGeometryStreaming).
             if (m_pendingReadbackHasGpuSceneDemand && m_world) {
                 for (uint32_t i = 0; i < m_pendingGpuSceneDemandCount; ++i) {
                     const auto& d = m_gpuSceneDemandReadback[i];
@@ -8172,7 +8172,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                 uint32_t reported = 0;
                 for (size_t slot = 0; slot < n; ++slot) {
                     const uint32_t want = m_pendingGfxDemand[slot];
-                    if (want == smvk::gfx::kDemandNoReport)
+                    if (want == tour::kDemandNoReport)
                         continue;
                     m_textureStreamer->RequestMip(slotMap[slot], want, streamFrame);
                     ++reported;
@@ -8343,7 +8343,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
         // span shape uses this same member sizing).
         m_pendingReadbackHasGfxDemand = gfxDemandActive;
         if (m_pendingReadbackHasGfxDemand)
-            m_pendingGfxDemand.assign(smvk::gfx::TextureMetaCount(gfx), smvk::gfx::kDemandNoReport);
+            m_pendingGfxDemand.assign(tour::TextureMetaCount(gfx), tour::kDemandNoReport);
         // GPU-cull kept counter (4 B) rides the same batch (no extra
         // submit): see the member block - the CPU stats cannot see the
         // GPU-mode cull, so the counter word is the kept number. The word
@@ -8351,7 +8351,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
         // suffix moves with a capacity grow between submit and poll.
         m_pendingReadbackHasGfxKept = gfxKeptActive;
         if (m_pendingReadbackHasGfxKept && !gfx.views.empty())
-            m_pendingGfxKeptWord = smvk::gfx::CullStateCounterWord(gfx, 0, m_pendingReadbackSlot);
+            m_pendingGfxKeptWord = tour::CullStateCounterWord(gfx, 0, m_pendingReadbackSlot);
         // DS counters (40 B) ride the same batch (no extra submit): the
         // slice's zero-fill was only STAGED in UpdateForwardPlusLights
         // (ring flush happens at EndAndPresent), so the transfer-queue
@@ -8473,8 +8473,8 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
             const char* e = std::getenv("TOURMALINE_FILTERAUDIT");
             return e ? std::atoi(e) : -1;
         }();
-        if (filterAuditFrame >= 0 && smvk::gfx::Valid(gfx) && !gfx.views.empty()) {
-            smvk::gfx::View& v0 = gfx.views[0];
+        if (filterAuditFrame >= 0 && tour::Valid(gfx) && !gfx.views.empty()) {
+            tour::View& v0 = gfx.views[0];
             const auto buildAuditSpan = [&]() -> std::span<const smvk::BufferDownload> {
                 static std::array<smvk::BufferDownload, 5> s_auditDls{};
                 uint32_t an = 0;
@@ -8551,7 +8551,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                     // misplaced — the triangles project elsewhere than
                     // their bounds claim).
                     {
-                        const smvk::gfx::View& vv = gfx.views[0];
+                        const tour::View& vv = gfx.views[0];
                         for (uint32_t s = 0; s < m_filterAuditBatchCount; ++s) {
                             const uint32_t bd = m_filterAuditBatches[s * 4 + 1];
                             const uint32_t bcl = m_filterAuditBatches[s * 4 + 0];
@@ -8576,21 +8576,21 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                                 continue;
                             if (bd >= vv.drawConstants.size())
                                 continue;
-                            const smvk::gfx::Draw& ddc = vv.drawConstants[bd];
+                            const tour::Draw& ddc = vv.drawConstants[bd];
                             size_t ci = ddc.mesh;
                             // NOTE: drawConstants[].mesh is the gfx mesh
                             // index; the cluster table below is indexed by
                             // the batch's absolute cluster id.
                             if (bcl >= gfx.clusters.size())
                                 continue;
-                            const smvk::gfx::Cluster& ccl = gfx.clusters[bcl];
+                            const tour::Cluster& ccl = gfx.clusters[bcl];
                             const glm::vec3 wc =
                                 glm::vec3(ddc.model * glm::vec4(ccl.boundCenter, 1.0f));
                             const float bs = std::max({glm::length(glm::vec3(ddc.model[0])),
                                                        glm::length(glm::vec3(ddc.model[1])),
                                                        glm::length(glm::vec3(ddc.model[2]))});
-                            const smvk::gfx::ClusterFootprint f =
-                                smvk::gfx::ProjectClusterFootprint(wc,
+                            const tour::ClusterFootprint f =
+                                tour::ProjectClusterFootprint(wc,
                                                                    ccl.boundRadius * bs,
                                                                    vv.eye,
                                                                    vv.viewProj,
@@ -8620,7 +8620,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                 m_filterAuditSlot = frameSlot;
                 m_filterAuditBatchCount = v0.batchCount;
                 m_filterAuditDrawCount = v0.stats.draws;
-                // Runtime cull-state layout of the audited flight slice
+                // ::tour::config::Runtime cull-state layout of the audited flight slice
                 // (the dynamic cutover — captured at submit so the poll's
                 // span shape + word indexing stay identical even if a
                 // later frame grows the capacity; the buffers the span
@@ -8628,17 +8628,17 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
                 // on the submit frame reads the fresh zero-filled rings —
                 // the same one-flight staleness this debug tool accepts).
                 m_filterAuditCounterWord =
-                    smvk::gfx::CullStateCounterWord(gfx, 0, m_filterAuditSlot);
+                    tour::CullStateCounterWord(gfx, 0, m_filterAuditSlot);
                 m_filterAuditKeptStride =
                     v0.candidateCapacity[m_filterAuditSlot] * sizeof(uint32_t);
-                m_filterAuditVerdicts.assign(smvk::gfx::CullStateWords(gfx, 0, m_filterAuditSlot),
+                m_filterAuditVerdicts.assign(tour::CullStateWords(gfx, 0, m_filterAuditSlot),
                                              0u);
                 for (uint32_t reg = 0; reg < 2; ++reg)
                     m_filterAuditKept[reg].assign(v0.batchCount, 0u);
                 m_filterAuditIndirect.assign(size_t(v0.batchCount) * 5, 0u);
                 m_filterAuditBatches.assign(size_t(v0.batchCount) * 4, 0u);
                 m_filterAuditMeshes.clear();
-                for (const smvk::gfx::Draw& dc : v0.drawConstants)
+                for (const tour::Draw& dc : v0.drawConstants)
                     m_filterAuditMeshes.push_back(dc.mesh);
                 m_filterAuditTicket =
                     m_context->SubmitAsyncDownloadDataFromBuffers(buildAuditSpan());
@@ -8663,7 +8663,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
     // writes wait the chain - the cadence the retired fragment-feedback
     // ring proved; a stale min would pin textures sharp forever).
     if (gfxDemandActive)
-        smvk::gfx::ClearDemand(gfx, *m_context, frameSlot);
+        tour::ClearDemand(gfx, *m_context, frameSlot);
 
     // 3) SDSM stats submit: OWN async ticket, submitted EVERY frame -
     // not the shared every-4th batch: the split fit must track the
@@ -8688,7 +8688,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, uint32_t streamFrame) {
 }
 
 // ---------------------------------------------------------------------
-// Named GI bakes (WorldPage::giBindings across the loaded clusters).
+// Named GI bakes (::tour::WorldPage::giBindings across the loaded clusters).
 // Model supports N bindings; exactly one per kind is honored for now
 // (first wins + warn). Empty outcome = registry-less pak: callers
 // fall back to the scene id. The names are STABLE bake stems (the
@@ -8711,14 +8711,14 @@ void WorldRenderer::ResolveGiBakes() {
                       << "' ignored (one per kind for now)\n";
     };
     // DYNAMIC cluster FIRST (runtime quick-bake bindings override the
-    // cooked pak registry - same precedence as World::ReadBakeBytes),
+    // cooked pak registry - same precedence as ::tour::World::ReadBakeBytes),
     // then pak clusters in registration order.
-    auto walkCluster = [&](const smvk::WorldPage& cluster) {
-        for (const smvk::GiBinding& b : cluster.giBindings) {
+    auto walkCluster = [&](const tour::WorldPage& cluster) {
+        for (const tour::GiBinding& b : cluster.giBindings) {
             if (b.name.empty())
                 continue;
             switch (b.kind) {
-            case smvk::GiBinding::Kind::Probe:
+            case tour::GiBinding::Kind::Probe:
                 // The .sggi octree loader is RETIRED — the probe
                 // binding is acknowledged (kept for the log below +
                 // the pak binding enum ABI) but nothing consumes it.
@@ -8726,19 +8726,19 @@ void WorldRenderer::ResolveGiBakes() {
                           << "' acknowledged + ignored (the .sggi octree"
                              " is retired)\n";
                 break;
-            case smvk::GiBinding::Kind::Lightmap:
+            case tour::GiBinding::Kind::Lightmap:
                 takeFirst(m_giLightmapName, b.name, "lightmap");
                 break;
-            case smvk::GiBinding::Kind::RegManifest:
+            case tour::GiBinding::Kind::RegManifest:
                 takeFirst(m_giRegName, b.name, "regmanifest");
                 break;
-            case smvk::GiBinding::Kind::GiVolumeManifest:
+            case tour::GiBinding::Kind::GiVolumeManifest:
                 takeFirst(m_giVolumeManifestName, b.name, "givolumemanifest");
                 break;
-            case smvk::GiBinding::Kind::Cubemap:
+            case tour::GiBinding::Kind::Cubemap:
                 takeFirst(m_giCubemapName, b.name, "cubemap");
                 break;
-            case smvk::GiBinding::Kind::GiVolume:
+            case tour::GiBinding::Kind::GiVolume:
                 // Per-volume scene bindings: FULL vfs paths, MANY
                 // legal (one per authored convex volume — the
                 // scene's hard giAsset identification, capped at
@@ -8774,9 +8774,9 @@ void WorldRenderer::ResolveGiBakes() {
 // Cooked scene lights (KHR_lights_punctual).
 //
 // Built once per scene load from the resolved world: the definitions
-// come back as WorldPage pool assets (Light blobs in the pak, loaded
+// come back as ::tour::WorldPage pool assets (Light blobs in the pak, loaded
 // exactly like meshes - m_world->lightLocations resolves the world
-// light index to WorldPage + handle) and the node links ride the scene
+// light index to ::tour::WorldPage + handle) and the node links ride the scene
 // graph, so global transforms apply coordFix + parent chains exactly
 // like meshes. The directional sun seeds the environment
 // (azimuth/elevation/color/intensity, so the sky disc, IBL tint and
@@ -8788,7 +8788,7 @@ void WorldRenderer::ResolveSceneLights() {
     m_sceneLights.clear();
     if (!m_world)
         return;
-    // Volumetric fog state (the App panel's settings) seeds from the
+    // Volumetric fog state (the ::tour::App panel's settings) seeds from the
     // authored env ONCE per scene load/rebind (see tour::SceneEnv - the
     // fog-quality volumetric tier; the panel stays live afterwards).
     // volumetrics is the master: 0 = off (the analytic tier or no
@@ -8799,7 +8799,7 @@ void WorldRenderer::ResolveSceneLights() {
         const tour::SceneEnv& se = m_world->m_hierarchy.environment;
         PushVolumetricEnv(se);
         // Postfx look seed (bloom/tonemap/exposure/AO/SSR/motion
-        // blur/DOF/AA/cubemap - the App panels' settings): from the
+        // blur/DOF/AA/cubemap - the ::tour::App panels' settings): from the
         // RENDER SETTINGS (the split look - ::tour::TransformHierarchy::renderSettings;
         // the env contributes only its viewport exposure fold).
         // Once per scene load/rebind, panels/keys live on.
@@ -8916,7 +8916,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
         const glm::mat4& G = scene.globalTransform[node];
         // Static-flagged punctual lights are bake-only: their direct +
         // bounced term is carried by the lightmap/probe sources for
-        // covered pixels (see CollectStaticBakeLights), so rendering
+        // covered pixels (see ::tour::CollectStaticBakeLights), so rendering
         // them as forward+ lights too would double the direct
         // contribution. Directionals are exempt: the sun stays a
         // runtime CSM light (the bake transports only its bounce).
@@ -8988,7 +8988,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             // image URI) resolves through the world's cluster texture
             // pool to the bindless gobo index the shader projects
             // through the cone (see default_lit_body's cookie eval).
-            // Unresolved refs warn + drop (never fatal) - the App's
+            // Unresolved refs warn + drop (never fatal) - the ::tour::App's
             // pak must carry the texture (the tour's textureAsset
             // records import it).
             sl.cookieIndex = -1;
@@ -9787,7 +9787,7 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
             flags |= smvk::kDecalFlag_Normal;
         flags |= smvk::kDecalFlag_Material;
 
-        smvk::gi::Pcg32 yawRng(d->seed ? d->seed : 1u);
+        tour::Pcg32 yawRng(d->seed ? d->seed : 1u);
         const float yaw = float(yawRng.Next()) * (6.2831853f / 4294967296.0f);
         std::construct_at(gpu + gpuCount++,
                           smvk::MakeDecal(center,
@@ -9879,7 +9879,7 @@ void WorldRenderer::SeedParticleEmitters() {
     }
     // AMBIENT world rain (fade.w = 10: a 20 m box around the camera -
     // falls out the bottom, re-enters at the top): fast streak dots
-    // under gravity. rate 0 = OFF by default (the UI "World rain"
+    // under gravity. rate 0 = OFF by default (the UI "::tour::World rain"
     // toggle / TOURMALINE_RAIN=1 arm the preset rate).
     {
         smvk::ParticleEmitterGpu rain{};
@@ -10152,7 +10152,7 @@ void WorldRenderer::SpawnDecalAtCrosshair() {
         return;
     }
 
-    smvk::gi::TriangleBvh::Hit hit;
+    tour::TriangleBvh::Hit hit;
     constexpr float kDecalPickRange = 500.0f;
     if (!m_decalPickScene->Bvh().Raycast(eye, fwd, kDecalPickRange, hit)) {
         std::cerr << "[Decals] crosshair miss (aim at a surface)\n";
@@ -10177,7 +10177,7 @@ void WorldRenderer::SpawnDecalAtCrosshair() {
     if (glm::length(up) < 0.1f)
         up = camRight - n * glm::dot(camRight, n);
 
-    smvk::gi::Pcg32 rng(++m_decalSpawnSeed * 0x9E3779B97F4A7C15ull);
+    tour::Pcg32 rng(++m_decalSpawnSeed * 0x9E3779B97F4A7C15ull);
     const float t = rng.Float();
     // Splat size range for spawned decals (half extents, meters).
     constexpr float kSpawnSizeMin = 0.28f;
@@ -11410,31 +11410,31 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &f.motionPC, smvk::ShaderStage::All);
         boundMotionSolidCull = cull;
     };
-    auto drawMotionNode = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
-        if (item.material == smvk::World::kInvalidIndex)
+    auto drawMotionNode = [&](const tour::World::RenderItem& item, bool maskedPhase) {
+        if (item.material == tour::World::kInvalidIndex)
             return;
         // GPU-owned items are drawn by the batched task/mesh OR indexed-raster
         // motion leg; the direct per-node loop only covers the legacy tail.
         if ((f.gpuSceneMotionActive || f.rasterMotionActive) &&
             self->m_gpuSceneRasterOwnership.OwnsGpu(self->m_gpuSceneSync.SourceForNode(item.node)))
             return;
-        if (((item.flags & smvk::IteratorFlagBit_Masked) != 0) != maskedPhase)
+        if (((item.flags & tour::IteratorFlagBit_Masked) != 0) != maskedPhase)
             return;
         if (maskedPhase) {
             smvk::CullMode cull = smvk::CullMode::None;
-            if (const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*self->m_world).GetMaterial(item.material))
+            if (const tour::Material* mat =
+                    static_cast<const tour::World&>(*self->m_world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureMotionMaskedPipeline(cull);
         } else {
             smvk::CullMode cull = smvk::CullMode::Back;
-            if (const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*self->m_world).GetMaterial(item.material))
+            if (const tour::Material* mat =
+                    static_cast<const tour::World&>(*self->m_world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureMotionSolidPipeline(cull);
         }
         auto& model = self->m_world->m_hierarchy.globalTransform[item.node];
-        smvk::StaticMesh* meshDesc = self->LodMeshForNode(item.node, item.mesh);
+        tour::StaticMesh* meshDesc = self->LodMeshForNode(item.node, item.mesh);
         if (!meshDesc)
             return;
         if (maskedPhase && std::getenv("TOURMALINE_MASK_AUDIT")) {
@@ -11443,7 +11443,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                          static_cast<unsigned>(item.node),
                          item.material,
                          meshDesc->geometry.vertexCount,
-                         (item.flags & smvk::IteratorFlagBit_Masked) ? 1u : 0u);
+                         (item.flags & tour::IteratorFlagBit_Masked) ? 1u : 0u);
         }
         DepthSkinTail skinTail{};
         if (meshDesc->skinned && self->m_gfxRenderer.State().skinDeformedBda != 0 &&
@@ -11517,25 +11517,25 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &f.motionPC, smvk::ShaderStage::All);
         for (uint32_t bin : {0u, 1u, 4u, 5u, 8u, 9u, 12u, 13u})
             self->m_world->forEachPsoBin(
-                bin, [&](const smvk::World::RenderItem& item) { drawMotionNode(item, false); });
+                bin, [&](const tour::World::RenderItem& item) { drawMotionNode(item, false); });
         for (uint32_t bin : {2u, 3u, 6u, 7u, 10u, 11u, 14u, 15u})
             self->m_world->forEachPsoBin(
-                bin, [&](const smvk::World::RenderItem& item) { drawMotionNode(item, true); });
+                bin, [&](const tour::World::RenderItem& item) { drawMotionNode(item, true); });
     }
-    if (self->m_transparentMode == smvk::TransparentMode::Dithered && !self->m_hideTransparent) {
+    if (self->m_transparentMode == tour::TransparentMode::Dithered && !self->m_hideTransparent) {
         auto drawDitheredMotion = [&]() {
             self->m_world->forEachRenderItem(
-                smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Transparent |
-                    smvk::IteratorFlagBit_StaticVertexFmt,
-                [&](const smvk::World::RenderItem& item) {
-                    if (item.material == smvk::World::kInvalidIndex)
+                tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
+                    tour::IteratorFlagBit_StaticVertexFmt,
+                [&](const tour::World::RenderItem& item) {
+                    if (item.material == tour::World::kInvalidIndex)
                         return;
                     {
                         const glm::mat4& model =
                             self->m_world->m_hierarchy.globalTransform[item.node];
                         const uint32_t lodIdx = self->LodIndexForNode(item.node, item.mesh);
-                        smvk::StaticMesh* baseDesc = self->m_world->GetMesh(item.mesh);
-                        smvk::StaticMesh* selDesc = self->m_world->GetLodMesh(item.mesh, lodIdx);
+                        tour::StaticMesh* baseDesc = self->m_world->GetMesh(item.mesh);
+                        tour::StaticMesh* selDesc = self->m_world->GetLodMesh(item.mesh, lodIdx);
                         if (baseDesc) {
                             glm::vec3 c{0.0f};
                             float r = 0.0f;
@@ -11648,11 +11648,11 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     }
     cmd.BindStaticVertexFmt();
     self->m_world->forEachRenderItem(
-        smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-            smvk::IteratorFlagBit_StaticVertexFmt,
-        [&](const smvk::World::RenderItem& item) {
-            if (draws >= f.maxDraws || item.material == smvk::World::kInvalidIndex ||
-                (!f.includeMasked && (item.flags & smvk::IteratorFlagBit_Masked) != 0))
+        tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+            tour::IteratorFlagBit_StaticVertexFmt,
+        [&](const tour::World::RenderItem& item) {
+            if (draws >= f.maxDraws || item.material == tour::World::kInvalidIndex ||
+                (!f.includeMasked && (item.flags & tour::IteratorFlagBit_Masked) != 0))
                 return;
             auto* mesh = self->m_world->GetMesh(item.mesh);
             const uint32_t levels = self->m_world->LodChainLength(item.mesh);
@@ -11675,7 +11675,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                 glm::length(center - f.eye) > f.maxDistance + radius)
                 return;
             const auto* mat =
-                static_cast<const smvk::World&>(*self->m_world).GetMaterial(item.material);
+                static_cast<const tour::World&>(*self->m_world).GetMaterial(item.material);
             if (!mat)
                 return;
             if (::tour::DitherCloseupStateFor(self->m_world->m_hierarchy, int(item.node), f.eye) ==
@@ -11760,7 +11760,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     };
     auto drawNode = [&](::tour::NodeId node, uint32_t meshId, uint32_t materialId, uint32_t userData = 0) {
         auto& model = self->m_world->m_hierarchy.globalTransform[node];
-        smvk::StaticMesh* meshDesc = self->LodMeshForNode(node, meshId);
+        tour::StaticMesh* meshDesc = self->LodMeshForNode(node, meshId);
         if (!meshDesc)
             return;
         DepthSkinTail skinTail{};
@@ -11808,11 +11808,11 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         smvk::BlendSettings blend = smvk::BlendSettings::Opaque();
         smvk::RasterSettings raster{};
         bool maskedCutout = false;
-        if (const smvk::Material* mat =
-                static_cast<const smvk::World&>(*self->m_world).GetMaterial(materialId)) {
+        if (const tour::Material* mat =
+                static_cast<const tour::World&>(*self->m_world).GetMaterial(materialId)) {
             blend = mat->pipeline.blend;
             raster = mat->pipeline.raster;
-            maskedCutout = mat->shadingModel == smvk::ShadingModel::Masked;
+            maskedCutout = mat->shadingModel == tour::ShadingModel::Masked;
         }
         {
             static const bool noCull = [] {
@@ -12215,9 +12215,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             const char* e = std::getenv("TOURMALINE_KD_NOSKIN");
             return e && std::strcmp(e, "1") == 0;
         }();
-        const smvk::gfx::State& st = self->m_gfxRenderer.State();
+        const tour::State& st = self->m_gfxRenderer.State();
         if (!noskin && st.skinDeformedBda != 0 && st.skinDeformedBase != UINT32_MAX) {
-            if (const smvk::StaticMesh* sel = self->LodMeshForNode(node, meshId);
+            if (const tour::StaticMesh* sel = self->LodMeshForNode(node, meshId);
                 sel && sel->skinned) {
                 tail.deformed = st.skinDeformedBda;
                 tail.deformedBase = st.skinDeformedBase;
@@ -12237,38 +12237,38 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             msaaSettings,
             wireframeRaster(smvk::RasterSettings{.cullMode = smvk::CullMode::None}));
         cmd.BindStaticVertexFmt();
-        const smvk::gfx::State& dbgState = self->m_gfxRenderer.State();
+        const tour::State& dbgState = self->m_gfxRenderer.State();
         MeshDebugPush dp{};
         std::copy_n(glm::value_ptr(f.frameViewProj), 16, dp.viewProj);
         const float dbgExposure = self->FrameExposure();
         const float dbgGain = (dbgExposure > 1e-9f) ? 1.0f / dbgExposure : 1.0f;
         self->m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                smvk::IteratorFlagBit_StaticVertexFmt,
-            [&](const smvk::World::RenderItem& item) {
+            tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                tour::IteratorFlagBit_StaticVertexFmt,
+            [&](const tour::World::RenderItem& item) {
                 if (f.sceneRasterActive && self->m_gpuSceneRasterOwnership.OwnsGpu(
                                                self->m_gpuSceneSync.SourceForNode(item.node)))
                     return;
-                if (item.material == smvk::World::kInvalidIndex)
+                if (item.material == tour::World::kInvalidIndex)
                     return;
                 const uint32_t worldMesh = item.mesh;
                 const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
                 std::copy_n(glm::value_ptr(model), 16, dp.model);
                 pushMeshDebugSkinTail(worldMesh, item.node);
-                const smvk::gfx::State& stHeat = self->m_gfxRenderer.State();
-                const smvk::StaticMesh* heatMeshDesc = self->m_world->GetMesh(worldMesh);
+                const tour::State& stHeat = self->m_gfxRenderer.State();
+                const tour::StaticMesh* heatMeshDesc = self->m_world->GetMesh(worldMesh);
                 const bool heatSkinned = heatMeshDesc && heatMeshDesc->skinned &&
                                          stHeat.skinDeformedBda != 0 &&
                                          stHeat.skinDeformedBase != UINT32_MAX;
                 const uint32_t gfxMesh =
-                    smvk::gfx::GfxMeshForLod(self->m_gfxRenderer.State(),
+                    tour::GfxMeshForLod(self->m_gfxRenderer.State(),
                                              worldMesh,
                                              self->LodIndexForNode(item.node, worldMesh));
                 if (gfxMesh == UINT32_MAX || gfxMesh >= dbgState.meshes.size()) {
                     dp.color[0] = dp.color[1] = dp.color[2] = 0.9f * dbgGain;
                     dp.color[3] = 1.0f;
                     cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
-                    if (smvk::StaticMesh* meshDesc = self->LodMeshForNode(item.node, worldMesh)) {
+                    if (tour::StaticMesh* meshDesc = self->LodMeshForNode(item.node, worldMesh)) {
                         for (auto& draw_set : meshDesc->geometry.surfaces) {
                             cmd.DrawIndexed(
                                 draw_set.indexCount, 1, draw_set.firstIndex, draw_set.baseVertex);
@@ -12276,12 +12276,12 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     }
                     return;
                 }
-                const smvk::gfx::Mesh& gm = dbgState.meshes[gfxMesh];
+                const tour::Mesh& gm = dbgState.meshes[gfxMesh];
                 for (uint32_t ci = 0; ci < gm.clusterCount; ++ci) {
                     const uint32_t gc = gm.clusterStart + ci;
                     if (gc >= dbgState.clusters.size())
                         continue;
-                    const smvk::gfx::Cluster& cl = dbgState.clusters[gc];
+                    const tour::Cluster& cl = dbgState.clusters[gc];
                     if (cl.triCount == 0)
                         continue;
                     float coneCutoff = cl.coneCutoff;
@@ -12295,7 +12295,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     dp.color[3] = rgba[3];
                     cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
                     const uint32_t firstIndex =
-                        smvk::gfx::ClusterIndexBase(dbgState) + cl.indexOffset;
+                        tour::ClusterIndexBase(dbgState) + cl.indexOffset;
                     cmd.DrawIndexed(cl.triCount * 3, 1, firstIndex, 0);
                 }
             });
@@ -12314,19 +12314,19 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         MeshDebugPush lp2{};
         std::copy_n(glm::value_ptr(f.frameViewProj), 16, lp2.viewProj);
         self->m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                smvk::IteratorFlagBit_StaticVertexFmt,
-            [&](const smvk::World::RenderItem& item) {
+            tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                tour::IteratorFlagBit_StaticVertexFmt,
+            [&](const tour::World::RenderItem& item) {
                 if (f.sceneRasterActive && self->m_gpuSceneRasterOwnership.OwnsGpu(
                                                self->m_gpuSceneSync.SourceForNode(item.node)))
                     return;
-                if (item.material == smvk::World::kInvalidIndex)
+                if (item.material == tour::World::kInvalidIndex)
                     return;
                 const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
                 std::copy_n(glm::value_ptr(model), 16, lp2.model);
                 pushMeshDebugSkinTail(item.mesh, item.node);
                 uint32_t lod = 0;
-                smvk::StaticMesh* meshDesc = self->LodMeshForNode(item.node, item.mesh, &lod);
+                tour::StaticMesh* meshDesc = self->LodMeshForNode(item.node, item.mesh, &lod);
                 if (!meshDesc)
                     return;
                 static const float kLodVertexLit[3] = {1.0f, 1.0f, 1.0f};
@@ -12351,15 +12351,15 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         uint32_t boundMaterial = UINT32_MAX;
         smvk::ShaderProgram* boundProgram = nullptr;
         self->m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                smvk::IteratorFlagBit_StaticVertexFmt,
-            [&](const smvk::World::RenderItem& item) {
-                if (item.material == smvk::World::kInvalidIndex)
+            tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                tour::IteratorFlagBit_StaticVertexFmt,
+            [&](const tour::World::RenderItem& item) {
+                if (item.material == tour::World::kInvalidIndex)
                     return;
                 if (f.sceneRasterActive && self->m_gpuSceneRasterOwnership.OwnsGpu(
                                                self->m_gpuSceneSync.SourceForNode(item.node)))
                     return;
-                if (smvk::StaticMesh* cullBase = self->m_world->GetMesh(item.mesh)) {
+                if (tour::StaticMesh* cullBase = self->m_world->GetMesh(item.mesh)) {
                     const glm::mat4& cullModel =
                         self->m_world->m_hierarchy.globalTransform[item.node];
                     glm::vec3 c{0.0f};
@@ -12368,7 +12368,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                         cullModel, cullBase->geometry.aabbMin, cullBase->geometry.aabbMax, c, r);
                     bool visible = smvk::RenderViewIntersectsSphere(f.liveMainCullView, c, r);
                     const uint32_t cullLod = self->LodIndexForNode(item.node, item.mesh);
-                    if (smvk::StaticMesh* cullSel = self->m_world->GetLodMesh(item.mesh, cullLod);
+                    if (tour::StaticMesh* cullSel = self->m_world->GetLodMesh(item.mesh, cullLod);
                         !visible && cullSel && cullSel != cullBase) {
                         smvk::MeshBoundsToWorld(
                             cullModel, cullSel->geometry.aabbMin, cullSel->geometry.aabbMax, c, r);
@@ -12382,9 +12382,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                           self->m_cameraPositioner.cameraPosition_) ==
                     ::tour::DitherCloseupState::Hidden)
                     return;
-                const smvk::World::FarShading farShading =
+                const tour::World::FarShading farShading =
                     shaderLodOn ? self->FarShadingForNode(item.node, item.mesh, item.material)
-                                : smvk::World::FarShading{};
+                                : tour::World::FarShading{};
                 const bool vertexLitLevel = farShading.vertexLit;
                 FarSpecPrograms* farSpec = (!vertexLitLevel && !farShading.isDefault())
                                                ? self->FarSpecProgramsFor(farShading.quality)
@@ -12425,8 +12425,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     // far-to-near via the drawbuild command buffer instead of the CPU
     // collector + stable sort below.
     const bool gpuBucketTransparent =
-        self->m_transparentSubmitMode == smvk::TransparentSubmitMode::GpuBucket &&
-        self->m_transparentMode == smvk::TransparentMode::Blended && f.sceneTransparentActive;
+        self->m_transparentSubmitMode == tour::TransparentSubmitMode::GpuBucket &&
+        self->m_transparentMode == tour::TransparentMode::Blended && f.sceneTransparentActive;
     if (gpuBucketTransparent) {
         cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/true);
         cmd.BindStaticVertexFmt();
@@ -12453,7 +12453,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         cmd.WriteStageTimestamp(smvk::kGpuStageTransparent, /*begin=*/false);
     }
     if (!gpuBucketTransparent) {
-        const bool ditheredTransp = (self->m_transparentMode == smvk::TransparentMode::Dithered);
+        const bool ditheredTransp = (self->m_transparentMode == tour::TransparentMode::Dithered);
         auto draws = self->CollectGpuSceneTransparentDraws(
             f.transparentCullView, !ditheredTransp, self->m_cameraPositioner.cameraPosition_);
         auto legacyDraws = self->CollectTransparentDraws(
@@ -12495,7 +12495,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         for (const auto& d : draws) {
             if (lodDbg) {
                 uint32_t lod = 0;
-                smvk::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId, &lod);
+                tour::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId, &lod);
                 if (!meshDesc)
                     continue;
                 if (d.materialId != boundMaterial) {
@@ -12535,9 +12535,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 }
                 continue;
             }
-            const smvk::World::FarShading farShadingTrans =
+            const tour::World::FarShading farShadingTrans =
                 transShaderLodOn ? self->FarShadingForNode(d.node, d.meshId, d.materialId)
-                                 : smvk::World::FarShading{};
+                                 : tour::World::FarShading{};
             const bool vlitTrans = farShadingTrans.vertexLit;
             FarSpecPrograms* farSpecTrans = (!vlitTrans && !farShadingTrans.isDefault())
                                                 ? self->FarSpecProgramsFor(farShadingTrans.quality)
@@ -12549,8 +12549,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     if (ditheredTransp) {
                         smvk::BlendSettings opaqueBlend = smvk::BlendSettings::Opaque();
                         smvk::RasterSettings raster{};
-                        if (const smvk::Material* mat =
-                                static_cast<const smvk::World&>(*self->m_world)
+                        if (const tour::Material* mat =
+                                static_cast<const tour::World&>(*self->m_world)
                                     .GetMaterial(d.materialId)) {
                             raster = mat->pipeline.raster;
                         }
@@ -12572,7 +12572,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     boundProgram = &self->m_resources.vertexLitProgram;
                 }
                 auto& model = self->m_world->m_hierarchy.globalTransform[d.node];
-                smvk::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId);
+                tour::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId);
                 if (!meshDesc)
                     continue;
                 IRenderer::PushConstants objPC = f.pc;
@@ -12592,8 +12592,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     if (ditheredTransp) {
                         smvk::BlendSettings opaqueBlend = smvk::BlendSettings::Opaque();
                         smvk::RasterSettings raster{};
-                        if (const smvk::Material* mat =
-                                static_cast<const smvk::World&>(*self->m_world)
+                        if (const tour::Material* mat =
+                                static_cast<const tour::World&>(*self->m_world)
                                     .GetMaterial(d.materialId)) {
                             raster = mat->pipeline.raster;
                         }
@@ -12616,7 +12616,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     boundProgram = &farSpecTrans->main;
                 }
                 auto& model = self->m_world->m_hierarchy.globalTransform[d.node];
-                smvk::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId);
+                tour::StaticMesh* meshDesc = self->LodMeshForNode(d.node, d.meshId);
                 if (!meshDesc)
                     continue;
                 IRenderer::PushConstants objPC = f.pc;
@@ -12636,7 +12636,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 if (ditheredTransp) {
                     smvk::BlendSettings opaqueBlend = smvk::BlendSettings::Opaque();
                     smvk::RasterSettings raster{};
-                    if (const smvk::Material* mat = static_cast<const smvk::World&>(*self->m_world)
+                    if (const tour::Material* mat = static_cast<const tour::World&>(*self->m_world)
                                                         .GetMaterial(d.materialId)) {
                         raster = mat->pipeline.raster;
                     }
@@ -12861,7 +12861,7 @@ void WorldRenderer::CompareHzbSpdVerify() {
                      vMips);
         return;
     }
-    const size_t floats = (size_t)smvk::gfx::HzbTotalFloats(w, h);
+    const size_t floats = (size_t)tour::HzbTotalFloats(w, h);
     std::vector<float> perMip(floats, 0.0f);
     std::vector<float> spd(floats, 0.0f);
     if (!m_context->DownloadDataFromBuffer(
@@ -12877,7 +12877,7 @@ void WorldRenderer::CompareHzbSpdVerify() {
     constexpr uint32_t kPrintLimit = 8;
     for (uint32_t m = 0; m < mips; ++m) {
         uint32_t mw = 0, mh = 0;
-        smvk::gfx::HzbMipDims(w, h, m, mw, mh);
+        tour::HzbMipDims(w, h, m, mw, mh);
         const uint32_t off = ssgi.hzb.mipOffsets[m];
         uint64_t mipMismatch = 0;
         for (uint32_t y = 0; y < mh; ++y) {
@@ -13147,8 +13147,8 @@ void WorldRenderer::DumpDeferredShadows(uint32_t frameIndex) {
 // world translation to the render camera; the world-space simplifier
 // error of each cooked sibling projects to pixels via
 // LodProjectedPixelError() and the coarsest in-budget LOD wins.
-// Decisions are cached per node in the World and refreshed EVERY frame
-// by default (halfrate parity opt-out; see World::LodIndexForNode and
+// Decisions are cached per node in the ::tour::World and refreshed EVERY frame
+// by default (halfrate parity opt-out; see ::tour::World::LodIndexForNode and
 // m_lodFullRate). Selection matches the GPU-scene work-select (see
 // gpu_scene_work_select.cs.hlsl): stateless threshold (hysteresis 0) with
 // the Frobenius-scaled bounding radius, so the direct and GPU-scene legs
@@ -13163,10 +13163,10 @@ uint32_t WorldRenderer::LodIndexForNode(::tour::NodeId node, uint32_t worldMesh)
     return m_world->LodIndexForNode(node, worldMesh, m_lodFrameInputs);
 }
 
-smvk::StaticMesh* WorldRenderer::LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod) {
+tour::StaticMesh* WorldRenderer::LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod) {
     if (outLod)
         *outLod = 0;
-    smvk::StaticMesh* base = m_world->GetMesh(worldMesh);
+    tour::StaticMesh* base = m_world->GetMesh(worldMesh);
     if (!base || !m_lodEnabled)
         return base;
     if (m_world->LodChainLength(worldMesh) <= 1)
@@ -13174,25 +13174,25 @@ smvk::StaticMesh* WorldRenderer::LodMeshForNode(::tour::NodeId node, uint32_t wo
     const uint32_t lod = m_world->LodIndexForNode(node, worldMesh, m_lodFrameInputs);
     if (outLod)
         *outLod = lod;
-    // (No local counters: the World's per-frame decision stats count
-    // every leg's query once - see World::LodIndexForNode.)
+    // (No local counters: the ::tour::World's per-frame decision stats count
+    // every leg's query once - see ::tour::World::LodIndexForNode.)
     if (lod > 0) {
-        if (smvk::StaticMesh* m = m_world->GetLodMesh(worldMesh, lod))
+        if (tour::StaticMesh* m = m_world->GetLodMesh(worldMesh, lod))
             return m;
     }
     return base;
 }
 
 // Shader-LOD decision for an instance's selected level + material
-// (see World::FarShadingAt): vertex-lit substitution, specialized
+// (see ::tour::World::FarShadingAt): vertex-lit substitution, specialized
 // lit, or default full-lit. Shares the halfrate LOD cache with every
 // geometry consumer, so shading and geometry always resolve off the
 // SAME level within a frame.
-smvk::World::FarShading WorldRenderer::FarShadingForNode(::tour::NodeId node,
+tour::World::FarShading WorldRenderer::FarShadingForNode(::tour::NodeId node,
                                                          uint32_t worldMesh,
                                                          uint32_t material) const {
     if (!ShaderLodActive() || !m_world)
-        return smvk::World::FarShading{};
+        return tour::World::FarShading{};
     const uint32_t lod = LodIndexForNode(node, worldMesh);
     return m_world->FarShadingAt(worldMesh, lod, material);
 }
@@ -13203,7 +13203,7 @@ smvk::World::FarShading WorldRenderer::FarShadingForNode(::tour::NodeId node,
 // non-default quality values get entries (the shader folds the
 // defaults, so a default entry would duplicate the base program).
 WorldRenderer::FarSpecPrograms* WorldRenderer::FarSpecProgramsFor(
-    const smvk::ShaderLodQuality& quality) {
+    const tour::ShaderLodQuality& quality) {
     const uint32_t key = (quality.specular ? 1u : 0u) | (quality.normalMap ? 2u : 0u);
     auto hit = m_farSpecPrograms.find(key);
     if (hit != m_farSpecPrograms.end())
@@ -13211,9 +13211,9 @@ WorldRenderer::FarSpecPrograms* WorldRenderer::FarSpecProgramsFor(
     FarSpecPrograms out{};
     auto spec = std::make_shared<smvk::ShaderSpecialization>();
     if (!quality.specular)
-        spec->SetBool(smvk::kSpecLitSpecular, false);
+        spec->SetBool(tour::kSpecLitSpecular, false);
     if (!quality.normalMap)
-        spec->SetBool(smvk::kSpecLitNormalMap, false);
+        spec->SetBool(tour::kSpecLitNormalMap, false);
     auto specialize = [&](const smvk::ShaderProgram& base) {
         smvk::ShaderProgram p = base;
         for (size_t i = 0; i < p.shaderCount; ++i)
@@ -13270,8 +13270,8 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &pc, smvk::ShaderStage::All);
         boundShadowMaskedCull = cull;
     };
-    auto drawCaster = [&](const smvk::World::RenderItem& item, bool maskedPhase) {
-        if (item.material == smvk::World::kInvalidIndex)
+    auto drawCaster = [&](const tour::World::RenderItem& item, bool maskedPhase) {
+        if (item.material == tour::World::kInvalidIndex)
             return;
         if (skipGpuSceneOwned &&
             m_gpuSceneRasterOwnership.OwnsGpu(m_gpuSceneSync.SourceForNode(item.node)))
@@ -13279,7 +13279,7 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         // Indirect path: registered casters are covered by the per-view
         // command list - only unfilterable meshes rasterize here.
         if (skipFiltered &&
-            smvk::gfx::GfxMeshForLod(m_gfxRenderer.State(),
+            tour::GfxMeshForLod(m_gfxRenderer.State(),
                                      item.mesh,
                                      LodIndexForNode(item.node, item.mesh)) != UINT32_MAX)
             return;
@@ -13297,17 +13297,17 @@ void WorldRenderer::RecordShadowCastersDirect(smvk::CommandBuffer& cmd,
         const bool ditherFade = ditherState == ::tour::DitherCloseupState::Fade;
         // Masked (cutout) flag replaces the per-node material fetch the
         // phase split used to pay.
-        if (((item.flags & smvk::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
+        if (((item.flags & tour::IteratorFlagBit_Masked) != 0 || ditherFade) != maskedPhase)
             return;
         if (maskedPhase) {
             smvk::CullMode cull = smvk::CullMode::None;
-            if (const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*m_world).GetMaterial(item.material))
+            if (const tour::Material* mat =
+                    static_cast<const tour::World&>(*m_world).GetMaterial(item.material))
                 cull = mat->pipeline.raster.cullMode;
             ensureShadowMaskedPipeline(cull);
         }
         auto& model = m_world->m_hierarchy.globalTransform[item.node];
-        smvk::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
+        tour::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
         if (!meshDesc)
             return;
         // RenderView plane cull: skip casters outside this view's frustum.
@@ -13450,13 +13450,13 @@ void WorldRenderer::RecordVolumetricShadowCasters(smvk::CommandBuffer& cmd,
                            smvk::RasterSettings{.cullMode = smvk::CullMode::Front});
     cmd.PushConstants(0, sizeof(IRenderer::PushConstants), &pc, smvk::ShaderStage::All);
     m_world->forEachRenderItem(
-        smvk::IteratorFlagBit_StaticVertexFmt | smvk::IteratorFlagBit_CastVolumetricShadow |
-            smvk::IteratorFlagBit_Opaque,
-        [&](const smvk::World::RenderItem& item) {
-            if (item.material == smvk::World::kInvalidIndex)
+        tour::IteratorFlagBit_StaticVertexFmt | tour::IteratorFlagBit_CastVolumetricShadow |
+            tour::IteratorFlagBit_Opaque,
+        [&](const tour::World::RenderItem& item) {
+            if (item.material == tour::World::kInvalidIndex)
                 return;
             auto& model = m_world->m_hierarchy.globalTransform[item.node];
-            smvk::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
+            tour::StaticMesh* meshDesc = LodMeshForNode(item.node, item.mesh);
             if (!meshDesc)
                 return;
             IRenderer::PushConstants objectPC{};
@@ -13926,7 +13926,7 @@ void WorldRenderer::ExportScopedSnapshotBatch() {
     // At 4K, fifteen frames exceed that; drain the same completed GPU
     // batch in the largest possible contiguous staging transfers.
     // At 1080p/1440p this is a single download/submission/wait.
-    const size_t cap = smvk::mem::config::Runtime().readbackStagingMax;
+    const size_t cap = tour::config::Runtime().readbackStagingMax;
     if (bytes == 0 || cap < bytes) {
         m_snapshotError = "scoped capture frame exceeds GPU readback staging cap";
         return;
@@ -14168,7 +14168,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
         m_layerRect = LayerRect::Full();
 
     // Frame-time histogram hook
-    smvk::profiler::RecordFrameTime(double(m_renderTiming.presentationDeltaSeconds) * 1000.0);
+    tour::profiler::RecordFrameTime(double(m_renderTiming.presentationDeltaSeconds) * 1000.0);
     // Busy-only CPU clock: the record span below. The host's acquire
     // idle and the present throttle are reported as wait instead (the
     // host publishes its acquire wait; the present-wait query returns
@@ -14448,10 +14448,10 @@ tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::CollectTran
     // views pass their own eye so back-to-front ordering is view-correct.
     const glm::vec3 camPos = sortCamPos ? *sortCamPos : m_cameraPositioner.cameraPosition_;
     m_world->forEachRenderItem(
-        smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Transparent |
-            smvk::IteratorFlagBit_StaticVertexFmt,
-        [&](const smvk::World::RenderItem& item) {
-            if (item.material == smvk::World::kInvalidIndex)
+        tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
+            tour::IteratorFlagBit_StaticVertexFmt,
+        [&](const tour::World::RenderItem& item) {
+            if (item.material == tour::World::kInvalidIndex)
                 return;
             // Skip GPU Scene-owned transparent sources: the sorted BLEND
             // backend submits them (CollectGpuSceneTransparentDraws), so
@@ -14466,8 +14466,8 @@ tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::CollectTran
             // FilterMainView) instead of drawing off-screen instances.
             {
                 const uint32_t lodIdx = LodIndexForNode(item.node, item.mesh);
-                smvk::StaticMesh* baseDesc = m_world->GetMesh(item.mesh);
-                smvk::StaticMesh* selDesc = m_world->GetLodMesh(item.mesh, lodIdx);
+                tour::StaticMesh* baseDesc = m_world->GetMesh(item.mesh);
+                tour::StaticMesh* selDesc = m_world->GetLodMesh(item.mesh, lodIdx);
                 if (baseDesc) {
                     glm::vec3 c{0.0f};
                     float r = 0.0f;
@@ -14521,8 +14521,8 @@ tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::
         // work selector, so cull the LOD union here).
         {
             const uint32_t lodIdx = LodIndexForNode(src.node, src.meshId);
-            smvk::StaticMesh* baseDesc = m_world->GetMesh(src.meshId);
-            smvk::StaticMesh* selDesc = m_world->GetLodMesh(src.meshId, lodIdx);
+            tour::StaticMesh* baseDesc = m_world->GetMesh(src.meshId);
+            tour::StaticMesh* selDesc = m_world->GetLodMesh(src.meshId, lodIdx);
             if (baseDesc) {
                 glm::vec3 c{0.0f};
                 float r = 0.0f;
@@ -14575,7 +14575,7 @@ bool WorldRenderer::PrepareTransparentGpuChain(uint32_t frameIndex,
                                     const char* spvPath) -> bool {
         if (prog.shaderCount == 1)
             return true;
-        const std::vector<char> code = smvk::shaders::Read(spvPath);
+        const std::vector<char> code = tour::Read(spvPath);
         if (code.empty())
             return false;
         module = m_context->CreateShaderModule(code, "gpuTransparentCS");
@@ -15604,7 +15604,7 @@ void WorldRenderer::MountContentVfs(smvk::OverlayVfs& vfs) const {
     std::cerr << "[VFS] loose mounts: content/ (0)"
               << (m_projectRoot.empty() ? "" : " + project root (-10)") << "\n";
 }
-// GPU-scene indexed raster reads the World-owned physical index/vertex
+// GPU-scene indexed raster reads the ::tour::World-owned physical index/vertex
 // allocations, not a second cluster-ordered GfxFilter index copy. Rebuild
 // only after an asset/LOD registration revision; the per-flight publisher
 // snapshots these ranges before any indirect command can consume them.
@@ -15685,7 +15685,7 @@ void WorldRenderer::RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly) {
             const uint32_t gfxId =
                 (nativeOnly || multiSurface)
                     ? UINT32_MAX
-                    : smvk::gfx::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lod);
+                    : tour::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lod);
             if (gfxId >= conflicting.size()) {
                 // Native-suffix geometry: drawn by the indexed-raster leg of
                 // the mixed path (the task/mesh shader skips ids >= the meshlet
@@ -15743,7 +15743,7 @@ static tour::gpu_scene::IndexedGeometryTables GpuSceneIndexedTables(
     tables.meshCount = uint32_t(physical.size());
     tables.clusters = gfx.clusters.data();
     tables.clusterCount = uint32_t(gfx.clusters.size());
-    // Direct World::Surface firstIndex is already an absolute position in
+    // Direct ::tour::World::Surface firstIndex is already an absolute position in
     // the static index monoblock. Meshlet/debug retains the separate cooked
     // cluster copy, but indexed raster never consumes that index region.
     tables.indexBase = 0u;
@@ -15764,7 +15764,7 @@ static tour::gpu_scene::IndexedGeometryTables GpuSceneIndexedTables(
 // so take the max group count across resident LODs (a safe upper bound). A
 // single high-meshlet mesh (the island's 56k-cluster terrain section) inflated
 // the worst-case bound ~500x past this exact total.
-uint64_t WorldRenderer::ComputeTaskMeshTotalGroups(const smvk::gfx::State& gfx) const {
+uint64_t WorldRenderer::ComputeTaskMeshTotalGroups(const tour::State& gfx) const {
     uint64_t total = 0;
     const auto& instanceRows = m_gpuSceneDatabase.instances.Rows();
     const auto& meshRows = m_gpuSceneDatabase.meshes.Rows();
@@ -16325,7 +16325,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // reads their live counts/addresses into FrameUniforms.
     (void)UpdateDecals(fb.frameIndex);
     UpdateEnvTiles(fb.frameIndex);
-    // World-field residency + publication BEFORE UpdateFrameUniforms
+    // ::tour::World-field residency + publication BEFORE UpdateFrameUniforms
     // for the same reason (it reads the live BDA/count) — and because
     // the publication contract needs the uploads enqueued before
     // present: the region copies + page-table upload ride one streamer
@@ -16560,11 +16560,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         uint32_t impostorSwapCount = 0;
         tour::FrameVector<smvk::RayTracingInstance> rtInstances{
             tour::LinearAllocatorSTL<smvk::RayTracingInstance>{&tour::FrameAllocator()}};
-        // MaterialValues.tex stores pool IDs, NOT sampled descriptor
+        // ::tour::MaterialValues.tex stores pool IDs, NOT sampled descriptor
         // indices. Resolve before building micromaps so the alpha
         // compute bake accesses the same base-color texture as raster.
         const auto texBindless = BuildPoolToBindlessMap();
-        auto packMaterial = [](smvk::RayTracingInstance& inst, const smvk::Material* mat) {
+        auto packMaterial = [](smvk::RayTracingInstance& inst, const tour::Material* mat) {
             if (!mat)
                 return;
             const float emissive = mat->values.params2.z * (0.2126f * mat->values.emissiveFactor.r +
@@ -16575,13 +16575,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             inst.pbr = {mat->values.params.y, mat->values.params.z, 0.0f, 0.0f};
         };
         m_world->forEachRenderItem(
-            smvk::IteratorFlagBit_StaticVertexFmt | smvk::IteratorFlagBit_CastShadow,
-            [&](const smvk::World::RenderItem& item) {
-                const smvk::Material* mat =
-                    item.material != smvk::World::kInvalidIndex
-                        ? static_cast<const smvk::World&>(*m_world).GetMaterial(item.material)
+            tour::IteratorFlagBit_StaticVertexFmt | tour::IteratorFlagBit_CastShadow,
+            [&](const tour::World::RenderItem& item) {
+                const tour::Material* mat =
+                    item.material != tour::World::kInvalidIndex
+                        ? static_cast<const tour::World&>(*m_world).GetMaterial(item.material)
                         : nullptr;
-                const bool masked = mat && mat->alphaMode == smvk::AlphaMode::Mask;
+                const bool masked = mat && mat->alphaMode == tour::AlphaMode::Mask;
                 // A masked material without OMM support MUST NOT be
                 // added as an opaque BLAS (the raster CSM/EVSM already
                 // handles cutout shadows correctly on these devices).
@@ -16589,9 +16589,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     (!m_opacityMicromapsEnabled || !m_context->SupportsOpacityMicromaps() ||
                      mat->values.layerMaterials.w > 1))
                     return;
-                if (!masked && !(item.flags & smvk::IteratorFlagBit_Opaque))
+                if (!masked && !(item.flags & tour::IteratorFlagBit_Opaque))
                     return;
-                const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+                const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
                 if (!mesh || mesh->skinned ||
                     mesh->geometry.topology != smvk::PrimitiveTopology::TriangleList)
                     return;
@@ -16609,8 +16609,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // cutouts always fall back to the full mesh (the proxy is an
                 // opaque reconstruction and has no alpha coverage).
                 if (s_impostorEnabled && !masked) {
-                    const smvk::ImpostorProxy* proxy =
-                        static_cast<const smvk::World&>(*m_world).GetImpostorProxy(item.mesh);
+                    const tour::ImpostorProxy* proxy =
+                        static_cast<const tour::World&>(*m_world).GetImpostorProxy(item.mesh);
                     if (proxy) {
                         const glm::vec3 center =
                             (mesh->geometry.aabbMin + mesh->geometry.aabbMax) * 0.5f;
@@ -16757,11 +16757,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         try {
             if (m_gpuSceneRasterVsModule.empty())
                 m_gpuSceneRasterVsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gpu_scene_raster.vert.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_raster.vert.hlsl.spv"),
                     "gpuSceneRasterVS");
             if (m_gpuSceneRasterFsModule.empty())
                 m_gpuSceneRasterFsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gfxmesh_lit.frag.hlsl.spv"),
+                    tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.spv"),
                     "gpuSceneRasterLitFS");
             if (!m_gpuSceneRasterVsModule.empty() && !m_gpuSceneRasterFsModule.empty()) {
                 smvk::Shader vs{.module = m_gpuSceneRasterVsModule,
@@ -16778,7 +16778,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (m_gpuSceneRasterProjectLitFsModule.empty())
                     try {
                         m_gpuSceneRasterProjectLitFsModule = m_context->CreateShaderModule(
-                            smvk::shaders::Read(
+                            tour::Read(
                                 "content/shaders/gfxmesh_project_lit.frag.hlsl.spv"),
                             "gpuSceneRasterProjectLitFS");
                     } catch (...) {
@@ -16792,7 +16792,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneRasterDepthProgram = {.shaders = {vs}, .shaderCount = 1};
                 if (m_gpuSceneRasterGbufferFsModule.empty())
                     m_gpuSceneRasterGbufferFsModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/gpu_scene_gbuffer.frag.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_gbuffer.frag.hlsl.spv"),
                         "gpuSceneRasterGbufferFS");
                 if (!m_gpuSceneRasterGbufferFsModule.empty()) {
                     smvk::Shader gbFs{.module = m_gpuSceneRasterGbufferFsModule,
@@ -16802,11 +16802,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 }
                 if (m_gpuSceneRasterMaskedDepthFsModule.empty())
                     m_gpuSceneRasterMaskedDepthFsModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/gpu_scene_masked_depth.frag.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_masked_depth.frag.hlsl.spv"),
                         "gpuSceneRasterMaskedDepthFS");
                 if (m_gpuSceneRasterMaskedGbufferFsModule.empty())
                     m_gpuSceneRasterMaskedGbufferFsModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read(
+                        tour::Read(
                             "content/shaders/gpu_scene_gbuffer_masked.frag.hlsl.spv"),
                         "gpuSceneRasterMaskedGbufferFS");
                 if (!m_gpuSceneRasterMaskedDepthFsModule.empty()) {
@@ -16828,7 +16828,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 try {
                     if (m_gpuSceneRasterMaskedA2cFsModule.empty())
                         m_gpuSceneRasterMaskedA2cFsModule = m_context->CreateShaderModule(
-                            smvk::shaders::Read(
+                            tour::Read(
                                 "content/shaders/gpu_scene_masked_a2c.frag.hlsl.spv"),
                             "gpuSceneRasterMaskedA2CFS");
                     if (!m_gpuSceneRasterMaskedA2cFsModule.empty()) {
@@ -16860,11 +16860,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         try {
             if (m_gpuSceneMotionVsModule.empty())
                 m_gpuSceneMotionVsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gpu_scene_motion.vert.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_motion.vert.hlsl.spv"),
                     "gpuSceneMotionVS");
             if (m_gpuSceneMotionFsModule.empty())
                 m_gpuSceneMotionFsModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read("content/shaders/gpu_scene_motion.frag.hlsl.spv"),
+                    tour::Read("content/shaders/gpu_scene_motion.frag.hlsl.spv"),
                     "gpuSceneMotionFS");
             if (!m_gpuSceneMotionVsModule.empty() && !m_gpuSceneMotionFsModule.empty()) {
                 smvk::Shader vs{.module = m_gpuSceneMotionVsModule,
@@ -16901,7 +16901,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 continue;
             try {
                 m_gpuSceneTaskComputeModules[i] = m_context->CreateShaderModule(
-                    smvk::shaders::Read(taskComputePaths[i]), "GpuSceneTaskCompute");
+                    tour::Read(taskComputePaths[i]), "GpuSceneTaskCompute");
                 if (!m_gpuSceneTaskComputeModules[i].empty()) {
                     smvk::Shader cs{.module = m_gpuSceneTaskComputeModules[i],
                                     .entryPoint = "mainCS",
@@ -16927,7 +16927,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 return;
             try {
                 if (module.empty())
-                    module = m_context->CreateShaderModule(smvk::shaders::Read(path),
+                    module = m_context->CreateShaderModule(tour::Read(path),
                                                            "GpuSceneTaskAppend");
                 if (!module.empty()) {
                     smvk::Shader cs{.module = module,
@@ -16957,7 +16957,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             try {
                 if (m_gpuSceneTaskTemporalClearModule.empty())
                     m_gpuSceneTaskTemporalClearModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read(
+                        tour::Read(
                             "content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
                         "GpuSceneMeshletTemporalClear");
                 if (!m_gpuSceneTaskTemporalClearModule.empty()) {
@@ -16974,11 +16974,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             try {
                 if (m_gpuSceneTaskAsModule.empty())
                     m_gpuSceneTaskAsModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/gpu_scene_meshlet.task.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_meshlet.task.hlsl.spv"),
                         "GpuSceneTaskAS");
                 if (m_gpuSceneTaskMsModule.empty())
                     m_gpuSceneTaskMsModule = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/gpu_scene_meshlet.mesh.hlsl.spv"),
+                        tour::Read("content/shaders/gpu_scene_meshlet.mesh.hlsl.spv"),
                         "GpuSceneTaskMS");
                 if (!m_gpuSceneTaskAsModule.empty() && !m_gpuSceneTaskMsModule.empty()) {
                     smvk::Shader as{.module = m_gpuSceneTaskAsModule,
@@ -16998,7 +16998,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         try {
                             if (m_gpuSceneTaskDebugFsModule.empty())
                                 m_gpuSceneTaskDebugFsModule = m_context->CreateShaderModule(
-                                    smvk::shaders::Read(
+                                    tour::Read(
                                         "content/shaders/gfxmesh_debug.frag.hlsl.spv"),
                                     "GpuSceneTaskDebugFS");
                             if (!m_gpuSceneTaskDebugFsModule.empty()) {
@@ -17048,7 +17048,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         try {
                             if (m_gpuSceneMotionMeshMsModule.empty())
                                 m_gpuSceneMotionMeshMsModule = m_context->CreateShaderModule(
-                                    smvk::shaders::Read(
+                                    tour::Read(
                                         "content/shaders/gpu_scene_meshlet_motion.mesh.hlsl.spv"),
                                     "gpuSceneMotionMeshMS");
                             if (!m_gpuSceneMotionMeshMsModule.empty()) {
@@ -17111,7 +17111,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         try {
             if (m_gpuSceneTaskTemporalClearModule.empty())
                 m_gpuSceneTaskTemporalClearModule = m_context->CreateShaderModule(
-                    smvk::shaders::Read(
+                    tour::Read(
                         "content/shaders/gpu_scene_meshlet_temporal_clear.cs.hlsl.spv"),
                     "GpuSceneMeshletTemporalClear");
             if (!m_gpuSceneTaskTemporalClearModule.empty()) {
@@ -17141,9 +17141,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     if (m_world) {
         if (m_gpuScenePhysicalWorld != m_world ||
             m_gpuScenePhysicalTopologyRevision != m_world->gpuSceneTopologyRevision) {
-            // World topology can mutate independently of the geometry-LOD
+            // ::tour::World topology can mutate independently of the geometry-LOD
             // streamer: world-partition page instantiation bumps the revision
-            // (World::Instantiate tail) without passing through
+            // (::tour::World::Instantiate tail) without passing through
             // UpdateGeometryStreaming's promote/evict dirty path. Re-cook the
             // meshlet registration HERE so the task/mesh backend stays enabled
             // against the fresh map — otherwise the native-only rebuild kept it
@@ -17151,9 +17151,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // fell back to indexed/direct after the first streamed page.
             const bool cookedMeshletBackend = GpuSceneCookedMeshletsWanted();
             if (cookedMeshletBackend) {
-                smvk::gfx::ResetStaticRegistrations(m_gfxRenderer.State());
-                smvk::gfx::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
-                smvk::gfx::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
+                tour::ResetStaticRegistrations(m_gfxRenderer.State());
+                tour::RegisterWorldMeshes(m_gfxRenderer.State(), *m_world);
+                tour::UploadStaticData(m_gfxRenderer.State(), *m_context, *m_rendergraph);
             }
             RefreshGpuScenePhysicalIndexedRanges(/*nativeOnly=*/!cookedMeshletBackend);
             ++m_gpuSceneGeometryRevision;
@@ -17181,7 +17181,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // so never substitute it for indexCount/firstIndex/vertexOffset.
         // Persistent slot authority is independent of GfxFilter's current
         // registration numbering. This bridge still resolves physical index
-        // ranges from its compatibility heap until GeometryStreamer exports
+        // ranges from its compatibility heap until ::tour::GeometryStreamer exports
         // the native indexed descriptor metadata.
         if (m_gpuSceneDatabaseReady && !m_gpuScenePhysicalIndexedRanges.empty()) {
             const auto tables =
@@ -17259,18 +17259,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             uint32_t projectLitCount = 0;
             const auto gfxTables =
                 GpuSceneIndexedTables(m_gfxRenderer.State(), m_gpuScenePhysicalIndexedRanges);
-            constexpr uint32_t requiredFlags = smvk::IteratorFlagBit_Renderable |
-                                               smvk::IteratorFlagBit_Opaque |
-                                               smvk::IteratorFlagBit_StaticVertexFmt;
-            constexpr uint32_t forbiddenFlags = smvk::IteratorFlagBit_Transparent;
-            // Transparent (AlphaMode::Blend + dithered) admission: same static/
+            constexpr uint32_t requiredFlags = tour::IteratorFlagBit_Renderable |
+                                               tour::IteratorFlagBit_Opaque |
+                                               tour::IteratorFlagBit_StaticVertexFmt;
+            constexpr uint32_t forbiddenFlags = tour::IteratorFlagBit_Transparent;
+            // Transparent (::tour::AlphaMode::Blend + dithered) admission: same static/
             // single-surface/material/LOD gates as opaque, but keyed on the
             // Transparent bit instead of Opaque. Routes through the dedicated
             // sorted BLEND backend once transparentReady is set (single
             // ownership — no legacy transparent leg for these instances).
-            constexpr uint32_t requiredTransparentFlags = smvk::IteratorFlagBit_Renderable |
-                                                          smvk::IteratorFlagBit_Transparent |
-                                                          smvk::IteratorFlagBit_StaticVertexFmt;
+            constexpr uint32_t requiredTransparentFlags = tour::IteratorFlagBit_Renderable |
+                                                          tour::IteratorFlagBit_Transparent |
+                                                          tour::IteratorFlagBit_StaticVertexFmt;
             // Admission classification (Epoch 0 observability): count the FIRST
             // rejecting gate per item in short-circuit order, recorded ALWAYS so
             // an oversubscribed scene can report WHY (see GpuSceneAdmissionFailure
@@ -17285,9 +17285,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const auto instance = m_gpuSceneSync.Find(key);
                 const auto* mesh = m_world->GetMesh(item.mesh);
                 const tour::gpu_scene::RasterAlphaMode alphaMode =
-                    (item.flags & smvk::IteratorFlagBit_Transparent)
+                    (item.flags & tour::IteratorFlagBit_Transparent)
                         ? tour::gpu_scene::RasterAlphaMode::Blend
-                    : (item.flags & smvk::IteratorFlagBit_Masked)
+                    : (item.flags & tour::IteratorFlagBit_Masked)
                         ? tour::gpu_scene::RasterAlphaMode::Mask
                         : tour::gpu_scene::RasterAlphaMode::Opaque;
                 // Flags-independent eligibility (registration, mesh/material
@@ -17298,11 +17298,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // The GPU-scene indexed and task/mesh Main programs bind the
                 // full gfxmesh_lit fragment body (not MAT_STANDARD). COLOR0
                 // already carries RGBA layer weights and inst.refs.z is the
-                // base material ID; layers 1..3 resolve from MaterialValues.
+                // base material ID; layers 1..3 resolve from ::tour::MaterialValues.
                 // Only opaque layering shares the existing depth/G-buffer
                 // contract. Cutout/BLEND layering requires coverage parity.
-                const smvk::Material* itemMaterial =
-                    static_cast<const smvk::World&>(*m_world).GetMaterial(item.material);
+                const tour::Material* itemMaterial =
+                    static_cast<const tour::World&>(*m_world).GetMaterial(item.material);
                 const bool materialRasterEligible =
                     itemMaterial && tour::gpu_scene::OpaqueLayeredRasterEligible(*itemMaterial);
                 // ProjectLit admission: the family rides the SAME indexed
@@ -17315,7 +17315,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool commonEligible =
                     key.registration != 0 && bool(instance) &&
                     tour::gpu_scene::RasterIndexedInstanceReady(m_gpuSceneDatabase, instance) &&
-                    item.material != smvk::World::kInvalidIndex && materialRasterEligible &&
+                    item.material != tour::World::kInvalidIndex && materialRasterEligible &&
                     (!m_gfxRenderer.MaterialProjectFamily(item.material) || projectLitReady) &&
                     item.node < m_world->m_hierarchy.globalTransform.size() &&
                     // Closeup dither is inherited from ancestors and
@@ -17419,7 +17419,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // indirect builder emits the work in exactly one fixed PSO
                 // class. Count only admitted sources, never legacy ones.
                 if (compatible) {
-                    const bool masked = (item.flags & smvk::IteratorFlagBit_Masked) != 0;
+                    const bool masked = (item.flags & tour::IteratorFlagBit_Masked) != 0;
                     const bool twoSided = itemMaterial && itemMaterial->doubleSided;
                     doubleSidedCount += !masked && twoSided ? 1u : 0u;
                     maskedBackCount += masked && !twoSided ? 1u : 0u;
@@ -17698,7 +17698,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                      smvk::ShaderProgram& program) {
             if (program.shaderCount == 0) {
                 try {
-                    auto bytes = smvk::shaders::Read(path);
+                    auto bytes = tour::Read(path);
                     module = m_context->CreateShaderModule(std::move(bytes), name);
                     if (!module.empty()) {
                         smvk::Shader cs{.module = module,
@@ -17904,13 +17904,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const char* path = gi == 2u ? "content/shaders/gfxmesh_lit.frag.hlsl.gi2.spv"
                                             : "content/shaders/gfxmesh_lit.frag.hlsl.gi3.spv";
                 m_gpuSceneGiFsModules[gi] =
-                    m_context->CreateShaderModule(smvk::shaders::Read(path), "GpuSceneGiFS");
+                    m_context->CreateShaderModule(tour::Read(path), "GpuSceneGiFS");
             }
             if (m_gpuSceneGiA2cFsModules[gi].empty()) {
                 const char* a2cPath = gi == 2u ? "content/shaders/gfxmesh_lit.frag.hlsl.gi2a2c.spv"
                                                : "content/shaders/gfxmesh_lit.frag.hlsl.gi3a2c.spv";
                 m_gpuSceneGiA2cFsModules[gi] =
-                    m_context->CreateShaderModule(smvk::shaders::Read(a2cPath), "GpuSceneGiA2CFS");
+                    m_context->CreateShaderModule(tour::Read(a2cPath), "GpuSceneGiA2CFS");
             }
             if (!m_gpuSceneGiA2cFsModules[gi].empty()) {
                 smvk::Shader fs{.module = m_gpuSceneGiA2cFsModules[gi],
@@ -18014,7 +18014,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_gpuSceneCullProgram.shaderCount == 0) {
             try {
                 auto bytes =
-                    smvk::shaders::Read("content/shaders/gpu_scene_instance_cull.cs.hlsl.spv");
+                    tour::Read("content/shaders/gpu_scene_instance_cull.cs.hlsl.spv");
                 m_gpuSceneCullModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneInstanceCullCS");
                 if (!m_gpuSceneCullModule.empty()) {
@@ -18042,7 +18042,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneCompactPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(compactPaths[i]);
+                auto bytes = tour::Read(compactPaths[i]);
                 m_gpuSceneCompactModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneCompactCS");
                 if (!m_gpuSceneCompactModules[i].empty()) {
@@ -18068,7 +18068,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneWorkPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(workPaths[i]);
+                auto bytes = tour::Read(workPaths[i]);
                 m_gpuSceneWorkModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkCS");
                 if (!m_gpuSceneWorkModules[i].empty()) {
@@ -18093,7 +18093,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(scanPaths[i]);
+                auto bytes = tour::Read(scanPaths[i]);
                 m_gpuSceneWorkScanModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
                 if (!m_gpuSceneWorkScanModules[i].empty()) {
@@ -18118,7 +18118,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneIndirectPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(indirectPaths[i]);
+                auto bytes = tour::Read(indirectPaths[i]);
                 m_gpuSceneIndirectModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneIndirectCS");
                 if (!m_gpuSceneIndirectModules[i].empty()) {
@@ -18137,7 +18137,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
             try {
-                auto bytes = smvk::shaders::Read(
+                auto bytes = tour::Read(
                     "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
                 m_gpuSceneRasterBuildModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneRasterBuildCS");
@@ -18169,7 +18169,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneMeshletPrograms[i].shaderCount == 1)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(kMeshletShaderPaths[i]);
+                auto bytes = tour::Read(kMeshletShaderPaths[i]);
                 m_gpuSceneMeshletModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneMeshletCS");
                 if (!m_gpuSceneMeshletModules[i].empty()) {
@@ -18191,7 +18191,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_gpuScenePsoScanProgram.shaderCount == 0) {
             try {
                 auto bytes =
-                    smvk::shaders::Read("content/shaders/gpu_scene_pso_prefix_scan.cs.hlsl.spv");
+                    tour::Read("content/shaders/gpu_scene_pso_prefix_scan.cs.hlsl.spv");
                 m_gpuScenePsoScanModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuScenePsoScanCS");
                 if (!m_gpuScenePsoScanModule.empty()) {
@@ -18221,7 +18221,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 return;
             try {
                 if (module.empty())
-                    module = m_context->CreateShaderModule(smvk::shaders::Read(path),
+                    module = m_context->CreateShaderModule(tour::Read(path),
                                                            "gpuSceneRasterTemporalCS");
                 if (!module.empty()) {
                     smvk::Shader cs{
@@ -18317,7 +18317,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         workSelect,
                         workPrefix,
                         workScatter);
-                // GPU-scene and World LODs consume the same per-frame pixel
+                // GPU-scene and ::tour::World LODs consume the same per-frame pixel
                 // budget, projection and camera; only the hysteresis cache
                 // remains CPU-owned until persistent GPU LOD history lands.
                 if (workPrepared) {
@@ -18344,7 +18344,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool workReady = workPrepared && (!gpuSceneRasterMode || parallelScanReady);
                 // Streaming-demand feedback: the work selector emits one
                 // DemandEntry per candidate; read it back in UpdateReadbacks
-                // and fold it into the GeometryStreamer demand in
+                // and fold it into the ::tour::GeometryStreamer demand in
                 // UpdateGeometryStreaming. Zero when the GPU work selector
                 // did not run this frame.
                 m_gpuSceneDemandCount = workReady ? selected.candidateCount : 0u;
@@ -18670,7 +18670,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                                     : gfx.clusters.size() - 1u)
                                                          .c_str());
                                         // Scale cross-check: the instance localSphere
-                                        // (from World::Surface bounds) vs the meshlet
+                                        // (from ::tour::World::Surface bounds) vs the meshlet
                                         // cluster bounds. A large mismatch (sphere
                                         // ~1..10 m but cluster radius ~0.007) points at
                                         // a units bug in the meshlet cook.
@@ -18704,7 +18704,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         // these ~match the instance localSphere,
                                         // the cluster bounds are fine-grained but
                                         // consistent; a large gap means the meshlet
-                                        // cook bound space diverges from World.
+                                        // cook bound space diverges from ::tour::World.
                                         float bMax = 0.0f;
                                         for (const auto& mb : gfx.meshBounds)
                                             bMax = std::max(bMax, mb.w);
@@ -18771,15 +18771,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         hizSlot < m_gfxRenderer.gfx.temporals.size() &&
                                         hizSlot < m_gfxRenderer.gfx.views.size();
                                     if (hizReady) {
-                                        const auto& hz = smvk::gfx::Hiz(m_gfxRenderer.gfx, hizSlot);
-                                        inputs.hiz = smvk::gfx::HizAddress(
+                                        const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
+                                        inputs.hiz = tour::HizAddress(
                                             m_gfxRenderer.gfx, *m_context, hizSlot);
                                         inputs.hizWidth = hz.width;
                                         inputs.hizHeight = hz.height;
                                         inputs.hizMips = hz.mipCount;
                                         const bool hizOcclusion =
                                             (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                             uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u;
+                                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                                         inputs.hizValid = (!s_taskNoHiz && inputs.hiz != 0u &&
                                                            hz.mipCount != 0u && hizOcclusion)
                                                               ? 1u
@@ -18793,7 +18793,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         const uint32_t hzSlot = m_gfxRenderer.LastSlot();
                                         const bool hizOcclusion =
                                             (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                             uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u;
+                                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                                         std::fprintf(
                                             stderr,
                                             "[TaskMeshDiag] frame%llu hizValid=%u hiz=%llu "
@@ -19126,15 +19126,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 if (hizSlot != UINT32_MAX &&
                                     hizSlot < m_gfxRenderer.gfx.temporals.size() &&
                                     hizSlot < m_gfxRenderer.gfx.views.size()) {
-                                    const auto& hz = smvk::gfx::Hiz(m_gfxRenderer.gfx, hizSlot);
-                                    scatterParams.hiz = smvk::gfx::HizAddress(
+                                    const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
+                                    scatterParams.hiz = tour::HizAddress(
                                         m_gfxRenderer.gfx, *m_context, hizSlot);
                                     scatterParams.hizWidth = hz.width;
                                     scatterParams.hizHeight = hz.height;
                                     scatterParams.hizMips = hz.mipCount;
                                     const bool hizOcclusion =
                                         (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                         uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u;
+                                         uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
                                     scatterParams.hizValid = (scatterParams.hiz != 0u &&
                                                               hz.mipCount != 0u && hizOcclusion)
                                                                  ? 1u
@@ -19501,7 +19501,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuVisibilityPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(visibilityPaths[i]);
+                auto bytes = tour::Read(visibilityPaths[i]);
                 m_gpuVisibilityModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneVisibilityCS");
                 if (!m_gpuVisibilityModules[i].empty()) {
@@ -19624,7 +19624,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             if (m_gpuSceneCompactPrograms[i].shaderCount != 0)
                                 continue;
                             try {
-                                auto bytes = smvk::shaders::Read(prodCompactPaths[i]);
+                                auto bytes = tour::Read(prodCompactPaths[i]);
                                 m_gpuSceneCompactModules[i] = m_context->CreateShaderModule(
                                     std::move(bytes), "gpuSceneCompactCS");
                                 if (!m_gpuSceneCompactModules[i].empty()) {
@@ -19645,7 +19645,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             if (m_gpuSceneWorkPrograms[i].shaderCount != 0)
                                 continue;
                             try {
-                                auto bytes = smvk::shaders::Read(prodWorkPaths[i]);
+                                auto bytes = tour::Read(prodWorkPaths[i]);
                                 m_gpuSceneWorkModules[i] = m_context->CreateShaderModule(
                                     std::move(bytes), "gpuSceneWorkCS");
                                 if (!m_gpuSceneWorkModules[i].empty()) {
@@ -19659,7 +19659,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         }
                         if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
                             try {
-                                auto bytes = smvk::shaders::Read(
+                                auto bytes = tour::Read(
                                     "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
                                 m_gpuSceneRasterBuildModule = m_context->CreateShaderModule(
                                     std::move(bytes), "gpuSceneRasterBuildCS");
@@ -19681,7 +19681,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
                                 continue;
                             try {
-                                auto bytes = smvk::shaders::Read(prodScanPaths[i]);
+                                auto bytes = tour::Read(prodScanPaths[i]);
                                 m_gpuSceneWorkScanModules[i] = m_context->CreateShaderModule(
                                     std::move(bytes), "gpuSceneWorkScanCS");
                                 if (!m_gpuSceneWorkScanModules[i].empty()) {
@@ -19707,7 +19707,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         m_gpuSceneRasterBuildProgram.shaderCount == 1) {
                         if (m_gpuVisibilityExpandProgram.shaderCount == 0) {
                             try {
-                                auto bytes = smvk::shaders::Read(
+                                auto bytes = tour::Read(
                                     "content/shaders/gpu_scene_fused_expand.cs.hlsl.spv");
                                 m_gpuVisibilityExpandModule = m_context->CreateShaderModule(
                                     std::move(bytes), "gpuSceneFusedExpandCS");
@@ -19870,7 +19870,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneCompactPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(compactPaths[i]);
+                auto bytes = tour::Read(compactPaths[i]);
                 m_gpuSceneCompactModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneCompactCS");
                 if (!m_gpuSceneCompactModules[i].empty()) {
@@ -19890,7 +19890,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneWorkPrograms[i].shaderCount != 0)
                 continue;
             try {
-                auto bytes = smvk::shaders::Read(workPaths[i]);
+                auto bytes = tour::Read(workPaths[i]);
                 m_gpuSceneWorkModules[i] =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkCS");
                 if (!m_gpuSceneWorkModules[i].empty()) {
@@ -19904,7 +19904,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_gpuSceneRasterBuildProgram.shaderCount == 0) {
             try {
-                auto bytes = smvk::shaders::Read(
+                auto bytes = tour::Read(
                     "content/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl.spv");
                 m_gpuSceneRasterBuildModule =
                     m_context->CreateShaderModule(std::move(bytes), "gpuSceneRasterBuildCS");
@@ -20174,7 +20174,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuPlacementRuntime && m_gpuPlacementRuntime->layer) {
                 const auto& prototypes = m_gpuPlacementRuntime->layer->prototypes;
                 for (uint32_t i = 0; i < cull.binCount && i < prototypes.size(); ++i) {
-                    // PrototypeTable exposes size()/at() (no
+                    // ::tour::PrototypeTable exposes size()/at() (no
                     // operator[]) - the placement_pass.h pattern.
                     const auto& proto = prototypes.at(i);
                     const glm::vec3 center = (proto.boundsMin + proto.boundsMax) * 0.5f;
@@ -20242,7 +20242,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     fc.extent = renderExtent;
     // Error-driven LOD frame inputs (shared with every consumer: the
     // prepass, main pass and the gfx filter all read the same struct;
-    // the World's per-node decision cache keys on frameId).
+    // the ::tour::World's per-node decision cache keys on frameId).
     ResetLodStats();
     m_lodFrameId = m_lodFrameId + 1; // monotonic (fb.frameIndex wraps)
     // LOD in VISIBLE pixels: the budget keys off the render height.
@@ -20307,7 +20307,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                    fb.frameIndex * LIGHT_FRAME_STRIDE;
 
     constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(smvk::MaterialValues) * tour::renderer::limits::MaxMaterials;
+        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
 
     uint64_t materialsAddress = m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
                                 fb.frameIndex * MATERIAL_FRAME_STRIDE;
@@ -20367,7 +20367,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         .spotIndex = UINT32_MAX, // not a local-light shadow pass
         // Transparency technique for Blend materials: 0 = dithered
         // screen-door (default, opaque state), 1 = classic alpha blend.
-        .pad_pc = (m_transparentMode == smvk::TransparentMode::Blended) ? 1u : 0u,
+        .pad_pc = (m_transparentMode == tour::TransparentMode::Blended) ? 1u : 0u,
         .renderViews = renderViewsAddress,
         .mainRenderView = mainRenderView,
         .renderViewIndex = mainRenderView, // scene passes default to the main camera view
@@ -20434,7 +20434,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // generalization - still deferred). The deformed-bounds slice
     // GfxSkinBounds rebuilds (spheres + cones + the per-draw union
     // tail) is NOT deferred anymore - it runs every frame below.
-    // The host advances animation (including legacy WorldPage clips)
+    // The host advances animation (including legacy ::tour::WorldPage clips)
     // before rendering. Skinning only consumes the published joint pose.
     if (m_world) {
         // Optick: the CPU half of the skinning box (static-data
@@ -20442,7 +20442,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // — the GPU deformation itself is graph-profiled, this splits
         // what feeds it.
         SMVK_PROFILE_RENDER("Skinning_Update");
-        smvk::gfx::State& gfx = m_gfxRenderer.State();
+        tour::State& gfx = m_gfxRenderer.State();
         // PREV-half capture (BEFORE the reset consumes the old cur):
         // the deformed buffer is a parity DOUBLE buffer — last
         // frame's cur half IS this frame's prev (the motion vector
@@ -20459,7 +20459,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const uint64_t lastSkinHeapBda = m_skinLastHeapBda;
         const uint32_t lastSkinDeformedBase = m_skinLastDeformedBase;
         for (const auto& clusterPtr : m_world->pages) {
-            smvk::WorldPage* c = clusterPtr.get();
+            tour::WorldPage* c = clusterPtr.get();
             if (!c || !c->hasSkeleton)
                 continue;
             {
@@ -20476,7 +20476,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // Read the pose supplied by the application. Never advance
                 // animation cursors or write the world from a render.
                 SMVK_PROFILE_RENDER("Skinning_BuildPalette");
-                smvk::touranim::BuildSkinPalette(c->m_hierarchy, c->skeleton, palette);
+                tour::BuildSkinPalette(c->m_hierarchy, c->skeleton, palette);
             }
             smvk::skinning::SkinPush push{};
             push.skin = m_context->GetBufferDeviceAddress(c->GetSkinnedStreamBuffer());
@@ -20562,7 +20562,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // cascadeBuffer regardless; tiles just stay cleared).
     //
     // Indirect path (gfx filter on): caster candidates are prebuilt once
-    // per frame on the render thread (LOD decisions mutate the World's
+    // per frame on the render thread (LOD decisions mutate the ::tour::World's
     // halfrate cache - not thread-safe), each tile's command list is
     // built cooperatively on a worker while the main thread records the
     // rest of the frame, and the tile pass records two indirect phases
@@ -21245,9 +21245,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // fail-open: keep the original GPU-scene indirect commands.
     if (gpuTemporalReady) {
         const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-        const auto& h = smvk::gfx::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
+        const auto& h = tour::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
         gpuTemporalReady = h.mipCount != 0 && !h.logical.empty() &&
-                           smvk::gfx::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot) != 0;
+                           tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot) != 0;
     }
     if (gpuTemporalReady) {
         const uint64_t rawBda = m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect);
@@ -21350,7 +21350,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (std::getenv("TOURMALINE_MATERIAL_CENSUS")) {
             // Layer combine: MIN roughness wins (strongest reflector),
             // metal ORs - the same combine the G-buffer represents.
-            auto classify = [&](const smvk::Material* mat) -> const char* {
+            auto classify = [&](const tour::Material* mat) -> const char* {
                 if (!mat)
                     return "<null>";
                 uint32_t ref = smvk::stencil::ReceiverRef(mat->values);
@@ -21364,8 +21364,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     for (int i = 0; i < layerMode - 1 && i < 3; ++i) {
                         if (layerIds[i] < 0)
                             continue;
-                        const smvk::Material* layer =
-                            static_cast<const smvk::World&>(*m_world).GetMaterial(
+                        const tour::Material* layer =
+                            static_cast<const tour::World&>(*m_world).GetMaterial(
                                 static_cast<uint32_t>(layerIds[i]));
                         if (!layer)
                             continue;
@@ -21388,8 +21388,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             std::fprintf(stderr,
                          "[MaterialCensus] id | metal rough shade mrTex | layers | class\n");
             for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
-                const smvk::Material* mat =
-                    static_cast<const smvk::World&>(*m_world).GetMaterial(i);
+                const tour::Material* mat =
+                    static_cast<const tour::World&>(*m_world).GetMaterial(i);
                 const char* cls = classify(mat);
                 if (!mat) {
                     std::fprintf(stderr, "[MaterialCensus] %4u | <null> | - | -\n", i);
@@ -21507,7 +21507,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                           !m_world->FarShadingAt(worldMesh, lodIdx, material).isDefault())
                           return false;
                       (void)node;
-                      return smvk::gfx::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lodIdx) !=
+                      return tour::GfxMeshForLod(m_gfxRenderer.State(), worldMesh, lodIdx) !=
                              UINT32_MAX;
                   })
             : std::function<bool(::tour::NodeId, uint32_t, uint32_t, uint32_t)>{};
@@ -21658,7 +21658,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (gpuTemporalReady) {
             const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-            const auto& hz = smvk::gfx::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
+            const auto& hz = tour::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
             // One-shot ENGAGEMENT WITNESS for the capture-based parity
             // gate (tools/gpu_scene_temporal_parity.py): the temporal
             // A/B contract is PIXEL IDENTITY between the chain on and
@@ -21690,7 +21690,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).instances,
                 m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).meshes,
                 m_gpuSceneRasterView.DeviceAddress(*m_context, temporalFlight),
-                smvk::gfx::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
+                tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
                 prevBda,
                 temporalCommands,
                 temporalSlots,
@@ -21701,7 +21701,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 previousHistorySlots,
                 gpuHistoryValid ? 1u : 0u,
                 (uint32_t(m_gfxRenderer.config.cullFlags) &
-                 uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u
+                 uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u
                     ? 1u
                     : 0u};
             auto& gate = m_rendergraph->AddComputePass("GpuSceneHizCull");
@@ -21818,7 +21818,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     temporal.AddBufferHint(m_gpuSceneMeshletClassCountsLogical[flight], classWrite);
                     if (hizSlot != UINT32_MAX && hizSlot < m_gfxRenderer.gfx.temporals.size() &&
                         hizSlot < m_gfxRenderer.gfx.views.size()) {
-                        const auto& hz = smvk::gfx::Hiz(m_gfxRenderer.gfx, hizSlot);
+                        const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
                         if (hz.mipCount != 0u && hz.width != 0u && hz.height != 0u) {
                             smvk::BufferSyncRequest hizRead{};
                             hizRead.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
@@ -21837,7 +21837,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     m_gpuSceneTaskMeshRuntime.CommitTemporal(flight);
                 } else if (hizSlot != UINT32_MAX && hizSlot < m_gfxRenderer.gfx.temporals.size() &&
                            hizSlot < m_gfxRenderer.gfx.views.size()) {
-                    const auto& hz = smvk::gfx::Hiz(m_gfxRenderer.gfx, hizSlot);
+                    const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
                     if (hz.mipCount != 0u && hz.width != 0u && hz.height != 0u) {
                         const tour::gpu_scene::RasterHizCullPush hizPush{
                             m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect),
@@ -21846,7 +21846,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
                             m_gpuSceneUploader.DeviceAddresses(*m_context, flight).meshes,
                             m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
-                            smvk::gfx::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
+                            tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
                             0u, // previous (no temporal)
                             m_gpuSceneRasterDrawCapacity,
                             uint32_t(m_gpuSceneDatabase.instances.Size()),
@@ -21857,7 +21857,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             0u, // historySlots (no temporal)
                             0u, // historyValid (no temporal)
                             (uint32_t(m_gfxRenderer.config.cullFlags) &
-                             uint32_t(smvk::gfx::CullFlagBit_HzbOcclusion)) != 0u
+                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u
                                 ? 1u
                                 : 0u};
                         auto& gate = m_rendergraph->AddComputePass("GpuSceneMeshletHizCull");
@@ -22106,10 +22106,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_motionCameraProgram.shaderCount == 0) {
                 try {
                     auto vs = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/tonemap.vert.hlsl.spv"),
+                        tour::Read("content/shaders/tonemap.vert.hlsl.spv"),
                         "motionCameraVert");
                     auto ps = m_context->CreateShaderModule(
-                        smvk::shaders::Read("content/shaders/motion_camera.frag.hlsl.spv"),
+                        tour::Read("content/shaders/motion_camera.frag.hlsl.spv"),
                         "motionCameraFrag");
                     if (!vs.empty() && !ps.empty()) {
                         smvk::Shader vsS{.module = vs,
@@ -22594,7 +22594,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_ssProbesModule = {};
             m_ssProbesProgram = smvk::ShaderProgram();
             m_ssProbesModule = m_context->CreateShaderModule(
-                smvk::shaders::Read("content/shaders/ssprobes_rt.cs.hlsl.spv"), "ssProbes");
+                tour::Read("content/shaders/ssprobes_rt.cs.hlsl.spv"), "ssProbes");
             if (!m_ssProbesModule.empty()) {
                 smvk::Shader s{.module = m_ssProbesModule,
                                .entryPoint = "mainCS",
@@ -22604,7 +22604,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         if (m_ssProbesBlurModule.empty()) {
             m_ssProbesBlurModule = m_context->CreateShaderModule(
-                smvk::shaders::Read("content/shaders/ssprobes_blur.cs.hlsl.spv"), "ssProbesBlur");
+                tour::Read("content/shaders/ssprobes_blur.cs.hlsl.spv"), "ssProbesBlur");
             if (!m_ssProbesBlurModule.empty()) {
                 smvk::Shader s{.module = m_ssProbesBlurModule,
                                .entryPoint = "mainCS",
@@ -22926,7 +22926,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (item.node >= nodeCount || !subtree[item.node] ||
                     item.node >= m_world->m_hierarchy.globalTransform.size())
                     continue;
-                const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+                const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
                 if (!mesh)
                     continue;
                 const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -22960,7 +22960,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                      {1, 5},
                                                      {2, 6},
                                                      {3, 7}};
-                std::array<smvk::DebugLineVertex, 24> lines{};
+                std::array<tour::DebugLineVertex, 24> lines{};
                 for (int e = 0; e < 12; ++e) {
                     lines[2 * e] = {corners[edges[e][0]]};
                     lines[2 * e + 1] = {corners[edges[e][1]]};
@@ -22997,8 +22997,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // debug drawing is disabled. Tessellation is cached at Add().
         m_shapeScene.AppendDraws(m_debugDrawCpu);
         if (!m_debugDrawCpu.Empty()) {
-            tour::FrameVector<smvk::DebugLineVertex> vertices{
-                tour::LinearAllocatorSTL<smvk::DebugLineVertex>{&tour::FrameAllocator()}};
+            tour::FrameVector<tour::DebugLineVertex> vertices{
+                tour::LinearAllocatorSTL<tour::DebugLineVertex>{&tour::FrameAllocator()}};
             vertices.reserve(m_debugDrawCpu.Size() * 2 + m_debugDrawCpu.PointCount());
             for (const tour::DebugLine& line : m_debugDrawCpu.Lines()) {
                 // The existing shader takes a flat push color; coalesce
@@ -23043,7 +23043,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const uint32_t capacity =
                     std::max(count, m_debugDrawGpuCapacity[debugDrawFlight] * 2u);
                 m_debugDrawGpuLines[debugDrawFlight] =
-                    m_context->CreateBuffer(size_t(capacity) * sizeof(smvk::DebugLineVertex),
+                    m_context->CreateBuffer(size_t(capacity) * sizeof(tour::DebugLineVertex),
                                             smvk::BufferType_Vertex,
                                             "game debug draw lines");
                 m_debugDrawGpuCapacity[debugDrawFlight] =
@@ -23152,7 +23152,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // frame (compute write -> task/mesh read edge).
         if (const uint32_t hzSlot = m_gfxRenderer.LastSlot();
             hzSlot != UINT32_MAX && hzSlot < m_gfxRenderer.gfx.temporals.size()) {
-            const auto& hz = smvk::gfx::Hiz(m_gfxRenderer.gfx, hzSlot);
+            const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hzSlot);
             if (!hz.logical.empty())
                 mainPass.AddBufferHint(hz.logical, taskRead);
         }
@@ -23208,8 +23208,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // revision-scoped. Produces the drawbuild command buffer + far-to-near
     // count that RecordMain submits via DrawIndexedIndirect.
     bool sceneTransparentActive =
-        m_transparentSubmitMode == smvk::TransparentSubmitMode::GpuBucket &&
-        m_transparentMode == smvk::TransparentMode::Blended && !m_hideTransparent &&
+        m_transparentSubmitMode == tour::TransparentSubmitMode::GpuBucket &&
+        m_transparentMode == tour::TransparentMode::Blended && !m_hideTransparent &&
         m_gpuSceneTransparentSourceCount != 0u && m_gpuSceneRasterProgram.shaderCount == 2;
     if (sceneTransparentActive) {
         const auto frustum = tour::gpu_scene::LegacyRelativeFrustum(
@@ -23955,7 +23955,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // 2. Bilateral blur.
     // 3. Full-resolution reflection composite.
     //
-    // Surface normals and Fresnel are reconstructed using:
+    // ::tour::Surface normals and Fresnel are reconstructed using:
     // 1. Full-resolution prepass depth (no full G-buffer required).
     // 2. Thin G-buffer pane layer for transparent pane receivers.
     // 3. Receiver-material stencil written during the prepass.
@@ -24202,10 +24202,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     if (m_ssrDepthViewProgram.shaderCount == 0) {
                         try {
                             auto vs = m_context->CreateShaderModule(
-                                smvk::shaders::Read("content/shaders/tonemap.vert.hlsl.spv"),
+                                tour::Read("content/shaders/tonemap.vert.hlsl.spv"),
                                 "ssrDepthViewVert");
                             auto ps = m_context->CreateShaderModule(
-                                smvk::shaders::Read("content/shaders/ssr_depthview.frag.hlsl.spv"),
+                                tour::Read("content/shaders/ssr_depthview.frag.hlsl.spv"),
                                 "ssrDepthViewFrag");
                             if (!vs.empty() && !ps.empty()) {
                                 smvk::Shader vsS{.module = vs,
@@ -24275,10 +24275,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         if (m_ssrStencilViewProgram.shaderCount == 0) {
                             try {
                                 auto vs = m_context->CreateShaderModule(
-                                    smvk::shaders::Read("content/shaders/tonemap.vert.hlsl.spv"),
+                                    tour::Read("content/shaders/tonemap.vert.hlsl.spv"),
                                     "ssrStencilViewVert");
                                 auto ps = m_context->CreateShaderModule(
-                                    smvk::shaders::Read(
+                                    tour::Read(
                                         "content/shaders/ssr_stencilview.frag.hlsl.spv"),
                                     "ssrStencilViewFrag");
                                 if (!vs.empty() && !ps.empty()) {
@@ -24798,7 +24798,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     const uint32_t node = nodes[ni];
                     if (node >= m_world->m_hierarchy.globalTransform.size())
                         continue;
-                    // World OBB decode (GiBaker/cook parity):
+                    // ::tour::World OBB decode (GiBaker/cook parity):
                     // translation = center, basis lengths = full
                     // extents, normalized basis = the box axes.
                     const glm::mat4& g = m_world->m_hierarchy.globalTransform[node];
@@ -25722,8 +25722,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (skinDumpFrame >= 0 && !skinDumpDone && (int)m_frameCounter >= skinDumpFrame &&
             gfxSlot != UINT32_MAX && gfxSlot < m_gfxRenderer.State().views.size()) {
             skinDumpDone = true;
-            const smvk::gfx::State& st = m_gfxRenderer.State();
-            const smvk::gfx::View& v = st.views[gfxSlot];
+            const tour::State& st = m_gfxRenderer.State();
+            const tour::View& v = st.views[gfxSlot];
             // The deformed heap download (shared by the stats + the
             // CPU-reference cross-check below).
             std::vector<uint8_t> heap;
@@ -25783,8 +25783,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // allocation — the dynamic cutover).
                 const uint32_t tableCap = st.skinBoundsCandidateCap[fb.frameIndex];
                 uint64_t minBase = UINT64_MAX, maxEnd = 0, slots = 0;
-                for (const smvk::gfx::Draw& d : v.drawConstants) {
-                    if ((d.flags & smvk::gfx::DrawFlagBit_Skinned) == 0)
+                for (const tour::Draw& d : v.drawConstants) {
+                    if ((d.flags & tour::DrawFlagBit_Skinned) == 0)
                         continue;
                     if (d.candidateBase == UINT32_MAX || d.mesh >= st.meshes.size())
                         continue;
@@ -25796,18 +25796,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     slots += count;
                 }
                 if (maxEnd > minBase) {
-                    std::vector<smvk::gfx::ClusterConstants> table((size_t)(maxEnd - minBase));
+                    std::vector<tour::ClusterConstants> table((size_t)(maxEnd - minBase));
                     if (m_context->DownloadDataFromBuffer(
                             st.skinBoundsBuffers[fb.frameIndex],
                             table.data(),
-                            table.size() * sizeof(smvk::gfx::ClusterConstants),
-                            (size_t)minBase * sizeof(smvk::gfx::ClusterConstants))) {
+                            table.size() * sizeof(tour::ClusterConstants),
+                            (size_t)minBase * sizeof(tour::ClusterConstants))) {
                         uint32_t nanC = 0, degenC = 0, hugeR = 0, farApex = 0;
                         uint32_t worst = 0;
                         float worstRatio = 0.0f;
                         float rMin = 1e30f, rMax = 0.0f, cutoffMin = 1.0f;
                         for (size_t i = 0; i < table.size(); ++i) {
-                            const smvk::gfx::ClusterConstants& cc = table[i];
+                            const tour::ClusterConstants& cc = table[i];
                             const bool nan =
                                 std::isnan(cc.boundRadius) || std::isnan(cc.coneCutoff) ||
                                 std::isnan(cc.coneApex.x) || std::isnan(cc.coneApex.y) ||
@@ -25860,7 +25860,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                      worst);
                         // The worst offender's full record: the raw truth.
                         if (worstRatio > 0.0f) {
-                            const smvk::gfx::ClusterConstants& cc = table[worst];
+                            const tour::ClusterConstants& cc = table[worst];
                             std::fprintf(
                                 stderr,
                                 "  worst: triCount=%u R=%.4f cutoff=%.4f axis=(%.3f,%.3f,%.3f) "
@@ -25891,24 +25891,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             const size_t heapRecs = heap.size() / 20;
                             uint32_t cpuDegen = 0, gpuDegen = 0, agreeC = 0, mismatchC = 0, oor = 0,
                                      fieldBad = 0, printed = 0;
-                            for (const smvk::gfx::Draw& d : v.drawConstants) {
-                                if ((d.flags & smvk::gfx::DrawFlagBit_Skinned) == 0)
+                            for (const tour::Draw& d : v.drawConstants) {
+                                if ((d.flags & tour::DrawFlagBit_Skinned) == 0)
                                     continue;
                                 if (d.candidateBase == UINT32_MAX || d.mesh >= st.meshes.size())
                                     continue;
-                                const smvk::gfx::Mesh& m = st.meshes[d.mesh];
+                                const tour::Mesh& m = st.meshes[d.mesh];
                                 for (uint32_t ci = 0; ci < m.clusterCount; ++ci) {
                                     const uint64_t slot = (uint64_t)d.candidateBase + ci;
                                     if (slot < minBase || slot >= maxEnd)
                                         continue;
-                                    const smvk::gfx::Cluster& cl = st.clusters[m.clusterStart + ci];
-                                    const smvk::gfx::ClusterConstants& gpu =
+                                    const tour::Cluster& cl = st.clusters[m.clusterStart + ci];
+                                    const tour::ClusterConstants& gpu =
                                         table[(size_t)(slot - minBase)];
                                     if (gpu.indexOffset != cl.indexOffset ||
                                         gpu.triCount != cl.triCount)
                                         ++fieldBad;
                                     if (cl.triCount == 0 ||
-                                        cl.triCount > smvk::gfx::kMaxClusterTris)
+                                        cl.triCount > tour::kMaxClusterTris)
                                         continue;
                                     std::vector<glm::vec3> corners((size_t)cl.triCount * 3);
                                     bool ok = true;
@@ -25938,8 +25938,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         ++oor;
                                         continue;
                                     }
-                                    const smvk::gfx::DeformedConeFit fit =
-                                        smvk::gfx::FitDeformedCone(
+                                    const tour::DeformedConeFit fit =
+                                        tour::FitDeformedCone(
                                             corners.data(), cl.triCount, (mn + mx) * 0.5f);
                                     const bool gpuIsDegen =
                                         glm::dot(gpu.coneAxis, gpu.coneAxis) < 1e-12f;
@@ -26001,10 +26001,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         tail.data(),
                         tail.size() * sizeof(glm::vec4),
                         (size_t)st.skinBoundsCandidateCap[fb.frameIndex] *
-                            sizeof(smvk::gfx::ClusterConstants))) {
+                            sizeof(tour::ClusterConstants))) {
                     for (uint32_t di = 0; di < v.drawConstants.size() && di < tail.size(); ++di) {
-                        const smvk::gfx::Draw& d = v.drawConstants[di];
-                        if ((d.flags & smvk::gfx::DrawFlagBit_Skinned) == 0)
+                        const tour::Draw& d = v.drawConstants[di];
+                        if ((d.flags & tour::DrawFlagBit_Skinned) == 0)
                             continue;
                         const glm::vec4& b = tail[di];
                         std::fprintf(stderr,
@@ -26390,7 +26390,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     cp.y,
                     cp.z);
                 if (m_textureStreamer) {
-                    const smvk::TextureStreamingStats ts = m_textureStreamer->GetStats();
+                    const tour::TextureStreamingStats ts = m_textureStreamer->GetStats();
                     std::fprintf(stderr,
                                  "[Hitch]   stream: %u textures, upgrades %u downgrades %u, "
                                  "resident %.1f/%.1f MB\n",
@@ -26403,10 +26403,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 std::fprintf(
                     stderr,
                     "[Hitch]   linear: frame %zu/%zu KB transient %zu/%zu KB (used/committed)\n",
-                    smvk::mem::FrameAllocator().Used() / 1024,
-                    smvk::mem::FrameAllocator().Committed() / 1024,
-                    smvk::mem::TransientAllocator().Used() / 1024,
-                    smvk::mem::TransientAllocator().Committed() / 1024);
+                    tour::FrameAllocator().Used() / 1024,
+                    tour::FrameAllocator().Committed() / 1024,
+                    tour::TransientAllocator().Used() / 1024,
+                    tour::TransientAllocator().Committed() / 1024);
             }
             std::fflush(stderr);
         }

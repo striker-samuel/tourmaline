@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0); // empty scene root
     auto readSibling = [&](const std::string& file) -> std::optional<std::vector<uint8_t>> {
@@ -184,10 +184,10 @@ int main(int argc, char** argv) {
     }
 
     // ---- Build the trace scene + triangle BVH (the occlusion source).
-    smvk::gi::GiSceneBuildOptions buildOpts{};
-    smvk::gi::GiTraceScene traceScene;
+    tour::GiSceneBuildOptions buildOpts{};
+    tour::GiTraceScene traceScene;
     std::string berr;
-    smvk::gi::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, berr);
+    tour::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, berr);
     if (!berr.empty()) {
         std::fprintf(stderr, "trace scene build failed: %s\n", berr.c_str());
         return 1;

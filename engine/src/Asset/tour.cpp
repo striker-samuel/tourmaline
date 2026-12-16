@@ -3713,7 +3713,7 @@ static WorldPageMaterialHandle EnsureErrorMaterial(WorldPage& cluster) {
             ktxTexture2_Destroy(pink);
         }
     }
-    smvk::MaterialCreateInfo info{};
+    tour::MaterialCreateInfo info{};
     // Bright pink even if the texture lane ever fails: the FACTOR is
     // the flag, the texture is the consistency.
     info.baseColorFactor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
@@ -4148,7 +4148,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // post-loop pass below (dirty = tiles touched by stamps; a group with
     // no stamps uploads every tile once).
     struct TourTerrainGroup {
-        smvk::placement::TerrainGroupData data;
+        tour::TerrainGroupData data;
         uint32_t groupNode = 0;
         uint32_t material = 0;
         std::vector<uint32_t> tileNodes; // [tz * tilesX + tx]
@@ -5102,7 +5102,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 }
                 material = eh.index();
             }
-            smvk::placement::TerrainGroupData tg;
+            tour::TerrainGroupData tg;
             tg.params.origin = glm::vec2(c.vec.x, c.vec.z);
             tg.params.size = std::max(c.vec4.x, 1.0f);
             tg.params.res = std::clamp(uint32_t(std::max(c.vec4.y, 2.0f)), 2u, 512u);
@@ -5111,7 +5111,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             tg.params.seed = c.number < 0.0 ? 0ULL : uint64_t(c.number);
             // (tilesX/tilesZ clamp happens post-move below — it needs res,
             // and the editor's ExecCreateTerrain clamps identically.)
-            tg.heights = smvk::placement::BuildTerrainHeights(tg.params);
+            tg.heights = tour::BuildTerrainHeights(tg.params);
             // Group node (no mesh; the transform carries the origin).
             const int level = scene.hierarchy[parent].level + 1;
             const int newId = addNode(scene, int(parent), level);
@@ -5135,7 +5135,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // The editor's ExecCreateTerrain clamps identically, so the
             // replayed scene matches the live one by construction.
             const uint32_t maxTiles =
-                std::min(smvk::placement::kTerrainMaxTiles, state.data.params.res - 1u);
+                std::min(tour::kTerrainMaxTiles, state.data.params.res - 1u);
             state.data.tilesX = std::clamp(uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, maxTiles);
             state.data.tilesZ =
                 std::clamp(uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, maxTiles);
@@ -5154,7 +5154,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     // The tile's ACTUAL first sample (the seam-correct
                     // offset — see TerrainTileOrigin's contract).
                     const glm::vec2 tileOrigin =
-                        smvk::placement::TerrainTileOrigin(state.data, tx, tz);
+                        tour::TerrainTileOrigin(state.data, tx, tz);
                     scene.localTransform[size_t(tileId)] = glm::translate(
                         glm::mat4(1.0f), glm::vec3(tileOrigin.x, 0.0f, tileOrigin.y));
                     ::tour::setNodeName(scene,
@@ -5176,22 +5176,22 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             TourTerrainGroup& state = terrainGroups[k];
-            smvk::placement::TerrainBrushOp op;
+            tour::TerrainBrushOp op;
             if (c.text == "raise")
-                op = smvk::placement::TerrainBrushOp::Raise;
+                op = tour::TerrainBrushOp::Raise;
             else if (c.text == "lower")
-                op = smvk::placement::TerrainBrushOp::Lower;
+                op = tour::TerrainBrushOp::Lower;
             else if (c.text == "flatten")
-                op = smvk::placement::TerrainBrushOp::Flatten;
+                op = tour::TerrainBrushOp::Flatten;
             else if (c.text == "smooth")
-                op = smvk::placement::TerrainBrushOp::Smooth;
+                op = tour::TerrainBrushOp::Smooth;
             else {
                 if (err)
                     *err = "tour: terrainPaint wants -at raise|lower|flatten|smooth";
                 return false;
             }
             // -t packs: worldX worldZ radius strength target.
-            smvk::placement::TerrainBrushStamp(state.data,
+            tour::TerrainBrushStamp(state.data,
                                                op,
                                                float(c.vec4.x),
                                                float(c.vec4.y),
@@ -5200,10 +5200,10 @@ bool ApplyTourToCluster(WorldPage& cluster,
                                                float(c.vec4.w));
             // Mark the touched tiles dirty.
             uint32_t x0, x1, z0, z1;
-            smvk::placement::TerrainBrushBox(
+            tour::TerrainBrushBox(
                 state.data, float(c.vec4.x), float(c.vec4.y), float(c.vec4.z), x0, x1, z0, z1);
             std::vector<uint32_t> touched;
-            smvk::placement::TerrainBrushTouchedTiles(x0,
+            tour::TerrainBrushTouchedTiles(x0,
                                                       x1,
                                                       z0,
                                                       z1,
@@ -5617,8 +5617,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 const uint32_t packed = tx | (tz << 16);
                 if (!state.dirty.empty() && !state.dirty.contains(packed))
                     continue;
-                smvk::MeshData upload;
-                if (!smvk::placement::BuildTerrainTileUpload(state.data, tx, tz, upload)) {
+                tour::MeshData upload;
+                if (!tour::BuildTerrainTileUpload(state.data, tx, tz, upload)) {
                     if (strict) {
                         if (err)
                             *err = "tour: terrain tile mesh build failed";

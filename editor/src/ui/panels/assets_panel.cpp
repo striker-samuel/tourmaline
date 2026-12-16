@@ -521,9 +521,9 @@ void EditorApp::DrawAssetsPanel() {
     // guids the .tour folder view resolves through the assetdb. Tolerant
     // — an unreadable/unref'd tour presents as a plain openable file.
     auto tourBakeRefs = [](const std::string& tourAbs, std::vector<std::string>& out) {
-        smvk::tour::Doc td;
+        tour::Doc td;
         std::string terr;
-        if (!smvk::tour::LoadTour(tourAbs, td, terr))
+        if (!tour::LoadTour(tourAbs, td, terr))
             return;
         for (const auto& [k, v] : td.editorSettings) {
             if (k != "bake.gicook.guid" && k != "bake.cubemap.guid")

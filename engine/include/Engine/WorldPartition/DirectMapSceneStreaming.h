@@ -92,7 +92,7 @@ class DirectMapSceneStreaming {
 
     // Reader and resolver must outlive the binding; borrowed provider must
     // be unregistered from WorldPartition before this object is destroyed.
-    bool BindMap(const smvk::PakReader& reader, WorldId mapId) {
+    bool BindMap(const tour::PakReader& reader, WorldId mapId) {
         error_.clear();
         if (!mapId || !resolve_) {
             error_ = "nonzero Map ID and a direct Scene resolver are required";
@@ -243,7 +243,7 @@ class DirectMapSceneStreaming {
         uint64_t ticket = 0;
         uint64_t generation = 0;
         float priority = 1.0f;
-        const smvk::PakReader* reader = nullptr;
+        const tour::PakReader* reader = nullptr;
     };
     struct LoadResult {
         WorldTileKey tile;
@@ -396,7 +396,7 @@ class DirectMapSceneStreaming {
 
     tour::World& world_;
     ResolveScene resolve_;
-    const smvk::PakReader* reader_ = nullptr;
+    const tour::PakReader* reader_ = nullptr;
     SceneTileProvider provider_;
     std::map<WorldTileKey, std::vector<uint64_t>, WorldTileKeyLess> active_;
     std::map<WorldTileKey, uint64_t, WorldTileKeyLess> inFlight_; // tile -> ticket

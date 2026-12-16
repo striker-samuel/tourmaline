@@ -28,7 +28,7 @@
 
 namespace smvk::cache {
 
-// 32 lowercase hex chars (matches smvk::tour::GenerateUuid output).
+// 32 lowercase hex chars (matches tour::GenerateUuid output).
 bool IsValidAssetGuid(const std::string& guid);
 // "<assetPath>.meta" sibling path.
 std::string MetaPathFor(const std::string& assetPath);

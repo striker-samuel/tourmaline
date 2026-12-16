@@ -41,8 +41,6 @@ class App;
 } // namespace tour
 namespace smvk {
 class ResourceManager;
-using ::tour::App;
-using ::tour::World;
 } // namespace smvk
 
 namespace tour {

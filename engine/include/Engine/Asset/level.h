@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// LEVEL blob (PakAssetKind::Level): ONE composite pak blob per playable
+// LEVEL blob (::tour::PakAssetKind::Level): ONE composite pak blob per playable
 // unit, packing the scene payload + its baked data blobs inline. The
 // LEVEL — not the scene stem — owns the data; sub-blobs are addressed
 // by their canonical keys (the vfs paths the standalone blobs would
@@ -29,7 +29,7 @@
 //   pak ENTRY may still LZ4 the whole level blob — sub-blobs share the
 //   entry's fate)
 //
-// The reader borrows the caller's bytes (like PakReader over a pak
+// The reader borrows the caller's bytes (like ::tour::PakReader over a pak
 // image): payload spans point into the blob; nothing is copied.
 
 #include <cstdint>
@@ -47,7 +47,7 @@ inline constexpr uint32_t kLevelMagic = 0x324C564Cu; // "LVL2" LE
 // One packed sub-blob record (parsed view; offset/size are
 // payload-relative).
 struct LevelSubBlob {
-    PakAssetKind kind = PakAssetKind::Nil;
+    ::tour::PakAssetKind kind = ::tour::PakAssetKind::Nil;
     std::string key; // canonical (vfs-path-shaped) address
     uint64_t offset = 0;
     uint64_t size = 0;
@@ -68,7 +68,7 @@ struct LevelBlob {
 
 // Builder input (one packed payload; bytes copied into the blob).
 struct LevelSubInput {
-    PakAssetKind kind = PakAssetKind::Nil;
+    ::tour::PakAssetKind kind = ::tour::PakAssetKind::Nil;
     std::string key;
     std::span<const uint8_t> bytes;
 };
@@ -89,6 +89,6 @@ bool ParseLevelBlob(std::span<const uint8_t> blob, LevelBlob& out);
 
 // Levels in a pak, TOC order (the Level-kind entries; the caller owns
 // the reader/image lifetime — payloads borrow on demand via Payload()).
-std::vector<const PakTocEntry*> ListPakLevels(const PakReader& reader);
+std::vector<const ::tour::PakTocEntry*> ListPakLevels(const ::tour::PakReader& reader);
 
 } // namespace smvk

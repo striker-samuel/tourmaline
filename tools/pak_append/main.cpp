@@ -29,25 +29,25 @@ namespace {
 struct Opts {
     std::string src;
     std::string dst;
-    smvk::PakAssetKind kind = smvk::PakAssetKind::Terrain;
+    tour::PakAssetKind kind = tour::PakAssetKind::Terrain;
     bool rename = false;
 };
 
-bool ParseKind(const char* name, smvk::PakAssetKind& out) {
+bool ParseKind(const char* name, tour::PakAssetKind& out) {
     struct Pair {
         const char* name;
-        smvk::PakAssetKind kind;
+        tour::PakAssetKind kind;
     };
     static constexpr Pair kKinds[] = {
-        {"Terrain", smvk::PakAssetKind::Terrain},
-        {"Mesh", smvk::PakAssetKind::Mesh},
-        {"Material", smvk::PakAssetKind::Material},
-        {"Texture", smvk::PakAssetKind::Texture},
-        {"Light", smvk::PakAssetKind::Light},
-        {"Gi", smvk::PakAssetKind::Gi},
-        {"Camera", smvk::PakAssetKind::Camera},
-        {"Decal", smvk::PakAssetKind::Decal},
-        {"Scene", smvk::PakAssetKind::Scene},
+        {"Terrain", tour::PakAssetKind::Terrain},
+        {"Mesh", tour::PakAssetKind::Mesh},
+        {"Material", tour::PakAssetKind::Material},
+        {"Texture", tour::PakAssetKind::Texture},
+        {"Light", tour::PakAssetKind::Light},
+        {"Gi", tour::PakAssetKind::Gi},
+        {"Camera", tour::PakAssetKind::Camera},
+        {"Decal", tour::PakAssetKind::Decal},
+        {"Scene", tour::PakAssetKind::Scene},
     };
     for (const Pair& p : kKinds)
         if (std::strcmp(name, p.name) == 0) {
@@ -143,21 +143,21 @@ int main(int argc, char** argv) {
     }
 
     std::string openErr;
-    std::optional<smvk::PakReader> reader = smvk::PakReader::OpenFile(o.src, openErr);
+    std::optional<tour::PakReader> reader = tour::PakReader::OpenFile(o.src, openErr);
     if (!reader) {
         std::fprintf(stderr, "pak_append: open %s failed: %s\n", o.src.c_str(), openErr.c_str());
         return 1;
     }
 
-    const std::vector<const smvk::PakTocEntry*> entries = reader->BlobsOfKind(o.kind);
+    const std::vector<const tour::PakTocEntry*> entries = reader->BlobsOfKind(o.kind);
     std::vector<std::pair<std::string, std::span<const uint8_t>>> blobs;
     blobs.reserve(entries.size());
-    for (const smvk::PakTocEntry* e : entries)
+    for (const tour::PakTocEntry* e : entries)
         blobs.emplace_back(e->path, reader->Payload(*e));
 
-    std::vector<smvk::PakAppendInfo> info;
+    std::vector<tour::PakAppendInfo> info;
     std::string err;
-    if (!smvk::AppendPakBlobs(o.dst, o.kind, blobs, info, err)) {
+    if (!tour::AppendPakBlobs(o.dst, o.kind, blobs, info, err)) {
         std::fprintf(stderr, "pak_append: append failed: %s\n", err.c_str());
         return 1;
     }

@@ -518,21 +518,4 @@ bool ReadClassVolume(const std::string& path, GiVolumeClassFile& out, std::strin
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::BakeGiVolume;
-using ::tour::ChooseGiVolumeGridLayout;
-using ::tour::GiBakeProgress;
-using ::tour::GiGridLayoutOptions;
-using ::tour::GiGridLayoutResult;
-using ::tour::GiVolume;
-using ::tour::GiVolumeBakeConfig;
-using ::tour::GiVolumeBakeStats;
-using ::tour::GiVolumeBoxPlanes;
-using ::tour::GiVolumeBoxPlanesRotated;
-using ::tour::GiVolumeDef;
-using ::tour::GiVolumeLayoutSeed;
-using ::tour::GiVolumePlane;
-using ::tour::GiVolumePlaneWeight;
-using ::tour::GiVolumeSmoothStep;
-using ::tour::kGiVolumeMaxDim;
-using ::tour::kGiVolumeMaxPlanes;
 } // namespace smvk::gi

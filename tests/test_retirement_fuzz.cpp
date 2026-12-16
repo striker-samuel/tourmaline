@@ -90,7 +90,7 @@ bool Overlaps(const RangeRow& a, const RangeRow& b) {
 // One live mesh: the handle + the EXACT rows it owns (no row matching at
 // destroy time - the rows ride with the entry).
 struct MeshEntry {
-    smvk::WorldPageStaticMeshHandle handle;
+    tour::WorldPageStaticMeshHandle handle;
     RangeRow vertex;
     RangeRow index; // size 0 = index-free mesh
 };
@@ -322,12 +322,12 @@ int main() {
     std::printf("[fuzz] stage: ResourceManager ctor...\n");
     smvk::ResourceManager rm(window);
     std::printf("[fuzz] stage: AllocateStaticVertexFmt...\n");
-    smvk::AllocateStaticVertexFmt(rm);
+    tour::AllocateStaticVertexFmt(rm);
     // HEAP-allocated: the cluster carries several inline-storage pools and
     // is far too large for the default stack (the engine always owns
     // clusters by pointer too).
     std::printf("[fuzz] stage: WorldPage ctor...\n");
-    auto cluster = std::make_unique<smvk::WorldPage>(&rm);
+    auto cluster = std::make_unique<tour::WorldPage>(&rm);
     auto* vctx = static_cast<smvk::VulkanResourceManager*>(rm.GetVulkanOpaque());
     const VkDevice dev = vctx->VkDeviceHandle();
 
@@ -358,7 +358,7 @@ int main() {
     // 0 indices = index-free mesh (the no-index-allocation path).
     const auto randIdx = [&]() { return uint32_t(rng() % (kMaxIdx + 1)); };
 
-    const auto fillUpload = [&](smvk::MeshData& up, uint32_t vc, uint32_t ic) {
+    const auto fillUpload = [&](tour::MeshData& up, uint32_t vc, uint32_t ic) {
         up.vertices.resize(vc);
         up.indices.resize(ic);
         for (uint32_t v = 0; v < vc; ++v) {
@@ -373,11 +373,11 @@ int main() {
 
     // Reads the returned handle's surface rows into the model (the draw args
     // ARE the heap ranges: absolute baseVertex / firstIndex).
-    const auto addMesh = [&](smvk::WorldPageStaticMeshHandle h, uint32_t vc, uint32_t ic) {
-        const smvk::StaticMesh* mesh = cluster->staticMeshes.get(h);
+    const auto addMesh = [&](tour::WorldPageStaticMeshHandle h, uint32_t vc, uint32_t ic) {
+        const tour::StaticMesh* mesh = cluster->staticMeshes.get(h);
         if (!mesh || mesh->geometry.surfaces.empty())
             Fail("upload shape", 0, "addMesh", "returned handle has no surface");
-        const smvk::Surface& s = mesh->geometry.surfaces[0];
+        const tour::Surface& s = mesh->geometry.surfaces[0];
         MeshEntry e{h, {uint64_t(s.baseVertex), vc, 0}, {}};
         if (ic)
             e.index = {
@@ -454,7 +454,7 @@ int main() {
             // Single upload (sometimes degenerate: 0 vertices -> clean {}).
             op = "uploadSingle";
             const bool degenerate = (rng() % 10) == 0;
-            smvk::MeshData up;
+            tour::MeshData up;
             if (!degenerate)
                 fillUpload(up, randVerts(), randIdx());
             const auto h = cluster->UploadMesh(up);
@@ -476,7 +476,7 @@ int main() {
             op = "uploadBatch";
             const size_t n = 1 + size_t(rng() % 6);
             const bool withDegenerate = n > 1 && (rng() % 3) == 0;
-            std::vector<smvk::MeshData> ups(n);
+            std::vector<tour::MeshData> ups(n);
             for (size_t i = 0; i < n; ++i) {
                 const bool deg = withDegenerate && i == n / 2;
                 if (!deg)
@@ -515,9 +515,9 @@ int main() {
                 s.vertexCount = randVerts();
                 s.indexCount = randIdx();
                 s.posSrc = rng() % (blob.size() -
-                                    size_t(s.vertexCount) * sizeof(smvk::PackedVertexPosition));
+                                    size_t(s.vertexCount) * sizeof(tour::PackedVertexPosition));
                 s.shadeSrc = rng() % (blob.size() -
-                                      size_t(s.vertexCount) * sizeof(smvk::PackedVertexShading));
+                                      size_t(s.vertexCount) * sizeof(tour::PackedVertexShading));
                 s.idxSrc = rng() % (blob.size() - size_t(s.indexCount) * sizeof(uint32_t));
                 s.aabbMin = glm::vec3(-1.f);
                 s.aabbMax = glm::vec3(1.f);
@@ -575,7 +575,7 @@ int main() {
             destroyEntry(size_t(rng() % m.entries.size()));
         } else {
             op = "uploadSingle*";
-            smvk::MeshData up;
+            tour::MeshData up;
             fillUpload(up, randVerts(), randIdx());
             addMesh(
                 cluster->UploadMesh(up), uint32_t(up.vertices.size()), uint32_t(up.indices.size()));

@@ -86,8 +86,8 @@ inline const char* vkResultToString(VkResult result);
 
 struct SDL_Window;
 
-// App lives in tour::; a local `class App;` in smvk would declare a second,
-// unrelated smvk::App, which conflicts with app.h's `using ::tour::App;`
+// ::tour::App lives in tour::; a local `class App;` in smvk would declare a second,
+// unrelated tour::App, which conflicts with app.h's `using ::tour::App;`
 // (Clang rejects it; GCC and MSVC happen to let it through).
 namespace tour {
 class App;
@@ -95,8 +95,7 @@ class App;
 
 namespace smvk {
 
-using ::tour::App;
-using VulkanApp = App;
+using VulkanApp = ::tour::App;
 
 // (the namespace/RHI boundary audit) The VULKAN IMPLEMENTATION
 // classes live in smvk::detail::vulkan - PRIVATE to the backend;
@@ -366,7 +365,7 @@ struct VulkanCore {
     bool ownsDispatch_ = false;
 };
 
-mem::LinearPtr<smvk::VulkanCore> CreateVulkanCoreWithWindow(
+::tour::LinearPtr<smvk::VulkanCore> CreateVulkanCoreWithWindow(
     smvk::VulkanCore::CoreConfiguration config,
     SDL_Window* window);
 // std::unique_ptr<smvk::VulkanCore> CreateVulkanCoreHeadless(smvk::VulkanCore::CoreConfiguration
@@ -555,7 +554,7 @@ struct UploadStreamer {
     UploadStreamer(const UploadStreamer&) = delete;
     UploadStreamer& operator=(const UploadStreamer&) = delete;
 
-    bool init(VkDeviceSize ringCapacity = mem::config::Runtime().streamerTotalBudget);
+    bool init(VkDeviceSize ringCapacity = ::tour::config::Runtime().streamerTotalBudget);
     void destroy();
     [[nodiscard]] UploadRequest requestBuffer(BufferHandle dst,
                                               const void* data,
@@ -718,16 +717,16 @@ struct UploadStreamer {
         // capacity), exactly like the old malloc high-water
         // behavior but without free churn. This is the UploadInFlight
         // half of the split (see linear_vector.h): FrameScratch
-        // (FrameVector + ResetFrameArena at DrawFrame start) is for
+        // (::tour::FrameVector + ResetFrameArena at DrawFrame start) is for
         // scope-local temps only. A guarded ResetAll is allowed
         // solely at device-idle/teardown when hasPending is false,
         // every pendingRanges is empty and m_deferredTasks is empty.
         // See alloc_config.h (single place to resize) and memory.h
         // (reset discipline).
-        mem::UploadInFlightVector<VkBufferMemoryBarrier2> pendingBufferAcquires{
-            mem::LinearAllocatorSTL<VkBufferMemoryBarrier2>{&mem::TransientAllocator()}};
-        mem::UploadInFlightVector<VkImageMemoryBarrier2> pendingImageAcquires{
-            mem::LinearAllocatorSTL<VkImageMemoryBarrier2>{&mem::TransientAllocator()}};
+        ::tour::UploadInFlightVector<VkBufferMemoryBarrier2> pendingBufferAcquires{
+            ::tour::LinearAllocatorSTL<VkBufferMemoryBarrier2>{&::tour::TransientAllocator()}};
+        ::tour::UploadInFlightVector<VkImageMemoryBarrier2> pendingImageAcquires{
+            ::tour::LinearAllocatorSTL<VkImageMemoryBarrier2>{&::tour::TransientAllocator()}};
         std::vector<std::packaged_task<void()>> pendingCleanups;
         VkDeviceSize stagedBytesSinceFlush = 0;
         // Ring range covered by the batch currently recording into
@@ -735,11 +734,11 @@ struct UploadStreamer {
         // pendingRanges at submit; the precise wrap/alloc sync in
         // allocFromRing consumes it.
         VkDeviceSize batchRingStart = VK_WHOLE_SIZE;
-        mem::UploadInFlightVector<InFlightRingRange> pendingRanges{
-            mem::LinearAllocatorSTL<InFlightRingRange>{&mem::TransientAllocator()}};
+        ::tour::UploadInFlightVector<InFlightRingRange> pendingRanges{
+            ::tour::LinearAllocatorSTL<InFlightRingRange>{&::tour::TransientAllocator()}};
     };
-    ThreadUploadState states_[kNumPoolShards];
-    VkDeviceSize ringCapacityPerThread_ = mem::config::Runtime().stagingRingPerThread;
+    ThreadUploadState states_[::tour::config::kNumPoolShards];
+    VkDeviceSize ringCapacityPerThread_ = ::tour::config::Runtime().stagingRingPerThread;
     // Dedicated per-shard bulk contexts (512 MB ring each, lazily created
     // on the first uploadBufferBulk call so non-bulk users never pay the
     // host memory): the shard rings stay 32 MB for steady-state frame
@@ -747,8 +746,8 @@ struct UploadStreamer {
     // (async streaming bins) stage mesh geometry into their own bulk ring
     // — BulkCopyBuffer records into CurrentPoolShard()'s bulk, and
     // flushLocal() drains it on the producer's own thread.
-    ThreadUploadState bulk_[kNumPoolShards];
-    const VkDeviceSize bulkRingCapacity_ = mem::config::Runtime().bulkRingCapacity;
+    ThreadUploadState bulk_[::tour::config::kNumPoolShards];
+    const VkDeviceSize bulkRingCapacity_ = ::tour::config::Runtime().bulkRingCapacity;
     bool ensureRing(ThreadUploadState& st, VkDeviceSize capacity, const char* debugName);
     bool ensureBulkRing() {
         return ensureRing(
@@ -777,7 +776,7 @@ struct UploadStreamer {
     VkSemaphore m_lastTransferSemaphore = VK_NULL_HANDLE;
     std::atomic<uint64_t> m_lastTransferValue{0};
 
-    const VkDeviceSize flushThreshold_ = mem::config::Runtime().uploadFlushThreshold;
+    const VkDeviceSize flushThreshold_ = ::tour::config::Runtime().uploadFlushThreshold;
 };
 
 struct DeferredTask {
@@ -1153,8 +1152,8 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     std::vector<MemoryAllocInfo> GetMemoryAllocInfos();
 
     // Process-lifetime objects owned by the linear process allocator
-    // (never freed individually — LinearPtr runs the dtor only).
-    mem::LinearPtr<VulkanCore> core_;
+    // (never freed individually — ::tour::LinearPtr runs the dtor only).
+    ::tour::LinearPtr<VulkanCore> core_;
     VmaAllocator m_allocator;
     // Lazy device-local VMA pools for GPU-scene table buffers. Each
     // storage table remains a single contiguous buffer-device-address
@@ -1167,7 +1166,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // graphics submitter when the device has no dedicated compute
     // queue (emulated async: same-queue compute, still pipelined H->V).
     Submitter* m_computeSubmitter = nullptr;
-    mem::LinearPtr<UploadStreamer> m_streamer;
+    ::tour::LinearPtr<UploadStreamer> m_streamer;
     bool m_hostImageCopySupported = false;
     VkPhysicalDeviceHostImageCopyPropertiesEXT m_hostCopyProps{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES_EXT};
@@ -1261,7 +1260,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // point — the assert deliberately does NOT live in Memory/pool.h
     // (the generic pool must not know descriptor budgets); the budget
     // itself is RHI-owned (Engine/RHI/DescriptorLimits.h).
-    static_assert(kShardedMaxSize <= smvk::limits::MaxTextures,
+    static_assert(::tour::config::kShardedMaxSize <= smvk::limits::MaxTextures,
                   "bindless descriptor budget must cover the full ShardedPool index space");
     ShardedPool<BindlessImageTag, BindlessImage> bindlessImages_;
     ShardedPool<DescriptorPoolTag, VkDescriptorPool> descriptorPools_;
@@ -1270,7 +1269,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // DEFAULTS (legacy handles – kept for ABI; new code should use samplerCache)
     VkSampler m_defaultSampler{};
     VkSampler m_defaultShadowSampler{};
-    mem::LinearPtr<VulkanSamplerCache> samplerCache_;
+    ::tour::LinearPtr<VulkanSamplerCache> samplerCache_;
 
     mutable std::atomic<bool> m_needToUpdateTextures{true};
     mutable std::atomic<bool> m_needToUpdateSamplers{true};
@@ -1400,13 +1399,13 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     }
 
     // Per-thread sync shards – hot path is lock-free. Shard is decoded
-    // from the handle index (index / kShardCapacity), matching the pool
+    // from the handle index (index / ::tour::config::kShardCapacity), matching the pool
     // shard that owns the object. Writes only touch the owning thread's
     // shard; Snapshot/Commit iterate all shards when quiescent.
-    std::unordered_map<uint64_t, ImageGlobalSyncState> imageSyncShards_[kNumPoolShards];
-    std::unordered_map<uint64_t, BufferGlobalSyncState> bufferSyncShards_[kNumPoolShards];
+    std::unordered_map<uint64_t, ImageGlobalSyncState> imageSyncShards_[::tour::config::kNumPoolShards];
+    std::unordered_map<uint64_t, BufferGlobalSyncState> bufferSyncShards_[::tour::config::kNumPoolShards];
     static uint32_t SyncShard(uint32_t globalIndex) noexcept {
-        return globalIndex / kShardCapacity;
+        return globalIndex / ::tour::config::kShardCapacity;
     }
 
     // Global sync accessors – thread-safe.
@@ -1682,7 +1681,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     uint32_t currentFrame_ = 0;
 
     // Presentation mode: requested (next Create/Recreate) vs active.
-    // Match App's FIFO default at initial creation; otherwise the
+    // Match ::tour::App's FIFO default at initial creation; otherwise the
     // first frame unnecessarily rebuilds, and the custom editor pump
     // could keep an unintended Immediate swapchain indefinitely.
     VkPresentModeKHR requestedPresentMode_ = VK_PRESENT_MODE_FIFO_KHR;

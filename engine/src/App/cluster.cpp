@@ -21,7 +21,7 @@ using namespace ::smvk;
 // contract they implement.
 } // namespace tour
 
-smvk::WorldPage::~WorldPage() {
+tour::WorldPage::~WorldPage() {
 
     staticMeshes.forEachHandle([&](WorldPageStaticMeshHandle han) { DestroyMesh(han); });
 
@@ -34,7 +34,7 @@ smvk::WorldPage::~WorldPage() {
     textures.clear();
 }
 
-smvk::WorldPageStaticMeshHandle smvk::WorldPage::UploadMesh(const MeshData& data) {
+tour::WorldPageStaticMeshHandle tour::WorldPage::UploadMesh(const MeshData& data) {
     const uint32_t vertexCount = static_cast<uint32_t>(data.vertices.size());
 
     const uint32_t indexCount = static_cast<uint32_t>(data.indices.size());
@@ -280,7 +280,7 @@ smvk::WorldPageStaticMeshHandle smvk::WorldPage::UploadMesh(const MeshData& data
     return handle;
 }
 
-void smvk::WorldPage::PatchRetainedSkinStream(WorldPageStaticMeshHandle handle,
+void tour::WorldPage::PatchRetainedSkinStream(WorldPageStaticMeshHandle handle,
                                               std::vector<PackedSkinInfluences>&& stream) {
     if (handle.empty() || stream.empty())
         return;
@@ -302,14 +302,14 @@ void smvk::WorldPage::PatchRetainedSkinStream(WorldPageStaticMeshHandle handle,
         mesh->skinned = true;
 }
 
-void smvk::WorldPage::SetMeshSkinned(WorldPageStaticMeshHandle handle, bool skinned) {
+void tour::WorldPage::SetMeshSkinned(WorldPageStaticMeshHandle handle, bool skinned) {
     if (handle.empty())
         return;
     if (StaticMesh* mesh = staticMeshes.get(handle))
         mesh->skinned = skinned;
 }
 
-const std::vector<smvk::PackedSkinInfluences>* smvk::WorldPage::GetMeshSkinStream(
+const std::vector<tour::PackedSkinInfluences>* tour::WorldPage::GetMeshSkinStream(
     WorldPageStaticMeshHandle handle) const {
     if (handle.empty())
         return nullptr;
@@ -317,7 +317,7 @@ const std::vector<smvk::PackedSkinInfluences>* smvk::WorldPage::GetMeshSkinStrea
     return it == skinStreams_.end() ? nullptr : &it->second;
 }
 
-const std::vector<smvk::PackedSkinInfluences>* smvk::WorldPage::GetRetainedSkinStream(
+const std::vector<tour::PackedSkinInfluences>* tour::WorldPage::GetRetainedSkinStream(
     WorldPageStaticMeshHandle handle) const {
     if (handle.empty())
         return nullptr;
@@ -327,8 +327,8 @@ const std::vector<smvk::PackedSkinInfluences>* smvk::WorldPage::GetRetainedSkinS
     return &it->second.skin;
 }
 
-void smvk::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
-                                        std::vector<smvk::PackedSkinInfluences>&& stream) {
+void tour::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
+                                        std::vector<tour::PackedSkinInfluences>&& stream) {
     if (handle.empty() || stream.empty())
         return;
     skinStreams_[handle.index()] = std::move(stream);
@@ -345,7 +345,7 @@ void smvk::WorldPage::SetMeshSkinStream(WorldPageStaticMeshHandle handle,
 // 20B) + the ranges table ((heapBase, count, skinBase) per range, static).
 // The heaps stay the BIND POSE (the pass's input).
 // ---------------------------------------------------------------------------
-bool smvk::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
+bool tour::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     if (skinnedGpuValid_)
         return !skinnedRanges_.empty();
     if (skinStreams_.empty() || !ctx_) {
@@ -370,7 +370,7 @@ bool smvk::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     // bind pose instead of spiking.
     skinnedRanges_.clear();
     skinnedRanges_.reserve(skinStreams_.size());
-    std::vector<smvk::PackedSkinInfluences> streamData;
+    std::vector<tour::PackedSkinInfluences> streamData;
     uint32_t minBase = UINT32_MAX;
     // uint64: heapVertexBase + vertexCount is an unsigned 32-bit add that can
     // wrap for a large (or mis-sized) static heap. Track the end in 64-bit and
@@ -421,7 +421,7 @@ bool smvk::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
             double wsum = 0.0;
             uint32_t zeroW = 0, maxJoint = 0;
             for (uint32_t v = 0; v < r.vertexCount; ++v) {
-                const smvk::PackedSkinInfluences& sk = streamData[r.skinBase + v];
+                const tour::PackedSkinInfluences& sk = streamData[r.skinBase + v];
                 const float s = float(sk.weights & 0xFF) + float((sk.weights >> 8) & 0xFF) +
                                 float((sk.weights >> 16) & 0xFF) + float((sk.weights >> 24) & 0xFF);
                 if (s <= 1e-3f)
@@ -460,7 +460,7 @@ bool smvk::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
     // 5 words per vertex: pos (3 uint words, reinterpreted floats) +
     // normal and tangent (the packed oct words). The skinning pass writes
     // them; the draw fetches map vi - skinnedDeformedBase_ into the span.
-    const size_t skinBytes = streamData.size() * sizeof(smvk::PackedSkinInfluences);
+    const size_t skinBytes = streamData.size() * sizeof(tour::PackedSkinInfluences);
     skinnedStream_ =
         ctx_->CreateBuffer(skinBytes > 0 ? skinBytes : 4, BufferType_Storage, "skinned stream");
     // The deformed buffer is a PARITY DOUBLE BUFFER (two halves of the
@@ -517,24 +517,24 @@ bool smvk::WorldPage::EnsureSkinnedGpuData(ResourceManager& ctx) {
 // keep the loaded value - the repeated-sample round trip is exact for
 // glTF TRS-authored locals).
 // ---------------------------------------------------------------------------
-void smvk::WorldPage::SetAnimClip(touranim::Clip clip) {
+void tour::WorldPage::SetAnimClip(tour::Clip clip) {
     animClip_ = std::move(clip);
     animTime_ = 0.0;
 }
 
-bool smvk::WorldPage::SampleAnimationPose(float dt) {
+bool tour::WorldPage::SampleAnimationPose(float dt) {
     if (!hasSkeleton || !animClip_ || skeleton.Count() == 0)
         return false;
-    const touranim::Clip& clip = *animClip_;
+    const tour::Clip& clip = *animClip_;
     if (clip.duration > 1e-6) {
         animTime_ += double(dt);
         while (animTime_ > clip.duration)
             animTime_ -= clip.duration;
     }
-    for (const touranim::Track& t : clip.tracks) {
+    for (const tour::Track& t : clip.tracks) {
         if (t.joint >= m_hierarchy.localTransform.size())
             continue;
-        const glm::vec4 v = touranim::SampleTrack(t, animTime_);
+        const glm::vec4 v = tour::SampleTrack(t, animTime_);
         glm::mat4 local = m_hierarchy.localTransform[t.joint];
         // Decompose the current local (the bind channels for untracked
         // axes; exact round trip for TRS-authored locals).
@@ -554,16 +554,16 @@ bool smvk::WorldPage::SampleAnimationPose(float dt) {
         }
         // The track REPLACES its whole channel (the .tourAnim rule).
         switch (t.channel) {
-        case touranim::Channel::Translate:
+        case tour::Channel::Translate:
             local = glm::translate(glm::mat4(1.0f), glm::vec3(v.x, v.y, v.z)) * glm::mat4_cast(q) *
                     glm::scale(glm::mat4(1.0f), S);
             break;
-        case touranim::Channel::Rotate:
+        case tour::Channel::Rotate:
             q = glm::quat(v.w, v.x, v.y, v.z); // xyzw keys -> wxyz ctor
             local = glm::translate(glm::mat4(1.0f), T) * glm::mat4_cast(q) *
                     glm::scale(glm::mat4(1.0f), S);
             break;
-        case touranim::Channel::Scale:
+        case tour::Channel::Scale:
             S = glm::vec3(v.x, v.y, v.z);
             local = glm::translate(glm::mat4(1.0f), T) * glm::mat4_cast(q) *
                     glm::scale(glm::mat4(1.0f), S);
@@ -579,21 +579,21 @@ bool smvk::WorldPage::SampleAnimationPose(float dt) {
     return true;
 }
 
-bool smvk::WorldPage::SampleAnimation(float dt, std::vector<glm::mat4>& outPalette) {
+bool tour::WorldPage::SampleAnimation(float dt, std::vector<glm::mat4>& outPalette) {
     if (!SampleAnimationPose(dt))
         return false;
-    touranim::BuildSkinPalette(m_hierarchy, skeleton, outPalette);
+    tour::BuildSkinPalette(m_hierarchy, skeleton, outPalette);
     return true;
 }
 
-bool smvk::WorldPage::SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette) {
+bool tour::WorldPage::SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette) {
     if (!SampleAnimationPose(dt))
         return false;
-    touranim::BuildSkinPalette(m_hierarchy, skeleton, outPalette);
+    tour::BuildSkinPalette(m_hierarchy, skeleton, outPalette);
     return true;
 }
 
-std::vector<smvk::WorldPageStaticMeshHandle> smvk::WorldPage::UploadMeshes(
+std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadMeshes(
     std::span<const MeshData> uploads) {
     std::vector<WorldPageStaticMeshHandle> handles;
     if (uploads.empty())
@@ -817,7 +817,7 @@ std::vector<smvk::WorldPageStaticMeshHandle> smvk::WorldPage::UploadMeshes(
     return handles;
 }
 
-std::vector<smvk::WorldPageStaticMeshHandle> smvk::WorldPage::UploadStaticMeshesDirect(
+std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshesDirect(
     const void* content,
     std::span<const StaticGeometrySource> sources) {
     std::vector<WorldPageStaticMeshHandle> handles;
@@ -873,7 +873,7 @@ std::vector<smvk::WorldPageStaticMeshHandle> smvk::WorldPage::UploadStaticMeshes
 // sibling is indistinguishable from a load-time one.
 // -----------------------------------------------------------------------------
 
-uint64_t smvk::WorldPage::DeferMeshLod(DeferredMeshLod&& d) {
+uint64_t tour::WorldPage::DeferMeshLod(DeferredMeshLod&& d) {
     // Payload accounting: the pos + shading streams are interleaved in
     // the vertex block (VERTEX units - the arena counts vertices, the
     // bytes are the physical cost) + the index bytes. Both matter to
@@ -886,7 +886,7 @@ uint64_t smvk::WorldPage::DeferMeshLod(DeferredMeshLod&& d) {
     return vertexBytes + indexBytes;
 }
 
-const smvk::WorldPage::DeferredMeshLod* smvk::WorldPage::FindDeferredMeshLod(
+const tour::WorldPage::DeferredMeshLod* tour::WorldPage::FindDeferredMeshLod(
     StringViewT uri) const {
     for (const DeferredMeshLod& d : deferredLods_)
         if (uri == d.uri)
@@ -894,7 +894,7 @@ const smvk::WorldPage::DeferredMeshLod* smvk::WorldPage::FindDeferredMeshLod(
     return nullptr;
 }
 
-size_t smvk::WorldPage::DeferredLodCount() const {
+size_t tour::WorldPage::DeferredLodCount() const {
     size_t n = 0;
     for (const DeferredMeshLod& d : deferredLods_)
         if (!d.promotedHandle.valid())
@@ -902,7 +902,7 @@ size_t smvk::WorldPage::DeferredLodCount() const {
     return n;
 }
 
-uint64_t smvk::WorldPage::DeferredLodBytes() const {
+uint64_t tour::WorldPage::DeferredLodBytes() const {
     uint64_t b = 0;
     for (const DeferredMeshLod& d : deferredLods_)
         if (!d.promotedHandle.valid())
@@ -910,7 +910,7 @@ uint64_t smvk::WorldPage::DeferredLodBytes() const {
     return b;
 }
 
-std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::PromoteDeferredMeshLod(
+std::optional<tour::WorldPage::PromotedLod> tour::WorldPage::PromoteDeferredMeshLod(
     StringViewT uri) {
     DeferredMeshLod* rec = nullptr;
     for (DeferredMeshLod& d : deferredLods_) {
@@ -943,7 +943,7 @@ std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::PromoteDeferredMesh
 // must fit the page (a truncated page refuses loudly, never a wild
 // upload). The caller owns the payload's lifetime through the call
 // (BulkCopyBuffer stages synchronously — release the page after).
-std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::PromoteDeferredMeshLodFromPage(
+std::optional<tour::WorldPage::PromotedLod> tour::WorldPage::PromoteDeferredMeshLodFromPage(
     StringViewT uri,
     const uint8_t* entryPayload,
     size_t entryBytes) {
@@ -988,7 +988,7 @@ std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::PromoteDeferredMesh
 // The shared promote tail (both payload lanes): the meta re-attach +
 // the registration + the record's promotedHandle — verbatim the old
 // inline block (cluster_serializer.cpp's post-upload sequence).
-std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::FinishPromoteDeferred(
+std::optional<tour::WorldPage::PromotedLod> tour::WorldPage::FinishPromoteDeferred(
     DeferredMeshLod* rec,
     WorldPageStaticMeshHandle h) {
 
@@ -1021,7 +1021,7 @@ std::optional<smvk::WorldPage::PromotedLod> smvk::WorldPage::FinishPromoteDeferr
     return PromotedLod{h, rec->payloadBytes};
 }
 
-uint64_t smvk::WorldPage::EvictMeshLod(StringViewT uri) {
+uint64_t tour::WorldPage::EvictMeshLod(StringViewT uri) {
     DeferredMeshLod* rec = nullptr;
     for (DeferredMeshLod& d : deferredLods_) {
         if (uri != d.uri)
@@ -1068,7 +1068,7 @@ uint64_t smvk::WorldPage::EvictMeshLod(StringViewT uri) {
 // Mesh destruction
 // -----------------------------------------------------------------------------
 
-void smvk::WorldPage::DestroyMesh(smvk::WorldPageStaticMeshHandle handle) {
+void tour::WorldPage::DestroyMesh(tour::WorldPageStaticMeshHandle handle) {
     if (handle.empty())
         return;
 
@@ -1104,14 +1104,14 @@ void smvk::WorldPage::DestroyMesh(smvk::WorldPageStaticMeshHandle handle) {
 // Material
 // -----------------------------------------------------------------------------
 
-smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterial(smvk::TextureHandle diffuse) {
+tour::WorldPageMaterialHandle tour::WorldPage::CreateMaterial(smvk::TextureHandle diffuse) {
     MaterialCreateInfo ci{};
     ci.diffuse = diffuse;
     ci.baseColorTexture = diffuse;
     return CreateMaterial(ci);
 }
 
-smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterial(const MaterialCreateInfo& info) {
+tour::WorldPageMaterialHandle tour::WorldPage::CreateMaterial(const MaterialCreateInfo& info) {
     // Resolve baseColor texture – prefer baseColorTexture, fall back to legacy diffuse
     TextureHandle baseTex = !info.baseColorTexture.empty() ? info.baseColorTexture : info.diffuse;
 
@@ -1167,7 +1167,7 @@ smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterial(const MaterialCrea
                                     info.farQuality);
 }
 
-smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterialFromValues(
+tour::WorldPageMaterialHandle tour::WorldPage::CreateMaterialFromValues(
     const MaterialValues& values,
     ShadingModel shadingModel,
     AlphaMode alphaMode,
@@ -1176,7 +1176,7 @@ smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterialFromValues(
     bool castsShadows,
     bool allowFarVertexLit,
     ShaderLodQuality farQuality) {
-    smvk::Material material{};
+    tour::Material material{};
     material.values = values;
     // Authoritative alphaMode mirror for the shader (params2.w): Blend
     // materials need screen-door dither in the fragment shader, but
@@ -1195,7 +1195,7 @@ smvk::WorldPageMaterialHandle smvk::WorldPage::CreateMaterialFromValues(
     return materials.create(std::move(material));
 }
 
-void smvk::WorldPage::DestroyMaterial(smvk::WorldPageMaterialHandle handle) {
+void tour::WorldPage::DestroyMaterial(tour::WorldPageMaterialHandle handle) {
     // World material IDs can outlive the owning pool row until the next
     // incremental resolve. Publish a zero tombstone at its old GPU slot.
     if (world) {

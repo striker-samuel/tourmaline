@@ -14,7 +14,7 @@
 #include <Engine/smvk.h>
 
 // (moved: TextureStreamer is engine-owned/tour::; the QUALIFIED
-// elaborated specifier cannot re-declare smvk::TextureStreamer, which
+// elaborated specifier cannot re-declare tour::TextureStreamer, which
 // would collide with the compat using-declaration in
 // texture_streamer.h)
 namespace tour {

@@ -360,12 +360,12 @@ struct Cortao {
         try {
             if (prepassModule.empty())
                 prepassModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kPrepassCsPath), "cortaoPrepass");
+                    ctx.CreateShaderModule(tour::Read(kPrepassCsPath), "cortaoPrepass");
             if (mainModule.empty())
-                mainModule = ctx.CreateShaderModule(smvk::shaders::Read(kMainCsPath), "cortaoMain");
+                mainModule = ctx.CreateShaderModule(tour::Read(kMainCsPath), "cortaoMain");
             if (filterModule.empty())
                 filterModule =
-                    ctx.CreateShaderModule(smvk::shaders::Read(kFilterCsPath), "cortaoFilter");
+                    ctx.CreateShaderModule(tour::Read(kFilterCsPath), "cortaoFilter");
         } catch (...) {
             return false;
         }
@@ -428,10 +428,10 @@ struct Cortao {
             return true;
         try {
             if (composeVsModule.empty())
-                composeVsModule = ctx.CreateShaderModule(smvk::shaders::Read(kComposeVsPath),
+                composeVsModule = ctx.CreateShaderModule(tour::Read(kComposeVsPath),
                                                          "cortaoComposeVert");
             if (composePsModule.empty())
-                composePsModule = ctx.CreateShaderModule(smvk::shaders::Read(kComposePsPath),
+                composePsModule = ctx.CreateShaderModule(tour::Read(kComposePsPath),
                                                          "cortaoComposeFrag");
         } catch (...) {
             return false;

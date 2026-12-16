@@ -902,10 +902,10 @@ struct World {
     // Every draw of the material (and every material INSTANCE —
     // families inherit, never override) binds the family's FS
     // twins from the next frame build. False on a bad index.
-    bool SetMaterialShaderFamily(uint32_t materialIndex, smvk::MaterialShaderFamily family);
+    bool SetMaterialShaderFamily(uint32_t materialIndex, tour::MaterialShaderFamily family);
     // The material's family (StandardLit when never set / bad
     // index — the fail-safe stock pick).
-    [[nodiscard]] smvk::MaterialShaderFamily ShaderFamilyOf(uint32_t materialIndex) const;
+    [[nodiscard]] tour::MaterialShaderFamily ShaderFamilyOf(uint32_t materialIndex) const;
 
     // ---- the ANIMATOR component (Engine/App/animator.h —
     // per-entity playback state, the explicit Option-B surface) ----
@@ -946,7 +946,7 @@ struct World {
     // rebuild) but moves to retainedPages until the last
     // ReleasePage. Scene removal never destroys an independently
     // referenced asset — and never resurrects scene content.
-    void UnloadCluster(smvk::WorldPage&);
+    void UnloadCluster(tour::WorldPage&);
 
     // ---- Shared-asset retention (WorldPage::assetRefs) ---------------
     // Bumps the external ref count of a REGISTERED or RETAINED
@@ -980,11 +980,11 @@ struct World {
     // the pageMergedNodes parallel-index discriminator); the material
     // dedup uses the STABLE WorldPage::pageOrdinal. `isIdentityPrimary`
     // is true only for the single-content-page bulk-copy fast path.
-    void MergePage(smvk::WorldPage& page, uint32_t clusterOrdinal, bool isIdentityPrimary);
+    void MergePage(tour::WorldPage& page, uint32_t clusterOrdinal, bool isIdentityPrimary);
     // Retire ONE page's folded nodes + resource rows (mark its slots dead,
     // drop its location-table entries) WITHOUT compacting the survivors.
     // The derived caches are rebuilt by the next RebuildDerivedCaches.
-    void UnmergePage(smvk::WorldPage& page);
+    void UnmergePage(tour::WorldPage& page);
     // Rebuilds the O(total) derived caches (iterator flags, material-sorted
     // draw list, LOD chains, lightmap charts, static-cull BVH) after a batch
     // of MergePage/UnmergePage deltas. This is the tail of a full resolve.
@@ -998,21 +998,21 @@ struct World {
     // App/scene code marks a mutated cluster; the renderer consumes this
     // at the next frame boundary, before recording any scene readers.
     // The cluster must be registered in this World (including dynamic).
-    bool MarkPageDirty(const smvk::WorldPage& cluster);
+    bool MarkPageDirty(const tour::WorldPage& cluster);
     bool HasDirtyPages() const {
         return pagesDirty_;
     }
     bool ResolveDirtyPages();
 
-    smvk::StaticMesh* GetMesh(uint32_t meshIndex);
-    const smvk::StaticMesh* GetMesh(uint32_t meshIndex) const;
+    tour::StaticMesh* GetMesh(uint32_t meshIndex);
+    const tour::StaticMesh* GetMesh(uint32_t meshIndex) const;
     // The mesh's impostor ray-tracing proxy (sparse: null for the vast
     // majority of meshes — only a small subset carry a baked six-view depth
     // proxy). The value is the proxy's heap offsets (indexCount != 0). Null
     // when the index is out of range or the mesh has no proxy.
-    const smvk::ImpostorProxy* GetImpostorProxy(uint32_t meshIndex) const;
-    smvk::Material* GetMaterial(uint32_t materialIndex);
-    const smvk::Material* GetMaterial(uint32_t materialIndex) const;
+    const tour::ImpostorProxy* GetImpostorProxy(uint32_t meshIndex) const;
+    tour::Material* GetMaterial(uint32_t materialIndex);
+    const tour::Material* GetMaterial(uint32_t materialIndex) const;
     // LOD marker for tooling (LOD0 + cooked "/lodN" siblings with
     // world-scaled simplifier error). Null when the index is out of range.
     const smvk::LodInfo* GetLodInfo(uint32_t meshIndex) const;
@@ -1064,7 +1064,7 @@ struct World {
     };
     uint32_t LodChainLength(uint32_t meshIndex) const;
     std::optional<MeshLocation> ResolveLodMesh(uint32_t meshIndex, uint32_t lodIndex) const;
-    smvk::StaticMesh* GetLodMesh(uint32_t meshIndex, uint32_t lodIndex);
+    tour::StaticMesh* GetLodMesh(uint32_t meshIndex, uint32_t lodIndex);
     void RebuildLodChains();
     // Simplifier error for a chain entry (0 for LOD0, world units).
     // Falls back to 0 when the marker is missing.
@@ -1443,22 +1443,4 @@ struct World {
 // ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
 // call sites compiling through the consumer migration.
 namespace smvk {
-using ::tour::IteratorFlagBit_CastShadow;
-using ::tour::IteratorFlagBit_CastVolumetricShadow;
-using ::tour::IteratorFlagBit_LightDirectional;
-using ::tour::IteratorFlagBit_LightPoint;
-using ::tour::IteratorFlagBit_LightSpot;
-using ::tour::IteratorFlagBit_Masked;
-using ::tour::IteratorFlagBit_None;
-using ::tour::IteratorFlagBit_Opaque;
-using ::tour::IteratorFlagBit_PassedCullTest;
-using ::tour::IteratorFlagBit_Renderable;
-using ::tour::IteratorFlagBit_Static;
-using ::tour::IteratorFlagBit_StaticVertexFmt;
-using ::tour::IteratorFlagBit_Transparent;
-using ::tour::IteratorFlagBits;
-using ::tour::IteratorFlags;
-using ::tour::LodFrameInputs;
-using ::tour::TerrainSource;
-using ::tour::World;
 } // namespace smvk

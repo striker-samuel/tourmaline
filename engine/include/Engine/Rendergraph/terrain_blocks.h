@@ -6,7 +6,7 @@
 //
 // A G-block is a 256 m square of terrain surface baked from the H-field at
 // one of three LOD grids (L0 64 / L1 32 / L2 16 quads per edge) into the
-// 32-byte TerrainVertex stream (world space, TerrainFullLayout — the
+// 32-byte ::tour::TerrainVertex stream (world space, TerrainFullLayout — the
 // article's Terrain I..III full-float layout). Every block shares one
 // index buffer PER LOD (BuildBlockIndices); per-block vertex ranges ride
 // vertexBase like the old tile field.
@@ -76,7 +76,7 @@ struct MaskSet {
 }
 
 struct GBlockMesh {
-    std::vector<TerrainVertex> verts;
+    std::vector<::tour::TerrainVertex> verts;
     glm::vec3 bmin{0.0f};
     glm::vec3 bmax{0.0f};
 };
@@ -116,14 +116,14 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
             // Preserve all four authored mask channels for terrain materials.
             // A=0 requests a terrain hole, independent of RGB attributes.
             const glm::vec4 attributes = SampleMaskRGBA(masks, meta, worldSize, x, z);
-            TerrainVertexSrc src{};
+            ::tour::TerrainVertexSrc src{};
             src.pos = glm::vec3(x, y, z);
             src.normal = n;
             src.tangent = t;
             src.tangentFlip = -1.0f;
             src.color = attributes;
-            TerrainVertex v{};
-            PackTerrainVertex(src, v);
+            ::tour::TerrainVertex v{};
+            ::tour::PackTerrainVertex(src, v);
             out.verts.push_back(v);
             if (y < minY)
                 minY = y;
@@ -134,7 +134,7 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
     // Skirt rings: bottom(j=0), top(j=quads), left(i=0), right(i=quads).
     // Winding is fixed in BuildBlockIndices; here only positions drop.
     auto dropRing = [&](uint32_t idx) {
-        TerrainVertex v = out.verts[idx];
+        ::tour::TerrainVertex v = out.verts[idx];
         v.pos.y -= skirtDepth;
         out.verts.push_back(v);
     };
@@ -218,7 +218,7 @@ inline void BakeFarBlockVerts(const TerrainHField& hf,
                               const MaskSet& masks,
                               uint32_t gx,
                               uint32_t gz,
-                              std::vector<TerrainFarVertex>& out) {
+                              std::vector<::tour::TerrainFarVertex>& out) {
     const TerrainMeta& meta = hf.meta;
     const float worldSize = meta.worldSize;
     const float blockSize = meta.gBlock;
@@ -233,22 +233,22 @@ inline void BakeFarBlockVerts(const TerrainHField& hf,
             const float x = x0 + float(i) * step;
             const float z = z0 + float(j) * step;
             const glm::vec4 attributes = SampleMaskRGBA(masks, meta, worldSize, x, z);
-            TerrainFarVertex v{};
-            PackTerrainFarVertex(float(i), float(j), attributes, false, v);
+            ::tour::TerrainFarVertex v{};
+            ::tour::PackTerrainFarVertex(float(i), float(j), attributes, false, v);
             out.push_back(v);
         }
     }
     for (uint32_t i = 0; i <= kFarQuads; ++i) {
-        TerrainFarVertex v{};
+        ::tour::TerrainFarVertex v{};
         const float x = x0 + float(i) * step; // bottom ring
-        PackTerrainFarVertex(
+        ::tour::PackTerrainFarVertex(
             float(i), 0.0f, SampleMaskRGBA(masks, meta, worldSize, x, z0), true, v);
         out.push_back(v);
     }
     for (uint32_t i = 0; i <= kFarQuads; ++i) {
-        TerrainFarVertex v{};
+        ::tour::TerrainFarVertex v{};
         const float x = x0 + float(i) * step; // top ring
-        PackTerrainFarVertex(float(i),
+        ::tour::PackTerrainFarVertex(float(i),
                              float(kFarQuads),
                              SampleMaskRGBA(masks, meta, worldSize, x, z0 + blockSize),
                              true,
@@ -256,16 +256,16 @@ inline void BakeFarBlockVerts(const TerrainHField& hf,
         out.push_back(v);
     }
     for (uint32_t j = 0; j <= kFarQuads; ++j) {
-        TerrainFarVertex v{};
+        ::tour::TerrainFarVertex v{};
         const float z = z0 + float(j) * step; // left ring
-        PackTerrainFarVertex(
+        ::tour::PackTerrainFarVertex(
             0.0f, float(j), SampleMaskRGBA(masks, meta, worldSize, x0, z), true, v);
         out.push_back(v);
     }
     for (uint32_t j = 0; j <= kFarQuads; ++j) {
-        TerrainFarVertex v{};
+        ::tour::TerrainFarVertex v{};
         const float z = z0 + float(j) * step; // right ring
-        PackTerrainFarVertex(float(kFarQuads),
+        ::tour::PackTerrainFarVertex(float(kFarQuads),
                              float(j),
                              SampleMaskRGBA(masks, meta, worldSize, x0 + blockSize, z),
                              true,

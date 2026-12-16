@@ -142,11 +142,4 @@ void CollectTileDrawSets(const PlacementSystem& sys,
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::CollectTileDrawSets;
-using ::tour::ComposeInstanceMatrix;
-using ::tour::kPlacementCullDebugRetest;
-using ::tour::kPlacementVsPushOffset;
-using ::tour::PlacementVsPush;
-using ::tour::ProtoRun;
-using ::tour::TileDrawSet;
 } // namespace smvk::placement

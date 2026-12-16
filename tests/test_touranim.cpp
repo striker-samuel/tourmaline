@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // touranim_tests: the .tourAnim ASCII loader + the spline sampler + the
-// WorldPage pose driver (SampleAnimation: track writes -> local compose ->
+// ::tour::WorldPage pose driver (SampleAnimation: track writes -> local compose ->
 // global walk -> palette), headless (no GPU, nothing constructs a
 // ResourceManager). Run via CTest.
 //
@@ -61,29 +61,29 @@ void TestLoadText() {
                              "track -joint 2 -attr scale -interp step;\n"
                              "  0.0000  1.000 1.000 1.000;\n"
                              "  2.0000  2.000 2.000 2.000;\n";
-    smvk::touranim::AnimDoc doc;
+    tour::AnimDoc doc;
     std::string err;
     std::vector<std::string> warns;
-    Check(smvk::touranim::LoadTourAnimText(text, doc, err, &warns), "anim.load.ok");
+    Check(tour::LoadTourAnimText(text, doc, err, &warns), "anim.load.ok");
     Check(err.empty(), "anim.load.noerr");
     Check(doc.source == "test.gltf", "anim.load.source");
     Check(doc.clips.size() == 1, "anim.load.clipcount");
     if (doc.clips.size() == 1) {
-        const smvk::touranim::Clip& c = doc.clips.front();
+        const tour::Clip& c = doc.clips.front();
         Check(c.name == "spin", "anim.load.clipname");
         Check(Near(float(c.duration), 2.0f), "anim.load.duration");
         Check(c.tracks.size() == 3, "anim.load.trackcount");
         if (c.tracks.size() == 3) {
             Check(c.tracks[0].keys.size() == 3, "anim.load.rotkeys");
-            Check(c.tracks[0].channel == smvk::touranim::Channel::Rotate, "anim.load.rotchan");
-            Check(c.tracks[0].spline == smvk::touranim::Spline::Linear, "anim.load.rotinterp");
+            Check(c.tracks[0].channel == tour::Channel::Rotate, "anim.load.rotchan");
+            Check(c.tracks[0].spline == tour::Spline::Linear, "anim.load.rotinterp");
             // The quat xyzw contract: the first key (0,0,0,1) parses as
             // v.x=0, v.y=0, v.z=0, v.w=1 (identity).
             Check(Near(c.tracks[0].keys[0].v.x, 0.0f) && Near(c.tracks[0].keys[0].v.y, 0.0f) &&
                       Near(c.tracks[0].keys[0].v.z, 0.0f) && Near(c.tracks[0].keys[0].v.w, 1.0f),
                   "anim.load.quatxyzw");
-            Check(c.tracks[1].channel == smvk::touranim::Channel::Translate, "anim.load.trchan");
-            Check(c.tracks[2].spline == smvk::touranim::Spline::Step, "anim.load.stepinterp");
+            Check(c.tracks[1].channel == tour::Channel::Translate, "anim.load.trchan");
+            Check(c.tracks[2].spline == tour::Spline::Step, "anim.load.stepinterp");
         }
     }
     Check(warns.empty(), "anim.load.nowarns");
@@ -95,7 +95,7 @@ void TestLoadText() {
 // Sampler: clamps, linear/nlerp, step.
 // ---------------------------------------------------------------------------
 void TestBlendShapes() {
-    using namespace smvk::touranim;
+    using namespace tour;
     const std::string text = R"ANIM(
 clip -name "face" -duration 0.5 -fps 30;
 track -joint 1 -attr translate -interp linear;
@@ -150,7 +150,7 @@ track -joint 2 -attr scale -interp step;
 }
 
 void TestSampler() {
-    using namespace smvk::touranim;
+    using namespace tour;
     Track rot{};
     rot.channel = Channel::Rotate;
     rot.spline = Spline::Linear;
@@ -206,7 +206,7 @@ void TestSampler() {
 }
 
 // ---------------------------------------------------------------------------
-// WorldPage pose driver: SampleAnimation advances the clock, writes the
+// ::tour::WorldPage pose driver: SampleAnimation advances the clock, writes the
 // joint locals, and the palette moves; no clip = bind-pose identity.
 // The regression this pins: the driver once froze at the first-key pose
 // (observed in the knight demo - identical output every frame).
@@ -216,7 +216,7 @@ void TestPoseDriver() {
     // A 2-node chain: node0 root (identity) -> node1 arm, bind local =
     // translate(1,0,0). Skeleton: joints {0,1}, identity inverse binds
     // (palette[i] = global[i] at the bind pose).
-    auto c = std::make_unique<smvk::WorldPage>(nullptr);
+    auto c = std::make_unique<tour::WorldPage>(nullptr);
     c->SetOfflineMode(true);
     std::cerr << "[touranim-tests] pose: cluster made\n";
     // addNode (never hand-built vectors): it keeps EVERY parallel array
@@ -238,17 +238,17 @@ void TestPoseDriver() {
     // Bind pose without a clip: false + identity palette.
     std::vector<glm::mat4> pal;
     Check(!c->SampleAnimation(1.0f / 60.0f, pal), "anim.pose.noclip");
-    smvk::touranim::BuildSkinPalette(c->m_hierarchy, c->skeleton, pal);
+    tour::BuildSkinPalette(c->m_hierarchy, c->skeleton, pal);
     Check(pal.size() == 2 && Near(pal[1][3].x, 1.0f), "anim.pose.bindpose");
     std::cerr << "[touranim-tests] pose: bind pose ok\n";
     // A Z-rotation clip on the arm: identity -> 90deg about Z over 1s.
-    smvk::touranim::Clip clip;
+    tour::Clip clip;
     clip.name = "spin";
     clip.duration = 1.0;
-    smvk::touranim::Track t;
+    tour::Track t;
     t.joint = 1;
-    t.channel = smvk::touranim::Channel::Rotate;
-    t.spline = smvk::touranim::Spline::Linear;
+    t.channel = tour::Channel::Rotate;
+    t.spline = tour::Spline::Linear;
     t.keys = {{0.0, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)},
               {1.0, glm::vec4(0.0f, 0.0f, 0.707107f, 0.707107f)}};
     clip.tracks.push_back(t);

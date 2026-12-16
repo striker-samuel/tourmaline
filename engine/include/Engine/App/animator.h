@@ -141,10 +141,4 @@ class Animator {
 // ENGINE-OWNED and lives in tour; the smvk aliases keep the existing
 // call sites compiling through the consumer migration.
 namespace smvk {
-using ::tour::AdvanceAnimator;
-using ::tour::Animator;
-using ::tour::AnimatorCrossFade;
-using ::tour::AnimatorLayer;
-using ::tour::AnimatorPlay;
-using ::tour::AnimatorState;
 } // namespace smvk

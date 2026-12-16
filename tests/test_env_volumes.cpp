@@ -123,12 +123,12 @@ int main() {
     // from the look; dangling nodes drop; volumes-only docs leave the
     // look unauthored.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         const int root = addNode(cluster->m_hierarchy, -1, 0);
         const int n1 = addNode(cluster->m_hierarchy, root, 0);
         (void)n1;
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         doc.editorSettings.emplace_back("env.n.0.node", "1");
         doc.editorSettings.emplace_back("env.n.0.zonePriority", "5");
         doc.editorSettings.emplace_back("envvol.n.0.node", "1");
@@ -140,7 +140,7 @@ int main() {
         doc.editorSettings.emplace_back("envvol.n.1.mask", "63");
         std::vector<std::string> warns;
         std::string err;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.replay-ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.replay-ok");
         const ::tour::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr, "envvol.replay-stored");
         if (it != nullptr) {
@@ -154,18 +154,18 @@ int main() {
     }
     {
         // Volumes-only doc: no look blocks, no fake authoring.
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         const int root = addNode(cluster->m_hierarchy, -1, 0);
         const int n1 = addNode(cluster->m_hierarchy, root, 0);
         (void)n1;
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         doc.editorSettings.emplace_back("envvol.n.0.node", "1");
         doc.editorSettings.emplace_back("envvol.n.0.mask", "63");
         doc.editorSettings.emplace_back("envvol.n.0.priority", "7");
         std::vector<std::string> warns;
         std::string err;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.volsonly-ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envvol.volsonly-ok");
         const ::tour::EnvVolumeRow* it = FindEnvVolume(cluster->m_hierarchy, 1);
         Check(it != nullptr && it->volume.priority == 7.0f, "envvol.volsonly-explicit-priority");
         Check(!cluster->m_hierarchy.envAuthored, "envvol.volsonly-no-fake-author");
@@ -176,14 +176,14 @@ int main() {
     // base zone - tour.cpp parses the key for format compatibility but
     // forces the flag true). The check pins that contract.
     {
-        auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster = std::make_unique<tour::WorldPage>(nullptr);
         cluster->SetOfflineMode(true);
         addNode(cluster->m_hierarchy, -1, 0);
-        smvk::tour::Doc doc;
+        tour::Doc doc;
         doc.editorSettings.emplace_back("env.zonesEnabled", "0");
         std::vector<std::string> warns;
         std::string err;
-        Check(smvk::tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envzone.tour-ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "envzone.tour-ok");
         Check(cluster->m_hierarchy.envZonesEnabled, "envzone.tour-disable-no-blocks");
     }
 
@@ -809,12 +809,12 @@ int main() {
                                       glm::scale(glm::mat4(1), glm::vec3(3, 3, 3));
         tour::worldpartition::WorldEnvTiles baked;
         Check(baked.Build(scene, glm::vec2(0), 1, 1, 0, 40), "envtile.smp8-source");
-        smvk::PakWriter writer;
+        tour::PakWriter writer;
         constexpr auto world = uint64_t(123);
         Check(tour::AddEnvTiles(writer, world, baked), "envtile.smp8-cook-pages");
         const std::vector<uint8_t> image = writer.Finalize();
         std::string error;
-        auto reader = smvk::PakReader::Open(image, error);
+        auto reader = tour::PakReader::Open(image, error);
         Check(reader.has_value(), "envtile.smp8-reader-open");
         if (reader) {
             tour::Manifest manifest;

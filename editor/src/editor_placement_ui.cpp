@@ -18,7 +18,7 @@ namespace editor {
 namespace {
 
 using namespace editor::placement;
-using namespace smvk::placement;
+using namespace tour;
 
 constexpr float kNodeW = 190.0f;
 constexpr float kHeaderH = 26.0f;
@@ -902,14 +902,14 @@ void EditorApp::DrawPlacementGraph() {
                             pp.proto,
                             idb);
                 // Re-evaluate the field program at this point: per-node values.
-                DomainSample s = (pv.domainKind == DomainKind::Grid)
+                ::tour::DomainSample s = (pv.domainKind == ::tour::DomainKind::Grid)
                                      ? pv.grid.sample(pp.id, pp.candidate)
-                                     : (pv.domainKind == DomainKind::Heightfield
+                                     : (pv.domainKind == ::tour::DomainKind::Heightfield
                                             ? pv.terrainDom.sample(pp.id)
-                                            : (pv.domainKind == DomainKind::PointCloud
+                                            : (pv.domainKind == ::tour::DomainKind::PointCloud
                                                    ? pv.pointCloud.sample(pp.candidate)
-                                                   : SampleMeshSurface(pv.mesh, pp.id)));
-                std::vector<float> values = EvaluateProgram(pv.compiled.program, s);
+                                                   : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
+                std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -1011,17 +1011,17 @@ void EditorApp::DrawPlacementOverlay() {
             }
         }
         // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
-        if (pv.domainKind == DomainKind::Grid || pv.domainKind == DomainKind::Heightfield) {
+        if (pv.domainKind == ::tour::DomainKind::Grid || pv.domainKind == ::tour::DomainKind::Heightfield) {
             float x0, z0, x1, z1, y;
-            if (pv.domainKind == DomainKind::Grid) {
-                const GridDomain& g = pv.grid;
+            if (pv.domainKind == ::tour::DomainKind::Grid) {
+                const ::tour::GridDomain& g = pv.grid;
                 x0 = g.origin.x;
                 z0 = g.origin.z;
                 x1 = g.origin.x + g.extent.x;
                 z1 = g.origin.z + g.extent.y;
                 y = g.origin.y;
             } else {
-                const HeightfieldDomain& h = pv.terrainDom;
+                const ::tour::HeightfieldDomain& h = pv.terrainDom;
                 x0 = h.extentMin.x;
                 z0 = h.extentMin.y;
                 x1 = h.extentMax.x;

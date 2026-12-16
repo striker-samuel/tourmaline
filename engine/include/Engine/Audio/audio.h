@@ -51,7 +51,7 @@
 //
 // Usage (the legacy voice lane):
 //   tour::AudioEngine audio;
-//   audio::Config cfg; cfg.dedicatedCore = -1; // last core
+//   ::tour::Config cfg; cfg.dedicatedCore = -1; // last core
 //   if (audio.Init(cfg)) {
 //       auto clip = audio.LoadWav("content/audio/shot.wav");
 //       audio.Play(clip, 0.8f, false);
@@ -400,10 +400,4 @@ int LogicalCoreCount();
 // aliases: new surface is tour::-only from day one, never a new R7
 // row.)
 namespace smvk::audio {
-using ::tour::AudioEngine;
-using ::tour::ClipHandle;
-using ::tour::Config;
-using ::tour::LogicalCoreCount;
-using ::tour::PinCurrentThreadToCore;
-using ::tour::VoiceHandle;
 } // namespace smvk::audio

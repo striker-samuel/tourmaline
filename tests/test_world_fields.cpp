@@ -824,7 +824,7 @@ struct AtomicLinearSource final : wf::IWorldFieldBrickSource {
 static void TestAsyncStreaming() {
     // The ThreadPool's ring lives in the process allocator (InitMemory is
     // idempotent — see test_memory.cpp).
-    smvk::mem::InitMemory();
+    tour::InitMemory();
     smvk::ThreadPool pool(2);
     {
         // Liveness probe: a trivial task must complete while the main
@@ -972,7 +972,7 @@ static void TestAsyncStreaming() {
 // InFlightCount()), and after the teardown drain both are ZERO.
 // ---------------------------------------------------------------------------
 static void TestAsyncStuckBrickRecovery() {
-    smvk::mem::InitMemory();
+    tour::InitMemory();
     smvk::ThreadPool pool(2);
     {
         // Worker liveness (mirrors TestAsyncStreaming's probe).

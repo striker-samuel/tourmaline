@@ -11,7 +11,7 @@
 // backend into the content VFS.
 #include "PakPreload.h"
 
-#include <Engine/Memory/memory.h> // mem::LinearPtr
+#include <Engine/Memory/memory.h> // ::tour::LinearPtr
 
 #include <cstddef>
 #include <string>
@@ -24,8 +24,6 @@ class TextureStreamer;
 namespace smvk {
 class OverlayVfs;
 class ResourceManager;
-using ::tour::TextureStreamer; // (moved: engine-owned streamer, tour::)
-using ::tour::World;
 } // namespace smvk
 
 namespace app {

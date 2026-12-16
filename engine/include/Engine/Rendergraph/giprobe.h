@@ -185,8 +185,8 @@ template <typename Allocator>
         phase ? phase[1] : 0.0f,
         phase ? phase[2] : 0.0f,
     };
-    smvk::gi::GiVolumeDef def;
-    def.planes = smvk::gi::GiVolumeBoxPlanesRotated(center, axes, half);
+    tour::GiVolumeDef def;
+    def.planes = tour::GiVolumeBoxPlanesRotated(center, axes, half);
     glm::vec3 bMin, bMax;
     if (!def.Bounds(bMin, bMax))
         return 0;
@@ -194,7 +194,7 @@ template <typename Allocator>
     uint32_t dims[3] = {1, 1, 1};
     for (int a = 0; a < 3; ++a) {
         dims[a] = std::min(std::max(1u, uint32_t(std::ceil((bMax[a] - gridMin[a]) / spacing))),
-                           smvk::gi::kGiVolumeMaxDim);
+                           tour::kGiVolumeMaxDim);
     }
     const uint64_t n = uint64_t(dims[0]) * dims[1] * dims[2];
     const uint64_t stride = std::max<uint64_t>(1, (n + cap - 1) / cap);

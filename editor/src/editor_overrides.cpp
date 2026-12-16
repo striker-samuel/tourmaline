@@ -27,8 +27,8 @@
 namespace editor {
 namespace {
 
-bool SameAttr(editor::EditVerb verb, smvk::tour::OverrideAttr attr) {
-    using smvk::tour::OverrideAttr;
+bool SameAttr(editor::EditVerb verb, tour::OverrideAttr attr) {
+    using tour::OverrideAttr;
     switch (verb) {
     case editor::EditVerb::SetVisibility:
         return attr == OverrideAttr::Visibility;
@@ -90,7 +90,7 @@ bool EyeToggle(const char* str_id, bool on) {
 
 } // namespace
 
-bool EditorApp::HasLocalOverride(uint32_t node, smvk::tour::OverrideAttr attr) const {
+bool EditorApp::HasLocalOverride(uint32_t node, tour::OverrideAttr attr) const {
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i) {
         const EditCmd& c = m_history[i];
         if (c.node == node && SameAttr(c.verb, attr))
@@ -152,7 +152,7 @@ bool EditorApp::AddPlugOverrideRule(const std::string& pattern,
     }
     OverrideRule rule{};
     rule.id = m_nextOverrideId++;
-    rule.attr = smvk::tour::OverrideAttr::Plug;
+    rule.attr = tour::OverrideAttr::Plug;
     rule.pattern = pattern;
     rule.plug = plug;
     rule.value = value;
@@ -218,7 +218,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
     r.lastMatches = 0;
     if (!m_world || !r.enabled || r.pattern.empty())
         return;
-    if (r.attr == smvk::tour::OverrideAttr::Material &&
+    if (r.attr == tour::OverrideAttr::Material &&
         (r.materialWorld == UINT32_MAX || r.materialWorld >= m_world->materialLocations.size())) {
         r.lastError = "bad material";
         return;
@@ -232,13 +232,13 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     int touched = 0;
     for (uint32_t n : hits) {
-        if (r.attr == smvk::tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
+        if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
                                                      : HasLocalOverride(n, r.attr))
             continue; // local wins: never touch
         OverrideApplied a{};
         a.node = n;
         switch (r.attr) {
-        case smvk::tour::OverrideAttr::Plug: {
+        case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
             if (!tour::plugs::Read(scene, n, r.plug, before) ||
                 before == r.value ||
@@ -250,7 +250,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             RefreshNodeDrawState(n);
             break;
         }
-        case smvk::tour::OverrideAttr::Visibility: {
+        case tour::OverrideAttr::Visibility: {
             if (scene.hidden.size() != scene.hierarchy.size())
                 scene.hidden.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.hidden[n] != 0;
@@ -264,7 +264,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::Material: {
+        case tour::OverrideAttr::Material: {
             const ::tour::MaterialRow* row = FindMaterial(scene, n);
             a.beforeMaterial = row ? row->material : UINT32_MAX;
             if (a.beforeMaterial == r.materialWorld)
@@ -275,7 +275,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::NoLightmap: {
+        case tour::OverrideAttr::NoLightmap: {
             if (scene.noLightmap.size() != scene.hierarchy.size())
                 scene.noLightmap.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.noLightmap[n] != 0;
@@ -289,7 +289,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::Lightmap: {
+        case tour::OverrideAttr::Lightmap: {
             if (scene.lightmap.size() != scene.hierarchy.size())
                 scene.lightmap.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.lightmap[n] != 0;
@@ -303,7 +303,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::DitherCloseup: {
+        case tour::OverrideAttr::DitherCloseup: {
             if (scene.ditherCloseup.size() != scene.hierarchy.size())
                 scene.ditherCloseup.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.ditherCloseup[n] != 0;
@@ -317,7 +317,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::Static: {
+        case tour::OverrideAttr::Static: {
             a.beforeFlag = n < scene.staticRoot.size() && scene.staticRoot[n] != 0;
             if (a.beforeFlag == r.flag)
                 break;
@@ -329,7 +329,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::VolumetricShadow: {
+        case tour::OverrideAttr::VolumetricShadow: {
             a.beforeFlag = ::tour::IsCastsVolumetricShadowNode(scene, int(n));
             if (a.beforeFlag == r.flag)
                 break;
@@ -342,7 +342,7 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
             ++touched;
             break;
         }
-        case smvk::tour::OverrideAttr::IgnoreSdfBake: {
+        case tour::OverrideAttr::IgnoreSdfBake: {
             a.beforeFlag = ::tour::IsIgnoreSdfBakeNode(scene, int(n));
             if (a.beforeFlag == r.flag)
                 break;
@@ -370,11 +370,11 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
         const uint32_t n = it->node;
         if (n >= scene.hierarchy.size())
             continue;
-        if (r.attr == smvk::tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
+        if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
                                                      : HasLocalOverride(n, r.attr))
             continue; // a local owns this node now: never clobber
         switch (r.attr) {
-        case smvk::tour::OverrideAttr::Plug: {
+        case tour::OverrideAttr::Plug: {
             tour::plugs::Value current;
             if (tour::plugs::Read(scene, n, r.plug, current) &&
                 current == r.value &&
@@ -382,7 +382,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 RefreshNodeDrawState(n);
             break;
         }
-        case smvk::tour::OverrideAttr::Visibility: {
+        case tour::OverrideAttr::Visibility: {
             if (scene.hidden.size() != scene.hierarchy.size())
                 continue;
             if ((scene.hidden[n] != 0) != r.flag)
@@ -395,7 +395,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 ::tour::MarkHidden(scene, int(n));
             break;
         }
-        case smvk::tour::OverrideAttr::Material: {
+        case tour::OverrideAttr::Material: {
             const ::tour::MaterialRow* row = FindMaterial(scene, n);
             const uint32_t cur = row ? row->material : UINT32_MAX;
             if (cur != r.materialWorld)
@@ -407,7 +407,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             RefreshNodeDrawState(n);
             break;
         }
-        case smvk::tour::OverrideAttr::NoLightmap: {
+        case tour::OverrideAttr::NoLightmap: {
             if (scene.noLightmap.size() != scene.hierarchy.size())
                 continue;
             if ((scene.noLightmap[n] != 0) != r.flag)
@@ -418,7 +418,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 ::tour::ClearNoLightmap(scene, int(n));
             break;
         }
-        case smvk::tour::OverrideAttr::Lightmap: {
+        case tour::OverrideAttr::Lightmap: {
             if (scene.lightmap.size() != scene.hierarchy.size())
                 continue;
             if ((scene.lightmap[n] != 0) != r.flag)
@@ -429,7 +429,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 ::tour::ClearLightmap(scene, int(n));
             break;
         }
-        case smvk::tour::OverrideAttr::DitherCloseup: {
+        case tour::OverrideAttr::DitherCloseup: {
             if (scene.ditherCloseup.size() != scene.hierarchy.size())
                 continue;
             if ((scene.ditherCloseup[n] != 0) != r.flag)
@@ -440,7 +440,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 ::tour::ClearDitherCloseup(scene, int(n));
             break;
         }
-        case smvk::tour::OverrideAttr::Static: {
+        case tour::OverrideAttr::Static: {
             const bool current = n < scene.staticRoot.size() && scene.staticRoot[n] != 0;
             if (current != r.flag)
                 continue;
@@ -450,7 +450,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
                 ::tour::ClearSubtreeStatic(scene, int(n));
             break;
         }
-        case smvk::tour::OverrideAttr::VolumetricShadow: {
+        case tour::OverrideAttr::VolumetricShadow: {
             if (::tour::IsCastsVolumetricShadowNode(scene, int(n)) != r.flag)
                 continue;
             if (it->beforeFlag)
@@ -460,7 +460,7 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
             RefreshNodeDrawState(n);
             break;
         }
-        case smvk::tour::OverrideAttr::IgnoreSdfBake: {
+        case tour::OverrideAttr::IgnoreSdfBake: {
             if (::tour::IsIgnoreSdfBakeNode(scene, int(n)) != r.flag)
                 continue;
             if (it->beforeFlag)
@@ -485,7 +485,7 @@ void EditorApp::ReapplyAllOverrides() {
         Log("tour: some connectAttr sources or destinations are unavailable.");
 }
 
-bool EditorApp::AddOverrideRule(smvk::tour::OverrideAttr attr,
+bool EditorApp::AddOverrideRule(tour::OverrideAttr attr,
                                 const std::string& pattern,
                                 bool flag,
                                 uint32_t materialWorld) {
@@ -500,7 +500,7 @@ bool EditorApp::AddOverrideRule(smvk::tour::OverrideAttr attr,
         Log(std::string("Override: bad regex '") + pattern + "' (" + e.what() + ")");
         return false;
     }
-    if (attr == smvk::tour::OverrideAttr::Material &&
+    if (attr == tour::OverrideAttr::Material &&
         (materialWorld == UINT32_MAX || materialWorld >= m_world->materialLocations.size())) {
         Log("Override: bad material for rule.");
         return false;
@@ -516,7 +516,7 @@ bool EditorApp::AddOverrideRule(smvk::tour::OverrideAttr attr,
     ApplyOverrideRule(m_overrideRules.back());
     const OverrideRule& back = m_overrideRules.back();
     Log("Override #" + std::to_string(back.id) + " added (" +
-        smvk::tour::DescribeOverride(smvk::tour::OverrideRule{.attr = back.attr,
+        tour::DescribeOverride(tour::OverrideRule{.attr = back.attr,
                                                               .pattern = back.pattern,
                                                               .flag = back.flag,
                                                               .material = 0,
@@ -564,7 +564,7 @@ bool EditorApp::SetOverrideFlag(uint32_t id, bool flag) {
     for (auto& r : m_overrideRules) {
         if (r.id != id)
             continue;
-        if (r.attr == smvk::tour::OverrideAttr::Material || r.flag == flag)
+        if (r.attr == tour::OverrideAttr::Material || r.flag == flag)
             return true;
         UnapplyOverrideRule(r);
         r.flag = flag;
@@ -628,17 +628,17 @@ void EditorApp::ClearOverrideRules() {
     m_overridePatternBuf[0] = '\0';
 }
 
-void EditorApp::SaveOverridesToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SaveOverridesToDoc(tour::Doc& doc) const {
     doc.connections = m_plugGraph.Connections();
     for (const OverrideRule& r : m_overrideRules) {
-        smvk::tour::OverrideRule tr{};
+        tour::OverrideRule tr{};
         tr.attr = r.attr;
         tr.pattern = r.pattern;
         tr.enabled = r.enabled;
-        if (r.attr == smvk::tour::OverrideAttr::Plug) {
+        if (r.attr == tour::OverrideAttr::Plug) {
             tr.plug = r.plug;
             tr.value = r.value;
-        } else if (r.attr == smvk::tour::OverrideAttr::Material) {
+        } else if (r.attr == tour::OverrideAttr::Material) {
             const int pool = WorldMatToCluster(r.materialWorld);
             if (pool < 0)
                 continue; // stale material: skip, keep the tour loadable
@@ -650,27 +650,27 @@ void EditorApp::SaveOverridesToDoc(smvk::tour::Doc& doc) const {
     }
 }
 
-void EditorApp::LoadOverridesFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadOverridesFromDoc(const tour::Doc& doc) {
     m_plugGraph = tour::plugs::Graph{};
     for (const auto& link : doc.connections)
         if (!m_plugGraph.Connect(link))
             Log("tour: rejected cyclic or incompatible connectAttr");
     m_overrideRules.clear();
     m_nextOverrideId = 1;
-    for (const smvk::tour::OverrideRule& tr : doc.overrides) {
+    for (const tour::OverrideRule& tr : doc.overrides) {
         OverrideRule r{};
         r.id = m_nextOverrideId++;
         r.enabled = tr.enabled;
         r.attr = tr.attr;
         r.pattern = tr.pattern;
-        if (tr.attr == smvk::tour::OverrideAttr::Plug) {
+        if (tr.attr == tour::OverrideAttr::Plug) {
             if (!tour::plugs::ValidValue(tr.plug, tr.value)) {
                 --m_nextOverrideId;
                 continue;
             }
             r.plug = tr.plug;
             r.value = tr.value;
-        } else if (tr.attr == smvk::tour::OverrideAttr::Material) {
+        } else if (tr.attr == tour::OverrideAttr::Material) {
             const int wm = PageMatToWorld(tr.material);
             if (wm < 0) {
                 Log("tour: override material out of range: " + std::to_string(tr.material) +
@@ -691,7 +691,7 @@ void EditorApp::LoadOverridesFromDoc(const smvk::tour::Doc& doc) {
         Log("tour: applied " + std::to_string(m_overrideRules.size()) + " wide override rules.");
 }
 
-void EditorApp::NoteLocalOverrideWritten(uint32_t node, smvk::tour::OverrideAttr attr) {
+void EditorApp::NoteLocalOverrideWritten(uint32_t node, tour::OverrideAttr attr) {
     for (auto& r : m_overrideRules) {
         if (r.attr != attr || r.applied.empty())
             continue;
@@ -710,7 +710,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
     for (auto& r : m_overrideRules) {
         if (!r.enabled || r.pattern.empty())
             continue;
-        if (r.attr == smvk::tour::OverrideAttr::Plug ? HasLocalPlugOverride(node, r.plug)
+        if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(node, r.plug)
                                                      : HasLocalOverride(node, r.attr))
             continue; // a local still owns it
         bool already = false;
@@ -735,7 +735,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         OverrideApplied a{};
         a.node = node;
         switch (r.attr) {
-        case smvk::tour::OverrideAttr::Plug: {
+        case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
             if (!tour::plugs::Read(scene, node, r.plug, before) ||
                 before == r.value ||
@@ -746,7 +746,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             RefreshNodeDrawState(node);
             break;
         }
-        case smvk::tour::OverrideAttr::Visibility: {
+        case tour::OverrideAttr::Visibility: {
             if (scene.hidden.size() != scene.hierarchy.size())
                 scene.hidden.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.hidden[node] != 0;
@@ -759,7 +759,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::Material: {
+        case tour::OverrideAttr::Material: {
             if (r.materialWorld == UINT32_MAX ||
                 r.materialWorld >= m_world->materialLocations.size())
                 break;
@@ -772,7 +772,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::NoLightmap: {
+        case tour::OverrideAttr::NoLightmap: {
             if (scene.noLightmap.size() != scene.hierarchy.size())
                 scene.noLightmap.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.noLightmap[node] != 0;
@@ -785,7 +785,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::Lightmap: {
+        case tour::OverrideAttr::Lightmap: {
             if (scene.lightmap.size() != scene.hierarchy.size())
                 scene.lightmap.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.lightmap[node] != 0;
@@ -798,7 +798,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::DitherCloseup: {
+        case tour::OverrideAttr::DitherCloseup: {
             if (scene.ditherCloseup.size() != scene.hierarchy.size())
                 scene.ditherCloseup.assign(scene.hierarchy.size(), 0);
             a.beforeFlag = scene.ditherCloseup[node] != 0;
@@ -811,7 +811,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::Static: {
+        case tour::OverrideAttr::Static: {
             a.beforeFlag = node < scene.staticRoot.size() && scene.staticRoot[node] != 0;
             if (a.beforeFlag == r.flag)
                 break;
@@ -822,7 +822,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::VolumetricShadow: {
+        case tour::OverrideAttr::VolumetricShadow: {
             a.beforeFlag = ::tour::IsCastsVolumetricShadowNode(scene, int(node));
             if (a.beforeFlag == r.flag)
                 break;
@@ -834,7 +834,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
             r.applied.push_back(a);
             break;
         }
-        case smvk::tour::OverrideAttr::IgnoreSdfBake: {
+        case tour::OverrideAttr::IgnoreSdfBake: {
             a.beforeFlag = ::tour::IsIgnoreSdfBakeNode(scene, int(node));
             if (a.beforeFlag == r.flag)
                 break;
@@ -849,14 +849,14 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
     }
 }
 
-bool EditorApp::ClearLocalOverrides(uint32_t node, smvk::tour::OverrideAttr attr) {
+bool EditorApp::ClearLocalOverrides(uint32_t node, tour::OverrideAttr attr) {
     std::vector<size_t> idx;
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i)
         if (m_history[i].node == node && SameAttr(m_history[i].verb, attr))
             idx.push_back(i);
     if (idx.empty()) {
         Log("Override: node " + std::to_string(node) + " has no local " +
-            smvk::tour::OverrideAttrName(attr) + " override.");
+            tour::OverrideAttrName(attr) + " override.");
         return false;
     }
     // Undo chained entries newest-first: the earliest before-state is the
@@ -870,7 +870,7 @@ bool EditorApp::ClearLocalOverrides(uint32_t node, smvk::tour::OverrideAttr attr
     ReassertWideOverrides(node); // a matching wide rule resumes, if any
     AutosaveTour();
     Log("Override: cleared " + std::to_string(idx.size()) + " local " +
-        smvk::tour::OverrideAttrName(attr) + " command(s) on node " + std::to_string(node) +
+        tour::OverrideAttrName(attr) + " command(s) on node " + std::to_string(node) +
         " (now inherited).");
     return true;
 }
@@ -878,7 +878,7 @@ bool EditorApp::ClearLocalOverrides(uint32_t node, smvk::tour::OverrideAttr attr
 // Last enabled rule of an attr matching a node name (later wins). Null
 // when nothing wide applies — the inspector uses this to explain the
 // evaluated value (source vs wide vs local).
-const EditorApp::OverrideRule* EditorApp::LastWideRuleFor(smvk::tour::OverrideAttr attr,
+const EditorApp::OverrideRule* EditorApp::LastWideRuleFor(tour::OverrideAttr attr,
                                                           const std::string& nodeName) const {
     const OverrideRule* hit = nullptr;
     if (nodeName.empty())
@@ -897,7 +897,7 @@ const EditorApp::OverrideRule* EditorApp::LastWideRuleFor(smvk::tour::OverrideAt
 }
 
 void EditorApp::DrawInspectorOverrides(uint32_t node) {
-    using smvk::tour::OverrideAttr;
+    using tour::OverrideAttr;
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -1020,17 +1020,17 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
             if (r.attr == OverrideAttr::Material)
                 ImGui::BulletText("#%u %s -> mat.%u",
                                   r.id,
-                                  smvk::tour::OverrideAttrName(r.attr),
+                                  tour::OverrideAttrName(r.attr),
                                   r.materialWorld);
             else
                 ImGui::BulletText(
-                    "#%u %s = %d", r.id, smvk::tour::OverrideAttrName(r.attr), r.flag ? 1 : 0);
+                    "#%u %s = %d", r.id, tour::OverrideAttrName(r.attr), r.flag ? 1 : 0);
         }
     }
 }
 
 void EditorApp::DrawOverridesPanel() {
-    using smvk::tour::OverrideAttr;
+    using tour::OverrideAttr;
     if (!m_world) {
         return;
     }
@@ -1280,7 +1280,7 @@ void EditorApp::DrawOverridesPanel() {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(r.attr == OverrideAttr::Plug
                                        ? r.plug.c_str()
-                                       : smvk::tour::OverrideAttrName(r.attr));
+                                       : tour::OverrideAttrName(r.attr));
             // Pattern (in-place retarget, Enter to re-apply).
             ImGui::TableNextColumn();
             {
@@ -1337,7 +1337,7 @@ void EditorApp::DrawOverridesPanel() {
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Click to flip the rule's %s "
                                       "value (on = %s).",
-                                      smvk::tour::OverrideAttrName(r.attr),
+                                      tour::OverrideAttrName(r.attr),
                                       r.attr == OverrideAttr::Visibility ? "visible" : "active");
             }
             // Matched / wrote.

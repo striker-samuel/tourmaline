@@ -45,24 +45,24 @@ int main() {
     const std::string sggi = "SGGI-WORLD-FIELD";
 
     std::vector<LevelSubInput> subs;
-    subs.push_back({PakAssetKind::Scene,
+    subs.push_back({::tour::PakAssetKind::Scene,
                     "scene",
                     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(sceneBytes.data()),
                                              sceneBytes.size())});
-    subs.push_back({PakAssetKind::Texture,
+    subs.push_back({::tour::PakAssetKind::Texture,
                     "gi/cubemaps/world.cubemanifest",
                     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(manifest.data()),
                                              manifest.size())});
     subs.push_back(
-        {PakAssetKind::Texture,
+        {::tour::PakAssetKind::Texture,
          "gi/cubemaps/world_0.ktx2",
          std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(ktx0.data()), ktx0.size())});
     subs.push_back(
-        {PakAssetKind::Texture,
+        {::tour::PakAssetKind::Texture,
          "gi/cubemaps/world_1.ktx2",
          std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(ktx1.data()), ktx1.size())});
     subs.push_back(
-        {PakAssetKind::Gi,
+        {::tour::PakAssetKind::Gi,
          "gi/world.sggi",
          std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(sggi.data()), sggi.size())});
 
@@ -95,9 +95,9 @@ int main() {
                   std::memcmp(sggiSpan.data(), sggi.data(), sggiSpan.size()) == 0,
               "level.bytes-sggi");
         // Sub-blob kinds round-trip.
-        Check(lv.Find("scene")->kind == PakAssetKind::Scene, "level.kind-scene");
-        Check(lv.Find("gi/cubemaps/world_0.ktx2")->kind == PakAssetKind::Texture, "level.kind-row");
-        Check(lv.Find("gi/world.sggi")->kind == PakAssetKind::Gi, "level.kind-gi");
+        Check(lv.Find("scene")->kind == ::tour::PakAssetKind::Scene, "level.kind-scene");
+        Check(lv.Find("gi/cubemaps/world_0.ktx2")->kind == ::tour::PakAssetKind::Texture, "level.kind-row");
+        Check(lv.Find("gi/world.sggi")->kind == ::tour::PakAssetKind::Gi, "level.kind-gi");
     }
 
     // Fail-closed parses: bad magic, truncation, oversized sub-blob,
@@ -123,7 +123,7 @@ int main() {
         forge.insert(forge.end(), (const uint8_t*)&sklen, (const uint8_t*)&sklen + 4);
         uint32_t count = 1;
         forge.insert(forge.end(), (const uint8_t*)&count, (const uint8_t*)&count + 4);
-        uint32_t kind = static_cast<uint32_t>(PakAssetKind::Scene);
+        uint32_t kind = static_cast<uint32_t>(::tour::PakAssetKind::Scene);
         forge.insert(forge.end(), (const uint8_t*)&kind, (const uint8_t*)&kind + 4);
         uint32_t klen = 1;
         forge.insert(forge.end(), (const uint8_t*)&klen, (const uint8_t*)&klen + 4);
@@ -160,12 +160,12 @@ int main() {
     // levels/<name>.level (uncompressed: Payload() = the span), lists +
     // parses through the production reader.
     {
-        PakWriter writer;
-        Check(writer.AddBlob(PakAssetKind::Level, "levels/town.level", std::vector<uint8_t>(blob)),
+        ::tour::PakWriter writer;
+        Check(writer.AddBlob(::tour::PakAssetKind::Level, "levels/town.level", std::vector<uint8_t>(blob)),
               "level.pak-add");
         std::vector<uint8_t> image = writer.Finalize();
         std::string err;
-        auto reader = PakReader::Open(std::span<const uint8_t>(image), err);
+        auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(image), err);
         Check(reader.has_value(), "level.pak-open");
         if (!reader)
             return 1;

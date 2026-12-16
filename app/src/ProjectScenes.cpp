@@ -68,7 +68,7 @@ std::string HexId(uint64_t id) {
 // here, the staged uploads drained, surfaced as err + null).
 tour::WorldPage* DefaultPageLoader(tour::World& world,
                                    smvk::ResourceManager* ctx,
-                                   const smvk::PakReader& reader,
+                                   const tour::PakReader& reader,
                                    uint32_t sceneIndex,
                                    tour::TextureStreamer* streamer,
                                    std::shared_ptr<const tour::PakImage> imagePin,
@@ -105,9 +105,9 @@ ProjectScenes::ProjectScenes(ProjectRuntime& runtime, smvk::OverlayVfs& contentV
     //     those backends keeps ONE pak image per archive in memory
     //     whatever constructs first (the façade's cache gets them via
     //     AdoptPakBackend, so its reads serve through the same image).
-    std::map<std::string, std::shared_ptr<smvk::PakBackend>> mounted;
+    std::map<std::string, std::shared_ptr<tour::PakBackend>> mounted;
     for (const smvk::VfsMount& m : contentVfs.Mounts()) {
-        if (auto pb = std::dynamic_pointer_cast<smvk::PakBackend>(m.backend))
+        if (auto pb = std::dynamic_pointer_cast<tour::PakBackend>(m.backend))
             mounted.emplace(m.name, std::move(pb));
     }
     // (b) KICK parallel preloads for the rest (the runtime's own cache
@@ -121,7 +121,7 @@ ProjectScenes::ProjectScenes(ProjectRuntime& runtime, smvk::OverlayVfs& contentV
             continue;
         missing.push_back(pak);
     }
-    std::map<std::string, std::shared_ptr<smvk::PakBackend>> opened;
+    std::map<std::string, std::shared_ptr<tour::PakBackend>> opened;
     std::vector<std::future<PakPreload>> futures;
     for (const std::string& pak : missing)
         futures.push_back(KickPakPreload(runtime.PakPath(pak)));
@@ -139,7 +139,7 @@ ProjectScenes::ProjectScenes(ProjectRuntime& runtime, smvk::OverlayVfs& contentV
     //     failure poisons the layer (Valid() == false) but keeps
     //     mounting — the error names the pak.
     for (const std::string& pak : pakNames) {
-        std::shared_ptr<smvk::PakBackend> backend;
+        std::shared_ptr<tour::PakBackend> backend;
         if (auto it = mounted.find(pak); it != mounted.end())
             backend = it->second;
         else if (auto it = opened.find(pak); it != opened.end())
@@ -187,7 +187,7 @@ std::optional<ProjectScenes::SceneTarget> ProjectScenes::ResolveSceneTarget(uint
         return std::nullopt;
     }
     std::string perr;
-    std::shared_ptr<smvk::PakBackend> backend = m_runtime.OpenPak(record->pak, perr);
+    std::shared_ptr<tour::PakBackend> backend = m_runtime.OpenPak(record->pak, perr);
     if (!backend) {
         err = perr;
         return std::nullopt;
@@ -346,7 +346,7 @@ SceneHandle ProjectScenes::LoadInternal(tour::World& world,
     if (!target)
         return {};
     std::string perr;
-    std::shared_ptr<smvk::PakBackend> backend = m_runtime.OpenPak(target->pak, perr);
+    std::shared_ptr<tour::PakBackend> backend = m_runtime.OpenPak(target->pak, perr);
     if (!backend) {
         err = perr;
         return {};
@@ -354,7 +354,7 @@ SceneHandle ProjectScenes::LoadInternal(tour::World& world,
     // Load authored placements from the scene pak's non-VFS sidecar.
     // A malformed record fails the scene load before allocating a handle.
     std::vector<tour::ShapePlacement> placements;
-    if (const auto* entry = backend->Reader().Find(smvk::PakAssetKind::ShapePlacements,
+    if (const auto* entry = backend->Reader().Find(tour::PakAssetKind::ShapePlacements,
                                                    tour::kShapePlacementsPakPath)) {
         try {
             const auto payload = backend->Reader().Payload(*entry);

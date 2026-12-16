@@ -183,7 +183,7 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
     // toktx sidecars trusted at import) — transcode ONCE here to the
     // per-semantic BCn target and embed the transcoded bytes. The pak then
     // always ships GPU-ready payloads (the documented v4 contract, see
-    // pak.h's ParseTexturePayload note: "the embedded ktx is always
+    // pak.h's ::tour::ParseTexturePayload note: "the embedded ktx is always
     // GPU-ready (transcoded at cook)") — the runtime's retarget path
     // (LOD/texture promotion) never pays a synchronous transcode on the
     // render thread, and first load skips it too. Transcode/write-back
@@ -294,23 +294,23 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
                 }
             }
         }
-        meta.tailFirstMip = TextureStreamer::InitialResidentBase(
+        meta.tailFirstMip = ::tour::TextureStreamer::InitialResidentBase(
             std::max(1u, ktxTex->numLevels),
             std::max(std::max(1u, ktxTex->baseWidth),
                      ktxTex->numDimensions == 1 ? 1u : std::max(1u, ktxTex->baseHeight)),
             /*minResidentMips=*/2,
             /*dimCap=*/1024);
         ktxTexture2_Destroy(ktxTex);
-        haveDigest = BuildTextureDigest(meta, digestBytes);
+        haveDigest = ::tour::BuildTextureDigest(meta, digestBytes);
     }
-    r.blob = haveDigest ? BuildTexturePayloadV4(job.uri,
+    r.blob = haveDigest ? ::tour::BuildTexturePayloadV4(job.uri,
                                                 job.samp.magFilter,
                                                 job.samp.minFilter,
                                                 job.samp.wrapS,
                                                 job.samp.wrapT,
                                                 std::span<const uint8_t>(embedBytes, embedSize),
                                                 std::span<const uint8_t>(digestBytes))
-                        : BuildTexturePayload(job.uri,
+                        : ::tour::BuildTexturePayload(job.uri,
                                               job.samp.magFilter,
                                               job.samp.minFilter,
                                               job.samp.wrapS,
@@ -334,7 +334,7 @@ void PutSceneEnv(std::vector<uint8_t>& out, const ::tour::SceneEnv& e) {
     PutF32(out, e.volumetrics);
     PutStr(out, e.skyboxUri);
     // Fog quality tiers + the volumetric fog settings (::tour::SceneEnv — the
-    // App's pass seeds from the resolved env). Appended AFTER the v10
+    // ::tour::App's pass seeds from the resolved env). Appended AFTER the v10
     // record: older paks fail the reader loudly (the sanctioned break —
     // old format, no conversions).
     PutU32(out, uint32_t(e.fogQuality));
@@ -571,9 +571,9 @@ uint32_t SceneBlobIndex(const std::string& tocPath) {
 // Serialize
 // ---------------------------------------------------------------------------
 
-bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
+bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                        const std::vector<std::string>& sceneNames,
-                       PakWriter& writer,
+                       ::tour::PakWriter& writer,
                        WorldPageSerializeStats* stats,
                        std::string* err,
                        const std::string* excludeTextureVfsPaths,
@@ -624,7 +624,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     };
     // The trailing skin-section writer's static fallback (a null retained
     // upload writes count 0).
-    static const std::vector<PackedSkinInfluences> kEmptySkinStream{};
+    static const std::vector<::tour::PackedSkinInfluences> kEmptySkinStream{};
     for (size_t ci = 0; ci < clusters.size(); ++ci)
         if (!clusters[ci])
             return fail("null cluster #" + std::to_string(ci));
@@ -643,7 +643,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // path) with its LOD index — the runtime join reads the plan, never
     // a TOC string-prefix scan (the consolidated content architecture's
     // "resolve the ambiguity while cooking" contract).
-    std::vector<PakMeshPlanFamily> meshPlan;
+    std::vector<::tour::PakMeshPlanFamily> meshPlan;
     std::unordered_map<std::string, size_t> meshPlanFamilyIndex;
     const auto planRecordMesh = [&meshPlan, &meshPlanFamilyIndex](const std::string& uri) {
         const size_t hash = uri.find('#');
@@ -669,7 +669,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             meshPlan.emplace_back();
             meshPlan.back().familyPath = family;
         }
-        meshPlan[it->second].members.push_back(PakMeshPlanMember{uri, lodIndex});
+        meshPlan[it->second].members.push_back(::tour::PakMeshPlanMember{uri, lodIndex});
     };
     struct LocalMaps {
         std::unordered_map<uint32_t, uint32_t> mesh, mat, light, camera, decal;
@@ -684,9 +684,9 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     std::vector<tour::WorldManifestRow> worldManifest;
     worldManifest.reserve(clusters.size());
 
-    // COOKED STATIC-CULL BVH pre-pass (WorldPage::cookedStaticBvh): every
+    // COOKED STATIC-CULL BVH pre-pass (::tour::WorldPage::cookedStaticBvh): every
     // mesh's LOCAL-space AABB by URI (from the retained uploads the blob
-    // writes — the runtime StaticMesh.geometry aabb is a bit-exact copy,
+    // writes — the runtime ::tour::StaticMesh.geometry aabb is a bit-exact copy,
     // which the adoption-guard hash depends on), the LOD-family map
     // (uri before '#', the mesh plan's family split) so the tree bakes
     // FAMILY-UNION bounds like the runtime rebuild, and per-cluster
@@ -703,18 +703,18 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             return hash == std::string::npos ? uri : uri.substr(0, hash);
         };
         for (size_t bci = 0; bci < clusters.size(); ++bci) {
-            const WorldPage& bcluster = *clusters[bci];
-            std::vector<WorldPageStaticMeshHandle> bhandles;
+            const ::tour::WorldPage& bcluster = *clusters[bci];
+            std::vector<::tour::WorldPageStaticMeshHandle> bhandles;
             // constcast: Pool::forEachHandle is non-const (historic).
-            const_cast<WorldPage&>(bcluster).staticMeshes.forEachHandle(
-                [&](WorldPageStaticMeshHandle h) { bhandles.push_back(h); });
+            const_cast<::tour::WorldPage&>(bcluster).staticMeshes.forEachHandle(
+                [&](::tour::WorldPageStaticMeshHandle h) { bhandles.push_back(h); });
             for (const auto h : bhandles) {
                 std::string uri = bcluster.GetMeshUri(h).Str();
                 if (uri.empty())
                     uri = "<cluster-local>#mesh." + std::to_string(h.index());
                 bvhUriByPoolIndex[bci].emplace(h.index(), uri);
-                const MeshData* upload = bcluster.GetRetainedUpload(h);
-                const StaticMesh* mesh = const_cast<WorldPage&>(bcluster).staticMeshes.get(h);
+                const ::tour::MeshData* upload = bcluster.GetRetainedUpload(h);
+                const ::tour::StaticMesh* mesh = const_cast<::tour::WorldPage&>(bcluster).staticMeshes.get(h);
                 if (!upload && !mesh)
                     continue; // stale pool entry: the mesh pass below fails loudly
                 BvhMeshAabb a;
@@ -732,16 +732,16 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     }
 
     for (size_t ci = 0; ci < clusters.size(); ++ci) {
-        const WorldPage& cluster = *clusters[ci];
+        const ::tour::WorldPage& cluster = *clusters[ci];
         LocalMaps& local = locals[ci];
 
         // --- Meshes (pool index order via forEachHandle) ---------------------
-        std::vector<WorldPageStaticMeshHandle> meshHandles;
+        std::vector<::tour::WorldPageStaticMeshHandle> meshHandles;
         {
             // const_cast: Pool::forEachHandle is non-const (historic). It does
             // not mutate when the functor only reads.
-            const_cast<WorldPage&>(cluster).staticMeshes.forEachHandle(
-                [&](WorldPageStaticMeshHandle h) { meshHandles.push_back(h); });
+            const_cast<::tour::WorldPage&>(cluster).staticMeshes.forEachHandle(
+                [&](::tour::WorldPageStaticMeshHandle h) { meshHandles.push_back(h); });
         }
         std::vector<std::string> meshUris;
         meshUris.reserve(meshHandles.size());
@@ -760,20 +760,20 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             meshIdByUri[uri] = pakId;
             local.mesh[h.index()] = pakId;
 
-            const StaticMesh* mesh = const_cast<WorldPage&>(cluster).staticMeshes.get(h);
+            const ::tour::StaticMesh* mesh = const_cast<::tour::WorldPage&>(cluster).staticMeshes.get(h);
             if (!mesh)
                 return fail("stale mesh handle in pool");
             // Full vertex/index payloads only exist when the cluster was
-            // imported with retained uploads (cooker path). Runtime clusters
+            // imported with retained uploads (cooker path). ::tour::config::Runtime clusters
             // hold GPU-side allocations only and cannot be serialized.
-            const MeshData* upload = cluster.GetRetainedUpload(h);
+            const ::tour::MeshData* upload = cluster.GetRetainedUpload(h);
             if (!upload)
                 return fail("no retained upload for mesh: " + uri +
-                            " (import with WorldPage::SetRetainUploads(true) to cook paks)");
+                            " (import with ::tour::WorldPage::SetRetainUploads(true) to cook paks)");
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
-            const Geometry& g = mesh->geometry;
+            const ::tour::Geometry& g = mesh->geometry;
             // NOTE: the GPU-side allocation (VMA offsets, firstIndex/baseVertex)
             // is session-local and never stored. The source vertex/index arrays,
             // AABB/sphere and topology are persisted; the upload path rebuilds
@@ -781,7 +781,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             PutU32(blob, static_cast<uint32_t>(upload->vertices.size()));
             PutU32(blob, static_cast<uint32_t>(upload->indices.size()));
             PutU32(blob, static_cast<uint32_t>(upload->surfaces.size()));
-            for (const Surface& s : upload->surfaces) {
+            for (const ::tour::Surface& s : upload->surfaces) {
                 PutU32(blob, s.firstIndex);
                 PutU32(blob, s.indexCount);
                 PutI32(blob, s.baseVertex);
@@ -822,8 +822,8 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 PutF32(blob, xf.w);
             }
             // Payload: PACKED SoA STREAMS (v5) — the exact GPU heap layout
-            // (PackedVertexPosition[] + PackedVertexShading[16B] +
-            // PackedVertexLightmap[8B, OPTIONAL] + u32[]), one layout marker +
+            // (::tour::PackedVertexPosition[] + ::tour::PackedVertexShading[16B] +
+            // ::tour::PackedVertexLightmap[8B, OPTIONAL] + u32[]), one layout marker +
             // blob-relative offsets. Stored UNCOMPRESSED (AddBlob flag below)
             // so the payload bytes are direct pak-image subspans and the
             // loader stages them with pure offset math (no AoS parse, no
@@ -832,17 +832,17 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // repack); marker-1 blobs (the interleaved 24-byte shading)
             // fail closed on load — recook from zero per the no-conversion
             // policy.
-            static_assert(sizeof(PackedVertexPosition) == 12,
-                          "PackedVertexPosition layout changed");
-            static_assert(sizeof(PackedVertexShading) == 16, "PackedVertexShading layout changed");
-            static_assert(sizeof(PackedVertexLightmap) == 8, "PackedVertexLightmap layout changed");
+            static_assert(sizeof(::tour::PackedVertexPosition) == 12,
+                          "::tour::PackedVertexPosition layout changed");
+            static_assert(sizeof(::tour::PackedVertexShading) == 16, "::tour::PackedVertexShading layout changed");
+            static_assert(sizeof(::tour::PackedVertexLightmap) == 8, "::tour::PackedVertexLightmap layout changed");
             static_assert(sizeof(uint32_t) == 4, "index stream layout changed");
-            std::vector<PackedVertexPosition> positions(upload->vertices.size());
-            std::vector<PackedVertexShading> shading(upload->vertices.size());
-            std::vector<PackedVertexLightmap> lightmap(upload->vertices.size());
+            std::vector<::tour::PackedVertexPosition> positions(upload->vertices.size());
+            std::vector<::tour::PackedVertexShading> shading(upload->vertices.size());
+            std::vector<::tour::PackedVertexLightmap> lightmap(upload->vertices.size());
             bool charted = false;
             for (size_t v = 0; v < upload->vertices.size(); ++v) {
-                PackMeshVertex(upload->vertices[v], positions[v], shading[v], lightmap[v]);
+                ::tour::PackMeshVertex(upload->vertices[v], positions[v], shading[v], lightmap[v]);
                 if (upload->vertices[v].chartId != 0xFFFFFFFFu)
                     charted = true;
             }
@@ -851,16 +851,16 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // written below (+32) — blob.size() here is header + marker only.
             const uint64_t posOff = AlignUp16(blob.size() + 32);
             PutU64(blob, posOff);
-            const uint64_t shadeOff = posOff + positions.size() * sizeof(PackedVertexPosition);
+            const uint64_t shadeOff = posOff + positions.size() * sizeof(::tour::PackedVertexPosition);
             PutU64(blob, shadeOff);
             // The OPTIONAL lightmap stream: its section exists only for
             // charted meshes (lmOff != 0); uncharted meshes store 0 and the
             // loader skips the lightmap carve entirely.
             const uint64_t lmOff =
-                charted ? shadeOff + shading.size() * sizeof(PackedVertexShading) : 0;
+                charted ? shadeOff + shading.size() * sizeof(::tour::PackedVertexShading) : 0;
             PutU64(blob, lmOff);
             const uint64_t idxOff =
-                (charted ? lmOff : shadeOff + shading.size() * sizeof(PackedVertexShading));
+                (charted ? lmOff : shadeOff + shading.size() * sizeof(::tour::PackedVertexShading));
             PutU64(blob, idxOff);
             {
                 const size_t padA = size_t(posOff) - blob.size();
@@ -868,16 +868,16 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 blob.insert(blob.end(),
                             reinterpret_cast<const uint8_t*>(positions.data()),
                             reinterpret_cast<const uint8_t*>(positions.data()) +
-                                positions.size() * sizeof(PackedVertexPosition));
+                                positions.size() * sizeof(::tour::PackedVertexPosition));
                 blob.insert(blob.end(),
                             reinterpret_cast<const uint8_t*>(shading.data()),
                             reinterpret_cast<const uint8_t*>(shading.data()) +
-                                shading.size() * sizeof(PackedVertexShading));
+                                shading.size() * sizeof(::tour::PackedVertexShading));
                 if (charted)
                     blob.insert(blob.end(),
                                 reinterpret_cast<const uint8_t*>(lightmap.data()),
                                 reinterpret_cast<const uint8_t*>(lightmap.data()) +
-                                    lightmap.size() * sizeof(PackedVertexLightmap));
+                                    lightmap.size() * sizeof(::tour::PackedVertexLightmap));
                 blob.insert(blob.end(),
                             reinterpret_cast<const uint8_t*>(upload->indices.data()),
                             reinterpret_cast<const uint8_t*>(upload->indices.data()) +
@@ -920,21 +920,21 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 }
             }
             // Trailing skin-stream section (the Northlight data path): u32
-            // count + count * 8 raw PackedSkinInfluences bytes (mesh.h binding 2: RGBA8
+            // count + count * 8 raw ::tour::PackedSkinInfluences bytes (mesh.h binding 2: RGBA8
             // joint ids + RGBA8 weights, top-4 normalized). ALWAYS written
             // (possibly count 0) so the layout is uniform; the LOAD side
             // accepts an absent section (pre-skin paks) as a static mesh.
             // The stream rides the retained upload (the import post pass
             // fills it - GltfToSceneImporter::BuildSkinData).
             {
-                const MeshData* up = cluster.GetRetainedUpload(h);
-                const std::vector<PackedSkinInfluences>& skin = up ? up->skin : kEmptySkinStream;
+                const ::tour::MeshData* up = cluster.GetRetainedUpload(h);
+                const std::vector<::tour::PackedSkinInfluences>& skin = up ? up->skin : kEmptySkinStream;
                 PutU32(blob, static_cast<uint32_t>(skin.size()));
                 if (!skin.empty())
                     blob.insert(blob.end(),
                                 reinterpret_cast<const uint8_t*>(skin.data()),
                                 reinterpret_cast<const uint8_t*>(skin.data()) +
-                                    skin.size() * sizeof(PackedSkinInfluences));
+                                    skin.size() * sizeof(::tour::PackedSkinInfluences));
             }
             // Trailing impostor-proxy section (sparse: only a small subset of
             // static meshes carry a baked six-view depth proxy). Written ONLY
@@ -960,16 +960,16 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // v4 fast-load layout: packed-SoA mesh streams stored uncompressed
             // (direct pak-image subspans; see the payload section above).
             // Raises the pak version so older readers reject at Open.
-            if (!writer.AddBlob(PakAssetKind::Mesh, uri, std::move(blob), true))
+            if (!writer.AddBlob(::tour::PakAssetKind::Mesh, uri, std::move(blob), true))
                 return fail("invalid mesh uri: " + uri);
             // SMP8: the just-written blob joins the pak's mesh plan.
             planRecordMesh(uri);
         }
 
         // --- Materials ---------------------------------------------------------
-        std::vector<WorldPageMaterialHandle> matHandles;
-        const_cast<WorldPage&>(cluster).materials.forEachHandle(
-            [&](WorldPageMaterialHandle h) { matHandles.push_back(h); });
+        std::vector<::tour::WorldPageMaterialHandle> matHandles;
+        const_cast<::tour::WorldPage&>(cluster).materials.forEachHandle(
+            [&](::tour::WorldPageMaterialHandle h) { matHandles.push_back(h); });
         std::vector<std::string> matUris;
         matUris.reserve(matHandles.size());
 
@@ -1006,15 +1006,15 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             matIdByUri[uri] = pakId;
             local.mat[h.index()] = pakId;
 
-            const Material* mat = const_cast<WorldPage&>(cluster).materials.get(h);
+            const ::tour::Material* mat = const_cast<::tour::WorldPage&>(cluster).materials.get(h);
             if (!mat)
                 return fail("stale material handle in pool");
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
-            static_assert(sizeof(MaterialValues) == 128, "MaterialValues layout changed");
+            static_assert(sizeof(::tour::MaterialValues) == 128, "::tour::MaterialValues layout changed");
             const uint8_t* mv = reinterpret_cast<const uint8_t*>(&mat->values);
-            blob.insert(blob.end(), mv, mv + sizeof(MaterialValues));
+            blob.insert(blob.end(), mv, mv + sizeof(::tour::MaterialValues));
             PutU32(blob, static_cast<uint32_t>(mat->shadingModel));
             PutU32(blob, static_cast<uint32_t>(mat->alphaMode));
             PutF32(blob, mat->alphaCutoff);
@@ -1032,10 +1032,10 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // Trailing field (appended after the texture URIs so older
             // readers stop cleanly before it; pre-flag paks read as casting).
             PutU32(blob, mat->castsShadows ? 1u : 0u);
-            // Trailing shader-LOD policy (see ShaderLodPolicy): per-material
+            // Trailing shader-LOD policy (see ::tour::ShaderLodPolicy): per-material
             // far-level shading program. Same convention — appended last.
             PutU32(blob, mat->shaderLod.allowFarVertexLit ? 1u : 0u);
-            // Trailing far-quality spec (see ShaderLodQuality): the quality
+            // Trailing far-quality spec (see ::tour::ShaderLodQuality): the quality
             // switches for farthest levels that stay on the lit program.
             PutU32(blob, mat->shaderLod.farQuality.specular ? 1u : 0u);
             PutU32(blob, mat->shaderLod.farQuality.normalMap ? 1u : 0u);
@@ -1044,7 +1044,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // Never serialize a session-local RHI index as a portable slot.
             PutStr(blob, texUriForRhi(mat->values.textures2[1]));
 
-            if (!writer.AddBlob(PakAssetKind::Material, uri, std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Material, uri, std::move(blob)))
                 return fail("invalid material uri: " + uri);
         }
 
@@ -1057,7 +1057,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
         std::vector<TexCookJob> texCooks;
         for (const auto& [uri, rhi] : cluster.ListTextureUris()) {
             (void)rhi;
-            // TextureBlob TOC path = the file part (VFS path) so PakBackend can
+            // TextureBlob TOC path = the file part (VFS path) so ::tour::PakBackend can
             // serve the .ktx2 bytes through the VFS overlay.
             const std::string filePart = AssetFilePart(uri);
             if (textureExcluded(filePart)) {
@@ -1097,15 +1097,15 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 // addressing into the pak image); legacy payloads follow the
                 // writer's compression setting as before.
                 if (!writer.AddBlob(
-                        PakAssetKind::Texture, res.filePart, std::move(res.blob), res.digested))
+                        ::tour::PakAssetKind::Texture, res.filePart, std::move(res.blob), res.digested))
                     return fail("invalid texture path: " + res.filePart);
             }
         }
 
         // --- Lights (one blob per cooked light, URI-keyed like meshes) --------
-        std::vector<WorldPageLightHandle> lightHandles;
-        const_cast<WorldPage&>(cluster).lights.forEachHandle(
-            [&](WorldPageLightHandle h) { lightHandles.push_back(h); });
+        std::vector<::tour::WorldPageLightHandle> lightHandles;
+        const_cast<::tour::WorldPage&>(cluster).lights.forEachHandle(
+            [&](::tour::WorldPageLightHandle h) { lightHandles.push_back(h); });
         for (uint32_t k = 0; k < lightHandles.size(); ++k) {
             const auto h = lightHandles[k];
             std::string uri = cluster.GetLightUri(h).Str();
@@ -1120,7 +1120,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             lightIdByUri[uri] = pakId;
             local.light[h.index()] = pakId;
 
-            const ::tour::SceneLight* l = const_cast<WorldPage&>(cluster).lights.get(h);
+            const ::tour::SceneLight* l = const_cast<::tour::WorldPage&>(cluster).lights.get(h);
             if (!l)
                 return fail("stale light handle in pool");
 
@@ -1146,17 +1146,17 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             PutF32(blob, l->functionScale);
             PutU32(blob, l->layerMask);
 
-            if (!writer.AddBlob(PakAssetKind::Light, uri, std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Light, uri, std::move(blob)))
                 return fail("invalid light uri: " + uri);
         }
 
         // --- Cameras (one blob per authored camera, URI-keyed like lights) --
-        std::vector<WorldPageCameraHandle> cameraHandles;
+        std::vector<::tour::WorldPageCameraHandle> cameraHandles;
         {
             // const_cast: Pool::forEachHandle is non-const (historic). It does
             // not mutate when the functor only reads.
-            const_cast<WorldPage&>(cluster).cameras.forEachHandle(
-                [&](WorldPageCameraHandle h) { cameraHandles.push_back(h); });
+            const_cast<::tour::WorldPage&>(cluster).cameras.forEachHandle(
+                [&](::tour::WorldPageCameraHandle h) { cameraHandles.push_back(h); });
         }
         for (uint32_t k = 0; k < cameraHandles.size(); ++k) {
             const auto h = cameraHandles[k];
@@ -1172,7 +1172,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             camIdByUri[uri] = pakId;
             local.camera[h.index()] = pakId;
 
-            const ::tour::SceneCamera* c = const_cast<WorldPage&>(cluster).cameras.get(h);
+            const ::tour::SceneCamera* c = const_cast<::tour::WorldPage&>(cluster).cameras.get(h);
             if (!c)
                 return fail("stale camera handle in pool");
 
@@ -1185,7 +1185,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             PutF32(blob, c->farClip);
             PutStr(blob, c->name);
 
-            if (!writer.AddBlob(PakAssetKind::Camera, uri, std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Camera, uri, std::move(blob)))
                 return fail("invalid camera uri: " + uri);
         }
 
@@ -1193,10 +1193,10 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
         // lights). The look only — the shape rides the node transform and
         // travels in the Scene blob's decal links section (see below).
         {
-            std::vector<WorldPageDecalHandle> decalHandles;
+            std::vector<::tour::WorldPageDecalHandle> decalHandles;
             // constcast: Pool::forEachHandle is non-const (historic).
-            const_cast<WorldPage&>(cluster).decals.forEachHandle(
-                [&](WorldPageDecalHandle h) { decalHandles.push_back(h); });
+            const_cast<::tour::WorldPage&>(cluster).decals.forEachHandle(
+                [&](::tour::WorldPageDecalHandle h) { decalHandles.push_back(h); });
             for (uint32_t k = 0; k < decalHandles.size(); ++k) {
                 const auto h = decalHandles[k];
                 std::string uri = cluster.GetDecalUri(h).Str();
@@ -1211,7 +1211,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 decalIdByUri[uri] = pakId;
                 local.decal[h.index()] = pakId;
 
-                const ::tour::SceneDecal* d = const_cast<WorldPage&>(cluster).decals.get(h);
+                const ::tour::SceneDecal* d = const_cast<::tour::WorldPage&>(cluster).decals.get(h);
                 if (!d)
                     return fail("stale decal handle in pool");
 
@@ -1228,7 +1228,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 PutU32(blob, d->seed);
                 PutStr(blob, d->name);
 
-                if (!writer.AddBlob(PakAssetKind::Decal, uri, std::move(blob)))
+                if (!writer.AddBlob(::tour::PakAssetKind::Decal, uri, std::move(blob)))
                     return fail("invalid decal uri: " + uri);
             }
         }
@@ -1406,7 +1406,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 putFlagBytes(scene.noLightmap);
             }
             // Trailing cooked-lights section (v4; v3 blobs end above).
-            // Definitions are PakAssetKind::Light blobs; this section carries
+            // Definitions are ::tour::PakAssetKind::Light blobs; this section carries
             // only the node links as (node, lightPakId) pairs in node order —
             // the same pak-id indirection meshPairs/matPairs use. Always
             // written (possibly empty) so the layout is uniform; v3 paks end
@@ -1451,7 +1451,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 putFlagBytes(scene.hidden);
             }
             // Per-node camera links (v8; v7 blobs end after visibility).
-            // Definitions are PakAssetKind::Camera blobs; this section
+            // Definitions are ::tour::PakAssetKind::Camera blobs; this section
             // carries only the node links as (node, camPakId) pairs in node
             // order — the same pak-id indirection the lights section uses.
             // Always written (possibly empty) so the layout is uniform.
@@ -1514,7 +1514,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 PutSceneRenderSettings(blob, scene.renderSettings);
             }
             // Default camera (v10; v9 blobs end after the env section): the
-            // authored camera node the runtime App spawns at (world settings'
+            // authored camera node the runtime ::tour::App spawns at (world settings'
             // typed camera.default field — see ::tour::TransformHierarchy::defaultCameraNode).
             // One u32 node id, cluster-DENSE through the map (UINT32_MAX =
             // none). Always written so the layout is uniform; old readers
@@ -1527,7 +1527,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                            : UINT32_MAX);
             }
             // Per-node decal links (v11; v10 blobs end after the default
-            // camera). Definitions are PakAssetKind::Decal blobs; this
+            // camera). Definitions are ::tour::PakAssetKind::Decal blobs; this
             // section carries only the node links as (node, decalPakId)
             // pairs in node order — the same pak-id indirection the lights/
             // cameras sections use. Always written (possibly empty) so the
@@ -1594,13 +1594,13 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutU32(blob, row->volume.enabled ? 1u : 0u);
                 }
             }
-            // WorldPage skeleton (v14; v13 blobs end after the env-volume
+            // ::tour::WorldPage skeleton (v14; v13 blobs end after the env-volume
             // settings): u32 hasSkeleton + (u32 jointCount + cluster node id
             // per joint + 16 floats per inverseBind + u32 root). Always
             // written (possibly hasSkeleton 0) so the layout is uniform; the
             // LOAD side accepts an absent section (pre-skin paks) as no
             // skeleton. The Skeleton's joint table is what the per-mesh
-            // PackedSkinInfluences streams (the mesh blob's trailing skin section)
+            // ::tour::PackedSkinInfluences streams (the mesh blob's trailing skin section)
             // index. Joint ids + root are cluster node SLOTS — they go
             // through the compaction map like every other node reference
             // (a joint on a retired slot fails the cook loudly: a skinned
@@ -1608,7 +1608,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             {
                 PutU32(blob, cluster.hasSkeleton ? 1u : 0u);
                 if (cluster.hasSkeleton) {
-                    const smvk::touranim::Skeleton& sk = cluster.skeleton;
+                    const tour::Skeleton& sk = cluster.skeleton;
                     for (uint32_t j : sk.joints)
                         if (j >= slotToDense.size() || slotToDense[j] == UINT32_MAX)
                             return fail("cluster skeleton joint references retired node slot " +
@@ -1832,11 +1832,11 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutU32(blob, b.sensor ? 1u : 0u);
                 }
             }
-            // STATIC-CULL BVH section (WorldPage::cookedStaticBvh): the
+            // STATIC-CULL BVH section (::tour::WorldPage::cookedStaticBvh): the
             // frustum-cull tree over this scene's STATIC mesh rows, baked
-            // over LOD-family-union world AABBs. The World ADOPTS it at
+            // over LOD-family-union world AABBs. The ::tour::World ADOPTS it at
             // resolve time instead of rebuilding when the adoption-guard
-            // hash matches (World::AdoptCookedStaticBvh): the hash folds
+            // hash matches (::tour::World::AdoptCookedStaticBvh): the hash folds
             // the dense parents + local-transform bytes this writer just
             // emitted plus the static rows' (dense node, base-mesh local
             // AABB) bytes — exactly what the loaded scene recovers
@@ -1891,7 +1891,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                         return fail("scene mesh row references unknown pool mesh (static bvh)");
                     const std::string& uri = uriIt->second;
                     // BASE mesh local AABB — the hash's row input (the
-                    // runtime folds the same row's StaticMesh.geometry).
+                    // runtime folds the same row's ::tour::StaticMesh.geometry).
                     const auto baseIt = bvhAabbByUri.find(uri);
                     if (baseIt == bvhAabbByUri.end())
                         return fail("static bvh aabb missing for " + uri);
@@ -1905,7 +1905,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                         return fail("static bvh family bounds missing for " + uri);
                     const glm::vec3& lmn = famIt->second.first;
                     const glm::vec3& lmx = famIt->second.second;
-                    // World AABB: 8 corners under the node's global
+                    // ::tour::World AABB: 8 corners under the node's global
                     // transform (conservative under rotation/scale).
                     const glm::mat4& model = scene.globalTransform[row.node];
                     ::tour::Aabb world = ::tour::Aabb::empty();
@@ -1957,7 +1957,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 if (lb::Build(leafInputs, nodeCount, stateHash, bakedLeaves)) {
                     auto leafBytes = lb::Pack(bakedLeaves);
                     if (leafBytes.empty() ||
-                        !writer.AddBlob(PakAssetKind::Plan, lb::Path(SceneTocPath(ci, multi)),
+                        !writer.AddBlob(::tour::PakAssetKind::Plan, lb::Path(SceneTocPath(ci, multi)),
                                         std::move(leafBytes)))
                         return fail("static leaf bake serialize failed");
                 } else {
@@ -2000,7 +2000,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                     PutF32(blob, rec.scale.z);
                 }
             }
-            if (!writer.AddBlob(PakAssetKind::Scene, SceneTocPath(ci, multi), std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Scene, SceneTocPath(ci, multi), std::move(blob)))
                 return fail("scene blob rejected");
             if (stats)
                 stats->nodes += nodeCount;
@@ -2012,7 +2012,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
             // passes {}), so index it defensively.
             const std::string sceneName = ci < sceneNames.size() ? sceneNames[ci] : std::string();
             tour::WorldManifestRow ms;
-            ms.contentHash = PakHashPath(sceneName);
+            ms.contentHash = ::tour::PakHashPath(sceneName);
             ms.aabbMin = sceneBounds.mn;
             ms.aabbMax = sceneBounds.mx;
             ms.nodes = nodeCount;
@@ -2026,7 +2026,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
                 const auto h = cluster.staticMeshes.getHandle(row.mesh);
                 if (!h.valid())
                     continue;
-                if (const StaticMesh* m = cluster.staticMeshes.get(h)) {
+                if (const ::tour::StaticMesh* m = cluster.staticMeshes.get(h)) {
                     vertexCount += m->geometry.vertexCount;
                     indexBytes += uint64_t(m->geometry.indexCount) * 4u;
                 }
@@ -2043,7 +2043,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // the table) so the runtime never falls back to a TOC scan.
     if (!worldManifest.empty()) {
         if (!writer.AddBlob(
-                PakAssetKind::WorldManifest,
+                ::tour::PakAssetKind::WorldManifest,
                 tour::kPakWorldManifestPath,
                 tour::WriteWorldManifestBlob(worldManifest.data(), worldManifest.size())))
             return fail("world manifest blob rejected");
@@ -2057,7 +2057,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // skew - recook).
     if (schemaCount > 0) {
         if (!writer.AddBlob(
-                PakAssetKind::Schema,
+                ::tour::PakAssetKind::Schema,
                 kPakSchemaRegistryPath,
                 WriteSchemaRegistryBlob(std::vector<NodeSchema>(schemas, schemas + schemaCount))))
             return fail("schema registry blob rejected");
@@ -2069,7 +2069,7 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // a plan fails the AssetStore's family acquire loudly (a version
     // skew between the catalog and the cooked content - recook).
     if (!meshPlan.empty()) {
-        if (!writer.AddBlob(PakAssetKind::Plan, kPakMeshPlanPath, WriteMeshPlanBlob(meshPlan)))
+        if (!writer.AddBlob(::tour::PakAssetKind::Plan, ::tour::kPakMeshPlanPath, ::tour::WriteMeshPlanBlob(meshPlan)))
             return fail("mesh plan blob rejected");
     }
 
@@ -2078,13 +2078,13 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     // binding per kind for now (first wins + warn); the blob simply
     // lists what the cook registered.
     {
-        std::vector<GiBinding> unionBindings;
-        for (const WorldPage* cp : clusters) {
-            for (const GiBinding& b : cp->giBindings) {
+        std::vector<::tour::GiBinding> unionBindings;
+        for (const ::tour::WorldPage* cp : clusters) {
+            for (const ::tour::GiBinding& b : cp->giBindings) {
                 if (b.name.empty())
                     continue;
                 bool seen = false;
-                for (const GiBinding& u : unionBindings)
+                for (const ::tour::GiBinding& u : unionBindings)
                     if (u.kind == b.kind && u.name == b.name) {
                         seen = true;
                         break;
@@ -2096,11 +2096,11 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
         if (!unionBindings.empty()) {
             std::vector<uint8_t> blob;
             PutU32(blob, static_cast<uint32_t>(unionBindings.size()));
-            for (const GiBinding& b : unionBindings) {
+            for (const ::tour::GiBinding& b : unionBindings) {
                 PutU32(blob, static_cast<uint32_t>(b.kind));
                 PutStr(blob, b.name);
             }
-            if (!writer.AddBlob(PakAssetKind::Gi, "<cluster-local>#gi", std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Gi, "<cluster-local>#gi", std::move(blob)))
                 return fail("gi registry blob rejected");
             if (stats)
                 stats->giBindings = static_cast<uint32_t>(unionBindings.size());
@@ -2118,8 +2118,8 @@ bool SerializeClusters(const std::vector<const WorldPage*>& clusters,
     return true;
 }
 
-bool SerializeCluster(const WorldPage& cluster,
-                      PakWriter& writer,
+bool SerializeCluster(const ::tour::WorldPage& cluster,
+                      ::tour::PakWriter& writer,
                       WorldPageSerializeStats* stats,
                       std::string* err,
                       const NodeSchema* schemas,
@@ -2140,11 +2140,11 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     std::string& nameOut,
                     const SceneLinkMaps* maps,
                     std::string& err,
-                    smvk::touranim::Skeleton* skeletonOut,
+                    tour::Skeleton* skeletonOut,
                     bool* hasSkeletonOut,
                     bool wantNodeNames,
                     CookedStaticBvhOut* cookedStaticBvhOut,
-                    std::vector<WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut) {
+                    std::vector<::tour::WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut) {
     auto fail = [&](const std::string& msg) {
         err = msg;
         return false;
@@ -2327,7 +2327,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             if (maps && maps->lights) {
                 if (pakId >= maps->lights->size())
                     return fail("bad scene light mapping");
-                const WorldPageLightHandle h = (*maps->lights)[pakId];
+                const ::tour::WorldPageLightHandle h = (*maps->lights)[pakId];
                 if (!h.valid())
                     return fail("scene references invalid light pak id");
                 scene.tables.lights.push_back(::tour::LightRow{node, h.index()});
@@ -2386,7 +2386,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 if (maps && maps->cameras) {
                     if (pakId >= maps->cameras->size())
                         return fail("bad scene camera mapping");
-                    const WorldPageCameraHandle h = (*maps->cameras)[pakId];
+                    const ::tour::WorldPageCameraHandle h = (*maps->cameras)[pakId];
                     if (!h.valid())
                         return fail("scene references invalid camera pak id");
                     scene.tables.cameras.push_back(::tour::CameraRow{node, h.index()});
@@ -2435,7 +2435,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             scene.defaultRenderSettings = rs;
             scene.hasRenderSettings = renderFlag != 0;
         }
-        // Default camera (v10): the authored camera node the runtime App
+        // Default camera (v10): the authored camera node the runtime ::tour::App
         // spawns at (see the writer above). v9 blobs end after the env
         // section — defaultCameraNode stays UINT32_MAX (no default).
         if (c.off < c.img.size()) {
@@ -2462,7 +2462,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 if (maps && maps->decals) {
                     if (pakId >= maps->decals->size())
                         return fail("bad scene decal mapping");
-                    const WorldPageDecalHandle h = (*maps->decals)[pakId];
+                    const ::tour::WorldPageDecalHandle h = (*maps->decals)[pakId];
                     if (!h.valid())
                         return fail("scene references invalid decal pak id");
                     scene.tables.decals.push_back(::tour::DecalRow{node, h.index()});
@@ -2508,7 +2508,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             if (!c.ok)
                 return fail("truncated scene env-volume section");
         }
-        // WorldPage skeleton (v14; v13 blobs end after the env-volume
+        // ::tour::WorldPage skeleton (v14; v13 blobs end after the env-volume
         // settings): u32 hasSkeleton + (u32 jointCount + cluster node id
         // per joint + 16 floats per inverseBind + u32 root). ABSENT =
         // a pre-skin pak (no skeleton); present must end the blob
@@ -2523,7 +2523,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     // section + skip (the real load - DeserializeCluster -
                     // parses it with the out-params). Hard-failing here
                     // made every pak listing reject skinned paks.
-                    smvk::touranim::Skeleton skip{};
+                    tour::Skeleton skip{};
                     const uint32_t jointCount = c.u32();
                     if (!c.ok || jointCount > 4096)
                         return fail("bad scene skeleton joint count");
@@ -2539,7 +2539,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                     if (!c.ok)
                         return fail("truncated scene skeleton skip");
                 } else {
-                    smvk::touranim::Skeleton& sk = *skeletonOut;
+                    tour::Skeleton& sk = *skeletonOut;
                     const uint32_t jointCount = c.u32();
                     if (!c.ok || jointCount > 4096)
                         return fail("bad scene skeleton joint count");
@@ -2789,11 +2789,11 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
                 scene.tables.physicsBodies.push_back({node, b});
             }
         }
-        // STATIC-CULL BVH section (WorldPage::cookedStaticBvh; the writer's
+        // STATIC-CULL BVH section (::tour::WorldPage::cookedStaticBvh; the writer's
         // mirror — see the serialize side for the framing): u32 payloadLen
         // + payload (the Engine/Utils/bvh.h wire format, prim node ids =
         // THIS scene's dense slots) + u32 bakedNodeCount + u64 stateHash
-        // (the adoption guard). Missing == pre-section pak (the World
+        // (the adoption guard). Missing == pre-section pak (the ::tour::World
         // rebuilds; absent-tolerant like the v20+ siblings); present must
         // end the blob exactly. cookedStaticBvhOut == null validates and
         // skips (listers/tools).
@@ -2842,7 +2842,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
             if (!c.ok || count > nodeCount)
                 return fail("bad scene hierarchy-instance section");
             for (uint32_t i = 0; i < count; ++i) {
-                WorldPage::HierarchyInstanceRecord rec{};
+                ::tour::WorldPage::HierarchyInstanceRecord rec{};
                 rec.hierarchyStart = c.u32();
                 rec.hierarchyCount = c.u32();
                 rec.translate.x = c.f32();
@@ -2886,10 +2886,10 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
 
 namespace {
 // Scene blobs in index order ("#scene" first, then "#scene.N").
-std::vector<const PakTocEntry*> OrderedSceneEntries(const PakReader& reader) {
-    auto sceneEntries = reader.BlobsOfKind(PakAssetKind::Scene);
+std::vector<const ::tour::PakTocEntry*> OrderedSceneEntries(const ::tour::PakReader& reader) {
+    auto sceneEntries = reader.BlobsOfKind(::tour::PakAssetKind::Scene);
     std::sort(
-        sceneEntries.begin(), sceneEntries.end(), [](const PakTocEntry* a, const PakTocEntry* b) {
+        sceneEntries.begin(), sceneEntries.end(), [](const ::tour::PakTocEntry* a, const ::tour::PakTocEntry* b) {
             const uint32_t ia = SceneBlobIndex(a->path);
             const uint32_t ib = SceneBlobIndex(b->path);
             if (ia != ib)
@@ -2905,7 +2905,7 @@ std::vector<const PakTocEntry*> OrderedSceneEntries(const PakReader& reader) {
 // to match the header: shared by DeserializeCluster (registers into the
 // loaded cluster) and inspection tools (no cluster needed).
 bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
-                         std::vector<GiBinding>& out,
+                         std::vector<::tour::GiBinding>& out,
                          std::string& err) {
     Cursor c{payload, 0};
     const uint32_t count = c.u32();
@@ -2917,11 +2917,11 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t kind = c.u32();
         const std::string name = c.str();
-        if (!c.ok || kind == 0 || kind > static_cast<uint32_t>(GiBinding::Kind::GiVolume) || name.empty() || name.size() > 512) {
+        if (!c.ok || kind == 0 || kind > static_cast<uint32_t>(::tour::GiBinding::Kind::GiVolume) || name.empty() || name.size() > 512) {
             err = "bad gi registry entry";
             return false;
         }
-        out.push_back(GiBinding{static_cast<GiBinding::Kind>(kind), name});
+        out.push_back(::tour::GiBinding{static_cast<::tour::GiBinding::Kind>(kind), name});
     }
     if (!c.ok || c.off != payload.size()) {
         err = "gi registry trailing bytes mismatch";
@@ -2930,9 +2930,9 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
     return true;
 }
 
-std::vector<PakSceneInfo> ListPakScenes(const PakReader& reader, std::string* err) {
+std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader, std::string* err) {
     std::vector<PakSceneInfo> out;
-    for (const PakTocEntry* e : OrderedSceneEntries(reader)) {
+    for (const ::tour::PakTocEntry* e : OrderedSceneEntries(reader)) {
         ::tour::TransformHierarchy tmp;
         std::string name, perr;
         // Structure-only listing: the skeleton out-params stay null, so a
@@ -2979,12 +2979,12 @@ static std::vector<uint8_t> PeekSceneMeshPakIds(std::span<const uint8_t> payload
     return refs;
 }
 
-std::unique_ptr<WorldPage> DeserializeCluster(
+std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     ResourceManager& ctx,
-    const PakReader& reader,
+    const ::tour::PakReader& reader,
     std::string* err,
     uint32_t sceneIndex,
-    TextureStreamer* streamer,
+    ::tour::TextureStreamer* streamer,
     std::shared_ptr<const tour::PakImage> imagePin,
     const ExternalTextureResolver* externalTexture,
     size_t sceneNodeBudget,
@@ -2999,7 +2999,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // time) while the upload is still in flight -> VUID-vkDestroyImage-
     // 01000 + a driver AV in the next submitState's vkCmdPipelineBarrier2
     // on the dead VkImage (see Bistro pak fallback crash).
-    auto fail = [&](const std::string& msg) -> std::unique_ptr<WorldPage> {
+    auto fail = [&](const std::string& msg) -> std::unique_ptr<::tour::WorldPage> {
         if (err)
             *err = msg;
         std::cerr << "DeserializeCluster: " << msg << std::endl;
@@ -3016,7 +3016,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         return nullptr;
     };
 
-    auto cluster = std::make_unique<WorldPage>(&ctx);
+    auto cluster = std::make_unique<::tour::WorldPage>(&ctx);
     if (sceneNodeBudget)
         cluster->m_hierarchy.ReserveNodeSlots(sceneNodeBudget);
 
@@ -3028,32 +3028,32 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // Payload spans borrow the reader image, which outlives this call by
     // contract; the streamer's demand upgrades borrow PAST this call —
     // those payloads stay pinned on the cluster below.
-    const auto texEntries = reader.BlobsOfKind(PakAssetKind::Texture);
+    const auto texEntries = reader.BlobsOfKind(::tour::PakAssetKind::Texture);
     // --- Bake payloads (GI/cubemap content riding as Texture blobs) ------
     // sggi/sgrv/givolume/manifests/sglm + cubemap manifests/KTX2s ALL under
     // gi/ (the canonical bake-asset home — cubemaps at gi/cubemaps/<id>.*,
     // the id-keyed capture-set paths): CLUSTER-OWNED payload bytes (the
-    // entity home — see WorldPage::bakePayloads / World::ReadBakeBytes),
+    // entity home — see ::tour::WorldPage::bakePayloads / ::tour::World::ReadBakeBytes),
     // never RHI textures. Excluded from the texture passes below (the
     // KTX decoder would fail the non-KTX ones anyway; the
     // CubemapLibrary decodes the cubemap KTX2s itself, so the old
     // double-decode dies too).
     const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
     bool bakeBorrowedAny = false;
-    for (const PakTocEntry* e : texEntries) {
+    for (const ::tour::PakTocEntry* e : texEntries) {
         if (!isBakePath(e->path))
             continue;
-        PakTexturePayload p;
-        const bool v4 = ParseTexturePayloadV4(reader.Payload(*e), p);
-        if (!v4 && !ParseTexturePayload(reader.Payload(*e), p)) {
+        ::tour::PakTexturePayload p;
+        const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
+        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p)) {
             // Not a texture-envelope payload (foreign blob): skip.
             continue;
         }
-        if ((e->flags & PakEntryFlag_Lz4) != 0 || !imagePin) {
+        if ((e->flags & ::tour::PakEntryFlag_Lz4) != 0 || !imagePin) {
             // LZ4 entries decompress into the READER's cache (reader
             // lifetime, not the pinned image) — and without an image pin
             // there is nothing to borrow from: own a copy either way.
-            WorldPage::BakePayload bp;
+            ::tour::WorldPage::BakePayload bp;
             bp.owned.assign(p.ktxBytes.begin(), p.ktxBytes.end());
             cluster->AddBakePayload(e->path, std::move(bp.owned));
         } else {
@@ -3069,7 +3069,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
 
     struct TexLoad {
         std::string uri; // full asset uri (== file part for textures)
-        PakTexturePayload payload;
+        ::tour::PakTexturePayload payload;
         TextureStreamMeta meta; // valid when hasMeta
         bool hasMeta = false;
     };
@@ -3077,21 +3077,21 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     std::vector<TexLoad> legacyLoads;
     digestLoads.reserve(texEntries.size());
     legacyLoads.reserve(texEntries.size());
-    for (const PakTocEntry* e : texEntries) {
+    for (const ::tour::PakTocEntry* e : texEntries) {
         // Compatibility with paks cooked before Anim had its own TOC kind:
         // those clips were encoded as Texture envelopes for VFS access.
-        // New paks store raw clips under PakAssetKind::Anim instead.
+        // New paks store raw clips under ::tour::PakAssetKind::Anim instead.
         if (e->path.size() >= 5 && e->path.compare(e->path.size() - 5, 5, ".anim") == 0)
             continue;
         if (isBakePath(e->path))
             continue; // bake payload, harvested above
-        PakTexturePayload p;
-        bool v4 = ParseTexturePayloadV4(reader.Payload(*e), p);
-        if (!v4 && !ParseTexturePayload(reader.Payload(*e), p))
+        ::tour::PakTexturePayload p;
+        bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
+        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p))
             return fail("malformed texture payload: " + e->path);
         TexLoad t{p.uri.empty() ? e->path : p.uri, p, {}, false};
         if (v4 && !p.digest.empty()) {
-            if (!ParseTextureDigest(p.digest, t.meta))
+            if (!::tour::ParseTextureDigest(p.digest, t.meta))
                 return fail("malformed texture digest: " + e->path);
             t.hasMeta = true;
         }
@@ -3194,23 +3194,23 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     }
 
     // --- Materials ------------------------------------------------------------
-    const auto matEntries = reader.BlobsOfKind(PakAssetKind::Material);
-    std::vector<WorldPageMaterialHandle> matByPakId;
+    const auto matEntries = reader.BlobsOfKind(::tour::PakAssetKind::Material);
+    std::vector<::tour::WorldPageMaterialHandle> matByPakId;
     matByPakId.reserve(matEntries.size());
-    for (const PakTocEntry* e : matEntries) {
+    for (const ::tour::PakTocEntry* e : matEntries) {
         Cursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
-        // Material blob, strict: the CURRENT MaterialValues layout and
+        // ::tour::Material blob, strict: the CURRENT ::tour::MaterialValues layout and
         // ALL trailing fields (texture URIs, castsShadows). Paks are
         // cooked artifacts of this build — older layouts fail loudly and
         // get recooked; no runtime tolerance of stale shapes.
-        MaterialValues values{};
-        if (c.off + sizeof(MaterialValues) > c.img.size())
+        ::tour::MaterialValues values{};
+        if (c.off + sizeof(::tour::MaterialValues) > c.img.size())
             return fail("truncated material values (pak cooked with an "
                         "older layout - recook the pak): " +
                         e->path);
-        memcpy(&values, c.img.data() + c.off, sizeof(MaterialValues));
-        c.off += sizeof(MaterialValues);
+        memcpy(&values, c.img.data() + c.off, sizeof(::tour::MaterialValues));
+        c.off += sizeof(::tour::MaterialValues);
         const uint32_t shading = c.u32();
         const uint32_t alpha = c.u32();
         const float cutoff = c.f32();
@@ -3228,7 +3228,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                         e->path);
         const bool castsShadows = cs != 0;
         // Shader-LOD policy trailer (after castsShadows; see
-        // ShaderLodPolicy). Strict like every other trailing field:
+        // ::tour::ShaderLodPolicy). Strict like every other trailing field:
         // stale paks fail loudly and get recooked, no silent defaults.
         const uint32_t svl = c.u32();
         if (!c.ok)
@@ -3236,9 +3236,9 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                         "stale pak - recook the pak): " +
                         e->path);
         const bool allowFarVertexLit = svl != 0;
-        // Far-quality trailer (after the policy; see ShaderLodQuality).
+        // Far-quality trailer (after the policy; see ::tour::ShaderLodQuality).
         // Same strictness: stale paks fail loudly, no silent defaults.
-        ShaderLodQuality farQuality{};
+        ::tour::ShaderLodQuality farQuality{};
         const uint32_t fqSpec = c.u32();
         const uint32_t fqNorm = c.u32();
         if (!c.ok)
@@ -3254,7 +3254,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                 return fail("truncated cavity texture URI in material blob: " + e->path);
         }
 
-        // Exact MaterialValues round-trip: everything (factors, params,
+        // Exact ::tour::MaterialValues round-trip: everything (factors, params,
         // ambient) is preserved verbatim except the texture slots, which
         // are session-local RHI indices at cook time and must be remapped
         // to the freshly-uploaded handles. A URI with no blob in THIS pak
@@ -3282,10 +3282,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         values.textures2[0] = texSlot(texUris[4]);
         values.textures2[1] = texSlot(cavityUri);
 
-        const WorldPageMaterialHandle h = cluster->CreateMaterialFromValues(
+        const ::tour::WorldPageMaterialHandle h = cluster->CreateMaterialFromValues(
             values,
-            shading <= 2 ? static_cast<ShadingModel>(shading) : ShadingModel::DefaultLit,
-            alpha <= 2 ? static_cast<AlphaMode>(alpha) : AlphaMode::Opaque,
+            shading <= 2 ? static_cast<::tour::ShadingModel>(shading) : ::tour::ShadingModel::DefaultLit,
+            alpha <= 2 ? static_cast<::tour::AlphaMode>(alpha) : ::tour::AlphaMode::Opaque,
             cutoff,
             ds != 0,
             castsShadows,
@@ -3305,7 +3305,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // BulkCopyBuffer calls (table-driven; 512MB blobs internally — one
     // memcpy pass + one submit + one barrier set per blob instead of three
     // streamer calls per mesh). The caller issues ctx.FlushUploads().
-    const auto meshEntries = reader.BlobsOfKind(PakAssetKind::Mesh);
+    const auto meshEntries = reader.BlobsOfKind(::tour::PakAssetKind::Mesh);
     // The scene's blob + the referenced-mesh set (the shared blob pool): a
     // partitioned multi-scene pak writes each mesh once and each scene
     // references a SUBSET by pak id. Peek the scene's mesh references up
@@ -3379,7 +3379,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         std::vector<glm::vec4> lmXforms;
         LodInfo lod;
         CookedMeshlets meshlets;
-        std::vector<PackedSkinInfluences> skin;
+        std::vector<::tour::PackedSkinInfluences> skin;
         // Optional impostor RT proxy (sparse): positions-only soup + u32
         // indices. Empty = no proxy (the common case).
         std::vector<glm::vec3> impostorPositions;
@@ -3387,8 +3387,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     };
     std::vector<StaticGeometrySource> directs;
     std::vector<MeshMeta> meshMetas;
-    std::vector<WorldPageStaticMeshHandle> meshByPakId;
-    // Geometry-LOD streaming (geometry_streamer.h): the pak id -> uri
+    std::vector<::tour::WorldPageStaticMeshHandle> meshByPakId;
+    // ::tour::Geometry-LOD streaming (geometry_streamer.h): the pak id -> uri
     // table for DEFERRED siblings (empty string where the pak id
     // uploaded). Kept pak-id-aligned with meshByPakId so the scene-link
     // self-heal below can patch handles after a promote.
@@ -3398,7 +3398,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     meshByPakId.reserve(meshEntries.size());
     deferredByPakId.reserve(meshEntries.size());
     for (size_t mi = 0; mi < meshEntries.size(); ++mi) {
-        const PakTocEntry* e = meshEntries[mi];
+        const ::tour::PakTocEntry* e = meshEntries[mi];
         // Not referenced by this scene (the shared blob pool's other
         // scenes own it): leave an empty handle + no payload, keeping the
         // pak-id alignment of meshByPakId.
@@ -3420,10 +3420,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         if (!c.ok || vertexCount > 16 * 1024 * 1024 || indexCount > 64 * 1024 * 1024 ||
             surfaceCount > 4096)
             return fail("truncated/insane mesh header: " + e->path);
-        MeshData upload;
+        ::tour::MeshData upload;
         upload.surfaces.reserve(surfaceCount);
         for (uint32_t s = 0; s < surfaceCount; ++s) {
-            Surface surf;
+            ::tour::Surface surf;
             surf.firstIndex = c.u32();
             surf.indexCount = c.u32();
             surf.baseVertex = c.i32();
@@ -3462,8 +3462,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         }
         if (!c.ok)
             return fail("truncated mesh metadata: " + e->path);
-        // Packed-SoA payload: the exact GPU heap streams (PackedVertexPosition[] +
-        // PackedVertexShading[] + optional PackedVertexLightmap[] + u32[])
+        // Packed-SoA payload: the exact GPU heap streams (::tour::PackedVertexPosition[] +
+        // ::tour::PackedVertexShading[] + optional ::tour::PackedVertexLightmap[] + u32[])
         // addressed by blob-relative offsets. NO vertices are materialized
         // here — the upload phase passes the offsets straight to
         // UploadStaticMeshesDirect (pure offset math into the pak image).
@@ -3484,12 +3484,12 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             return fail("truncated mesh payload header: " + e->path);
         // Direct addressing: the streams must be pak-image subspans —
         // the cooker stores mesh blobs uncompressed.
-        if (e->flags & PakEntryFlag_Lz4)
+        if (e->flags & ::tour::PakEntryFlag_Lz4)
             return fail("mesh blob compressed (recook from zero): " + e->path);
-        const size_t posBytes = static_cast<size_t>(vertexCount) * sizeof(PackedVertexPosition);
-        const size_t shadeBytes = static_cast<size_t>(vertexCount) * sizeof(PackedVertexShading);
+        const size_t posBytes = static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexPosition);
+        const size_t shadeBytes = static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexShading);
         const size_t lmBytes =
-            lmOff != 0 ? static_cast<size_t>(vertexCount) * sizeof(PackedVertexLightmap) : 0;
+            lmOff != 0 ? static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexLightmap) : 0;
         const size_t idxBytes = static_cast<size_t>(indexCount) * sizeof(uint32_t);
         if (posOff + posBytes > e->size || shadeOff + shadeBytes > e->size ||
             lmOff + lmBytes > e->size || idxOff + idxBytes > e->size)
@@ -3561,18 +3561,18 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         }
         // Trailing skin-stream section (the Northlight data path; the
         // writer ALWAYS writes it after the meshlet trailer): u32 count +
-        // count * 8 raw PackedSkinInfluences bytes. An ABSENT section (a pre-skin
+        // count * 8 raw ::tour::PackedSkinInfluences bytes. An ABSENT section (a pre-skin
         // pak, blob ends right after the meshlets) = a static mesh.
-        std::vector<PackedSkinInfluences> skin;
+        std::vector<::tour::PackedSkinInfluences> skin;
         if (c.off < c.img.size()) {
             const uint32_t skinCount = c.u32();
             if (!c.ok || skinCount > 16 * 1024 * 1024 ||
-                c.off + uint64_t(skinCount) * sizeof(PackedSkinInfluences) > c.img.size())
+                c.off + uint64_t(skinCount) * sizeof(::tour::PackedSkinInfluences) > c.img.size())
                 return fail("corrupt mesh skin section: " + e->path);
-            skin.assign(reinterpret_cast<const PackedSkinInfluences*>(c.img.data() + c.off),
-                        reinterpret_cast<const PackedSkinInfluences*>(c.img.data() + c.off) +
+            skin.assign(reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off),
+                        reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off) +
                             skinCount);
-            c.off += size_t(skinCount) * sizeof(PackedSkinInfluences);
+            c.off += size_t(skinCount) * sizeof(::tour::PackedSkinInfluences);
         }
         // Trailing impostor-proxy section (sparse, optional): present only
         // when more bytes follow the skin section (a baked six-view depth
@@ -3612,7 +3612,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                                      std::move(impostorIndices)});
     }
     {
-        // ---- Geometry LOD streaming split (Renderer/geometry_streamer.h).
+        // ---- ::tour::Geometry LOD streaming split (Renderer/geometry_streamer.h).
         // Streaming OFF: one batch over every parsed source - byte for
         // byte the historical path. Streaming ON: a sibling (lodIndex >
         // 0, no skin stream, not its group's PINNED coarsest fallback)
@@ -3622,7 +3622,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         // reference) and skinned siblings (the v1 exclusion: the
         // deformed-heap parity math must not see ranges disappear)
         // always upload.
-        const bool geoStream = smvk::GeometryStreamingEnabled();
+        const bool geoStream = tour::GeometryStreamingEnabled();
         std::vector<bool> defer(meshMetas.size(), false);
         if (geoStream) {
             std::unordered_map<uint32_t, uint32_t> coarsestOfGroup;
@@ -3646,7 +3646,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             }
         }
         std::vector<StaticGeometrySource> uploadSrcs;
-        std::vector<WorldPageStaticMeshHandle> handles;
+        std::vector<::tour::WorldPageStaticMeshHandle> handles;
         uploadSrcs.reserve(meshMetas.size());
         for (size_t i = 0; i < meshMetas.size(); ++i)
             if (!defer[i] && meshReferenced[i])
@@ -3682,11 +3682,11 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                 // Shared-blob-pool mesh owned by another scene: no handle,
                 // no payload — keep the pak-id alignment.
                 deferredByPakId.emplace_back();
-                meshByPakId.push_back(WorldPageStaticMeshHandle{});
+                meshByPakId.push_back(::tour::WorldPageStaticMeshHandle{});
                 continue;
             }
             if (defer[i]) {
-                WorldPage::DeferredMeshLod d;
+                ::tour::WorldPage::DeferredMeshLod d;
                 d.uri = std::move(meta.uri);
                 d.src = directs[i];
                 d.entryOffset = meta.entryOffset;
@@ -3702,15 +3702,15 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                 // sibling (GetMeshLod), the payload lookup does not
                 // (FindMeshByUri misses) - the deferred state, exactly.
                 cluster->RegisterMeshLod(deferredByPakId.back(), meta.lod);
-                meshByPakId.push_back(WorldPageStaticMeshHandle{});
+                meshByPakId.push_back(::tour::WorldPageStaticMeshHandle{});
                 continue;
             }
             deferredByPakId.emplace_back();
-            const WorldPageStaticMeshHandle h = handles[up++];
+            const ::tour::WorldPageStaticMeshHandle h = handles[up++];
             // UploadMeshes fills AABB only; restore the cooked sphere
             // and the lightmap chunk (rides the draw ring to the lit
             // fragment).
-            if (StaticMesh* m = cluster->staticMeshes.get(h)) {
+            if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {
                 m->geometry.sphereRadius = meta.sphere;
                 m->lmChunk = 0xFFFFFFFFu; // lightmaps retired: loading is a no-op
                 // m->lmChartXforms deliberately dropped — never sampled
@@ -3720,7 +3720,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             }
             cluster->RegisterMeshUri(meta.uri, h);
             cluster->RegisterMeshLod(meta.uri, meta.lod);
-            if (StaticMesh* m = cluster->staticMeshes.get(h)) {
+            if (::tour::StaticMesh* m = cluster->staticMeshes.get(h)) {
                 if (m->meshlets && !m->meshlets->empty())
                     cluster->RegisterMeshMeshlets(meta.uri, *m->meshlets);
             }
@@ -3736,14 +3736,14 @@ std::unique_ptr<WorldPage> DeserializeCluster(
             // offsets against the base mesh. Uses the base AABB (the proxy
             // soup lives within it).
             if (!meta.impostorIndices.empty()) {
-                MeshData proxyUp{};
+                ::tour::MeshData proxyUp{};
                 proxyUp.vertices.resize(meta.impostorPositions.size());
                 for (size_t v = 0; v < meta.impostorPositions.size(); ++v)
                     proxyUp.vertices[v].pos = meta.impostorPositions[v];
                 proxyUp.indices = std::move(meta.impostorIndices);
                 proxyUp.aabbMin = directs[i].aabbMin;
                 proxyUp.aabbMax = directs[i].aabbMax;
-                const WorldPageStaticMeshHandle proxyH = cluster->UploadMesh(proxyUp);
+                const ::tour::WorldPageStaticMeshHandle proxyH = cluster->UploadMesh(proxyUp);
                 if (!proxyH.empty()) {
                     cluster->RegisterImpostorProxy(h, proxyH);
                     ++impostorLoadedCount;
@@ -3768,10 +3768,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // Loaded exactly like meshes: one pool entry per blob, URI
     // re-registered, and the scene's (node, pakId) pairs below remap to
     // fresh pool handle indices.
-    const auto lightEntries = reader.BlobsOfKind(PakAssetKind::Light);
-    std::vector<WorldPageLightHandle> lightByPakId;
+    const auto lightEntries = reader.BlobsOfKind(::tour::PakAssetKind::Light);
+    std::vector<::tour::WorldPageLightHandle> lightByPakId;
     lightByPakId.reserve(lightEntries.size());
-    for (const PakTocEntry* e : lightEntries) {
+    for (const ::tour::PakTocEntry* e : lightEntries) {
         Cursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t type = c.u32();
@@ -3827,7 +3827,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         l.layerMask = (c.off + 4 <= c.img.size()) ? c.u32() : 0xffffffffu;
         if (!c.ok)
             return fail("truncated light layer mask: " + e->path);
-        const WorldPageLightHandle h = cluster->CreateLight(std::move(l));
+        const ::tour::WorldPageLightHandle h = cluster->CreateLight(std::move(l));
         if (!h.valid())
             return fail("CreateLight failed for: " + uri);
         cluster->RegisterLightUri(uri, h);
@@ -3838,10 +3838,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // Loaded exactly like lights: one pool entry per blob, URI
     // re-registered, and the scene's (node, pakId) pairs below remap to
     // fresh pool handle indices.
-    const auto cameraEntries = reader.BlobsOfKind(PakAssetKind::Camera);
-    std::vector<WorldPageCameraHandle> camByPakId;
+    const auto cameraEntries = reader.BlobsOfKind(::tour::PakAssetKind::Camera);
+    std::vector<::tour::WorldPageCameraHandle> camByPakId;
     camByPakId.reserve(cameraEntries.size());
-    for (const PakTocEntry* e : cameraEntries) {
+    for (const ::tour::PakTocEntry* e : cameraEntries) {
         Cursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t proj = c.u32();
@@ -3864,7 +3864,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         cam.nearClip = nearClip;
         cam.farClip = farClip;
         cam.name = name;
-        const WorldPageCameraHandle h = cluster->CreateCamera(std::move(cam));
+        const ::tour::WorldPageCameraHandle h = cluster->CreateCamera(std::move(cam));
         if (!h.valid())
             return fail("CreateCamera failed for: " + uri);
         cluster->RegisterCameraUri(uri, h);
@@ -3875,10 +3875,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     // Loaded exactly like lights: one pool entry per blob, URI
     // re-registered, and the scene's (node, pakId) pairs below remap to
     // fresh pool handle indices. The SHAPE rides the node transform.
-    const auto decalEntries = reader.BlobsOfKind(PakAssetKind::Decal);
-    std::vector<WorldPageDecalHandle> decalByPakId;
+    const auto decalEntries = reader.BlobsOfKind(::tour::PakAssetKind::Decal);
+    std::vector<::tour::WorldPageDecalHandle> decalByPakId;
     decalByPakId.reserve(decalEntries.size());
-    for (const PakTocEntry* e : decalEntries) {
+    for (const ::tour::PakTocEntry* e : decalEntries) {
         Cursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const std::string albedoUri = c.str();
@@ -3906,7 +3906,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         d.depthFadeStart = depthFadeStart;
         d.seed = seed;
         d.name = std::move(name);
-        const WorldPageDecalHandle h = cluster->CreateDecal(std::move(d));
+        const ::tour::WorldPageDecalHandle h = cluster->CreateDecal(std::move(d));
         if (!h.valid())
             return fail("CreateDecal failed for: " + uri);
         cluster->RegisterDecalUri(uri, h);
@@ -3914,12 +3914,12 @@ std::unique_ptr<WorldPage> DeserializeCluster(
     }
 
     // --- Cooked GI registry (named bake files; 0..1 blobs, first wins) -----
-    for (const PakTocEntry* e : reader.BlobsOfKind(PakAssetKind::Gi)) {
-        std::vector<GiBinding> bindings;
+    for (const ::tour::PakTocEntry* e : reader.BlobsOfKind(::tour::PakAssetKind::Gi)) {
+        std::vector<::tour::GiBinding> bindings;
         std::string gerr;
         if (!ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr))
             return fail("gi registry rejected: " + gerr);
-        for (const GiBinding& b : bindings)
+        for (const ::tour::GiBinding& b : bindings)
             cluster->RegisterGiBinding(b.kind, b.name);
         break; // first registry wins; the writer emits one
     }
@@ -3989,8 +3989,8 @@ std::unique_ptr<WorldPage> DeserializeCluster(
                 return fail(perr);
         }
         // The cooked static-cull tree (present on new paks; empty +
-        // hash 0 on pre-section paks — the World rebuild stays the
-        // fallback). Consumed by World::AdoptCookedStaticBvh.
+        // hash 0 on pre-section paks — the ::tour::World rebuild stays the
+        // fallback). Consumed by ::tour::World::AdoptCookedStaticBvh.
         cluster->cookedStaticBvh = std::move(cookedBvh.tree);
         cluster->cookedStaticBvhStateHash = cookedBvh.stateHash;
         cluster->cookedStaticBvhNodeCount = cookedBvh.bakedNodeCount;
@@ -4000,7 +4000,7 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         // not sufficient, condition for trusting future occlusion proofs.
         namespace lb = ::tour::gpu_scene::leaf_bake;
         if (const auto* leafEntry =
-                reader.Find(PakAssetKind::Plan, lb::Path(sceneEntries[sceneIndex]->path))) {
+                reader.Find(::tour::PakAssetKind::Plan, lb::Path(sceneEntries[sceneIndex]->path))) {
             try {
                 lb::Data leaves;
                 if (lb::Parse(reader.Payload(*leafEntry), leaves) && cookedBvh.present &&
@@ -4014,10 +4014,10 @@ std::unique_ptr<WorldPage> DeserializeCluster(
         if (!sceneName.empty())
             std::cerr << "DeserializeCluster: scene[" << sceneIndex << "] '" << sceneName << "'\n";
         // The skeleton (the knight's joint table + inverse binds) landed
-        // on the cluster - the per-mesh PackedSkinInfluences streams (the mesh
+        // on the cluster - the per-mesh ::tour::PackedSkinInfluences streams (the mesh
         // blobs' trailing sections, loaded above into
         // SetMeshSkinStream) index it. The palette build
-        // (touranim::BuildSkinPalette) evaluates it per frame.
+        // (tour::BuildSkinPalette) evaluates it per frame.
         if (cluster->hasSkeleton)
             std::cerr << "DeserializeCluster: cluster skeleton: " << cluster->skeleton.Count()
                       << " joints\n";

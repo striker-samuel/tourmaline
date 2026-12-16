@@ -66,7 +66,7 @@ bool World::StreamPages(glm::vec3 cameraPos, glm::vec3 viewDir) {
 WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
                                   const PakReader& reader,
                                   uint32_t sceneIndex,
-                                  ::smvk::TextureStreamer* streamer,
+                                  ::tour::TextureStreamer* streamer,
                                   std::shared_ptr<const tour::PakImage> imagePin,
                                   const ExternalTextureResolver* externalTexture) {
     std::string err;
@@ -733,26 +733,26 @@ uint32_t World::ResolvedItemUserData(const RenderItem& item) const {
     return MaterialUserData(item.material);
 }
 
-bool World::SetMaterialShaderFamily(uint32_t materialIndex, smvk::MaterialShaderFamily family) {
+bool World::SetMaterialShaderFamily(uint32_t materialIndex, tour::MaterialShaderFamily family) {
     if (materialIndex >= materialLocations.size())
         return false;
     if (materialShaderFamily.size() < materialLocations.size())
         materialShaderFamily.assign(materialLocations.size(),
-                                    uint8_t(smvk::MaterialShaderFamily::StandardLit));
+                                    uint8_t(tour::MaterialShaderFamily::StandardLit));
     materialShaderFamily[materialIndex] = uint8_t(family);
     return true;
 }
 
-smvk::MaterialShaderFamily World::ShaderFamilyOf(uint32_t materialIndex) const {
+tour::MaterialShaderFamily World::ShaderFamilyOf(uint32_t materialIndex) const {
     const uint8_t raw = materialIndex < materialShaderFamily.size()
                             ? materialShaderFamily[materialIndex]
-                            : uint8_t(smvk::MaterialShaderFamily::StandardLit);
-    return raw == uint8_t(smvk::MaterialShaderFamily::ProjectLit)
-               ? smvk::MaterialShaderFamily::ProjectLit
-               : smvk::MaterialShaderFamily::StandardLit;
+                            : uint8_t(tour::MaterialShaderFamily::StandardLit);
+    return raw == uint8_t(tour::MaterialShaderFamily::ProjectLit)
+               ? tour::MaterialShaderFamily::ProjectLit
+               : tour::MaterialShaderFamily::StandardLit;
 }
 
-Animator World::AddAnimator(MeshEntityHandle mesh, touranim::Clip initialClip) {
+Animator World::AddAnimator(MeshEntityHandle mesh, tour::Clip initialClip) {
     if (!IsMeshEntityAlive(mesh))
         return {};
     MeshEntity& e = meshEntities[mesh.Index()];
@@ -902,7 +902,7 @@ void World::Update(float dt) {
         // cluster's pose (the existing global walk + palette build
         // consume it; the renderer skips its own clip advance on
         // driven pages).
-        const touranim::Skeleton& sk = c.skeleton;
+        const tour::Skeleton& sk = c.skeleton;
         for (uint32_t j = 0; j < sk.Count(); ++j) {
             if (sk.joints[j] >= c.m_hierarchy.localTransform.size())
                 continue;
@@ -1299,7 +1299,7 @@ std::unique_ptr<WorldPage> World::UnregisterPage(WorldPage& cluster) {
 // and remap the node->mesh/material indices to world-level resolution
 // slots that point back to the owning WorldPage + handle.
 
-bool World::MarkPageDirty(const smvk::WorldPage& cluster) {
+bool World::MarkPageDirty(const tour::WorldPage& cluster) {
     for (const auto& registered : pages) {
         if (registered.get() == &cluster) {
             pagesDirty_ = true;
@@ -1353,7 +1353,7 @@ void World::ResolveAndFixup_pages() {
         const size_t n = std::min(materialLocations.size(), materialShaderFamily.size());
         oldMaterialShaderFamily_.reserve(n);
         for (size_t i = 0; i < n; ++i) {
-            if (materialShaderFamily[i] == uint8_t(smvk::MaterialShaderFamily::ProjectLit)) {
+            if (materialShaderFamily[i] == uint8_t(tour::MaterialShaderFamily::ProjectLit)) {
                 const MaterialLocation& loc = materialLocations[i];
                 if (loc.cluster && loc.handle.valid())
                     oldMaterialShaderFamily_.emplace_back(
@@ -1999,7 +1999,7 @@ void World::RebuildDerivedCaches(bool incremental) {
     // keyed by the stable (owner, handle) pair; unset entries read
     // StandardLit, the fail-safe stock pick).
     materialShaderFamily.assign(materialLocations.size(),
-                                uint8_t(smvk::MaterialShaderFamily::StandardLit));
+                                uint8_t(tour::MaterialShaderFamily::StandardLit));
     for (size_t i = 0; i < materialLocations.size(); ++i) {
         const MaterialLocation& loc = materialLocations[i];
         if (!loc.cluster || !loc.handle.valid())
@@ -2471,21 +2471,21 @@ std::vector<World::RenderItem> World::BuildPageDrawChunk(
 
 uint8_t World::PsoClassFor(const RenderItem& item) const {
     // Transparent (BLEND) is a separate pass, never a raster bin: class 16.
-    if ((item.flags & smvk::IteratorFlagBit_Transparent) != 0)
+    if ((item.flags & tour::IteratorFlagBit_Transparent) != 0)
         return 16u;
     // Raster bins 0-7 (doubleSided | masked | projectLit), plus bit 3 for
     // the shadow-caster split: classes 8-15 are the CastShadow subset, a
     // contiguous raw range the shadow pass walks without a per-item test.
     uint8_t c = 0;
-    if ((item.flags & smvk::IteratorFlagBit_Masked) != 0)
+    if ((item.flags & tour::IteratorFlagBit_Masked) != 0)
         c |= 2u;
     if (const Material* mat = GetMaterial(item.material)) {
         if (mat->doubleSided)
             c |= 1u;
     }
-    if (ShaderFamilyOf(item.material) == smvk::MaterialShaderFamily::ProjectLit)
+    if (ShaderFamilyOf(item.material) == tour::MaterialShaderFamily::ProjectLit)
         c |= 4u;
-    if ((item.flags & smvk::IteratorFlagBit_CastShadow) != 0)
+    if ((item.flags & tour::IteratorFlagBit_CastShadow) != 0)
         c |= 8u;
     return c;
 }
@@ -2938,7 +2938,7 @@ World::FarShading World::FarShadingAt(uint32_t meshIndex,
     // keeps the far level on the family's lit program (the direct
     // pick consults the family), so the effect survives to the
     // farthest LOD — the documented v1 cost.
-    if (ShaderFamilyOf(materialIndex) == smvk::MaterialShaderFamily::ProjectLit)
+    if (ShaderFamilyOf(materialIndex) == tour::MaterialShaderFamily::ProjectLit)
         return out;
     // Vertex-lit whole-program substitution is KILLED: the farthest level
     // never swaps to the cheap per-vertex program. It stays on the lit

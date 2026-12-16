@@ -20,7 +20,7 @@ namespace tour {
 // Forward declaration (the definition sits below the tile discovery;
 // GCC/MSVC reject the use-before-declaration otherwise - the CI red on
 // every platform).
-inline bool ReadMapManifest(const smvk::PakReader& reader,
+inline bool ReadMapManifest(const tour::PakReader& reader,
                             tour::worldpartition::WorldId world,
                             uint32_t& tileCount,
                             uint32_t& persistentCount);
@@ -33,7 +33,7 @@ inline std::string TilePath(tour::worldpartition::WorldTileKey tile) {
 // The pak TOC is already a bounded, indexed metadata manifest. Discover
 // logical tiles without fetching/allocating any tile payloads. The provider
 // reads one active Map at a time; other Maps may coexist in the same pak.
-inline bool DiscoverMapTiles(const smvk::PakReader& reader,
+inline bool DiscoverMapTiles(const tour::PakReader& reader,
                              tour::worldpartition::WorldId world,
                              std::vector<tour::worldpartition::SceneTileDescriptor>& out) {
     if (!world)
@@ -47,7 +47,7 @@ inline bool DiscoverMapTiles(const smvk::PakReader& reader,
         found;
     const std::string prefix = "worlds/" + std::to_string(world) + "/tiles/";
     constexpr std::string_view suffix = ".mtile";
-    for (const auto* entry : reader.BlobsOfKind(smvk::PakAssetKind::MapTile)) {
+    for (const auto* entry : reader.BlobsOfKind(tour::PakAssetKind::MapTile)) {
         const std::string_view path(entry->path);
         if (!path.starts_with(prefix))
             continue;
@@ -89,13 +89,13 @@ inline std::string MapManifestPath(tour::worldpartition::WorldId world) {
 // Fixed-width metadata page. Required even for empty Maps so a world ID
 // exists in the archive without any resident scene placement or tile.
 inline constexpr uint32_t kMapManifestMagic = 0x31504D4D; // "MMP1" LE
-inline bool ReadMapManifest(const smvk::PakReader& reader,
+inline bool ReadMapManifest(const tour::PakReader& reader,
                             tour::worldpartition::WorldId world,
                             uint32_t& tileCount,
                             uint32_t& persistentCount) {
     if (!world)
         return false;
-    const auto* entry = reader.Find(smvk::PakAssetKind::MapManifest, MapManifestPath(world));
+    const auto* entry = reader.Find(tour::PakAssetKind::MapManifest, MapManifestPath(world));
     if (!entry)
         return false;
     try {
@@ -124,7 +124,7 @@ inline std::string PersistentPath(tour::worldpartition::WorldId world) {
 // A non-spatial record is a distinct pak path: never included in resident
 // cell enumeration. Its page uses MTL2's record layout with reserved cell
 // coordinate (0,0), but cannot collide with an actual (0,0) tile path.
-inline bool ReadPersistentPlacements(const smvk::PakReader& reader,
+inline bool ReadPersistentPlacements(const tour::PakReader& reader,
                                      tour::worldpartition::WorldId world,
                                      std::vector<CookedMapPlacement>& out) {
     if (!world)
@@ -132,7 +132,7 @@ inline bool ReadPersistentPlacements(const smvk::PakReader& reader,
     uint32_t countTiles = 0, countPersistent = 0;
     if (!ReadMapManifest(reader, world, countTiles, countPersistent))
         return false;
-    const auto* entry = reader.Find(smvk::PakAssetKind::MapTile, PersistentPath(world));
+    const auto* entry = reader.Find(tour::PakAssetKind::MapTile, PersistentPath(world));
     if (!entry) {
         if (countPersistent != 0)
             return false;
@@ -153,7 +153,7 @@ inline bool ReadPersistentPlacements(const smvk::PakReader& reader,
 
 // Does not finalize the pak. Caller may add other assets and choose regional
 // packaging. Fail-fast on invalid placement page or repeated logical key.
-inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) {
+inline bool AddMapTiles(tour::PakWriter& writer, const CompiledMapTiles& tiles) {
     if (!tiles.world || tiles.tiles.size() > uint64_t(UINT32_MAX) ||
         tiles.persistent.size() > uint64_t(UINT32_MAX))
         return false;
@@ -164,20 +164,20 @@ inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) 
     WriteU32(header, uint32_t(tiles.tiles.size()));
     WriteU32(header, uint32_t(tiles.persistent.size()));
     if (!writer.AddBlob(
-            smvk::PakAssetKind::MapManifest, MapManifestPath(tiles.world), std::move(header)))
+            tour::PakAssetKind::MapManifest, MapManifestPath(tiles.world), std::move(header)))
         return false;
     if (!tiles.persistent.empty()) {
         std::vector<uint8_t> bytes;
         if (!EncodeTile({tiles.world, {0, 0}}, tiles.persistent, bytes) ||
             !writer.AddBlob(
-                smvk::PakAssetKind::MapTile, PersistentPath(tiles.world), std::move(bytes)))
+                tour::PakAssetKind::MapTile, PersistentPath(tiles.world), std::move(bytes)))
             return false;
     }
     for (const auto& [cell, placements] : tiles.tiles) {
         const tour::worldpartition::WorldTileKey tile{tiles.world, cell};
         std::vector<uint8_t> bytes;
         if (!EncodeTile(tile, placements, bytes) ||
-            !writer.AddBlob(smvk::PakAssetKind::MapTile, TilePath(tile), std::move(bytes)))
+            !writer.AddBlob(tour::PakAssetKind::MapTile, TilePath(tile), std::move(bytes)))
             return false;
     }
     return true;
@@ -185,12 +185,12 @@ inline bool AddMapTiles(smvk::PakWriter& writer, const CompiledMapTiles& tiles) 
 
 // Returns false for no page, corrupt page, wrong cell or invalid payload.
 // Output remains unchanged on validation failure.
-inline bool ReadMapTile(const smvk::PakReader& reader,
+inline bool ReadMapTile(const tour::PakReader& reader,
                         tour::worldpartition::WorldTileKey tile,
                         std::vector<CookedMapPlacement>& out) {
     if (!tile.world)
         return false;
-    const auto* entry = reader.Find(smvk::PakAssetKind::MapTile, TilePath(tile));
+    const auto* entry = reader.Find(tour::PakAssetKind::MapTile, TilePath(tile));
     if (!entry)
         return false;
     try {

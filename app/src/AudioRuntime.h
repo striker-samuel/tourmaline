@@ -67,8 +67,6 @@ struct World;
 class App;
 } // namespace tour
 namespace smvk {
-using ::tour::App;
-using ::tour::World;
 class ResourceManager;
 } // namespace smvk
 

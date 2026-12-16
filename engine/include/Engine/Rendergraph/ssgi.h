@@ -42,7 +42,7 @@
 //   if (aoOn) ssgi.AddAoPasses(rg, ctx, mode, depthView, depthBindless, ...);
 //   ... ssgi.OutputView() / OutputBindless() -> the AO-applied scene HDR ...
 
-#include <Engine/Profile/profile.h> // profiler::GpuPassScope (recording funcs)
+#include <Engine/Profile/profile.h> // ::tour::profiler::GpuPassScope (recording funcs)
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gfx_types.h>
 #include <Engine/Renderer/vertex_layouts.h>
@@ -582,7 +582,7 @@ struct Ssgi {
     };
     static void RecordHzbSpd(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const HzbSpdFrame& f = fc.rg->FrameData().Get<HzbSpdFrame>(pd.frameSlot);
-        ::smvk::profiler::GpuPassScope spdScope("SsgiHzbSPD", __FILE__, __LINE__);
+        ::tour::profiler::GpuPassScope spdScope("SsgiHzbSPD", __FILE__, __LINE__);
         tour::HzbSpdPush push{};
         push.hzb = f.hzbAddr;
         push.counter = f.counterAddr;

@@ -80,21 +80,21 @@ class ProjectGame final : public app::GameBehaviour {
     // reports the StandardLit fallback loudly and the demo simply has
     // no effect to drive.
     void AdoptMaterial(app::Context& ctx) {
-        smvk::World* world = ctx.world();
+        tour::World* world = ctx.world();
         if (!world)
             return;
-        world->forEachRenderItem(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque |
-                                     smvk::IteratorFlagBit_StaticVertexFmt,
-                                 [&](const smvk::World::RenderItem& item) {
-                                     if (m_material != smvk::World::kInvalidIndex)
+        world->forEachRenderItem(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
+                                     tour::IteratorFlagBit_StaticVertexFmt,
+                                 [&](const tour::World::RenderItem& item) {
+                                     if (m_material != tour::World::kInvalidIndex)
                                          return;
-                                     if (item.material == smvk::World::kInvalidIndex)
+                                     if (item.material == tour::World::kInvalidIndex)
                                          return;
                                      m_material = item.material;
                                  });
-        if (m_material == smvk::World::kInvalidIndex)
+        if (m_material == tour::World::kInvalidIndex)
             return;
-        world->SetMaterialShaderFamily(m_material, smvk::MaterialShaderFamily::ProjectLit);
+        world->SetMaterialShaderFamily(m_material, tour::MaterialShaderFamily::ProjectLit);
         std::printf("[GameProject] ProjectLit family: material %u opts in"
                     " (damage+wetness pulse through the hooks)\n",
                     m_material);
@@ -103,8 +103,8 @@ class ProjectGame final : public app::GameBehaviour {
     // bits 0..7 damage, 8..15 wetness. Two slow out-of-phase pulses so
     // both effects are visible; a plain CPU write per frame.
     void Pulse(app::Context& ctx, float dt) {
-        smvk::World* world = ctx.world();
-        if (!world || m_material == smvk::World::kInvalidIndex)
+        tour::World* world = ctx.world();
+        if (!world || m_material == tour::World::kInvalidIndex)
             return;
         m_time += dt;
         const auto quant = [](float v) -> uint32_t {
@@ -119,7 +119,7 @@ class ProjectGame final : public app::GameBehaviour {
         world->SetMaterialUserData(m_material, quant(damage) | (quant(wet) << 8));
     }
 
-    uint32_t m_material = smvk::World::kInvalidIndex;
+    uint32_t m_material = tour::World::kInvalidIndex;
     float m_time = 0.0f;
 
     // ---- the audio-graph demo state ---------------------------------
@@ -226,9 +226,9 @@ int main(int argc, const char* argv[]) {
     // The service: the scene-aware audio runtime (borrowing the
     // launch's SHARED content session — the same pak images + provider
     // selection the world load resolved through).
-    opts.services.push_back([](smvk::App& host,
+    opts.services.push_back([](tour::App& host,
                                tour::WorldRenderer& renderer,
-                               std::shared_ptr<smvk::World*> worldHandle,
+                               std::shared_ptr<tour::World*> worldHandle,
                                const std::shared_ptr<app::ProjectRuntime>& session)
                                 -> std::shared_ptr<tour::IAppElement> {
         if (!session)

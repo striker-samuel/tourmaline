@@ -517,7 +517,7 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
         const LocKey key{loc.cluster, loc.handle.index()};
         if (auto it = done.find(key); it != done.end())
             return it->second;
-        const smvk::StaticMesh* mesh = loc.cluster->staticMeshes.get(loc.handle);
+        const tour::StaticMesh* mesh = loc.cluster->staticMeshes.get(loc.handle);
         if (!mesh || mesh->geometry.surfaces.empty())
             return UINT32_MAX;
         const uint32_t baseVertex =
@@ -527,7 +527,7 @@ void RegisterWorldMeshes(StaticGeometry& s, const tour::World& world) {
             gfxMesh = RegisterMeshFromCooked(s, *mesh->meshlets, baseVertex);
             if (gfxMesh != UINT32_MAX)
                 ++fromCooked;
-        } else if (const smvk::MeshData* retained = loc.cluster->GetRetainedUpload(loc.handle)) {
+        } else if (const tour::MeshData* retained = loc.cluster->GetRetainedUpload(loc.handle)) {
             gfxMesh = RegisterMeshFromUpload(s, *retained, baseVertex);
             if (gfxMesh != UINT32_MAX)
                 ++fromUpload;

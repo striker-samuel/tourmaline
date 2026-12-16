@@ -49,37 +49,37 @@ inline bool IsValidArtifactKind(const std::string& klass) {
 // MUST be Texture for the same reason. Animation has no dedicated TOC
 // kind and no path-serving consumer yet: Texture keeps the bytes opaque
 // and mountable; revisit with a real PakAssetKind when one exists.
-inline bool ArtifactKindToPakKind(const std::string& klass, smvk::PakAssetKind& out) {
+inline bool ArtifactKindToPakKind(const std::string& klass, tour::PakAssetKind& out) {
     if (klass == kKindTexture) {
-        out = smvk::PakAssetKind::Texture;
+        out = tour::PakAssetKind::Texture;
         return true;
     }
     if (klass == kKindMesh) {
-        out = smvk::PakAssetKind::Mesh;
+        out = tour::PakAssetKind::Mesh;
         return true;
     }
     if (klass == kKindMaterial) {
-        out = smvk::PakAssetKind::Material;
+        out = tour::PakAssetKind::Material;
         return true;
     }
     if (klass == kKindAnimation) {
-        out = smvk::PakAssetKind::Texture;
+        out = tour::PakAssetKind::Texture;
         return true;
     }
     if (klass == kKindLight) {
-        out = smvk::PakAssetKind::Light;
+        out = tour::PakAssetKind::Light;
         return true;
     }
     if (klass == kKindCamera) {
-        out = smvk::PakAssetKind::Camera;
+        out = tour::PakAssetKind::Camera;
         return true;
     }
     if (klass == kKindScene) {
-        out = smvk::PakAssetKind::Scene;
+        out = tour::PakAssetKind::Scene;
         return true;
     }
     if (klass == kKindGi) {
-        out = smvk::PakAssetKind::Texture;
+        out = tour::PakAssetKind::Texture;
         return true;
     }
     return false;

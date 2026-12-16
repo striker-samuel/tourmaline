@@ -463,12 +463,12 @@ void EditorApp::FinishBoxSelect() {
     const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
     // A mesh node matches when its projected AABB intersects the box.
     std::vector<uint32_t> hits;
-    const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                        smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
-        const smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
             return;
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -630,12 +630,12 @@ void EditorApp::DrawViewportChrome() {
             const glm::vec3 dir = MouseRay(pointer.x, pointer.y, ext, brushVp.viewProj, origin);
             glm::vec3 center{};
             bool found = false;
-            const smvk::placement::HeightfieldData* field = nullptr;
+            const tour::HeightfieldData* field = nullptr;
             const float pressureRadius =
                 pointer.pen && m_penPressureToRadius ? 0.05f + 0.95f * pointer.pressure : 1.0f;
             float radius = (m_paintTerrain ? m_paintRadius : m_scatterBrushRadius) * pressureRadius;
             if (m_paintScatter) {
-                if (m_placement.preview.domainKind == smvk::placement::DomainKind::Heightfield &&
+                if (m_placement.preview.domainKind == tour::DomainKind::Heightfield &&
                     m_placement.preview.terrainField.width > 1)
                     field = &m_placement.preview.terrainField;
             } else {
@@ -646,17 +646,17 @@ void EditorApp::DrawViewportChrome() {
             }
             float t = 0;
             if (m_paintScatter &&
-                m_placement.preview.domainKind == smvk::placement::DomainKind::MeshSurface &&
+                m_placement.preview.domainKind == tour::DomainKind::MeshSurface &&
                 m_scatterScreenPointValid && m_scatterScreenPointViewport == index) {
                 center = m_scatterScreenPoint;
                 found = true;
-            } else if (field && smvk::placement::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
+            } else if (field && tour::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
                 center = origin + dir * t;
                 found = true;
             } else if (m_paintScatter &&
-                       m_placement.preview.domainKind == smvk::placement::DomainKind::Grid &&
+                       m_placement.preview.domainKind == tour::DomainKind::Grid &&
                        std::fabs(dir.y) > 1e-5f) {
-                const float h = m_placement.preview.domainKind == smvk::placement::DomainKind::Grid
+                const float h = m_placement.preview.domainKind == tour::DomainKind::Grid
                                     ? m_placement.preview.grid.origin.y
                                     : 0.0f;
                 const float planeT = (h - origin.y) / dir.y;

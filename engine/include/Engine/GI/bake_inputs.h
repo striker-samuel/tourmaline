@@ -306,22 +306,4 @@ inline CubemapBakeConfigHashInputs CanonicalCubemapCfgHash(const ::tour::SceneEx
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::BakeCellGrid;
-using ::tour::BakeEnvHash;
-using ::tour::BakeInputHash;
-using ::tour::BakeLightsHash;
-using ::tour::BakeRegionHash;
-using ::tour::BuildBakeCellGrid;
-using ::tour::CanonicalCubemapCfgHash;
-using ::tour::CanonicalGiVolumeCfgHash;
-using ::tour::CaptureReachFile;
-using ::tour::CellId;
-using ::tour::CubemapBakeConfigHashInputs;
-using ::tour::CubemapBakeUnitHash;
-using ::tour::GiVolumeBakeConfigHashInputs;
-using ::tour::GiVolumeBakeUnitHash;
-using ::tour::kBakeAlgorithmRevision;
-using ::tour::ParseCaptureReach;
-using ::tour::RecordCaptureReach;
-using ::tour::SerializeCaptureReach;
 } // namespace smvk::gi

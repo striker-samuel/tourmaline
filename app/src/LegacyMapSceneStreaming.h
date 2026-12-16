@@ -51,7 +51,7 @@ class LegacyMapSceneStreaming {
 
     // Bind a different Map only after deactivating the previous one.
     // The pak reader must outlive this streaming service.
-    bool BindMap(const smvk::PakReader& reader, tour::worldpartition::WorldId worldId) {
+    bool BindMap(const tour::PakReader& reader, tour::worldpartition::WorldId worldId) {
         error_.clear();
         if (!worldId) {
             error_ = "Map identity must be nonzero";
@@ -201,7 +201,7 @@ class LegacyMapSceneStreaming {
     tour::World& world_;
     smvk::ResourceManager* context_ = nullptr;
     tour::TextureStreamer* streamer_ = nullptr;
-    const smvk::PakReader* reader_ = nullptr;
+    const tour::PakReader* reader_ = nullptr;
     tour::worldpartition::SceneTileProvider provider_;
     std::map<tour::worldpartition::WorldTileKey,
              std::vector<SceneHandle>,

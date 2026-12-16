@@ -30,7 +30,7 @@ namespace {
 struct LineBatch {
     glm::vec4 color{1, 1, 1, 1};
     bool depthTest = false; // grid wires: occluded by geometry
-    std::vector<smvk::DebugLineVertex> verts;
+    std::vector<tour::DebugLineVertex> verts;
 };
 
 glm::vec2 ToScreen(const glm::vec3& w, const glm::mat4& vp, smvk::Extent2D extent) {
@@ -768,7 +768,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             for (const auto& item : m_world->drawItems) {
                 if (!inSubtree.contains(item.node))
                     continue;
-                smvk::StaticMesh* m = m_world->GetMesh(item.mesh);
+                tour::StaticMesh* m = m_world->GetMesh(item.mesh);
                 if (!m)
                     continue;
                 const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -1010,7 +1010,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // every helper (gizmo axes, AABB, light markers, face/vertex
     // highlights) draws on top like a DCC overlay.
     std::vector<GizmoRange> ranges;
-    std::vector<smvk::DebugLineVertex> all;
+    std::vector<tour::DebugLineVertex> all;
     for (auto& b : batches) {
         if (b.verts.empty())
             continue;

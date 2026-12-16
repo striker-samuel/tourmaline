@@ -180,7 +180,7 @@ class ProjectRuntime {
     // corrupt archive. Thread note: the first open of a pak blocks on
     // its preload future — kick every pak you will need up front (see
     // ProjectScenes' constructor) if you want the reads overlapped.
-    [[nodiscard]] std::shared_ptr<smvk::PakBackend> OpenPak(const std::string& pakFile,
+    [[nodiscard]] std::shared_ptr<tour::PakBackend> OpenPak(const std::string& pakFile,
                                                             std::string& err);
     // The pak's PAGER (the SELECTIVE lane, SMP8): the header/footer/
     // TOC-only mount + page-granular reads through the async pager —
@@ -221,7 +221,7 @@ class ProjectRuntime {
     // first. No-op when the cache already carries the pak. The backend
     // must be a PakBackend opened over the pak the manifest names
     // (the caller's mount of that name guarantees it).
-    void AdoptPakBackend(const std::string& pakFile, std::shared_ptr<smvk::PakBackend> backend);
+    void AdoptPakBackend(const std::string& pakFile, std::shared_ptr<tour::PakBackend> backend);
 
     // Convenience: the manifest-relative (or absolute) pak path for a
     // row's pak file.

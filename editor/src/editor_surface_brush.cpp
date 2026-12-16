@@ -22,7 +22,7 @@ void EditorApp::UpdateParticleSourcePreview() {
         if (type == kPainted) {
             if (m_surfaceStrokes.empty())
                 return true;
-            smvk::placement::PlacementPointCloudData cloud;
+            tour::PlacementPointCloudData cloud;
             if (!BuildPlacementPointCloud(selector, cloud, error))
                 return false;
             for (const auto& p : cloud.positions)
@@ -30,7 +30,7 @@ void EditorApp::UpdateParticleSourcePreview() {
             return true;
         }
         if (type == kHeightfield) {
-            const smvk::placement::HeightfieldData* field = nullptr;
+            const tour::HeightfieldData* field = nullptr;
             uint32_t selectedGroup = UINT32_MAX;
             for (const auto& [id, group] : m_terrainGroups) {
                 if (group.deleted || !group.data.heights.valid() ||
@@ -182,7 +182,7 @@ void EditorApp::DrawParticleSourcePanel() {
     ImGui::End();
 }
 
-void EditorApp::SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {
     for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
         const auto& a = m_particleSourceGraph.attrs.at(id);
         doc.editorSettings.emplace_back("particle.source.node." + std::to_string(id),
@@ -205,7 +205,7 @@ void EditorApp::SaveSurfaceBrushToDoc(smvk::tour::Doc& doc) const {
     }
 }
 
-void EditorApp::LoadSurfaceBrushFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadSurfaceBrushFromDoc(const tour::Doc& doc) {
     m_surfaceStrokes.clear();
     m_particleSourceGraph = tour::Graph::Default();
     m_particleSourceSelected = 1;

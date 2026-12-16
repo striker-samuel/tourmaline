@@ -317,18 +317,4 @@ ConstraintVolume ConstraintVolumeForLayer(const PlacementSystem::LayerBinding& l
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::ApplyMinDistance;
-using ::tour::ComputeTileBounds;
-using ::tour::ConstraintVolume;
-using ::tour::ConstraintVolumeForLayer;
-using ::tour::DependencyVersions;
-using ::tour::EvaluateTile;
-using ::tour::PlacementSystem;
-using ::tour::PlacementTile;
-using ::tour::SortInstancesForDraw;
-using ::tour::TileGenConfig;
-using ::tour::TileKey;
-using ::tour::TileKeyHash;
-using ::tour::TileState;
-using ::tour::TransientDraw;
 } // namespace smvk::placement

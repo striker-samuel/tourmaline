@@ -731,8 +731,8 @@ void EditorApp::DrawAssetReadonlyPage() {
         ImGui::ColorEdit3("Emissive##ro",
                           const_cast<float*>(&em.x),
                           ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoPicker);
-        const char* alpha = (m.info.alphaMode == smvk::AlphaMode::Mask)    ? "mask"
-                            : (m.info.alphaMode == smvk::AlphaMode::Blend) ? "blend"
+        const char* alpha = (m.info.alphaMode == tour::AlphaMode::Mask)    ? "mask"
+                            : (m.info.alphaMode == tour::AlphaMode::Blend) ? "blend"
                                                                            : "opaque";
         ImGui::TextDisabled("alpha: %s (%.2f cutoff)  %s",
                             alpha,

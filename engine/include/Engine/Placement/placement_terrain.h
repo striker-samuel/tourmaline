@@ -272,25 +272,4 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
 // placement aliases keep the existing call sites compiling through the
 // consumer migration.
 namespace smvk::placement {
-using ::tour::BuildTerrainHeights;
-using ::tour::BuildTerrainTileUpload;
-using ::tour::BuildTerrainUpload;
-using ::tour::BuildWorldTileDomain;
-using ::tour::HarvestWorldEcotope;
-using ::tour::HarvestWorldHeightfield;
-using ::tour::kTerrainMaxTiles;
-using ::tour::TerrainBrushBox;
-using ::tour::TerrainBrushOp;
-using ::tour::TerrainBrushStamp;
-using ::tour::TerrainBrushTouchedTiles;
-using ::tour::TerrainCopyBox;
-using ::tour::TerrainGroupData;
-using ::tour::TerrainParams;
-using ::tour::TerrainRaycast;
-using ::tour::TerrainTileOrigin;
-using ::tour::TerrainTileRange;
-using ::tour::TerrainWriteBox;
-using ::tour::WorldMaskGrid;
-using ::tour::WorldTileData;
-using ::tour::WorldTileHaloMeters;
 } // namespace smvk::placement

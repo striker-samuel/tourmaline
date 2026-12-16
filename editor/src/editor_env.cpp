@@ -690,14 +690,14 @@ void EditorApp::DrawRenderSettingsPanel() {
                     q.textureFiltering = tour::TextureFiltering(std::clamp(tf, 0, 4));
             }
             {
-                int tm = (q.transparentMode == smvk::TransparentMode::Blended) ? 1 : 0;
+                int tm = (q.transparentMode == tour::TransparentMode::Blended) ? 1 : 0;
                 if (attr::Enum("Transparency",
                                &tm,
                                "Dithered\0Alpha blend\0",
                                "The Blend-material technique (dithered keeps "
                                "opaque pipeline state; blended sorts)"))
-                    q.transparentMode = (tm == 1) ? smvk::TransparentMode::Blended
-                                                  : smvk::TransparentMode::Dithered;
+                    q.transparentMode = (tm == 1) ? tour::TransparentMode::Blended
+                                                  : tour::TransparentMode::Dithered;
             }
             ImGui::SeparatorText("Directional cascades");
             {
@@ -1239,7 +1239,7 @@ void EditorApp::DrawWorldPanel() {
     DrawCameraSection();
 }
 
-void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SaveEnvToDoc(tour::Doc& doc) const {
     // Keys carry CLUSTER-space node ids (stable across the deterministic
     // import, like every other tour id). Each node group starts with
     // "env.n.node" so the loader can split groups deterministically.
@@ -1399,7 +1399,7 @@ void EditorApp::SaveEnvToDoc(smvk::tour::Doc& doc) const {
         put("bake.cubemap.guid", m_bakeCubemapGuid);
 }
 
-void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
     // Tour env applies into the LIVE scene (cluster-space ids remap to
     // world ids like every other tour id). Runs post-build (the replay
     // needs PageToWorld + the hierarchy); without a world there is
@@ -1667,7 +1667,7 @@ void EditorApp::LoadEnvFromDoc(const smvk::tour::Doc& doc) {
             " environment node(s) + editor default IBL.");
 }
 
-void EditorApp::SaveDefaultCameraToDoc(smvk::tour::Doc& doc) const {
+void EditorApp::SaveDefaultCameraToDoc(tour::Doc& doc) const {
     // Typed scene-object reference field (see tour.h's editorSettings
     // note): "ref <k>" (the k-th createCamera in the doc — the same
     // family ref space setCamAttr -ref uses, replay-stable across
@@ -1692,7 +1692,7 @@ void EditorApp::SaveDefaultCameraToDoc(smvk::tour::Doc& doc) const {
     doc.editorSettings.emplace_back("camera.default", std::move(val));
 }
 
-void EditorApp::LoadDefaultCameraFromDoc(const smvk::tour::Doc& doc) {
+void EditorApp::LoadDefaultCameraFromDoc(const tour::Doc& doc) {
     // Resolve AFTER the command replay (the caller ordering guarantees
     // it: a "ref k" indexes m_tourCreatedCameraNodes, rebuilt by the
     // replayed createCamera commands). Dangling values warn and leave

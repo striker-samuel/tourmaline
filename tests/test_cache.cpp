@@ -180,8 +180,8 @@ void TestKindsAndIdentity() {
     Check(ArtifactPakFileName("texture") == "pak/texture.pak" &&
               ArtifactPakFileName("gi") == "pak/gi.pak",
           "kinds.pakfile");
-    smvk::PakAssetKind k{};
-    Check(ArtifactKindToPakKind("gi", k) && k == smvk::PakAssetKind::Texture, "kinds.gi.serves");
+    tour::PakAssetKind k{};
+    Check(ArtifactKindToPakKind("gi", k) && k == tour::PakAssetKind::Texture, "kinds.gi.serves");
     Check(!ArtifactKindToPakKind("bogus", k), "kinds.map.reject");
 
     const std::string dir = TempDir() + "/identity";
@@ -485,7 +485,7 @@ void TestStore() {
     const std::vector<uint8_t> ktx = {1, 2, 3, 4, 5};
     const std::vector<uint8_t> png = ktx;
     const auto envelope =
-        smvk::BuildTexturePayload("models/x/tex.png", 1, 1, 1, 1, std::span<const uint8_t>(ktx));
+        tour::BuildTexturePayload("models/x/tex.png", 1, 1, 1, 1, std::span<const uint8_t>(ktx));
     const std::string srcHash = HashBytes(png.data(), png.size());
     Check(store.Put("texture", "models/x/tex.png", envelope, srcHash, "{\"fmt\":\"ktx2\"}", err),
           "store.stage");
@@ -514,10 +514,10 @@ void TestStore() {
         std::vector<uint8_t> img;
         Check(store.ReadPakImage("texture", img, err), "store.read.pak.image");
         auto image = std::make_shared<const std::vector<uint8_t>>(std::move(img));
-        auto r = smvk::PakReader::Open(std::span<const uint8_t>(*image), err);
+        auto r = tour::PakReader::Open(std::span<const uint8_t>(*image), err);
         Check(r.has_value(), "store.pak.reader.open");
         if (r) {
-            const auto* e = r->Find(smvk::PakAssetKind::Texture, "models/x/tex.png");
+            const auto* e = r->Find(tour::PakAssetKind::Texture, "models/x/tex.png");
             Check(e != nullptr && e->size == envelope.size(), "store.pak.find");
             // Registry addressing == TOC addressing (the store's
             // direct-read contract).
@@ -528,7 +528,7 @@ void TestStore() {
         }
         smvk::OverlayVfs vfs;
         std::string berr;
-        auto backend = smvk::PakBackend::Open(image, "registry", berr);
+        auto backend = tour::PakBackend::Open(image, "registry", berr);
         Check(backend != nullptr, "store.backend.open");
         if (backend) {
             vfs.Mount(backend, 50, "registry");

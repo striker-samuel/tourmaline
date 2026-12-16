@@ -239,35 +239,4 @@ void ApplyMemCliOverrides(const MemCliOverrides& o);
 // owned and lives in tour::config; the smvk aliases keep the
 // existing call sites compiling through the migration.
 namespace smvk::mem::config {
-using ::tour::config::ApplyMemCliOverrides;
-using ::tour::config::kAppArenaBlock;
-using ::tour::config::kBulkRingCapacity;
-using ::tour::config::kCommitQuantum;
-using ::tour::config::kDefaultAlign;
-using ::tour::config::kFrameArenaBlock;
-using ::tour::config::kFrameReserve;
-using ::tour::config::kGiB;
-using ::tour::config::kKiB;
-using ::tour::config::kMaxThreadPoolQueueSlots;
-using ::tour::config::kMiB;
-using ::tour::config::kNumPoolShards;
-using ::tour::config::kProcessReserve;
-using ::tour::config::kReadbackStagingMax;
-using ::tour::config::kReadbackStagingMin;
-using ::tour::config::kShardCapacity;
-using ::tour::config::kShardedMaxSize;
-using ::tour::config::kStagingRingPerThread;
-using ::tour::config::kStaticIndexHeap;
-using ::tour::config::kStaticLightmapHeap;
-using ::tour::config::kStaticVertexHeap;
-using ::tour::config::kStreamBinCount;
-using ::tour::config::kStreamerTotalBudget;
-using ::tour::config::kStreamMaxPendingPerBin;
-using ::tour::config::kTargetHeapBlock;
-using ::tour::config::kThreadPoolQueueSlots;
-using ::tour::config::kTransientReserve;
-using ::tour::config::kUploadFlushThreshold;
-using ::tour::config::MemCliOverrides;
-using ::tour::config::Runtime;
-using ::tour::config::RuntimeConfig;
 } // namespace smvk::mem::config

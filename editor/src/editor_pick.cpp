@@ -77,7 +77,7 @@ bool RayAabb(const glm::vec3& o,
 // the world's asset registry resolves node -> mesh -> CPU geometry with
 // no importer-side state left alive.
 
-const smvk::MeshData* EditorApp::MeshUploadOf(uint32_t worldMeshIdx) const {
+const tour::MeshData* EditorApp::MeshUploadOf(uint32_t worldMeshIdx) const {
     if (!m_world || worldMeshIdx >= m_world->meshLocations.size())
         return nullptr;
     const tour::World::MeshLocation& loc = m_world->meshLocations[worldMeshIdx];
@@ -86,7 +86,7 @@ const smvk::MeshData* EditorApp::MeshUploadOf(uint32_t worldMeshIdx) const {
     return loc.cluster->GetRetainedUpload(loc.handle);
 }
 
-const smvk::MeshData* EditorApp::NodeMeshUpload(uint32_t node) const {
+const tour::MeshData* EditorApp::NodeMeshUpload(uint32_t node) const {
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return nullptr;
     const ::tour::MeshRow* row = FindMesh(m_world->m_hierarchy, node);
@@ -156,12 +156,12 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     PickHit best{};
     best.t = FLT_MAX;
     bool found = false;
-    const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                        smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return; // hidden subtrees are not pickable
-        smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
             return;
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -180,7 +180,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
             return; // cannot beat the current best
 
         float tHit = FLT_MAX;
-        const smvk::MeshData* up = MeshUploadOf(item.mesh);
+        const tour::MeshData* up = MeshUploadOf(item.mesh);
         if (up && !up->vertices.empty()) {
             // Exact triangle walk over the retained CPU geometry (the
             // same data the GPU draws — node-local positions mapped by
@@ -432,12 +432,12 @@ std::optional<EditorApp::SubHit> EditorApp::PickSubObject(int vpIdx,
     SubHit best{};
     float bestT = FLT_MAX;
     bool found = false;
-    const smvk::IteratorFlags req = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                        smvk::IteratorFlagBit_StaticVertexFmt);
+    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                        tour::IteratorFlagBit_StaticVertexFmt);
     m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return;
-        smvk::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+        tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
             return;
         const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
@@ -452,7 +452,7 @@ std::optional<EditorApp::SubHit> EditorApp::PickSubObject(int vpIdx,
             return;
         if (found && tca - r >= bestT)
             return;
-        const smvk::MeshData* up = MeshUploadOf(item.mesh);
+        const tour::MeshData* up = MeshUploadOf(item.mesh);
         if (!up || up->vertices.empty() || up->indices.empty())
             return; // no exact geometry: no sub-object info
         const size_t vcount = up->vertices.size();
@@ -517,7 +517,7 @@ void EditorApp::ApplySubSelection(const SubHit& h) {
 bool EditorApp::SelectedFaceUvs(glm::vec2 outUv[3], ViewMode mode) const {
     if (m_selFaceNode == UINT32_MAX || m_selFaceTri == UINT32_MAX)
         return false;
-    const smvk::MeshData* up = NodeMeshUpload(m_selFaceNode);
+    const tour::MeshData* up = NodeMeshUpload(m_selFaceNode);
     if (!up || m_selFaceTri >= up->indices.size() / 3)
         return false;
     const bool lightmap = (mode == ViewMode::FlatUv1);
@@ -538,7 +538,7 @@ bool EditorApp::SelectedFaceWorld(glm::vec3 outW[3]) const {
     if (m_selFaceNode == UINT32_MAX || m_selFaceTri == UINT32_MAX || !m_world ||
         m_selFaceNode >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const smvk::MeshData* up = NodeMeshUpload(m_selFaceNode);
+    const tour::MeshData* up = NodeMeshUpload(m_selFaceNode);
     if (!up || m_selFaceTri >= up->indices.size() / 3)
         return false;
     const uint32_t ix[3] = {up->indices[size_t(m_selFaceTri) * 3 + 0],
@@ -557,7 +557,7 @@ bool EditorApp::SelectedVertWorld(glm::vec3& outW) const {
     if (m_selVertNode == UINT32_MAX || m_selVertIdx == UINT32_MAX || !m_world ||
         m_selVertNode >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    const smvk::MeshData* up = NodeMeshUpload(m_selVertNode);
+    const tour::MeshData* up = NodeMeshUpload(m_selVertNode);
     if (!up || m_selVertIdx >= up->vertices.size())
         return false;
     outW = glm::vec3(m_world->m_hierarchy.globalTransform[m_selVertNode] *
@@ -568,7 +568,7 @@ bool EditorApp::SelectedVertWorld(glm::vec3& outW) const {
 bool EditorApp::SelectedVertUv(glm::vec2& outUv, ViewMode mode) const {
     if (m_selVertNode == UINT32_MAX || m_selVertIdx == UINT32_MAX)
         return false;
-    const smvk::MeshData* up = NodeMeshUpload(m_selVertNode);
+    const tour::MeshData* up = NodeMeshUpload(m_selVertNode);
     if (!up || m_selVertIdx >= up->vertices.size())
         return false;
     outUv = (mode == ViewMode::FlatUv1) ? up->vertices[m_selVertIdx].texCoord2

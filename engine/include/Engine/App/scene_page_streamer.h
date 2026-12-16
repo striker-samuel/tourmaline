@@ -63,9 +63,9 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     // borrowed payload span) stay alive for the session. A bare reader
     // reference would dangle once the host loader returns.
     ScenePageStreamer(World& world,
-                      std::shared_ptr<const smvk::PakBackend> backend,
+                      std::shared_ptr<const tour::PakBackend> backend,
                       smvk::ResourceManager& ctx,
-                      smvk::TextureStreamer* sceneStreamer,
+                      tour::TextureStreamer* sceneStreamer,
                       std::shared_ptr<const tour::PakImage> imagePin,
                       const smvk::ExternalTextureResolver* externalTexture,
                       tour::WorldManifestView manifest,
@@ -78,7 +78,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
           dispatched_(manifest.sceneCount, false) {
         // Fixed bin count, clamped to the leaseable shards (shard 0 is the
         // main thread's; bins lease [1, kNumPoolShards)).
-        uint32_t n = smvk::mem::config::kStreamBinCount;
+        uint32_t n = tour::config::kStreamBinCount;
         if (n == 0)
             n = 1;
         if (n >= smvk::kNumPoolShards)
@@ -372,7 +372,7 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     bool Enqueue(uint32_t sceneIndex, StreamingPriority priority) {
         Bin& bin = *bins_[HashBin(sceneIndex, uint32_t(bins_.size()))];
         std::unique_lock<std::mutex> lock(bin.mutex);
-        if (bin.pending.size() >= smvk::mem::config::kStreamMaxPendingPerBin)
+        if (bin.pending.size() >= tour::config::kStreamMaxPendingPerBin)
             return false; // fixed-size backpressure: retry next tick
         bin.pending.push_back(PageRequest{sceneIndex, priority, generation_});
         dispatched_[sceneIndex] = true;
@@ -601,9 +601,9 @@ class ScenePageStreamer : public tour::worldpartition::IWorldStreamProvider {
     }
 
     World& world_;
-    std::shared_ptr<const smvk::PakBackend> backend_;
+    std::shared_ptr<const tour::PakBackend> backend_;
     smvk::ResourceManager& ctx_;
-    smvk::TextureStreamer* sceneStreamer_;
+    tour::TextureStreamer* sceneStreamer_;
     std::shared_ptr<const tour::PakImage> imagePin_;
     const smvk::ExternalTextureResolver* externalTexture_;
     tour::WorldManifestView manifest_; // fixed-size, offset-indexed (no copy)

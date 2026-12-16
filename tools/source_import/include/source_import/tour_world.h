@@ -22,8 +22,6 @@ struct WorldPage;
 struct World;
 } // namespace tour
 namespace smvk {
-using ::tour::World;
-using ::tour::WorldPage;
 struct MeshletConfig;
 } // namespace smvk
 
@@ -37,14 +35,14 @@ struct BuildOptions {
     bool importTextureAssets = false;  // tour.textureAssets records
     bool importMaterialAssets = false; // tour.materialAssets records
     bool autoKtx = true;
-    const std::vector<smvk::tour::FileNode>* fileNodes = nullptr;
+    const std::vector<tour::FileNode>* fileNodes = nullptr;
     SourceArtifactCache* artifactCache = nullptr; // scratch hook, nullable
     smvk::MeshOptConfig meshOpt{};
     smvk::MeshletConfig meshlets{};
 };
 
 struct BuiltWorld {
-    std::unique_ptr<smvk::World> world;
+    std::unique_ptr<tour::World> world;
     size_t commands = 0;     // tour commands replayed
     size_t refsApplied = 0;  // reference subtrees bound
     size_t refsTopLevel = 0; // top-level references in the doc
@@ -54,7 +52,7 @@ struct BuiltWorld {
 // cluster-space ids, exactly what bakers consume). Prints the legacy
 // definition lines through tool::out()/tool::err() (console by default,
 // editor feed when sunk). Null on failure (warnings appended).
-std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const smvk::tour::Doc& doc,
+std::unique_ptr<BuiltWorld> BuildWorldFromDoc(const tour::Doc& doc,
                                               const BuildOptions& opt,
                                               std::vector<std::string>& warnings,
                                               std::string& err);

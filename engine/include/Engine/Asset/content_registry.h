@@ -115,7 +115,7 @@ struct ContentProvider {
     bool pagerOpenTried = false; // pak: open attempt made (loud once)
     std::string openError;       // pak: the pager open failure (a corrupt archive)
     uint64_t generation = 1;     // bumped on every enable/disable toggle
-    std::shared_ptr<smvk::PakBackend> backend; // pak: the RESIDENT image when adopted
+    std::shared_ptr<tour::PakBackend> backend; // pak: the RESIDENT image when adopted
     std::shared_ptr<smvk::IVfsBackend> loose;  // loose: the serving backend
     std::shared_ptr<smvk::PakPager> pager;     // pak: lazily opened (no image lane)
 
@@ -130,7 +130,7 @@ struct ContentProvider {
 // SHADER, AUDIOGRAPH, SPRITESET, STATEMACHINE, NAVMESH and SHAPE
 // their own kinds; SCENE and MESH are identity-addressed and
 // never byte-served. False = the kind has no VFS byte form.
-[[nodiscard]] bool CatalogKindToPakKind(uint8_t kind, smvk::PakAssetKind& out);
+[[nodiscard]] bool CatalogKindToPakKind(uint8_t kind, tour::PakAssetKind& out);
 
 class ContentRegistry {
   public:
@@ -236,13 +236,13 @@ class ContentRegistry {
     // that image (no pager), releasing the provider's pager. Idempotent
     // per archive; a provider with a backend never answers through
     // another. No-op (false) when no provider carries that name.
-    bool AdoptBackend(const std::string& pakFile, std::shared_ptr<smvk::PakBackend> backend);
+    bool AdoptBackend(const std::string& pakFile, std::shared_ptr<tour::PakBackend> backend);
     [[nodiscard]] bool HasBackend(const std::string& pakFile) const;
     // The provider's ADOPTED backend (the shared-image lane's
     // accessor — the scene/asset loaders hand the reader + image to
     // their cluster paths). Null when the pak provider carries none
     // (the pager lane serves its bytes).
-    [[nodiscard]] std::shared_ptr<smvk::PakBackend> BackendFor(const std::string& pakFile) const;
+    [[nodiscard]] std::shared_ptr<tour::PakBackend> BackendFor(const std::string& pakFile) const;
     // The provider's PAGER (the explicit accessor — the compiled-plan
     // lane's TOC folding + the geometry-streaming page source): opens
     // lazily and REOPENS after a backend adoption released the cached
@@ -317,7 +317,7 @@ class ContentRegistry {
     // it lazily — a failed open is recorded once, loudly).
     [[nodiscard]] bool ProviderServes(ContentProvider& p,
                                       const std::string& norm,
-                                      smvk::PakAssetKind kind);
+                                      tour::PakAssetKind kind);
     // The provider's pager (the BYTE-LANE helper — never called with
     // a resident backend present): lazily opened; a failed open
     // records openError ONCE and answers null from then on. Null when
@@ -329,7 +329,7 @@ class ContentRegistry {
     // err filled on a real failure (a corrupt page names its path).
     std::optional<std::vector<uint8_t>> ReadThrough(ContentProvider& p,
                                                     const std::string& norm,
-                                                    const smvk::PakAssetKind* kind,
+                                                    const tour::PakAssetKind* kind,
                                                     std::string& err);
     // The internal resolution core (both public forms feed it):
     // `record` may be null (path-only — `pathKind` is then the byte

@@ -17,7 +17,7 @@
 // a non-empty --out. The ambient rides the authored .givolume set + the
 // sky IBL fallback.
 //
-// Scene resolution mirrors the App runtime: --scene sponza | bistro |
+// Scene resolution mirrors the ::tour::App runtime: --scene sponza | bistro |
 // bistro-niagara maps to the SAME derived .geometry artifact the runtime
 // builds from (the bake must see the exact runtime geometry; glTF is
 // IMPORT-ONLY — open/drop the .gltf in the editor to derive the artifacts),
@@ -297,10 +297,10 @@ void Usage() {
 // Regular-volume inspector (.sgrv): coefficient stats + a trilinear
 // irradiance transect (the .givolume analyzer below mirrors it).
 int AnalyzeRegularVolume(const std::string& path) {
-    using namespace smvk::gi;
-    SgRegularVolume vol;
+    using namespace tour;
+    ::tour::SgRegularVolume vol;
     std::string err;
-    if (!SgRegularVolume::ReadFile(path, vol, err)) {
+    if (!::tour::SgRegularVolume::ReadFile(path, vol, err)) {
         tool::err() << "Analyze: load failed: " << err << std::endl;
         return 1;
     }
@@ -319,14 +319,14 @@ int AnalyzeRegularVolume(const std::string& path) {
     for (uint64_t v = 0; v < n; ++v) {
         double vl = 0.0;
         bool bad = false;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
-            const glm::vec3& a = vol.coeffs[size_t(v) * kSgLobeCount + i];
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
+            const glm::vec3& a = vol.coeffs[size_t(v) * ::tour::kSgLobeCount + i];
             for (int c = 0; c < 3; ++c)
                 if (!std::isfinite(a[c]))
                     bad = true;
             vl += lum(a);
         }
-        vl /= kSgLobeCount;
+        vl /= ::tour::kSgLobeCount;
         if (bad) {
             ++nanVox;
             continue;
@@ -346,13 +346,13 @@ int AnalyzeRegularVolume(const std::string& path) {
     double worstA = 0.0, worstB = 0.0, minLum = 1e30, maxLumT = 0.0;
     size_t steps = 0, uncovered = 0;
     for (float x = lo.x; x <= hi.x; x += 0.25f) {
-        glm::vec3 amps[kSgLobeCount];
+        glm::vec3 amps[::tour::kSgLobeCount];
         ++steps;
         if (!vol.Sample(glm::vec3(x, y, z), amps)) {
             ++uncovered;
             continue;
         }
-        const double l = lum(SgDiffuseIrradiance(amps, up));
+        const double l = lum(::tour::SgDiffuseIrradiance(amps, up));
         minLum = std::min(minLum, l);
         maxLumT = std::max(maxLumT, l);
         if (prevLum >= 0.0) {
@@ -380,10 +380,10 @@ int AnalyzeRegularVolume(const std::string& path) {
 // blotchy runtime output can be bisected into bake-side (extreme or
 // disagreeing probes) vs GPU-side (transfer/sampling) faults.
 int AnalyzeGiVolume(const std::string& path) {
-    using namespace smvk::gi;
-    GiVolume vol;
+    using namespace tour;
+    ::tour::GiVolume vol;
     std::string err;
-    if (!GiVolume::ReadFile(path, vol, err)) {
+    if (!::tour::GiVolume::ReadFile(path, vol, err)) {
         tool::err() << "Analyze: load failed: " << err << std::endl;
         return 1;
     }
@@ -392,9 +392,9 @@ int AnalyzeGiVolume(const std::string& path) {
     const uint64_t n = vol.VoxelCount();
     auto probeLum = [&](uint64_t v) {
         double l = 0.0;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i)
-            l += lum(vol.coeffs[size_t(v) * kSgLobeCount + i]);
-        return l / kSgLobeCount;
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
+            l += lum(vol.coeffs[size_t(v) * ::tour::kSgLobeCount + i]);
+        return l / ::tour::kSgLobeCount;
     };
     tool::out() << "analyze: " << path << "\n  voxels=" << n << " dims=" << nx << "x" << ny << "x"
                 << nz << " spacing=" << vol.spacing << " gridMin=(" << vol.gridMin.x << ","
@@ -403,8 +403,8 @@ int AnalyzeGiVolume(const std::string& path) {
     double sum = 0.0, mx = 0.0;
     for (uint64_t v = 0; v < n; ++v) {
         bool nan = false;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
-            const glm::vec3& a = vol.coeffs[size_t(v) * kSgLobeCount + i];
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
+            const glm::vec3& a = vol.coeffs[size_t(v) * ::tour::kSgLobeCount + i];
             if (std::isnan(a.x + a.y + a.z) || std::isinf(a.x + a.y + a.z))
                 nan = true;
         }
@@ -515,7 +515,7 @@ int AnalyzeGiVolume(const std::string& path) {
 // stage 3 of the octree retirement. The live analyzers are
 // AnalyzeRegularVolume (.sgrv) + AnalyzeGiVolume (.givolume) above.)
 
-// Scene-id -> glTF vfs path (mirrors the App pak loader (main.cpp)).
+// Scene-id -> glTF vfs path (mirrors the ::tour::App pak loader (main.cpp)).
 std::optional<std::string> SceneGltf(const std::string& id) {
     // Scene presets name the DERIVED .geometry artifact (the MeshImporter's
     // output — the bake must see the exact runtime geometry, and the runtime
@@ -545,7 +545,7 @@ std::optional<std::string> SceneGltf(const std::string& id) {
 //                                      capture lattice); still parsed
 // ---------------------------------------------------------------------------
 struct GiVolumeSpecVolume {
-    smvk::gi::GiVolumeDef def;
+    tour::GiVolumeDef def;
     float spacing = 0.5f;
     float captureSpacing = 0.0f;
     // The authored GI volume NODE (tour GI volume nodes; UINT32_MAX = a
@@ -605,13 +605,13 @@ bool ParseGiVolumeSpec(const std::string& hostPath,
             float inF = 0.1f, outF = 0.1f;
             if ((ss >> fades) && std::sscanf(fades.c_str(), "%f,%f", &inF, &outF) != 2)
                 return fail("box fades want <in,out>");
-            auto planes = smvk::gi::GiVolumeBoxPlanes(bmn, bmx, inF, outF);
+            auto planes = tour::GiVolumeBoxPlanes(bmn, bmx, inF, outF);
             v.def.planes.insert(v.def.planes.end(), planes.begin(), planes.end());
         } else if (key == "plane") {
             std::string spec, sIn, sOut;
             if (!(ss >> spec))
                 return fail("plane wants <nx,ny,nz,d> [in [out]]");
-            smvk::gi::GiVolumePlane p{};
+            tour::GiVolumePlane p{};
             glm::vec3 n;
             if (!parseVec3(spec, n) || !(ss >> p.d))
                 return fail("plane wants <nx,ny,nz,d> [in [out]]");
@@ -656,9 +656,9 @@ bool ParseGiVolumeSpec(const std::string& hostPath,
             err = "volume '" + v.def.name + "' has no planes";
             return false;
         }
-        if (v.def.planes.size() > smvk::gi::kGiVolumeMaxPlanes) {
+        if (v.def.planes.size() > tour::kGiVolumeMaxPlanes) {
             err = "volume '" + v.def.name + "' exceeds " +
-                  std::to_string(smvk::gi::kGiVolumeMaxPlanes) + " planes";
+                  std::to_string(tour::kGiVolumeMaxPlanes) + " planes";
             return false;
         }
         glm::vec3 mn, mx;
@@ -818,20 +818,20 @@ int Run(Args& args) {
     tool::out() << "GiBaker: scene '" << sceneId << "' from " << (haveTour ? args.tour : inVfs)
                 << "\n";
 
-    // GPU-free offline-mode WorldPage. --tour builds the DEFINITION (empty
+    // GPU-free offline-mode ::tour::WorldPage. --tour builds the DEFINITION (empty
     // root + reference bind + command replay, host-path resolution —
     // identical to the editor / PakCooker, so authored GI volume nodes
     // land on the same deterministic ids); otherwise the legacy VFS
     // glTF import.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
-    smvk::tour::Doc tour;
+    tour::Doc tour;
     std::vector<uint32_t> createdGiVolumes;  // dedicated GI creates
     std::vector<uint32_t> createdTransforms; // generic spatial volumes
     if (haveTour) {
         std::string terr;
         std::vector<std::string> twarn;
-        if (!smvk::tour::LoadTour(args.tour, tour, terr, &twarn)) {
+        if (!tour::LoadTour(args.tour, tour, terr, &twarn)) {
             tool::err() << "Tour load failed: " << terr << std::endl;
             return 1;
         }
@@ -890,7 +890,7 @@ int Run(Args& args) {
                     return 1;
                 }
             }
-            // Material-asset POOL imports (ordered — the record order
+            // ::tour::Material-asset POOL imports (ordered — the record order
             // IS the pool order the tour's -m indices were recorded
             // against; the editor's '-default' record ensures the
             // default material entry).
@@ -919,7 +919,7 @@ int Run(Args& args) {
             }
             std::vector<std::string> rwarn;
             std::string rerr;
-            if (!smvk::tour::ApplyTourToCluster(
+            if (!tour::ApplyTourToCluster(
                     *cluster, tour, &rwarn, &rerr, true, &createdGiVolumes, &createdTransforms)) {
                 tool::err() << "Tour replay failed: " << rerr << std::endl;
                 return 1;
@@ -1018,13 +1018,13 @@ int Run(Args& args) {
             return true;
         std::string serr;
         std::vector<std::string> superseded;
-        if (!smvk::tour::StampGiAssets(
+        if (!tour::StampGiAssets(
                 tour, cluster->m_hierarchy, createdGiVolumes, &serr, &superseded, &createdTransforms)) {
             tool::err() << "Tour giAsset stamp failed: " << serr << std::endl;
             return false;
         }
         std::string saveErr;
-        if (!smvk::tour::SaveTour(args.tour, tour, saveErr)) {
+        if (!tour::SaveTour(args.tour, tour, saveErr)) {
             tool::err() << "Tour re-save failed: " << saveErr << std::endl;
             return false;
         }
@@ -1049,7 +1049,7 @@ int Run(Args& args) {
     // GI volume nodes): the definition's bake inputs. The node's WORLD
     // transform carries the box (translate = center, basis lengths =
     // full extents, the NORMALIZED basis = the box axes — ROTATION
-    // supported: an OBB's six planes, GiVolumeBoxPlanesRotated); the node-local
+    // supported: an OBB's six planes, ::tour::GiVolumeBoxPlanesRotated); the node-local
     // def carries the bake params (priority/spacing/fades). The dense
     // probe lattice stays axis-aligned over the OBB's AABB (Bounds);
     // the plane weights carve the rotated hull.
@@ -1076,7 +1076,7 @@ int Run(Args& args) {
         v.spacing = def.spacing;
         v.node = node;
         v.def.planes =
-            smvk::gi::GiVolumeBoxPlanesRotated(c, axes, half, def.insideFade, def.outsideFade);
+            tour::GiVolumeBoxPlanesRotated(c, axes, half, def.insideFade, def.outsideFade);
         tourGiVolumes.push_back(std::move(v));
     }
     if (!tourGiVolumes.empty())
@@ -1090,13 +1090,13 @@ int Run(Args& args) {
     // per-unit freshness checks below skip re-bakes whose recorded
     // input hash still matches.
     ::tour::SceneExportSettings esNode{};
-    const bool hasEsNode = haveTour && smvk::tour::ExportSettingsFromDoc(tour, esNode, nullptr);
+    const bool hasEsNode = haveTour && tour::ExportSettingsFromDoc(tour, esNode, nullptr);
     const bool maskTransmission = args.maskTransmissionSet
                                       ? args.maskTransmission
                                       : (hasEsNode ? esNode.maskTransmission : false);
-    smvk::gi::BakeCellGrid bakeGrid;
+    tour::BakeCellGrid bakeGrid;
     if (haveTour) {
-        bakeGrid = smvk::gi::BuildBakeCellGrid(*cluster);
+        bakeGrid = tour::BuildBakeCellGrid(*cluster);
         tool::out() << "  bake-input grid: " << bakeGrid.meshCount << " meshes, "
                     << bakeGrid.cells.size() << " cells (1 m)\n";
         // The gate's component hashes (env / lights / grid root), so a
@@ -1104,15 +1104,15 @@ int Run(Args& args) {
         // can be DIFFED against the baker's own inputs from the log
         // alone — an asymmetry between the two cluster builds names
         // itself without a debugger.
-        tool::out() << "  bake-input gate: env=" << smvk::gi::BakeEnvHash(cluster->m_hierarchy)
-                    << " lights=" << smvk::gi::BakeLightsHash(*cluster) << " grid=" << bakeGrid.root
+        tool::out() << "  bake-input gate: env=" << tour::BakeEnvHash(cluster->m_hierarchy)
+                    << " lights=" << tour::BakeLightsHash(*cluster) << " grid=" << bakeGrid.root
                     << "\n";
     }
 
     // Optional texture averaging (role-agnostic per-texture average:
     // baseColor tints albedo, emissive tints emission, metallicRoughness
     // supplies the effective metallic like the runtime shader).
-    smvk::gi::GiSceneBuildOptions buildOpts{};
+    tour::GiSceneBuildOptions buildOpts{};
     if (args.textures) {
         uint32_t averaged = 0;
         uint32_t textured = 0;
@@ -1121,7 +1121,7 @@ int Run(Args& args) {
             if (!src || src->empty())
                 continue;
             std::optional<glm::vec3> avg =
-                smvk::gi::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+                tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -1130,8 +1130,8 @@ int Run(Args& args) {
             // texture at the interpolated hit UV (AlbedoAt). Irrelevant
             // in white-world .sggi bakes (uniformAlbedo overrides it),
             // live for the textured path + the GI-volume bakes.
-            if (auto data = smvk::gi::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
-                                                           smvk::gi::kGiBakeTexelMaxDim)) {
+            if (auto data = tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                           tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -1192,13 +1192,13 @@ int Run(Args& args) {
         }
     }
 
-    smvk::gi::GiTraceScene traceScene;
+    tour::GiTraceScene traceScene;
     std::string err;
     // Weave-transmissive cloth (the effective maskTransmission — the
     // node-authored value unless the CLI overrode it, resolved above):
     // the GI field sees the tinted light pools behind the banners; the
     // tint stays REAL in the white-world bake (the tint through the
-    // cloth is not its diffuse albedo - see GiSceneBuildOptions::
+    // cloth is not its diffuse albedo - see ::tour::GiSceneBuildOptions::
     // maskTransmissive).
     buildOpts.maskTransmissive = maskTransmission;
     tool::out() << "  mask transmission: " << (maskTransmission ? "on" : "off")
@@ -1208,16 +1208,16 @@ int Run(Args& args) {
                           "author the exportSettings node instead)"
                         : "")
                 << "\n";
-    smvk::gi::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, err);
+    tour::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, err);
     if (!err.empty()) {
         tool::err() << "Scene build failed: " << err << std::endl;
         return 1;
     }
     // CLI --spot specs APPEND to the scene's STATIC-flagged lights already
-    // harvested into traceScene by BuildTraceSceneFromCluster above
-    // (GiSceneBuildOptions::staticLights, default on — both sets bake).
+    // harvested into traceScene by ::tour::BuildTraceSceneFromCluster above
+    // (::tour::GiSceneBuildOptions::staticLights, default on — both sets bake).
     for (const std::string& spec : args.spots) {
-        smvk::gi::GiTraceSpot spot{};
+        tour::GiTraceSpot spot{};
         float innerDeg = 0.0f, outerDeg = 0.0f, candela = 0.0f;
         glm::vec3 col(1.0f);
         if (std::sscanf(spec.c_str(),
@@ -1285,7 +1285,7 @@ int Run(Args& args) {
                     continue; // solid
                 float d[6] = {};
                 for (int k = 0; k < 6; ++k) {
-                    smvk::gi::TriangleBvh::Hit h;
+                    tour::TriangleBvh::Hit h;
                     d[k] = traceScene.Bvh().Raycast(p, kAxes[k], maxDist, h) ? h.t : maxDist;
                 }
                 const float hMax = std::max(std::max(d[0], d[1]), std::max(d[4], d[5]));
@@ -1373,7 +1373,7 @@ int Run(Args& args) {
         auto parseDims = [](const std::string& s, uint32_t (&d)[3]) {
             return std::sscanf(s.c_str(), "%u,%u,%u", &d[0], &d[1], &d[2]) == 3;
         };
-        smvk::gi::SgRegularObb obb{};
+        tour::SgRegularObb obb{};
         bool haveBox = false;
         glm::vec3 regMin, regMax;
         if (!args.regMin.empty() && !args.regMax.empty() && parseVec3(args.regMin, regMin) &&
@@ -1422,14 +1422,14 @@ int Run(Args& args) {
                     << "," << obb.halfExtents.z << ") dims=" << obb.dims[0] << "x" << obb.dims[1]
                     << "x" << obb.dims[2] << "\n";
 
-        smvk::gi::SgRegularBakeConfig rcfg{};
+        tour::SgRegularBakeConfig rcfg{};
         rcfg.raysPerProbe = args.rays;
         rcfg.maxBounces = args.bounces;
         rcfg.threadCount = args.threads;
         rcfg.clampRatio = clampRatio;
-        smvk::gi::SgRegularVolume rvol;
-        smvk::gi::SgRegularBakeStats rstats;
-        if (!smvk::gi::BakeSgRegularVolume(
+        tour::SgRegularVolume rvol;
+        tour::SgRegularBakeStats rstats;
+        if (!tour::BakeSgRegularVolume(
                 traceScene, obb, rcfg, rvol, rstats, [](const char* line) {
                     tool::out() << line;
                 })) {
@@ -1449,9 +1449,9 @@ int Run(Args& args) {
         tool::out() << "Wrote " << args.regularOut << " ("
                     << std::filesystem::file_size(args.regularOut) << " B on disk)\n";
         if (args.verify) {
-            smvk::gi::SgRegularVolume reloaded;
+            tour::SgRegularVolume reloaded;
             std::string verr;
-            if (!smvk::gi::SgRegularVolume::ReadFile(args.regularOut, reloaded, verr)) {
+            if (!tour::SgRegularVolume::ReadFile(args.regularOut, reloaded, verr)) {
                 tool::err() << "Regular verify: reload failed: " << verr << std::endl;
                 return 1;
             }
@@ -1459,7 +1459,7 @@ int Run(Args& args) {
             if (reloaded.VoxelCount() != rvol.VoxelCount())
                 return 1;
         }
-        // Runtime manifest (stable path gi/<scene>.regmanifest): rows are
+        // ::tour::config::Runtime manifest (stable path gi/<scene>.regmanifest): rows are
         // bare VFS paths (legacy "<guid> <path>" rows from old bakes are
         // still read by SplitManifestRow); existing rows merge by content
         // so hand edits survive rebakes.
@@ -1530,7 +1530,7 @@ int Run(Args& args) {
         }
         const std::filesystem::path giVolumeDir = std::filesystem::path(args.contentDir) / "gi";
         for (GiVolumeSpecVolume& spec : specVols) {
-            smvk::gi::GiVolumeBakeConfig cfg{};
+            tour::GiVolumeBakeConfig cfg{};
             cfg.captureDirs = std::max(args.giVolumeDirs, 64u);
             cfg.maxBounces = args.bounces;
             cfg.clampRatio = clampRatio;
@@ -1551,7 +1551,7 @@ int Run(Args& args) {
                 auto cvIt = FindGiVolume(cluster->m_hierarchy, spec.node);
                 if (cvIt && !cvIt->volume.bakeSource.empty() &&
                     spec.node < cluster->m_hierarchy.globalTransform.size()) {
-                    smvk::gi::GiVolumeBakeConfigHashInputs hc{};
+                    tour::GiVolumeBakeConfigHashInputs hc{};
                     hc.captureDirs = cfg.captureDirs;
                     hc.maxBounces = cfg.maxBounces;
                     hc.captureSpacing = 0.0f; // the auto lattice (inert CLI)
@@ -1564,7 +1564,7 @@ int Run(Args& args) {
                     hc.albedoUniform = buildOpts.uniformAlbedo;
                     hc.albedoValue = buildOpts.uniformAlbedoValue;
                     const std::string fresh =
-                        smvk::gi::GiVolumeBakeUnitHash(bakeGrid,
+                        tour::GiVolumeBakeUnitHash(bakeGrid,
                                                        *cluster,
                                                        cvIt->volume,
                                                        cluster->m_hierarchy.globalTransform[spec.node],
@@ -1601,16 +1601,16 @@ int Run(Args& args) {
             tool::out() << "  [GIV] volume '" << spec.def.name
                         << "': priority=" << spec.def.priority << " spacing=" << spec.spacing
                         << " planes=" << spec.def.planes.size() << "\n";
-            smvk::gi::GiVolume vol;
-            smvk::gi::GiVolumeBakeStats stats;
+            tour::GiVolume vol;
+            tour::GiVolumeBakeStats stats;
             // Layout selection (the cook's contract): the editor's SEEDED
             // result wins, else the density-gates search, else the legacy
             // fixed spacing. Authored tour volumes carry the fields on
             // their ::tour::SceneGiVolume (cvIt above); hand-written specs stay
             // legacy.
-            smvk::gi::GiVolumeLayoutSeed seed{};
+            tour::GiVolumeLayoutSeed seed{};
             float spacingLow = 0.0f, spacingHigh = 0.0f;
-            const smvk::gi::GiVolumeLayoutSeed* seedPtr = nullptr;
+            const tour::GiVolumeLayoutSeed* seedPtr = nullptr;
             if (spec.node != UINT32_MAX) {
                 auto cvIt2 = FindGiVolume(cluster->m_hierarchy, spec.node);
                 if (cvIt2) {
@@ -1623,7 +1623,7 @@ int Run(Args& args) {
                     spacingHigh = cvIt2->volume.spacingHigh;
                 }
             }
-            if (!smvk::gi::BakeGiVolume(
+            if (!tour::BakeGiVolume(
                     traceScene,
                     spec.def,
                     spec.spacing,
@@ -1643,7 +1643,7 @@ int Run(Args& args) {
             // rebake never collides with or overwrites the old
             // artifact; the stamp's supersede list retires it).
             const std::string outPath =
-                (giVolumeDir / (smvk::tour::GenerateUuid() + ".givolume")).generic_string();
+                (giVolumeDir / (tour::GenerateUuid() + ".givolume")).generic_string();
             {
                 std::filesystem::path out(outPath);
                 std::error_code ec;
@@ -1702,7 +1702,7 @@ int Run(Args& args) {
                 // The bake-input hash AT BAKE TIME (the pak gate's
                 // freshness check + the next run's skip).
                 if (spec.node < cluster->m_hierarchy.globalTransform.size()) {
-                    smvk::gi::GiVolumeBakeConfigHashInputs hc{};
+                    tour::GiVolumeBakeConfigHashInputs hc{};
                     hc.captureDirs = cfg.captureDirs;
                     hc.maxBounces = cfg.maxBounces;
                     hc.captureSpacing = 0.0f;
@@ -1712,7 +1712,7 @@ int Run(Args& args) {
                     hc.albedoUniform = buildOpts.uniformAlbedo;
                     hc.albedoValue = buildOpts.uniformAlbedoValue;
                     cvIt->volume.bakeInputHash =
-                        smvk::gi::GiVolumeBakeUnitHash(bakeGrid,
+                        tour::GiVolumeBakeUnitHash(bakeGrid,
                                                        *cluster,
                                                        cvIt->volume,
                                                        cluster->m_hierarchy.globalTransform[spec.node],
@@ -1724,9 +1724,9 @@ int Run(Args& args) {
                             << "' — a --gi-volume-spec extra, diagnostic-only)\n";
             }
             if (args.verify) {
-                smvk::gi::GiVolume reloaded;
+                tour::GiVolume reloaded;
                 std::string verr;
-                if (!smvk::gi::GiVolume::ReadFile(outPath, reloaded, verr)) {
+                if (!tour::GiVolume::ReadFile(outPath, reloaded, verr)) {
                     tool::err() << "Convex verify: reload failed: " << verr << std::endl;
                     return 1;
                 }
@@ -1756,24 +1756,24 @@ int Run(Args& args) {
     }
 
     // Lightmap-chain diagnostic: run the xatlas chart + bake chain
-    // (GenerateLightmapChartsXatlas -> AppendXatlasLevelToAtlas ->
-    // BakeSgLightmapChunks) on the first N chartable meshes and print
+    // (::tour::GenerateLightmapChartsXatlas -> ::tour::AppendXatlasLevelToAtlas ->
+    // ::tour::BakeSgLightmapChunks) on the first N chartable meshes and print
     // per-mesh stats (texel counts, world positions, incoming radiance).
     // Reproduces cook-side lightmap faults without a pak cook.
     if (args.lmProbe > 0) {
-        using namespace smvk::gi;
+        using namespace tour;
         ::tour::recalculateGlobalTransforms(cluster->m_hierarchy);
-        SgLightmapXatlasOptions xopts{};
+        ::tour::SgLightmapXatlasOptions xopts{};
         xopts.metersPerTexel = 1.0f / 5.66f; // converged night cook density (world)
         xopts.gutterTexels = 1;
-        SgLightmapAtlas atlas{};
+        ::tour::SgLightmapAtlas atlas{};
         struct LmWork {
             std::string name;
             glm::mat4 g;
-            const smvk::MeshData* up;
+            const tour::MeshData* up;
         };
         std::vector<LmWork> works;
-        std::vector<SgLightmapXatlasMeshInput> xins;
+        std::vector<::tour::SgLightmapXatlasMeshInput> xins;
         std::vector<uint32_t> keys;
         uint32_t count = 0;
         for (const ::tour::MeshRow& row : cluster->m_hierarchy.tables.meshes) {
@@ -1786,16 +1786,16 @@ int Run(Args& args) {
             const ::tour::MaterialRow* matRow = FindMaterial(cluster->m_hierarchy, node);
             if (!matRow)
                 continue;
-            const smvk::WorldPageMaterialHandle mh = cluster->materials.getHandle(matRow->material);
+            const tour::WorldPageMaterialHandle mh = cluster->materials.getHandle(matRow->material);
             if (!mh.valid())
                 continue;
-            const smvk::Material* mat = cluster->materials.get(mh);
-            if (!mat || mat->alphaMode == smvk::AlphaMode::Blend)
+            const tour::Material* mat = cluster->materials.get(mh);
+            if (!mat || mat->alphaMode == tour::AlphaMode::Blend)
                 continue;
-            if (!mat->castsShadows && mat->alphaMode != smvk::AlphaMode::Mask)
+            if (!mat->castsShadows && mat->alphaMode != tour::AlphaMode::Mask)
                 continue;
-            const smvk::WorldPageStaticMeshHandle handle = cluster->staticMeshes.getHandle(meshIdx);
-            const smvk::MeshData* up = cluster->GetRetainedUpload(handle);
+            const tour::WorldPageStaticMeshHandle handle = cluster->staticMeshes.getHandle(meshIdx);
+            const tour::MeshData* up = cluster->GetRetainedUpload(handle);
             if (!up || up->vertices.empty())
                 continue;
             const glm::mat4 g = cluster->m_hierarchy.globalTransform[node];
@@ -1807,7 +1807,7 @@ int Run(Args& args) {
             w.up = up;
             w.g = g;
             works.push_back(std::move(w));
-            SgLightmapXatlasMeshInput in{};
+            ::tour::SgLightmapXatlasMeshInput in{};
             in.upload = up;
             in.meshKey = node;
             in.densityScale = (ws > 1e-6f) ? ws : 1.0f;
@@ -1816,9 +1816,9 @@ int Run(Args& args) {
             ++count;
         }
         tool::out() << "  [lm-probe] charting " << works.size() << " meshes\n";
-        SgLightmapXatlasLevel lvl;
+        ::tour::SgLightmapXatlasLevel lvl;
         std::string xerr;
-        if (!GenerateLightmapChartsXatlas(xins, xopts, lvl, xerr)) {
+        if (!::tour::GenerateLightmapChartsXatlas(xins, xopts, lvl, xerr)) {
             tool::out() << "  [lm-probe] xatlas chart failed: " << xerr << "\n";
             return 1;
         }
@@ -1826,7 +1826,7 @@ int Run(Args& args) {
         // big->small into disjoint placements before Append. An
         // InternalError here is a packer bug: report it as such
         // instead of a generic overflow.
-        if (RepackXatlasLevel(lvl, 4096, 4096, xerr) == RepackStatus::InternalError) {
+        if (::tour::RepackXatlasLevel(lvl, 4096, 4096, xerr) == ::tour::RepackStatus::InternalError) {
             tool::out() << "  [lm-probe] repack INTERNAL ERROR (packer "
                            "bug, please report): "
                         << xerr << "\n";
@@ -1839,15 +1839,15 @@ int Run(Args& args) {
             return 1;
         }
         std::vector<uint32_t> bases;
-        if (!AppendXatlasLevelToAtlas(atlas, lvl, keys, 12u, 4096, 4096, bases, xerr)) {
+        if (!::tour::AppendXatlasLevelToAtlas(atlas, lvl, keys, 12u, 4096, 4096, bases, xerr)) {
             tool::out() << "  [lm-probe] atlas append failed: " << xerr << "\n";
             return 1;
         }
         tool::out() << "  [lm-probe] charted " << works.size() << " meshes (atlas " << atlas.width
                     << "x" << atlas.height << ")\n";
         // Bake every mesh's FIRST chunk; print stats.
-        std::vector<std::vector<SgLightmapTexel>> texels(works.size());
-        std::vector<SgLightmapChunkBatch> batches(works.size());
+        std::vector<std::vector<::tour::SgLightmapTexel>> texels(works.size());
+        std::vector<::tour::SgLightmapChunkBatch> batches(works.size());
         bool anyBatch = false;
         for (size_t wi = 0; wi < works.size(); ++wi) {
             if (!lvl.meshes[wi].ok || lvl.meshes[wi].chart.charts.empty()) {
@@ -1856,12 +1856,12 @@ int Run(Args& args) {
             }
             const glm::mat3 g3(works[wi].g);
             for (const auto& t : lvl.meshes[wi].chart.charts[0].texels) {
-                SgLightmapTexel wt = t;
+                ::tour::SgLightmapTexel wt = t;
                 wt.position = glm::vec3(works[wi].g * glm::vec4(t.position, 1.0f));
                 wt.normal = glm::normalize(g3 * t.normal);
                 texels[wi].push_back(wt);
             }
-            SgLightmapChunkBatch b{};
+            ::tour::SgLightmapChunkBatch b{};
             b.payload = &atlas.payloads[bases[wi]];
             b.texels = &texels[wi];
             b.meshKey = uint32_t(wi) + 1;
@@ -1869,18 +1869,18 @@ int Run(Args& args) {
             batches[wi] = b;
             anyBatch = true;
         }
-        SgLightmapBakeConfig lcfg{};
+        ::tour::SgLightmapBakeConfig lcfg{};
         lcfg.raysPerTexel = 128;
         lcfg.maxBounces = 3;
-        SgLightmapBakeStats ls{};
+        ::tour::SgLightmapBakeStats ls{};
         if (anyBatch) {
-            std::vector<SgLightmapChunkBatch> live;
+            std::vector<::tour::SgLightmapChunkBatch> live;
             for (const auto& b : batches)
                 if (b.payload)
                     live.push_back(b);
-            if (!BakeSgLightmapChunks(traceScene,
+            if (!::tour::BakeSgLightmapChunks(traceScene,
                                       12u,
-                                      std::span<const SgLightmapChunkBatch>(live),
+                                      std::span<const ::tour::SgLightmapChunkBatch>(live),
                                       lcfg,
                                       ls,
                                       nullptr)) {
@@ -1919,7 +1919,7 @@ int Run(Args& args) {
             // Trace a few of the first texel's fib directions and report
             // what comes back (sky / geometry / zero).
             if (!ch0.texels.empty()) {
-                const SgLightmapTexel& t0 = ch0.texels.front();
+                const ::tour::SgLightmapTexel& t0 = ch0.texels.front();
                 const glm::vec3 nrm = glm::normalize(glm::vec3(w.g * glm::vec4(t0.normal, 0.0f)));
                 const glm::vec3 origin =
                     glm::vec3(w.g * glm::vec4(t0.position, 1.0f)) + nrm * 1e-3f;
@@ -1930,9 +1930,9 @@ int Run(Args& args) {
                     const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
                     const float phi = float(i) * 2.39996323f;
                     const glm::vec3 d(std::cos(phi) * r, y, std::sin(phi) * r);
-                    smvk::gi::Pcg32 rng(1234u + i);
+                    tour::Pcg32 rng(1234u + i);
                     acc += traceScene.TraceIncoming(origin, d, rng, 3);
-                    smvk::gi::TriangleBvh::Hit h;
+                    tour::TriangleBvh::Hit h;
                     if (!traceScene.Bvh().Raycast(origin, d, 1e9f, h))
                         ++misses;
                 }

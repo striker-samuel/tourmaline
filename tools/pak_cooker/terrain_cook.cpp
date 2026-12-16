@@ -42,9 +42,9 @@ bool ReadFile(const std::string& path, std::string& out) {
 } // namespace
 
 bool CookTerrainBlobs(const std::string& terrainDir,
-                      smvk::PakWriter& writer,
+                      tour::PakWriter& writer,
                       std::string& err,
-                      const std::vector<const smvk::WorldPage*>& scenes) {
+                      const std::vector<const tour::WorldPage*>& scenes) {
     // terrain.meta (the engine text convention; the .meta never reaches the
     // runtime).
     std::string metaText;
@@ -99,13 +99,13 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             std::vector<uint8_t> shadowHeights = payload;
             raisedSamples += RasterPlacedHeight(meta, tx, tz, scenes, shadowHeights);
             smvk::terrain::AccumulateOcclusionTile(pyramid, shadowHeights, tx, tz);
-            if (!writer.AddBlob(smvk::PakAssetKind::Terrain,
+            if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 "terrain/occlusion/" + smvk::terrain::HTileName(tx, tz),
                                 std::move(shadowHeights))) {
                 err = "terrain: occlusion tile AddBlob failed for " + path;
                 return false;
             }
-            if (!writer.AddBlob(smvk::PakAssetKind::Terrain,
+            if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::HTileBlobPath(tx, tz),
                                 std::move(payload))) {
                 err = "terrain: AddBlob failed for " + path;
@@ -118,7 +118,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     // One conservative hierarchy across ALL 16 tiles, including seams.
     smvk::terrain::FinishOcclusionAtlas(pyramid);
-    if (!writer.AddBlob(smvk::PakAssetKind::Terrain,
+    if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                         smvk::terrain::kOcclusionPyramidPath,
                         std::move(pyramid))) {
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
@@ -147,7 +147,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
             std::vector<uint8_t> payload(px, px + bytes);
-            if (!writer.AddBlob(smvk::PakAssetKind::Terrain,
+            if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
                                 std::move(payload))) {
                 err = "terrain: AddBlob failed for " + path;
@@ -162,7 +162,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     {
         std::vector<uint8_t> metaBlob;
         smvk::terrain::SerializeTerrainMeta(meta, tileMinMax.data(), metaBlob);
-        if (!writer.AddBlob(smvk::PakAssetKind::Terrain,
+        if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                             smvk::terrain::kTerrainMetaBlobPath,
                             std::move(metaBlob))) {
             err = "terrain: AddBlob failed for terrain/meta";

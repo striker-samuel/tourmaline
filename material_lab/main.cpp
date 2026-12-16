@@ -34,7 +34,7 @@ class ToonMaterialSelector final : public tour::IAppElement {
         }
 
         std::unordered_set<uint32_t> materials;
-        world->forEachRenderItem(smvk::IteratorFlagBit_Renderable | smvk::IteratorFlagBit_Opaque,
+        world->forEachRenderItem(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque,
                                  [&](const tour::World::RenderItem& item) {
                                      if (item.material == tour::World::kInvalidIndex)
                                          return;
@@ -49,7 +49,7 @@ class ToonMaterialSelector final : public tour::IAppElement {
             return false; // Never capture a mislabeled StandardLit baseline.
         }
         for (uint32_t material : materials) {
-            if (!world->SetMaterialShaderFamily(material, smvk::MaterialShaderFamily::ProjectLit)) {
+            if (!world->SetMaterialShaderFamily(material, tour::MaterialShaderFamily::ProjectLit)) {
                 std::fprintf(stderr, "[MaterialLab] cannot select toon material %u\n", material);
                 return false;
             }

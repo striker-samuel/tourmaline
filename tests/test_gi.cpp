@@ -82,8 +82,8 @@ void TestSgBasis() {
     for (int i = 0; i < 5000; ++i) {
         const glm::vec3 d = UniformDir(rng);
         float best = -1.0f;
-        for (uint32_t l = 0; l < kSgLobeCount; ++l) {
-            const glm::vec3 axis(kSgBasis[l][0], kSgBasis[l][1], kSgBasis[l][2]);
+        for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
+            const glm::vec3 axis(::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
             best = std::max(best, glm::dot(axis, d));
         }
         worstDot = std::min(worstDot, best);
@@ -93,24 +93,24 @@ void TestSgBasis() {
 
     // Basis axes are unit length.
     bool unit = true;
-    for (uint32_t l = 0; l < kSgLobeCount; ++l) {
-        const glm::vec3 axis(kSgBasis[l][0], kSgBasis[l][1], kSgBasis[l][2]);
+    for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
+        const glm::vec3 axis(::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
         if (std::abs(glm::length(axis) - 1.0f) > 1e-5f)
             unit = false;
     }
     Check(unit, "sg basis unit axes");
 
     // Peak convention: lobe(axis) == 1.
-    glm::vec3 axis0(kSgBasis[0][0], kSgBasis[0][1], kSgBasis[0][2]);
-    CheckNear(SgBasisValue(0, axis0), 1.0f, 1e-5f, "sg lobe peak == 1");
+    glm::vec3 axis0(::tour::kSgBasis[0][0], ::tour::kSgBasis[0][1], ::tour::kSgBasis[0][2]);
+    CheckNear(::tour::SgBasisValue(0, axis0), 1.0f, 1e-5f, "sg lobe peak == 1");
 }
 
 void TestSgFitRoundtrip() {
     // A field that is exactly in the basis span: the legacy NNLS path
     // must recover the amplitudes (least-squares is exact on span).
     std::mt19937 rng(11);
-    glm::vec3 truth[kSgLobeCount];
-    for (uint32_t i = 0; i < kSgLobeCount; ++i) {
+    glm::vec3 truth[::tour::kSgLobeCount];
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
         truth[i] =
             glm::vec3(0.2f + 0.8f * (i % 3) * 0.4f, 0.1f + 0.05f * i, 0.3f + 0.07f * ((i * 5) % 9));
     }
@@ -118,18 +118,18 @@ void TestSgFitRoundtrip() {
     for (int s = 0; s < 512; ++s) {
         const glm::vec3 d = UniformDir(rng);
         dirs.push_back(d);
-        radiance.push_back(SgEvaluate(truth, d));
+        radiance.push_back(::tour::SgEvaluate(truth, d));
     }
     {
-        SgFitAccumulator acc;
+        ::tour::SgFitAccumulator acc;
         const float weight = 4.0f * kPi / float(dirs.size());
         for (size_t s = 0; s < dirs.size(); ++s)
             acc.AddSample(dirs[s], radiance[s], weight);
-        glm::vec3 fit[kSgLobeCount];
+        glm::vec3 fit[::tour::kSgLobeCount];
         acc.SolveNnls(fit);
         float maxErr = 0.0f;
         float maxAmp = 0.0f;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
             maxErr = std::max(maxErr, std::abs(fit[i].r - truth[i].r));
             maxErr = std::max(maxErr, std::abs(fit[i].g - truth[i].g));
             maxErr = std::max(maxErr, std::abs(fit[i].b - truth[i].b));
@@ -142,11 +142,11 @@ void TestSgFitRoundtrip() {
     // (overlapping lobes double-count shared energy) but finite,
     // non-negative, and bounded — stability over optimality.
     {
-        glm::vec3 fit[kSgLobeCount];
-        SgFitLobes(dirs, radiance, fit); // diagonal path
+        glm::vec3 fit[::tour::kSgLobeCount];
+        ::tour::SgFitLobes(dirs, radiance, fit); // diagonal path
         bool finiteNonNeg = true;
         float maxLum = 0.0f;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
             for (int c = 0; c < 3; ++c)
                 if (!std::isfinite(fit[i][c]) || fit[i][c] < 0.0f)
                     finiteNonNeg = false;
@@ -160,10 +160,10 @@ void TestSgFitRoundtrip() {
     // field with a "negative" component still yields clamped amplitudes.
     for (glm::vec3& r : radiance)
         r *= -1.0f;
-    glm::vec3 neg[kSgLobeCount];
-    SgFitLobes(dirs, radiance, neg);
+    glm::vec3 neg[::tour::kSgLobeCount];
+    ::tour::SgFitLobes(dirs, radiance, neg);
     bool allNonNeg = true;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         allNonNeg = allNonNeg && glm::all(glm::greaterThanEqual(neg[i], glm::vec3(0.0f)));
     Check(allNonNeg, "sg fit clamps to non-negative");
 }
@@ -175,7 +175,7 @@ void TestSgMeanMatchedCubeAmps() {
     const glm::vec3 constant(0.8f, 1.5f, 0.2f);
     constexpr float meanBasis = 0.124958067f; // (1 - exp(-8)) / 8
     for (uint32_t n : {64u, 256u, 1024u}) {
-        SgFitAccumulator acc;
+        ::tour::SgFitAccumulator acc;
         acc.accumulateGram = false;
         for (uint32_t i = 0; i < n; ++i) {
             const float y = 1.0f - 2.0f * (float(i) + 0.5f) / float(n);
@@ -185,7 +185,7 @@ void TestSgMeanMatchedCubeAmps() {
                           constant,
                           4.0f * kPi / float(n));
         }
-        glm::vec3 amps[kSgLobeCount];
+        glm::vec3 amps[::tour::kSgLobeCount];
         acc.Solve(amps);
         tour::SgMatchMeanRadiance(amps, constant);
         glm::vec3 integratedMean(0.0f);
@@ -199,7 +199,7 @@ void TestSgMeanMatchedCubeAmps() {
         Check(glm::all(glm::lessThan(glm::abs(integratedMean - constant), glm::vec3(2e-4f))),
               "sg cube amps conserve directional mean");
     }
-    glm::vec3 zeros[kSgLobeCount] = {};
+    glm::vec3 zeros[::tour::kSgLobeCount] = {};
     tour::SgMatchMeanRadiance(zeros, constant);
     bool allZero = true;
     for (const glm::vec3& a : zeros)
@@ -209,11 +209,11 @@ void TestSgMeanMatchedCubeAmps() {
 
 void TestSgSelfEnergy() {
     // Analytic self-overlap pi/lambda*(1-exp(-4 lambda)) ~= 0.785398.
-    const float self = SgSelfEnergy();
+    const float self = ::tour::SgSelfEnergy();
     Check(std::abs(self - 0.785398f) < 1e-4f, "sg self energy analytic");
     // Empirical Gram diagonal on uniform sampling converges to it.
     std::mt19937 rng(5);
-    SgFitAccumulator acc;
+    ::tour::SgFitAccumulator acc;
     const int N = 8192;
     for (int s = 0; s < N; ++s)
         acc.AddSample(UniformDir(rng), glm::vec3(1.0f), 4.0f * kPi / float(N));
@@ -221,7 +221,7 @@ void TestSgSelfEnergy() {
     // swallow the identifier and turn this into a syntax error — latent
     // until the first test rebuild since.)
     bool nearDiag = true;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         if (std::abs(acc.gram[i][i] - self) / self > 0.10f)
             nearDiag = false;
     Check(nearDiag, "sg gram diagonal matches self energy (<10%)");
@@ -240,11 +240,11 @@ void TestSgFitHighContrast() {
         dirs.push_back(d);
         radiance.push_back(d.y < 0.0f ? glm::vec3(5000.0f, 4500.0f, 4000.0f) : glm::vec3(0.0f));
     }
-    glm::vec3 fit[kSgLobeCount];
-    SgFitLobes(dirs, radiance, fit);
+    glm::vec3 fit[::tour::kSgLobeCount];
+    ::tour::SgFitLobes(dirs, radiance, fit);
     bool finiteNonNeg = true;
     float maxLum = 0.0f;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i) {
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
         for (int c = 0; c < 3; ++c) {
             if (!std::isfinite(fit[i][c]) || fit[i][c] < 0.0f)
                 finiteNonNeg = false;
@@ -259,34 +259,34 @@ void TestSgFitHighContrast() {
     // per-channel NMF + per-channel fallback paths).
     {
         glm::vec3 mean(0.0f);
-        for (uint32_t i = 0; i < kSgLobeCount; ++i)
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
             mean += fit[i];
-        mean /= float(kSgLobeCount);
+        mean /= float(::tour::kSgLobeCount);
         const float mx = std::max(mean.x, std::max(mean.y, mean.z));
         const float mn = std::min(mean.x, std::min(mean.y, mean.z));
         Check(mx / std::max(mn, 1e-6f) < 5.0f, "sg fit high-contrast hue coherent");
     }
     // Downward reconstruction recovers substantial (not exact) energy.
-    const glm::vec3 rec = SgEvaluate(fit, glm::vec3(0, -1, 0));
+    const glm::vec3 rec = ::tour::SgEvaluate(fit, glm::vec3(0, -1, 0));
     Check(Luminance(rec) > 500.0f && Luminance(rec) < 15000.0f,
           "sg fit high-contrast recovers down energy");
 }
 
-// Analytical locks on the sun-only transport (GiTraceScene): with a
+// Analytical locks on the sun-only transport (::tour::GiTraceScene): with a
 // KNOWN uniform albedo these become exact statements, not statistics.
 // Any violation is a real transport bug (gain, leak, or NaN source).
 
 namespace {
 
-GiTraceScene MakeUniformScene(float albedo,
+::tour::GiTraceScene MakeUniformScene(float albedo,
                               const glm::vec3& sunDir,
                               float sunIntensity,
                               const std::vector<glm::vec3>& positions,
                               const std::vector<uint32_t>& indices) {
-    GiTraceScene scene;
+    ::tour::GiTraceScene scene;
     scene.positions = positions;
     scene.indices = indices;
-    scene.materials = {GiTraceMaterial{glm::vec3(albedo), glm::vec3(0.0f)}};
+    scene.materials = {::tour::GiTraceMaterial{glm::vec3(albedo), glm::vec3(0.0f)}};
     scene.triMaterial = std::vector<uint32_t>(indices.size() / 3, 0);
     scene.sunDirection = glm::normalize(sunDir);
     scene.sunColor = glm::vec3(1.0f, 0.95f, 0.90f);
@@ -302,9 +302,9 @@ void TestGiEmptyScene() {
     // radiance (the sky IBL is baked into the field; gradient only, no
     // sun disc). Exact SkyRadiance(dir), any direction, any depth.
     // Zeroing skyIntensity recovers the old sky-less field: exact zero.
-    GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
+    ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
     Check(scene.Bvh().TriangleCount() == 0, "gi empty scene no tris");
-    Pcg32 rng(3);
+    ::tour::Pcg32 rng(3);
     bool allSky = true;
     for (int i = 0; i < 64; ++i) {
         std::mt19937 srng(uint32_t(i + 1));
@@ -318,7 +318,7 @@ void TestGiEmptyScene() {
     Check(allSky, "gi empty scene traces exact sky radiance");
     // Sky above the horizon is brighter than the same-direction ground
     // gradient (sanity for the baked-in IBL actually being nonzero).
-    Pcg32 upRng(7);
+    ::tour::Pcg32 upRng(7);
     Check(Luminance(scene.TraceIncoming(glm::vec3(0, 0, 0), glm::vec3(0, 1, 0), upRng, 1)) > 0.0f,
           "gi empty scene sky nonzero");
     scene.skyIntensity = 0.0f;
@@ -350,8 +350,8 @@ void TestGiPrimarySunIncluded() {
         {10, -10, 0},
         {0, 10, 0},
     };
-    GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 0, 1), 10000.0f, pos, {0, 1, 2});
-    Pcg32 rng(5);
+    ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 0, 1), 10000.0f, pos, {0, 1, 2});
+    ::tour::Pcg32 rng(5);
     const glm::vec3 L = scene.TraceIncoming(glm::vec3(0, 0, 1), glm::vec3(0, 0, -1), rng, 0);
     const glm::vec3 expect =
         glm::vec3(1.0f, 0.95f, 0.90f) * (10000.0f * (0.7f + 0.04f / 4.0f) / kPi);
@@ -368,14 +368,14 @@ void TestGiPbrTransport() {
     // specular bounce absorbed, the gold-trim energy hole in miniature):
     // the ENTIRE floor illumination is the GGX specular NEE + the
     // spec-sampled bounce paths.
-    GiTraceScene scene;
+    ::tour::GiTraceScene scene;
     scene.sunDirection = glm::normalize(glm::vec3(1.0f, 0.0f, 0.0f));
     scene.sunColor = glm::vec3(1.0f, 0.95f, 0.90f);
     scene.sunIntensity = 10000.0f;
     scene.skyIntensity = 0.0f;
-    GiTraceMaterial floorMt{};
+    ::tour::GiTraceMaterial floorMt{};
     floorMt.albedo = glm::vec3(0.5f); // plain dielectric
-    GiTraceMaterial mirrorMt{};
+    ::tour::GiTraceMaterial mirrorMt{};
     mirrorMt.albedo = glm::vec3(0.0f); // metallic: the diffuse lobe is 0
     mirrorMt.metallic = 1.0f;
     mirrorMt.roughness = 0.15f;
@@ -412,7 +412,7 @@ void TestGiPbrTransport() {
     // The probe ON the reflected beam spot vs one 5 m off-beam (which
     // sees the same mirror at a lobe-off angle — the dark floor is the
     // only other surface, and it has no light of its own).
-    Pcg32 rngBeam(21), rngOff(22);
+    ::tour::Pcg32 rngBeam(21), rngOff(22);
     const glm::vec3 eBeam =
         scene.TraceIrradiance(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0, 1, 0), rngBeam, 256, 2);
     const glm::vec3 eOff =
@@ -452,10 +452,10 @@ void TestGiEnergyBound() {
     quad({5, 0, -5}, {5, 0, 5}, {5, 3, 5}, {5, 3, -5});
     quad({-5, 0, -5}, {5, 0, -5}, {5, 3, -5}, {-5, 3, -5});
     quad({-5, 0, 5}, {-5, 3, 5}, {5, 3, 5}, {5, 0, 5});
-    GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, pos, idx);
+    ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, pos, idx);
     Check(scene.Bvh().TriangleCount() == 10, "gi bound scene tri count");
 
-    Pcg32 rng(11);
+    ::tour::Pcg32 rng(11);
     std::mt19937 srng(13);
     bool bounded = true;
     bool finite = true;
@@ -486,8 +486,8 @@ void TestGiEnergyBound() {
 
 void TestSgDiffuseAgainstMonteCarlo() {
     std::mt19937 rng(23);
-    glm::vec3 amps[kSgLobeCount];
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    glm::vec3 amps[::tour::kSgLobeCount];
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         amps[i] = glm::vec3(0.3f + 0.5f * std::sin(float(i * 2.3f)),
                             0.5f + 0.3f * std::cos(float(i * 1.7f)),
                             0.2f + 0.4f * std::sin(float(i * 0.9f)));
@@ -507,10 +507,10 @@ void TestSgDiffuseAgainstMonteCarlo() {
         for (int s = 0; s < N; ++s) {
             const glm::vec3 d = UniformDir(rng);
             const float cosP = std::max(0.0f, glm::dot(n, d));
-            mcSum += SgEvaluate(amps, d) * cosP;
+            mcSum += ::tour::SgEvaluate(amps, d) * cosP;
         }
         const glm::vec3 mcE = mcSum * (4.0f * kPi / float(N));
-        const glm::vec3 sgE = SgDiffuseIrradiance(amps, n);
+        const glm::vec3 sgE = ::tour::SgDiffuseIrradiance(amps, n);
         const float rel =
             std::abs(Luminance(sgE) - Luminance(mcE)) / std::max(Luminance(mcE), 1e-5f);
         worstRel = std::max(worstRel, rel);
@@ -525,23 +525,23 @@ void TestSgDiffuseAgainstMonteCarlo() {
     // NOT exact here — overlapping lobes double-count shared energy,
     // so a diagonal constant fit overshoots. Exactness is the NNLS
     // path's property; the diagonal path trades it for stability.)
-    glm::vec3 constAmps[kSgLobeCount];
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    glm::vec3 constAmps[::tour::kSgLobeCount];
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         constAmps[i] = glm::vec3(1.0f); // span fit of a constant
-    glm::vec3 fittedConst[kSgLobeCount];
+    glm::vec3 fittedConst[::tour::kSgLobeCount];
     {
         std::vector<glm::vec3> dirs, radiance;
         for (int s = 0; s < 256; ++s) {
             dirs.push_back(UniformDir(rng));
             radiance.push_back(glm::vec3(1.0f));
         }
-        SgFitAccumulator acc;
+        ::tour::SgFitAccumulator acc;
         const float weight = 4.0f * kPi / float(dirs.size());
         for (size_t s = 0; s < dirs.size(); ++s)
             acc.AddSample(dirs[s], radiance[s], weight);
         acc.SolveNnls(fittedConst);
     }
-    const glm::vec3 Econst = SgDiffuseIrradiance(fittedConst, glm::vec3(0, 1, 0));
+    const glm::vec3 Econst = ::tour::SgDiffuseIrradiance(fittedConst, glm::vec3(0, 1, 0));
     const glm::vec3 expect(kPi);
     const float relErr = std::abs(Luminance(Econst) - Luminance(expect)) / kPi;
     Check(relErr < 0.10f, "sg constant-field irradiance == pi*c (<10%)");
@@ -555,11 +555,11 @@ void TestSgDiffuseAgainstMonteCarlo() {
             ddirs.push_back(UniformDir(r2));
             drad.push_back(glm::vec3(1.0f));
         }
-        glm::vec3 diag[kSgLobeCount];
-        SgFitLobes(ddirs, drad, diag);
+        glm::vec3 diag[::tour::kSgLobeCount];
+        ::tour::SgFitLobes(ddirs, drad, diag);
         bool pos = true;
         float mn = 1e30f, mx = -1e30f;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
             if (!std::isfinite(diag[i].x + diag[i].y + diag[i].z) || diag[i].x < 0.0f)
                 pos = false;
             mn = std::min(mn, diag[i].x);
@@ -573,7 +573,7 @@ void TestSgDiffuseAgainstMonteCarlo() {
 
 void TestLmSelectorDomain() {
     // Domain + bias check for the per-mesh lobe-count selection: the
-    // selector scores SgLightmapDiffuse(amps, count, n) against
+    // selector scores ::tour::SgLightmapDiffuse(amps, count, n) against
     // sum w*L*max(dot(d,n),0) over the traced samples. Both must be the
     // SAME quantity — raw irradiance E = int L cos domega (the runtime
     // applies the Lambert 1/pi when multiplying albedo). A pi-domain
@@ -600,10 +600,10 @@ void TestLmSelectorDomain() {
     bool domainOk = true;
     float worstRel = 0.0f;
     for (uint32_t ci = 0; ci < 4; ++ci) {
-        smvk::gi::SgLightmapFitAccumulator acc(kCounts[ci]);
+        tour::SgLightmapFitAccumulator acc(kCounts[ci]);
         for (uint32_t i = 0; i < kRays; ++i)
             acc.AddSample(dirs[i], glm::vec3(1.0f), weight);
-        glm::vec3 amps[smvk::gi::kLightmapMaxLobes];
+        glm::vec3 amps[tour::kLightmapMaxLobes];
         acc.SolveGram(amps);
         float worstThis = 0.0f;
         glm::vec3 printFit(0.0f), printTrue(0.0f);
@@ -612,7 +612,7 @@ void TestLmSelectorDomain() {
             glm::vec3 eTrue(0.0f);
             for (uint32_t i = 0; i < kRays; ++i)
                 eTrue += glm::vec3(1.0f) * (std::max(glm::dot(dirs[i], n), 0.0f) * weight);
-            const glm::vec3 eFit = smvk::gi::SgLightmapDiffuse(amps, kCounts[ci], n);
+            const glm::vec3 eFit = tour::SgLightmapDiffuse(amps, kCounts[ci], n);
             const float rel =
                 std::abs(Luminance(eFit) - Luminance(eTrue)) / std::max(Luminance(eTrue), 1e-6f);
             worstThis = std::max(worstThis, rel);
@@ -640,7 +640,7 @@ void TestSgSpecular() {
     // kernel must return ~the constant regardless of roughness
     // (K integrates to 1). NNLS, not the production diagonal (which
     // overshoots constants by design — see the diffuse test note).
-    glm::vec3 constAmps[kSgLobeCount];
+    glm::vec3 constAmps[::tour::kSgLobeCount];
     {
         std::mt19937 rng(41);
         std::vector<glm::vec3> dirs, radiance;
@@ -648,7 +648,7 @@ void TestSgSpecular() {
             dirs.push_back(UniformDir(rng));
             radiance.push_back(glm::vec3(0.7f));
         }
-        SgFitAccumulator acc;
+        ::tour::SgFitAccumulator acc;
         const float weight = 4.0f * kPi / float(dirs.size());
         for (size_t s = 0; s < dirs.size(); ++s)
             acc.AddSample(dirs[s], radiance[s], weight);
@@ -656,7 +656,7 @@ void TestSgSpecular() {
     }
     bool constOk = true;
     for (float rough : {0.3f, 0.5f, 0.8f}) {
-        const glm::vec3 s = SgSpecular(constAmps, glm::vec3(0, 1, 0), rough);
+        const glm::vec3 s = ::tour::SgSpecular(constAmps, glm::vec3(0, 1, 0), rough);
         if (std::abs(Luminance(s) - 0.7f) > 0.08f)
             constOk = false;
     }
@@ -664,17 +664,17 @@ void TestSgSpecular() {
 
     // Aligned sharp lobe at low roughness approaches the lobe amplitude
     // (mirror-like tap).
-    glm::vec3 mirrorAmps[kSgLobeCount] = {};
+    glm::vec3 mirrorAmps[::tour::kSgLobeCount] = {};
     mirrorAmps[0] = glm::vec3(2.0f);
-    const glm::vec3 axis0(kSgBasis[0][0], kSgBasis[0][1], kSgBasis[0][2]);
-    const glm::vec3 sMirror = SgSpecular(mirrorAmps, axis0, 0.1f);
+    const glm::vec3 axis0(::tour::kSgBasis[0][0], ::tour::kSgBasis[0][1], ::tour::kSgBasis[0][2]);
+    const glm::vec3 sMirror = ::tour::SgSpecular(mirrorAmps, axis0, 0.1f);
     Check(Luminance(sMirror) > 1.2f, "sg specular mirror tap (aligned)");
 
     // MC cross-check of the physical kernel (D(h(w))/4, view == normal so
     // the reflection axis == n) via GGX NDF importance sampling.
     std::mt19937 rng(31);
-    glm::vec3 field[kSgLobeCount];
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    glm::vec3 field[::tour::kSgLobeCount];
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         field[i] = glm::vec3(0.4f + 0.6f * std::cos(float(i * 1.3f)));
     const float rough = 0.55f;
     const float a2 = std::pow(rough, 4.0f); // shader convention: alpha2 = r^4
@@ -693,10 +693,10 @@ void TestSgSpecular() {
         const glm::vec3 w = glm::normalize(2.0f * glm::dot(n, h) * h - n); // reflect view n
         // estimator: L(w) (n.h) / N (pdf D(n.h) cancels the D(n.h)/4 kernel
         // against the 4(n.h) reflection Jacobian).
-        mcSum += SgEvaluate(field, w) * glm::dot(n, h);
+        mcSum += ::tour::SgEvaluate(field, w) * glm::dot(n, h);
     }
     const glm::vec3 mcSpec = mcSum / float(N);
-    const glm::vec3 sgSpec = SgSpecular(field, n, rough);
+    const glm::vec3 sgSpec = ::tour::SgSpecular(field, n, rough);
     const float rel =
         std::abs(Luminance(sgSpec) - Luminance(mcSpec)) / std::max(Luminance(mcSpec), 1e-5f);
     Check(rel < 0.20f, "sg specular vs GGX MC (<20%)");
@@ -715,11 +715,11 @@ void TestTriangleBvh() {
         {4, 3, 0}, // T1 (x=4 plane)
     };
     const std::vector<uint32_t> indices = {0, 1, 2, 3, 4, 5};
-    TriangleBvh bvh;
+    ::tour::TriangleBvh bvh;
     bvh.Build(positions, indices);
     Check(bvh.TriangleCount() == 2, "bvh triangle count");
 
-    TriangleBvh::Hit h;
+    ::tour::TriangleBvh::Hit h;
     Check(bvh.Raycast(glm::vec3(0.5f, 0.5f, 1.0f), glm::vec3(0, 0, -1), 10.0f, h) &&
               std::abs(h.t - 1.0f) < 1e-4f && h.tri == 0,
           "bvh raycast hit t/tri");
@@ -769,7 +769,7 @@ void TestTriangleBvh() {
             idx2.push_back(b + 3);
             idx2.push_back(b + 2);
         }
-        TriangleBvh bvh2;
+        ::tour::TriangleBvh bvh2;
         bvh2.Build(pos2, idx2);
         bool vertsOk = true;
         for (uint32_t k = 0; k < bvh2.TriangleCount(); ++k) {
@@ -784,7 +784,7 @@ void TestTriangleBvh() {
         bool hitsOk = true;
         for (int q = 0; q < 12; ++q) {
             const float x = float(q) * 10.0f;
-            TriangleBvh::Hit h2;
+            ::tour::TriangleBvh::Hit h2;
             // Aim at the quad center from +z: must hit one of its 2 tris.
             if (!bvh2.Raycast(glm::vec3(x + 0.5f, 0.5f, 1.0f), glm::vec3(0, 0, -1), 10.0f, h2) ||
                 std::abs(h2.t - 1.0f) > 1e-4f || h2.tri / 2 != uint32_t(q)) {
@@ -808,37 +808,37 @@ void TestTriangleBvh() {
 // + TestGiVolume below.)
 void TestRegularVolume() {
     // Single-voxel volume: Sample returns the voxel amps everywhere inside.
-    SgRegularVolume vol;
+    ::tour::SgRegularVolume vol;
     vol.obb.center = glm::vec3(0.0f);
     vol.obb.halfExtents = glm::vec3(1.0f);
     vol.obb.dims[0] = vol.obb.dims[1] = vol.obb.dims[2] = 1;
     vol.Resize();
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         vol.coeffs[i] = glm::vec3(1.0f + float(i));
-    glm::vec3 amps[kSgLobeCount];
+    glm::vec3 amps[::tour::kSgLobeCount];
     Check(vol.Sample(glm::vec3(0.0f), amps), "regular single voxel covered");
     bool match = true;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         if (glm::length(amps[i] - vol.coeffs[i]) > 1e-5f)
             match = false;
     Check(match, "regular single voxel returns amps");
     Check(!vol.Sample(glm::vec3(5.0f, 0.0f, 0.0f), amps), "regular outside uncovered");
 
     // 2x1x1 lerp: midpoint is the voxel average (hardware trilinear mirror).
-    SgRegularVolume strip;
+    ::tour::SgRegularVolume strip;
     strip.obb.center = glm::vec3(0.0f);
     strip.obb.halfExtents = glm::vec3(1.0f, 0.5f, 0.5f);
     strip.obb.dims[0] = 2;
     strip.obb.dims[1] = 1;
     strip.obb.dims[2] = 1;
     strip.Resize();
-    for (uint32_t i = 0; i < kSgLobeCount; ++i) {
-        strip.coeffs[0 * kSgLobeCount + i] = glm::vec3(0.0f);
-        strip.coeffs[1 * kSgLobeCount + i] = glm::vec3(2.0f);
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
+        strip.coeffs[0 * ::tour::kSgLobeCount + i] = glm::vec3(0.0f);
+        strip.coeffs[1 * ::tour::kSgLobeCount + i] = glm::vec3(2.0f);
     }
     Check(strip.Sample(glm::vec3(0.0f, 0.0f, 0.0f), amps), "regular strip covered");
     bool mid = true;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         if (std::abs(amps[i].x - 1.0f) > 1e-4f)
             mid = false;
     Check(mid, "regular trilinear midpoint averages");
@@ -847,8 +847,8 @@ void TestRegularVolume() {
     const auto tmp = std::filesystem::temp_directory_path() / "tourmaline_gi_regular_test.sgrv";
     std::string err;
     Check(strip.WriteFile(tmp.string(), err), "sgrv write");
-    SgRegularVolume reloaded;
-    Check(SgRegularVolume::ReadFile(tmp.string(), reloaded, err), "sgrv read");
+    ::tour::SgRegularVolume reloaded;
+    Check(::tour::SgRegularVolume::ReadFile(tmp.string(), reloaded, err), "sgrv read");
     bool same = reloaded.VoxelCount() == strip.VoxelCount() && reloaded.obb.dims[0] == 2 &&
                 glm::length(reloaded.obb.center - strip.obb.center) < 1e-5f;
     if (same) {
@@ -874,22 +874,22 @@ void TestRegularVolume() {
     // With skyIntensity zeroed the field is the old sky-less one: exact
     // zero (fixed lattice, no relocation to smuggle in coverage).
     {
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         scene.positions = {};
         scene.indices = {};
-        scene.materials = {GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
         scene.triMaterial = {};
         scene.Finalize();
-        SgRegularObb obb{};
+        ::tour::SgRegularObb obb{};
         obb.center = glm::vec3(0.0f);
         obb.halfExtents = glm::vec3(1.0f);
         obb.dims[0] = obb.dims[1] = obb.dims[2] = 2;
-        SgRegularVolume baked;
-        SgRegularBakeConfig rcfg{};
+        ::tour::SgRegularVolume baked;
+        ::tour::SgRegularBakeConfig rcfg{};
         rcfg.raysPerProbe = 16;
         rcfg.maxBounces = 0;
-        SgRegularBakeStats rstats;
-        Check(BakeSgRegularVolume(scene, obb, rcfg, baked, rstats, nullptr),
+        ::tour::SgRegularBakeStats rstats;
+        Check(::tour::BakeSgRegularVolume(scene, obb, rcfg, baked, rstats, nullptr),
               "regular bake empty scene runs");
         bool anySky = false;
         for (const glm::vec3& a : baked.coeffs)
@@ -897,9 +897,9 @@ void TestRegularVolume() {
                 anySky = true;
         Check(anySky, "regular bake empty scene carries sky");
         scene.skyIntensity = 0.0f;
-        SgRegularVolume skyless;
-        SgRegularBakeStats rstats2;
-        Check(BakeSgRegularVolume(scene, obb, rcfg, skyless, rstats2, nullptr),
+        ::tour::SgRegularVolume skyless;
+        ::tour::SgRegularBakeStats rstats2;
+        Check(::tour::BakeSgRegularVolume(scene, obb, rcfg, skyless, rstats2, nullptr),
               "regular bake skyless scene runs");
         bool allZero = true;
         for (const glm::vec3& a : skyless.coeffs)
@@ -914,8 +914,8 @@ void TestGiVolume() {
     // This is intentionally separate from GI probe interpolation and
     // directional visibility at windows and doorways.
     {
-        GiVolumeDef def;
-        def.planes = GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f), 0.1f, 0.1f);
+        ::tour::GiVolumeDef def;
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f), 0.1f, 0.1f);
         Check(def.planes.size() == 6, "GI volume box has six planes");
         Check(def.Weight(glm::vec3(0.0f)) == 1.0f, "GI volume inside owns field");
         Check(def.Weight(glm::vec3(0.95f, 0, 0)) == 1.0f, "GI volume never fades just inside face");
@@ -930,9 +930,9 @@ void TestGiVolume() {
                   def.Weight(glm::vec3(1.05f, 0, 0)) == 0.0f,
               "legacy GI face fades ignored for region membership");
 
-        const std::vector<GiVolumePlane> id =
-            GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(1.0f));
-        const std::vector<GiVolumePlane> aa = GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
+        const std::vector<::tour::GiVolumePlane> id =
+            ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(1.0f));
+        const std::vector<::tour::GiVolumePlane> aa = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
         bool same = id.size() == 6 && aa.size() == 6;
         if (same) {
             for (size_t i = 0; i < 6; ++i)
@@ -940,8 +940,8 @@ void TestGiVolume() {
         }
         Check(same, "GI rotated identity hull matches axis-aligned hull");
 
-        GiVolumeDef rotated;
-        rotated.planes = GiVolumeBoxPlanesRotated(
+        ::tour::GiVolumeDef rotated;
+        rotated.planes = ::tour::GiVolumeBoxPlanesRotated(
             glm::vec3(0.0f),
             glm::mat3(0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f),
             glm::vec3(1.0f, 2.0f, 0.5f));
@@ -950,22 +950,22 @@ void TestGiVolume() {
     }
     // ---- Bounds clipping ----
     {
-        GiVolumeDef def;
-        def.planes = GiVolumeBoxPlanes(glm::vec3(0.0f), glm::vec3(2.0f), 0.1f, 0.1f);
+        ::tour::GiVolumeDef def;
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(0.0f), glm::vec3(2.0f), 0.1f, 0.1f);
         glm::vec3 mn, mx;
         Check(def.Bounds(mn, mx), "GI volume bounds box");
         bool ok =
             glm::length(mn - glm::vec3(0.0f)) < 1e-4f && glm::length(mx - glm::vec3(2.0f)) < 1e-4f;
         Check(ok, "GI volume bounds box extents");
-        GiVolumePlane cut{};
+        ::tour::GiVolumePlane cut{};
         cut.normal = glm::vec3(0.0f, 1.0f, 0.0f);
         cut.d = -1.0f; // inside y <= 1
         def.planes.push_back(cut);
         Check(def.Bounds(mn, mx) && mx.y <= 1.0f + 1e-4f,
               "GI volume bounds clipped by extra plane");
         // Unbounded plane set is rejected.
-        GiVolumeDef openSet;
-        GiVolumePlane half{};
+        ::tour::GiVolumeDef openSet;
+        ::tour::GiVolumePlane half{};
         half.normal = glm::vec3(1.0f, 0.0f, 0.0f);
         openSet.planes.push_back(half);
         glm::vec3 omn, omx;
@@ -973,18 +973,18 @@ void TestGiVolume() {
     }
     // ---- CPU trilinear mirror + serialization + GPU pack ----
     {
-        GiVolume vol;
+        ::tour::GiVolume vol;
         vol.gridMin = glm::vec3(-0.5f);
         vol.spacing = 1.0f;
         vol.dims[0] = vol.dims[1] = vol.dims[2] = 1;
-        vol.def.planes = GiVolumeBoxPlanes(glm::vec3(-0.5f), glm::vec3(0.5f));
+        vol.def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-0.5f), glm::vec3(0.5f));
         vol.Resize();
-        for (uint32_t i = 0; i < kSgLobeCount; ++i)
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
             vol.coeffs[i] = glm::vec3(1.0f + float(i));
-        glm::vec3 amps[kSgLobeCount];
+        glm::vec3 amps[::tour::kSgLobeCount];
         Check(vol.Sample(glm::vec3(0.0f), amps), "GI volume single voxel covered");
         bool match = true;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i)
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
             if (glm::length(amps[i] - vol.coeffs[i]) > 1e-5f)
                 match = false;
         Check(match, "GI volume single voxel returns amps");
@@ -995,23 +995,23 @@ void TestGiVolume() {
         // every corner factor is 1 — the plain trilerp: the midpoint
         // (grid coord 1.0 in x, exactly on the voxel boundary) is the
         // 50/50 blend of voxels #0 (0) and #1 (2) = 1.0.
-        GiVolume strip;
+        ::tour::GiVolume strip;
         strip.gridMin = glm::vec3(-1.0f, 0.0f, 0.0f);
         strip.spacing = 1.0f;
         strip.dims[0] = 2;
         strip.dims[1] = 1;
         strip.dims[2] = 1;
         strip.def.planes =
-            GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 1.0f, 1.0f));
+            ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 1.0f, 1.0f));
         strip.def.priority = 3;
         strip.Resize();
-        for (uint32_t i = 0; i < kSgLobeCount; ++i) {
-            strip.coeffs[0 * kSgLobeCount + i] = glm::vec3(0.0f);
-            strip.coeffs[1 * kSgLobeCount + i] = glm::vec3(2.0f);
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i) {
+            strip.coeffs[0 * ::tour::kSgLobeCount + i] = glm::vec3(0.0f);
+            strip.coeffs[1 * ::tour::kSgLobeCount + i] = glm::vec3(2.0f);
         }
         Check(strip.Sample(glm::vec3(0.0f, 0.5f, 0.5f), amps), "GI volume strip covered");
         bool mid = true;
-        for (uint32_t i = 0; i < kSgLobeCount; ++i)
+        for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
             if (std::abs(amps[i].x - 1.0f) > 1e-4f)
                 mid = false;
         Check(mid, "GI volume no-vis midpoint is the plain trilerp blend");
@@ -1041,8 +1041,8 @@ void TestGiVolume() {
             std::filesystem::temp_directory_path() / "tourmaline_gi_volume_test.givolume";
         std::string err;
         Check(strip.WriteFile(tmp.string(), err), "GI volume write");
-        GiVolume reloaded;
-        Check(GiVolume::ReadFile(tmp.string(), reloaded, err), "GI volume read");
+        ::tour::GiVolume reloaded;
+        Check(::tour::GiVolume::ReadFile(tmp.string(), reloaded, err), "GI volume read");
         bool same = reloaded.VoxelCount() == strip.VoxelCount() && reloaded.def.priority == 3 &&
                     reloaded.def.planes.size() == strip.def.planes.size() &&
                     glm::length(reloaded.gridMin - strip.gridMin) < 1e-5f &&
@@ -1120,38 +1120,38 @@ void TestGiVolume() {
         bool meanOk = true;
         for (uint64_t v = 0; v < strip.VoxelCount(); ++v) {
             glm::vec3 sum(0.0f);
-            for (uint32_t lobe = 0; lobe < kSgLobeCount; ++lobe)
-                sum += strip.coeffs[size_t(v) * kSgLobeCount + lobe];
+            for (uint32_t lobe = 0; lobe < ::tour::kSgLobeCount; ++lobe)
+                sum += strip.coeffs[size_t(v) * ::tour::kSgLobeCount + lobe];
             const glm::vec3 want =
                 glm::clamp(sum * 0.124959f, glm::vec3(0.0f), glm::vec3(65504.0f));
             for (int c = 0; c < 3; ++c) {
-                const float got = UnpackHalf(meanLayer[size_t(v) * 4 + c]);
+                const float got = ::tour::UnpackHalf(meanLayer[size_t(v) * 4 + c]);
                 if (std::abs(got - want[c]) > 0.05f)
                     meanOk = false;
             }
-            if (UnpackHalf(meanLayer[size_t(v) * 4 + 3]) != 1.0f)
+            if (::tour::UnpackHalf(meanLayer[size_t(v) * 4 + 3]) != 1.0f)
                 meanOk = false;
         }
         Check(meanOk, "GI volume mean pack matches VolGiMean sum");
     }
     // ---- Bake: empty scene (all-sky) ----
     {
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         scene.positions = {};
         scene.indices = {};
-        scene.materials = {GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
         scene.triMaterial = {};
         scene.Finalize();
-        GiVolumeDef def;
-        def.planes = GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
-        GiVolumeBakeConfig cfg{};
+        ::tour::GiVolumeDef def;
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
+        ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 128;
         cfg.maxBounces = 0;
         cfg.smoothingPasses = 0;
         cfg.threadCount = 2;
-        GiVolume baked;
-        GiVolumeBakeStats stats;
-        Check(BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
+        ::tour::GiVolume baked;
+        ::tour::GiVolumeBakeStats stats;
+        Check(::tour::BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
               "GI volume bake empty scene runs");
         Check(stats.probes > 0 && stats.samplesClamped >= 0, "GI volume bake stats populated");
         bool anySky = false;
@@ -1164,7 +1164,7 @@ void TestGiVolume() {
         // captureSpacing == spacing identity case, by construction).
         {
             const uint32_t N = cfg.captureDirs;
-            SgFitAccumulator ref;
+            ::tour::SgFitAccumulator ref;
             const float weight = 4.0f * kPi / float(N);
             glm::vec3 meanSky(0.0f);
             for (uint32_t i = 0; i < N; ++i) {
@@ -1176,7 +1176,7 @@ void TestGiVolume() {
                 ref.AddSample(d, scene.SkyRadiance(d), weight);
             }
             meanSky /= float(N);
-            glm::vec3 refAmps[kSgLobeCount];
+            glm::vec3 refAmps[::tour::kSgLobeCount];
             ref.Solve(refAmps);
             // The bake's mean-preservation step (#134): the fitted amps
             // are rescaled to carry the samples' directional mean
@@ -1188,8 +1188,8 @@ void TestGiVolume() {
             const uint32_t cz = baked.dims[2] / 2;
             const size_t idx = (size_t(cz) * baked.dims[1] + cy) * baked.dims[0] + cx;
             bool same = true;
-            for (uint32_t i = 0; i < kSgLobeCount; ++i)
-                if (glm::length(baked.coeffs[idx * kSgLobeCount + i] - refAmps[i]) >
+            for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
+                if (glm::length(baked.coeffs[idx * ::tour::kSgLobeCount + i] - refAmps[i]) >
                     1e-3f * std::max(1.0f, glm::length(refAmps[i])))
                     same = false;
             Check(same, "GI volume per-probe direct fit identity");
@@ -1220,9 +1220,9 @@ void TestGiVolume() {
         }
         // Skyless: exact zero (no geometry, no light).
         scene.skyIntensity = 0.0f;
-        GiVolume skyless;
-        GiVolumeBakeStats stats2;
-        Check(BakeGiVolume(scene, def, 0.5f, cfg, skyless, stats2, nullptr),
+        ::tour::GiVolume skyless;
+        ::tour::GiVolumeBakeStats stats2;
+        Check(::tour::BakeGiVolume(scene, def, 0.5f, cfg, skyless, stats2, nullptr),
               "GI volume bake skyless scene runs");
         bool allZero = true;
         for (const glm::vec3& a : skyless.coeffs)
@@ -1241,7 +1241,7 @@ void TestGiVolume() {
     // the 10 cm slab at this spacing — the wall falls BETWEEN the
     // x=±0.25 probe pair, which is exactly the runtime leak geometry.
     {
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         const glm::vec3 q[] = {
             glm::vec3(0.05f, 0.0f, -1.5f),
             glm::vec3(0.05f, 3.0f, -1.5f),
@@ -1264,20 +1264,20 @@ void TestGiVolume() {
         };
         quad(0, 1, 2, 3); // +x face
         quad(4, 7, 6, 5); // -x face (wound the other way)
-        scene.materials = {GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
         scene.triMaterial.assign(scene.indices.size() / 3, 0);
         scene.skyIntensity = 0.0f; // geometry-only: deterministic
         scene.Finalize();
-        GiVolumeDef def;
-        def.planes = GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
-        GiVolumeBakeConfig cfg{};
+        ::tour::GiVolumeDef def;
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
+        ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 64;
         cfg.maxBounces = 0;
         cfg.smoothingPasses = 0;
         cfg.threadCount = 2;
-        GiVolume baked;
-        GiVolumeBakeStats stats;
-        Check(BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
+        ::tour::GiVolume baked;
+        ::tour::GiVolumeBakeStats stats;
+        Check(::tour::BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
               "GI volume wall-scene bake runs");
         const uint32_t nx = baked.dims[0];
         const uint64_t n = baked.VoxelCount();
@@ -1328,7 +1328,7 @@ void TestGiVolume() {
                       baked.visCellClean[size_t(farCell)];
         }
         Check(flagsOk, "GI volume wall-scene clean flags");
-        glm::vec3 amps[kSgLobeCount];
+        glm::vec3 amps[::tour::kSgLobeCount];
         Check(baked.Sample(glm::vec3(1.25f, 1.5f, 0.0f), amps),
               "GI volume wall-scene far sample covered");
         (void)amps; // the photometric content is zero by construction
@@ -1340,7 +1340,7 @@ void TestGiVolume() {
     // does not "see a wall" through it. The cells straddling the pane
     // stay CLEAN (the runtime's fast path), unlike the solid-wall twin.
     {
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         const glm::vec3 q[] = {
             glm::vec3(0.05f, 0.0f, -1.5f),
             glm::vec3(0.05f, 3.0f, -1.5f),
@@ -1363,7 +1363,7 @@ void TestGiVolume() {
         };
         quad(0, 1, 2, 3); // +x face
         quad(4, 7, 6, 5); // -x face
-        GiTraceMaterial glass;
+        ::tour::GiTraceMaterial glass;
         glass.albedo = glm::vec3(0.0f);
         glass.transmission = glm::vec3(0.5f); // a tinted pane
         glass.transmissive = true;
@@ -1371,16 +1371,16 @@ void TestGiVolume() {
         scene.triMaterial.assign(scene.indices.size() / 3, 0);
         scene.skyIntensity = 0.0f;
         scene.Finalize();
-        GiVolumeDef def;
-        def.planes = GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
-        GiVolumeBakeConfig cfg{};
+        ::tour::GiVolumeDef def;
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
+        ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 64;
         cfg.maxBounces = 0;
         cfg.smoothingPasses = 0;
         cfg.threadCount = 2;
-        GiVolume baked;
-        GiVolumeBakeStats stats;
-        Check(BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
+        ::tour::GiVolume baked;
+        ::tour::GiVolumeBakeStats stats;
+        Check(::tour::BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
               "GI volume glass-pane bake runs");
         const uint32_t nx = baked.dims[0];
         const float cap = cfg.visibilityMaxDistance;
@@ -1417,7 +1417,7 @@ void TestGiVolume() {
     }
     // ---- Bake: floor-plane scene (bounce radiance over geometry) ----
     {
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         // One ground quad at y = 0 (two triangles), albedo 0.5.
         scene.positions = {
             glm::vec3(-10.0f, 0.0f, -10.0f),
@@ -1426,20 +1426,20 @@ void TestGiVolume() {
             glm::vec3(-10.0f, 0.0f, 10.0f),
         };
         scene.indices = {0, 1, 2, 0, 2, 3};
-        scene.materials = {GiTraceMaterial{glm::vec3(0.5f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.5f), glm::vec3(0.0f)}};
         scene.triMaterial = {0, 0};
         scene.Finalize();
-        GiVolumeDef def;
+        ::tour::GiVolumeDef def;
         // Volume above the floor: y in [0.05, 2], x/z in [-1, 1].
-        def.planes = GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.05f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
-        GiVolumeBakeConfig cfg{};
+        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.05f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+        ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 256;
         cfg.maxBounces = 1;
         cfg.smoothingPasses = 1;
         cfg.threadCount = 2;
-        GiVolume baked;
-        GiVolumeBakeStats stats;
-        Check(BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
+        ::tour::GiVolume baked;
+        ::tour::GiVolumeBakeStats stats;
+        Check(::tour::BakeGiVolume(scene, def, 0.5f, cfg, baked, stats, nullptr),
               "GI volume bake floor scene runs");
         Check(stats.probes > 0, "GI volume floor scene baked its grid");
         bool finite = true;
@@ -1464,8 +1464,8 @@ void TestGiVolume() {
                 float l = 0.0f;
                 for (uint32_t ix = 0; ix < nx; ++ix) {
                     const size_t v = (size_t(iz) * baked.dims[1] + iy) * nx + ix;
-                    for (uint32_t lb = 0; lb < kSgLobeCount; ++lb)
-                        l += Luminance(baked.coeffs[v * kSgLobeCount + lb]);
+                    for (uint32_t lb = 0; lb < ::tour::kSgLobeCount; ++lb)
+                        l += Luminance(baked.coeffs[v * ::tour::kSgLobeCount + lb]);
                 }
                 return l;
             };
@@ -1482,22 +1482,22 @@ void TestGiVolume() {
 
 void TestFp16Pack() {
     // Amplitude packing through fp16 keeps HDR values representable.
-    SgProbeGpu g{};
-    glm::vec3 amps[kSgLobeCount];
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
+    ::tour::SgProbeGpu g{};
+    glm::vec3 amps[::tour::kSgLobeCount];
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
         amps[i] = glm::vec3(1.0f + float(i), 100.0f, 0.001f * float(i + 1));
-    SgProbePackAmps(g, amps);
+    ::tour::SgProbePackAmps(g, amps);
     bool ok = true;
-    for (uint32_t i = 0; i < kSgLobeCount; ++i)
-        ok = ok && glm::length(SgProbeUnpackAmp(g, i) - amps[i]) < 2e-3f;
+    for (uint32_t i = 0; i < ::tour::kSgLobeCount; ++i)
+        ok = ok && glm::length(::tour::SgProbeUnpackAmp(g, i) - amps[i]) < 2e-3f;
     Check(ok, "fp16 amplitude pack roundtrip");
 
-    SgProbeGpu v{};
+    ::tour::SgProbeGpu v{};
     float vis[6] = {0.25f, 0.5f, 1.0f, 2.0f, 0.0625f, 2.5f};
-    SgProbePackVis(v, vis);
+    ::tour::SgProbePackVis(v, vis);
     bool visOk = true;
     for (uint32_t k = 0; k < 6; ++k)
-        visOk = visOk && std::abs(SgProbeUnpackVis(v, k) - vis[k]) < 1e-4f;
+        visOk = visOk && std::abs(::tour::SgProbeUnpackVis(v, k) - vis[k]) < 1e-4f;
     Check(visOk, "fp16 visibility pack roundtrip");
 }
 
@@ -1510,12 +1510,12 @@ void TestLightmapCurvatureScale() {
     // cylinder wall strip, height 1). Shared vertical edges carry the
     // smooth dihedral; quad-internal edges are flat.
     auto bentWall = [&](float r, float degPerSeg, uint32_t segs) {
-        MeshData u;
+        ::tour::MeshData u;
         const float step = glm::radians(degPerSeg);
         for (uint32_t j = 0; j <= segs; ++j) {
             const float a = float(j) * step;
             for (int y = 0; y <= 1; ++y) {
-                MeshVertex v{};
+                ::tour::MeshVertex v{};
                 v.pos = {r * std::cos(a), float(y), r * std::sin(a)};
                 v.color = {1, 1, 1, 1};
                 v.normal = {-std::cos(a), 0.0f, -std::sin(a)};
@@ -1537,33 +1537,33 @@ void TestLightmapCurvatureScale() {
     // shared bend curvature ~1.003/r).
     {
         auto wall = bentWall(1.0f, 15.0f, 12);
-        const float s = gi::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
+        const float s = ::tour::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
         CheckNear(s, 2.05f, 0.12f, "lm.curve.scale");
     }
     // Same wall, tighter cap -> exactly the cap.
     {
         auto wall = bentWall(1.0f, 15.0f, 12);
-        const float s = gi::LightmapCurvatureScale(wall, 4.0f, 7.0f, 1.5f);
+        const float s = ::tour::LightmapCurvatureScale(wall, 4.0f, 7.0f, 1.5f);
         CheckNear(s, 1.5f, 1e-4f, "lm.curve.clamp");
     }
     // Sharper radius (r=0.25) overshoots the cap by 8x -> cap.
     {
         auto wall = bentWall(0.25f, 15.0f, 12);
-        const float s = gi::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
+        const float s = ::tour::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
         CheckNear(s, 2.5f, 1e-4f, "lm.curve.sharp.clamp");
     }
     // Very gentle bend (r=100): under the target -> no boost.
     {
         auto wall = bentWall(100.0f, 2.0f, 12);
-        const float s = gi::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
+        const float s = ::tour::LightmapCurvatureScale(wall, 4.0f, 7.0f, 2.5f);
         CheckNear(s, 1.0f, 1e-4f, "lm.curve.gentle.noop");
     }
     // Flat sheet: all dihedrals 0 -> no boost.
     {
-        MeshData flat;
+        ::tour::MeshData flat;
         for (int y = 0; y <= 2; ++y)
             for (int x = 0; x <= 2; ++x) {
-                MeshVertex v{};
+                ::tour::MeshVertex v{};
                 v.pos = {float(x), float(y), 0.0f};
                 v.color = {1, 1, 1, 1};
                 v.normal = {0, 0, 1};
@@ -1575,11 +1575,11 @@ void TestLightmapCurvatureScale() {
                 flat.indices.insert(flat.indices.end(), {a, b, c, b, d, c});
             }
         CheckNear(
-            gi::LightmapCurvatureScale(flat, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.flat.noop");
+            ::tour::LightmapCurvatureScale(flat, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.flat.noop");
     }
     // Crease-only mesh (90 deg folds): authored edges do not count.
     {
-        MeshData box;
+        ::tour::MeshData box;
         const glm::vec3 p[8] = {
             {0, 0, 0},
             {1, 0, 0},
@@ -1591,7 +1591,7 @@ void TestLightmapCurvatureScale() {
             {0, 1, 1},
         };
         for (const glm::vec3& v : p) {
-            MeshVertex sv{};
+            ::tour::MeshVertex sv{};
             sv.pos = v;
             sv.color = {1, 1, 1, 1};
             box.vertices.push_back(sv);
@@ -1604,23 +1604,23 @@ void TestLightmapCurvatureScale() {
             2, 6, 7, 2, 7, 3, // back
             3, 7, 4, 3, 4, 0, // left
         };
-        CheckNear(gi::LightmapCurvatureScale(box, 4.0f, 7.0f, 2.5f),
+        CheckNear(::tour::LightmapCurvatureScale(box, 4.0f, 7.0f, 2.5f),
                   1.0f,
                   1e-4f,
                   "lm.curve.crease.excluded");
     }
     // Degenerate / disabled inputs.
     {
-        MeshData empty;
+        ::tour::MeshData empty;
         CheckNear(
-            gi::LightmapCurvatureScale(empty, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.empty");
+            ::tour::LightmapCurvatureScale(empty, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.empty");
         auto wall = bentWall(1.0f, 15.0f, 12);
         CheckNear(
-            gi::LightmapCurvatureScale(wall, 4.0f, 0.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.disabled");
+            ::tour::LightmapCurvatureScale(wall, 4.0f, 0.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.disabled");
     }
 }
 
-// Xatlas charts (GenerateLightmapChartsXatlas — the only chart source).
+// Xatlas charts (::tour::GenerateLightmapChartsXatlas — the only chart source).
 // The stacked-plate pair reproduces the old unmasked packing's collision
 // geometry: every corner at x<0, plates 0.1 m apart in Y. The xatlas
 // output is SOURCE-FACE indexed (indexArray[t*3+k] = input triangle t,
@@ -1632,9 +1632,9 @@ void TestLmXatlasCharts() {
         // 1x1 quad in the XZ plane at height y, entirely at x<0 (the
         // old packing only collided for negative coordinates), CCW
         // seen from +Y.
-        MeshData u;
+        ::tour::MeshData u;
         auto vert = [y](float x, float z) {
-            MeshVertex v{};
+            ::tour::MeshVertex v{};
             v.pos = {x, y, z};
             v.color = {1, 1, 1, 1};
             v.normal = {0.0f, 1.0f, 0.0f};
@@ -1649,7 +1649,7 @@ void TestLmXatlasCharts() {
         u.indices = {0, 2, 1, 0, 3, 2};
         return u;
     };
-    auto stackPlates = [&](MeshData& dst, float y0, float y1) {
+    auto stackPlates = [&](::tour::MeshData& dst, float y0, float y1) {
         for (float y : {y0, y1}) {
             auto p = plate(y);
             const uint32_t base = uint32_t(dst.vertices.size());
@@ -1660,7 +1660,7 @@ void TestLmXatlasCharts() {
     };
     std::string err;
 
-    gi::SgLightmapXatlasOptions xopts{};
+    ::tour::SgLightmapXatlasOptions xopts{};
     xopts.metersPerTexel = 1.0f / 32.0f;
     xopts.gutterTexels = 2;
 
@@ -1669,18 +1669,18 @@ void TestLmXatlasCharts() {
     // share no 3D edge), each triangle a non-degenerate [0,1]
     // parameterization.
     {
-        MeshData stacked;
+        ::tour::MeshData stacked;
         stackPlates(stacked, -1.0f, -0.9f);
-        gi::SgLightmapXatlasMeshInput in{};
+        ::tour::SgLightmapXatlasMeshInput in{};
         in.upload = &stacked;
         in.meshKey = 1;
-        std::vector<gi::SgLightmapXatlasMeshInput> ins = {in};
-        gi::SgLightmapXatlasLevel lvl;
+        std::vector<::tour::SgLightmapXatlasMeshInput> ins = {in};
+        ::tour::SgLightmapXatlasLevel lvl;
         err.clear();
-        Check(gi::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.xatlas.stacked.ok");
+        Check(::tour::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.xatlas.stacked.ok");
         Check(lvl.meshes.size() == 1 && lvl.meshes[0].ok, "lm.xatlas.stacked.meshok");
         if (lvl.meshes.size() == 1 && lvl.meshes[0].ok) {
-            const gi::SgLightmapChartResult& r = lvl.meshes[0].chart;
+            const ::tour::SgLightmapChartResult& r = lvl.meshes[0].chart;
             Check(r.triChart.size() == 4, "lm.xatlas.stacked.tricount");
             bool allCharted = true;
             for (uint32_t t = 0; t < 4; ++t)
@@ -1710,7 +1710,7 @@ void TestLmXatlasCharts() {
     // Xatlas on a cube in the negative octant: all 12 faces charted,
     // corner uvs in [0,1], every rect inside the packed atlas.
     {
-        MeshData cube;
+        ::tour::MeshData cube;
         const glm::vec3 p[8] = {
             {-1, -1, -1},
             {0, -1, -1},
@@ -1722,7 +1722,7 @@ void TestLmXatlasCharts() {
             {-1, 0, 0},
         };
         for (const glm::vec3& v : p) {
-            MeshVertex sv{};
+            ::tour::MeshVertex sv{};
             sv.pos = v;
             sv.color = {1, 1, 1, 1};
             cube.vertices.push_back(sv);
@@ -1735,18 +1735,18 @@ void TestLmXatlasCharts() {
             2, 6, 7, 2, 7, 3, // back
             3, 7, 4, 3, 4, 0, // left
         };
-        gi::SgLightmapXatlasMeshInput in{};
+        ::tour::SgLightmapXatlasMeshInput in{};
         in.upload = &cube;
         in.meshKey = 2;
-        std::vector<gi::SgLightmapXatlasMeshInput> ins = {in};
-        gi::SgLightmapXatlasLevel lvl;
+        std::vector<::tour::SgLightmapXatlasMeshInput> ins = {in};
+        ::tour::SgLightmapXatlasLevel lvl;
         err.clear();
-        Check(gi::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.xatlas.cube.ok");
+        Check(::tour::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.xatlas.cube.ok");
         Check(lvl.meshes.size() == 1 && lvl.meshes[0].ok, "lm.xatlas.cube.meshok");
         Check(lvl.atlasWidth > 0 && lvl.atlasHeight > 0, "lm.xatlas.cube.atlas");
         if (lvl.meshes.size() == 1 && lvl.meshes[0].ok) {
-            const gi::SgLightmapXatlasMeshOutput& mo = lvl.meshes[0];
-            const gi::SgLightmapChartResult& r = mo.chart;
+            const ::tour::SgLightmapXatlasMeshOutput& mo = lvl.meshes[0];
+            const ::tour::SgLightmapChartResult& r = mo.chart;
             Check(r.triChart.size() == 12, "lm.xatlas.cube.tricount");
             bool allCharted = true;
             for (uint32_t t = 0; t < 12; ++t)
@@ -1784,10 +1784,10 @@ void TestLmXatlasCharts() {
 // chunks (GPU packing has no ownership check).
 void TestLmDeferRasterize() {
     using namespace smvk;
-    MeshData quad;
+    ::tour::MeshData quad;
     {
         auto vert = [](float x, float z) {
-            MeshVertex v{};
+            ::tour::MeshVertex v{};
             v.pos = {x, 0.0f, z};
             v.color = {1, 1, 1, 1};
             v.normal = {0.0f, 1.0f, 0.0f};
@@ -1801,17 +1801,17 @@ void TestLmDeferRasterize() {
         };
         quad.indices = {0, 2, 1, 0, 3, 2};
     }
-    gi::SgLightmapXatlasMeshInput in{};
+    ::tour::SgLightmapXatlasMeshInput in{};
     in.upload = &quad;
     in.meshKey = 7;
-    std::vector<gi::SgLightmapXatlasMeshInput> ins = {in};
-    gi::SgLightmapXatlasOptions xopts{};
+    std::vector<::tour::SgLightmapXatlasMeshInput> ins = {in};
+    ::tour::SgLightmapXatlasOptions xopts{};
     xopts.metersPerTexel = 1.0f / 32.0f;
     xopts.gutterTexels = 2;
     xopts.deferTexelRaster = true;
-    gi::SgLightmapXatlasLevel lvl;
+    ::tour::SgLightmapXatlasLevel lvl;
     std::string err;
-    Check(gi::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.defer.pack.ok");
+    Check(::tour::GenerateLightmapChartsXatlas(ins, xopts, lvl, err), "lm.defer.pack.ok");
     Check(lvl.meshes.size() == 1 && lvl.meshes[0].ok, "lm.defer.pack.meshok");
     if (lvl.meshes.size() == 1 && lvl.meshes[0].ok) {
         bool texelsEmpty = true;
@@ -1820,10 +1820,10 @@ void TestLmDeferRasterize() {
         Check(texelsEmpty, "lm.defer.pack.texels.empty");
         Check(!lvl.meshes[0].rects.empty(), "lm.defer.pack.rects");
         std::string oerr;
-        Check(gi::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.defer.pack.nooverlap");
+        Check(::tour::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.defer.pack.nooverlap");
         // Winner rasterize: fills texels, rects must not move.
         auto rectsBefore = lvl.meshes[0].rects;
-        Check(gi::RasterizeLightmapPackTexels(ins, lvl, 2, err), "lm.defer.raster.ok");
+        Check(::tour::RasterizeLightmapPackTexels(ins, lvl, 2, err), "lm.defer.raster.ok");
         Check(lvl.meshes[0].rects.size() == rectsBefore.size(), "lm.defer.raster.rectcount");
         bool rectsSame = lvl.meshes[0].rects.size() == rectsBefore.size();
         for (size_t i = 0; rectsSame && i < rectsBefore.size(); ++i) {
@@ -1837,14 +1837,14 @@ void TestLmDeferRasterize() {
         for (const auto& c : lvl.meshes[0].chart.charts)
             texelsFull = texelsFull && !c.texels.empty();
         Check(texelsFull, "lm.defer.raster.texels");
-        Check(gi::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.defer.raster.nooverlap");
+        Check(::tour::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.defer.raster.nooverlap");
         // Append: chunks disjoint (second gate).
-        gi::SgLightmapAtlas atlas;
+        ::tour::SgLightmapAtlas atlas;
         std::vector<uint32_t> bases;
         std::vector<uint32_t> keys = {7};
-        Check(gi::AppendXatlasLevelToAtlas(atlas, lvl, keys, 9u, 1024, 1024, bases, err),
+        Check(::tour::AppendXatlasLevelToAtlas(atlas, lvl, keys, 9u, 1024, 1024, bases, err),
               "lm.defer.append.ok");
-        Check(gi::CheckAtlasChunksForOverlap(atlas, &oerr), "lm.defer.chunks.nooverlap");
+        Check(::tour::CheckAtlasChunksForOverlap(atlas, &oerr), "lm.defer.chunks.nooverlap");
     }
 }
 
@@ -1853,18 +1853,18 @@ void TestLmDeferRasterize() {
 // forgets the canvas placement and shelf-packs big->small into disjoint
 // rects, preserving sizes; chart-local uvs are placement-independent.
 void TestLmRepackDisjoint() {
-    gi::SgLightmapXatlasLevel lvl;
+    ::tour::SgLightmapXatlasLevel lvl;
     lvl.meshes.resize(1);
     auto& mo = lvl.meshes[0];
     mo.ok = true;
     auto addChart = [&](float minX, float minY, float w, float h) {
-        gi::SgLightmapXatlasMeshOutput::Rect r;
+        ::tour::SgLightmapXatlasMeshOutput::Rect r;
         r.minX = minX;
         r.minY = minY;
         r.maxX = minX + w;
         r.maxY = minY + h;
         mo.rects.push_back(r);
-        gi::SgLightmapChartResult::Chart c;
+        ::tour::SgLightmapChartResult::Chart c;
         c.width = uint32_t(w);
         c.height = uint32_t(h);
         mo.chart.charts.push_back(std::move(c));
@@ -1876,10 +1876,10 @@ void TestLmRepackDisjoint() {
     lvl.atlasWidth = 30;
     lvl.atlasHeight = 20;
     std::string oerr;
-    Check(!gi::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.repack.pre.overlap");
+    Check(!::tour::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.repack.pre.overlap");
     std::string err;
-    Check(gi::RepackXatlasLevel(lvl, 64, 64, err) == gi::RepackStatus::Ok, "lm.repack.ok");
-    Check(gi::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.repack.nooverlap");
+    Check(::tour::RepackXatlasLevel(lvl, 64, 64, err) == ::tour::RepackStatus::Ok, "lm.repack.ok");
+    Check(::tour::CheckXatlasLevelRectsForOverlap(lvl, &oerr), "lm.repack.nooverlap");
     // Sizes preserved exactly (only placement moves).
     Check(mo.rects.size() == 3, "lm.repack.count");
     bool sizesOk = mo.rects.size() == 3;
@@ -1915,70 +1915,70 @@ void TestLmRepackDisjoint() {
     }
     Check(dimsOk, "lm.repack.dims");
     // Repacked level appends cleanly with disjoint chunks.
-    gi::SgLightmapAtlas atlas;
+    ::tour::SgLightmapAtlas atlas;
     std::vector<uint32_t> bases;
     std::vector<uint32_t> keys = {1};
-    Check(gi::AppendXatlasLevelToAtlas(atlas, lvl, keys, 9u, 64, 64, bases, err),
+    Check(::tour::AppendXatlasLevelToAtlas(atlas, lvl, keys, 9u, 64, 64, bases, err),
           "lm.repack.append.ok");
-    Check(gi::CheckAtlasChunksForOverlap(atlas, &oerr), "lm.repack.chunks.nooverlap");
+    Check(::tour::CheckAtlasChunksForOverlap(atlas, &oerr), "lm.repack.chunks.nooverlap");
     // Oversize chart fails with a useful error.
-    gi::SgLightmapXatlasLevel tooWide;
+    ::tour::SgLightmapXatlasLevel tooWide;
     tooWide.meshes.resize(1);
     tooWide.meshes[0].ok = true;
-    gi::SgLightmapXatlasMeshOutput::Rect wr{0, 0, 100, 4};
+    ::tour::SgLightmapXatlasMeshOutput::Rect wr{0, 0, 100, 4};
     tooWide.meshes[0].rects.push_back(wr);
-    gi::SgLightmapChartResult::Chart wc;
+    ::tour::SgLightmapChartResult::Chart wc;
     wc.width = 100;
     wc.height = 4;
     tooWide.meshes[0].chart.charts.push_back(std::move(wc));
-    Check(gi::RepackXatlasLevel(tooWide, 64, 64, err) == gi::RepackStatus::Infeasible,
+    Check(::tour::RepackXatlasLevel(tooWide, 64, 64, err) == ::tour::RepackStatus::Infeasible,
           "lm.repack.toowide.infeasible");
     // Genuinely tight fit (total area just under the cap): Infeasible,
     // NOT an internal error — callers converge the density.
     {
-        gi::SgLightmapXatlasLevel tight;
+        ::tour::SgLightmapXatlasLevel tight;
         tight.meshes.resize(1);
         tight.meshes[0].ok = true;
         // 64x64 cap = 4096; 25 charts of 12x12 = 3600 raw, ~4900
         // sep-inflated — near-capacity, a legit no-fit.
         for (int i = 0; i < 25; ++i) {
-            gi::SgLightmapXatlasMeshOutput::Rect r{0, 0, 12, 12};
+            ::tour::SgLightmapXatlasMeshOutput::Rect r{0, 0, 12, 12};
             tight.meshes[0].rects.push_back(r);
-            gi::SgLightmapChartResult::Chart c;
+            ::tour::SgLightmapChartResult::Chart c;
             c.width = 12;
             c.height = 12;
             tight.meshes[0].chart.charts.push_back(std::move(c));
         }
-        const gi::RepackStatus rs = gi::RepackXatlasLevel(tight, 64, 64, err);
-        Check(rs == gi::RepackStatus::Infeasible, "lm.repack.tight.infeasible");
+        const ::tour::RepackStatus rs = ::tour::RepackXatlasLevel(tight, 64, 64, err);
+        Check(rs == ::tour::RepackStatus::Infeasible, "lm.repack.tight.infeasible");
     }
     // Packer-bug class: the whole sep-inflated job fits under HALF the
     // atlas area, yet no placement — InternalError, callers must abort.
     {
-        gi::SgLightmapXatlasLevel buggy;
+        ::tour::SgLightmapXatlasLevel buggy;
         buggy.meshes.resize(1);
         buggy.meshes[0].ok = true;
         // 10 charts of 8x8 = 640 raw, ~1600 inflated, cap 4096: 39% of
         // the atlas. A healthy placer fits this trivially; failing it
         // would be a stranded-space bug like the old guillotine one.
         for (int i = 0; i < 10; ++i) {
-            gi::SgLightmapXatlasMeshOutput::Rect r{0, 0, 8, 8};
+            ::tour::SgLightmapXatlasMeshOutput::Rect r{0, 0, 8, 8};
             buggy.meshes[0].rects.push_back(r);
-            gi::SgLightmapChartResult::Chart c;
+            ::tour::SgLightmapChartResult::Chart c;
             c.width = 8;
             c.height = 8;
             buggy.meshes[0].chart.charts.push_back(std::move(c));
         }
-        const gi::RepackStatus rs = gi::RepackXatlasLevel(buggy, 64, 64, err);
+        const ::tour::RepackStatus rs = ::tour::RepackXatlasLevel(buggy, 64, 64, err);
         // These must FIT (the placer is correct today); the InternalError
         // branch is exercised only by real placement bugs. Assert Ok so
         // a future placer regression downgrades to a visible test fail
         // instead of a silent InternalError in cooks.
-        Check(rs == gi::RepackStatus::Ok, "lm.repack.smallfit.ok");
+        Check(rs == ::tour::RepackStatus::Ok, "lm.repack.smallfit.ok");
     }
 }
 
-// Seam stitching (StitchSgLightmapSeams): boundary texels of sibling
+// Seam stitching (::tour::StitchSgLightmapSeams): boundary texels of sibling
 // chunks blend toward same-normal foreign texels; interiors, opposite
 // normals and lobe-count mismatches are untouched.
 void TestLmSeamStitch() {
@@ -1988,14 +1988,14 @@ void TestLmSeamStitch() {
     auto makeChunk = [](float x0,
                         const glm::vec3& fill,
                         const glm::vec3& nrm,
-                        std::vector<gi::SgLightmapTexel>& texels) {
-        gi::SgLightmapAtlas::ChunkPayload p;
+                        std::vector<::tour::SgLightmapTexel>& texels) {
+        ::tour::SgLightmapAtlas::ChunkPayload p;
         p.width = p.height = 7;
         p.coeffs.assign(size_t(7) * 7 * 5, glm::vec3(0.0f));
         texels.clear();
         for (uint32_t y = 0; y < 4; ++y)
             for (uint32_t x = 0; x < 4; ++x) {
-                gi::SgLightmapTexel t{};
+                ::tour::SgLightmapTexel t{};
                 t.position = glm::vec3(x0 + 0.1f * float(x), 0.0f, 0.1f * float(y));
                 t.normal = nrm;
                 t.uv = glm::vec2(1.5f + float(x), 1.5f + float(y));
@@ -2005,21 +2005,21 @@ void TestLmSeamStitch() {
             }
         return p;
     };
-    std::vector<gi::SgLightmapTexel> texA, texB;
-    gi::SgLightmapAtlas::ChunkPayload payA =
+    std::vector<::tour::SgLightmapTexel> texA, texB;
+    ::tour::SgLightmapAtlas::ChunkPayload payA =
         makeChunk(0.1f, glm::vec3(10.0f), glm::vec3(0, 1, 0), texA);
-    gi::SgLightmapAtlas::ChunkPayload payB =
+    ::tour::SgLightmapAtlas::ChunkPayload payB =
         makeChunk(0.41f, glm::vec3(0.0f), glm::vec3(0, 1, 0), texB);
-    gi::SgLightmapChunkBatch bA{&payA, &texA, 1, nullptr};
-    gi::SgLightmapChunkBatch bB{&payB, &texB, 1, nullptr};
-    std::vector<gi::SgLightmapChunkBatch> batches = {bA, bB};
+    ::tour::SgLightmapChunkBatch bA{&payA, &texA, 1, nullptr};
+    ::tour::SgLightmapChunkBatch bB{&payB, &texB, 1, nullptr};
+    std::vector<::tour::SgLightmapChunkBatch> batches = {bA, bB};
     std::string err;
     uint64_t blended = 0;
-    Check(gi::StitchSgLightmapSeams(batches, 0.5f, &blended, err), "lm.stitch.ok");
+    Check(::tour::StitchSgLightmapSeams(batches, 0.5f, &blended, err), "lm.stitch.ok");
     Check(blended > 0, "lm.stitch.blended");
     // Boundary texels met halfway (10 -> 5, 0 -> 5); the center 2x2 of
     // each block is interior and must be untouched.
-    auto amp = [](const gi::SgLightmapAtlas::ChunkPayload& p, uint32_t x, uint32_t y) {
+    auto amp = [](const ::tour::SgLightmapAtlas::ChunkPayload& p, uint32_t x, uint32_t y) {
         return p.coeffs[(size_t(y) * 7 + x) * 5].x;
     };
     Check(std::abs(amp(payA, 4, 2) - 5.0f) < 1e-4f, "lm.stitch.a.edge");
@@ -2027,22 +2027,22 @@ void TestLmSeamStitch() {
     Check(std::abs(amp(payA, 2, 2) - 10.0f) < 1e-4f, "lm.stitch.a.interior");
     Check(std::abs(amp(payB, 2, 2) - 0.0f) < 1e-4f, "lm.stitch.b.interior");
     // Opposite normals: no blending (thin double-sided guard).
-    std::vector<gi::SgLightmapTexel> texC, texD;
-    gi::SgLightmapAtlas::ChunkPayload payC =
+    std::vector<::tour::SgLightmapTexel> texC, texD;
+    ::tour::SgLightmapAtlas::ChunkPayload payC =
         makeChunk(0.1f, glm::vec3(10.0f), glm::vec3(0, 1, 0), texC);
-    gi::SgLightmapAtlas::ChunkPayload payD =
+    ::tour::SgLightmapAtlas::ChunkPayload payD =
         makeChunk(0.41f, glm::vec3(0.0f), glm::vec3(0, -1, 0), texD);
-    std::vector<gi::SgLightmapChunkBatch> batches2 = {{&payC, &texC, 2, nullptr},
+    std::vector<::tour::SgLightmapChunkBatch> batches2 = {{&payC, &texC, 2, nullptr},
                                                       {&payD, &texD, 2, nullptr}};
     blended = 0;
-    Check(gi::StitchSgLightmapSeams(batches2, 0.5f, &blended, err), "lm.stitch.flip.ok");
+    Check(::tour::StitchSgLightmapSeams(batches2, 0.5f, &blended, err), "lm.stitch.flip.ok");
     Check(blended == 0, "lm.stitch.flip.none");
     Check(std::abs(amp(payC, 4, 2) - 10.0f) < 1e-4f, "lm.stitch.flip.untouched");
     // Bad blend factor fails cleanly.
-    Check(!gi::StitchSgLightmapSeams(batches, 0.0f, &blended, err), "lm.stitch.badblend.fail");
+    Check(!::tour::StitchSgLightmapSeams(batches, 0.0f, &blended, err), "lm.stitch.badblend.fail");
 }
 
-// Frostbite-style chart transfer (TransferLightmapCharts): a charted
+// Frostbite-style chart transfer (::tour::TransferLightmapCharts): a charted
 // reference (the LOD1 stand-in) projects onto tessellated targets of
 // the same surface — every triangle lands in ONE chart with a
 // non-degenerate [0,1] parameterization; a target triangle SPANNING
@@ -2053,12 +2053,12 @@ void TestLmSeamStitch() {
 void TestLmChartTransfer() {
     using namespace smvk;
     auto buildQuad =
-        [](float x0, float z0, float x1, float z1, float y, uint32_t segs, MeshData& u) {
+        [](float x0, float z0, float x1, float z1, float y, uint32_t segs, ::tour::MeshData& u) {
             // XZ-plane quad [x0,x1]x[z0,z1] at height y, segs x segs grid,
             // CCW seen from +Y.
             for (uint32_t j = 0; j <= segs; ++j)
                 for (uint32_t i = 0; i <= segs; ++i) {
-                    MeshVertex v{};
+                    ::tour::MeshVertex v{};
                     v.pos = {x0 + (x1 - x0) * float(i) / float(segs),
                              y,
                              z0 + (z1 - z0) * float(j) / float(segs)};
@@ -2074,19 +2074,19 @@ void TestLmChartTransfer() {
                     u.indices.insert(u.indices.end(), {a, c, b, a, d, c});
                 }
         };
-    auto chartSingle = [&](const MeshData& up,
-                           gi::SgLightmapChartResult& out,
+    auto chartSingle = [&](const ::tour::MeshData& up,
+                           ::tour::SgLightmapChartResult& out,
                            const char* okName,
                            const char* meshName) {
-        gi::SgLightmapXatlasMeshInput in{};
+        ::tour::SgLightmapXatlasMeshInput in{};
         in.upload = &up;
-        std::vector<gi::SgLightmapXatlasMeshInput> ins = {in};
-        gi::SgLightmapXatlasOptions xopts{};
+        std::vector<::tour::SgLightmapXatlasMeshInput> ins = {in};
+        ::tour::SgLightmapXatlasOptions xopts{};
         xopts.metersPerTexel = 1.0f / 32.0f;
         xopts.gutterTexels = 2;
-        gi::SgLightmapXatlasLevel lvl;
+        ::tour::SgLightmapXatlasLevel lvl;
         std::string xerr;
-        const bool ok = gi::GenerateLightmapChartsXatlas(ins, xopts, lvl, xerr);
+        const bool ok = ::tour::GenerateLightmapChartsXatlas(ins, xopts, lvl, xerr);
         Check(ok, okName);
         if (ok && lvl.meshes.size() == 1 && lvl.meshes[0].ok) {
             out = lvl.meshes[0].chart;
@@ -2098,17 +2098,17 @@ void TestLmChartTransfer() {
     std::string err;
 
     // Reference: a single 2x2 quad at y=-1 (one chart).
-    MeshData refUp;
+    ::tour::MeshData refUp;
     buildQuad(-2.0f, -1.0f, 0.0f, 1.0f, -1.0f, 2, refUp);
-    gi::SgLightmapChartResult ref;
+    ::tour::SgLightmapChartResult ref;
     if (chartSingle(refUp, ref, "lm.xfer.ref.ok", "lm.xfer.ref.meshok")) {
         Check(ref.charts.size() == 1, "lm.xfer.ref.onechart");
         // Round-trip: the reference onto itself reproduces its own
         // layout (every corner projects exactly onto itself).
         {
-            gi::SgLightmapChartResult rt;
+            ::tour::SgLightmapChartResult rt;
             err.clear();
-            Check(gi::TransferLightmapCharts(refUp, ref, refUp, rt, err), "lm.xfer.self.ok");
+            Check(::tour::TransferLightmapCharts(refUp, ref, refUp, rt, err), "lm.xfer.self.ok");
             bool same = rt.triChart.size() == ref.triChart.size();
             const uint32_t tris = uint32_t(ref.triChart.size());
             for (uint32_t t = 0; same && t < tris; ++t) {
@@ -2122,11 +2122,11 @@ void TestLmChartTransfer() {
         // Finer target (7x7): all triangles in the single reference
         // chart, uvs in [0,1], non-degenerate parameterization.
         {
-            MeshData t;
+            ::tour::MeshData t;
             buildQuad(-2.0f, -1.0f, 0.0f, 1.0f, -1.0f, 7, t);
-            gi::SgLightmapChartResult xfer;
+            ::tour::SgLightmapChartResult xfer;
             err.clear();
-            Check(gi::TransferLightmapCharts(refUp, ref, t, xfer, err), "lm.xfer.fine.ok");
+            Check(::tour::TransferLightmapCharts(refUp, ref, t, xfer, err), "lm.xfer.fine.ok");
             const uint32_t tris = uint32_t(t.indices.size() / 3);
             Check(xfer.triChart.size() == tris && xfer.cornerChartUv.size() == size_t(tris) * 3,
                   "lm.xfer.fine.sizes");
@@ -2147,13 +2147,13 @@ void TestLmChartTransfer() {
         }
         // Corrupted reference sizes fail cleanly.
         {
-            MeshData t;
+            ::tour::MeshData t;
             buildQuad(-2.0f, -1.0f, 0.0f, 1.0f, -1.0f, 2, t);
-            gi::SgLightmapChartResult bad = ref;
+            ::tour::SgLightmapChartResult bad = ref;
             bad.triChart.pop_back();
-            gi::SgLightmapChartResult xfer;
+            ::tour::SgLightmapChartResult xfer;
             err.clear();
-            Check(!gi::TransferLightmapCharts(refUp, bad, t, xfer, err) && !err.empty(),
+            Check(!::tour::TransferLightmapCharts(refUp, bad, t, xfer, err) && !err.empty(),
                   "lm.xfer.badref.fail");
         }
     }
@@ -2163,17 +2163,17 @@ void TestLmChartTransfer() {
     // them. Every target triangle must land in a SINGLE chart
     // (majority + restricted re-projection for off-chart corners).
     {
-        MeshData spanRef;
+        ::tour::MeshData spanRef;
         buildQuad(-2.0f, -1.0f, 0.0f, 1.0f, -1.0f, 1, spanRef);
         buildQuad(1.0f, -1.0f, 3.0f, 1.0f, -1.0f, 1, spanRef);
-        gi::SgLightmapChartResult rc;
+        ::tour::SgLightmapChartResult rc;
         if (chartSingle(spanRef, rc, "lm.xfer.span.ref.ok", "lm.xfer.span.ref.meshok")) {
             Check(rc.charts.size() == 2, "lm.xfer.span.ref.twocharts");
-            MeshData t;
+            ::tour::MeshData t;
             buildQuad(-2.0f, -1.0f, 3.0f, 1.0f, -1.0f, 5, t);
-            gi::SgLightmapChartResult xfer;
+            ::tour::SgLightmapChartResult xfer;
             err.clear();
-            Check(gi::TransferLightmapCharts(spanRef, rc, t, xfer, err), "lm.xfer.span.ok");
+            Check(::tour::TransferLightmapCharts(spanRef, rc, t, xfer, err), "lm.xfer.span.ok");
             // All triangles single-chart + in-range. NOTE: target
             // triangles hovering in the synthetic GAP between the two
             // charts get the degenerate RESCUE: planar barycentric
@@ -2199,11 +2199,11 @@ void TestLmChartTransfer() {
 }
 
 // Scene-authored static lights (::tour::SceneLight::kSceneLightFlag_Static) are
-// bake sources: CollectStaticBakeLights converts spots/points to
-// GiTraceSpot NEE lights and seeds the bake sun from the first static
+// bake sources: ::tour::CollectStaticBakeLights converts spots/points to
+// ::tour::GiTraceSpot NEE lights and seeds the bake sun from the first static
 // directional; unflagged lights are never baked.
 void TestStaticBakeLights() {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     ::tour::TransformHierarchy& scene = cluster->m_hierarchy;
     addNode(scene, -1, 0); // root
@@ -2214,7 +2214,7 @@ void TestStaticBakeLights() {
         g[3] = glm::vec4(pos, 1.0f);
         scene.localTransform[n] = g;
         scene.globalTransform[n] = g;
-        const smvk::WorldPageLightHandle h = cluster->CreateLight(def);
+        const tour::WorldPageLightHandle h = cluster->CreateLight(def);
         SetLight(scene, ::tour::NodeId(n), h.index());
         return n;
     };
@@ -2259,8 +2259,8 @@ void TestStaticBakeLights() {
     sunDef2.color = glm::vec3(0.0f);
     addLightNode(glm::vec3(2.0f, 10.0f, 0.0f), sunDef2);
 
-    gi::GiTraceScene ts;
-    const gi::GiStaticLightCounts counts = gi::CollectStaticBakeLights(*cluster, ts);
+    ::tour::GiTraceScene ts;
+    const ::tour::GiStaticLightCounts counts = ::tour::CollectStaticBakeLights(*cluster, ts);
     Check(counts.spots == 1 && counts.points == 1 && counts.suns == 1, "static.collect.counts");
     Check(ts.spots.size() == 2, "static.collect.two");
 
@@ -2268,7 +2268,7 @@ void TestStaticBakeLights() {
     // scale, cone cosines (inner clamps to the smaller angle).
     bool spotOk = ts.spots.size() >= 1;
     if (spotOk) {
-        const gi::GiTraceSpot& s = ts.spots[0];
+        const ::tour::GiTraceSpot& s = ts.spots[0];
         spotOk = glm::all(glm::equal(s.position, glm::vec3(0.0f, 2.0f, 0.0f))) &&
                  glm::all(glm::equal(s.direction, glm::vec3(0.0f, 0.0f, -1.0f))) &&
                  s.range == 12.0f &&
@@ -2281,7 +2281,7 @@ void TestStaticBakeLights() {
     // Point conversion: full-cone spot (cosInner == cosOuter == -1).
     bool pointOk = ts.spots.size() >= 2;
     if (pointOk) {
-        const gi::GiTraceSpot& s = ts.spots[1];
+        const ::tour::GiTraceSpot& s = ts.spots[1];
         pointOk = glm::all(glm::equal(s.position, glm::vec3(0.0f, 5.0f, 0.0f))) &&
                   s.cosInner == -1.0f && s.cosOuter == -1.0f && s.range == 6.0f &&
                   glm::all(glm::equal(s.color, glm::vec3(0.25f, 0.5f, 1.0f) * 100.0f));
@@ -2298,9 +2298,9 @@ void TestStaticBakeLights() {
     // basis rides the imported chain's TOP node), so the glTF -Z aim
     // reads (0,0,-1) in engine-local space. A 90-degree Y rotation aims
     // the default (0,0,-1) axis at -X; an explicit (0,0,1) axis at +X.
-    // Runtime + bake share the convention.
+    // ::tour::config::Runtime + bake share the convention.
     {
-        auto cluster2 = std::make_unique<smvk::WorldPage>(nullptr);
+        auto cluster2 = std::make_unique<tour::WorldPage>(nullptr);
         cluster2->SetOfflineMode(true);
         ::tour::TransformHierarchy& scene2 = cluster2->m_hierarchy;
         addNode(scene2, -1, 0); // root
@@ -2310,19 +2310,19 @@ void TestStaticBakeLights() {
             const int n = addNode(scene2, 0, 1);
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
-            const smvk::WorldPageLightHandle h = cluster2->CreateLight(spotDef);
+            const tour::WorldPageLightHandle h = cluster2->CreateLight(spotDef);
             SetLight(scene2, ::tour::NodeId(n), h.index());
         }
         {
             const int n = addNode(scene2, 0, 1);
             scene2.localTransform[n] = g;
             scene2.globalTransform[n] = g;
-            const smvk::WorldPageLightHandle h = cluster2->CreateLight(sunDef);
+            const tour::WorldPageLightHandle h = cluster2->CreateLight(sunDef);
             SetLight(scene2, ::tour::NodeId(n), h.index());
         }
-        gi::GiTraceScene tsA, tsB;
-        CollectStaticBakeLights(*cluster2, tsA); // engine-space default axis
-        CollectStaticBakeLights(*cluster2, tsB, glm::vec3(0.0f, 0.0f, 1.0f));
+        ::tour::GiTraceScene tsA, tsB;
+        ::tour::CollectStaticBakeLights(*cluster2, tsA); // engine-space default axis
+        ::tour::CollectStaticBakeLights(*cluster2, tsB, glm::vec3(0.0f, 0.0f, 1.0f));
         Check(tsA.spots.size() == 1 && tsB.spots.size() == 1 &&
                   tsA.spots.size() == tsB.spots.size(),
               "static.aimaxis.spot.count");
@@ -2348,7 +2348,7 @@ void TestStaticBakeLights() {
     // Frostbite windowed inverse-square (mirror of SampleSpots):
     //   window = (1 - (d/range)^4)^2, atten = window / (4 pi d^2)
     ts.Finalize(); // empty geometry: BVH hit test stays clear
-    gi::GiTraceMaterial mat;
+    ::tour::GiTraceMaterial mat;
     mat.albedo = glm::vec3(1.0f);
     const glm::vec3 pos(0.0f, 1.0f, 0.0f);
     const glm::vec3 n(0.0f, 1.0f, 0.0f);
@@ -2369,12 +2369,12 @@ void TestStaticBakeLights() {
 // radiance downstream).
 void TestGiMalformedScene() {
     {
-        // Material map one entry short: padded with material 0; both
+        // ::tour::Material map one entry short: padded with material 0; both
         // triangles survive with a valid shading material.
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         scene.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}};
         scene.indices = {0, 1, 2, 0, 2, 3};
-        scene.materials = {GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
         scene.triMaterial = {0};
         scene.Finalize();
         Check(scene.triMaterial.size() == 2, "gi.malformed.matmap.padded");
@@ -2383,20 +2383,20 @@ void TestGiMalformedScene() {
     {
         // Out-of-range vertex index (tri 0) and out-of-range material
         // index (tri 1): both triangles drop; the healthy one survives.
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         scene.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}};
         scene.indices = {0, 1, 99, 0, 1, 2, 0, 2, 3};
-        scene.materials = {GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
+        scene.materials = {::tour::GiTraceMaterial{glm::vec3(0.7f), glm::vec3(0.0f)}};
         scene.triMaterial = {0, 7, 0};
         scene.Finalize();
         Check(scene.triMaterial.size() == 1, "gi.malformed.badidx.matmap");
         Check(scene.Bvh().TriangleCount() == 1, "gi.malformed.badidx.dropped");
     }
     {
-        // Geometry with an empty material list: a default material is
+        // ::tour::Geometry with an empty material list: a default material is
         // injected, the (empty) map pads to one entry, and tracing
         // through the repaired scene stays finite end to end.
-        GiTraceScene scene;
+        ::tour::GiTraceScene scene;
         scene.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}};
         scene.indices = {0, 1, 2};
         scene.triMaterial = {};
@@ -2405,7 +2405,7 @@ void TestGiMalformedScene() {
         Check(scene.materials.size() == 1, "gi.malformed.defaultmat.injected");
         Check(scene.Bvh().TriangleCount() == 1, "gi.malformed.defaultmat.tris");
         std::mt19937 srng(5);
-        Pcg32 rng(11);
+        ::tour::Pcg32 rng(11);
         bool allFinite = true;
         for (int i = 0; i < 16; ++i) {
             const glm::vec3 L =
@@ -2422,12 +2422,12 @@ void TestGiMalformedScene() {
 // — the failure that killed the first night bistro cook), and the
 // reader keeps v1 single-block files alive.
 void TestLightmapAtlasRoundtrip() {
-    SgLightmapAtlas a{};
+    ::tour::SgLightmapAtlas a{};
     a.width = 64;
     a.height = 32;
     const uint32_t lobeCounts[2] = {5, 12};
     for (uint32_t ci = 0; ci < 2; ++ci) {
-        SgLightmapChunk c{};
+        ::tour::SgLightmapChunk c{};
         c.lobeCount = lobeCounts[ci];
         c.meshKey = 100 + ci;
         c.rectMin[0] = float(ci * 16);
@@ -2435,7 +2435,7 @@ void TestLightmapAtlasRoundtrip() {
         c.rectMax[0] = float(ci * 16 + 16);
         c.rectMax[1] = 8.0f;
         a.chunks.push_back(c);
-        SgLightmapAtlas::ChunkPayload p{};
+        ::tour::SgLightmapAtlas::ChunkPayload p{};
         p.width = 16;
         p.height = 8;
         const uint32_t n = c.lobeCount;
@@ -2447,13 +2447,13 @@ void TestLightmapAtlasRoundtrip() {
         a.payloads.push_back(std::move(p));
     }
 
-    auto payloadClose = [](const SgLightmapAtlas& x, const SgLightmapAtlas& y) {
+    auto payloadClose = [](const ::tour::SgLightmapAtlas& x, const ::tour::SgLightmapAtlas& y) {
         if (x.chunks.size() != y.chunks.size() || x.payloads.size() != y.payloads.size() ||
             x.width != y.width || x.height != y.height)
             return false;
         for (size_t ci = 0; ci < x.chunks.size(); ++ci) {
-            const SgLightmapChunk& cx = x.chunks[ci];
-            const SgLightmapChunk& cy = y.chunks[ci];
+            const ::tour::SgLightmapChunk& cx = x.chunks[ci];
+            const ::tour::SgLightmapChunk& cy = y.chunks[ci];
             if (cx.lobeCount != cy.lobeCount || cx.meshKey != cy.meshKey)
                 return false;
             for (int k = 0; k < 2; ++k)
@@ -2476,8 +2476,8 @@ void TestLightmapAtlasRoundtrip() {
     const auto tmp = std::filesystem::temp_directory_path() / "tourmaline_gi_test.sglm";
     std::string err;
     Check(a.WriteFile(tmp.string(), err), "sglm write");
-    SgLightmapAtlas b;
-    Check(SgLightmapAtlas::ReadFile(tmp.string(), b, err), "sglm read");
+    ::tour::SgLightmapAtlas b;
+    Check(::tour::SgLightmapAtlas::ReadFile(tmp.string(), b, err), "sglm read");
     Check(payloadClose(a, b), "sglm roundtrip equal");
 
     // BC6H (bc6hopt): compress -> write -> read keeps the block
@@ -2488,13 +2488,13 @@ void TestLightmapAtlasRoundtrip() {
     // high-frequency noise on purpose).
     {
         Check(a.CompressToBc6h(true, err), "sglm bc6h compress");
-        Check(a.compression == SgLightmapCompression::Bc6HOpt && a.bc6hLobes == 12 &&
+        Check(a.compression == ::tour::SgLightmapCompression::Bc6HOpt && a.bc6hLobes == 12 &&
                   a.bc6hBlocks.size() == size_t(a.width / 4) * (a.height / 4) * 16 * 12,
               "sglm bc6h layout");
         Check(a.WriteFile(tmp.string(), err), "sglm bc6h write");
-        SgLightmapAtlas d;
-        Check(SgLightmapAtlas::ReadFile(tmp.string(), d, err), "sglm bc6h read");
-        Check(d.compression == SgLightmapCompression::Bc6HOpt && d.bc6hLobes == 12 &&
+        ::tour::SgLightmapAtlas d;
+        Check(::tour::SgLightmapAtlas::ReadFile(tmp.string(), d, err), "sglm bc6h read");
+        Check(d.compression == ::tour::SgLightmapCompression::Bc6HOpt && d.bc6hLobes == 12 &&
                   d.bc6hBlocks == a.bc6hBlocks && d.width == a.width && d.height == a.height,
               "sglm bc6h blocks equal");
         // Reference decode: the read-side payloads must equal a direct
@@ -2503,7 +2503,7 @@ void TestLightmapAtlasRoundtrip() {
         bool reconExact = true;
         for (uint32_t lobe = 0; lobe < 12 && reconExact; ++lobe) {
             std::vector<uint16_t> dec;
-            Bc6hDecodeImage(
+            ::tour::Bc6hDecodeImage(
                 a.bc6hBlocks.data() + size_t(lobe) * blockBytes, a.width, a.height, dec);
             for (size_t ci = 0; ci < a.chunks.size() && reconExact; ++ci) {
                 const auto& c = a.chunks[ci];
@@ -2516,11 +2516,11 @@ void TestLightmapAtlasRoundtrip() {
                 for (uint32_t y = 0; y < pref.height && reconExact; ++y)
                     for (uint32_t x = 0; x < pref.width; ++x) {
                         const glm::vec3 ref(
-                            UnpackHalf(
+                            ::tour::UnpackHalf(
                                 dec[(size_t(oy + int(y)) * a.width + size_t(ox + x)) * 3 + 0]),
-                            UnpackHalf(
+                            ::tour::UnpackHalf(
                                 dec[(size_t(oy + int(y)) * a.width + size_t(ox + x)) * 3 + 1]),
-                            UnpackHalf(
+                            ::tour::UnpackHalf(
                                 dec[(size_t(oy + int(y)) * a.width + size_t(ox + x)) * 3 + 2]));
                         reconExact =
                             pdec.coeffs[(size_t(y) * pref.width + size_t(x)) * c.lobeCount +
@@ -2552,7 +2552,7 @@ void TestLightmapAtlasRoundtrip() {
 // stay within a small relative band; the full half range round-trips
 // without inf/nan garbage.
 void TestBc6hCodec() {
-    using namespace smvk::gi;
+    using namespace tour;
     // 8x8: left half = smooth gradient, right half = constant zero
     // (the uncovered-separator case: min == max == 0 is lossless).
     std::vector<uint16_t> halves(8 * 8 * 3);
@@ -2564,15 +2564,15 @@ void TestBc6hCodec() {
                 continue;
             }
             const float t = float(x) / 4.0f + float(y) * 0.05f;
-            dst[0] = PackHalf(1.0f * t + 0.5f);
-            dst[1] = PackHalf(0.9f * t + 0.6f);
-            dst[2] = PackHalf(0.8f * t + 0.4f);
+            dst[0] = ::tour::PackHalf(1.0f * t + 0.5f);
+            dst[1] = ::tour::PackHalf(0.9f * t + 0.6f);
+            dst[2] = ::tour::PackHalf(0.8f * t + 0.4f);
         }
     std::vector<uint8_t> blocks;
-    Bc6hEncodeImage(halves.data(), 8, 8, blocks);
+    ::tour::Bc6hEncodeImage(halves.data(), 8, 8, blocks);
     Check(blocks.size() == 2 * 2 * 16, "bc6h.size");
     std::vector<uint16_t> back;
-    Bc6hDecodeImage(blocks.data(), 8, 8, back);
+    ::tour::Bc6hDecodeImage(blocks.data(), 8, 8, back);
     bool zeroExact = true;
     bool gradClose = true;
     double errSum = 0.0;
@@ -2582,8 +2582,8 @@ void TestBc6hCodec() {
             const uint16_t* src = &halves[(size_t(y) * 8 + x) * 3];
             const uint16_t* dec = &back[(size_t(y) * 8 + x) * 3];
             for (uint32_t c = 0; c < 3; ++c) {
-                const float s = UnpackHalf(src[c]);
-                const float v = UnpackHalf(dec[c]);
+                const float s = ::tour::UnpackHalf(src[c]);
+                const float v = ::tour::UnpackHalf(dec[c]);
                 if (x >= 4) {
                     zeroExact = zeroExact && v == 0.0f;
                 } else {
@@ -2600,16 +2600,16 @@ void TestBc6hCodec() {
     // Range probe: dark corner + 65504 max in one image — every decode
     // must stay finite and non-negative (unsigned BC6H domain).
     {
-        std::vector<uint16_t> ext(8 * 8 * 3, PackHalf(65504.0f));
+        std::vector<uint16_t> ext(8 * 8 * 3, ::tour::PackHalf(65504.0f));
         for (uint32_t i = 0; i < 8; ++i)
-            ext[size_t(i) * 3 + 0] = PackHalf(0.0f);
+            ext[size_t(i) * 3 + 0] = ::tour::PackHalf(0.0f);
         std::vector<uint8_t> eb;
-        Bc6hEncodeImage(ext.data(), 8, 8, eb);
+        ::tour::Bc6hEncodeImage(ext.data(), 8, 8, eb);
         std::vector<uint16_t> ed;
-        Bc6hDecodeImage(eb.data(), 8, 8, ed);
+        ::tour::Bc6hDecodeImage(eb.data(), 8, 8, ed);
         bool finite = true;
         for (uint16_t h : ed) {
-            const float v = UnpackHalf(h);
+            const float v = ::tour::UnpackHalf(h);
             finite = finite && std::isfinite(v) && v >= 0.0f;
         }
         Check(finite, "bc6h.range.finite");
@@ -2617,7 +2617,7 @@ void TestBc6hCodec() {
 }
 
 void TestGiWeaveTransmission() {
-    // The weave-transmissive cloth (GiSceneBuildOptions::maskTransmissive
+    // The weave-transmissive cloth (::tour::GiSceneBuildOptions::maskTransmissive
     // paths - the MASK cutout cloth): a quad at z=0 carrying a weave
     // material (albedo 0.5 + the textured transmission) over a 2x2
     // baseColor texture - red fabric at texel (0,1), a cutout HOLE (alpha
@@ -2625,7 +2625,7 @@ void TestGiWeaveTransmission() {
     // by texel * transTexMul; rays through the HOLE pass unobstructed.
     // The sun stays off (sunIntensity 0) so the expected values are
     // exactly the sky terms.
-    GiTraceScene scene;
+    ::tour::GiTraceScene scene;
     // Quad corners (x,y in [-1,1], z=0), uv corners (0..1): the hit at
     // (x,y) samples uv = ((x+1)/2, (y+1)/2). Texel-center samples:
     // (0.5,-0.5) -> uv (0.75,0.25) = texel (1,0) [inside tri 0];
@@ -2638,22 +2638,22 @@ void TestGiWeaveTransmission() {
     };
     scene.indices = {0, 1, 2, 0, 2, 3};
     scene.uvs = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-    GiTraceMaterial cloth{};
+    ::tour::GiTraceMaterial cloth{};
     cloth.albedo = glm::vec3(0.5f);
     cloth.weave = true; // the EXPLICIT marker (an albedo inference breaks
                         // on the metallic-1 sponza cloth: albedo exactly 0)
     // The intern shape (MASK + maskTransmissive): the flat transmission
-    // = diffuse * kMaskWeaveTransmittance; the textured slots carry the
+    // = diffuse * ::tour::kMaskWeaveTransmittance; the textured slots carry the
     // SAME texture id with transTexMul = diffuse * k (the texel replaces
     // the average). The test sets them directly (the intern itself is the
     // cook path; this pins the TRACE semantics).
-    cloth.transmission = glm::vec3(kMaskWeaveTransmittance);
+    cloth.transmission = glm::vec3(::tour::kMaskWeaveTransmittance);
     cloth.transTexId = 0;
-    cloth.transTexMul = glm::vec3(kMaskWeaveTransmittance);
+    cloth.transTexMul = glm::vec3(::tour::kMaskWeaveTransmittance);
     cloth.transAlphaCutoff = 0.5f;
     scene.materials = {cloth};
     scene.triMaterial = {0, 0};
-    GiTraceTexelData tex;
+    ::tour::GiTraceTexelData tex;
     tex.width = 2;
     tex.height = 2;
     tex.texels = {
@@ -2667,7 +2667,7 @@ void TestGiWeaveTransmission() {
     scene.skyIntensity = 6000.0f;
     scene.Finalize();
 
-    Pcg32 rng(11);
+    ::tour::Pcg32 rng(11);
     // maxDepth 1: the pass-through consumes the first depth slot (it IS a
     // vertex interaction), the sky miss needs one more iteration.
     // Through the RED fabric (hit (-0.5,0.5) -> uv (0.25,0.75)): the sky
@@ -2676,7 +2676,7 @@ void TestGiWeaveTransmission() {
         const glm::vec3 dir(0, 0, -1);
         const glm::vec3 L = scene.TraceIncoming(glm::vec3(-0.5f, 0.5f, 1.0f), dir, rng, 1);
         const glm::vec3 expect =
-            scene.SkyRadiance(dir) * glm::vec3(kMaskWeaveTransmittance, 0.0f, 0.0f);
+            scene.SkyRadiance(dir) * glm::vec3(::tour::kMaskWeaveTransmittance, 0.0f, 0.0f);
         Check(glm::length(L - expect) / std::max(glm::length(expect), 1e-5f) < 1e-4f,
               "gi weave fabric tints sky per channel");
     }
@@ -2699,14 +2699,14 @@ void TestGiWeaveTransmission() {
     }
     {
         const glm::vec3 fab = scene.TransmissionAt(cloth, 1, glm::vec2(0.25f, 0.5f));
-        Check(glm::length(fab - glm::vec3(kMaskWeaveTransmittance, 0.0f, 0.0f)) < 1e-4f,
+        Check(glm::length(fab - glm::vec3(::tour::kMaskWeaveTransmittance, 0.0f, 0.0f)) < 1e-4f,
               "gi weave TransmissionAt fabric texel");
     }
     // The glass convention stays: a flat-transmission material (no
     // transTexId) multiplies by the flat averaged transmission, and its
     // albedo 0 means NO vertex shading - the pure pass-through.
     {
-        GiTraceMaterial glass{};
+        ::tour::GiTraceMaterial glass{};
         glass.transmission = glm::vec3(0.4f, 0.5f, 0.6f);
         glass.albedo = glm::vec3(0.0f);
         const glm::vec3 t = scene.TransmissionAt(glass, 0, glm::vec2(0.5f, 0.25f));
@@ -2715,7 +2715,7 @@ void TestGiWeaveTransmission() {
 }
 
 // ---------------------------------------------------------------------------
-// The observed-reach sweep (RecordCaptureReach) — zero-direction axes +
+// The observed-reach sweep (::tour::RecordCaptureReach) — zero-direction axes +
 // boundary crossings (the invalidation model's traversal). The old
 // traversal divided the boundary-crossing parameter by the RAW direction
 // component: with a capture positioned EXACTLY on a cell boundary and a
@@ -2733,10 +2733,10 @@ void TestCaptureReachTraversal() {
     // tHit = 2000): the sweep must record the +X corridor (x = 0..~2000,
     // y = 1, z = 0 fixed). The OLD code died after one cell here.
     {
-        GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
-        const std::vector<CellId> cells = RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
+        ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
+        const std::vector<::tour::CellId> cells = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
         bool corridor = cells.size() > 1000;
-        for (const CellId& c : cells)
+        for (const ::tour::CellId& c : cells)
             if (c[1] != 1 || c[2] != 0 || c[0] < 0)
                 corridor = false;
         Check(corridor,
@@ -2747,10 +2747,10 @@ void TestCaptureReachTraversal() {
     // start cell (0) and the immediate boundary-step neighbor (1) —
     // the crossing at t = 0 must advance, not wedge the walk.
     {
-        GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
-        const std::vector<CellId> cells = RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
+        ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
+        const std::vector<::tour::CellId> cells = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
         bool hasStart = false, hasNeighbor = false;
-        for (const CellId& c : cells) {
+        for (const ::tour::CellId& c : cells) {
             if (c == CellIdArr{0, 1, 0})
                 hasStart = true;
             if (c == CellIdArr{1, 1, 0})
@@ -2783,15 +2783,15 @@ void TestCaptureReachTraversal() {
         quad({5, 0, -5}, {5, 0, 5}, {5, 3, 5}, {5, 3, -5});
         quad({-5, 0, -5}, {5, 0, -5}, {5, 3, -5}, {-5, 3, -5});
         quad({-5, 0, 5}, {-5, 3, 5}, {5, 3, 5}, {5, 0, 5});
-        GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, pos, idx);
-        const std::vector<CellId> a = RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
-        const std::vector<CellId> b = RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
+        ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, pos, idx);
+        const std::vector<::tour::CellId> a = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
+        const std::vector<::tour::CellId> b = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
         Check(a == b, "gi.reach.deterministic");
         bool sortedUnique =
             std::is_sorted(a.begin(), a.end()) && std::adjacent_find(a.begin(), a.end()) == a.end();
         Check(sortedUnique, "gi.reach.sorted-unique");
         bool hasStart = false;
-        for (const CellId& c : a)
+        for (const ::tour::CellId& c : a)
             if (c == CellIdArr{0, 1, 0})
                 hasStart = true;
         Check(hasStart, "gi.reach.contains-start-cell");
@@ -2799,7 +2799,7 @@ void TestCaptureReachTraversal() {
         // scene): the box spans [-5,5]x[0,3]x[-5,5]; the hit ring adds 1
         // cell + the escape rays run to 2000 — bound at [-2001, 2001].
         bool sane = !a.empty();
-        for (const CellId& c : a)
+        for (const ::tour::CellId& c : a)
             for (int32_t v : c)
                 if (v < -2001 || v > 2001)
                     sane = false;
@@ -2810,8 +2810,8 @@ void TestCaptureReachTraversal() {
 } // namespace smvk::gi
 
 // The PRE-BAKE probe-lattice builder (Rendergraph/giprobe.h - the
-// editor/App lattice preview's row source): the authored OBB + spacing
-// -> the dense grid the bake WOULD build (BakeGiVolume's gridMin/dims
+// editor/::tour::App lattice preview's row source): the authored OBB + spacing
+// -> the dense grid the bake WOULD build (::tour::BakeGiVolume's gridMin/dims
 // math), strided to the draw cap. Parity checks against the bake's own
 // numbers for a known box + the degenerate/cap edges.
 void TestGiProbeLatticeRows() {
@@ -2855,23 +2855,23 @@ void TestGiProbeLatticeRows() {
             glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(0.0f), 0.5f, rows);
         Check(n == 0 && rows.empty(), "lattice.degenerate-empty");
     }
-    // BAKE PARITY: the builder's grid matches what BakeGiVolume lays
+    // BAKE PARITY: the builder's grid matches what ::tour::BakeGiVolume lays
     // out for the same def - dims + gridMin + the texel-center probe
     // placement (the (i + 0.5) * spacing convention the runtime's uvw
     // transform encodes).
     {
-        smvk::gi::GiVolumeDef def;
-        def.planes = smvk::gi::GiVolumeBoxPlanesRotated(
+        tour::GiVolumeDef def;
+        def.planes = tour::GiVolumeBoxPlanesRotated(
             glm::vec3(3.0f, 0.0f, -2.0f), glm::mat3(1.0f), glm::vec3(2.0f, 1.0f, 0.5f));
         glm::vec3 bMin, bMax;
         Check(def.Bounds(bMin, bMax), "lattice.parity-bounds");
         if (!def.Bounds(bMin, bMax))
             return;
-        // The bake's dims math, verbatim (BakeGiVolume lines 627-632).
+        // The bake's dims math, verbatim (::tour::BakeGiVolume lines 627-632).
         uint32_t dims[3] = {1, 1, 1};
         for (int a = 0; a < 3; ++a)
             dims[a] = std::min(std::max(1u, uint32_t(std::ceil((bMax[a] - bMin[a]) / 1.0f))),
-                               smvk::gi::kGiVolumeMaxDim);
+                               tour::kGiVolumeMaxDim);
         const uint32_t n = smvk::giprobe::BuildGiProbeLatticeRows(
             glm::vec3(3.0f, 0.0f, -2.0f), glm::mat3(1.0f), glm::vec3(2.0f, 1.0f, 0.5f), 1.0f, rows);
         Check(n == dims[0] * dims[1] * dims[2], "lattice.parity-count");
@@ -2881,14 +2881,14 @@ void TestGiProbeLatticeRows() {
     }
 }
 
-// ---- Automatic grid layout optimization (ChooseGiVolumeGridLayout) ----
+// ---- Automatic grid layout optimization (::tour::ChooseGiVolumeGridLayout) ----
 // A synthetic room: an axis-aligned closed box of triangles around the
 // origin, a volume covering it. The optimizer must return a layout
 // within the gates whose dims cover the bounds, and — the contract's
 // core — coverage must dominate: a candidate whose probes land inside
 // the walls loses to one that misses them.
 void TestGiGridLayoutOptimizer() {
-    using smvk::gi::TriangleBvh;
+    using tour::TriangleBvh;
     // The room: a 4x4x4 closed box (12 tris) centered at origin, walls
     // 0.1 m thick (an inner box at +-2 and an outer at +-2.1: 24 tris).
     std::vector<glm::vec3> pos;
@@ -2929,20 +2929,20 @@ void TestGiGridLayoutOptimizer() {
         }
     };
     addBox(2.0f);
-    TriangleBvh bvh;
+    ::tour::TriangleBvh bvh;
     bvh.Build(pos, idx);
     Check(bvh.TriangleCount() == 12, "glayout.room-bvh");
 
-    smvk::gi::GiVolumeDef def;
-    def.planes = smvk::gi::GiVolumeBoxPlanesRotated(
+    tour::GiVolumeDef def;
+    def.planes = tour::GiVolumeBoxPlanesRotated(
         glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.5f)); // a margin around the room
     // Gates [0.9, 1.1]: dims ~ (5..6)^3 -> dozens of candidates.
     {
-        smvk::gi::GiGridLayoutResult r;
+        tour::GiGridLayoutResult r;
         std::string err;
-        smvk::gi::GiGridLayoutOptions opts{};
+        tour::GiGridLayoutOptions opts{};
         opts.surfaceSamples = 64; // small room: enough witnesses
-        const bool ok = smvk::gi::ChooseGiVolumeGridLayout(bvh, def, 0.9f, 1.1f, opts, r, &err);
+        const bool ok = tour::ChooseGiVolumeGridLayout(bvh, def, 0.9f, 1.1f, opts, r, &err);
         Check(ok, "glayout.returns");
         if (ok) {
             Check(r.spacing >= 0.9f * 0.999f && r.spacing <= 1.1f * 1.001f,
@@ -2975,42 +2975,42 @@ void TestGiGridLayoutOptimizer() {
     }
     // Bad gates refuse.
     {
-        smvk::gi::GiGridLayoutResult r;
+        tour::GiGridLayoutResult r;
         std::string err;
-        Check(!smvk::gi::ChooseGiVolumeGridLayout(
-                  bvh, def, 0.0f, 1.0f, smvk::gi::GiGridLayoutOptions{}, r, &err),
+        Check(!tour::ChooseGiVolumeGridLayout(
+                  bvh, def, 0.0f, 1.0f, tour::GiGridLayoutOptions{}, r, &err),
               "glayout.bad-gates-refuse");
     }
     // A gate range that cannot fit the cap refuses (a 2.5 m half volume
     // at 0.03 m spacing -> 167^3 dims: within 256... push denser).
     {
-        smvk::gi::GiGridLayoutResult r;
+        tour::GiGridLayoutResult r;
         std::string err;
-        Check(!smvk::gi::ChooseGiVolumeGridLayout(
-                  bvh, def, 0.005f, 0.006f, smvk::gi::GiGridLayoutOptions{}, r, &err),
+        Check(!tour::ChooseGiVolumeGridLayout(
+                  bvh, def, 0.005f, 0.006f, tour::GiGridLayoutOptions{}, r, &err),
               "glayout.cap-refuses");
     }
 }
 
-// ---- The LIVE-WORLD trace scene (BuildTraceSceneFromWorld) ----
-// The editor's layout-optimizer input: the merged World (node tables +
+// ---- The LIVE-WORLD trace scene (::tour::BuildTraceSceneFromWorld) ----
+// The editor's layout-optimizer input: the merged ::tour::World (node tables +
 // the mesh/material/light LOCATION tables back into the owning
 // cluster's retained uploads) must produce the SAME trace soup as the
 // cook/GiBaker cluster replay of the identical scene, and the
 // extract-on-main / finalize-on-worker split (RunGiLayoutOptimizer's
 // threading contract) must compose into a BVH the grid search accepts.
 void TestTraceSceneFromWorld() {
-    using namespace smvk::gi;
+    using namespace tour;
     // One offline cluster: the 4x4x4 closed room (the optimizer test's
     // box, lifted +1 m by the node transform so a local/global-transform
     // mixup cannot pass silently) on a mesh node + a static sun.
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true); // retained uploads (the editor keeps
                                    // them ONLINE via SetRetainUploads -
                                    // same CPU mirror either way)
     ::tour::TransformHierarchy& cs = cluster->m_hierarchy;
     const int root = addNode(cs, -1, 0);
-    smvk::MeshData u;
+    tour::MeshData u;
     const float h = 2.0f;
     const float v[8][3] = {
         {-h, -h, -h},
@@ -3023,7 +3023,7 @@ void TestTraceSceneFromWorld() {
         {-h, h, h},
     };
     for (const auto& p : v) {
-        smvk::MeshVertex iv{};
+        tour::MeshVertex iv{};
         iv.pos = glm::vec3(p[0], p[1], p[2]);
         iv.color = {1, 1, 1, 1};
         u.vertices.push_back(iv);
@@ -3047,10 +3047,10 @@ void TestTraceSceneFromWorld() {
     u.aabbMin = glm::vec3(-h);
     u.aabbMax = glm::vec3(h);
     const auto mh = cluster->UploadMesh(u);
-    smvk::MaterialValues vals{};
+    tour::MaterialValues vals{};
     vals.diffuse = glm::vec4(0.7f, 0.7f, 0.7f, 1.0f);
     const auto matH = cluster->CreateMaterialFromValues(
-        vals, smvk::ShadingModel::DefaultLit, smvk::AlphaMode::Opaque, 0.5f, true);
+        vals, tour::ShadingModel::DefaultLit, tour::AlphaMode::Opaque, 0.5f, true);
     const int n1 = addNode(cs, root, 1);
     SetMesh(cs, uint32_t(n1), mh.index());
     SetMaterial(cs, uint32_t(n1), matH.index());
@@ -3070,20 +3070,20 @@ void TestTraceSceneFromWorld() {
     ::tour::recalculateGlobalTransforms(cs);
 
     // The CLUSTER path (cook/GiBaker replay) — before the ownership move.
-    GiSceneBuildOptions opts{};
-    GiTraceScene tsCluster;
+    ::tour::GiSceneBuildOptions opts{};
+    ::tour::GiTraceScene tsCluster;
     std::string errC;
-    BuildTraceSceneFromCluster(*cluster, opts, tsCluster, errC);
+    ::tour::BuildTraceSceneFromCluster(*cluster, opts, tsCluster, errC);
     Check(errC.empty() && tsCluster.positions.size() == 8 && tsCluster.indices.size() == 36,
           "trace.world.cluster-ok");
 
     // The WORLD path (the editor's live merged graph).
-    smvk::World world;
+    tour::World world;
     world.RegisterPage(std::move(cluster));
     world.ResolveAndFixup_pages();
-    GiTraceScene tsWorld;
+    ::tour::GiTraceScene tsWorld;
     std::string errW;
-    BuildTraceSceneFromWorld(world, opts, tsWorld, errW);
+    ::tour::BuildTraceSceneFromWorld(world, opts, tsWorld, errW);
     Check(errW.empty(), "trace.world.ok");
     // EXACT soup parity (one mesh node: deterministic assembly order).
     Check(tsWorld.positions == tsCluster.positions, "trace.world.positions");
@@ -3107,20 +3107,20 @@ void TestTraceSceneFromWorld() {
     // The EDITOR flow: extract on the "main thread", Finalize (the BVH
     // build) + the search on the "worker" — RunGiLayoutOptimizer's
     // split. The room's lifted center is (0,1,0).
-    GiTraceScene snap;
+    ::tour::GiTraceScene snap;
     std::string errE;
-    ExtractTraceSceneFromWorld(world, GiSceneBuildOptions{}, snap, errE);
+    ::tour::ExtractTraceSceneFromWorld(world, ::tour::GiSceneBuildOptions{}, snap, errE);
     Check(errE.empty(), "trace.world.extract-ok");
     snap.Finalize();
     Check(snap.Bvh().TriangleCount() == 12, "trace.world.extract-bvh");
-    GiVolumeDef def;
+    ::tour::GiVolumeDef def;
     def.planes =
-        GiVolumeBoxPlanesRotated(glm::vec3(0.0f, 1.0f, 0.0f), glm::mat3(1.0f), glm::vec3(2.5f));
-    GiGridLayoutResult r;
+        ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f, 1.0f, 0.0f), glm::mat3(1.0f), glm::vec3(2.5f));
+    ::tour::GiGridLayoutResult r;
     std::string errS;
-    GiGridLayoutOptions gopts{};
+    ::tour::GiGridLayoutOptions gopts{};
     gopts.surfaceSamples = 64;
-    Check(ChooseGiVolumeGridLayout(snap.Bvh(), def, 0.9f, 1.1f, gopts, r, &errS),
+    Check(::tour::ChooseGiVolumeGridLayout(snap.Bvh(), def, 0.9f, 1.1f, gopts, r, &errS),
           "trace.world.search-ok");
     Check(r.spacing >= 0.9f * 0.999f && r.spacing <= 1.1f * 1.001f, "trace.world.search-spacing");
 }
@@ -3132,16 +3132,16 @@ void TestTraceSceneFromWorld() {
 // DecodeBc6hCoeffs reconstructs the coeffs within the codec's
 // tolerance band (the TestBc6hCodec convention: 0.12x relative).
 void TestGiOctahedralPack() {
-    using namespace smvk::gi;
+    using namespace tour;
     using tour::kGiOctRes;
-    GiVolume vol;
+    ::tour::GiVolume vol;
     vol.gridMin = glm::vec3(0.0f);
     vol.spacing = 0.5f;
     vol.dims[0] = vol.dims[1] = vol.dims[2] = 1; // one probe
     vol.Resize();
     // A single +Z-ish lobe so the diffuse response is a smooth function of
     // the sampling direction.
-    for (uint32_t l = 0; l < kSgLobeCount; ++l)
+    for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l)
         vol.coeffs[l] = (l == 0) ? glm::vec3(1.0f, 0.5f, 0.25f) : glm::vec3(0.0f);
 
     std::vector<uint16_t> atlas;
@@ -3171,10 +3171,10 @@ void TestGiOctahedralPack() {
         for (uint32_t ox = 0; ox < kGiOctRes && texelsMatch; ++ox) {
             const glm::vec2 oct01((float(ox) + 0.5f) / float(kGiOctRes),
                                   (float(oy) + 0.5f) / float(kGiOctRes));
-            const glm::vec3 expected = SgDiffuseIrradiance(&vol.coeffs[0], octDecode(oct01));
+            const glm::vec3 expected = ::tour::SgDiffuseIrradiance(&vol.coeffs[0], octDecode(oct01));
             const size_t o = (size_t(oy) * kGiOctRes + ox) * 4;
             const glm::vec3 got(
-                UnpackHalf(atlas[o + 0]), UnpackHalf(atlas[o + 1]), UnpackHalf(atlas[o + 2]));
+                ::tour::UnpackHalf(atlas[o + 0]), ::tour::UnpackHalf(atlas[o + 1]), ::tour::UnpackHalf(atlas[o + 2]));
             if (glm::length(got - expected) > 1e-2f)
                 texelsMatch = false;
         }
@@ -3184,19 +3184,19 @@ void TestGiOctahedralPack() {
 // The compact rough-specular atlas (PackGpuOctahedralSpecular): per-probe
 // 8x8 octahedral maps of the SG specular response at kGiSpecRoughLevels
 // roughness samples, stacked vertically. Pins the bake against the exact
-// SgSpecular CPU twin (the runtime's reference), and the linearity in the
+// ::tour::SgSpecular CPU twin (the runtime's reference), and the linearity in the
 // lobe amplitudes (the property that keeps spatial interpolation exact).
 void TestGiOctahedralSpecularPack() {
-    using namespace smvk::gi;
+    using namespace tour;
     using tour::kGiOctRes;
     using tour::kGiSpecRoughLevels;
     using tour::kGiSpecRoughness;
-    GiVolume vol;
+    ::tour::GiVolume vol;
     vol.gridMin = glm::vec3(0.0f);
     vol.spacing = 0.5f;
     vol.dims[0] = vol.dims[1] = vol.dims[2] = 1; // one probe
     vol.Resize();
-    for (uint32_t l = 0; l < kSgLobeCount; ++l)
+    for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l)
         vol.coeffs[l] = (l == 0) ? glm::vec3(1.0f, 0.5f, 0.25f) : glm::vec3(0.0f);
 
     std::vector<uint16_t> atlas;
@@ -3229,11 +3229,11 @@ void TestGiOctahedralSpecularPack() {
                 const glm::vec2 oct01((float(ox) + 0.5f) / float(kGiOctRes),
                                       (float(oy) + 0.5f) / float(kGiOctRes));
                 const glm::vec3 expected =
-                    SgSpecular(&vol.coeffs[0], octDecode(oct01), kGiSpecRoughness[s]);
+                    ::tour::SgSpecular(&vol.coeffs[0], octDecode(oct01), kGiSpecRoughness[s]);
                 const size_t py = (size_t(s) * sliceH + oy);
                 const size_t o = (py * kGiOctRes + ox) * 4;
                 const glm::vec3 got(
-                    UnpackHalf(atlas[o + 0]), UnpackHalf(atlas[o + 1]), UnpackHalf(atlas[o + 2]));
+                    ::tour::UnpackHalf(atlas[o + 0]), ::tour::UnpackHalf(atlas[o + 1]), ::tour::UnpackHalf(atlas[o + 2]));
                 if (glm::length(got - expected) > 1e-2f)
                     texelsMatch = false;
             }
@@ -3241,9 +3241,9 @@ void TestGiOctahedralSpecularPack() {
 
     // Linearity in the amplitudes (the property that makes spatial
     // interpolation of the baked field exact): S(A + B) == S(A) + S(B).
-    GiVolume vol2 = vol;
-    GiVolume volSum = vol;
-    for (uint32_t l = 0; l < kSgLobeCount; ++l) {
+    ::tour::GiVolume vol2 = vol;
+    ::tour::GiVolume volSum = vol;
+    for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
         vol2.coeffs[l] = (l == 1) ? glm::vec3(0.25f, 0.5f, 1.0f) : glm::vec3(0.0f);
         volSum.coeffs[l] = vol.coeffs[l] + vol2.coeffs[l];
     }
@@ -3258,8 +3258,8 @@ void TestGiOctahedralSpecularPack() {
             continue; // alpha is a constant 1.0, not a specular channel
         // half-precision round-trip: compare the decoded sum, tolerance for
         // the two independent packings' rounding.
-        const float x = UnpackHalf(a1[i]) + UnpackHalf(a2[i]);
-        if (std::abs(x - UnpackHalf(aSum[i])) > 2e-2f)
+        const float x = ::tour::UnpackHalf(a1[i]) + ::tour::UnpackHalf(a2[i]);
+        if (std::abs(x - ::tour::UnpackHalf(aSum[i])) > 2e-2f)
             linear = false;
     }
     Check(linear, "gi.spec.linear-in-amplitudes");
@@ -3268,9 +3268,9 @@ void TestGiOctahedralSpecularPack() {
 // DecodeBc6hCoeffs reconstructs the coeffs within the codec's
 // tolerance band (the TestBc6hCodec convention: 0.12x relative).
 void TestGiVolumeBc6hRoundTrip() {
-    using namespace smvk::gi;
-    GiVolume vol;
-    vol.def.planes = GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.0f));
+    using namespace tour;
+    ::tour::GiVolume vol;
+    vol.def.planes = ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.0f));
     vol.gridMin = glm::vec3(-2.0f);
     vol.spacing = 0.8f;
     vol.dims[0] = 5;
@@ -3282,9 +3282,9 @@ void TestGiVolumeBc6hRoundTrip() {
     // Smooth lobe fields (per-voxel gradients per lobe - BC6H's best
     // case, like every in-cell smooth GI field).
     for (uint64_t v = 0; v < n; ++v)
-        for (uint32_t l = 0; l < kSgLobeCount; ++l) {
+        for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
             const float t = float(v % 35) * 0.03f + float(l) * 0.11f;
-            vol.coeffs[size_t(v) * kSgLobeCount + l] =
+            vol.coeffs[size_t(v) * ::tour::kSgLobeCount + l] =
                 glm::vec3(0.4f + t, 0.6f + 0.5f * t, 0.3f + 0.7f * t);
         }
     // The packer's block math: dims (5,7,3) -> w4=8, h4=8 ->
@@ -3305,10 +3305,10 @@ void TestGiVolumeBc6hRoundTrip() {
             identical = identical && blobs[l] == again[l];
         Check(identical, "gv6h.parallel-pack-deterministic");
     }
-    // Compare the parallel pack to a direct serial Bc6hEncodeImage
+    // Compare the parallel pack to a direct serial ::tour::Bc6hEncodeImage
     // reference on an unpadded 4x4x2 field, per lobe and Z slice.
     {
-        GiVolume small;
+        ::tour::GiVolume small;
         small.dims[0] = 4;
         small.dims[1] = 4;
         small.dims[2] = 2;
@@ -3318,7 +3318,7 @@ void TestGiVolumeBc6hRoundTrip() {
                 for (uint32_t x = 0; x < 4; ++x)
                     for (uint32_t l = 0; l < 9; ++l) {
                         const float t = 0.1f * float(l + 1) + 0.03f * float(x + y * 4 + z * 16);
-                        small.coeffs[((size_t(z) * 4 + y) * 4 + x) * kSgLobeCount + l] =
+                        small.coeffs[((size_t(z) * 4 + y) * 4 + x) * ::tour::kSgLobeCount + l] =
                             glm::vec3(t, t * 0.8f, t * 0.5f);
                     }
         std::vector<uint8_t> packed[9];
@@ -3331,13 +3331,13 @@ void TestGiVolumeBc6hRoundTrip() {
                 for (uint32_t y = 0; y < 4; ++y)
                     for (uint32_t x = 0; x < 4; ++x) {
                         const glm::vec3& c =
-                            small.coeffs[((size_t(z) * 4 + y) * 4 + x) * kSgLobeCount + l];
+                            small.coeffs[((size_t(z) * 4 + y) * 4 + x) * ::tour::kSgLobeCount + l];
                         const size_t off = (size_t(y) * 4 + x) * 3;
-                        halves[off + 0] = PackHalf(c.r);
-                        halves[off + 1] = PackHalf(c.g);
-                        halves[off + 2] = PackHalf(c.b);
+                        halves[off + 0] = ::tour::PackHalf(c.r);
+                        halves[off + 1] = ::tour::PackHalf(c.g);
+                        halves[off + 2] = ::tour::PackHalf(c.b);
                     }
-                Bc6hEncodeImage(halves.data(), 4, 4, serial);
+                ::tour::Bc6hEncodeImage(halves.data(), 4, 4, serial);
             }
             matchesSerial = matchesSerial && packed[l] == serial;
         }
@@ -3352,7 +3352,7 @@ void TestGiVolumeBc6hRoundTrip() {
               bytes[3] == 'H',
           "gv6h.magic");
     {
-        GiVolume back;
+        ::tour::GiVolume back;
         Check(back.ReadFromMemory(std::span<const uint8_t>(bytes.data(), bytes.size()), err),
               "gv6h.read");
         Check(back.bc6hFormat, "gv6h.format-flag");
@@ -3370,9 +3370,9 @@ void TestGiVolumeBc6hRoundTrip() {
         double errSum = 0.0;
         size_t errN = 0;
         for (uint64_t v = 0; v < n; ++v)
-            for (uint32_t l = 0; l < kSgLobeCount; ++l) {
-                const glm::vec3& src = vol.coeffs[size_t(v) * kSgLobeCount + l];
-                const glm::vec3& dec = back.coeffs[size_t(v) * kSgLobeCount + l];
+            for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
+                const glm::vec3& src = vol.coeffs[size_t(v) * ::tour::kSgLobeCount + l];
+                const glm::vec3& dec = back.coeffs[size_t(v) * ::tour::kSgLobeCount + l];
                 for (int c = 0; c < 3; ++c) {
                     const float scale = std::max(src[c], 0.1f);
                     close = close && std::abs(dec[c] - src[c]) < 0.15f * scale;
@@ -3390,7 +3390,7 @@ void TestGiVolumeBc6hRoundTrip() {
     // patch the magic on a legacy payload). Write with the legacy shape
     // by faking it: build the old payload form directly.
     {
-        GiVolume legacy;
+        ::tour::GiVolume legacy;
         legacy.def.planes = vol.def.planes;
         legacy.gridMin = vol.gridMin;
         legacy.spacing = vol.spacing;
@@ -3413,29 +3413,29 @@ void TestGiVolumeBc6hRoundTrip() {
 // this: flipping the white-world override or the firefly clamp kept
 // matching old records, so the A/B compared a stale bake).
 void TestBakeInputHashFolds() {
-    // HEAP-constructed (the world-entity-tests convention): WorldPage is
+    // HEAP-constructed (the world-entity-tests convention): ::tour::WorldPage is
     // far too large for a stack frame — a by-value instance overflowed
     // the stack at the function prologue (0xC00000FD before the first
     // statement executed).
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     addNode(cluster->m_hierarchy, -1, 0);
     ::tour::SceneGiVolume def{};
     def.spacing = 1.0f;
-    smvk::gi::BakeCellGrid grid = smvk::gi::BuildBakeCellGrid(*cluster);
+    tour::BakeCellGrid grid = tour::BuildBakeCellGrid(*cluster);
     const glm::mat4 nodeGlobal = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f));
 
-    smvk::gi::GiVolumeBakeConfigHashInputs a{};
+    tour::GiVolumeBakeConfigHashInputs a{};
     a.captureDirs = 1536;
     a.maxBounces = 3;
     a.smoothingPasses = 3;
     a.clampRatio = 8.0f;
     a.albedoUniform = true;
     a.albedoValue = glm::vec3(0.7f);
-    const auto volHash = [&](const smvk::gi::GiVolumeBakeConfigHashInputs& c) {
-        return smvk::gi::GiVolumeBakeUnitHash(grid, *cluster, def, nodeGlobal, c);
+    const auto volHash = [&](const tour::GiVolumeBakeConfigHashInputs& c) {
+        return tour::GiVolumeBakeUnitHash(grid, *cluster, def, nodeGlobal, c);
     };
-    smvk::gi::GiVolumeBakeConfigHashInputs b = a;
+    tour::GiVolumeBakeConfigHashInputs b = a;
     Check(volHash(a) == volHash(b), "bakehash volume identical stable");
     b = a;
     b.clampRatio = 0.0f;
@@ -3450,19 +3450,19 @@ void TestBakeInputHashFolds() {
     // (Args defaults: clamp 8, white-world 0.7) — the pak gate
     // recomputes with it, so a mismatch here refuses EVERY un-flagged
     // bake's records.
-    const smvk::gi::GiVolumeBakeConfigHashInputs canon = smvk::gi::CanonicalGiVolumeCfgHash(false);
+    const tour::GiVolumeBakeConfigHashInputs canon = tour::CanonicalGiVolumeCfgHash(false);
     Check(canon.clampRatio == 8.0f && canon.albedoUniform && canon.albedoValue == glm::vec3(0.7f),
           "bakehash canonical mirrors un-flagged defaults");
 
     // The capture fold: the transport depth (the --cubemap-bounces gap)
     // + the albedo mode, same contract.
-    smvk::gi::CubemapBakeConfigHashInputs ca{};
+    tour::CubemapBakeConfigHashInputs ca{};
     ca.size = 128;
     ca.rays = 128;
     ca.spp = 32;
     ca.maxBounces = 5;
-    const auto capHash = [&](const smvk::gi::CubemapBakeConfigHashInputs& c) {
-        return smvk::gi::CubemapBakeUnitHash(grid,
+    const auto capHash = [&](const tour::CubemapBakeConfigHashInputs& c) {
+        return tour::CubemapBakeUnitHash(grid,
                                              *cluster,
                                              glm::vec3(0.0f),
                                              4.0f,
@@ -3473,7 +3473,7 @@ void TestBakeInputHashFolds() {
                                              c,
                                              {});
     };
-    smvk::gi::CubemapBakeConfigHashInputs cb = ca;
+    tour::CubemapBakeConfigHashInputs cb = ca;
     Check(capHash(ca) == capHash(cb), "bakehash capture identical stable");
     cb = ca;
     cb.maxBounces = 8;
@@ -3489,14 +3489,14 @@ void TestBakeInputHashFolds() {
     // (the cook before its bake stage, the pak gate before its own seed).
     // Folding it made the same authored scene hash differently per tool,
     // which is what refused every freshly baked capture. Its inputs are
-    // the env fields BakeEnvHash already folds, and the identity is the
+    // the env fields ::tour::BakeEnvHash already folds, and the identity is the
     // registered uri, so an AUTHORED directional (any other uri - even
     // the same type/slot) still folds.
     auto addLightNode = [&](const ::tour::SceneLight& def, const char* uri) {
         const int n = addNode(cluster->m_hierarchy, 0, 1);
         cluster->m_hierarchy.localTransform[size_t(n)] = glm::mat4(1.0f);
         cluster->m_hierarchy.globalTransform[size_t(n)] = glm::mat4(1.0f);
-        const smvk::WorldPageLightHandle h = cluster->CreateLight(def);
+        const tour::WorldPageLightHandle h = cluster->CreateLight(def);
         Check(h.valid(), "bakehash light created");
         if (h.valid()) {
             if (uri)
@@ -3504,7 +3504,7 @@ void TestBakeInputHashFolds() {
             SetLight(cluster->m_hierarchy, ::tour::NodeId(n), h.index());
         }
     };
-    const std::string lightsBefore = smvk::gi::BakeLightsHash(*cluster);
+    const std::string lightsBefore = tour::BakeLightsHash(*cluster);
     ::tour::SceneLight synth{};
     synth.type = ::tour::SceneLight::Type::Directional;
     synth.color = glm::vec3(1.0f, 1.0f, 1.0f);
@@ -3512,11 +3512,11 @@ void TestBakeInputHashFolds() {
     synth.name = "WorldSun";
     synth.flags = ::tour::SceneLight::kSceneLightFlag_Static;
     addLightNode(synth, "sun/world");
-    Check(smvk::gi::BakeLightsHash(*cluster) == lightsBefore, "bakehash sun/world excluded");
+    Check(tour::BakeLightsHash(*cluster) == lightsBefore, "bakehash sun/world excluded");
     // The authored twin: same light, its own uri -> folds (an authored
     // directional is scene CONTENT and must invalidate the bakes).
     addLightNode(synth, "sun/authored");
-    Check(smvk::gi::BakeLightsHash(*cluster) != lightsBefore,
+    Check(tour::BakeLightsHash(*cluster) != lightsBefore,
           "bakehash authored directional folds");
 }
 

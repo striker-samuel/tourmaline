@@ -240,8 +240,7 @@ void BuildSkinPalette(const tour::TransformHierarchy& scene,
 
 // COMPAT (the namespace/RHI boundary audit): the .tourAnim model is
 // ENGINE-OWNED and lives in tour::asset (with the .tour model). The
-// namespace alias keeps every existing smvk::touranim:: spelling
+// namespace alias keeps every existing tour:: spelling
 // resolving.
 namespace smvk {
-namespace touranim = ::tour;
 }

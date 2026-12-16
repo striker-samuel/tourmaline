@@ -369,14 +369,4 @@ struct GeometryStreamer {
 // machinery, PakApp's SetLodPageSource install) compiling through the
 // consumer migration. Retire as call sites move.
 namespace smvk {
-using ::tour::GeometryStreamer;
-using ::tour::GeometryStreamingConfig;
-using ::tour::GeometryStreamingEnabled;
-using ::tour::GeometryStreamingRuntimeConfig;
-using ::tour::GeometryStreamingStats;
-using ::tour::LodPagePin;
-using ::tour::LodPageSource;
-using ::tour::LodPageSourceRef;
-using ::tour::PromotedLodEntry;
-using ::tour::SetLodPageSource;
 } // namespace smvk

@@ -429,7 +429,7 @@ struct MeshParticles {
     }
     static void PushAndDispatchDrawBuild(CommandBuffer& cmd,
                                          ShaderProgram& program,
-                                         const placement::PlacementDrawBuildPush& push) {
+                                         const ::tour::PlacementDrawBuildPush& push) {
         assert(push.bins != 0 && push.indirect != 0 && push.protoTable != 0);
         assert(push.protoCount >= 1 && push.protoCount <= kMeshParticlesMaxBins);
         cmd.BindComputePipeline(program);
@@ -483,7 +483,7 @@ struct MeshParticles {
                                AccessFlags::TransferWrite,
                                0,
                                0);
-        placement::PlacementBinsGpu zeroBins{};
+        ::tour::PlacementBinsGpu zeroBins{};
         ctx.UploadDataToBuffer(binsBuffer,
                                &zeroBins,
                                sizeof(zeroBins),
@@ -498,7 +498,7 @@ struct MeshParticles {
     // read-only BDA buffer the shared placement draw-build kernel reads.
     bool SeedIndirect(ResourceManager& ctx,
                       RenderGraph& rg,
-                      const placement::PlacementIndirectCmd* seeds,
+                      const ::tour::PlacementIndirectCmd* seeds,
                       uint32_t cmdCount) {
         assert(Valid());
         if (!seeds || cmdCount == 0 || cmdCount > kMeshParticlesMaxBins)
@@ -509,9 +509,9 @@ struct MeshParticles {
             protoSeedCache.size() == cmdCount &&
             std::memcmp(protoSeedCache.data(),
                         seeds,
-                        cmdCount * sizeof(placement::PlacementIndirectCmd)) == 0)
+                        cmdCount * sizeof(::tour::PlacementIndirectCmd)) == 0)
             return true;
-        std::vector<placement::PlacementProtoRow> rows(cmdCount);
+        std::vector<::tour::PlacementProtoRow> rows(cmdCount);
         for (uint32_t i = 0; i < cmdCount; ++i) {
             rows[i].bounds = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
             rows[i].drawDistance = 0.0f;
@@ -521,14 +521,14 @@ struct MeshParticles {
         }
         if (!protoTableLogical.empty())
             rg.FreeBuffer(protoTableLogical);
-        protoTableBuffer = ctx.CreateBuffer(cmdCount * sizeof(placement::PlacementProtoRow),
+        protoTableBuffer = ctx.CreateBuffer(cmdCount * sizeof(::tour::PlacementProtoRow),
                                             BufferType_Storage,
                                             "mesh particle proto table");
         if (protoTableBuffer.empty())
             return false;
         ctx.UploadDataToBuffer(protoTableBuffer,
                                rows.data(),
-                               cmdCount * sizeof(placement::PlacementProtoRow),
+                               cmdCount * sizeof(::tour::PlacementProtoRow),
                                PipelineStageBit_Compute,
                                AccessFlags::ShaderRead,
                                0,
@@ -545,7 +545,7 @@ struct MeshParticles {
     Holder<BufferHandle> protoTableBuffer;
     LogicalBufferHandle protoTableLogical{};
     uint32_t protoTableCount = 0;
-    std::vector<placement::PlacementIndirectCmd> protoSeedCache;
+    std::vector<::tour::PlacementIndirectCmd> protoSeedCache;
 };
 
 // ---- lifecycle (out-of-line bodies; header-only repo convention) --------
@@ -574,7 +574,7 @@ inline bool MeshParticles::Create(ResourceManager& ctx,
             ctx.CreateShaderModule(readFile(kMeshParticlesPrefixCsPath), "meshParticlesPrefixCS");
         scatterModule =
             ctx.CreateShaderModule(readFile(kMeshParticlesScatterCsPath), "meshParticlesScatterCS");
-        buildModule = ctx.CreateShaderModule(readFile(placement::kPlacementDrawBuildCsPath),
+        buildModule = ctx.CreateShaderModule(readFile(::tour::kPlacementDrawBuildCsPath),
                                              "meshParticlesDrawBuildCS");
     } catch (...) {
         return false;
@@ -615,10 +615,10 @@ inline bool MeshParticles::Create(ResourceManager& ctx,
                                   BufferType_Storage,
                                   "mesh particles mask");
     binsBuffer = ctx.CreateBuffer(
-        sizeof(placement::PlacementBinsGpu), BufferType_Storage, "mesh particles bins");
+        sizeof(::tour::PlacementBinsGpu), BufferType_Storage, "mesh particles bins");
     visibleBuffer = ctx.CreateBuffer(
         sizeof(uint32_t) * d.maxParticles, BufferType_Storage, "mesh particles visible");
-    indirectBuffer = ctx.CreateBuffer(placement::kPlacementIndirectStride * kMeshParticlesMaxBins,
+    indirectBuffer = ctx.CreateBuffer(::tour::kPlacementIndirectStride * kMeshParticlesMaxBins,
                                       BufferType_Indirect,
                                       "mesh particles indirect");
     if (particlesBuffer.empty() || freeListBuffer.empty() || emitterStateBuffer.empty() ||
@@ -747,7 +747,7 @@ inline bool MeshParticles::ReloadShaders(ResourceManager& ctx,
     any |= SwapShaderModule(
         ctx, kMeshParticlesScatterCsPath, "meshParticlesScatterCS", scatterModule, retired);
     any |= SwapShaderModule(ctx,
-                            placement::kPlacementDrawBuildCsPath,
+                            ::tour::kPlacementDrawBuildCsPath,
                             "meshParticlesDrawBuildCS",
                             buildModule,
                             retired);

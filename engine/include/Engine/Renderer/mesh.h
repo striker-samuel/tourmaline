@@ -602,37 +602,6 @@ static_assert(sizeof(DebugLineVertex) == 12);
 // the tests) resolving. Retire as call sites migrate; the R7
 // architecture gate baselines this block.
 namespace smvk {
-using ::tour::AlphaMode;
-using ::tour::DebugLineVertex;
-using ::tour::kMaterialFlagReceiveContactShadows;
-using ::tour::kSpecLitNormalMap;
-using ::tour::kSpecLitSpecular;
-using ::tour::MakePipelineStateForMaterial;
-using ::tour::Material;
-using ::tour::MaterialCreateInfo;
-using ::tour::MaterialFlagsFromWord;
-using ::tour::MaterialFlagsToWord;
-using ::tour::MaterialPipelineState;
-using ::tour::MaterialShaderFamily;
-using ::tour::MaterialValues;
-using ::tour::MeshVertex;
-using ::tour::PackedSkinInfluences;
-using ::tour::PackedVertexLightmap;
-using ::tour::PackedVertexPosition;
-using ::tour::PackedVertexShading;
-using ::tour::PackMeshVertex;
-using ::tour::PackTerrainFarVertex;
-using ::tour::PackTerrainVertex;
-using ::tour::ShaderLodPolicy;
-using ::tour::ShaderLodQuality;
-using ::tour::ShadingModel;
-using ::tour::SkinnedVertex;
-using ::tour::TerrainFarVertex;
-using ::tour::TerrainVertex;
-using ::tour::TerrainVertexSrc;
-using ::tour::TransparentMode;
-using ::tour::TransparentSubmitMode;
-using ::tour::UnpackMeshVertex;
 } // namespace smvk
 
 // Engine-owned vertex layout definitions now live in Renderer/vertex_layouts.h.
@@ -800,10 +769,4 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx);
 // belong here — after the definitions; the R7 gate counts the whole
 // file's total).
 namespace smvk {
-using ::tour::AllocateStaticVertexFmt;
-using ::tour::Geometry;
-using ::tour::ImpostorProxy;
-using ::tour::MeshData;
-using ::tour::StaticMesh;
-using ::tour::Surface;
 } // namespace smvk

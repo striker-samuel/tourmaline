@@ -424,9 +424,9 @@ int main(int argc, const char* argv[]) {
         for (const smvk::project::RecipePak& pak : recipe.paks) {
             if (pak.scene.empty())
                 continue;
-            smvk::tour::Doc doc;
+            tour::Doc doc;
             std::string tErr;
-            if (!smvk::tour::LoadTour(
+            if (!tour::LoadTour(
                     (std::filesystem::path(p.root) / pak.scene).generic_string(), doc, tErr))
                 continue; // the resolve below reports it properly
             if (doc.references.empty())

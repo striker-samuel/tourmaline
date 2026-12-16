@@ -61,7 +61,6 @@ namespace tour {
 struct MeshData;
 }
 namespace smvk {
-using ::tour::MeshData;
 }
 
 namespace tour {
@@ -347,7 +346,7 @@ bool StitchSgLightmapSeams(std::span<const SgLightmapChunkBatch> batches,
 
 // MeshData is forward-declared at smvk:: scope above (the gi
 // namespace deliberately does NOT redeclare it — a local forward would
-// shadow smvk::MeshData inside this namespace).
+// shadow tour::MeshData inside this namespace).
 
 struct SgLightmapChartResult {
     // Per chart: rect size in texels (incl. margins) and the bake points
@@ -599,40 +598,4 @@ float LightmapCurvatureScale(const MeshData& upload,
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::AppendXatlasLevelToAtlas;
-using ::tour::BakeSgLightmapChunk;
-using ::tour::BakeSgLightmapChunks;
-using ::tour::CheckAtlasChunksForOverlap;
-using ::tour::CheckXatlasLevelRectsForOverlap;
-using ::tour::GenerateLightmapChartsXatlas;
-using ::tour::GiBakeProgress;
-using ::tour::kLightmapBc6hTextureCount;
-using ::tour::kLightmapLayerCount;
-using ::tour::kLightmapMaxLobes;
-using ::tour::LightmapAxis;
-using ::tour::LightmapCurvatureScale;
-using ::tour::LightmapLobeCountValid;
-using ::tour::LightmapSharpness;
-using ::tour::RasterizeLightmapPackTexels;
-using ::tour::RepackStatus;
-using ::tour::RepackXatlasLevel;
-using ::tour::SgLightmapAtlas;
-using ::tour::SgLightmapBakeConfig;
-using ::tour::SgLightmapBakeStats;
-using ::tour::SgLightmapChartResult;
-using ::tour::SgLightmapChunk;
-using ::tour::SgLightmapChunkBatch;
-using ::tour::SgLightmapCompression;
-using ::tour::SgLightmapDiffuse;
-using ::tour::SgLightmapFitAccumulator;
-using ::tour::SgLightmapIrradianceFitted;
-using ::tour::SgLightmapSpecular;
-using ::tour::SgLightmapTexel;
-using ::tour::SgLightmapTransferStats;
-using ::tour::SgLightmapXatlasLevel;
-using ::tour::SgLightmapXatlasMeshInput;
-using ::tour::SgLightmapXatlasMeshOutput;
-using ::tour::SgLightmapXatlasOptions;
-using ::tour::StitchSgLightmapSeams;
-using ::tour::TransferLightmapCharts;
 } // namespace smvk::gi

@@ -22,7 +22,7 @@
 namespace editor::placement {
 namespace {
 
-using namespace smvk::placement;
+using namespace tour;
 namespace dg = editor::dg;
 
 dg::NodeType MakeType(std::string name, const char* category, std::vector<dg::AttributeDef> attrs) {

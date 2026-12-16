@@ -216,7 +216,7 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
 void EditorApp::DrawMaterialBody(uint32_t mat) {
     const attr::ScopedID materialScope("material_body");
     const attr::ScopedID materialId{int(mat)};
-    smvk::Material* m = m_world ? m_world->GetMaterial(mat) : nullptr;
+    tour::Material* m = m_world ? m_world->GetMaterial(mat) : nullptr;
     if (!m) {
         ImGui::TextDisabled("Material resolve failed.");
         return;
@@ -479,8 +479,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         // Sun contact-shadow receive gate (the emissiveFactor.w flags
         // word - see mesh.h); a NEW row (the one above is three wide).
         {
-            const bool recvContact = (smvk::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
-                                      smvk::kMaterialFlagReceiveContactShadows) != 0;
+            const bool recvContact = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
+                                      tour::kMaterialFlagReceiveContactShadows) != 0;
             if (attr::Bool("Contact",
                            recvContact,
                            "RECEIVES SUN CONTACT SHADOWS — off excludes this "
@@ -496,7 +496,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             }
         }
         {
-            const bool cloth = (smvk::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
+            const bool cloth = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
                                 tour::kMaterialFlagClothSheen) != 0;
             if (attr::Bool(
                     "Cloth sheen",

@@ -215,7 +215,7 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
     // siblings). The blob paths come from the READER's TOC (the join),
     // the pool handles from the loaded cluster's URI registry.
     std::string perr;
-    std::shared_ptr<smvk::PakBackend> backend = m_impl->runtime.OpenPak(record->pak, perr);
+    std::shared_ptr<tour::PakBackend> backend = m_impl->runtime.OpenPak(record->pak, perr);
     if (!backend) {
         err = perr;
         return {};
@@ -224,7 +224,7 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
     // the pak's Plan blob (the cook resolved it; the runtime never
     // string-scans the TOC). A missing plan/family = version skew =
     // loud failure.
-    std::vector<smvk::PakMeshPlanMember> members;
+    std::vector<tour::PakMeshPlanMember> members;
     if (!AssetStore::FamilyMembers(*backend, record->path, members, err))
         return {};
     // ACQUIRE the family's carrier through the store: found (held),
@@ -240,7 +240,7 @@ MeshHandle AssetManager::LoadMesh(uint64_t key, std::string& err, const MeshLoad
     // fresh per query - see WorldMeshIndexOf; the slot keeps the
     // stable carrier row).
     tour::WorldPageStaticMeshHandle baseMesh{};
-    for (const smvk::PakMeshPlanMember& m : members) {
+    for (const tour::PakMeshPlanMember& m : members) {
         if (m.lodIndex != 0)
             continue; // a LOD sibling, not the base
         if (auto hit = cluster->FindMeshByUri(m.tocPath)) {
@@ -392,7 +392,7 @@ smvk::MeshEntityHandle AssetManager::SpawnMesh(MeshHandle mesh,
     return m_impl->world.SpawnMesh(row, frame, parent);
 }
 
-MeshHandle AssetManager::LoadMeshByPlan(const smvk::MeshPlanRef& plan,
+MeshHandle AssetManager::LoadMeshByPlan(const tour::MeshPlanRef& plan,
                                         std::string& err,
                                         const MeshLoadOptions& options) {
     err.clear();
@@ -429,7 +429,7 @@ MeshHandle AssetManager::LoadMeshByPlan(const smvk::MeshPlanRef& plan,
         err = perr;
         return {};
     }
-    const smvk::PakTocEntry* base = pager->Reader().FindBySlot(plan.baseSlot);
+    const tour::PakTocEntry* base = pager->Reader().FindBySlot(plan.baseSlot);
     tour::WorldPageStaticMeshHandle baseMesh{};
     if (base)
         if (auto hit = cluster->FindMeshByUri(base->path))

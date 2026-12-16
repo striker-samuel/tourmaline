@@ -38,7 +38,7 @@ void EditorApp::ReparentNode(uint32_t node, uint32_t newParent) {
     if (!m_world->regions.CanReparent(scene, node, newParent))
         return;
     const int before = scene.hierarchy[node].parent;
-    smvk::tour::TourReparent(scene, node, newParent);
+    tour::TourReparent(scene, node, newParent);
     if (scene.hierarchy[node].parent != before) {
         ::tour::markAsChanged(scene, int(node));
         ::tour::recalculateGlobalTransforms(scene);
@@ -54,10 +54,10 @@ void EditorApp::RefreshNodeDrawState(uint32_t node) {
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (!FindMesh(scene, node))
         return;
-    smvk::IteratorFlags f = smvk::IteratorFlags(smvk::IteratorFlagBit_Renderable |
-                                                smvk::IteratorFlagBit_StaticVertexFmt);
+    tour::IteratorFlags f = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                tour::IteratorFlagBit_StaticVertexFmt);
     if (::tour::IsCastsVolumetricShadowNode(scene, int(node)))
-        f |= smvk::IteratorFlags(smvk::IteratorFlagBit_CastVolumetricShadow);
+        f |= tour::IteratorFlags(tour::IteratorFlagBit_CastVolumetricShadow);
     const ::tour::MaterialRow* matRow = FindMaterial(scene, node);
     uint32_t matIdx = tour::World::kInvalidIndex;
     if (matRow && matRow->material < m_world->materialLocations.size()) {
@@ -66,24 +66,24 @@ void EditorApp::RefreshNodeDrawState(uint32_t node) {
         if (loc.cluster && loc.handle.valid()) {
             if (auto* mat = loc.cluster->materials.get(loc.handle)) {
                 if (mat->isTransparent()) {
-                    f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Transparent);
+                    f |= tour::IteratorFlags(tour::IteratorFlagBit_Transparent);
                 } else {
-                    f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Opaque);
+                    f |= tour::IteratorFlags(tour::IteratorFlagBit_Opaque);
                     if (mat->castsShadows)
-                        f |= smvk::IteratorFlags(smvk::IteratorFlagBit_CastShadow);
-                    if (mat->shadingModel == smvk::ShadingModel::Masked)
-                        f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Masked);
+                        f |= tour::IteratorFlags(tour::IteratorFlagBit_CastShadow);
+                    if (mat->shadingModel == tour::ShadingModel::Masked)
+                        f |= tour::IteratorFlags(tour::IteratorFlagBit_Masked);
                 }
             } else {
-                f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Opaque |
-                                         smvk::IteratorFlagBit_CastShadow);
+                f |= tour::IteratorFlags(tour::IteratorFlagBit_Opaque |
+                                         tour::IteratorFlagBit_CastShadow);
             }
         } else {
-            f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Opaque |
-                                     smvk::IteratorFlagBit_CastShadow);
+            f |= tour::IteratorFlags(tour::IteratorFlagBit_Opaque |
+                                     tour::IteratorFlagBit_CastShadow);
         }
     } else {
-        f |= smvk::IteratorFlags(smvk::IteratorFlagBit_Opaque | smvk::IteratorFlagBit_CastShadow);
+        f |= tour::IteratorFlags(tour::IteratorFlagBit_Opaque | tour::IteratorFlagBit_CastShadow);
     }
     if (node < m_world->flags.size())
         m_world->flags[node] = f;

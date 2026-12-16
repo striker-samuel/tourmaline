@@ -28,14 +28,14 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     bool ok = true;
     try {
         if (vsModule.empty())
-            vsModule = ctx.CreateShaderModule(smvk::shaders::Read(vsPath ? vsPath : kTerrainVsPath),
+            vsModule = ctx.CreateShaderModule(tour::Read(vsPath ? vsPath : kTerrainVsPath),
                                               "terrainVert");
         if (psModule.empty())
-            psModule = ctx.CreateShaderModule(smvk::shaders::Read(psPath ? psPath : kTerrainPsPath),
+            psModule = ctx.CreateShaderModule(tour::Read(psPath ? psPath : kTerrainPsPath),
                                               "terrainFrag");
         if (farVsModule.empty())
             farVsModule = ctx.CreateShaderModule(
-                smvk::shaders::Read(farVsPath ? farVsPath : kTerrainFarVsPath), "terrainFarVert");
+                tour::Read(farVsPath ? farVsPath : kTerrainFarVsPath), "terrainFarVert");
     } catch (...) {
         ok = false;
     }
@@ -78,14 +78,14 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
 }
 
 bool TerrainField::BuildFromSource(ResourceManager& ctx,
-                                   const TerrainSource& src,
+                                   const ::tour::TerrainSource& src,
                                    const TerrainDesc& d) {
     if (!src.hasTerrain || !src.hfield.valid()) {
         std::fprintf(stderr, "[terrain] no valid terrain source (empty or broken harvest)\n");
         return false;
     }
     const TerrainHField& hf = src.hfield;
-    // World-size-driven grid: one G-block of meta.gBlock meters (default
+    // ::tour::World-size-driven grid: one G-block of meta.gBlock meters (default
     // 256) per cell, so blocksPerAxis == worldSize/gBlock; the height atlas
     // tiles likewise derive from worldSize/hTileSize. The default 4096 m
     // world keeps the original 16 x 16 block grid, so the sampled samples
@@ -129,14 +129,14 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         indicesPerLod[size_t(l)] = uint32_t(lodIndices[size_t(l)].size());
 
     // ---- per-block verts (L0 AABB first, then all LOD ranges) ----------
-    std::vector<TerrainVertex> verts;
+    std::vector<::tour::TerrainVertex> verts;
     verts.reserve(size_t(1600000));
-    std::vector<TerrainFarVertex> farVerts;
+    std::vector<::tour::TerrainFarVertex> farVerts;
     farVerts.reserve(size_t(100000));
     float globalMinY = 1e30f;
     float globalMaxY = -1e30f;
     GBlockMesh scratch;
-    std::vector<TerrainFarVertex> farScratch;
+    std::vector<::tour::TerrainFarVertex> farScratch;
     for (uint32_t gz = 0; gz < blocksPerAxis; ++gz) {
         for (uint32_t gx = 0; gx < blocksPerAxis; ++gx) {
             TerrainBlockInfo& info = blocks[size_t(gz) * size_t(blocksPerAxis) + gx];
@@ -168,7 +168,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 
     // ---- GPU upload ----------------------------------------------------
     vertexBuffer = ctx.CreateBuffer(
-        sizeof(TerrainVertex) * verts.size(), BufferType_Vertex, "terrain blocks vertices");
+        sizeof(::tour::TerrainVertex) * verts.size(), BufferType_Vertex, "terrain blocks vertices");
     if (vertexBuffer.empty()) {
         smvk::OnResourceExhaustion("terrain/blocks vertices");
         Destroy();
@@ -185,7 +185,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         }
     }
     farVertexBuffer = ctx.CreateBuffer(
-        sizeof(TerrainFarVertex) * farVerts.size(), BufferType_Vertex, "terrain far vertices");
+        sizeof(::tour::TerrainFarVertex) * farVerts.size(), BufferType_Vertex, "terrain far vertices");
     if (farVertexBuffer.empty()) {
         smvk::OnResourceExhaustion("terrain/far vertices");
         Destroy();
@@ -261,7 +261,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     }
     ctx.UploadDataToBuffer(vertexBuffer,
                            verts.data(),
-                           sizeof(TerrainVertex) * verts.size(),
+                           sizeof(::tour::TerrainVertex) * verts.size(),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
                            0,
@@ -277,7 +277,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     }
     ctx.UploadDataToBuffer(farVertexBuffer,
                            farVerts.data(),
-                           sizeof(TerrainFarVertex) * farVerts.size(),
+                           sizeof(::tour::TerrainFarVertex) * farVerts.size(),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
                            0,

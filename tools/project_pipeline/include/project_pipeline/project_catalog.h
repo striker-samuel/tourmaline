@@ -129,7 +129,7 @@ struct ProjectCatalog {
 
 // ---- THE COMPILED STATIC PLANS (Phase 6; the private header) --------
 // Emits `project_plans.h` (the HEADER_DIR beside project.h — PRIVATE,
-// never part of the game-facing catalog): one smvk::MeshPlanRef
+// never part of the game-facing catalog): one tour::MeshPlanRef
 // constant per mesh asset (the pak mount index + the family's BASE
 // slot + the .geometry identity — the SMP8 slot addressing, never a
 // TOC position or a runtime path join), plus PlansPakCount +

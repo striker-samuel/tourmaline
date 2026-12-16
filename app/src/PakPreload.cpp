@@ -122,7 +122,7 @@ std::future<PakPreload> KickPakPreload(const std::string& pakPath,
             // Stage 2: parse + CRC verification (CPU, chunk-parallel).
             SMVK_PROFILE_IO("PakPreload_Open");
             std::string pakErr;
-            p.backend = smvk::PakBackend::Open(p.image, p.scenePak, pakErr);
+            p.backend = tour::PakBackend::Open(p.image, p.scenePak, pakErr);
             const auto t2 = std::chrono::steady_clock::now();
             if (!p.backend) {
                 p.image.reset();

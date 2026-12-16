@@ -1047,7 +1047,7 @@ void TestMaterialPackingPolicies() {
     }
     // Serialized GPU material rows retain the 128-byte contract; channel
     // selectors travel in its reserved tex2.w lane.
-    Check(sizeof(smvk::MaterialValues) == 128 && smvk::MaterialValues{}.textures2.w == -1,
+    Check(sizeof(tour::MaterialValues) == 128 && tour::MaterialValues{}.textures2.w == -1,
           "material-packing.legacy-cooked-row-default");
     MaterialPackingRule rule;
     smvk::assets::MaterialAsset native{};
@@ -1362,14 +1362,14 @@ void TestRecipeResolution() {
     // Authored scene tours: references[0] = the imported .geometry (the
     // root-reference contract BuildProject consumes).
     const auto writeTour = [](const fs::path& path, const std::string& artifact) {
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = artifact;
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
         std::string err;
-        if (!smvk::tour::SaveTour(path.generic_string(), doc, err))
+        if (!tour::SaveTour(path.generic_string(), doc, err))
             std::cout << "  (tour save err: " << err << ")\n";
     };
     const fs::path scenes = fs::path(project.root) / "content" / "scenes";
@@ -1612,14 +1612,14 @@ void TestRecipeResolution() {
     {
         const auto writeTourWithRefs = [&](const fs::path& path,
                                            const std::vector<std::string>& nested) {
-            smvk::tour::Doc doc;
-            smvk::tour::ReferenceCmd root;
+            tour::Doc doc;
+            tour::ReferenceCmd root;
             root.source = "content/models/world/world.geometry";
             root.name = "ROOT";
             root.root = true;
             doc.references.push_back(root);
             for (const std::string& n : nested) {
-                smvk::tour::ReferenceCmd ref;
+                tour::ReferenceCmd ref;
                 ref.source = n;
                 // Slash-free placeholder name: ValidNodeName (PR #101)
                 // rejects '/' in node names, and this fixture's older
@@ -1630,7 +1630,7 @@ void TestRecipeResolution() {
                 doc.references.push_back(ref);
             }
             std::string sErr;
-            smvk::tour::SaveTour(path.generic_string(), doc, sErr);
+            tour::SaveTour(path.generic_string(), doc, sErr);
         };
         writeTourWithRefs(scenes / "dagD.tour", {});
         writeTourWithRefs(scenes / "dagB.tour", {"content/scenes/dagD.tour"});
@@ -1647,20 +1647,20 @@ void TestRecipeResolution() {
     // the error names the .tour source, never "cycle".
     {
         writeTour(scenes / "loopA.tour", "content/models/world/world.geometry");
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/models/world/world.geometry";
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
-        smvk::tour::ReferenceCmd nested;
+        tour::ReferenceCmd nested;
         nested.source = "content/scenes/loopB.tour";
         nested.name = "REF loopB";
         doc.references.push_back(nested);
         std::string saveErr;
-        smvk::tour::SaveTour((scenes / "loopA.tour").generic_string(), doc, saveErr);
+        tour::SaveTour((scenes / "loopA.tour").generic_string(), doc, saveErr);
         doc.references[1].source = "content/scenes/loopA.tour";
-        smvk::tour::SaveTour((scenes / "loopB.tour").generic_string(), doc, saveErr);
+        tour::SaveTour((scenes / "loopB.tour").generic_string(), doc, saveErr);
         resolveFails("nested-reference-is-nesting-not-cycle",
                      "recipe 1\nentry content/scenes/loopA.tour\n"
                      "[pak a]\noutput a.pak\nscene content/scenes/loopA.tour\n",
@@ -1669,14 +1669,14 @@ void TestRecipeResolution() {
     // A scene whose ROOT reference names another scene: the same
     // nesting one step up (the scene IS another scene).
     {
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/scenes/world.tour";
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
         std::string saveErr;
-        smvk::tour::SaveTour((scenes / "isworld.tour").generic_string(), doc, saveErr);
+        tour::SaveTour((scenes / "isworld.tour").generic_string(), doc, saveErr);
         resolveFails("nested-root-reference-rejected",
                      "recipe 1\nentry content/scenes/isworld.tour\n"
                      "[pak a]\noutput a.pak\nscene content/scenes/isworld.tour\n",
@@ -1946,8 +1946,8 @@ class RecordingAdapter final : public smvk::project::StageAdapter {
             // construction).
             std::error_code ec;
             fs::create_directories(fs::path(a.outPak).parent_path(), ec);
-            smvk::PakWriter w;
-            w.AddBlob(smvk::PakAssetKind::Scene, "recording/fake", MinimalSceneBlob());
+            tour::PakWriter w;
+            w.AddBlob(tour::PakAssetKind::Scene, "recording/fake", MinimalSceneBlob());
             // The payload variant rides a SEPARATE blob (appending
             // bytes to the scene blob breaks ParseSceneBlob's trailing
             // sections): a distinct pak digest without a distinct
@@ -1955,9 +1955,9 @@ class RecordingAdapter final : public smvk::project::StageAdapter {
             // variant models "one pak's content changed", not both.
             if (!payloadTag.empty() && !a.tour.empty()) {
                 const std::vector<uint8_t> tag(payloadTag.begin(), payloadTag.end());
-                w.AddBlob(smvk::PakAssetKind::Texture,
+                w.AddBlob(tour::PakAssetKind::Texture,
                           "recording/tag",
-                          smvk::BuildTexturePayload(
+                          tour::BuildTexturePayload(
                               "recording/tag", -1, -1, -1, -1, std::span<const uint8_t>(tag)));
             }
             const std::vector<uint8_t> image = w.Finalize();
@@ -2086,14 +2086,14 @@ void TestShaderAssets() {
     {
         std::ofstream f(models / "thing.geometry", std::ios::binary | std::ios::trunc);
         f << "geo";
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/models/thing/thing.geometry";
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
         std::string tErr;
-        Check(smvk::tour::SaveTour((scenes / "thing.tour").generic_string(), doc, tErr),
+        Check(tour::SaveTour((scenes / "thing.tour").generic_string(), doc, tErr),
               "shaders.tour-saved");
     }
     const std::string recipeText = "recipe 1\n"
@@ -2155,12 +2155,12 @@ void TestShaderAssets() {
         Check(paktool::Run(args) == 0, "shaders.content-set-packs");
         std::vector<char> image = ReadAllBytes(tmp / "fx.pak");
         std::string openErr;
-        auto reader = smvk::PakReader::Open(
+        auto reader = tour::PakReader::Open(
             std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(image.data()), image.size()),
             openErr);
         Check(bool(reader), "shaders.pak-opens");
         if (reader) {
-            const auto blobs = reader->BlobsOfKind(smvk::PakAssetKind::Shader);
+            const auto blobs = reader->BlobsOfKind(tour::PakAssetKind::Shader);
             Check(blobs.size() == 1 && blobs[0]->path == "content/shaders/testonly.frag.hlsl.spv",
                   "shaders.shader-blob-by-path");
             if (blobs.size() == 1) {
@@ -2259,14 +2259,14 @@ void TestAudioGraphAssets() {
     {
         std::ofstream f(models / "thing.geometry", std::ios::binary | std::ios::trunc);
         f << "geo";
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/models/thing/thing.geometry";
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
         std::string tErr;
-        Check(smvk::tour::SaveTour((scenes / "thing.tour").generic_string(), doc, tErr),
+        Check(tour::SaveTour((scenes / "thing.tour").generic_string(), doc, tErr),
               "audiograph.tour-saved");
     }
     const std::string recipeText = "recipe 1\n"
@@ -2337,12 +2337,12 @@ void TestAudioGraphAssets() {
         Check(paktool::Run(args) == 0, "audiograph.content-set-packs");
         std::vector<char> image = ReadAllBytes(tmp / "amb.pak");
         std::string openErr;
-        auto reader = smvk::PakReader::Open(
+        auto reader = tour::PakReader::Open(
             std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(image.data()), image.size()),
             openErr);
         Check(bool(reader), "audiograph.pak-opens");
         if (reader) {
-            const auto blobs = reader->BlobsOfKind(smvk::PakAssetKind::AudioGraph);
+            const auto blobs = reader->BlobsOfKind(tour::PakAssetKind::AudioGraph);
             Check(blobs.size() == 1 && blobs[0]->path == "content/audio/forest.audiograph",
                   "audiograph.blob-by-path");
             if (blobs.size() == 1) {
@@ -2418,8 +2418,8 @@ void TestBuildPlanExecutor() {
     const fs::path scenes = fs::path(project.root) / "content" / "scenes";
     fs::create_directories(scenes, ec);
     {
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/models/grid/grid.geometry";
         root.name = "ROOT";
         root.root = true;
@@ -2428,12 +2428,12 @@ void TestBuildPlanExecutor() {
         // glTF has no materials, so without the pool's default entry the
         // bake's FindMaterial skips every mesh ("no renderable
         // geometry") — the canonical tours all carry this line.
-        smvk::tour::MaterialAssetCmd defMat;
+        tour::MaterialAssetCmd defMat;
         defMat.editorDefault = true;
         defMat.name = "default";
         doc.materialAssets.push_back(defMat);
         std::string err;
-        Check(smvk::tour::SaveTour((scenes / "grid.tour").generic_string(), doc, err),
+        Check(tour::SaveTour((scenes / "grid.tour").generic_string(), doc, err),
               "executor.tour-saved");
     }
     const std::string recipeText = "recipe 1\n"
@@ -2966,16 +2966,16 @@ void TestBuildPlanExecutor() {
                     std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)),
                                                std::istreambuf_iterator<char>());
                     std::string verr;
-                    return smvk::PakReader::Open(std::span<const uint8_t>(image), verr);
+                    return tour::PakReader::Open(std::span<const uint8_t>(image), verr);
                 };
                 auto shared = open(rep.paks[0].output);
                 auto world = open(rep.paks[1].output);
                 Check(bool(shared) && bool(world), "executor.two-pak-open-verify");
                 if (shared && world) {
-                    const auto texPath = [&](const std::optional<smvk::PakReader>& r,
+                    const auto texPath = [&](const std::optional<tour::PakReader>& r,
                                              const char* path) {
-                        for (const smvk::PakTocEntry* e :
-                             r->BlobsOfKind(smvk::PakAssetKind::Texture))
+                        for (const tour::PakTocEntry* e :
+                             r->BlobsOfKind(tour::PakAssetKind::Texture))
                             if (e->path == path)
                                 return true;
                         return false;
@@ -2983,16 +2983,16 @@ void TestBuildPlanExecutor() {
                     const bool sharedHas = texPath(shared, "content/models/grid/shared/stone.png");
                     if (!sharedHas) {
                         std::cout << "  (shared.pak textures:";
-                        for (const smvk::PakTocEntry* e :
-                             shared->BlobsOfKind(smvk::PakAssetKind::Texture))
+                        for (const tour::PakTocEntry* e :
+                             shared->BlobsOfKind(tour::PakAssetKind::Texture))
                             std::cout << " " << e->path;
                         std::cout << ")\n";
                     }
                     Check(sharedHas, "executor.shared-embeds-texture");
-                    Check(!world->BlobsOfKind(smvk::PakAssetKind::Scene).empty() &&
+                    Check(!world->BlobsOfKind(tour::PakAssetKind::Scene).empty() &&
                               !texPath(world, "content/models/grid/shared/stone.png"),
                           "executor.world-excludes-shared-texture");
-                    Check(shared->BlobsOfKind(smvk::PakAssetKind::Scene).empty(),
+                    Check(shared->BlobsOfKind(tour::PakAssetKind::Scene).empty(),
                           "executor.asset-only-no-scene");
                 }
             }
@@ -3045,18 +3045,18 @@ void TestBuildPlanExecutor() {
             bool parity = !legacy.empty() && !planned.empty();
             if (parity) {
                 std::string oerr;
-                auto lr = smvk::PakReader::Open(
+                auto lr = tour::PakReader::Open(
                     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(legacy.data()),
                                              legacy.size()),
                     oerr);
-                auto pr = smvk::PakReader::Open(
+                auto pr = tour::PakReader::Open(
                     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(planned.data()),
                                              planned.size()),
                     oerr);
                 parity = bool(lr) && bool(pr);
                 if (parity) {
-                    for (const smvk::PakTocEntry& le : lr->Entries()) {
-                        const smvk::PakTocEntry* pe = pr->Find(le.kind, le.path);
+                    for (const tour::PakTocEntry& le : lr->Entries()) {
+                        const tour::PakTocEntry* pe = pr->Find(le.kind, le.path);
                         if (!pe || pe->slot != le.slot) {
                             parity = false;
                             break;
@@ -3240,14 +3240,14 @@ void TestProjectCatalog() {
         f << "geo";
         std::ofstream t(models / "stone.png", std::ios::binary | std::ios::trunc);
         t << "png";
-        smvk::tour::Doc doc;
-        smvk::tour::ReferenceCmd root;
+        tour::Doc doc;
+        tour::ReferenceCmd root;
         root.source = "content/models/thing/thing.geometry";
         root.name = "ROOT";
         root.root = true;
         doc.references.push_back(root);
         std::string err;
-        Check(smvk::tour::SaveTour((scenes / "thing.tour").generic_string(), doc, err),
+        Check(tour::SaveTour((scenes / "thing.tour").generic_string(), doc, err),
               "catalog.tour-saved");
     }
     const std::string recipeText = "recipe 1\n"
@@ -4210,11 +4210,11 @@ void TestProjectHeaderStamp() {
         // read; the manifest mirrors nothing, appmanifest 2).
         const std::string pakName = "thing-0123456789abcdef.pak";
         {
-            smvk::PakWriter w;
+            tour::PakWriter w;
             const std::vector<::tour::PakAssetIdRow> idRows = {
                 {0x1000, smvk::kCatalogKindScene, "content/scenes/thing.tour", "thing"},
             };
-            w.AddBlob(smvk::PakAssetKind::Identity,
+            w.AddBlob(tour::PakAssetKind::Identity,
                       ::tour::kPakAssetIdsPath,
                       ::tour::WriteAssetIdsBlob(idRows));
             const std::vector<uint8_t> image = w.Finalize();
@@ -4511,28 +4511,28 @@ void TestPlansHeaderEmission() {
     const fs::path pakDir = tmp / "build";
     fs::create_directories(pakDir, ec);
 
-    const auto writePak = [&](const char* name, smvk::PakWriter& w, const std::string& treeBytes) {
-        w.AddBlob(smvk::PakAssetKind::Mesh,
+    const auto writePak = [&](const char* name, tour::PakWriter& w, const std::string& treeBytes) {
+        w.AddBlob(tour::PakAssetKind::Mesh,
                   "content/models/tree.geometry#mesh.0/prim.0",
                   std::vector<uint8_t>(treeBytes.begin(), treeBytes.end()));
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             "textures/a.ktx2",
-            smvk::BuildTexturePayload("textures/a.ktx2",
+            tour::BuildTexturePayload("textures/a.ktx2",
                                       -1,
                                       -1,
                                       -1,
                                       -1,
                                       std::span<const uint8_t>(std::vector<uint8_t>{9, 9, 9})));
-        std::vector<smvk::PakMeshPlanFamily> plan = {
+        std::vector<tour::PakMeshPlanFamily> plan = {
             {"content/models/tree.geometry", {{"content/models/tree.geometry#mesh.0/prim.0", 0}}},
         };
-        w.AddBlob(smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+        w.AddBlob(tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
         std::ofstream f(pakDir / name, std::ios::binary | std::ios::trunc);
         const std::vector<uint8_t> img = w.Finalize();
         f.write(reinterpret_cast<const char*>(img.data()), std::streamsize(img.size()));
     };
-    smvk::PakWriter firstWriter;
+    tour::PakWriter firstWriter;
     writePak("game.pak", firstWriter, "\x01\x02\x03\x04");
 
     smvk::project::ProjectCatalog catalog;
@@ -4556,20 +4556,20 @@ void TestPlansHeaderEmission() {
         Check(smvk::project::EmitPlansHeader(catalog, pakDir.generic_string(), text, err),
               "plansgen.emits");
         Check(text.find("PlansPakCount = 1u") != std::string::npos &&
-                  text.find("smvk::MeshPlanRef Tree{ 0u, 0u,") != std::string::npos &&
+                  text.find("tour::MeshPlanRef Tree{ 0u, 0u,") != std::string::npos &&
                   text.find("PlansLayoutHash = \"") != std::string::npos,
               "plansgen.constant-shape");
         // The hash matches the runtime gate's fold (the shared engine
         // fold — one implementation, both sides).
         std::string oerr;
-        auto reader = smvk::PakReader::OpenFile((pakDir / "game.pak").generic_string(), oerr);
+        auto reader = tour::PakReader::OpenFile((pakDir / "game.pak").generic_string(), oerr);
         Check(reader.has_value(), "plansgen.reader-opens");
         if (reader) {
             const std::string names[1] = {"game"};
-            const std::string fps[1] = {smvk::PakLayoutFingerprint(*reader)};
+            const std::string fps[1] = {tour::PakLayoutFingerprint(*reader)};
             const size_t at = text.find("PlansLayoutHash = \"");
             const std::string emitted = text.substr(at + 19, 16);
-            Check(emitted == smvk::FoldPakLayouts(names, fps, 1),
+            Check(emitted == tour::FoldPakLayouts(names, fps, 1),
                   "plansgen.hash-matches-gate-fold");
         }
     }
@@ -4578,7 +4578,7 @@ void TestPlansHeaderEmission() {
     {
         // Overwrite game.pak with the SAME LAYOUT (4-byte mesh
         // payload, one byte different — a repixel).
-        smvk::PakWriter w;
+        tour::PakWriter w;
         writePak("game.pak", w, "\x01\x02\x03\x05");
         std::string err;
         std::string text2;
@@ -4589,23 +4589,23 @@ void TestPlansHeaderEmission() {
     {
         // A LENGTH change: the catalog's mesh family payload grows —
         // a different layout (rebuild the game).
-        smvk::PakWriter w;
-        w.AddBlob(smvk::PakAssetKind::Mesh,
+        tour::PakWriter w;
+        w.AddBlob(tour::PakAssetKind::Mesh,
                   "content/models/tree.geometry#mesh.0/prim.0",
                   {1, 2, 3, 4, 5});
         w.AddBlob(
-            smvk::PakAssetKind::Texture,
+            tour::PakAssetKind::Texture,
             "textures/a.ktx2",
-            smvk::BuildTexturePayload("textures/a.ktx2",
+            tour::BuildTexturePayload("textures/a.ktx2",
                                       -1,
                                       -1,
                                       -1,
                                       -1,
                                       std::span<const uint8_t>(std::vector<uint8_t>{9, 9, 9})));
-        std::vector<smvk::PakMeshPlanFamily> plan = {
+        std::vector<tour::PakMeshPlanFamily> plan = {
             {"content/models/tree.geometry", {{"content/models/tree.geometry#mesh.0/prim.0", 0}}},
         };
-        w.AddBlob(smvk::PakAssetKind::Plan, smvk::kPakMeshPlanPath, smvk::WriteMeshPlanBlob(plan));
+        w.AddBlob(tour::PakAssetKind::Plan, tour::kPakMeshPlanPath, tour::WriteMeshPlanBlob(plan));
         std::ofstream f(pakDir / "game.pak", std::ios::binary | std::ios::trunc);
         const std::vector<uint8_t> img = w.Finalize();
         f.write(reinterpret_cast<const char*>(img.data()), std::streamsize(img.size()));

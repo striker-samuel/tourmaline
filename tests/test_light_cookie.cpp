@@ -48,19 +48,19 @@ void Check(bool cond, const char* name) {
 // rays with |ndcS| <= 0.2 and |ndcU| <= 0.2 (the z=-2 plane is hit at
 // x = 2*ndcS, y = 2*ndcU for a 45-degree cone).
 struct Fixture {
-    smvk::World world;
+    tour::World world;
     std::string lightUuid = "0000000000000000000000000000ca11";
     std::string occluderUuid = "0000000000000000000000000000dead";
 };
 
 void BuildFixture(Fixture& f, ::tour::SceneLight::Type lightType = ::tour::SceneLight::Type::Spot) {
-    auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+    auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
     ::tour::TransformHierarchy& cs = cluster->m_hierarchy;
     const int root = addNode(cs, -1, 0);
 
     // Occluder quad (two triangles) at z=-2.
-    smvk::MeshData m;
+    tour::MeshData m;
     const glm::vec3 p[4] = {
         {-0.4f, -0.4f, -2.0f},
         {0.4f, -0.4f, -2.0f},
@@ -68,7 +68,7 @@ void BuildFixture(Fixture& f, ::tour::SceneLight::Type lightType = ::tour::Scene
         {-0.4f, 0.4f, -2.0f},
     };
     for (const auto& q : p) {
-        smvk::MeshVertex iv{};
+        tour::MeshVertex iv{};
         iv.pos = q;
         iv.color = {1.0f, 1.0f, 1.0f, 1.0f};
         m.vertices.push_back(iv);
@@ -109,7 +109,7 @@ void TestSpotCookieBake() {
     Fixture f;
     BuildFixture(f);
 
-    smvk::tour::LightCookieBake recipe;
+    tour::LightCookieBake recipe;
     recipe.lightUuid = f.lightUuid;
     recipe.occluderUuids = {f.occluderUuid};
     recipe.output = "content/textures/fixture_cookie.texture";
@@ -118,9 +118,9 @@ void TestSpotCookieBake() {
     recipe.emitterRadius = 0.0f; // crisp edges for exact assertions
     recipe.captureDistance = 5.0f;
 
-    gi::LightCookieBakeResult out;
+    ::tour::LightCookieBakeResult out;
     std::string err;
-    Check(gi::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.bake-ok");
+    Check(::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.bake-ok");
     Check(err.empty(), "cookie.bake-no-error");
     Check(out.resolution == 64, "cookie.resolution");
     Check(out.occluderTriangles == 2, "cookie.occluder-tris");
@@ -154,7 +154,7 @@ void TestCookieAssetPipeline() {
     Fixture f;
     BuildFixture(f);
 
-    smvk::tour::LightCookieBake recipe;
+    tour::LightCookieBake recipe;
     recipe.lightUuid = f.lightUuid;
     recipe.occluderUuids = {f.occluderUuid};
     recipe.output = "content/textures/fixture_cookie.texture";
@@ -163,9 +163,9 @@ void TestCookieAssetPipeline() {
     recipe.emitterRadius = 0.0f;
     recipe.captureDistance = 5.0f;
 
-    gi::LightCookieBakeResult out;
+    ::tour::LightCookieBakeResult out;
     std::string err;
-    Check(gi::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.pipe-bake-ok");
+    Check(::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.pipe-bake-ok");
 
     // Write the source PNG + the .texture descriptor through the shared
     // asset library, then import into the cluster pool — the exact
@@ -206,46 +206,46 @@ void TestCookieAssetPipeline() {
 
 void TestCookieRejects() {
     using namespace smvk;
-    gi::LightCookieBakeResult out;
+    ::tour::LightCookieBakeResult out;
     std::string err;
 
     // A point light is rejected (spot cookies only).
     {
         Fixture f;
         BuildFixture(f, ::tour::SceneLight::Type::Point);
-        smvk::tour::LightCookieBake recipe;
+        tour::LightCookieBake recipe;
         recipe.lightUuid = f.lightUuid;
         recipe.occluderUuids = {f.occluderUuid};
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!gi::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-point");
+        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-point");
         Check(err.find("not a spot") != std::string::npos, "cookie.reject-point-reason");
     }
     // A stale occluder uuid fails loudly rather than baking a partial cookie.
     {
         Fixture f;
         BuildFixture(f);
-        smvk::tour::LightCookieBake recipe;
+        tour::LightCookieBake recipe;
         recipe.lightUuid = f.lightUuid;
         recipe.occluderUuids = {"00000000000000000000000000000000"};
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!gi::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-stale-occluder");
+        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-stale-occluder");
         Check(err.find("not found") != std::string::npos, "cookie.reject-stale-occluder-reason");
     }
     // A missing light uuid is rejected.
     {
         Fixture f;
         BuildFixture(f);
-        smvk::tour::LightCookieBake recipe;
+        tour::LightCookieBake recipe;
         recipe.lightUuid = "00000000000000000000000000000001";
         recipe.occluderUuids = {f.occluderUuid};
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!gi::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-missing-light");
+        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-missing-light");
         Check(err.find("not found") != std::string::npos, "cookie.reject-missing-light-reason");
     }
 }

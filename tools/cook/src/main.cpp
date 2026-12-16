@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // cook.exe: offline ARTIFACT -> COOKED-ARTIFACT cooker that works
-// exclusively on the VFS and needs NO GPU (offline-mode WorldPage, see
-// WorldPage::SetOfflineMode). GI / cubemaps / LODs / meshlets / de-instance
+// exclusively on the VFS and needs NO GPU (offline-mode ::tour::WorldPage, see
+// ::tour::WorldPage::SetOfflineMode). GI / cubemaps / LODs / meshlets / de-instance
 // run here and write back into the artifacts (+ <stem>.cooked);
 // pak.exe assembles the .pak from the cooked artifacts (pure
 // serialization). Raw glTF never cooks (import.exe / the MeshImporter /
@@ -26,7 +26,7 @@
 // CPU path-tracer capture as tools/cubemap_baker, GGX importance-sampled
 // mip chains via Engine/Renderer/cubemap_prefilter.h — roughness = mip /
 // (levels-1)) and embeds them as Texture blobs at
-// gi/cubemaps/<name>[_N].ktx2 (PakBackend serves them by VFS path,
+// gi/cubemaps/<name>[_N].ktx2 (::tour::PakBackend serves them by VFS path,
 // so CubemapLibrary::Load finds them with no code change). Probes and
 // lightmaps carry all diffuse + low-frequency specular; these cubes own
 // the high-frequency specular path only.
@@ -47,7 +47,7 @@
 // LOD + lightmap interaction: with --lm-proxy-res > 0, the cooker
 // attempts to chart and bake a voxel-remeshed scene proxy ONCE
 // (meshopt_remesh solid). Real meshes inherit its layout through
-// TransferLightmapCharts (closest-point projection onto the proxy).
+// ::tour::TransferLightmapCharts (closest-point projection onto the proxy).
 // When that proxy bake succeeds, LOD siblings cook AFTER baking from
 // the stamped uploads. If the proxy is disabled (--lm-proxy-res 0) or
 // fails, the legacy per-mesh LOD0 path is used: siblings cook BEFORE
@@ -71,7 +71,7 @@
 // lookup rules as the runtime). In tour mode, replays an editor scene
 // definition. Both paths cook geometry and write a pak with embedded
 // textures and metadata. There is intentionally no external pak manifest:
-// --dump-manifest reads the data back through PakReader and prints it to
+// --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
 #include <algorithm>
@@ -182,7 +182,7 @@ struct Args {
     uint32_t lmLobes = 12; // 5|6|9|12 — PREFERRED max; the bake
     // selects the smallest count per mesh
     // whose fit residual fits the budget
-    // (SgLightmapBakeConfig::lobeRelError)
+    // (::tour::SgLightmapBakeConfig::lobeRelError)
     // FIXED atlas width (texels). The atlas never shrinks below or grows
     // past this width; content that does not fit the width lowers the
     // density. The HEIGHT grows with content (rows appended at the
@@ -195,7 +195,7 @@ struct Args {
     uint32_t lmMaxHeight = 8192;
     // Per-chart inner margin texels. Island-to-island padding is this +
     // the 2-texel pack gap + the neighbor's margin (4 total at 1); see
-    // SgLightmapAtlas::PackRects. Large gutters are paid per CHART, and
+    // ::tour::SgLightmapAtlas::PackRects. Large gutters are paid per CHART, and
     // ornamented scenes carry tens of thousands of tiny charts, so keep
     // this at 1 and let the packer provide the separation.
     uint32_t lmGutter = 1;
@@ -205,14 +205,14 @@ struct Args {
     // or "uncompressed" (9 RGBA16F layers, 72 B/texel). BC6H stores one
     // texture per lobe (8 B/texel per lobe) — ~6x smaller GPU footprint
     // at 12 lobes, block-compression artifacts on top of the bake.
-    smvk::gi::SgLightmapCompression lmCompress = smvk::gi::SgLightmapCompression::Bc6HOpt;
+    tour::SgLightmapCompression lmCompress = tour::SgLightmapCompression::Bc6HOpt;
     uint32_t lmRays = 1024; // radiance samples per texel
     uint32_t lmBounces = 3;
     // Voxel-remesh scene proxy (bake once on the proxy, UV-transfer to
     // the real meshes): merged world-space soup of all bake-eligible
     // meshes is remeshed with meshopt_remesh (solid, Solve) at this
     // voxel-grid resolution [4..256], then charted + baked once. Every
-    // real mesh inherits the layout via TransferLightmapCharts
+    // real mesh inherits the layout via ::tour::TransferLightmapCharts
     // (closest-point projection onto the proxy). 0 = legacy per-mesh
     // LOD0 path (kept for A/B only).
     int lmProxyRes = 256;
@@ -255,7 +255,7 @@ struct Args {
     // for draws with no lightmap chunk). Empty = no exclusion.
     std::string lmExclude;
     std::vector<std::string> lmExcludeKeywords;
-    // World-space size gate (meters, bbox diagonal): meshes smaller than
+    // ::tour::World-space size gate (meters, bbox diagonal): meshes smaller than
     // this skip charts/bake entirely (probe/sky-lit at runtime). Bistro
     // glassware/cutlery bake to a handful of texels at scene density
     // anyway — probes serve them better, and the atlas keeps its texels
@@ -264,7 +264,7 @@ struct Args {
     float sunAzimuth = 30.0f; // mirrors the runtime environment defaults
     float sunElevation = 55.0f;
     float sunIntensity = 10000.0f;
-    // World-sun color (linear RGB): with the angles/intensity above it IS
+    // ::tour::World-sun color (linear RGB): with the angles/intensity above it IS
     // the cooked world sun — the bake env AND the pak runtime sun (a
     // directional is synthesized from it when the cluster has none).
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
@@ -283,7 +283,7 @@ struct Args {
     // the HIGH-frequency specular path (probes/lightmaps already carry
     // all diffuse + low-frequency specular), and embeds the KTX2 cubes
     // as Texture blobs at gi/cubemaps/<stem>.ktx2 — served by
-    // PakBackend through the VFS, so CubemapLibrary::Load finds them
+    // ::tour::PakBackend through the VFS, so CubemapLibrary::Load finds them
     // with no code change. The capture-set base is NAMELESS: derived
     // from the input artifact stem so pak.exe's side-car-stem
     // discovery (gi/cubemaps/<stem>.cubemanifest) always matches.
@@ -343,7 +343,7 @@ struct Args {
     // keeps its full lit albedo AND passes light through the weave,
     // tinted per texel by its baseColor texture (cutout holes pass
     // unobstructed; the tint stays real in white-world GI bakes - see
-    // GiSceneBuildOptions::maskTransmissive + kMaskWeaveTransmittance).
+    // ::tour::GiSceneBuildOptions::maskTransmissive + ::tour::kMaskWeaveTransmittance).
     // Default OFF: MASK stays the opaque occluder (bistro foliage
     // approximates volume by its occlusion).
     bool maskTransmission = false;
@@ -351,9 +351,9 @@ struct Args {
     // baked path scales by the cubemap panel intensity only, matching the
     // direct sun view. No bake-time intensity knob by design.
     // Authored GI volumes (tour GI volume nodes) baked by THIS
-    // cook (the --gi-volume stage: in-process BakeGiVolume, written
+    // cook (the --gi-volume stage: in-process ::tour::BakeGiVolume, written
     // loose under gi/ + registered — pak embeds the same paths and
-    // the runtime App resolves them out of the pak). Default on:
+    // the runtime ::tour::App resolves them out of the pak). Default on:
     // authoring the nodes IS the intent to bake them; --gi-volume off
     // skips (GiBaker loose bakes stay the on-demand/hand-tuning
     // path).
@@ -390,7 +390,7 @@ struct BakeEnv {
     float sunIntensity = 10000.0f, skyIntensity = 600.0f;
     glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
 };
-BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
+BakeEnv EnvForBake(const tour::WorldPage& c, const Args& args) {
     BakeEnv e{};
     if (c.m_hierarchy.envAuthored) {
         const tour::SceneEnv& se = c.m_hierarchy.environment;
@@ -409,13 +409,13 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
     return e;
 }
 
-// World sun: the pak's first directional is the runtime sun (the App
+// ::tour::World sun: the pak's first directional is the runtime sun (the ::tour::App
 // seeds its env from it, first-wins). Pages that already carry one
 // (imported KHR punctual or tour-created/edited) are untouched; sunless
 // scenes get a "WorldSun" node synthesized from the ENV BLOCK (see
 // EnvForBake — one authored sun everywhere) so the editor's environment
-// settings travel pak -> App. STATIC by design: the bake harvest
-// (CollectStaticBakeLights) picks up static lights only, so the
+// settings travel pak -> ::tour::App. STATIC by design: the bake harvest
+// (::tour::CollectStaticBakeLights) picks up static lights only, so the
 // bake-time sun — direction from this node's -Z aim, color/intensity
 // from the env block — rides every bake transport (world field,
 // convex volumes, cubemap captures, lightmaps). The runtime still
@@ -425,9 +425,9 @@ BakeEnv EnvForBake(const smvk::WorldPage& c, const Args& args) {
 // the old non-static choice starved every bake of the sun while
 // the 2D-lightmap double-count it feared is deprecated in-shader
 // and off in every shipped tour.
-bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
+bool EnsureWorldSun(tour::WorldPage& cluster, const BakeEnv& be) {
     bool hasDir = false;
-    cluster.lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
+    cluster.lights.forEachHandle([&](tour::WorldPageLightHandle h) {
         if (const ::tour::SceneLight* l = cluster.lights.get(h))
             if (l->type == ::tour::SceneLight::Type::Directional)
                 hasDir = true;
@@ -447,7 +447,7 @@ bool EnsureWorldSun(smvk::WorldPage& cluster, const BakeEnv& be) {
     // root the plain +Z read flips (az/el inverted on the seed — the
     // verify cook caught it); parent under the SCENE root (addNode -1)
     // instead, whose global frame is the raw identity, so the -Z read
-    // is exact and the App decode matches this construction 1:1.
+    // is exact and the ::tour::App decode matches this construction 1:1.
     const glm::vec3 z = toSun;
     glm::vec3 up(0.0f, 1.0f, 0.0f);
     const float facing = glm::dot(z, up);
@@ -517,7 +517,7 @@ std::vector<uint8_t> ReadLooseBakeFile(const std::string& contentDir, const std:
 // whole asset — never a partial cook).
 bool CookBakedPlacementForParts(const ::tour::BakedPlacementAsset& baked,
                                 const smvk::assets::MeshAsset* const* partAssets,
-                                const smvk::WorldPage* const* partClusters,
+                                const tour::WorldPage* const* partClusters,
                                 const std::string* partBaseUris,
                                 size_t partCount,
                                 float tileSize,
@@ -537,7 +537,7 @@ bool CookBakedPlacementForParts(const ::tour::BakedPlacementAsset& baked,
                     const auto h = partClusters[pi]->FindMeshByUri(smvk::StringViewT(fullUri));
                     if (!h)
                         return false;
-                    const smvk::StaticMesh* sm = partClusters[pi]->staticMeshes.get(*h);
+                    const tour::StaticMesh* sm = partClusters[pi]->staticMeshes.get(*h);
                     if (!sm || sm->geometry.surfaces.empty())
                         return false;
                     ref.indexCount = sm->geometry.surfaces[0].indexCount;
@@ -557,19 +557,19 @@ bool CookBakedPlacementForParts(const ::tour::BakedPlacementAsset& baked,
 
 // Resolves the baked placement's render prototypes against the rebuilt cluster
 // and cooks them (resolve + bucket) into the runtime's cooked form.
-// surfaceIndex (the .geometry blob index) -> the cluster's StaticMesh surface
+// surfaceIndex (the .geometry blob index) -> the cluster's ::tour::StaticMesh surface
 // range + bounds (the mesh URI fragment "mesh.N/prim.M" is the join key).
 // meshKey is the asset's project MeshKey (0 here — the cook runs before the
 // project catalog resolves it).
 bool CookBakedPlacementForCluster(const ::tour::BakedPlacementAsset& baked,
                                   const smvk::assets::MeshAsset& meshAsset,
-                                  const smvk::WorldPage& cluster,
+                                  const tour::WorldPage& cluster,
                                   const std::string& meshBaseUri,
                                   float tileSize,
                                   ::tour::BakedPlacementCooked& out,
                                   size_t* skipped = nullptr) {
     const smvk::assets::MeshAsset* assets[1] = {&meshAsset};
-    const smvk::WorldPage* clusters[1] = {&cluster};
+    const tour::WorldPage* clusters[1] = {&cluster};
     const std::string uris[1] = {meshBaseUri};
     return CookBakedPlacementForParts(baked, assets, clusters, uris, 1, tileSize, out, skipped);
 }
@@ -602,7 +602,7 @@ std::vector<std::string> BakeStems(const Args& args) {
 
 // Authored GI volumes baked by THIS cook (the --gi-volume
 // fallback stage): the same engine core as GiBaker (BuildTraceScene-
-// FromCluster + BakeGiVolume over the tour's GI volume nodes —
+// FromCluster + ::tour::BakeGiVolume over the tour's GI volume nodes —
 // identical bake inputs: no collapse, no LODs, the definition cluster
 // exactly as GiBaker sees it). Output = (vfsPath, bytes) pairs for
 // the loose write funnel: one RANDOM-MINTED .givolume per volume (a fresh
@@ -612,12 +612,12 @@ std::vector<std::string> BakeStems(const Args& args) {
 // the caller stamps the tour's giAsset records from it). The
 // cvmanifest round-trip is retired with the stems. Returns false on
 // a bake failure — the cook fails loudly (a silently missing GI
-// volume is exactly the "cooked GI volumes never reached the App"
+// volume is exactly the "cooked GI volumes never reached the ::tour::App"
 // bug).
-bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& scenePages,
+bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& scenePages,
                            const Args& args,
                            std::vector<std::pair<std::string, std::vector<uint8_t>>>& out) {
-    using namespace smvk::gi;
+    using namespace tour;
     for (auto& sc : scenePages) {
         if (!sc || sc->m_hierarchy.tables.giVolumes.empty())
             continue;
@@ -627,14 +627,14 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
         // sun/sky everywhere), static light harvest) so the volume
         // matches what the rest of the cook bakes.
         const BakeEnv be = EnvForBake(*sc, args);
-        GiSceneBuildOptions buildOpts{};
+        ::tour::GiSceneBuildOptions buildOpts{};
         uint32_t averaged = 0;
         uint32_t textured = 0;
         for (const auto& [uri, handle] : sc->ListTextureUris()) {
             const std::vector<uint8_t>* src = sc->GetTextureSource(uri);
             if (!src || src->empty())
                 continue;
-            std::optional<glm::vec3> avg = GiAverageKtxTexel(std::span<const uint8_t>(*src));
+            std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -643,7 +643,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             // texture at the interpolated hit UV (AlbedoAt) — volume
             // bakes carry the texture detail, not flat averages.
             if (auto data =
-                    GiDecodeKtxTexelData(std::span<const uint8_t>(*src), kGiBakeTexelMaxDim)) {
+                    ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -656,9 +656,9 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
         // Weave-transmissive cloth (--mask-transmission): the volume
         // bakes see the tinted light pools behind the banners.
         buildOpts.maskTransmissive = args.maskTransmission;
-        GiTraceScene traceScene;
+        ::tour::GiTraceScene traceScene;
         std::string terr;
-        BuildTraceSceneFromCluster(*sc, buildOpts, traceScene, terr);
+        ::tour::BuildTraceSceneFromCluster(*sc, buildOpts, traceScene, terr);
         if (!terr.empty()) {
             tool::err() << "[GIV] trace scene failed: " << terr << std::endl;
             return false;
@@ -682,9 +682,9 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             if (!cvRow)
                 continue;
             ::tour::SceneGiVolume& cv = cvRow->volume;
-            // World box decode (GiBaker parity): translation = center,
+            // ::tour::World box decode (GiBaker parity): translation = center,
             // basis lengths = full extents, normalized basis = the box
-            // axes (an OBB — six planes, GiVolumeBoxPlanesRotated).
+            // axes (an OBB — six planes, ::tour::GiVolumeBoxPlanesRotated).
             const glm::mat4& g = sc->m_hierarchy.globalTransform[node];
             const glm::vec3 c(g[3]);
             glm::vec3 half;
@@ -698,10 +698,10 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             if (name.empty())
                 name = "givolume" + std::to_string(node);
             name = SanitizeVfsToken(name);
-            GiVolumeDef def{};
+            ::tour::GiVolumeDef def{};
             def.name = name;
             def.priority = cv.priority;
-            def.planes = GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
+            def.planes = ::tour::GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
             tool::out() << "  [GIV] volume '" << def.name << "': priority=" << def.priority
                         << " spacing=" << cv.spacing << " planes=" << def.planes.size() << "\n"
                         << std::flush;
@@ -710,15 +710,15 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             // tool for anything finer. Layout selection: the editor's
             // SEEDED result wins, else the density-gates search, else
             // the legacy fixed spacing.
-            GiVolumeBakeConfig cfg{};
-            GiVolume vol;
-            GiVolumeBakeStats stats;
-            GiVolumeLayoutSeed seed{};
+            ::tour::GiVolumeBakeConfig cfg{};
+            ::tour::GiVolume vol;
+            ::tour::GiVolumeBakeStats stats;
+            ::tour::GiVolumeLayoutSeed seed{};
             seed.spacing = cv.optSpacing;
             seed.phase[0] = cv.optPhase[0];
             seed.phase[1] = cv.optPhase[1];
             seed.phase[2] = cv.optPhase[2];
-            if (!BakeGiVolume(
+            if (!::tour::BakeGiVolume(
                     traceScene,
                     def,
                     cv.spacing,
@@ -740,7 +740,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<smvk::WorldPage>>& sceneP
             }
             // The artifact name: RANDOM MINTED (a fresh guid per
             // volume, per bake — the binding record is the identity).
-            const std::string vfsPath = "gi/" + smvk::tour::GenerateUuid() + ".givolume";
+            const std::string vfsPath = "gi/" + tour::GenerateUuid() + ".givolume";
             out.emplace_back(vfsPath, std::move(bytes));
             // The HARD identification: the baked volume binds to its
             // authored definition on the scene (the caller's tour stamp
@@ -933,10 +933,10 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             std::string v;
             if (!need(v))
                 return false;
-            out.lmCompress = (v == "bc6h") ? smvk::gi::SgLightmapCompression::Bc6H
+            out.lmCompress = (v == "bc6h") ? tour::SgLightmapCompression::Bc6H
                              : (v == "uncompressed" || v == "none" || v == "off")
-                                 ? smvk::gi::SgLightmapCompression::Uncompressed
-                                 : smvk::gi::SgLightmapCompression::Bc6HOpt;
+                                 ? tour::SgLightmapCompression::Uncompressed
+                                 : tour::SgLightmapCompression::Bc6HOpt;
             out.explicitSet.insert("lmCompress");
         } else if (a == "--lm-rays") {
             std::string v;
@@ -1263,7 +1263,7 @@ void Usage() {
                 << "           --spot px,py,pz,dx,dy,dz,innerDeg,outerDeg,range,r,g,b,candela]\n"
                 << "          (world sun: when the scene carries no directional light,\n"
                 << "           one is synthesized from the sun settings above, so the\n"
-                << "           editor world sun travels pak -> App)\n"
+                << "           editor world sun travels pak -> ::tour::App)\n"
                 << "          [--gi-probe <name> ...]: registers probe bake names\n"
                 << "          (gi/<name>.sggi) into the pak — LEGACY: the .sggi\n"
                 << "          octree is retired, the runtime acknowledges + ignores\n"
@@ -1275,7 +1275,7 @@ void Usage() {
                 << "          the pak as Texture blobs under gi/ (volumes at\n"
                 << "          gi/<pak-stem>_<name>.givolume, the runtime manifest at\n"
                 << "          gi/<pak-stem>.givolumemanifest) — the pak is self-contained\n"
-                << "          GI for the App; loose GiBaker bakes still override\n"
+                << "          GI for the ::tour::App; loose GiBaker bakes still override\n"
                 << "          through the overlay when present.\n"
                 << "          [--cubemap on|off\n"
                 << "           --cubemap-size 128 --cubemap-rays 128 --cubemap-bounces 5\n"
@@ -1416,13 +1416,13 @@ struct DumpCursor {
 };
 
 // Prints meshes/materials/textures read back from the written pak (never
-// from the in-memory WorldPage, so the dump reflects the actual bytes).
-void DumpManifestFromPak(const smvk::PakReader& reader,
+// from the in-memory ::tour::WorldPage, so the dump reflects the actual bytes).
+void DumpManifestFromPak(const tour::PakReader& reader,
                          const std::vector<uint32_t>& onlyNodes = {}) {
     tool::out() << "  manifest (pak-sourced):\n";
 
     // Meshes.
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Mesh)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Mesh)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t vc = c.u32();
@@ -1473,8 +1473,8 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         // ---- stream layout (packed-SoA; see cluster_serializer.cpp) ----
         // Mesh blobs (marker 2): [u32 layout marker | u64 posOff |
         // u64 shadeOff | u64 lmOff | u64 idxOff |
-        // PackedVertexPosition[] | PackedVertexShading[16B] |
-        // PackedVertexLightmap[8B, optional] | u32[]]. Chart data rides
+        // ::tour::PackedVertexPosition[] | ::tour::PackedVertexShading[16B] |
+        // ::tour::PackedVertexLightmap[8B, optional] | u32[]]. Chart data rides
         // the SEPARATE lightmap stream (lmOff = 0 = none); positions
         // are float3 at pos, stride 12.
         size_t posBase = 0, lmBase = 0, idxBase = 0;
@@ -1485,9 +1485,9 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
             const uint64_t lmOff = c.u64();
             const uint64_t idxOff = c.u64();
             if (!c.ok || layout != 2u ||
-                (size_t)posOff + (size_t)vc * sizeof(smvk::PackedVertexPosition) > c.img.size() ||
-                (size_t)shadeOff + (size_t)vc * sizeof(smvk::PackedVertexShading) > c.img.size() ||
-                lmOff + size_t(lmOff != 0) * vc * sizeof(smvk::PackedVertexLightmap) >
+                (size_t)posOff + (size_t)vc * sizeof(tour::PackedVertexPosition) > c.img.size() ||
+                (size_t)shadeOff + (size_t)vc * sizeof(tour::PackedVertexShading) > c.img.size() ||
+                lmOff + size_t(lmOff != 0) * vc * sizeof(tour::PackedVertexLightmap) >
                     c.img.size() ||
                 (size_t)idxOff + (size_t)ic * 4 > c.img.size()) {
                 tool::out() << "    [truncated mesh blob: " << e->path << "]\n";
@@ -1502,7 +1502,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         auto chartAt = [&](size_t v) -> std::tuple<float, float, uint32_t> {
             if (lmBase == 0)
                 return {0.0f, 0.0f, 0xFFFFFFFFu};
-            const uint8_t* p = c.img.data() + lmBase + v * sizeof(smvk::PackedVertexLightmap);
+            const uint8_t* p = c.img.data() + lmBase + v * sizeof(tour::PackedVertexLightmap);
             uint32_t cuv = 0, cid = 0;
             memcpy(&cuv, p + 0, 4);
             memcpy(&cid, p + 4, 4);
@@ -1597,7 +1597,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
             auto posAt = [&](size_t v) {
                 float p[3];
-                memcpy(p, c.img.data() + posBase + v * sizeof(smvk::PackedVertexPosition), 12);
+                memcpy(p, c.img.data() + posBase + v * sizeof(tour::PackedVertexPosition), 12);
                 return glm::vec3(p[0], p[1], p[2]);
             };
             for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
@@ -1847,18 +1847,18 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         tool::out() << "\n";
     }
 
-    // Materials (blob: str uri | 128B MaterialValues | u32 shading |
+    // Materials (blob: str uri | 128B ::tour::MaterialValues | u32 shading |
     // u32 alpha | f32 cutoff | u32 doubleSided | 5x str texUris
     // (baseColor, metallicRoughness, normal, occlusion, emissive) |
     // u32 castsShadows).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Material)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Material)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         if (c.off + 128 > c.img.size()) {
             tool::out() << "    mat  " << uri << " [truncated values]\n";
             continue;
         }
-        // Decode the texture-slot indices baked into MaterialValues
+        // Decode the texture-slot indices baked into ::tour::MaterialValues
         // (textures ivec4 at byte 32, textures2 ivec4 at byte 48;
         // see Engine/Renderer/mesh.h) alongside the URI strings the
         // runtime remaps them through. Metallic/roughness ride params
@@ -1901,8 +1901,8 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
     }
 
     // GI registry (named bake files: kind + stem).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Gi)) {
-        std::vector<smvk::GiBinding> bindings;
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Gi)) {
+        std::vector<tour::GiBinding> bindings;
         std::string gerr;
         if (!smvk::ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr)) {
             tool::out() << "    [malformed gi registry blob: " << e->path << "]\n";
@@ -1910,15 +1910,15 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
         }
         for (const auto& b : bindings) {
             tool::out() << "    gi   "
-                        << (b.kind == smvk::GiBinding::Kind::Lightmap ? "lightmap" : "probe")
+                        << (b.kind == tour::GiBinding::Kind::Lightmap ? "lightmap" : "probe")
                         << " '" << b.name << "'\n";
         }
     }
 
     // Textures (embedded .ktx2 byte sizes).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Texture)) {
-        smvk::PakTexturePayload p;
-        if (smvk::ParseTexturePayload(reader.Payload(*e), p)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
+        tour::PakTexturePayload p;
+        if (tour::ParseTexturePayload(reader.Payload(*e), p)) {
             tool::out() << "    tex  " << p.uri << " (" << p.ktxBytes.size() << " B)\n";
         } else {
             tool::out() << "    [malformed texture blob: " << e->path << "]\n";
@@ -1927,7 +1927,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 
     // Lights (blob: str uri | u32 type | vec3 color | f32 intensity |
     // f32 range | f32 inner | f32 outer | str name).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Light)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Light)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t type = c.u32();
@@ -1950,7 +1950,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
 
     // Cameras (blob: str uri | u32 projection | f32 fovY | f32 orthoHalfH
     // | f32 near | f32 far | str name).
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Camera)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Camera)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
         const uint32_t proj = c.u32();
@@ -1982,7 +1982,7 @@ void DumpManifestFromPak(const smvk::PakReader& reader,
             sceneInfo[infos[i].tocPath] = {i, infos[i].name};
     }
     size_t sceneIdx = 0;
-    for (const smvk::PakTocEntry* e : reader.BlobsOfKind(smvk::PakAssetKind::Scene)) {
+    for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Scene)) {
         DumpCursor c{reader.Payload(*e), 0};
         const uint32_t nodeCount = c.u32();
         if (!c.ok || nodeCount == 0 || nodeCount > 1024 * 1024) {
@@ -2204,7 +2204,7 @@ bool NodeChainMatchesKeywords(const ::tour::TransformHierarchy& scene,
 // Downstream stages (charts, bake, LOD siblings, meshlets, serializer)
 // treat clones as ordinary meshes. Pool overflow degrades gracefully:
 // a failed clone keeps the shared mapping (bake skips it as before).
-uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
+uint32_t DeinstanceSharedMeshes(tour::WorldPage& cluster) {
     std::map<uint32_t, std::vector<uint32_t>> refs;
     for (const ::tour::MeshRow& row : cluster.m_hierarchy.tables.meshes)
         refs[row.mesh].push_back(row.node);
@@ -2213,8 +2213,8 @@ uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
         if (nodes.size() < 2)
             continue;
         std::sort(nodes.begin(), nodes.end());
-        const smvk::WorldPageStaticMeshHandle origH = cluster.staticMeshes.getHandle(meshIdx);
-        const smvk::MeshData* origUp = cluster.GetRetainedUpload(origH);
+        const tour::WorldPageStaticMeshHandle origH = cluster.staticMeshes.getHandle(meshIdx);
+        const tour::MeshData* origUp = cluster.GetRetainedUpload(origH);
         if (!origH.valid() || !origUp || origUp->vertices.empty() || origUp->indices.empty())
             continue; // degenerate: keep shared (bake skips it anyway)
         const std::string origUri = cluster.GetMeshUri(origH).Str();
@@ -2224,7 +2224,7 @@ uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
             origUri.empty() ? std::nullopt : cluster.GetMeshMeshlets(smvk::StringViewT(origUri));
         for (size_t i = 1; i < nodes.size(); ++i) {
             const uint32_t node = nodes[i];
-            const smvk::WorldPageStaticMeshHandle ch = cluster.UploadMesh(*origUp);
+            const tour::WorldPageStaticMeshHandle ch = cluster.UploadMesh(*origUp);
             if (!ch.valid())
                 continue;
             SetMesh(cluster.m_hierarchy, node, ch.index());
@@ -2278,10 +2278,10 @@ uint32_t DeinstanceSharedMeshes(smvk::WorldPage& cluster) {
 // triangle's corners land in ONE chart (seam corners are duplicated per
 // chart) and reach the atlas through that chart's single affine map —
 // so the old sweep-repair pass is gone.
-uint32_t StampLightmapUvs(smvk::MeshData& upload,
-                          const smvk::gi::SgLightmapChartResult& chartRes,
+uint32_t StampLightmapUvs(tour::MeshData& upload,
+                          const tour::SgLightmapChartResult& chartRes,
                           uint32_t chunkBase,
-                          const smvk::gi::SgLightmapAtlas& atlas,
+                          const tour::SgLightmapAtlas& atlas,
                           uint32_t gutter,
                           uint32_t fallbackLobes,
                           std::vector<uint32_t>& outChartOf,
@@ -2306,7 +2306,7 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
     // Colocal-UV invariant audit (chart-LOCAL uvs, before stamping):
     // same chart + colocated positions => identical chart-local UV
     // (the per-chart rect map is one affine transform, so the atlas-UV
-    // invariant from GenerateLightmapChartsXatlas carries through).
+    // invariant from ::tour::GenerateLightmapChartsXatlas carries through).
     // Tight colocality mirrors xatlas's own epsilon (MeshDecl default
     // 1.192092896e-07, per-component |da-db| <= eps*max(1,|a|,|b|)) in
     // WORLD space — conservative vs the cook's density-scaled xatlas
@@ -2328,7 +2328,7 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
         constexpr float kCell = 1e-4f; // slop-band radius (world)
         constexpr float kCell2 = 1e-8f;
         constexpr float kUvEps2 = 1e-10f;   // (1e-5)^2, chart-local [0,1]
-        constexpr float kNormalGate = 0.7f; // mirrors StitchSgLightmapSeams
+        constexpr float kNormalGate = 0.7f; // mirrors ::tour::StitchSgLightmapSeams
         constexpr uint32_t kMaxPrints = 8;
         const char* lbl = auditLabel ? auditLabel : "?";
         const bool isXfer = isTransfer;
@@ -2361,7 +2361,7 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
         uint32_t printedA = 0, printedB = 0;
         // ---- Case C probe: SG coefficients immediately on each side ----
         // For each colocated cross-chart pair, sample both chunks through
-        // SgLightmapAtlas::Sample (the hardware bilinear mirror, uv
+        // ::tour::SgLightmapAtlas::Sample (the hardware bilinear mirror, uv
         // converted chart-inner [0,1] -> payload-rect [0,1]) and
         // measure the rendered discontinuity: L2 over the full SG
         // amplitude vector. Void sampling is NOT this probe's domain:
@@ -2496,8 +2496,8 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
                                     if (dotN <= kNormalGate)
                                         ++seamBgated;
                                     // Case C probe (see above).
-                                    glm::vec3 ampsA[smvk::gi::kLightmapMaxLobes];
-                                    glm::vec3 ampsB[smvk::gi::kLightmapMaxLobes];
+                                    glm::vec3 ampsA[tour::kLightmapMaxLobes];
+                                    glm::vec3 ampsB[tour::kLightmapMaxLobes];
                                     bool clA = false, clB = false;
                                     const bool okA = sampleSide(triChart[t], ua, ampsA, clA);
                                     const bool okB = sampleSide(triChart[tb], ub, ampsB, clB);
@@ -2509,7 +2509,7 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
                                         else
                                             ++sgDilated;
                                         float d2 = 0.0f, mA2 = 0.0f, mB2 = 0.0f;
-                                        for (uint32_t l = 0; l < smvk::gi::kLightmapMaxLobes; ++l) {
+                                        for (uint32_t l = 0; l < tour::kLightmapMaxLobes; ++l) {
                                             const glm::vec3 d = ampsA[l] - ampsB[l];
                                             d2 += glm::dot(d, d);
                                             mA2 += glm::dot(ampsA[l], ampsA[l]);
@@ -2634,7 +2634,7 @@ uint32_t StampLightmapUvs(smvk::MeshData& upload,
                 slot = orig;
             } else {
                 // Seam corner: duplicate for THIS chart.
-                smvk::MeshVertex dup = upload.vertices[orig];
+                tour::MeshVertex dup = upload.vertices[orig];
                 dup.texCoord2 = chartLocalUv;
                 dup.chartId = chartIdx;
                 upload.vertices.push_back(dup);
@@ -2739,17 +2739,17 @@ bool WriteCubemapKtx2ToMemory(const smvk::CubemapMipChains& chains,
 // path-tracer transport as tools/cubemap_baker: TraceIncoming on hits,
 // analytic sky on primary misses, textured albedo) and returns
 // (vfsPath, ktxBytes) pairs for pak embedding. False on error (logged).
-bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
+bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
                               Args& args,
                               std::vector<std::pair<std::string, std::vector<uint8_t>>>& out,
                               std::string& outManifestBase) {
     outManifestBase.clear();
-    using namespace smvk::gi;
+    using namespace tour;
     const auto t0 = std::chrono::steady_clock::now();
 
     // Texture averages so captures see textured albedo (what the skybox
     // shows), mirroring the lightmap block.
-    GiSceneBuildOptions buildOpts{};
+    ::tour::GiSceneBuildOptions buildOpts{};
     {
         uint32_t averaged = 0;
         uint32_t textured = 0;
@@ -2757,7 +2757,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             const std::vector<uint8_t>* src = cluster.GetTextureSource(uri);
             if (!src || src->empty())
                 continue;
-            std::optional<glm::vec3> avg = GiAverageKtxTexel(std::span<const uint8_t>(*src));
+            std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -2766,7 +2766,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             // texture at the interpolated hit UV (AlbedoAt) — bakes
             // carry the texture detail, not flat averages.
             if (auto data =
-                    GiDecodeKtxTexelData(std::span<const uint8_t>(*src), kGiBakeTexelMaxDim)) {
+                    ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -2794,16 +2794,16 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // cluster materials (what the trace soup can intern at all).
         uint32_t nOpaque = 0, nMask = 0, nBlend = 0, nNodes = 0;
         for (const ::tour::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
-            const smvk::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
+            const tour::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
             if (!mh.valid())
                 continue;
-            const smvk::Material* mat = cluster.materials.get(mh);
+            const tour::Material* mat = cluster.materials.get(mh);
             if (!mat)
                 continue;
             ++nNodes;
-            if (mat->alphaMode == smvk::AlphaMode::Mask)
+            if (mat->alphaMode == tour::AlphaMode::Mask)
                 ++nMask;
-            else if (mat->alphaMode == smvk::AlphaMode::Blend)
+            else if (mat->alphaMode == tour::AlphaMode::Blend)
                 ++nBlend;
             else
                 ++nOpaque;
@@ -2815,17 +2815,17 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                     << std::flush;
     }
 
-    GiTraceScene traceScene;
+    ::tour::GiTraceScene traceScene;
     std::string terr;
     // buildOpts.staticLights (default on) harvests the scene's
     // STATIC-flagged cooked lights into traceScene.spots/sun here.
-    BuildTraceSceneFromCluster(cluster, buildOpts, traceScene, terr);
+    ::tour::BuildTraceSceneFromCluster(cluster, buildOpts, traceScene, terr);
     if (!terr.empty()) {
         tool::err() << "[CUBE] trace scene failed: " << terr << std::endl;
         return false;
     }
     for (const std::string& spec : args.spots) {
-        GiTraceSpot spot{};
+        ::tour::GiTraceSpot spot{};
         float innerDeg = 0.0f, outerDeg = 0.0f, candela = 0.0f;
         glm::vec3 col(1.0f);
         if (std::sscanf(spec.c_str(),
@@ -2968,7 +2968,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             auto isCloth = [&](uint32_t tri) {
                 return traceScene.materials[traceScene.triMaterial[tri]].weave;
             };
-            smvk::gi::TriangleBvh placementBvh;
+            tour::TriangleBvh placementBvh;
             uint32_t clothTris = 0;
             {
                 const auto& tbvh = traceScene.Bvh();
@@ -2999,11 +2999,11 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                                    " cloth)\n"
                                 << std::flush;
             }
-            smvk::gi::TriangleBvh& bvh = (clothTris > 0)
+            tour::TriangleBvh& bvh = (clothTris > 0)
                                              ? placementBvh
-                                             : const_cast<smvk::gi::TriangleBvh&>(traceScene.Bvh());
+                                             : const_cast<tour::TriangleBvh&>(traceScene.Bvh());
             smvk::CubemapOcclusionRay occ = [&](const glm::vec3& o, const glm::vec3& d, float m) {
-                smvk::gi::TriangleBvh::Hit h{};
+                tour::TriangleBvh::Hit h{};
                 return bvh.Raycast(o, d, m, h);
             };
             std::vector<smvk::CubemapPlacedProbe> placed;
@@ -3027,7 +3027,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             // not a drop: the coverage cell keeps its capture; the pushed
             // positions land in the open corridor next to the banner).
             if (clothTris > 0) {
-                smvk::gi::TriangleBvh clothBvh;
+                tour::TriangleBvh clothBvh;
                 {
                     std::vector<uint32_t> clothIdx;
                     clothIdx.reserve(size_t(clothTris) * 3);
@@ -3118,7 +3118,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                     const glm::vec3& p = positions[oi];
                     bool embedded = true;
                     for (const glm::vec3& a : axes) {
-                        smvk::gi::TriangleBvh::Hit h{};
+                        tour::TriangleBvh::Hit h{};
                         if (!traceScene.Bvh().Raycast(p, a, 0.3f, h)) {
                             embedded = false;
                             break;
@@ -3166,7 +3166,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             rec.compare(rec.size() - 13, 13, ".cubemanifest") == 0)
             base = rec.substr(12, rec.size() - 25);
         if (base.empty())
-            base = smvk::tour::GenerateUuid();
+            base = tour::GenerateUuid();
     }
 
     // Stable paths (like mesh blobs): captures at
@@ -3227,7 +3227,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                     << std::flush;
     }
 
-    // Runtime budget: the tile lists bucket at most MAX_FP_PROBE_TILE_SLOTS
+    // ::tour::config::Runtime budget: the tile lists bucket at most MAX_FP_PROBE_TILE_SLOTS
     // (4) probes per tile and the specular walk blends the top 2 - the
     // PER-PIXEL shading cost never scales with the capture count. The
     // 64-row cap below is the RESIDENT/upload budget (kForwardPlusMaxProbes
@@ -3286,9 +3286,9 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
     // changed seen cell, or new content in a formerly-empty traversed
     // cell, breaks it) is FRESH: the expensive face bake is skipped and
     // the ktx2 bytes stay in place.
-    BakeCellGrid grid = BuildBakeCellGrid(cluster);
+    ::tour::BakeCellGrid grid = ::tour::BuildBakeCellGrid(cluster);
     std::vector<smvk::CubemapManifestEntry> oldRows;
-    CaptureReachFile oldReach;
+    ::tour::CaptureReachFile oldReach;
     {
         const std::string rec = cluster.m_hierarchy.giCapturesSource;
         if (!rec.empty()) {
@@ -3305,12 +3305,12 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             const std::string reachVfs = rec.substr(0, rec.size() - 13) + "reach";
             const std::vector<uint8_t> reachBytes = ReadLooseBakeFile(args.contentDir, reachVfs);
             if (!reachBytes.empty() &&
-                !ParseCaptureReach(reachBytes.data(), reachBytes.size(), oldReach))
+                !::tour::ParseCaptureReach(reachBytes.data(), reachBytes.size(), oldReach))
                 tool::err() << "  [CUBE] old reach rejected (full "
                                "re-bake)\n";
         }
     }
-    CubemapBakeConfigHashInputs cfgHash{};
+    ::tour::CubemapBakeConfigHashInputs cfgHash{};
     cfgHash.size = args.cubemapSize;
     cfgHash.rays = args.cubemapRays;
     cfgHash.spp = args.cubemapSpp;
@@ -3327,11 +3327,11 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                 << " (meshes=" << grid.meshCount << ")\n"
                 << std::flush;
     std::vector<std::string> rowHashes(positions.size());
-    std::vector<std::vector<CellId>> rowCells(positions.size());
+    std::vector<std::vector<::tour::CellId>> rowCells(positions.size());
     size_t skippedCaptures = 0;
-    auto oldReachCells = [&](size_t cap) -> const std::vector<CellId>& {
-        static const std::vector<CellId> kNone;
-        for (const CaptureReachFile::Entry& e : oldReach.entries)
+    auto oldReachCells = [&](size_t cap) -> const std::vector<::tour::CellId>& {
+        static const std::vector<::tour::CellId> kNone;
+        for (const ::tour::CaptureReachFile::Entry& e : oldReach.entries)
             if (e.rowIndex == cap)
                 return e.cells;
         return kNone;
@@ -3342,8 +3342,8 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
     // the GiBaker/pak prints — a pak-gate capture refusal with identical
     // grids/rows/cfg/cells diffs to the diverging ENV/LIGHTS fold from
     // the log alone (the unit hash folds them per row).
-    tool::err() << "  [CUBE] bake-input gate: env=" << smvk::gi::BakeEnvHash(cluster.m_hierarchy)
-                << " lights=" << smvk::gi::BakeLightsHash(cluster) << "\n"
+    tool::err() << "  [CUBE] bake-input gate: env=" << tour::BakeEnvHash(cluster.m_hierarchy)
+                << " lights=" << tour::BakeLightsHash(cluster) << "\n"
                 << std::flush;
 
     for (size_t cap = 0; cap < positions.size(); ++cap) {
@@ -3392,7 +3392,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                             smvk::FaceUvToDirection(smvk::CubemapFace(f), u, v);
                         glm::vec3 dir(d.x, d.y, d.z);
                         dir = glm::normalize(dir);
-                        smvk::gi::TriangleBvh::Hit h;
+                        tour::TriangleBvh::Hit h;
                         ds.push_back(
                             traceScene.Bvh().Raycast(origin, dir, kFitReach, h) ? h.t : kFitReach);
                     }
@@ -3483,8 +3483,8 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                 }
             }
             if (old && !old->inputHash.empty()) {
-                const std::vector<CellId>& cells = oldReachCells(uint32_t(oldRowIdx));
-                const std::string fresh = CubemapBakeUnitHash(grid,
+                const std::vector<::tour::CellId>& cells = oldReachCells(uint32_t(oldRowIdx));
+                const std::string fresh = ::tour::CubemapBakeUnitHash(grid,
                                                               cluster,
                                                               old->position,
                                                               old->influenceRadius,
@@ -3544,10 +3544,10 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
                         const uint64_t seed =
                             (uint64_t(cap + 1) << 48) ^ (uint64_t(f) << 40) ^
                             (uint64_t(y) * 4099ull + uint64_t(x) * 130963ull + 1ull);
-                        smvk::gi::Pcg32 rng(seed);
+                        tour::Pcg32 rng(seed);
                         glm::vec3 L(0.0f);
                         for (uint32_t s = 0; s < args.cubemapSpp; ++s) {
-                            smvk::gi::TriangleBvh::Hit h;
+                            tour::TriangleBvh::Hit h;
                             glm::vec3 firstAlbedo(-1.0f);
                             if (!traceScene.Bvh().Raycast(origin, dir, 1.0e5f, h)) {
                                 L += traceScene.SkyRadiance(dir);
@@ -3679,9 +3679,9 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // the def + the config + those cells. The NEXT bake recomputes
         // with the then-current grid hashes and skips this capture when
         // nothing it can see changed.
-        rowCells[cap] = RecordCaptureReach(traceScene, origin, 128);
+        rowCells[cap] = ::tour::RecordCaptureReach(traceScene, origin, 128);
         rowHashes[cap] =
-            CubemapBakeUnitHash(grid,
+            ::tour::CubemapBakeUnitHash(grid,
                                 cluster,
                                 origin,
                                 radii.size() == positions.size() ? radii[cap].x : 10.0f,
@@ -3739,7 +3739,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // placement chose.
         std::vector<smvk::CubemapManifestEntry> rows;
         std::vector<std::string> keptHashes;
-        std::vector<std::vector<CellId>> keptCells;
+        std::vector<std::vector<::tour::CellId>> keptCells;
         rows.reserve(positions.size());
         size_t droppedBlack = 0;
         for (size_t cap = 0; cap < positions.size(); ++cap) {
@@ -3787,7 +3787,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             // is a stale one).
             e.inputHash = cap < rowHashes.size() ? rowHashes[cap] : std::string();
             keptHashes.push_back(e.inputHash);
-            keptCells.push_back(cap < rowCells.size() ? rowCells[cap] : std::vector<CellId>());
+            keptCells.push_back(cap < rowCells.size() ? rowCells[cap] : std::vector<::tour::CellId>());
             rows.push_back(std::move(e));
         }
         if (droppedBlack > 0)
@@ -3802,14 +3802,14 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
         // derives from the SAME set uuid the record binds — not a stem
         // guess). Loose + pak copies like the manifest.
         {
-            CaptureReachFile reach;
+            ::tour::CaptureReachFile reach;
             reach.entries.resize(rows.size());
             for (size_t r = 0; r < rows.size(); ++r) {
                 reach.entries[r].rowIndex = uint32_t(r);
                 reach.entries[r].cells = std::move(keptCells[r]);
             }
             std::vector<uint8_t> reachBytes;
-            SerializeCaptureReach(reach, reachBytes);
+            ::tour::SerializeCaptureReach(reach, reachBytes);
             const std::string reachVfs = manifestVfs.substr(0, manifestVfs.size() - 13) + "reach";
             out.emplace_back(reachVfs, std::move(reachBytes));
             const std::filesystem::path looseReach =
@@ -3846,7 +3846,7 @@ bool BakePreconvolvedCubemaps(smvk::WorldPage& cluster,
             std::string folded;
             for (const std::string& h : keptHashes)
                 folded += h;
-            cluster.m_hierarchy.giCapturesHash = BakeInputHash(folded);
+            cluster.m_hierarchy.giCapturesHash = ::tour::BakeInputHash(folded);
         }
         tool::err() << "  [CUBE] manifest " << manifestVfs << "  probes=" << rows.size()
                     << " pinned=" << size_t(std::count(pinned.begin(), pinned.end(), 1))
@@ -3921,7 +3921,7 @@ static std::string CookFlagsFingerprint(const Args& args) {
 }
 
 bool WriteCookedArtifactsBack(const Args& args,
-                              const std::vector<std::unique_ptr<smvk::WorldPage>>& scenePages,
+                              const std::vector<std::unique_ptr<tour::WorldPage>>& scenePages,
                               WriteBackStats& st,
                               std::string& err,
                               bool writeGeometry) {
@@ -3929,18 +3929,18 @@ bool WriteCookedArtifactsBack(const Args& args,
     // part). Base meshes come from node references; LOD siblings (never
     // node-attached) come from the LOD registry.
     struct MeshRef {
-        smvk::WorldPage* cluster = nullptr;
-        smvk::WorldPageStaticMeshHandle handle;
+        tour::WorldPage* cluster = nullptr;
+        tour::WorldPageStaticMeshHandle handle;
         smvk::LodInfo lod; // lodIndex 0 = base
     };
     std::map<std::string, std::vector<MeshRef>> byFile;
     for (auto& sc : scenePages) {
-        smvk::WorldPage& c = *sc;
+        tour::WorldPage& c = *sc;
         std::unordered_set<uint32_t> seen;
         for (const ::tour::MeshRow& row : c.m_hierarchy.tables.meshes) {
             if (!seen.insert(row.mesh).second)
                 continue; // still-shared: one set per upload
-            const smvk::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(row.mesh);
+            const tour::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(row.mesh);
             if (!h.valid())
                 continue;
             const smvk::StringViewT uri = c.GetMeshUri(h);
@@ -4035,8 +4035,8 @@ bool WriteCookedArtifactsBack(const Args& args,
             for (auto& chain : asset.lodChains)
                 chain.clear();
         for (const MeshRef& r : refs) {
-            smvk::WorldPage& c = *r.cluster;
-            const smvk::MeshData* up = c.GetRetainedUpload(r.handle);
+            tour::WorldPage& c = *r.cluster;
+            const tour::MeshData* up = c.GetRetainedUpload(r.handle);
             if (!up || up->vertices.empty() || up->indices.empty()) {
                 err = "cooked mesh '" + c.GetMeshUri(r.handle).Str() +
                       "' has no retained upload (cook mode must retain)";
@@ -4074,14 +4074,14 @@ bool WriteCookedArtifactsBack(const Args& args,
                 return false;
             }
             // Pack the FINAL upload back to the heap-stream layout
-            // (PackMeshVertex: byte-stable round trip by design).
+            // (::tour::PackMeshVertex: byte-stable round trip by design).
             smvk::assets::MeshAsset::Geometry geo;
             geo.positions.resize(up->vertices.size());
             geo.shading.resize(up->vertices.size());
             geo.lightmap.resize(up->vertices.size());
             bool charted = false;
             for (size_t vi = 0; vi < up->vertices.size(); ++vi) {
-                smvk::PackMeshVertex(
+                tour::PackMeshVertex(
                     up->vertices[vi], geo.positions[vi], geo.shading[vi], geo.lightmap[vi]);
                 if (up->vertices[vi].chartId != 0xFFFFFFFFu)
                     charted = true;
@@ -4337,19 +4337,19 @@ int Run(const CookArgs& c) {
             return 1;
         }
         std::string verr;
-        auto reader = smvk::PakReader::Open(std::span<const uint8_t>(image), verr);
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), verr);
         if (!reader) {
-            tool::err() << "PakReader rejected: " << verr << std::endl;
+            tool::err() << "::tour::PakReader rejected: " << verr << std::endl;
             return 1;
         }
         tool::out() << "Pak " << args.dumpPak << ": entries=" << reader->EntryCount()
-                    << " meshes=" << reader->BlobsOfKind(smvk::PakAssetKind::Mesh).size()
-                    << " materials=" << reader->BlobsOfKind(smvk::PakAssetKind::Material).size()
-                    << " textures=" << reader->BlobsOfKind(smvk::PakAssetKind::Texture).size()
-                    << " lights=" << reader->BlobsOfKind(smvk::PakAssetKind::Light).size()
-                    << " cameras=" << reader->BlobsOfKind(smvk::PakAssetKind::Camera).size()
-                    << " scenes=" << reader->BlobsOfKind(smvk::PakAssetKind::Scene).size()
-                    << " gi=" << reader->BlobsOfKind(smvk::PakAssetKind::Gi).size() << "\n";
+                    << " meshes=" << reader->BlobsOfKind(tour::PakAssetKind::Mesh).size()
+                    << " materials=" << reader->BlobsOfKind(tour::PakAssetKind::Material).size()
+                    << " textures=" << reader->BlobsOfKind(tour::PakAssetKind::Texture).size()
+                    << " lights=" << reader->BlobsOfKind(tour::PakAssetKind::Light).size()
+                    << " cameras=" << reader->BlobsOfKind(tour::PakAssetKind::Camera).size()
+                    << " scenes=" << reader->BlobsOfKind(tour::PakAssetKind::Scene).size()
+                    << " gi=" << reader->BlobsOfKind(tour::PakAssetKind::Gi).size() << "\n";
         {
             std::string lerr;
             auto scenes = smvk::ListPakScenes(*reader, &lerr);
@@ -4451,9 +4451,9 @@ int Run(const CookArgs& c) {
     // source glTF, inlined under the scene root exactly like the
     // editor binds it). No source resolution, no side imports — the
     // reference machinery builds the whole scene.
-    std::vector<std::unique_ptr<smvk::WorldPage>> scenePages;
+    std::vector<std::unique_ptr<tour::WorldPage>> scenePages;
     std::vector<std::string> sceneNames;
-    smvk::tour::Doc tour;
+    tour::Doc tour;
     bool haveTour = false;
     std::vector<uint32_t> createdGiVolumes;  // dedicated GI creates
     std::vector<uint32_t> createdTransforms; // generic spatial volumes
@@ -4463,7 +4463,7 @@ int Run(const CookArgs& c) {
         // other references inline beneath it, commands replay on top).
         std::string terr;
         std::vector<std::string> twarn;
-        if (!smvk::tour::LoadTour(args.tour, tour, terr, &twarn)) {
+        if (!tour::LoadTour(args.tour, tour, terr, &twarn)) {
             tool::err() << "Tour load failed: " << terr << std::endl;
             return 1;
         }
@@ -4488,7 +4488,7 @@ int Run(const CookArgs& c) {
         bool haveExportSettings = false;
         {
             std::string esWarn;
-            haveExportSettings = smvk::tour::ExportSettingsFromDoc(tour, es, &esWarn);
+            haveExportSettings = tour::ExportSettingsFromDoc(tour, es, &esWarn);
             if (!esWarn.empty())
                 tool::err() << "Tour exportSettings: " << esWarn << std::endl;
         }
@@ -4584,12 +4584,12 @@ int Run(const CookArgs& c) {
         // editor session that authored the tour (the cooker inherits
         // the editor's working directory).
         {
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             addNode(cluster->m_hierarchy, -1, 0); // empty scene root
             // Partitioned-family part clusters (P1): appended beside the main
             // cluster; write-back stamps a .cooked marker per part artifact.
-            std::vector<std::unique_ptr<smvk::WorldPage>> partPages;
+            std::vector<std::unique_ptr<tour::WorldPage>> partPages;
             std::vector<std::string> partNames;
             if (!tour.references.empty()) {
                 const std::string ownerBase = smvk::vfs::BaseDir(tour.references[0].source);
@@ -4653,7 +4653,7 @@ int Run(const CookArgs& c) {
             if (!tour.textureAssets.empty())
                 tool::out() << "Definition: imported " << tour.textureAssets.size()
                             << " texture asset(s)\n";
-            // Material-asset POOL imports (ordered; see the tour's
+            // ::tour::Material-asset POOL imports (ordered; see the tour's
             // materialAsset records): the editor session minted these into
             // the cluster pool beyond the reference-bound materials, and the
             // tour's assignMaterial/-m indices were recorded against that
@@ -4698,7 +4698,7 @@ int Run(const CookArgs& c) {
                             << " material asset(s)\n";
             std::vector<std::string> rwarn;
             std::string rerr;
-            if (!smvk::tour::ApplyTourToCluster(
+            if (!tour::ApplyTourToCluster(
                     *cluster, tour, &rwarn, &rerr, true, &createdGiVolumes, &createdTransforms)) {
                 tool::err() << "Tour replay failed: " << rerr << std::endl;
                 return 1;
@@ -4772,7 +4772,7 @@ int Run(const CookArgs& c) {
                 }
                 std::vector<smvk::assets::MeshAsset> partAssets(fp.partSources.size());
                 std::vector<const smvk::assets::MeshAsset*> assetPtrs;
-                std::vector<const smvk::WorldPage*> clusters;
+                std::vector<const tour::WorldPage*> clusters;
                 std::vector<std::string> baseUris;
                 bool allResolved = true;
                 for (size_t pi = 0; pi < fp.partSources.size(); ++pi) {
@@ -4904,11 +4904,11 @@ int Run(const CookArgs& c) {
                     return vfs.TryRead(p);
                 return std::nullopt;
             };
-            // NOTE: heap-allocated — WorldPage embeds multi-MB pool arrays
+            // NOTE: heap-allocated — ::tour::WorldPage embeds multi-MB pool arrays
             // and must never live on the (1MB) thread stack. Cook mode =
             // GPU-free: CPU geometry + retained uploads only, textures
             // are minted cook ids.
-            auto cluster = std::make_unique<smvk::WorldPage>(nullptr);
+            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
             cluster->SetOfflineMode(true);
             addNode(cluster->m_hierarchy, -1, 0); // empty scene root (editor parity)
             const std::string baseDir = smvk::vfs::BaseDir(artPath);
@@ -4932,7 +4932,7 @@ int Run(const CookArgs& c) {
             }
             {
                 size_t nDir = 0, nPoint = 0, nSpot = 0;
-                cluster->lights.forEachHandle([&](smvk::WorldPageLightHandle h) {
+                cluster->lights.forEachHandle([&](tour::WorldPageLightHandle h) {
                     const ::tour::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
@@ -4950,7 +4950,7 @@ int Run(const CookArgs& c) {
             }
             // Baked placement (the authored PointInstancer cloud): read the
             // <stem>.baked_placement sidecar, resolve each render prototype's
-            // surface -> the cluster's StaticMesh physical range + bounds, and
+            // surface -> the cluster's ::tour::StaticMesh physical range + bounds, and
             // write the cooked form (<stem>.baked_placement_cooked) for the
             // pak/host.
             {
@@ -5046,7 +5046,7 @@ int Run(const CookArgs& c) {
                                                                   !upload->skin.empty()))
                     eligibleMeshes.insert(row.mesh);
             }
-            std::vector<smvk::WorldPageStaticMeshHandle> unwanted;
+            std::vector<tour::WorldPageStaticMeshHandle> unwanted;
             for (const auto& [uri, lod] : owner->ListMeshLods()) {
                 if (lod.lodIndex == 0) {
                     const auto base = owner->FindMeshByUri(uri);
@@ -5088,7 +5088,7 @@ int Run(const CookArgs& c) {
     // ---------------------------------------------------------------------------
     if (args.lods || args.meshlets) {
         for (auto& sc : scenePages) {
-            smvk::WorldPage& c = *sc;
+            tour::WorldPage& c = *sc;
             // Per-cluster: chainable base meshes (lodIndex 0 with enough
             // geometry to simplify) vs sibling entries (lodIndex >= 1);
             // meshlet-carrying meshes vs cooked sets on the registry.
@@ -5167,21 +5167,21 @@ int Run(const CookArgs& c) {
     // Single-scene alias for the tour/collapse/bake stages below (written
     // against one cluster; multi-scene loops reuse them per scene). Both
     // cluster-> and *cluster forms keep working through the pointer.
-    smvk::WorldPage* cluster = scenePages.front().get();
+    tour::WorldPage* cluster = scenePages.front().get();
 
-    // World sun per scene (App parity: first directional wins as the
+    // ::tour::World sun per scene (::tour::App parity: first directional wins as the
     // runtime sun). Authored directionals always survive; sunless scenes
     // synthesize one from the ENV BLOCK (EnvForBake — one authored sun).
     size_t synthesizedSuns = 0;
     for (auto& sc : scenePages)
         synthesizedSuns += EnsureWorldSun(*sc, EnvForBake(*sc, args)) ? 1u : 0u;
     if (synthesizedSuns)
-        tool::out() << "World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
+        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
 
     // Sun of record -> the scene's look env (sun fields only): an
     // AUTHORED directional (imported KHR punctual or tour-created) is
     // scene CONTENT — it wins over the env block's sun fields so exactly
-    // ONE sun reaches the App (the env keeps its sky/fog/exposure). The
+    // ONE sun reaches the ::tour::App (the env keeps its sky/fog/exposure). The
     // env block is lux-native, so the light's lux copies straight in (no
     // conversion). A synthesized WorldSun already carries the env's own
     // values — the seed is a no-op there (float-exact round trip).
@@ -5195,7 +5195,7 @@ int Run(const CookArgs& c) {
         bool hasSun = false;
         // Deterministic node order (the table's row storage order is
         // not); the aim axis after the coordFix basis change (the same
-        // plain read as ResolveSceneLights / CollectStaticBakeLights).
+        // plain read as ResolveSceneLights / ::tour::CollectStaticBakeLights).
         std::vector<uint32_t> nodes;
         nodes.reserve(scene.tables.lights.size());
         for (const ::tour::LightRow& row : scene.tables.lights)
@@ -5208,7 +5208,7 @@ int Run(const CookArgs& c) {
             const ::tour::LightRow* lit = FindLight(scene, node);
             if (!lit)
                 continue;
-            const smvk::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
+            const tour::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
             if (!handle.valid())
                 continue;
             const ::tour::SceneLight* L = sc->lights.get(handle);
@@ -5252,7 +5252,7 @@ int Run(const CookArgs& c) {
     // octree, regular/convex manifests + rows) and the lightmap .sglm.
     // Every entry is (vfsPath, bytes) at canonical gi/... paths: cook
     // writes them LOOSE beside the sources and registers them (the
-    // funnel); pak embeds the same paths (PakBackend serves by path).
+    // funnel); pak embeds the same paths (::tour::PakBackend serves by path).
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
     // Authored convex GI volumes: bake IN-PROCESS only as the fallback —
     // when the scene's clusters carry BOUND volumes (the tour's giAsset
@@ -5295,7 +5295,7 @@ int Run(const CookArgs& c) {
             if (haveTour && !scenePages.empty()) {
                 std::string serr;
                 std::vector<std::string> superseded;
-                if (!smvk::tour::StampGiAssets(tour,
+                if (!tour::StampGiAssets(tour,
                                                scenePages.front()->m_hierarchy,
                                                createdGiVolumes,
                                                &serr,
@@ -5305,7 +5305,7 @@ int Run(const CookArgs& c) {
                     return 1;
                 }
                 std::string saveErr;
-                if (!smvk::tour::SaveTour(args.tour, tour, saveErr)) {
+                if (!tour::SaveTour(args.tour, tour, saveErr)) {
                     tool::err() << "Tour re-save failed: " << saveErr << std::endl;
                     return 1;
                 }
@@ -5332,7 +5332,7 @@ int Run(const CookArgs& c) {
     // the pak holds the collapsed scene. Per scene (shared nothing).
     if (args.collapseStatic)
         for (auto& sc : scenePages) {
-            smvk::WorldPage* cluster = sc.get();
+            tour::WorldPage* cluster = sc.get();
             smvk::StaticMergeOptions mopts;
             smvk::StaticMergeResult mr = smvk::CollapseStaticSubtrees(*cluster, mopts);
             if (!mr.ok) {
@@ -5350,7 +5350,7 @@ int Run(const CookArgs& c) {
             if (importMeshletCfg.enabled) {
                 for (const auto& b : mr.blocks) {
                     const auto h = cluster->staticMeshes.getHandle(b.meshPoolIndex);
-                    const smvk::MeshData* up = cluster->GetRetainedUpload(h);
+                    const tour::MeshData* up = cluster->GetRetainedUpload(h);
                     if (!up)
                         continue;
                     smvk::CookedMeshlets cooked;
@@ -5358,7 +5358,7 @@ int Run(const CookArgs& c) {
                     std::string merr;
                     if (smvk::BuildMeshletsForUpload(*up, meshletCfg, &cooked, &st, &merr)) {
                         cluster->RegisterMeshMeshlets(b.uri, cooked);
-                        if (smvk::StaticMesh* m = cluster->staticMeshes.get(h))
+                        if (tour::StaticMesh* m = cluster->staticMeshes.get(h))
                             m->meshlets = std::move(cooked);
                         tool::out()
                             << "Meshlets " << b.uri << ": count " << st.meshletCount << " tris "
@@ -5386,11 +5386,11 @@ int Run(const CookArgs& c) {
     // through, tinted (no charts for them). Shared (instanced) meshes are
     // de-instanced above so every instance bakes its own coefficients.
     // Decal overlays (cook-stamped no-cast on non-MASK materials) are out
-    // of both charts and trace (see GiSceneBuildOptions::excludeDecalOverlays).
-    // Charts come from xatlas ONLY (GenerateLightmapChartsXatlas, brute-force
+    // of both charts and trace (see ::tour::GiSceneBuildOptions::excludeDecalOverlays).
+    // Charts come from xatlas ONLY (::tour::GenerateLightmapChartsXatlas, brute-force
     // pack); atlas stays alive past the block for the post-bake stages.
     // ---------------------------------------------------------------------------
-    smvk::gi::SgLightmapAtlas atlas;
+    tour::SgLightmapAtlas atlas;
     // Pool indices stamped in ATLAS-TEXEL space. The normalize pass
     // divides only these meshes' transforms by the final dimensions;
     // unstamped uploads retain their imported [0,1] UVs.
@@ -5399,7 +5399,7 @@ int Run(const CookArgs& c) {
     // chain cooks first and transfers the LOD0 layout).
     uint32_t lmLodTransferred = 0;
     if (args.lightmap) {
-        using namespace smvk::gi;
+        using namespace tour;
         const auto lmT0 = std::chrono::steady_clock::now();
 
         // Shared meshes carry one upload for many nodes, but baked
@@ -5411,7 +5411,7 @@ int Run(const CookArgs& c) {
         }
 
         // Texture averages so baked materials include texture content.
-        GiSceneBuildOptions buildOpts{};
+        ::tour::GiSceneBuildOptions buildOpts{};
         {
             uint32_t averaged = 0;
             uint32_t textured = 0;
@@ -5419,7 +5419,7 @@ int Run(const CookArgs& c) {
                 const std::vector<uint8_t>* src = cluster->GetTextureSource(uri);
                 if (!src || src->empty())
                     continue;
-                std::optional<glm::vec3> avg = GiAverageKtxTexel(std::span<const uint8_t>(*src));
+                std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
                 if (!avg)
                     continue;
                 buildOpts.texelAvg[handle.index()] = *avg;
@@ -5428,7 +5428,7 @@ int Run(const CookArgs& c) {
                 // texture at the interpolated hit UV (AlbedoAt) — bakes
                 // carry the texture detail, not flat averages.
                 if (auto data =
-                        GiDecodeKtxTexelData(std::span<const uint8_t>(*src), kGiBakeTexelMaxDim)) {
+                        ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
                     buildOpts.texelData[handle.index()] = std::move(*data);
                     ++textured;
                 }
@@ -5446,9 +5446,9 @@ int Run(const CookArgs& c) {
         buildOpts.env.skyIntensity = be.skyIntensity;
 
         // Static spot list ("px,py,pz,dx,dy,dz,innerDeg,outerDeg,range,r,g,b,candela").
-        std::vector<GiTraceSpot> spots;
+        std::vector<::tour::GiTraceSpot> spots;
         for (const std::string& spec : args.spots) {
-            GiTraceSpot spot{};
+            ::tour::GiTraceSpot spot{};
             float innerDeg = 0.0f, outerDeg = 0.0f, candela = 0.0f;
             glm::vec3 col(1.0f);
             if (std::sscanf(spec.c_str(),
@@ -5477,11 +5477,11 @@ int Run(const CookArgs& c) {
             spots.push_back(spot);
         }
 
-        GiTraceScene traceScene;
+        ::tour::GiTraceScene traceScene;
         std::string terr;
         // buildOpts.staticLights (default on) harvests the scene's
         // STATIC-flagged cooked lights into traceScene.spots/sun here.
-        BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, terr);
+        ::tour::BuildTraceSceneFromCluster(*cluster, buildOpts, traceScene, terr);
         if (!terr.empty()) {
             tool::err() << "[LM] trace scene failed: " << terr << std::endl;
             return 1;
@@ -5503,16 +5503,16 @@ int Run(const CookArgs& c) {
         // cap.
         struct LmWork {
             uint32_t node = 0;
-            smvk::WorldPageStaticMeshHandle handle{};
+            tour::WorldPageStaticMeshHandle handle{};
             // Chain members that receive the layout through UV transfer
             // (every sibling level; empty when the mesh has no LOD
             // chain). The chart + bake source is always the mesh's own
             // upload (LOD0).
-            std::vector<smvk::WorldPageStaticMeshHandle> transfer;
+            std::vector<tour::WorldPageStaticMeshHandle> transfer;
             float density = 0.0f;    // chart-space density actually used
             float worldScale = 1.0f; // node world scale (chart/world unit ratio)
             float curveScale = 1.0f; // curvature density boost (>= 1)
-            SgLightmapChartResult chart;
+            ::tour::SgLightmapChartResult chart;
             // chunk index base of this mesh's charts in the atlas
             // (chunk == chart rect; the mesh stamps its lobe count).
             uint32_t chunkBase = 0;
@@ -5569,16 +5569,16 @@ int Run(const CookArgs& c) {
                 ++skipNoMat;
                 continue;
             }
-            const smvk::WorldPageMaterialHandle matHandle =
+            const tour::WorldPageMaterialHandle matHandle =
                 cluster->materials.getHandle(matRow->material);
             if (!matHandle.valid())
                 continue;
-            const smvk::Material* mat = cluster->materials.get(matHandle);
-            if (!mat || mat->alphaMode == smvk::AlphaMode::Blend) {
+            const tour::Material* mat = cluster->materials.get(matHandle);
+            if (!mat || mat->alphaMode == tour::AlphaMode::Blend) {
                 ++skipBlend;
                 continue; // transmissive: no charts (pass-through only)
             }
-            if (!mat->castsShadows && mat->alphaMode == smvk::AlphaMode::Opaque) {
+            if (!mat->castsShadows && mat->alphaMode == tour::AlphaMode::Opaque) {
                 ++skipDecal;
                 continue; // decal overlay quad (cook-stamped no-cast):
                           // out of the atlas entirely (probes at runtime),
@@ -5622,8 +5622,8 @@ int Run(const CookArgs& c) {
                 ++skipNoLm;
                 continue;
             }
-            const smvk::WorldPageStaticMeshHandle handle = cluster->staticMeshes.getHandle(meshIdx);
-            const smvk::MeshData* upload = cluster->GetRetainedUpload(handle);
+            const tour::WorldPageStaticMeshHandle handle = cluster->staticMeshes.getHandle(meshIdx);
+            const tour::MeshData* upload = cluster->GetRetainedUpload(handle);
             if (!upload || upload->vertices.empty() || upload->indices.empty()) {
                 ++skipNoMat;
                 continue;
@@ -5638,7 +5638,7 @@ int Run(const CookArgs& c) {
             if (args.lmExcludeSmall > 0.0f) {
                 glm::vec3 bbMin(std::numeric_limits<float>::max());
                 glm::vec3 bbMax(std::numeric_limits<float>::lowest());
-                for (const smvk::MeshVertex& v : upload->vertices) {
+                for (const tour::MeshVertex& v : upload->vertices) {
                     bbMin = glm::min(bbMin, v.pos);
                     bbMax = glm::max(bbMax, v.pos);
                 }
@@ -5656,7 +5656,7 @@ int Run(const CookArgs& c) {
             // below only lowers density on height-cap overflow).
             w.curveScale =
                 args.lmCurveTarget > 0.0f
-                    ? smvk::gi::LightmapCurvatureScale(
+                    ? tour::LightmapCurvatureScale(
                           *upload, localBase, args.lmCurveTarget, std::max(args.lmCurveMax, 1.0f))
                     : 1.0f;
             // xatlas charts the whole scene in ONE batch during the pack
@@ -5674,15 +5674,15 @@ int Run(const CookArgs& c) {
         // with meshopt_remesh (solid + Solve) at --lm-proxy-res, charts +
         // bakes the proxy ONCE (uniform lobe count: the atlas is shared, so
         // per-mesh lobe selection cannot apply), then every real mesh
-        // inherits the layout via TransferLightmapCharts (closest-point
+        // inherits the layout via ::tour::TransferLightmapCharts (closest-point
         // projection onto the proxy, world-space on both sides). LOD
         // siblings are NOT pre-cooked here; they are generated post-bake
         // from the stamped uploads by the shared sibling stage below.
         // --lm-proxy-res 0 keeps the legacy per-mesh LOD0 path for A/B.
         bool proxyBaked = false;
-        SgLightmapChartResult proxyChart;
+        ::tour::SgLightmapChartResult proxyChart;
         uint32_t proxyChunkBase = 0;
-        SgLightmapBakeStats lstats{};
+        ::tour::SgLightmapBakeStats lstats{};
         uint32_t lmMeshes = 0;
         uint64_t seamDups = 0;
         if (args.lmProxyRes > 0 && !work.empty()) {
@@ -5693,7 +5693,7 @@ int Run(const CookArgs& c) {
             {
                 size_t nv = 0, ni = 0;
                 for (const LmWork& w : work) {
-                    const smvk::MeshData* up = cluster->GetRetainedUpload(w.handle);
+                    const tour::MeshData* up = cluster->GetRetainedUpload(w.handle);
                     if (up) {
                         nv += up->vertices.size();
                         ni += up->indices.size();
@@ -5702,12 +5702,12 @@ int Run(const CookArgs& c) {
                 soupPos.reserve(nv * 3);
                 soupIdx.reserve(ni);
                 for (const LmWork& w : work) {
-                    const smvk::MeshData* up = cluster->GetRetainedUpload(w.handle);
+                    const tour::MeshData* up = cluster->GetRetainedUpload(w.handle);
                     if (!up || up->vertices.empty() || up->indices.empty())
                         continue;
                     const glm::mat4& g = cluster->m_hierarchy.globalTransform[w.node];
                     const uint32_t base = uint32_t(soupPos.size() / 3);
-                    for (const smvk::MeshVertex& v : up->vertices) {
+                    for (const tour::MeshVertex& v : up->vertices) {
                         const glm::vec3 wp = glm::vec3(g * glm::vec4(v.pos, 1.0f));
                         soupPos.push_back(wp.x);
                         soupPos.push_back(wp.y);
@@ -5744,11 +5744,11 @@ int Run(const CookArgs& c) {
                                                        meshopt_RemeshSolve);
                     tool::err() << "  [LM] proxy: remeshed tris=" << ntri << "\n" << std::flush;
                     if (ntri > 0) {
-                        smvk::MeshData proxyUp;
+                        tour::MeshData proxyUp;
                         proxyUp.vertices.resize(ntri * 3);
                         proxyUp.indices.resize(ntri * 3);
                         for (size_t i = 0; i < ntri * 3; ++i) {
-                            smvk::MeshVertex v{};
+                            tour::MeshVertex v{};
                             v.pos = glm::vec3(
                                 triSoup[i * 3 + 0], triSoup[i * 3 + 1], triSoup[i * 3 + 2]);
                             v.color = glm::vec4(1.0f);
@@ -5762,34 +5762,34 @@ int Run(const CookArgs& c) {
                         const uint32_t atlasW =
                             (std::max<uint32_t>(args.lmAtlasWidth, 256) + 3u) & ~3u;
                         const uint32_t kMaxAtlasH = args.lmMaxHeight;
-                        SgLightmapXatlasOptions pxopts;
+                        ::tour::SgLightmapXatlasOptions pxopts;
                         pxopts.gutterTexels = lmGutter;
                         pxopts.deferTexelRaster = true;
-                        SgLightmapXatlasMeshInput pin;
+                        ::tour::SgLightmapXatlasMeshInput pin;
                         pin.upload = &proxyUp;
                         pin.meshKey = 0;
                         pin.densityScale = 1.0f;
-                        SgLightmapXatlasLevel bestLv;
+                        ::tour::SgLightmapXatlasLevel bestLv;
                         float fitD = 0.0f;
                         float probeD = baseDensity;
                         for (int round = 0; round < 32; ++round) {
                             pxopts.metersPerTexel = 1.0f / std::max(probeD, 1e-3f);
-                            SgLightmapXatlasLevel lv;
+                            ::tour::SgLightmapXatlasLevel lv;
                             std::string xerr;
-                            const std::vector<SgLightmapXatlasMeshInput> pins{pin};
-                            if (!GenerateLightmapChartsXatlas(pins, pxopts, lv, xerr)) {
+                            const std::vector<::tour::SgLightmapXatlasMeshInput> pins{pin};
+                            if (!::tour::GenerateLightmapChartsXatlas(pins, pxopts, lv, xerr)) {
                                 tool::err() << "  [LM] proxy xatlas " << probeD
                                             << " texels/m failed: " << xerr << "\n"
                                             << std::flush;
                             } else {
                                 std::string rerr;
-                                const RepackStatus rs =
-                                    RepackXatlasLevel(lv, atlasW, kMaxAtlasH, rerr);
-                                if (rs == RepackStatus::Ok) {
-                                    SgLightmapAtlas probe;
+                                const ::tour::RepackStatus rs =
+                                    ::tour::RepackXatlasLevel(lv, atlasW, kMaxAtlasH, rerr);
+                                if (rs == ::tour::RepackStatus::Ok) {
+                                    ::tour::SgLightmapAtlas probe;
                                     std::vector<uint32_t> dummy;
                                     std::string aerr;
-                                    if (AppendXatlasLevelToAtlas(probe,
+                                    if (::tour::AppendXatlasLevelToAtlas(probe,
                                                                  lv,
                                                                  {0u},
                                                                  args.lmLobes,
@@ -5804,7 +5804,7 @@ int Run(const CookArgs& c) {
                                     tool::err() << "  [LM] proxy probe " << probeD
                                                 << " overflow: " << aerr << "\n"
                                                 << std::flush;
-                                } else if (rs == RepackStatus::InternalError) {
+                                } else if (rs == ::tour::RepackStatus::InternalError) {
                                     tool::err() << "[LM] proxy repack "
                                                    "internal error: "
                                                 << rerr << "\n"
@@ -5822,17 +5822,17 @@ int Run(const CookArgs& c) {
                         }
                         if (fitD > 0.0f && !bestLv.meshes.empty() && bestLv.meshes[0].ok) {
                             std::string rerr;
-                            const std::vector<SgLightmapXatlasMeshInput> pins{pin};
-                            if (!RasterizeLightmapPackTexels(pins, bestLv, lmGutter, rerr)) {
+                            const std::vector<::tour::SgLightmapXatlasMeshInput> pins{pin};
+                            if (!::tour::RasterizeLightmapPackTexels(pins, bestLv, lmGutter, rerr)) {
                                 tool::err() << "[LM] proxy rasterize "
                                                "failed: "
                                             << rerr << "\n"
                                             << std::flush;
                             } else {
-                                atlas = SgLightmapAtlas{};
+                                atlas = ::tour::SgLightmapAtlas{};
                                 std::vector<uint32_t> bases;
                                 std::string aerr;
-                                if (!AppendXatlasLevelToAtlas(atlas,
+                                if (!::tour::AppendXatlasLevelToAtlas(atlas,
                                                               bestLv,
                                                               {0u},
                                                               args.lmLobes,
@@ -5857,38 +5857,38 @@ int Run(const CookArgs& c) {
                                     // Bake the proxy charts (world space
                                     // already): uniform lobe count, one
                                     // shared pool batch.
-                                    SgLightmapBakeConfig pcfg{};
+                                    ::tour::SgLightmapBakeConfig pcfg{};
                                     pcfg.raysPerTexel = std::max<uint32_t>(args.lmRays, 16);
                                     pcfg.maxBounces = std::min<uint32_t>(
                                         std::max<uint32_t>(args.lmBounces, 1), 8);
                                     pcfg.lobeRelError = 0.0f;
                                     pcfg.chooseLobeCount = false;
-                                    std::vector<std::vector<SgLightmapTexel>> pTex;
-                                    std::vector<SgLightmapChunkBatch> pBatches;
+                                    std::vector<std::vector<::tour::SgLightmapTexel>> pTex;
+                                    std::vector<::tour::SgLightmapChunkBatch> pBatches;
                                     pTex.reserve(proxyChart.charts.size());
                                     pBatches.reserve(proxyChart.charts.size());
                                     for (uint32_t ci = 0; ci < proxyChart.charts.size(); ++ci) {
-                                        std::vector<SgLightmapTexel>& tx =
+                                        std::vector<::tour::SgLightmapTexel>& tx =
                                             pTex.emplace_back(proxyChart.charts[ci].texels);
-                                        SgLightmapChunkBatch b{};
+                                        ::tour::SgLightmapChunkBatch b{};
                                         b.payload = &atlas.payloads[proxyChunkBase + ci];
                                         b.texels = &tx;
                                         b.meshKey = 0;
                                         b.chunkMeta = &atlas.chunks[proxyChunkBase + ci];
                                         pBatches.push_back(b);
                                     }
-                                    if (BakeSgLightmapChunks(
+                                    if (::tour::BakeSgLightmapChunks(
                                             traceScene,
                                             args.lmLobes,
-                                            std::span<const SgLightmapChunkBatch>(pBatches),
+                                            std::span<const ::tour::SgLightmapChunkBatch>(pBatches),
                                             pcfg,
                                             lstats,
                                             [](const char* line) { tool::out() << line; })) {
                                         if (args.lmStitch) {
                                             uint64_t stitched = 0;
                                             std::string serr;
-                                            if (!StitchSgLightmapSeams(
-                                                    std::span<const SgLightmapChunkBatch>(pBatches),
+                                            if (!::tour::StitchSgLightmapSeams(
+                                                    std::span<const ::tour::SgLightmapChunkBatch>(pBatches),
                                                     0.5f,
                                                     &stitched,
                                                     serr))
@@ -5906,7 +5906,7 @@ int Run(const CookArgs& c) {
                                         // stamp (world-space both sides).
                                         uint32_t okMeshes = 0;
                                         for (LmWork& w : work) {
-                                            smvk::MeshData* realUp = const_cast<smvk::MeshData*>(
+                                            tour::MeshData* realUp = const_cast<tour::MeshData*>(
                                                 cluster->GetRetainedUpload(w.handle));
                                             if (!realUp || realUp->vertices.empty() ||
                                                 realUp->indices.empty())
@@ -5914,17 +5914,17 @@ int Run(const CookArgs& c) {
                                             const glm::mat4& g =
                                                 cluster->m_hierarchy.globalTransform[w.node];
                                             const glm::mat3 g3(g);
-                                            smvk::MeshData worldTgt;
+                                            tour::MeshData worldTgt;
                                             worldTgt.vertices = realUp->vertices;
                                             worldTgt.indices = realUp->indices;
-                                            for (smvk::MeshVertex& v : worldTgt.vertices) {
+                                            for (tour::MeshVertex& v : worldTgt.vertices) {
                                                 v.pos = glm::vec3(g * glm::vec4(v.pos, 1.0f));
                                                 v.normal = glm::normalize(g3 * v.normal);
                                             }
-                                            SgLightmapChartResult xfer;
+                                            ::tour::SgLightmapChartResult xfer;
                                             std::string terr;
-                                            SgLightmapTransferStats tstat;
-                                            if (!TransferLightmapCharts(proxyUp,
+                                            ::tour::SgLightmapTransferStats tstat;
+                                            if (!::tour::TransferLightmapCharts(proxyUp,
                                                                         proxyChart,
                                                                         worldTgt,
                                                                         xfer,
@@ -5953,7 +5953,7 @@ int Run(const CookArgs& c) {
                                                 ("proxy node " + std::to_string(w.node)).c_str(),
                                                 true);
                                             lmTexelStamped.insert(w.handle.index());
-                                            if (smvk::StaticMesh* m =
+                                            if (tour::StaticMesh* m =
                                                     cluster->staticMeshes.get(w.handle)) {
                                                 m->lmChunk = lobes;
                                                 m->lmChartXforms = std::move(xforms);
@@ -6040,7 +6040,7 @@ int Run(const CookArgs& c) {
                     const auto h = cluster->FindMeshByUri(smvk::StringViewT(lit->second));
                     if (!h.has_value() || !h->valid())
                         continue;
-                    const smvk::MeshData* up = cluster->GetRetainedUpload(*h);
+                    const tour::MeshData* up = cluster->GetRetainedUpload(*h);
                     if (!up || up->vertices.empty() || up->indices.empty())
                         continue;
                     w.transfer.push_back(*h);
@@ -6073,17 +6073,17 @@ int Run(const CookArgs& c) {
             // Fixed atlas width, rounded to the BC6H 4-texel block
             // multiple (the atlas IS the GPU texture).
             const uint32_t atlasW = (std::max<uint32_t>(args.lmAtlasWidth, 256) + 3u) & ~3u;
-            SgLightmapXatlasOptions xopts;
+            ::tour::SgLightmapXatlasOptions xopts;
             xopts.gutterTexels = lmGutter;
             // Layout-first: convergence probes pack + shrink only
             // (rects decide fit). The winning level is rasterized once
             // below, before the expensive GI bake consumes its texels.
             xopts.deferTexelRaster = true;
             auto buildXinputs = [&]() {
-                std::vector<SgLightmapXatlasMeshInput> ins;
+                std::vector<::tour::SgLightmapXatlasMeshInput> ins;
                 ins.reserve(work.size());
                 for (const LmWork& w : work) {
-                    SgLightmapXatlasMeshInput in;
+                    ::tour::SgLightmapXatlasMeshInput in;
                     // Chart source is always the mesh's own upload
                     // (LOD0); siblings transfer below.
                     in.upload = cluster->GetRetainedUpload(w.handle);
@@ -6093,14 +6093,14 @@ int Run(const CookArgs& c) {
                 }
                 return ins;
             };
-            auto xatlasTexelsOf = [](const SgLightmapXatlasLevel& lv, size_t mi) {
+            auto xatlasTexelsOf = [](const ::tour::SgLightmapXatlasLevel& lv, size_t mi) {
                 uint64_t t = 0;
                 if (mi < lv.meshes.size())
                     for (const auto& ch : lv.meshes[mi].chart.charts)
                         t += uint64_t(ch.width) * ch.height;
                 return t;
             };
-            auto xatlasDropUnchartable = [&](SgLightmapXatlasLevel& lv) {
+            auto xatlasDropUnchartable = [&](::tour::SgLightmapXatlasLevel& lv) {
                 for (size_t i = 0; i < lv.meshes.size();) {
                     if (!lv.meshes[i].ok) {
                         tool::err()
@@ -6113,36 +6113,36 @@ int Run(const CookArgs& c) {
                     }
                 }
             };
-            auto xatlasProbeFits = [&](SgLightmapXatlasLevel& lv) {
+            auto xatlasProbeFits = [&](::tour::SgLightmapXatlasLevel& lv) {
                 // Stacks the probe level into a scratch atlas: the fixed
                 // width cap + the height cap decide fit (Append rejects
                 // wider charts and reports height overflow itself).
-                SgLightmapAtlas probe;
+                ::tour::SgLightmapAtlas probe;
                 std::vector<uint32_t> keys;
                 keys.reserve(work.size());
                 for (const LmWork& w : work)
                     keys.push_back(w.node);
                 std::vector<uint32_t> dummy;
                 std::string aerr;
-                return AppendXatlasLevelToAtlas(
+                return ::tour::AppendXatlasLevelToAtlas(
                     probe, lv, keys, args.lmLobes, atlasW, kMaxAtlasH, dummy, aerr);
             };
             uint32_t round = 0;
             float fitDensity = 0.0f;         // best (highest) fitting so far
             float failDensity = baseDensity; // lowest failure
-            SgLightmapXatlasLevel bestLevel;
+            ::tour::SgLightmapXatlasLevel bestLevel;
             // Repack failures split by class: Infeasible (near-capacity
             // job) converges the density down; InternalError (the whole
             // sep-inflated job under HALF the atlas area with no
             // placement) is a packer deficiency — abort the cook loudly
             // instead of converging into the ground to route around it.
             bool repackBug = false;
-            auto repackOrAbort = [&](SgLightmapXatlasLevel& lv, const char* where) {
+            auto repackOrAbort = [&](::tour::SgLightmapXatlasLevel& lv, const char* where) {
                 std::string xerr;
-                const RepackStatus rs = RepackXatlasLevel(lv, atlasW, kMaxAtlasH, xerr);
-                if (rs == RepackStatus::Ok)
+                const ::tour::RepackStatus rs = ::tour::RepackXatlasLevel(lv, atlasW, kMaxAtlasH, xerr);
+                if (rs == ::tour::RepackStatus::Ok)
                     return true;
-                if (rs == RepackStatus::InternalError) {
+                if (rs == ::tour::RepackStatus::InternalError) {
                     tool::err() << "[LM] repack internal error at " << where << ": " << xerr
                                 << "\n[LM] this is a packer bug - please report;"
                                    " aborting instead of converging around it\n"
@@ -6157,9 +6157,9 @@ int Run(const CookArgs& c) {
                 // The convergence search speaks world texels/m; the
                 // engine option is meters-per-texel (converted inside).
                 xopts.metersPerTexel = 1.0f / std::max(worldDensity, 1e-3f);
-                SgLightmapXatlasLevel lv;
+                ::tour::SgLightmapXatlasLevel lv;
                 std::string xerr;
-                if (!GenerateLightmapChartsXatlas(buildXinputs(), xopts, lv, xerr)) {
+                if (!::tour::GenerateLightmapChartsXatlas(buildXinputs(), xopts, lv, xerr)) {
                     tool::err() << "  [LM] xatlas probe " << worldDensity
                                 << " texels/m failed: " << xerr << "\n"
                                 << std::flush;
@@ -6217,7 +6217,7 @@ int Run(const CookArgs& c) {
                     // texel-hungry mesh per round until the pack fits.
                     xopts.metersPerTexel = 1.0f;
                     std::string xerr;
-                    if (!GenerateLightmapChartsXatlas(buildXinputs(), xopts, bestLevel, xerr)) {
+                    if (!::tour::GenerateLightmapChartsXatlas(buildXinputs(), xopts, bestLevel, xerr)) {
                         tool::err() << "[LM] atlas overflow (" << xerr
                                     << "; raise --lm-meters-per-texel, --lm-atlas-width"
                                     << " or --lm-max-height)\n";
@@ -6286,28 +6286,28 @@ int Run(const CookArgs& c) {
             // and hand charts to the bake.
             {
                 std::string rerr;
-                if (!RasterizeLightmapPackTexels(buildXinputs(), bestLevel, lmGutter, rerr)) {
+                if (!::tour::RasterizeLightmapPackTexels(buildXinputs(), bestLevel, lmGutter, rerr)) {
                     tool::err() << "[LM] winning level rasterize failed: " << rerr << "\n";
                     return 1;
                 }
                 std::string overlapErr;
-                if (!CheckXatlasLevelRectsForOverlap(bestLevel, &overlapErr)) {
+                if (!::tour::CheckXatlasLevelRectsForOverlap(bestLevel, &overlapErr)) {
                     tool::err() << "[LM] winning level rect overlap: " << overlapErr << "\n";
                     return 1;
                 }
-                atlas = SgLightmapAtlas{};
+                atlas = ::tour::SgLightmapAtlas{};
                 std::vector<uint32_t> keys;
                 keys.reserve(work.size());
                 for (const LmWork& w : work)
                     keys.push_back(w.node);
                 std::vector<uint32_t> bases;
                 std::string aerr;
-                if (!AppendXatlasLevelToAtlas(
+                if (!::tour::AppendXatlasLevelToAtlas(
                         atlas, bestLevel, keys, args.lmLobes, atlasW, kMaxAtlasH, bases, aerr)) {
                     tool::err() << "[LM] atlas convergence regressed: " << aerr << "\n";
                     return 1;
                 }
-                if (!CheckAtlasChunksForOverlap(atlas, &overlapErr)) {
+                if (!::tour::CheckAtlasChunksForOverlap(atlas, &overlapErr)) {
                     tool::err() << "[LM] atlas chunk overlap after Append: " << overlapErr << "\n";
                     return 1;
                 }
@@ -6348,15 +6348,15 @@ int Run(const CookArgs& c) {
         // Bake every chart (LEGACY per-mesh path; skipped when the proxy
         // baked above). Shared-pool batch, then stamp into the uploads.
         if (!proxyBaked) {
-            SgLightmapBakeConfig lcfg{};
+            ::tour::SgLightmapBakeConfig lcfg{};
             lcfg.raysPerTexel = std::max<uint32_t>(args.lmRays, 16);
             lcfg.maxBounces = std::min<uint32_t>(std::max<uint32_t>(args.lmBounces, 1), 8);
             lcfg.lobeRelError = std::max(args.lmLobeRelErr, 0.0f);
             {
-                // World-space texels per chart (chart positions are
+                // ::tour::World-space texels per chart (chart positions are
                 // node-local; the trace scene is world-space).
-                std::vector<std::vector<SgLightmapTexel>> chartTexels;
-                std::vector<SgLightmapChunkBatch> batches;
+                std::vector<std::vector<::tour::SgLightmapTexel>> chartTexels;
+                std::vector<::tour::SgLightmapChunkBatch> batches;
                 chartTexels.reserve(atlas.chunks.size());
                 batches.reserve(atlas.chunks.size());
                 for (const LmWork& w : work) {
@@ -6364,15 +6364,15 @@ int Run(const CookArgs& c) {
                     const glm::mat3 g3(g);
                     for (uint32_t ci = 0; ci < w.chart.charts.size(); ++ci) {
                         const auto& ch = w.chart.charts[ci];
-                        std::vector<SgLightmapTexel>& tx = chartTexels.emplace_back();
+                        std::vector<::tour::SgLightmapTexel>& tx = chartTexels.emplace_back();
                         tx.reserve(ch.texels.size());
-                        for (const SgLightmapTexel& t : ch.texels) {
-                            SgLightmapTexel wt = t;
+                        for (const ::tour::SgLightmapTexel& t : ch.texels) {
+                            ::tour::SgLightmapTexel wt = t;
                             wt.position = glm::vec3(g * glm::vec4(t.position, 1.0f));
                             wt.normal = glm::normalize(g3 * t.normal);
                             tx.push_back(wt);
                         }
-                        SgLightmapChunkBatch b{};
+                        ::tour::SgLightmapChunkBatch b{};
                         b.payload = &atlas.payloads[w.chunkBase + ci];
                         b.texels = &tx;
                         // Per-mesh lobe selection: chunks group by meshKey and
@@ -6384,9 +6384,9 @@ int Run(const CookArgs& c) {
                         batches.push_back(b);
                     }
                 }
-                if (!BakeSgLightmapChunks(traceScene,
+                if (!::tour::BakeSgLightmapChunks(traceScene,
                                           args.lmLobes,
-                                          std::span<const SgLightmapChunkBatch>(batches),
+                                          std::span<const ::tour::SgLightmapChunkBatch>(batches),
                                           lcfg,
                                           lstats,
                                           [](const char* line) { tool::out() << line; })) {
@@ -6400,7 +6400,7 @@ int Run(const CookArgs& c) {
                 if (args.lmStitch) {
                     uint64_t stitched = 0;
                     std::string serr;
-                    if (!StitchSgLightmapSeams(std::span<const SgLightmapChunkBatch>(batches),
+                    if (!::tour::StitchSgLightmapSeams(std::span<const ::tour::SgLightmapChunkBatch>(batches),
                                                0.5f,
                                                &stitched,
                                                serr)) {
@@ -6423,8 +6423,8 @@ int Run(const CookArgs& c) {
                 // per-corner chart-uv + chart-id stamping, seam-correct (see
                 // StampLightmapUvs) — with texel-space transforms (the
                 // normalize pass below finishes the job).
-                smvk::MeshData* srcUpload =
-                    const_cast<smvk::MeshData*>(cluster->GetRetainedUpload(w.handle));
+                tour::MeshData* srcUpload =
+                    const_cast<tour::MeshData*>(cluster->GetRetainedUpload(w.handle));
                 const size_t srcTris = srcUpload ? srcUpload->indices.size() / 3 : 0;
                 if (!srcUpload || w.chart.triChart.size() != srcTris) {
                     tool::err() << "[LM] triangle count mismatch for node " << w.node
@@ -6457,33 +6457,33 @@ int Run(const CookArgs& c) {
                 // the per-mesh selection wrote them all); 0xFFFFFFFF = no
                 // lightmap stays the pak default. The per-chart atlas
                 // transforms ride the mesh for the shader unpack.
-                if (smvk::StaticMesh* m = cluster->staticMeshes.get(w.handle)) {
+                if (tour::StaticMesh* m = cluster->staticMeshes.get(w.handle)) {
                     m->lmChunk = lobes;
                     m->lmChartXforms = std::move(xforms);
                 }
                 // Frostbite UV transfer: every sibling level inherits the
                 // LOD0 atlas layout through closest-point projection onto
-                // the charted base upload (TransferLightmapCharts). All
+                // the charted base upload (::tour::TransferLightmapCharts). All
                 // levels sample the same rects: no per-level bakes, no
                 // LOD-switch re-lighting. Failure keeps the level's
                 // inherited chart uvs (uncharted triangle semantics) and the
                 // shared lobe count.
-                for (const smvk::WorldPageStaticMeshHandle th : w.transfer) {
-                    smvk::MeshData* up =
-                        const_cast<smvk::MeshData*>(cluster->GetRetainedUpload(th));
+                for (const tour::WorldPageStaticMeshHandle th : w.transfer) {
+                    tour::MeshData* up =
+                        const_cast<tour::MeshData*>(cluster->GetRetainedUpload(th));
                     if (!up || up->vertices.empty() || up->indices.empty()) {
-                        if (smvk::StaticMesh* m = cluster->staticMeshes.get(th))
+                        if (tour::StaticMesh* m = cluster->staticMeshes.get(th))
                             m->lmChunk = lobes;
                         continue;
                     }
-                    SgLightmapChartResult xfer;
+                    ::tour::SgLightmapChartResult xfer;
                     std::string terr;
-                    SgLightmapTransferStats tstat;
-                    if (!TransferLightmapCharts(*srcUpload, w.chart, *up, xfer, terr, &tstat)) {
+                    ::tour::SgLightmapTransferStats tstat;
+                    if (!::tour::TransferLightmapCharts(*srcUpload, w.chart, *up, xfer, terr, &tstat)) {
                         tool::err() << "  [LM] transfer failed node " << w.node << " pool "
                                     << th.index() << ": " << terr << " (inherited chart uvs)\n"
                                     << std::flush;
-                        if (smvk::StaticMesh* m = cluster->staticMeshes.get(th))
+                        if (tour::StaticMesh* m = cluster->staticMeshes.get(th))
                             m->lmChunk = lobes;
                         continue;
                     }
@@ -6516,7 +6516,7 @@ int Run(const CookArgs& c) {
                         tool::err() << "  [LM] transfer stamp node " << w.node << " pool "
                                     << th.index() << ": uncharted=" << unch << "\n"
                                     << std::flush;
-                    if (smvk::StaticMesh* m = cluster->staticMeshes.get(th)) {
+                    if (tour::StaticMesh* m = cluster->staticMeshes.get(th)) {
                         m->lmChunk = lobesT;
                         m->lmChartXforms = std::move(xferXforms);
                     }
@@ -6542,10 +6542,10 @@ int Run(const CookArgs& c) {
             std::vector<uint32_t> order(lmTexelStamped.begin(), lmTexelStamped.end());
             std::sort(order.begin(), order.end());
             for (uint32_t meshIdx : order) {
-                const smvk::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(meshIdx);
+                const tour::WorldPageStaticMeshHandle h = cluster->staticMeshes.getHandle(meshIdx);
                 if (!h.valid())
                     continue;
-                if (smvk::StaticMesh* m = cluster->staticMeshes.get(h)) {
+                if (tour::StaticMesh* m = cluster->staticMeshes.get(h)) {
                     for (glm::vec4& xf : m->lmChartXforms) {
                         xf.x /= dims.x;
                         xf.y /= dims.y;
@@ -6574,24 +6574,24 @@ int Run(const CookArgs& c) {
             std::string werr;
             // Payload compression (default bc6hopt): BC6H blocks with the
             // Frostbite invalid-texel prefill. Atlas dims are 4-aligned by
-            // construction (AppendXatlasLevelToAtlas rounds the height,
+            // construction (::tour::AppendXatlasLevelToAtlas rounds the height,
             // the width cap is a power of two); WriteFile serializes the
             // blocks as sglm v3.
-            if (args.lmCompress != SgLightmapCompression::Uncompressed) {
+            if (args.lmCompress != ::tour::SgLightmapCompression::Uncompressed) {
                 const auto bcT0 = std::chrono::steady_clock::now();
-                if (!atlas.CompressToBc6h(args.lmCompress == SgLightmapCompression::Bc6HOpt,
+                if (!atlas.CompressToBc6h(args.lmCompress == ::tour::SgLightmapCompression::Bc6HOpt,
                                           werr)) {
                     tool::err() << "[LM] bc6h compression failed: " << werr << std::endl;
                     return 1;
                 }
                 const size_t rawBytes =
-                    size_t(atlas.width) * atlas.height * kLightmapLayerCount * 8;
+                    size_t(atlas.width) * atlas.height * ::tour::kLightmapLayerCount * 8;
                 const double bcSecs =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - bcT0).count();
                 tool::err() << "  [LM] bc6h: " << atlas.bc6hLobes << " lobe image(s), "
                             << (atlas.GpuBytes() / (1024 * 1024)) << " MiB gpu vs "
                             << (rawBytes / (1024 * 1024)) << " MiB raw ("
-                            << (args.lmCompress == SgLightmapCompression::Bc6HOpt ? "opt prefill"
+                            << (args.lmCompress == ::tour::SgLightmapCompression::Bc6HOpt ? "opt prefill"
                                                                                   : "plain")
                             << ", " << bcSecs << "s)\n"
                             << std::flush;
@@ -6702,7 +6702,7 @@ int Run(const CookArgs& c) {
                     std::vector<uint32_t> ownerChart(atlas.chunks.size(), 0);
                     std::vector<uint32_t> chartTris(atlas.chunks.size(), 0);
                     for (size_t i = 0; i < work.size(); ++i) {
-                        const SgLightmapChartResult& cr = work[i].chart;
+                        const ::tour::SgLightmapChartResult& cr = work[i].chart;
                         std::vector<uint32_t> tris(cr.charts.size(), 0);
                         for (uint32_t t : cr.triChart)
                             if (t < tris.size())
@@ -6719,8 +6719,8 @@ int Run(const CookArgs& c) {
                     // texel-density variance within and across meshes.
                     std::vector<double> chartArea(atlas.chunks.size(), 0.0);
                     for (size_t i = 0; i < work.size(); ++i) {
-                        const SgLightmapChartResult& cr = work[i].chart;
-                        const smvk::MeshData* up = cluster->GetRetainedUpload(work[i].handle);
+                        const ::tour::SgLightmapChartResult& cr = work[i].chart;
+                        const tour::MeshData* up = cluster->GetRetainedUpload(work[i].handle);
                         if (!up || up->indices.size() < 3)
                             continue;
                         const glm::mat4& g = cluster->m_hierarchy.globalTransform[work[i].node];
@@ -6749,7 +6749,7 @@ int Run(const CookArgs& c) {
                         }
                     }
                     auto line = [&](uint32_t ci) {
-                        const SgLightmapChunk& c = atlas.chunks[ci];
+                        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
                         const glm::vec2 o = atlas.AtlasTexel(ci, gw, glm::vec2(0.0f, 0.0f));
                         const glm::vec2 e = atlas.AtlasTexel(ci, gw, glm::vec2(1.0f, 1.0f));
                         const size_t texels =
@@ -6786,11 +6786,11 @@ int Run(const CookArgs& c) {
                     });
                     auto texelSet = [&](uint32_t ci) {
                         std::unordered_set<uint64_t> set;
-                        const SgLightmapChunk& c = atlas.chunks[ci];
+                        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
                         const uint32_t mi = ownerMesh[ci];
                         if (mi >= work.size())
                             return set;
-                        for (const SgLightmapTexel& t :
+                        for (const ::tour::SgLightmapTexel& t :
                              work[mi].chart.charts[ownerChart[ci]].texels) {
                             const int tx = int(c.rectMin[0]) + int(t.uv.x);
                             const int ty = int(c.rectMin[1]) + int(t.uv.y);
@@ -6800,7 +6800,7 @@ int Run(const CookArgs& c) {
                     };
                     std::vector<uint32_t> active;
                     for (uint32_t ci : byY) {
-                        const SgLightmapChunk& c = atlas.chunks[ci];
+                        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
                         active.erase(std::remove_if(active.begin(),
                                                     active.end(),
                                                     [&](uint32_t a) {
@@ -6809,7 +6809,7 @@ int Run(const CookArgs& c) {
                                                     }),
                                      active.end());
                         for (uint32_t a : active) {
-                            const SgLightmapChunk& s = atlas.chunks[a];
+                            const ::tour::SgLightmapChunk& s = atlas.chunks[a];
                             if (!(s.rectMin[0] < c.rectMax[0] && c.rectMin[0] < s.rectMax[0]))
                                 continue;
                             ++ringPairs;
@@ -6826,8 +6826,8 @@ int Run(const CookArgs& c) {
                                 const std::unordered_set<uint64_t> aSet = texelSet(a);
                                 const uint32_t mi = ownerMesh[ci];
                                 if (mi < work.size()) {
-                                    const SgLightmapChunk& cc = atlas.chunks[ci];
-                                    for (const SgLightmapTexel& t :
+                                    const ::tour::SgLightmapChunk& cc = atlas.chunks[ci];
+                                    for (const ::tour::SgLightmapTexel& t :
                                          work[mi].chart.charts[ownerChart[ci]].texels) {
                                         const int tx = int(cc.rectMin[0]) + int(t.uv.x);
                                         const int ty = int(cc.rectMin[1]) + int(t.uv.y);
@@ -6906,7 +6906,7 @@ int Run(const CookArgs& c) {
             // Name the atlas inside the (single) cooked cluster so the
             // runtime resolves gi/<name>.sglm from the pak, not the id.
             // The name is the scene stem (stable, like the payload path).
-            cluster->RegisterGiBinding(smvk::GiBinding::Kind::Lightmap, sceneId);
+            cluster->RegisterGiBinding(tour::GiBinding::Kind::Lightmap, sceneId);
         }
         // Lobe selection diagnostics: per mesh, the candidate counts'
         // relative irradiance errors and the kept count. "Nothing passed"
@@ -6928,7 +6928,7 @@ int Run(const CookArgs& c) {
         // areas keep 9-12).
         {
             uint32_t lobes5 = 0, lobes6 = 0, lobes9 = 0, lobes12 = 0;
-            for (const SgLightmapChunk& c : atlas.chunks) {
+            for (const ::tour::SgLightmapChunk& c : atlas.chunks) {
                 if (c.lobeCount == 5)
                     ++lobes5;
                 else if (c.lobeCount == 6)
@@ -6991,7 +6991,7 @@ int Run(const CookArgs& c) {
     if (haveTour && !cluster->m_hierarchy.giCapturesSource.empty()) {
         std::string serr;
         std::vector<std::string> superseded;
-        if (!smvk::tour::StampGiAssets(tour,
+        if (!tour::StampGiAssets(tour,
                                        cluster->m_hierarchy,
                                        createdGiVolumes,
                                        &serr,
@@ -7001,7 +7001,7 @@ int Run(const CookArgs& c) {
             return 1;
         }
         std::string saveErr;
-        if (!smvk::tour::SaveTour(args.tour, tour, saveErr)) {
+        if (!tour::SaveTour(args.tour, tour, saveErr)) {
             tool::err() << "Tour re-save failed: " << saveErr << std::endl;
             return 1;
         }
@@ -7087,15 +7087,15 @@ int Run(const CookArgs& c) {
         uint32_t degenerate = 0;
         uint32_t splitsSum = 0;
         for (auto& sc : scenePages) {
-            smvk::WorldPage& c = *sc;
+            tour::WorldPage& c = *sc;
             std::unordered_set<uint32_t> seen;
             seen.reserve(c.m_hierarchy.tables.meshes.size() * 2);
             for (const ::tour::MeshRow& row : c.m_hierarchy.tables.meshes) {
                 const uint32_t meshIdx = row.mesh;
                 if (!seen.insert(meshIdx).second)
                     continue; // still-shared mesh: one meshlet set per upload
-                const smvk::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(meshIdx);
-                const smvk::MeshData* up = c.GetRetainedUpload(h);
+                const tour::WorldPageStaticMeshHandle h = c.staticMeshes.getHandle(meshIdx);
+                const tour::MeshData* up = c.GetRetainedUpload(h);
                 if (!h.valid() || !up || up->vertices.empty() || up->indices.empty())
                     continue;
                 const auto uri = c.GetMeshUri(h);
@@ -7141,7 +7141,7 @@ int Run(const CookArgs& c) {
                 const auto h = c.FindMeshByUri(uri);
                 if (!h.has_value() || !h->valid())
                     continue;
-                const smvk::MeshData* up = c.GetRetainedUpload(*h);
+                const tour::MeshData* up = c.GetRetainedUpload(*h);
                 if (!up || up->vertices.empty() || up->indices.empty())
                     continue;
                 smvk::CookedMeshlets cooked;

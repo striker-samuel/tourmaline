@@ -459,7 +459,7 @@ int RunPakApp(PakAppConfig cfg) {
         }
         tour::SetLodPageSource([pagers](const char* uri) -> std::optional<tour::LodPagePin> {
             for (const std::shared_ptr<smvk::PakPager>& p : *pagers) {
-                const smvk::PakTocEntry* e = p->Reader().Find(smvk::PakAssetKind::Mesh, uri);
+                const tour::PakTocEntry* e = p->Reader().Find(tour::PakAssetKind::Mesh, uri);
                 if (!e)
                     continue;
                 std::string rerr;
@@ -603,14 +603,14 @@ int RunPakApp(PakAppConfig cfg) {
             // single-pak, index-based path.
             tour::LinearPtr<tour::World> world;
             std::string packedShapePlacements;
-            std::shared_ptr<smvk::PakBackend> envPageBackend;
+            std::shared_ptr<tour::PakBackend> envPageBackend;
             std::string envPakPath;
             std::string envSceneName;
             auto captureShapePlacements = [&](const PakPreload& preload) {
                 if (!preload.backend)
                     return true; // loader reports this failure
                 const auto* e = preload.backend->Reader().Find(
-                    smvk::PakAssetKind::ShapePlacements, tour::kShapePlacementsPakPath);
+                    tour::PakAssetKind::ShapePlacements, tour::kShapePlacementsPakPath);
                 if (!e)
                     return true; // legacy scene without shape instances
                 try {
@@ -710,23 +710,23 @@ int RunPakApp(PakAppConfig cfg) {
             // first independently seekable fetch.
             if (world && envPageBackend && !envSceneName.empty()) {
                 const auto envWorld = tour::SceneWorldId(envSceneName);
-                const smvk::PakReader& metadataReader = envPageBackend->Reader();
-                if (metadataReader.Find(smvk::PakAssetKind::EnvTile,
+                const tour::PakReader& metadataReader = envPageBackend->Reader();
+                if (metadataReader.Find(tour::PakAssetKind::EnvTile,
                                         tour::EnvManifestPath(envWorld))) {
                     // Use a separate FILE-BACKED pak reader for streaming
                     // (SMP8 positional reads + CRC); unlike the preload
                     // backend, it does not retain the entire pak image.
-                    std::shared_ptr<smvk::PakReader> pagePak;
+                    std::shared_ptr<tour::PakReader> pagePak;
                     if (!envPakPath.empty()) {
                         std::string openError;
-                        auto filePak = smvk::PakReader::OpenFile(envPakPath, openError);
+                        auto filePak = tour::PakReader::OpenFile(envPakPath, openError);
                         if (!filePak) {
                             std::cerr << "[EnvTiles] page reader failed: " << openError << "\n";
                             return nullptr;
                         }
-                        pagePak = std::make_shared<smvk::PakReader>(std::move(*filePak));
+                        pagePak = std::make_shared<tour::PakReader>(std::move(*filePak));
                     }
-                    const smvk::PakReader& reader = pagePak ? *pagePak : metadataReader;
+                    const tour::PakReader& reader = pagePak ? *pagePak : metadataReader;
                     tour::Manifest cooked{};
                     if (!tour::ReadEnvManifest(reader, envWorld, cooked)) {
                         std::cerr << "[EnvTiles] invalid cooked manifest for '" << envSceneName
@@ -754,7 +754,7 @@ int RunPakApp(PakAppConfig cfg) {
                         if (x < 0 || z < 0 || x >= dimX || z >= dimZ)
                             return false;
                         const bool required = present[size_t(z) * dimX + size_t(x)] != 0;
-                        const smvk::PakReader& pak = pagePak ? *pagePak : backend->Reader();
+                        const tour::PakReader& pak = pagePak ? *pagePak : backend->Reader();
                         return tour::ReadEnvPage(pak, envWorld, key, count, required, ids);
                     };
                     if (!rendererRaw->InstallCookedEnvironment(
@@ -1075,14 +1075,14 @@ int RunPakApp(PakAppConfig cfg) {
         // force-disables both (the per-flip GPU submits break RenderDoc
         // captures) and wins over --use_optick[_gpu] if both are given.
         if (cfg.cli.capture) {
-            smvk::profiler::SetEnabled(false);
-            smvk::profiler::SetGpuEnabled(false);
+            tour::profiler::SetEnabled(false);
+            tour::profiler::SetGpuEnabled(false);
             std::cerr << "[Capture] Optick off (CPU + GPU): per-flip submits"
                          " would break the capture\n";
         } else {
-            smvk::profiler::SetEnabled(cfg.cli.useOptick);
+            tour::profiler::SetEnabled(cfg.cli.useOptick);
             if (cfg.cli.useOptickGpu)
-                smvk::profiler::SetGpuEnabled(true);
+                tour::profiler::SetGpuEnabled(true);
         }
         // EXCEPTION-SAFE LIFECYCLE: everything from the element construction
         // through the pump is inside the try. App::Run() shuts down on its

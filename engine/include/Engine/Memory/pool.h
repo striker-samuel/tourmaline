@@ -126,12 +126,12 @@ template <typename HandleType> class Holder final {
 // single place to resize. Aliased here so existing pool.h call sites
 // (CurrentPoolShard, RegisterPoolShard, ShardedPool, ThreadPool caps)
 // keep working unchanged.
-static_assert(mem::config::kNumPoolShards >= 2 && mem::config::kNumPoolShards <= 32,
+static_assert(::tour::config::kNumPoolShards >= 2 && ::tour::config::kNumPoolShards <= 32,
               "the lease mask is a 32-bit bitset over shards");
-inline constexpr uint32_t kNumPoolShards = mem::config::kNumPoolShards;
-inline constexpr uint32_t kShardCapacity = mem::config::kShardCapacity;
+inline constexpr uint32_t kNumPoolShards = ::tour::config::kNumPoolShards;
+inline constexpr uint32_t kShardCapacity = ::tour::config::kShardCapacity;
 inline constexpr uint32_t kShardedMaxSize =
-    mem::config::kShardedMaxSize; // 8192, matches old Pool::kMaxSize
+    ::tour::config::kShardedMaxSize; // 8192, matches old Pool::kMaxSize
 
 // The bindless-budget contract (kShardedMaxSize <= smvk::limits::
 // MaxTextures) is asserted at the pool/descriptor INTEGRATION site
@@ -159,7 +159,7 @@ inline void SetCurrentPoolShard(uint32_t shard) noexcept {
 // so lease order is deterministic under no contention). Lock-free:
 // CAS on the lease mask. kNoShardLease when every shard is leased.
 inline uint32_t AcquirePoolShardLease() noexcept {
-    constexpr uint32_t kAllMask = (1u << mem::config::kNumPoolShards) - 1u;
+    constexpr uint32_t kAllMask = (1u << ::tour::config::kNumPoolShards) - 1u;
     uint32_t leased = g_poolShardLeases.load(std::memory_order_relaxed);
     for (;;) {
         const uint32_t candidates = ~leased & kAllMask & ~1u;
@@ -194,7 +194,7 @@ inline uint32_t RegisterPoolShard() noexcept {
         std::fprintf(stderr,
                      "[Pool] WARNING: all %u pool shards leased (>%u worker threads"
                      " live); this thread falls back to SHARD 0 — serialize pool"
-                     " access externally or raise mem::config::kNumPoolShards\n",
+                     " access externally or raise ::tour::config::kNumPoolShards\n",
                      kNumPoolShards,
                      kNumPoolShards - 1);
         shard = 0;

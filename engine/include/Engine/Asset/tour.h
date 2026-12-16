@@ -83,7 +83,6 @@ namespace tour {
 struct WorldPage;
 }
 namespace smvk {
-using ::tour::WorldPage;
 } // namespace smvk
 
 // (namespace/RHI boundary audit) the old GLOBAL `struct Scene;` fwd is
@@ -848,10 +847,9 @@ bool ExportSettingsFromDoc(const Doc& doc,
 
 // COMPAT (the namespace/RHI boundary audit, todo item 8.4): the .tour
 // document model is ENGINE-OWNED and lives in tour::asset. The
-// namespace ALIAS keeps every existing smvk::tour:: spelling resolving
+// namespace ALIAS keeps every existing tour:: spelling resolving
 // (a true alias - no per-name enumeration needed); retire it as call
 // sites move. THE NAME COLLISION DISSOLVES: unqualified tour:: inside
 // namespace smvk no longer finds a sibling tour namespace here.
 namespace smvk {
-namespace tour = ::tour;
 }

@@ -89,10 +89,10 @@ inline void ChartColor(uint32_t chartId, uint8_t out[3]) {
 
 } // namespace
 
-bool WriteLightmapAtlasPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapAtlasPng(const tour::SgLightmapAtlas& atlas,
                            const std::string& path,
                            std::string& err) {
-    using namespace smvk::gi;
+    using namespace tour;
     if (atlas.width == 0 || atlas.height == 0 || atlas.chunks.empty()) {
         err = "empty atlas";
         return false;
@@ -107,9 +107,9 @@ bool WriteLightmapAtlasPng(const smvk::gi::SgLightmapAtlas& atlas,
 
     size_t skipped = 0;
     for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
-        const SgLightmapChunk& c = atlas.chunks[ci];
-        const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
-        const uint32_t n = std::min<uint32_t>(c.lobeCount, kLightmapMaxLobes);
+        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+        const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+        const uint32_t n = std::min<uint32_t>(c.lobeCount, ::tour::kLightmapMaxLobes);
         const int ox = int(c.rectMin[0]);
         const int oy = int(c.rectMin[1]);
         if (n == 0 || p.width == 0 || p.height == 0 || ox < 0 || oy < 0 ||
@@ -141,11 +141,11 @@ bool WriteLightmapAtlasPng(const smvk::gi::SgLightmapAtlas& atlas,
     return true;
 }
 
-bool WriteLightmapChartsPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapChartsPng(const tour::SgLightmapAtlas& atlas,
                             uint32_t margin,
                             const std::string& path,
                             std::string& err) {
-    using namespace smvk::gi;
+    using namespace tour;
     if (atlas.width == 0 || atlas.height == 0 || atlas.chunks.empty()) {
         err = "empty atlas";
         return false;
@@ -155,8 +155,8 @@ bool WriteLightmapChartsPng(const smvk::gi::SgLightmapAtlas& atlas,
     std::vector<uint8_t> px(size_t(w) * h * 4, 0); // separator = black
     size_t skipped = 0;
     for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
-        const SgLightmapChunk& c = atlas.chunks[ci];
-        const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+        const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
         const int ox = int(c.rectMin[0]);
         const int oy = int(c.rectMin[1]);
         if (p.width == 0 || p.height == 0 || ox < 0 || oy < 0 || ox + int(p.width) > int(w) ||
@@ -198,7 +198,7 @@ bool WriteLightmapChartsPng(const smvk::gi::SgLightmapAtlas& atlas,
 }
 
 // IEEE 754 half -> float (BC6H decode path: the blocks hold half
-// patterns; UnpackHalf lives in the engine's anonymous namespace, so
+// patterns; ::tour::UnpackHalf lives in the engine's anonymous namespace, so
 // this is a local mirror).
 inline float HalfToFloat(uint16_t h) {
     const uint32_t sign = uint32_t(h >> 15) << 31;
@@ -227,11 +227,11 @@ inline float HalfToFloat(uint16_t h) {
     return f;
 }
 
-bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
+bool WriteLightmapPinkPng(const tour::SgLightmapAtlas& atlas,
                           const std::vector<char>& hasBakePoints,
                           const std::string& path,
                           std::string& err) {
-    using namespace smvk::gi;
+    using namespace tour;
     if (atlas.width == 0 || atlas.height == 0 || atlas.chunks.empty()) {
         err = "empty atlas";
         return false;
@@ -244,21 +244,21 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
     // GPU samples, artifacts and all); uncompressed -> the RGBA16F
     // layer content (rect texels from the payloads, zeros elsewhere).
     std::vector<float> lm(size_t(w) * h * 3, 0.0f);
-    if (atlas.compression != SgLightmapCompression::Uncompressed) {
+    if (atlas.compression != ::tour::SgLightmapCompression::Uncompressed) {
         const size_t blockBytes = size_t(w / 4) * (h / 4) * 16;
         if (atlas.bc6hLobes < 1 || atlas.bc6hBlocks.size() < blockBytes) {
             err = "compressed atlas has no lobe-0 blocks";
             return false;
         }
         std::vector<uint16_t> halves;
-        Bc6hDecodeImage(atlas.bc6hBlocks.data(), w, h, halves);
+        ::tour::Bc6hDecodeImage(atlas.bc6hBlocks.data(), w, h, halves);
         for (size_t i = 0; i < size_t(w) * h; ++i)
             for (int ch = 0; ch < 3; ++ch)
                 lm[i * 3 + ch] = HalfToFloat(halves[i * 3 + ch]);
     } else {
         for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
-            const SgLightmapChunk& c = atlas.chunks[ci];
-            const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+            const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+            const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
             const int ox = int(c.rectMin[0]);
             const int oy = int(c.rectMin[1]);
             if (c.lobeCount == 0 || p.width == 0 || p.height == 0 || ox < 0 || oy < 0 ||
@@ -287,8 +287,8 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
     std::vector<char> inBounds(atlas.chunks.size(), 0);
     std::vector<char> isUnbaked(atlas.chunks.size(), 0);
     for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
-        const SgLightmapChunk& c = atlas.chunks[ci];
-        const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+        const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
         const int ox = int(c.rectMin[0]);
         const int oy = int(c.rectMin[1]);
         if (c.lobeCount == 0 || p.width == 0 || p.height == 0 || ox < 0 || oy < 0 ||
@@ -336,7 +336,7 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
         px[i * 4 + 2] = DisplayByte(b);
         px[i * 4 + 3] = 255;
     };
-    if (atlas.compression != SgLightmapCompression::Uncompressed) {
+    if (atlas.compression != ::tour::SgLightmapCompression::Uncompressed) {
         for (size_t i = 0; i < size_t(w) * h; ++i)
             paintTexel(i);
     } else {
@@ -346,8 +346,8 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
         for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
             if (!inBounds[ci])
                 continue;
-            const SgLightmapChunk& c = atlas.chunks[ci];
-            const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+            const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+            const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
             const int ox = int(c.rectMin[0]);
             const int oy = int(c.rectMin[1]);
             for (uint32_t y = 0; y < p.height; ++y)
@@ -360,8 +360,8 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
     for (size_t ci = 0; ci < atlas.chunks.size(); ++ci) {
         if (!inBounds[ci] || !isUnbaked[ci])
             continue;
-        const SgLightmapChunk& c = atlas.chunks[ci];
-        const SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
+        const ::tour::SgLightmapChunk& c = atlas.chunks[ci];
+        const ::tour::SgLightmapAtlas::ChunkPayload& p = atlas.payloads[ci];
         const int ox = int(c.rectMin[0]);
         const int oy = int(c.rectMin[1]);
         for (uint32_t y = 0; y < p.height; ++y) {
@@ -381,11 +381,11 @@ bool WriteLightmapPinkPng(const smvk::gi::SgLightmapAtlas& atlas,
     for (size_t i = 0; i < atlas.chunks.size(); ++i) {
         if (!inBounds[i])
             continue;
-        const SgLightmapChunk& a = atlas.chunks[i];
+        const ::tour::SgLightmapChunk& a = atlas.chunks[i];
         for (size_t j = i + 1; j < atlas.chunks.size(); ++j) {
             if (!inBounds[j])
                 continue;
-            const SgLightmapChunk& b = atlas.chunks[j];
+            const ::tour::SgLightmapChunk& b = atlas.chunks[j];
             if (!(a.rectMin[0] < b.rectMax[0] && b.rectMin[0] < a.rectMax[0] &&
                   a.rectMin[1] < b.rectMax[1] && b.rectMin[1] < a.rectMax[1]))
                 continue;

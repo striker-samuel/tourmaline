@@ -49,7 +49,7 @@ PakPager::PinnedPage& PakPager::PinnedPage::operator=(PinnedPage&& other) noexce
 
 PakPager::PakPager(std::string pakPath) : m_pakPath(std::move(pakPath)) {
     std::string err;
-    m_reader = PakReader::OpenFile(m_pakPath, err);
+    m_reader = ::tour::PakReader::OpenFile(m_pakPath, err);
     if (!m_reader) {
         m_openError = err;
         return;
@@ -82,13 +82,13 @@ PakPager::~PakPager() {
 // The read surface
 // ---------------------------------------------------------------------------
 
-PakPager::PinnedPage PakPager::Read(const PakTocEntry& entry, std::string& err) {
+PakPager::PinnedPage PakPager::Read(const ::tour::PakTocEntry& entry, std::string& err) {
     err.clear();
     Request r = ReadAsync(entry);
     return Acquire(r, err);
 }
 
-PakPager::Request PakPager::ReadAsync(const PakTocEntry& entry) {
+PakPager::Request PakPager::ReadAsync(const ::tour::PakTocEntry& entry) {
     Request r;
     if (!m_reader) {
         r.slot = UINT32_MAX;
@@ -104,7 +104,7 @@ PakPager::Request PakPager::ReadAsync(const PakTocEntry& entry) {
     return r;
 }
 
-void PakPager::Prefetch(const PakTocEntry& entry) {
+void PakPager::Prefetch(const ::tour::PakTocEntry& entry) {
     if (!m_reader)
         return;
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -360,7 +360,7 @@ void PakPager::WorkerLoop() {
         // ---- the disk IO, OUTSIDE the lock --------------------------------
         std::vector<uint8_t> decoded;
         std::string failure;
-        const PakTocEntry* entry = m_reader->FindBySlot(slot);
+        const ::tour::PakTocEntry* entry = m_reader->FindBySlot(slot);
         if (!entry) {
             failure = "the pager's TOC has no slot " + std::to_string(slot);
         } else {
@@ -370,11 +370,11 @@ void PakPager::WorkerLoop() {
             m_file.read(reinterpret_cast<char*>(stored.data()), std::streamsize(stored.size()));
             if (m_file.gcount() != std::streamsize(stored.size())) {
                 failure = "pak page read failed: " + entry->path;
-            } else if (PakCrc32(stored.data(), stored.size()) != entry->contentCrc) {
+            } else if (::tour::PakCrc32(stored.data(), stored.size()) != entry->contentCrc) {
                 // The SMP8 lazy page verification, surfaced by the
                 // pager: the corrupt page fails AT the page, loudly.
                 failure = "pak page CRC mismatch (corrupt page): " + entry->path;
-            } else if (entry->flags & PakEntryFlag_Lz4) {
+            } else if (entry->flags & ::tour::PakEntryFlag_Lz4) {
                 if (!DecompressPakBlob(stored, true, decoded))
                     failure = "pak LZ4 decompress failed: " + entry->path;
             } else {

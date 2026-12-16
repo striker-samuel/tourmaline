@@ -207,8 +207,8 @@ static void MakeProceduralChecker(std::vector<uint8_t>& out, int w, int h) {
     }
 }
 
-class BlurApp : public smvk::App {
-    using Super = smvk::App;
+class BlurApp : public tour::App {
+    using Super = tour::App;
 
   public:
     BlurApp() = default;
@@ -255,7 +255,7 @@ class BlurApp : public smvk::App {
 
         EnsureBlurTargets();
 
-        m_imgui = smvk::mem::MakeProcess<smvk::ImGuiOverlay>();
+        m_imgui = tour::MakeProcess<smvk::ImGuiOverlay>();
         if (!m_imgui->Init(*m_context, *m_swapchain, window)) {
             std::cerr << "[02_blur] ImGui init failed – continuing without UI\n";
             m_imgui.reset();
@@ -598,7 +598,7 @@ class BlurApp : public smvk::App {
     }
 
   private:
-    smvk::mem::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
+    tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
     std::vector<smvk::LogicalImageViewHandle> m_swapViews;
     smvk::Holder<smvk::ShaderModuleHandle> m_vert;
     smvk::Holder<smvk::ShaderModuleHandle> m_frag;

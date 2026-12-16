@@ -330,35 +330,35 @@ inline bool AnimReadValue(const tinygltf::Model& m,
 // emits the documented format directly. Kept minimal: clip/track/key
 // verbs, no comment decoration).
 void WriteTourAnimAsset(const std::filesystem::path& path,
-                        const smvk::touranim::AnimDoc& doc,
+                        const tour::AnimDoc& doc,
                         std::string& err) {
     std::ostringstream o;
-    o << "// .tourAnim " << smvk::touranim::kTourAnimVersion << " — "
+    o << "// .tourAnim " << tour::kTourAnimVersion << " — "
       << (doc.source.empty() ? "derived" : doc.source) << "\n";
     o << "source -p \"" << doc.source << "\";\n";
-    for (const smvk::touranim::Clip& clip : doc.clips) {
+    for (const tour::Clip& clip : doc.clips) {
         o << "clip -name \"" << clip.name << "\" -duration " << clip.duration << " -fps "
           << clip.fps << ";\n";
-        for (const smvk::touranim::Track& t : clip.tracks) {
-            const char* attr = (t.channel == smvk::touranim::Channel::Rotate)  ? "rotate"
-                               : (t.channel == smvk::touranim::Channel::Scale) ? "scale"
+        for (const tour::Track& t : clip.tracks) {
+            const char* attr = (t.channel == tour::Channel::Rotate)  ? "rotate"
+                               : (t.channel == tour::Channel::Scale) ? "scale"
                                                                                : "translate";
-            const char* interp = (t.spline == smvk::touranim::Spline::Step)         ? "step"
-                                 : (t.spline == smvk::touranim::Spline::CatmullRom) ? "catmullrom"
+            const char* interp = (t.spline == tour::Spline::Step)         ? "step"
+                                 : (t.spline == tour::Spline::CatmullRom) ? "catmullrom"
                                                                                     : "linear";
             o << "track -joint " << t.joint;
             if (!t.name.empty())
                 o << " -name \"" << t.name << "\"";
             o << " -attr " << attr << " -interp " << interp << ";\n";
-            for (const smvk::touranim::AnimKey& k : t.keys)
+            for (const tour::AnimKey& k : t.keys)
                 o << "  " << k.t << "  " << k.v.x << " " << k.v.y << " " << k.v.z
-                  << ((t.channel == smvk::touranim::Channel::Rotate)
+                  << ((t.channel == tour::Channel::Rotate)
                           ? std::string(" ") + std::to_string(k.v.w)
                           : std::string())
                   << ";\n";
         }
         for (const auto& track : clip.blendShapes) {
-            using smvk::touranim::BlendShapeSpline;
+            using tour::BlendShapeSpline;
             const char* interp = track.spline == BlendShapeSpline::Step ? "step"
                                : track.spline == BlendShapeSpline::CatmullRom ? "catmullrom"
                                : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
@@ -593,8 +593,8 @@ void WriteMaterialAsset(const std::filesystem::path& path,
     const glm::vec3& em = m.info.emissiveFactor;
     o << "emissive=" << em.x << " " << em.y << " " << em.z << "\n";
     o << "emissiveStrength=" << m.info.emissiveStrength << "\n";
-    const char* alpha = (m.info.alphaMode == smvk::AlphaMode::Mask)    ? "mask"
-                        : (m.info.alphaMode == smvk::AlphaMode::Blend) ? "blend"
+    const char* alpha = (m.info.alphaMode == tour::AlphaMode::Mask)    ? "mask"
+                        : (m.info.alphaMode == tour::AlphaMode::Blend) ? "blend"
                                                                        : "opaque";
     o << "alphaMode=" << alpha << "\n";
     o << "alphaCutoff=" << m.info.alphaCutoff << "\n";
@@ -611,8 +611,8 @@ void WriteMaterialAsset(const std::filesystem::path& path,
     o << "castsShadows=" << (m.info.castsShadows ? 1 : 0) << "\n";
     o << "receiveContactShadows=" << (m.info.receiveContactShadows ? 1 : 0) << "\n";
     o << "clothSheen=" << (m.info.clothSheen ? 1 : 0) << "\n";
-    const char* shading = (m.info.shadingModel == smvk::ShadingModel::Unlit)    ? "unlit"
-                          : (m.info.shadingModel == smvk::ShadingModel::Masked) ? "masked"
+    const char* shading = (m.info.shadingModel == tour::ShadingModel::Unlit)    ? "unlit"
+                          : (m.info.shadingModel == tour::ShadingModel::Masked) ? "masked"
                                                                                 : "lit";
     o << "shading=" << shading << "\n";
     auto tex = [&](const char* slot, const MaterialAsset::TexRef& t) {
@@ -698,11 +698,11 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.emissiveStrength = float(std::atof(val.c_str()));
         else if (key == "alphaMode") {
             if (val == "mask")
-                out.info.alphaMode = smvk::AlphaMode::Mask;
+                out.info.alphaMode = tour::AlphaMode::Mask;
             else if (val == "blend")
-                out.info.alphaMode = smvk::AlphaMode::Blend;
+                out.info.alphaMode = tour::AlphaMode::Blend;
             else
-                out.info.alphaMode = smvk::AlphaMode::Opaque;
+                out.info.alphaMode = tour::AlphaMode::Opaque;
         } else if (key == "alphaCutoff")
             out.info.alphaCutoff = float(std::atof(val.c_str()));
         else if (key == "normalScale")
@@ -727,11 +727,11 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.clothSheen = std::atoi(val.c_str()) != 0;
         else if (key == "shading") {
             if (val == "unlit")
-                out.info.shadingModel = smvk::ShadingModel::Unlit;
+                out.info.shadingModel = tour::ShadingModel::Unlit;
             else if (val == "masked")
-                out.info.shadingModel = smvk::ShadingModel::Masked;
+                out.info.shadingModel = tour::ShadingModel::Masked;
             else
-                out.info.shadingModel = smvk::ShadingModel::DefaultLit;
+                out.info.shadingModel = tour::ShadingModel::DefaultLit;
         } else if (key == "tex.baseColor")
             SplitPathFlag(val, out.baseColor.path, out.baseColor.srgb);
         else if (key == "tex.metallicRoughness")
@@ -914,22 +914,22 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
         PutU32(b, uint32_t(g.positions.size()));
         PutU32(b, uint32_t(g.indices.size()));
         PutU32(b, uint32_t(g.surfaces.size()));
-        for (const smvk::Surface& s : g.surfaces) {
+        for (const tour::Surface& s : g.surfaces) {
             PutU32(b, s.firstIndex);
             PutU32(b, s.indexCount);
             PutI32(b, s.baseVertex);
         }
         PutVec3(b, g.aabbMin);
         PutVec3(b, g.aabbMax);
-        static_assert(sizeof(smvk::PackedVertexPosition) == 12, "layout drift");
-        static_assert(sizeof(smvk::PackedVertexShading) == 16, "layout drift");
-        static_assert(sizeof(smvk::PackedVertexLightmap) == 8, "layout drift");
-        PutBytes(b, g.positions.data(), g.positions.size() * sizeof(smvk::PackedVertexPosition));
-        PutBytes(b, g.shading.data(), g.shading.size() * sizeof(smvk::PackedVertexShading));
+        static_assert(sizeof(tour::PackedVertexPosition) == 12, "layout drift");
+        static_assert(sizeof(tour::PackedVertexShading) == 16, "layout drift");
+        static_assert(sizeof(tour::PackedVertexLightmap) == 8, "layout drift");
+        PutBytes(b, g.positions.data(), g.positions.size() * sizeof(tour::PackedVertexPosition));
+        PutBytes(b, g.shading.data(), g.shading.size() * sizeof(tour::PackedVertexShading));
         // v3: OPTIONAL lightmap stream, count-gated (empty = uncharted).
         PutU32(b, uint32_t(g.lightmap.size()));
         if (!g.lightmap.empty())
-            PutBytes(b, g.lightmap.data(), g.lightmap.size() * sizeof(smvk::PackedVertexLightmap));
+            PutBytes(b, g.lightmap.data(), g.lightmap.size() * sizeof(tour::PackedVertexLightmap));
         PutBytes(b, g.indices.data(), g.indices.size() * sizeof(uint32_t));
         // v4: OPTIONAL impostor ray-tracing proxy, count-gated (empty =
         // no proxy). Positions are the PackedVertexPosition stream, indices
@@ -938,7 +938,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
         if (!g.impostorPositions.empty())
             PutBytes(b,
                      g.impostorPositions.data(),
-                     g.impostorPositions.size() * sizeof(smvk::PackedVertexPosition));
+                     g.impostorPositions.size() * sizeof(tour::PackedVertexPosition));
         PutU32(b, uint32_t(g.impostorIndices.size()));
         if (!g.impostorIndices.empty())
             PutBytes(b, g.impostorIndices.data(), g.impostorIndices.size() * sizeof(uint32_t));
@@ -951,18 +951,18 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
         PutU32(b, uint32_t(g.positions.size()));
         PutU32(b, uint32_t(g.indices.size()));
         PutU32(b, uint32_t(g.surfaces.size()));
-        for (const smvk::Surface& s : g.surfaces) {
+        for (const tour::Surface& s : g.surfaces) {
             PutU32(b, s.firstIndex);
             PutU32(b, s.indexCount);
             PutI32(b, s.baseVertex);
         }
         PutVec3(b, g.aabbMin);
         PutVec3(b, g.aabbMax);
-        PutBytes(b, g.positions.data(), g.positions.size() * sizeof(smvk::PackedVertexPosition));
-        PutBytes(b, g.shading.data(), g.shading.size() * sizeof(smvk::PackedVertexShading));
+        PutBytes(b, g.positions.data(), g.positions.size() * sizeof(tour::PackedVertexPosition));
+        PutBytes(b, g.shading.data(), g.shading.size() * sizeof(tour::PackedVertexShading));
         PutU32(b, uint32_t(g.lightmap.size()));
         if (!g.lightmap.empty())
-            PutBytes(b, g.lightmap.data(), g.lightmap.size() * sizeof(smvk::PackedVertexLightmap));
+            PutBytes(b, g.lightmap.data(), g.lightmap.size() * sizeof(tour::PackedVertexLightmap));
         PutBytes(b, g.indices.data(), g.indices.size() * sizeof(uint32_t));
     };
     auto putMeshlets = [&b](const smvk::CookedMeshlets& ml) {
@@ -1031,7 +1031,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
     {
         PutU32(b, m.hasSkeleton ? 1u : 0u);
         if (m.hasSkeleton) {
-            const smvk::touranim::Skeleton& sk = m.skeleton;
+            const tour::Skeleton& sk = m.skeleton;
             PutU32(b, uint32_t(sk.joints.size()));
             for (uint32_t j : sk.joints)
                 PutU32(b, j);
@@ -1046,7 +1046,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
         for (const MeshAsset::Geometry& g : m.geometry) {
             PutU32(b, uint32_t(g.skin.size()));
             if (!g.skin.empty())
-                PutBytes(b, g.skin.data(), g.skin.size() * sizeof(smvk::PackedSkinInfluences));
+                PutBytes(b, g.skin.data(), g.skin.size() * sizeof(tour::PackedSkinInfluences));
         }
     }
     if (!WriteFileBytes(path, b, err))
@@ -1139,7 +1139,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
         const uint32_t vcount = r.U32();
         const uint32_t icount = r.U32();
         g.surfaces.resize(r.U32());
-        for (smvk::Surface& s : g.surfaces) {
+        for (tour::Surface& s : g.surfaces) {
             s.firstIndex = r.U32();
             s.indexCount = r.U32();
             s.baseVertex = int32_t(r.U32());
@@ -1149,19 +1149,19 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
         g.positions.resize(vcount);
         g.shading.resize(vcount);
         g.indices.resize(icount);
-        const void* pos = r.Skip(size_t(vcount) * sizeof(smvk::PackedVertexPosition));
-        const void* sha = r.Skip(size_t(vcount) * sizeof(smvk::PackedVertexShading));
+        const void* pos = r.Skip(size_t(vcount) * sizeof(tour::PackedVertexPosition));
+        const void* sha = r.Skip(size_t(vcount) * sizeof(tour::PackedVertexShading));
         // v3: OPTIONAL count-gated lightmap stream.
         const uint32_t lmCount = r.U32();
         const void* lm =
-            lmCount ? r.Skip(size_t(lmCount) * sizeof(smvk::PackedVertexLightmap)) : nullptr;
+            lmCount ? r.Skip(size_t(lmCount) * sizeof(tour::PackedVertexLightmap)) : nullptr;
         const void* idx = r.Skip(size_t(icount) * sizeof(uint32_t));
         if (!r.ok) {
             err = "truncated .mesh geometry blob";
             return false;
         }
-        std::memcpy(g.positions.data(), pos, size_t(vcount) * sizeof(smvk::PackedVertexPosition));
-        std::memcpy(g.shading.data(), sha, size_t(vcount) * sizeof(smvk::PackedVertexShading));
+        std::memcpy(g.positions.data(), pos, size_t(vcount) * sizeof(tour::PackedVertexPosition));
+        std::memcpy(g.shading.data(), sha, size_t(vcount) * sizeof(tour::PackedVertexShading));
         if (lmCount) {
             if (lmCount != vcount) {
                 err = "lightmap stream vertex mismatch";
@@ -1169,7 +1169,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
             }
             g.lightmap.resize(lmCount);
             std::memcpy(
-                g.lightmap.data(), lm, size_t(lmCount) * sizeof(smvk::PackedVertexLightmap));
+                g.lightmap.data(), lm, size_t(lmCount) * sizeof(tour::PackedVertexLightmap));
         }
         std::memcpy(g.indices.data(), idx, size_t(icount) * sizeof(uint32_t));
         // v4: OPTIONAL impostor ray-tracing proxy (count-gated, absent in
@@ -1178,14 +1178,14 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
         const uint32_t impV = r.U32();
         g.impostorPositions.resize(impV);
         if (impV) {
-            const void* impP = r.Skip(size_t(impV) * sizeof(smvk::PackedVertexPosition));
+            const void* impP = r.Skip(size_t(impV) * sizeof(tour::PackedVertexPosition));
             if (!r.ok) {
                 err = "truncated .mesh impostor proxy positions";
                 return false;
             }
             std::memcpy(g.impostorPositions.data(),
                         impP,
-                        size_t(impV) * sizeof(smvk::PackedVertexPosition));
+                        size_t(impV) * sizeof(tour::PackedVertexPosition));
         }
         const uint32_t impI = r.U32();
         g.impostorIndices.resize(impI);
@@ -1230,7 +1230,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
             const uint32_t vcount = r.U32();
             const uint32_t icount = r.U32();
             g.surfaces.resize(r.U32());
-            for (smvk::Surface& s : g.surfaces) {
+            for (tour::Surface& s : g.surfaces) {
                 s.firstIndex = r.U32();
                 s.indexCount = r.U32();
                 s.baseVertex = int32_t(r.U32());
@@ -1240,21 +1240,21 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
             g.positions.resize(vcount);
             g.shading.resize(vcount);
             g.indices.resize(icount);
-            const void* pos = r.Skip(size_t(vcount) * sizeof(smvk::PackedVertexPosition));
-            const void* sha = r.Skip(size_t(vcount) * sizeof(smvk::PackedVertexShading));
+            const void* pos = r.Skip(size_t(vcount) * sizeof(tour::PackedVertexPosition));
+            const void* sha = r.Skip(size_t(vcount) * sizeof(tour::PackedVertexShading));
             const uint32_t lmCount = r.U32();
             const void* lm =
-                lmCount ? r.Skip(size_t(lmCount) * sizeof(smvk::PackedVertexLightmap)) : nullptr;
+                lmCount ? r.Skip(size_t(lmCount) * sizeof(tour::PackedVertexLightmap)) : nullptr;
             const void* idx = r.Skip(size_t(icount) * sizeof(uint32_t));
             if (!r.ok)
                 return;
             std::memcpy(
-                g.positions.data(), pos, size_t(vcount) * sizeof(smvk::PackedVertexPosition));
-            std::memcpy(g.shading.data(), sha, size_t(vcount) * sizeof(smvk::PackedVertexShading));
+                g.positions.data(), pos, size_t(vcount) * sizeof(tour::PackedVertexPosition));
+            std::memcpy(g.shading.data(), sha, size_t(vcount) * sizeof(tour::PackedVertexShading));
             if (lmCount && lmCount == vcount) {
                 g.lightmap.resize(lmCount);
                 std::memcpy(
-                    g.lightmap.data(), lm, size_t(lmCount) * sizeof(smvk::PackedVertexLightmap));
+                    g.lightmap.data(), lm, size_t(lmCount) * sizeof(tour::PackedVertexLightmap));
             }
             std::memcpy(g.indices.data(), idx, size_t(icount) * sizeof(uint32_t));
         };
@@ -1319,7 +1319,7 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
             return true; // truncated marker: treat as absent
         if (has != 0u) {
             out.hasSkeleton = true;
-            smvk::touranim::Skeleton& sk = out.skeleton;
+            tour::Skeleton& sk = out.skeleton;
             const uint32_t jointCount = r.U32();
             if (!r.ok || jointCount > 4096) {
                 err = "corrupt .mesh skin section (joint count)";
@@ -1366,9 +1366,9 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
             }
             MeshAsset::Geometry& g = out.geometry[gi];
             g.skin.resize(skinCount);
-            if (const void* p = r.Skip(size_t(skinCount) * sizeof(smvk::PackedSkinInfluences)))
+            if (const void* p = r.Skip(size_t(skinCount) * sizeof(tour::PackedSkinInfluences)))
                 std::memcpy(
-                    g.skin.data(), p, size_t(skinCount) * sizeof(smvk::PackedSkinInfluences));
+                    g.skin.data(), p, size_t(skinCount) * sizeof(tour::PackedSkinInfluences));
             else if (skinCount > 0) {
                 err = "corrupt .mesh skin section (stream bytes)";
                 return false;
@@ -1606,14 +1606,14 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                                           float(mat.emissiveFactor[1]),
                                           float(mat.emissiveFactor[2]));
         m.info.emissiveStrength = float(mat.emissiveStrength);
-        m.info.alphaMode = (mat.alphaMode == smvk::source::AlphaMode::Mask) ? smvk::AlphaMode::Mask
+        m.info.alphaMode = (mat.alphaMode == smvk::source::AlphaMode::Mask) ? tour::AlphaMode::Mask
                            : (mat.alphaMode == smvk::source::AlphaMode::Blend)
-                               ? smvk::AlphaMode::Blend
-                               : smvk::AlphaMode::Opaque;
-        m.info.shadingModel = mat.unlit ? smvk::ShadingModel::Unlit
-                              : (m.info.alphaMode == smvk::AlphaMode::Mask)
-                                  ? smvk::ShadingModel::Masked
-                                  : smvk::ShadingModel::DefaultLit;
+                               ? tour::AlphaMode::Blend
+                               : tour::AlphaMode::Opaque;
+        m.info.shadingModel = mat.unlit ? tour::ShadingModel::Unlit
+                              : (m.info.alphaMode == tour::AlphaMode::Mask)
+                                  ? tour::ShadingModel::Masked
+                                  : tour::ShadingModel::DefaultLit;
         m.info.alphaCutoff = float(mat.alphaCutoff);
         m.info.doubleSided = mat.doubleSided;
         m.info.castsShadows = mat.castsShadows;
@@ -1649,7 +1649,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
     // The imported cluster + node map (the single-scene case keeps them for
     // the animation post pass; the split case skips animations — its districts
     // are static).
-    std::unique_ptr<smvk::WorldPage> cluster;
+    std::unique_ptr<tour::WorldPage> cluster;
     std::vector<int> gltfNodeMap;
 
     // Baked placement mesh-identity resolution collects the per-part
@@ -1667,7 +1667,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
     auto importAndSerialize = [&](const smvk::source::Scene& part,
                                   const std::string& geometryFile,
                                   int partIndex) -> bool {
-        auto partCluster = std::make_unique<smvk::WorldPage>(nullptr);
+        auto partCluster = std::make_unique<tour::WorldPage>(nullptr);
         partCluster->SetOfflineMode(true);
         {
             SourceSceneImporter importer{*partCluster, part, gltfPath};
@@ -1762,8 +1762,8 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                     blob = uint32_t(mesh.geometry.size());
                     blobOf.emplace(poolIdx, blob);
                     MeshAsset::Geometry g{};
-                    const smvk::WorldPageStaticMeshHandle h =
-                        smvk::WorldPageStaticMeshHandle::Mint(poolIdx);
+                    const tour::WorldPageStaticMeshHandle h =
+                        tour::WorldPageStaticMeshHandle::Mint(poolIdx);
                     // Registry: the derivation's cluster registration (the
                     // URI fragment "<mesh>#mesh.N/prim.M" — rebuilt on the
                     // .mesh path at load so cooks address it identically)
@@ -1775,13 +1775,13 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                         (hash != std::string::npos) ? u.substr(hash + 1) : std::string();
                     if (auto ml = partCluster->GetMeshMeshlets(uri))
                         g.meshlets = std::move(*ml);
-                    if (const smvk::MeshData* up = partCluster->GetRetainedUpload(h)) {
+                    if (const tour::MeshData* up = partCluster->GetRetainedUpload(h)) {
                         g.positions.resize(up->vertices.size());
                         g.shading.resize(up->vertices.size());
                         g.lightmap.resize(up->vertices.size());
                         bool charted = false;
                         for (size_t v = 0; v < up->vertices.size(); ++v) {
-                            smvk::PackMeshVertex(
+                            tour::PackMeshVertex(
                                 up->vertices[v], g.positions[v], g.shading[v], g.lightmap[v]);
                             if (up->vertices[v].chartId != 0xFFFFFFFFu)
                                 charted = true;
@@ -1811,7 +1811,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                             !g.positions.empty()) {
                             std::vector<glm::vec3> proxyPos;
                             proxyPos.reserve(g.positions.size());
-                            for (const smvk::PackedVertexPosition& p : g.positions)
+                            for (const tour::PackedVertexPosition& p : g.positions)
                                 proxyPos.push_back(p.pos);
                             const float extent = glm::length(g.aabbMax - g.aabbMin);
                             const float maxJump =
@@ -1849,13 +1849,13 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                                 (sh != std::string::npos) ? su.substr(sh + 1) : std::string();
                             if (auto ml = partCluster->GetMeshMeshlets(sibUri))
                                 s.geo.meshlets = std::move(*ml);
-                            if (const smvk::MeshData* up = partCluster->GetRetainedUpload(*sibH)) {
+                            if (const tour::MeshData* up = partCluster->GetRetainedUpload(*sibH)) {
                                 s.geo.positions.resize(up->vertices.size());
                                 s.geo.shading.resize(up->vertices.size());
                                 s.geo.lightmap.resize(up->vertices.size());
                                 bool charted = false;
                                 for (size_t v = 0; v < up->vertices.size(); ++v) {
-                                    smvk::PackMeshVertex(up->vertices[v],
+                                    tour::PackMeshVertex(up->vertices[v],
                                                          s.geo.positions[v],
                                                          s.geo.shading[v],
                                                          s.geo.lightmap[v]);
@@ -1898,7 +1898,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 const ::tour::MaterialRow* mRow = FindMaterial(scene, node);
                 if (mRow) {
                     const smvk::StringViewT uri = partCluster->GetMaterialUri(
-                        smvk::WorldPageMaterialHandle::Mint(mRow->material));
+                        tour::WorldPageMaterialHandle::Mint(mRow->material));
                     const std::string u = uri.Str();
                     const size_t at = u.rfind("#mat.");
                     if (at != std::string::npos) {
@@ -1944,7 +1944,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             for (const ::tour::LightRow& _row : scene.tables.lights) {
                 const ::tour::NodeId node = _row.node;
                 const auto& poolIdx = _row.light;
-                if (auto* l = partCluster->lights.get(smvk::WorldPageLightHandle::Mint(poolIdx))) {
+                if (auto* l = partCluster->lights.get(tour::WorldPageLightHandle::Mint(poolIdx))) {
                     MeshAsset::LightDef d{};
                     d.node = node;
                     d.def = *l;
@@ -2040,9 +2040,9 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
     if (!split) {
         for (int ai = 0; ai < int(native.animations.size()); ++ai) {
             const smvk::source::Animation& ga = native.animations[size_t(ai)];
-            smvk::touranim::AnimDoc doc{};
+            tour::AnimDoc doc{};
             doc.source = std::filesystem::path(gltfPath).filename().string();
-            smvk::touranim::Clip clip{};
+            tour::Clip clip{};
             clip.name = ga.name.empty() ? ("anim" + std::to_string(ai)) : ga.name;
             // The anim's identity ask (the manifest row + the ledger
             // carry): NAME-keyed like materials — a re-import keeps a
@@ -2067,7 +2067,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 for (int c : native.nodes[n].children)
                     if (c >= 0 && c < int(parentOf.size()) && parentOf[size_t(c)] < 0)
                         parentOf[size_t(c)] = int(n);
-            std::map<int, std::map<int, std::vector<smvk::touranim::AnimKey>>> rawByNode;
+            std::map<int, std::map<int, std::vector<tour::AnimKey>>> rawByNode;
             for (const smvk::source::AnimationTrack& track : ga.tracks) {
                 if (track.node >= native.nodes.size() ||
                     track.channel == smvk::source::AnimationChannel::Weights)
@@ -2077,13 +2077,13 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                                                                                            : 0;
                 auto& dst = rawByNode[int(track.node)][chan];
                 for (const auto& value : track.keys) {
-                    smvk::touranim::AnimKey key{};
+                    tour::AnimKey key{};
                     key.t = value.time;
                     key.v = value.value;
                     dst.push_back(key);
                 }
             }
-            auto rawTrackAt = [](const std::vector<smvk::touranim::AnimKey>& ks,
+            auto rawTrackAt = [](const std::vector<tour::AnimKey>& ks,
                                  double t) -> glm::vec4 {
                 if (ks.empty())
                     return glm::vec4(0.0f);
@@ -2153,11 +2153,11 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 if (ch.channel == smvk::source::AnimationChannel::Weights) {
                     if (ch.morphTarget == smvk::source::InvalidIndex)
                         continue;
-                    smvk::touranim::BlendShapeTrack morph{};
+                    tour::BlendShapeTrack morph{};
                     morph.node = uint32_t(joint);
                     morph.target = ch.morphTarget;
                     morph.name = ch.morphName;
-                    using smvk::touranim::BlendShapeSpline;
+                    using tour::BlendShapeSpline;
                     morph.spline = ch.interpolation == smvk::source::Interpolation::Step
                                        ? BlendShapeSpline::Step
                                    : ch.interpolation == smvk::source::Interpolation::CubicSpline
@@ -2170,16 +2170,16 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                     clip.blendShapes.push_back(std::move(morph));
                     continue;
                 }
-                smvk::touranim::Track t{};
+                tour::Track t{};
                 t.joint = uint32_t(joint);
                 t.name = (target >= 0 && target < int(native.nodes.size()))
                              ? native.nodes[size_t(target)].name
                              : std::string();
                 t.channel = ch.channel == smvk::source::AnimationChannel::Rotation
-                                ? smvk::touranim::Channel::Rotate
+                                ? tour::Channel::Rotate
                             : ch.channel == smvk::source::AnimationChannel::Scale
-                                ? smvk::touranim::Channel::Scale
-                                : smvk::touranim::Channel::Translate;
+                                ? tour::Channel::Scale
+                                : tour::Channel::Translate;
                 // RUNTIME-convention keys: the track REPLACES the node's
                 // whole channel in the RUNTIME's local space, and the
                 // import conjugates each CHAIN TOP node's local by the
@@ -2229,10 +2229,10 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                             glm::abs(basis[1].z) + glm::abs(basis[2].x) + glm::abs(basis[2].y) <
                         1e-6f;
                 t.spline = ch.interpolation == smvk::source::Interpolation::Step
-                               ? smvk::touranim::Spline::Step
+                               ? tour::Spline::Step
                            : ch.interpolation == smvk::source::Interpolation::CubicSpline
-                               ? smvk::touranim::Spline::CatmullRom
-                               : smvk::touranim::Spline::Linear;
+                               ? tour::Spline::CatmullRom
+                               : tour::Spline::Linear;
                 // World-space translation detection: a bone whose raw local
                 // translation keeps its WORLD frozen (barely moves) while its
                 // parent chain moves significantly was authored in WORLD space
@@ -2241,7 +2241,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 // translation (e.g. the hipSwinger) follows its parent and is
                 // left untouched.
                 bool worldSpaceTranslation = false;
-                if (t.channel == smvk::touranim::Channel::Translate && target >= 0 &&
+                if (t.channel == tour::Channel::Translate && target >= 0 &&
                     target < int(parentOf.size()) && parentOf[size_t(target)] >= 0) {
                     if (auto rit = rawByNode.find(target); rit != rawByNode.end()) {
                         if (auto jt = rit->second.find(0);
@@ -2260,10 +2260,10 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                     }
                 }
                 for (const smvk::source::AnimationKey& srcKey : ch.keys) {
-                    smvk::touranim::AnimKey key{};
+                    tour::AnimKey key{};
                     key.t = srcKey.time;
                     lastT = std::max(lastT, key.t);
-                    if (t.channel == smvk::touranim::Channel::Rotate) {
+                    if (t.channel == tour::Channel::Rotate) {
                         const glm::vec4 q = srcKey.value; // glTF xyzw ordering preserved by adapter
                         glm::quat rot{q.w, q.x, q.y, q.z};
                         if (!identityBasis) {
@@ -2288,7 +2288,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                         // World->local translation: subtract the parent chain's
                         // world-translation delta so a rigid child keeps its
                         // constant local offset (see the fix block above).
-                        if (t.channel == smvk::touranim::Channel::Translate &&
+                        if (t.channel == tour::Channel::Translate &&
                             worldSpaceTranslation) {
                             const int p = parentOf[size_t(target)];
                             // Recover the rigid local offset: the DCC baked
@@ -2302,7 +2302,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                             val = glm::vec3(M * glm::vec4(val, 1.0f));
                         }
                         if (!identityBasis) {
-                            if (t.channel == smvk::touranim::Channel::Translate)
+                            if (t.channel == tour::Channel::Translate)
                                 // C * T * R * S keeps the translation column
                                 // C3*t + C's own translation (the full
                                 // affine; coordFix bases carry none).
@@ -2728,7 +2728,7 @@ std::vector<std::string> GltfExternalDependencies(const std::filesystem::path& g
 // load with a cook texture-id mint (the glTF importer's cook path). See
 // asset_export.h — the SINGLE import both sides run, so pool indices match
 // across the editor session and the cook replay.
-smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& cluster,
+tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& cluster,
                                                            const std::filesystem::path& assetPath,
                                                            smvk::ResourceManager* ctx,
                                                            std::string& err) {
@@ -2736,7 +2736,7 @@ smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& clus
     MaterialAsset m;
     if (!LoadMaterialAsset(assetPath, m, err))
         return {};
-    smvk::MaterialCreateInfo info{};
+    tour::MaterialCreateInfo info{};
     info.baseColorFactor = m.info.baseColorFactor;
     info.emissiveFactor = m.info.emissiveFactor;
     info.emissiveStrength = m.info.emissiveStrength;
@@ -2875,7 +2875,7 @@ smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& clus
     loadTex(m.cavity, info.cavityTexture);
     loadTex(m.emissiveTex, info.emissiveTexture);
     info.diffuse = info.baseColorTexture; // legacy alias
-    const smvk::WorldPageMaterialHandle h = cluster.CreateMaterial(info);
+    const tour::WorldPageMaterialHandle h = cluster.CreateMaterial(info);
     if (h.empty()) {
         err = "material creation failed for '" + assetPath.generic_string() + "'";
         return {};
@@ -2884,21 +2884,21 @@ smvk::WorldPageMaterialHandle ImportMaterialAssetToCluster(smvk::WorldPage& clus
     return h;
 }
 
-smvk::WorldPageMaterialHandle EnsureClusterDefaultMaterial(smvk::WorldPage& cluster) {
+tour::WorldPageMaterialHandle EnsureClusterDefaultMaterial(tour::WorldPage& cluster) {
     // Reuse an existing pool entry when the URI is already registered (a
     // cooked-from-tour scene may have minted one).
     if (auto hit = cluster.FindMaterialByUri("editor://default"))
         return *hit;
-    smvk::Material def{};
+    tour::Material def{};
     def.values.params.y = 0.0f; // metallic
     def.values.params.z = 0.9f; // roughness: soft default
     def.rebuildPipeline();
-    const smvk::WorldPageMaterialHandle h = cluster.materials.create(std::move(def));
+    const tour::WorldPageMaterialHandle h = cluster.materials.create(std::move(def));
     cluster.RegisterMaterialUri("editor://default", h);
     return h;
 }
 
-smvk::TextureHandle EnsureClusterErrorTexture(smvk::WorldPage& cluster,
+smvk::TextureHandle EnsureClusterErrorTexture(tour::WorldPage& cluster,
                                               smvk::ResourceManager* ctx) {
     // Reuse an existing pool entry when the URI is already registered
     // (a cooked-from-tour scene may have minted one) — NO pool growth
@@ -2957,7 +2957,7 @@ smvk::TextureHandle EnsureClusterErrorTexture(smvk::WorldPage& cluster,
 // format/mipLevels; KTX2 sources pass through verbatim), the sampler rows
 // ride the per-texture sampler registration, and the GPU-READY payload
 // rides the cluster source stash (the cook passthrough-embeds it).
-smvk::TextureHandle ImportTextureAssetToCluster(smvk::WorldPage& cluster,
+smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
                                                 const std::filesystem::path& assetPath,
                                                 smvk::ResourceManager* ctx,
                                                 std::string& err,

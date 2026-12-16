@@ -174,7 +174,7 @@ Project Project::Init(const std::string& dir,
                 adopted.name = m.name.empty() ? adopted.name : m.name;
             return adopted;
         }
-        const std::string minted = smvk::tour::GenerateUuid();
+        const std::string minted = tour::GenerateUuid();
         if (!smvk::cache::IsValidAssetGuid(minted)) {
             err = "uuid minting failed for '" + marker.generic_string() + "'";
             return p;
@@ -188,7 +188,7 @@ Project Project::Init(const std::string& dir,
                     minted.c_str());
         return Open(abs.generic_string(), err);
     }
-    if (!WriteMarker(marker, finalName, smvk::tour::GenerateUuid(), err))
+    if (!WriteMarker(marker, finalName, tour::GenerateUuid(), err))
         return p;
     created = true;
     return Open(abs.generic_string(), err);

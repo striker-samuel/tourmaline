@@ -484,7 +484,7 @@ void TestOctreeFloorBvh() {
         {-5, 0, 5},
     };
     std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
-    smvk::gi::TriangleBvh bvh;
+    tour::TriangleBvh bvh;
     bvh.Build(pos, idx);
     smvk::CubemapOctreeOptions oo{};
     oo.maxCellSize = 8.0f;
@@ -492,7 +492,7 @@ void TestOctreeFloorBvh() {
     oo.maxDepth = 4;
     oo.maxProbes = 32;
     smvk::CubemapOcclusionRay occ = [&](const glm::vec3& o, const glm::vec3& d, float m) {
-        smvk::gi::TriangleBvh::Hit h{};
+        tour::TriangleBvh::Hit h{};
         return bvh.Raycast(o, d, m, h);
     };
     std::vector<smvk::CubemapPlacedProbe> out;

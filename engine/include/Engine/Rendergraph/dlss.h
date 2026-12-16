@@ -85,7 +85,7 @@ struct DlssOptimalSettings {
 
 // Process-wide kill switch for the Streamline load itself (App::Initialize
 // consults it before DlssStartup / pointing volk at the interposer). Must
-// be called before the renderer runs (before smvk::App::Initialize); after
+// be called before the renderer runs (before tour::App::Initialize); after
 // that, volk may already resolve through the interposer and the decision
 // is locked in. With startup disabled the app talks straight to
 // vulkan-1.dll — no SL layer in the call chain — which is what

@@ -53,8 +53,8 @@ constexpr uint32_t kDemoMaskRes = 128;
 constexpr uint32_t kSwapImagesMax = 8;
 } // namespace
 
-class GrassApp final : public smvk::App {
-    using Super = smvk::App;
+class GrassApp final : public tour::App {
+    using Super = tour::App;
 
   public:
     // The App::Run() loop invokes Shutdown BEFORE destroying the Vulkan
@@ -93,7 +93,7 @@ class GrassApp final : public smvk::App {
     bool Initialize() override {
         if (!Super::Initialize())
             return false;
-        smvk::AllocateStaticVertexFmt(*m_context);
+        tour::AllocateStaticVertexFmt(*m_context);
         m_density = EnvBounded("GRASS_DENSITY", 16, 1, 16);
         m_distance = float(EnvBounded("GRASS_DISTANCE", 190, 32, 512));
         if (!BuildTerrain() || !BuildBladeMesh())
@@ -117,7 +117,7 @@ class GrassApp final : public smvk::App {
         if (!m_draw.Ensure(*m_context))
             return false;
         m_groundVsModule = m_context->CreateShaderModule(
-            smvk::shaders::Read("content/shaders/grass_ground.vert.hlsl.spv"), "grassGroundVS");
+            tour::Read("content/shaders/grass_ground.vert.hlsl.spv"), "grassGroundVS");
         if (m_groundVsModule.empty())
             return false;
         m_groundProgram.shaders[0] = smvk::Shader{
@@ -210,8 +210,8 @@ class GrassApp final : public smvk::App {
     }
 
     bool BuildBladeMesh() {
-        m_cluster = new smvk::WorldPage(m_context.get());
-        smvk::MeshData up{};
+        m_cluster = new tour::WorldPage(m_context.get());
+        tour::MeshData up{};
         up.vertices.resize(4);
         up.vertices[0].pos = glm::vec3(-0.085f, 0.0f, 0.0f);
         up.vertices[1].pos = glm::vec3(0.085f, 0.0f, 0.0f);
@@ -230,10 +230,10 @@ class GrassApp final : public smvk::App {
         const auto handle = m_cluster->UploadMesh(up);
         if (handle.empty())
             return false;
-        const smvk::StaticMesh* mesh = m_cluster->staticMeshes.get(handle);
+        const tour::StaticMesh* mesh = m_cluster->staticMeshes.get(handle);
         if (!mesh || mesh->geometry.surfaces.empty())
             return false;
-        const smvk::Surface& surface = mesh->geometry.surfaces[0];
+        const tour::Surface& surface = mesh->geometry.surfaces[0];
         m_seed.indexCount = uint32_t(up.indices.size());
         m_seed.firstIndex = surface.firstIndex;
         m_seed.vertexOffset = surface.baseVertex;
@@ -241,7 +241,7 @@ class GrassApp final : public smvk::App {
         // under the grass; all 1M blade instances remain GPU-generated.
         constexpr uint32_t grid = 128;
         constexpr uint32_t row = grid + 1;
-        smvk::MeshData ground{};
+        tour::MeshData ground{};
         ground.vertices.resize(size_t(row) * row);
         ground.indices.resize(size_t(grid) * grid * 6);
         for (uint32_t z = 0; z <= grid; ++z)
@@ -421,7 +421,7 @@ class GrassApp final : public smvk::App {
     tour::PlacementDrawPrograms m_draw{};
     smvk::Holder<smvk::ShaderModuleHandle> m_groundVsModule{};
     smvk::ShaderProgram m_groundProgram{};
-    smvk::Surface m_groundSurface{};
+    tour::Surface m_groundSurface{};
 
     struct GrassFrame {
         glm::mat4 vp{1.0f};
@@ -479,7 +479,7 @@ class GrassApp final : public smvk::App {
     tour::PlacementIndirectCmd m_seed{};
     smvk::RenderViewSet m_views{};
     smvk::LogicalBufferHandle m_viewsLogical{};
-    smvk::WorldPage* m_cluster = nullptr;
+    tour::WorldPage* m_cluster = nullptr;
     smvk::Holder<smvk::ImageHandle> m_depthImage{};
     smvk::Holder<smvk::ImageViewHandle> m_depthView{};
     smvk::LogicalImageViewHandle m_depthLogical{};

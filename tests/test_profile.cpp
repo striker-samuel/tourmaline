@@ -40,23 +40,23 @@ void Check(bool cond, const char* name) {
 constexpr size_t kRing = 1024; // mirror of the engine's ring (profile.cpp)
 
 void TestDisabledRecordsNothing() {
-    smvk::profiler::SetFrameHistogramEnabled(false);
-    smvk::profiler::RecordFrameTime(8.0);
-    smvk::profiler::RecordFrameTime(9.0);
-    const smvk::profiler::FrameHistogramData d = smvk::profiler::GetFrameHistogramData();
+    tour::profiler::SetFrameHistogramEnabled(false);
+    tour::profiler::RecordFrameTime(8.0);
+    tour::profiler::RecordFrameTime(9.0);
+    const tour::profiler::FrameHistogramData d = tour::profiler::GetFrameHistogramData();
     Check(d.count == 0 && d.avgMs == 0.0, "profile.hist.disabled-records-nothing");
 }
 
 void TestEnableResetsAndRecords() {
-    smvk::profiler::SetFrameHistogramEnabled(true);
-    smvk::profiler::FrameHistogramData d = smvk::profiler::GetFrameHistogramData();
+    tour::profiler::SetFrameHistogramEnabled(true);
+    tour::profiler::FrameHistogramData d = tour::profiler::GetFrameHistogramData();
     Check(d.count == 0, "profile.hist.enable-fresh");
     for (int i = 0; i < 100; ++i)
-        smvk::profiler::RecordFrameTime(1.0); // bucket 2 [1.0,1.5), mid 1.25
+        tour::profiler::RecordFrameTime(1.0); // bucket 2 [1.0,1.5), mid 1.25
     for (int i = 0; i < 5; ++i)
-        smvk::profiler::RecordFrameTime(10.0); // bucket 20, mid 10.25
-    smvk::profiler::RecordFrameTime(2.0);      // bucket 4, mid 2.25 — the max
-    d = smvk::profiler::GetFrameHistogramData();
+        tour::profiler::RecordFrameTime(10.0); // bucket 20, mid 10.25
+    tour::profiler::RecordFrameTime(2.0);      // bucket 4, mid 2.25 — the max
+    d = tour::profiler::GetFrameHistogramData();
     Check(d.count == 106, "profile.hist.count");
     Check(d.buckets[2] == 100 && d.buckets[20] == 5 && d.buckets[4] == 1, "profile.hist.buckets");
     const double avg = (100 * 1.0 + 5 * 10.0 + 2.0) / 106.0;
@@ -69,7 +69,7 @@ void TestEnableResetsAndRecords() {
     Check(d.p95Ms == 2.25 && d.p99Ms == 10.25, "profile.hist.p95-p99");
     // Bucket sum equals the frame count (nothing double-counted).
     size_t sum = 0;
-    for (size_t b = 0; b < smvk::profiler::FrameHistogramData::kBucketCount; ++b)
+    for (size_t b = 0; b < tour::profiler::FrameHistogramData::kBucketCount; ++b)
         sum += d.buckets[b];
     Check(sum == d.count, "profile.hist.bucket-sum");
 }
@@ -77,16 +77,16 @@ void TestEnableResetsAndRecords() {
 void TestOverflowAndGaps() {
     // Fresh history: SetFrameHistogramEnabled(true) only resets on the
     // false -> true transition (idempotent otherwise) — cycle it.
-    smvk::profiler::SetFrameHistogramEnabled(false);
-    smvk::profiler::SetFrameHistogramEnabled(true);
-    smvk::profiler::RecordFrameTime(1000.0); // >= 1 s: dropped (a gap)
-    smvk::profiler::RecordFrameTime(2000.0);
-    smvk::profiler::RecordFrameTime(-1.0); // non-positive: dropped
-    smvk::profiler::RecordFrameTime(64.0); // >= 16 ms: overflow bucket
-    smvk::profiler::RecordFrameTime(4.0);
-    const smvk::profiler::FrameHistogramData d = smvk::profiler::GetFrameHistogramData();
+    tour::profiler::SetFrameHistogramEnabled(false);
+    tour::profiler::SetFrameHistogramEnabled(true);
+    tour::profiler::RecordFrameTime(1000.0); // >= 1 s: dropped (a gap)
+    tour::profiler::RecordFrameTime(2000.0);
+    tour::profiler::RecordFrameTime(-1.0); // non-positive: dropped
+    tour::profiler::RecordFrameTime(64.0); // >= 16 ms: overflow bucket
+    tour::profiler::RecordFrameTime(4.0);
+    const tour::profiler::FrameHistogramData d = tour::profiler::GetFrameHistogramData();
     Check(d.count == 2, "profile.hist.gaps-dropped");
-    Check(d.buckets[smvk::profiler::FrameHistogramData::kBucketCount - 1] == 1,
+    Check(d.buckets[tour::profiler::FrameHistogramData::kBucketCount - 1] == 1,
           "profile.hist.overflow-bucket");
     Check(d.maxMs == 64.0, "profile.hist.overflow-max");
     Check(d.p50Ms == 4.25 && d.p99Ms == 16.0, "profile.hist.overflow-percentiles");
@@ -94,14 +94,14 @@ void TestOverflowAndGaps() {
 
 void TestRingEviction() {
     // Fresh history (idempotent Set — cycle false -> true to reset).
-    smvk::profiler::SetFrameHistogramEnabled(false);
-    smvk::profiler::SetFrameHistogramEnabled(true);
+    tour::profiler::SetFrameHistogramEnabled(false);
+    tour::profiler::SetFrameHistogramEnabled(true);
     for (int i = 0; i < kRing; ++i)
-        smvk::profiler::RecordFrameTime(1.0); // bucket 2, mid 1.25
+        tour::profiler::RecordFrameTime(1.0); // bucket 2, mid 1.25
     // Push 512 frames of 3.0 ms (bucket 6): the oldest 512 x 1.0 ms retire.
     for (int i = 0; i < 512; ++i)
-        smvk::profiler::RecordFrameTime(3.0);
-    const smvk::profiler::FrameHistogramData d = smvk::profiler::GetFrameHistogramData();
+        tour::profiler::RecordFrameTime(3.0);
+    const tour::profiler::FrameHistogramData d = tour::profiler::GetFrameHistogramData();
     Check(d.count == kRing, "profile.hist.ring-capped");
     Check(d.buckets[2] == 512 && d.buckets[6] == 512, "profile.hist.ring-eviction-buckets");
     const double avg = (512 * 1.0 + 512 * 3.0) / double(kRing);
@@ -110,15 +110,15 @@ void TestRingEviction() {
 }
 
 void TestReEnableResets() {
-    smvk::profiler::SetFrameHistogramEnabled(true);
+    tour::profiler::SetFrameHistogramEnabled(true);
     for (int i = 0; i < 50; ++i)
-        smvk::profiler::RecordFrameTime(2.0);
-    smvk::profiler::SetFrameHistogramEnabled(false);
-    smvk::profiler::SetFrameHistogramEnabled(true);
-    const smvk::profiler::FrameHistogramData d = smvk::profiler::GetFrameHistogramData();
+        tour::profiler::RecordFrameTime(2.0);
+    tour::profiler::SetFrameHistogramEnabled(false);
+    tour::profiler::SetFrameHistogramEnabled(true);
+    const tour::profiler::FrameHistogramData d = tour::profiler::GetFrameHistogramData();
     Check(d.count == 0 && d.maxMs == 0.0, "profile.hist.reenable-fresh");
     // Leave disabled for the next suite user (the zero-cost default).
-    smvk::profiler::SetFrameHistogramEnabled(false);
+    tour::profiler::SetFrameHistogramEnabled(false);
 }
 
 } // namespace

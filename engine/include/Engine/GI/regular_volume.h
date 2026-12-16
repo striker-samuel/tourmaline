@@ -133,10 +133,4 @@ bool BakeSgRegularVolume(const GiTraceScene& scene,
 // header's declarations live in tour::gi; the smvk::gi aliases keep the
 // existing call sites compiling through the consumer migration.
 namespace smvk::gi {
-using ::tour::BakeSgRegularVolume;
-using ::tour::GiBakeProgress;
-using ::tour::SgRegularBakeConfig;
-using ::tour::SgRegularBakeStats;
-using ::tour::SgRegularObb;
-using ::tour::SgRegularVolume;
 } // namespace smvk::gi

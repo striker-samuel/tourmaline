@@ -30,7 +30,7 @@ namespace smvk {
 
 class Arena {
   public:
-    explicit Arena(size_t blockSize = kDefaultBlockSize, mem::LinearAllocator* backing = nullptr)
+    explicit Arena(size_t blockSize = kDefaultBlockSize, ::tour::LinearAllocator* backing = nullptr)
         : backing_(backing), blockSize_(blockSize < 64 ? 64 : blockSize) {}
     Arena(const Arena&) = delete;
     Arena& operator=(const Arena&) = delete;
@@ -77,10 +77,10 @@ class Arena {
     // taken from malloc stay malloc-owned and are freed on Reset, while new
     // blocks come from the backing store. Never changes after use — the
     // rewind mark is captured at first backing use.
-    void SetBacking(mem::LinearAllocator* backing) {
+    void SetBacking(::tour::LinearAllocator* backing) {
         backing_ = backing;
     }
-    [[nodiscard]] mem::LinearAllocator* Backing() const {
+    [[nodiscard]] ::tour::LinearAllocator* Backing() const {
         return backing_;
     }
 
@@ -99,7 +99,7 @@ class Arena {
     // Default chunk sizes live in mem::config (alloc_config.h) — the single
     // place to resize. kDefaultBlockSize preserves the historic 1 MiB for
     // existing callers; AppArena/FrameArena pass their dedicated defaults.
-    static constexpr size_t kDefaultBlockSize = mem::config::kAppArenaBlock;
+    static constexpr size_t kDefaultBlockSize = ::tour::config::kAppArenaBlock;
 
   private:
     struct Block {
@@ -115,7 +115,7 @@ class Arena {
     // Appends a fresh block of `bytes` storage (backing-backed or malloc).
     void PushBlock(size_t bytes);
     std::vector<Block> blocks_;
-    mem::LinearAllocator* backing_ = nullptr;
+    ::tour::LinearAllocator* backing_ = nullptr;
     size_t backingMark_ = 0;
     bool backingMarkValid_ = false;
     size_t blockSize_ = kDefaultBlockSize;
