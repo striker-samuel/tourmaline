@@ -17,17 +17,21 @@ int main(void) {
     assert(tour_project_catalog.asset_count == 5);
     assert(tour_project_catalog.entry_scene == TOUR_PROJECT_SCENE_game);
     assert(tour_project_catalog.fingerprint == TOUR_PROJECT_CATALOG_FINGERPRINT);
-    // Catalog order can change when kind numbers or emission order change.
+    // A clean asset database can emit a different suffix for the mesh
+    // than a local database with retired IDs. Check the actual record,
+    // independent of both symbol spelling and catalog order.
     size_t meshes = 0;
     for (size_t i = 0; i < tour_project_catalog.asset_count; ++i) {
         const tour_c_asset_desc* asset = &tour_project_assets[i];
-        if (asset->id != TOUR_PROJECT_MESH_game_2)
+        if (asset->kind != TOUR_C_KIND_MESH)
             continue;
-        assert(asset->kind == TOUR_C_KIND_MESH);
-        assert(strcmp(asset->path, "content/models/game/game.geometry") == 0);
+        if (!asset->id || !asset->path ||
+            strcmp(asset->path, "content/models/game/game.geometry") != 0)
+            return 1;
         ++meshes;
     }
-    assert(meshes == 1);
+    if (meshes != 1)
+        return 1;
     assert(tour_project_cue_forest_storm.ordinal == 1);
     assert(TOUR_PROJECT_PAK_COUNT == 2);
     assert(tour_project_name[0] == 'G');
