@@ -73,7 +73,7 @@ Do not introduce VT solely because a texture is used by terrain. Verify there is
 ### Asset and cook contract
 
 - Introduce an explicitly versioned optional cooked VT representation: texture dimensions, format, page interior size, border size, mip levels, page offsets/checksums, always-available coarse tail, and stable texture/content identity.
-- Keep the existing non-VT KTX2/pak path valid. Reuse positional SMP8 IO where appropriate but do not assume one archive page equals one GPU texture page or one world tile.
+- Keep the existing non-VT KTX2/pak path valid. Reuse positional SMPA IO (the SMP8 page layout) where appropriate but do not assume one archive page equals one GPU texture page or one world tile.
 - Offline-build independently addressable, block-compression-aligned pages with sampling gutters/borders. Document address modes, mip filtering, anisotropy behavior, seam correctness and editable paint invalidation.
 - The initial implementation should target 2D read-only sampled textures, not render targets, arbitrary 3D textures, or editable GPU writes. Editing may recook/invalidate affected pages and neighbors in a later phase.
 

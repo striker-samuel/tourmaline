@@ -1,6 +1,6 @@
 > **Current format: SMPA / KPMA.** All older packages must be recooked. The SMP8 paging layout is unchanged; SMPA assigns sparse, explicit kind numbers, with `Nil = 0` reserved for unset values. Assigned ranges: 10–19 scene/level, 20–39 geometry/placement, 40–59 render resources, 60–79 lighting/cameras, 80–99 world tiles, 100–119 audio, 120–139 animation/gameplay, 140–159 metadata. Unassigned values and Nil are rejected in real TOC and catalog records. Shared catalog kinds use the same numbers, independently of stable content IDs. Level blobs use LVL2.
 
-# Pak vNext: SMP8 (the paged break)
+# Pak vNext: SMPA (the paged format)
 
 **Status:** landed — the container layer of the consolidated content
 architecture. Phases 5 (the async pak pager, `engine/Asset/pak_pager.h`)
@@ -11,10 +11,10 @@ store (see the follow-ups at the end).
 
 ## The format
 
-SMP8/KPM8 (the magic IS the version — no version field, no compat
-reader; every SMP7-or-older pak fails closed at the magic and content
-recooks from zero — the standing policy, now exercised: the sponza
-pak died exactly this way and recooked clean).
+SMPA/KPMA (the magic IS the version — no version field, no compat
+reader; every SMP9-or-older pak fails closed at the magic and content
+recooks from zero. SMPA preserves the paged layout introduced by SMP8
+while reserving explicit semantic kind ranges).
 
 ```
 Header  (32 B): magic "SMPA", reserved, flags, tocOffset, tocCount, reserved
@@ -26,7 +26,7 @@ TOC     : per entry { u64 pathHash, u32 kind, u32 flags,
 Footer  (24 B): tocOffset, tocCount, tocCrc, magic "KPMA"
 ```
 
-The four SMP8 deltas over SMP7:
+The four SMP8 paging-layout changes over SMP7, preserved by SMPA:
 
 1. **Per-page integrity (`contentCrc`)** — the CRC-32 of each entry's
    STORED bytes (the LZ4 wrapper included when compressed). Verified
@@ -83,7 +83,7 @@ until the pager replaces the preload path.
 
 - **`smvk::MeshPlanRef`** — the compiled plan type: the pak MOUNT
   INDEX + the family's BASE pak SLOT + the .geometry identity. The
-  SMP8 slots ARE the stable page addresses; the plan never carries a
+  SMPA slots ARE the stable page addresses; the plan never carries a
   TOC position, a runtime path join, or the mesh-plan join itself.
 - **The private `project_plans.h`** (`EmitPlansHeader`, wired into
   the ids pass + the build re-stamp — the strict mode's
@@ -126,7 +126,7 @@ dedup + spawn, the wrong-slot and bad-index fail-closed refusals).
 ## The async pager (`smvk::PakPager`, Phase 5 — landed)
 
 `engine/include/Engine/Asset/pak_pager.h` — the scheduling + residency
-layers over the SMP8 container contract:
+layers over the SMPA container contract (the SMP8 paging layout):
 
 - ONE background worker over a persistent file handle; every fetch is
   a positional page read (verify + LZ4-decode) performed OUTSIDE the
@@ -143,7 +143,7 @@ layers over the SMP8 container contract:
 - Cancellation for QUEUED prefetches (never in-flight, never demand);
   a demand read on a cancelled page un-cancels it; `Acquire` of a
   dead/evicted record re-enqueues on demand.
-- Per-page failures are loud + terminal (the SMP8 lazy verification
+- Per-page failures are loud + terminal (the SMPA lazy verification
   surfaced: a corrupt page fails AT the page, its neighbors stay
   servable).
 
@@ -185,7 +185,7 @@ through the async pager instead of the pinned whole image.
   holder — the LAST closure copy's destruction unpins (the upload is
   synchronous staging, the bytes are consumed first).
 - `RunPakApp` installs the source when `TOURMALINE_GEOMETRY_STREAMING`
-  is armed: one pager per launched pak (the light SMP8 mount; a pak
+  is armed: one pager per launched pak (the light SMPA mount; a pak
   that fails to open is SKIPPED — its clusters keep the classic
   lane). The single-pak lane passes the RESOLVED path (the CLI arg
   may be relative — the preload ladder's own resolution).
@@ -214,9 +214,9 @@ byte-comparable capture.
 - **Safe editor generation swapping** (the editor's live reload of
   regenerated paks without relaunching).
 
-## Inspecting SMP8 paks and `.tapp` manifests
+## Inspecting SMPA paks and `.tapp` manifests
 
-`tools/pak_browser.py` can inspect a single SMP8 `.pak` or an appmanifest v2 `.tapp` pointer. The manifest contains an `entry` scene and an **ordered** `[paks]` list; asset identities are read from each package's `#ids` table, **not** from an old manifest-level `[ids]` section. Old SMP7 paks or pre-v2 manifests are rejected: rebuild/recook rather than assuming compatibility.
+`tools/pak_browser.py` can inspect a single SMPA `.pak` or an appmanifest v2 `.tapp` pointer. The manifest contains an `entry` scene and an **ordered** `[paks]` list; asset identities are read from each package's `#ids` table, **not** from an old manifest-level `[ids]` section. SMP9-or-older paks or pre-v2 manifests are rejected: rebuild/recook rather than assuming compatibility.
 
 From the repository root, use the **Python standard-library CLI** to inspect or fully validate existing artifacts (no GPU, Qt, or Python `lz4` dependency required):
 
@@ -243,7 +243,8 @@ For the optional **graphical** browser, install `PyQt6` (`python -m pip install 
   corruption tests moved from "Open rejects" to the page contract
   (mount-tolerant + fetch-throws + VerifyAll).
 - `pak.bounds.*` (test_assets.cpp): the forged-image fuzz corpus on
-  the 44-byte SMP8 entry layout, including the deliberate tightening
+  the 44-byte entry layout introduced with SMP8 and preserved in SMPA,
+  including the deliberate tightening
   (the TOC must end EXACTLY — slack bytes are rejected).
 - `cook.pak.plan*` (test_assets.cpp): the cook emits the plan;
   unknown families refuse loudly.

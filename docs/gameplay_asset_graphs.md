@@ -39,11 +39,11 @@ transition * falling jump fired
 
 ```cpp
 auto bytes = runtime.ReadAsset(project::statemachines::movement, err);
-tour::asset::StateMachineAsset doc;
-if (bytes && tour::asset::ParseStateMachineText(
+tour::StateMachineAsset doc;
+if (bytes && tour::ParseStateMachineText(
     std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
     doc, err)) {
-    tour::asset::StateMachineInstance machine(doc);
+    tour::StateMachineInstance machine(doc);
     (void)machine.SetFloat("speed", 2.0);
     if (auto change = machine.Tick()) {
         // Game code decides how to respond to the state transition.

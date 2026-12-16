@@ -20,7 +20,7 @@ without reloading or re-registering the world for each backend.
 
 ## Existing seams
 
-- `engine::IRenderer` is mainly an identity + 256-byte push constant ABI,
+- `tour::IRenderer` is mainly an identity + 256-byte push constant ABI,
   not a full render pipeline interface. Preserve layout and the shader mirrors.
 - `smvk::IFrameRenderer` owns persistent pass resources and appends passes.
   Do not conflate that lifecycle with selection of a geometry submission path.

@@ -1,6 +1,6 @@
 # CPU reference scene renderer (Embree)
 
-The engine exposes `tour::renderer::ReferenceSceneRenderer` in
+The engine exposes `tour::ReferenceSceneRenderer` in
 `<Engine/Renderer/ReferenceSceneRenderer.h>`. This is a reusable
 GPU-independent camera renderer, **not an editor-only implementation**.
 It traces against a finalized `GiTraceScene` (the same CPU scene
@@ -14,15 +14,15 @@ evaluation with opt-in camera emission and smooth vertex normals.
 #include <Engine/GI/bake.h>
 #include <Engine/Renderer/ReferenceSceneRenderer.h>
 
-tour::gi::GiTraceScene scene;
+tour::GiTraceScene scene;
 // Fill positions/indices/triMaterial/materials/normal data,
 // or call ExtractTraceSceneFromWorld/Cluster with appropriate opts.
 scene.Finalize();
 
-tour::renderer::ReferenceCamera camera;
-tour::renderer::ReferenceRenderSettings settings;
+tour::ReferenceCamera camera;
+tour::ReferenceRenderSettings settings;
 settings.samplesPerPixel = 64;
-auto image = tour::renderer::ReferenceSceneRenderer::Render(scene, camera, settings);
+auto image = tour::ReferenceSceneRenderer::Render(scene, camera, settings);
 auto rgba8 = image.ToRgba8(settings.exposure);
 image.WritePfm("reference.pfm"); // linear HDR pixels, no tonemap
 ```

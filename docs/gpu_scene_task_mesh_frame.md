@@ -5,6 +5,11 @@ resources it owns, the passes it runs in order, and the cull hierarchy from
 coarse spatial cull down to per-meshlet emission. Snapshot of the
 `gpu-scene/world-partition-streaming-gpu-update` branch.
 
+> **Historical branch snapshot.** The API and ownership notes below predate
+> the #356/#358 indexed geometry cutover and the `tour::` namespace
+> flattening. Use the current TODO and `gpu_scene_persistent_geometry.md`
+> status for implementation and validation claims.
+
 ---
 
 ## 1. Overview

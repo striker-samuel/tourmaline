@@ -1,5 +1,11 @@
 # GFX Retirement — migration record
 
+> **Historical migration record.** The R7 compat re-export retirement and
+> engine namespace flattening landed after this document's original phase
+> plan. Its inventories and migration counts are provenance; consult the
+> current TODO and source before treating any remaining-phase statement as
+> active work.
+
 > Working document for the legacy GeometryFX ("GfxFilter") retirement.
 > This file records the baseline, the consumer inventory that drives the
 > epoch order, and the design decisions locked in before each phase.

@@ -8,7 +8,7 @@ animation stack:
 | Skeleton (`.tourAnim`'s joint table) | **AudioGraphDoc** (the authored node topology) |
 | Joint | node (source / gain / filter / delay) |
 | Animation clip | **cue** (a named timeline) |
-| Animator | **audio instance** (`tour::audio::AudioInstance`) |
+| Animator | **audio instance** (`tour::AudioInstance`) |
 | CrossFade | `crossFade` (the two-layer weight model) |
 | Evaluated pose | the rendered PCM signal |
 
@@ -96,7 +96,7 @@ starve gameplay `set`). Keyframe times are strictly ascending. A cue
 has no duration: started sources keep sounding until stopped,
 replaced, or the instance stops.
 
-**Strict parse** (`tour::asset::ParseAudioGraphText`,
+**Strict parse** (`tour::ParseAudioGraphText`,
 engine/Engine/Asset/audiograph.h): every malformation — unknown verb,
 dangling edge, node that never reaches `output`, a cycle, an invalid
 param binding, non-ascending keys — fails with the LINE NUMBER. The
@@ -122,7 +122,7 @@ forest.stop();
 - `smvk::AudioInstanceHandle` (entity_handle.h): 64-bit generational,
   the same shape as `AnimatorHandle`. A destroyed instance fails every
   facade call silently; stale copies fail forever.
-- `tour::audio::AudioInstance` (Engine/Audio/audio.h): the facade —
+- `tour::AudioInstance` (Engine/Audio/audio.h): the facade —
   `play`/`playCue`/`crossFade`/`stop`/`set`/`setVolume`/`playing`,
   by cue/param ordinal or NAME.
 - Clip resolution runs on the CALLER thread before the create command

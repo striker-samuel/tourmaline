@@ -12,7 +12,7 @@ Status: spec agreed, implementing in slices (see §8).
 > several may already be settled in code. The authoritative current
 > references are `AGENTS.md` (the runtime layers + conventions),
 > `docs/content_as_code.md` (the landed query/loading API), and
-> `docs/pak_vnext.md` (the SMP8 container + pager + plans). Do not treat
+> `docs/pak_vnext.md` (the SMPA container, preserving the SMP8 page layout, + pager + plans). Do not treat
 > anything here as a TODO list without an implementation-level audit
 > first.
 

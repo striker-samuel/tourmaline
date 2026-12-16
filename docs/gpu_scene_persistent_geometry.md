@@ -1,5 +1,14 @@
 # GPU Scene persistent indexed geometry — stage 1
 
+> **Current status (2026-12-16):** #356 and #358 are merged. World-native
+> indexed `Surface` ranges, native-only suffix IDs for static LODs without
+> meshlets, streaming promotion/eviction refresh, GPU-driven LOD demand/touch
+> feedback, and generation-aware descriptor-slot recycling are implemented.
+> Remaining work: replace revision-local work IDs end to end and complete
+> Vulkan validation for retirement fences, mixed scenes, LOD churn and masked
+> materials. The staged notes below record earlier checkpoints; older
+> “not yet” bullets are historical where these merged changes supersede them.
+
 ## Why this exists
 
 The existing four-bin GPU-scene raster path still expands a transient
@@ -73,7 +82,7 @@ revisions, eviction/re-residency tombstones, mesh-generation reuse and
 transactional failure on invalid LOD spans. Hardware GPU publication and
 renderer end-to-end cutover are not claimed by these headless tests.
 
-## Stage 2: authoritative indexed raster consumer (follow-up PR)
+## Stage 2: authoritative indexed raster consumer (historical checkpoint)
 
 The live `WorldRenderer` now synchronizes `PersistentGeometryRegistry`
 from the same GPU-scene database used by `WorldSynchronizer`, after
@@ -113,7 +122,7 @@ masked foliage and no GPU scene ownership on a failed indexed publication.
 A headless test cannot replace these Vulkan captures.
 
 
-## Stage 3: native indexed range publication (draft implementation)
+## Stage 3: native indexed range publication (historical draft before #356)
 
 `StaticGeometry` now records one `IndexedRange` per mesh at registration
 time, from the same packed cluster-ordered index stream that is uploaded
@@ -189,8 +198,7 @@ and replacement of revision-local transient IDs with generational work
 references remains separate from this physical residency cutover.
 
 **Not yet verified as full device parity:** Vulkan flight-retirement,
-GPU-LOD demand feedback, promotion/eviction, mixed static/dynamic scenes,
-temporal occlusion, and hardware image captures all need testing. In
-particular, the GPU-driven LOD selector does not by itself guarantee the
-GeometryStreamer's CPU demand/touch bookkeeping receives equivalent signals.
+promotion/eviction, mixed static/dynamic scenes, temporal occlusion, and
+hardware image captures all need testing. GPU-driven LOD demand/touch
+feedback landed in #358; validate its behavior under those device scenarios.
 

@@ -58,7 +58,7 @@ and color. For example:
 ```cpp
 renderer.SetDebugDrawSource([&](tour::DebugDrawList& draw) {
     std::string error;
-    tour::renderer::AppendShapeDebug(myShape, myWorldTransform,
+    tour::AppendShapeDebug(myShape, myWorldTransform,
         glm::vec3(0.2f, 0.9f, 1.0f), draw, error);
 });
 renderer.SetDebugDrawEnabled(true);

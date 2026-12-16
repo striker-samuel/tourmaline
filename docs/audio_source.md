@@ -99,7 +99,7 @@ struct Enemy {
     smvk::AnimatorHandle animator{};
     smvk::AudioSourceHandle audio{};   // all default-zero
 };
-int Kill(smvk::World* world, Enemy* enemy) {
+int Kill(tour::World* world, Enemy* enemy) {
     world->DestroyAudioSource(enemy->audio);
     world->DestroyMesh(enemy->mesh);       // (the mesh-entity surface)
     *enemy = {};

@@ -44,7 +44,7 @@ The planner is no longer preparation-only — the engine's GfxFilter rings
 are RUNTIME-capacity allocations:
 
 - `FinalizeView` plans each (view, flight) through
-  `tour::gfx::PlanViewCapacity` (page-rounded, overflow-checked, bounded
+  `tour::PlanViewCapacity` (page-rounded, overflow-checked, bounded
   by the DECLARED shader arrays) and GROWS every coupled ring that is too
   small — draw/batch/indirect/kept/cullState, the temporal visDraw +
   seed/remainder indirect rings, the State-level skinBounds table, the
@@ -56,7 +56,7 @@ are RUNTIME-capacity allocations:
 - The retired fixed caps (`kMaxDraws=65535`, `kMaxBatchSlots=262144`) and
   the compile-time cull-state word indices are GONE. Their fail-closed
   successors are the declared shader-array bounds
-  (`tour::gfx::kDeclaredMaxDraws = 1<<20`, `kDeclaredMaxCandidates =
+  (`tour::kDeclaredMaxDraws = 1<<20`, `kDeclaredMaxCandidates =
   1<<22`; HLSL mirrors `GFX_MAX_DRAWS` / `GFX_MAX_BATCH_SLOTS`) — a scene
   past them is a loud fatal, never a silent drop. The cullState
   counter/diag words sit at the RUNTIME draw-capacity suffix carried
@@ -87,7 +87,7 @@ are RUNTIME-capacity allocations:
 - **Knight (skeleton + attached walk clip, animated)**: GPU-scene
   default vs legacy — **0.00% differing pixels**, 96 frames, the full
   skinning -> GfxSkinBounds -> batch/draw cull chain on the dynamic
-  table (fresh-cooked project; the pre-SMP8 knight.pak is stale).
+  table (fresh-cooked project; the pre-SMPA knight.pak is stale).
 - **Sponza x10 (GI + shadows)**: clean 96-frame run with the shadow
   ring path (its ~2.9k shadow draws stay under the first-page capacity,
   so the shadow grow leg itself is exercised through the shared

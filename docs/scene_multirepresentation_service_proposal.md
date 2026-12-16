@@ -56,7 +56,7 @@ authoritative object graph. No per-object virtual calls in draw/trace hot loops.
 | Sparse field | [WorldFields](../engine/include/Engine/WorldFields), [world partition](world_partition.md) | Native bricks, page tables and coarser fallback; GPU-generated update mode reserved |
 | Source ownership | [Map streaming integrator](map_streaming_integrator.md), [epochs](world_tile_streaming_epochs.md) | Direct instance adapter and leases exist; full production resource resolver/async cutover remains open |
 | Derived geometry | ray-tracing RHI, [HLOD](gpu_scene_hlod.md) | Existing RT paths; HLOD reference selector not complete GPU/asset pipeline |
-| Persistence | [WorldSerialization contract](gi_assets_tiled_world_contract.md), SMP8 | Indexed per-kind payloads; shared service still a proposal per TODO.md |
+| Persistence | [WorldSerialization contract](gi_assets_tiled_world_contract.md), SMPA (SMP8 page layout) | Indexed per-kind payloads; shared service still a proposal per TODO.md |
 | Invalidation | [bake_inputs.h](../engine/include/Engine/GI/bake_inputs.h), GPUScene transform journal | Existing spatial hashes and incremental change tracking; not yet a shared multi-consumer event stream |
 
 A telling example is WorldRenderer's separate SDF scene members for camera
@@ -86,7 +86,7 @@ WorldPartition + shared admission/dispatch + ticket lifecycle
                  v
         RenderGraph / RenderViews / simulation consumers
 
-WorldSerialization <-> SMP8 / loose cache / artifact index
+WorldSerialization <-> SMPA / loose cache / artifact index
        (independent persistent records; used by provider IO/producers)
 ```
 

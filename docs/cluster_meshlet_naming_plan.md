@@ -1,13 +1,19 @@
 # Clarify Cluster vs Meshlet naming
 
+> **Status: original collision is superseded.** The scene/resource owner was
+> renamed to `WorldPage`; the GPU geometry partition is now `tour::Cluster`
+> in `gpu_scene_static.h`. The optional `Cluster` → `Meshlet` terminology
+> cleanup remains an unaccepted proposal. This document is a historical
+> inventory; it does not describe the current namespace or ownership model.
+
 ## Intent
 
 Tourmaline currently uses **Cluster** for two unrelated concepts:
 
 - `tour::Cluster` (`engine/include/Engine/App/world_page.h`): a scene-backed resource owner with its own lifecycle, pools, and serialization/loading boundaries.
-- `tour::gfx::Cluster` (`engine/include/Engine/Renderer/gpu_scene_static.h`): a small physical geometry partition, holding triangle and vertex ranges plus bounds/cone information for indexed and task/mesh raster backends.
+- `tour::Cluster` (`engine/include/Engine/Renderer/gpu_scene_static.h`): a small physical geometry partition, holding triangle and vertex ranges plus bounds/cone information for indexed and task/mesh raster backends.
 
-**Proposed change:** keep `tour::Cluster` as-is for now and rename the renderer-side `tour::gfx::Cluster` to `tour::gfx::Meshlet`. Align adjacent names, such as `ClusterConstants` → `MeshletConstants`, `kMaxClusterTris` → `kMaxMeshletTriangles`, `StaticGeometry::clusters` → `meshlets`, and `clusterStart/clusterCount` → `meshletStart/meshletCount` where those fields denote GPU geometry partitions. Rename related CPU/GPU buffer fields consistently.
+**Optional proposed change:** rename the renderer-side `tour::Cluster` to `tour::Meshlet`. Align adjacent names, such as `ClusterConstants` → `MeshletConstants`, `kMaxClusterTris` → `kMaxMeshletTriangles`, `StaticGeometry::clusters` → `meshlets`, and `clusterStart/clusterCount` → `meshletStart/meshletCount` where those fields denote GPU geometry partitions. This cleanup has not been accepted; the original collision with the scene owner was resolved by renaming that owner to `WorldPage`.
 
 This is a **terminology/clarity refactor**, not a change to geometry partitioning or scene ownership.
 

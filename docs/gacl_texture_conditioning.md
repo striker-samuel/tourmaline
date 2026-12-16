@@ -4,7 +4,7 @@
 
 Microsoft's [Game Asset Conditioning Library](https://github.com/microsoft/Game-Asset-Conditioning-Library) (MIT; API reviewed at commit `4411404a9917651a4ee55d050741739268b964c5`) offers block-level entropy reduction (BLER), experimental component-level entropy reduction (CLER), and reversible BCn shuffle + Zstd. The opportunity is to reduce shipped bytes and I/O, not to replace Tourmaline's BC encoder or assume reduced GPU residency: BC blocks retain their byte length after BLER.
 
-Tourmaline already encodes BC1/3/4/5/7 in `tools/source_import/src/tex_transcode.cpp`, generates gamma-aware mips, writes KTX2, and applies KTX2 Zstd supercompression. The shared .texture import path is `ImportTextureAssetToCluster` in `tools/source_import/src/asset_export.cpp`. Source KTX2 is verbatim. The SMP8 package contract, page CRC, content-addressed publication, and stable asset identities must remain intact.
+Tourmaline already encodes BC1/3/4/5/7 in `tools/source_import/src/tex_transcode.cpp`, generates gamma-aware mips, writes KTX2, and applies KTX2 Zstd supercompression. The shared .texture import path is `ImportTextureAssetToCluster` in `tools/source_import/src/asset_export.cpp`. Source KTX2 is verbatim. The SMPA package contract (which preserves the SMP8 page layout), page CRC, content-addressed publication, and stable asset identities must remain intact.
 
 ## Phase 0 (this PR): standalone Windows measurement tool
 
@@ -18,7 +18,7 @@ Input is a single 2D single-mip BC1/BC3/BC7 color DDS (UNORM or SRGB), max 4096x
 4. Selects the candidate only if PSNR is at least 40 dB, alpha is unchanged and compressed bytes are strictly smaller. Otherwise writes the original BC bytes. Tiny levels skip BLER.
 5. Writes a separate ordinary DDS and reports raw, baseline, candidate and selected stored byte counts. It refuses to overwrite an existing output.
 
-The output DDS is not itself Zstd-compressed, and the reported sizes are the raw-stream GACL measurement, not KTX2 or SMP8 package savings. PSNR is in decoded byte space (not perceptual or linear-light quality). No shipping default changes. No runtime shuffle or DirectStorage dependency.
+The output DDS is not itself Zstd-compressed, and the reported sizes are the raw-stream GACL measurement, not KTX2 or SMPA package savings. PSNR is in decoded byte space (not perceptual or linear-light quality). No shipping default changes. No runtime shuffle or DirectStorage dependency.
 
 ### Build / run
 
@@ -55,14 +55,14 @@ Acceptance: standalone builds with the documented pinned dependencies; CTest pas
 - Preserve the standard KTX2 container and normal Zstd supercompression. Do not write shuffled bytes as valid BC KTX2. Skip source KTX2 unless a separate explicit reimport operation is designed. Never silently condition normals, masks, data maps, HDR or GI assets. Keep authored source files immutable.
 - Resolve dependency ownership: prevent duplicate DirectXTex symbols and CRT mismatches, pin GACL and Zstd versions, keep any Windows-only build option OFF, and reject requested-but-unavailable conditioning rather than silently changing outputs.
 - Include conditioning mode, parameters, backend/version and encoder version in the texture conversion hash, artifact-cache recipe keys and derived metadata. Stable logical identity must not change; content digest and publication keys must reflect the actual bytes. Audit sidecar lookup and editor/CLI parity.
-- Add a deterministic report comparing full KTX2 and full SMP8 package sizes, cold cook time, cache-hit recook, CPU decode, upload and VRAM. Gate candidate selection on actual KTX2 serialized size, not the probe's raw Zstd estimate.
+- Add a deterministic report comparing full KTX2 and full SMPA package sizes, cold cook time, cache-hit recook, CPU decode, upload and VRAM. Gate candidate selection on actual KTX2 serialized size, not the probe's raw Zstd estimate.
 - Add CPU tests for BC1/3/7, odd dimensions, one-pixel mip tails, colorspace, alpha, deterministic cache invalidation, no-op fallbacks, and corrupt input. Add visual comparisons for albedo and emissive against baseline at multiple distances using existing capture tooling.
 
 Proposed acceptance gates (targets, not measured claims): default OFF preserves baseline KTX2 bytes and cache behavior; same settings and pinned toolset reproduce bytes across two clean cooks; every accepted mip meets RGB PSNR >=40 dB and alpha exact, with perceptual/visual review; selected serialized KTX2 is never larger than baseline; representative color corpus achieves >=5% median KTX2 byte savings before considering a broader rollout; report p50/p95 cook time and investigate >2x p95 regression; every package passes CRC and full package validation and both Windows and Linux Vulkan loads.
 
 ## Hard wins (separate RFCs; not in this PR)
 
-- Reversible shuffle + Zstd: GACL-supported transform IDs need explicit versioned metadata, unshuffle after decompress and before GPU consumption. Design a CPU reference decoder and Vulkan compute path (or a separately gated Windows DirectStorage path), with byte-exact round-trip and fallback. Never label transformed bytes as ordinary KTX2. Audit SMP8 slot addressing, page integrity and pager budgets; decide whether this requires a new package version and recook policy. Do not make DirectStorage mandatory.
+- Reversible shuffle + Zstd: GACL-supported transform IDs need explicit versioned metadata, unshuffle after decompress and before GPU consumption. Design a CPU reference decoder and Vulkan compute path (or a separately gated Windows DirectStorage path), with byte-exact round-trip and fallback. Never label transformed bytes as ordinary KTX2. Audit SMPA slot addressing, page integrity and pager budgets; decide whether this requires a new package version and recook policy. Do not make DirectStorage mandatory.
 - DirectStorage 1.4/hardware Zstd offload: prototype only after end-to-end format support; compare current pager positional reads with overlapped decompression/upload on supported hardware. Gate capability at startup; keep portable CPU/Vulkan fallback, cancellation, CRC and device-loss semantics.
 - CLER/ML RDO: experimental, model/runtime dependencies, model provenance and reproducibility. Evaluate independently, color only, with opt-in profiles and deterministic cache keys; no implicit ONNX downloads in a normal build.
 - Explore GACL's bounded-window Zstd for geometry/audio as a distinct codec experiment, measuring existing LZ4/package behavior and not confusing texture transforms with general compression.
@@ -81,4 +81,4 @@ Proposed acceptance: byte-exact unshuffle on every supported transform/format, m
 
 ## Known limitations
 
-This PR is a first executable experiment, not completed production integration. It does not expose GACL in the editor or normal cook path, alter .texture or SMP8, directly ingest KTX2, or implement runtime shuffle/DirectStorage. Windows native build and corpus measurements must be run by CI or a developer with the pinned SDK/dependencies; they were not run while authoring this change.
+This PR is a first executable experiment, not completed production integration. It does not expose GACL in the editor or normal cook path, alter .texture or SMPA, directly ingest KTX2, or implement runtime shuffle/DirectStorage. Windows native build and corpus measurements must be run by CI or a developer with the pinned SDK/dependencies; they were not run while authoring this change.

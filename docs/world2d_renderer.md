@@ -1,7 +1,7 @@
 # World2DRenderer — instanced sprite pipeline
 
 \`tour::World2DRenderer\` is an **independent** 2D implementation of
-\`engine::IRenderer\`, not a mode of the 3D \`WorldRenderer\`. It uses the
+\`tour::IRenderer\`, not a mode of the 3D \`WorldRenderer\`. It uses the
 existing Vulkan/RHI rendergraph, shader package, bindless textures, and
 frame-in-flight buffers.
 

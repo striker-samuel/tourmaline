@@ -1,9 +1,11 @@
 # Rename the flat node-transform tree (`Scene` → `TransformHierarchy`)
 
-Status: **proposal / draft — NOT implemented.** This records the rename, the
-rationale, the scope guardrails, and the touched-surface estimate so the
-mechanical pass can be reviewed and scheduled as one deliberate change
-rather than an ad-hoc sweep.
+Status: **implemented; proposal archived.** The node-transform tree is now
+`tour::TransformHierarchy`, and its parent/child/sibling links are
+`tour::NodeLinks`. Namespace consolidation and the migration away from the
+old `tour::scene`/`tour::transformhierarchy` spellings have landed. The
+proposal details below are retained as historical rationale; do not use its
+old migration steps or compat-alias plan as active work.
 
 ## Why this rename is being asked for
 

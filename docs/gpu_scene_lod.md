@@ -19,7 +19,7 @@ leaving existing CPU LOD selection and GPU meshlet rendering unchanged.
   material) expands to several submesh rows; a single-surface mesh keeps
   submeshCount == 1. Non-filterable surfaces carry geometryId = InvalidIndex.
 - Each resident/filterable Submesh.geometryId is a snapshot of
-  `tour::gfx::GfxMeshForLod(worldMesh, level)` (formerly
+  `tour::GfxMeshForLod(worldMesh, level)` (formerly
   `GfxRenderer::GfxMeshForLod`), whose indices currently
   change whenever GfxFilter static registrations are reset. The
   WorldRenderer increments a geometry registration revision on each

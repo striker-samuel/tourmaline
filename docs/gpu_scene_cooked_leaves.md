@@ -50,9 +50,11 @@ No default switch is changed.
 1. Build Pak, Benchmark and GpuSceneLeafBakeTests; run ctest -R
    'gpu_scene_leaf_bake_tests|gpu_scene_leaf_tests|gpu_scene_leaf_classify_tests'
    plus asset serialization and text-integrity tests. All must pass.
-2. Cook identical inputs twice; GLF1 payload bytes match. Inspect SMP8 using
+2. Cook identical inputs twice; GLF1 payload bytes match. Inspect SMPA using
    pak_browser.py --cli-dump and --cli-validate. Confirm one payload per
-   valid cooked scene, separate from #meshplan. Old paks load unchanged.
+   valid cooked scene, separate from #meshplan. SMPA paks without a valid
+   GLF1 payload use the runtime-topology fallback; SMP9-or-older paks require
+   recooking under the current magic policy.
    Exercise multi-scene, empty, missing, corrupted and truncated payloads.
    Verify every eligible static dense node occurs exactly once and every
    member's complete LOD bounds lie within its leaf.

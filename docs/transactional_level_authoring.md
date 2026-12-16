@@ -18,7 +18,7 @@ The authoritative checked-in source is a directory of deterministic ASCII
 **state records**, not instructions. The editor's writable SQLite working copy
 is the authoritative state of the current editing session. A save publishes
 a snapshot of that state to the directory. Runtime consumes compiled binary
-Level/WorldTile payloads from SMP8, not SQLite or ASCII. A verb is an API
+Level/WorldTile payloads from SMPA (the SMP8 page layout), not SQLite or ASCII. A verb is an API
 operation, never a persistent command to replay.
 
 This supersedes the authoring split proposed in
@@ -322,7 +322,7 @@ Level manifest carries WorldId, grid contract, global settings, persistent
 placements, tile directory and references to GI/terrain/etc. Compile each
 owner tile independently from typed rows and resolved asset IDs; preserve
 existing MapTile transport semantics where useful, rename internal kinds
-only as a coordinated cooked-format epoch. Use SMP8 positional pages
+only as a coordinated cooked-format epoch. Use SMPA positional pages
 and content-addressed artifacts. Do not put an entire Level into one LVL1
 compressed payload. Physical pak grouping (one, regional, shared) remains
 recipe policy, not source ownership.

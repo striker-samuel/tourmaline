@@ -118,8 +118,8 @@ for (const auto& row : changed) {
 ```
 
 `ReadPackageSnapshot` delegates to
-`tour::asset::PakReader::OpenFile`, `smvk::LoadAppManifest`, and
-`tour::asset::ParseAssetIdsBlob`. The file-backed SMP8 reader loads
+`tour::PakReader::OpenFile`, `smvk::LoadAppManifest`, and
+`tour::ParseAssetIdsBlob`. The file-backed SMPA reader loads
 only small metadata and the identity page, **not the full package**.
 Request `deepVerify = true` to verify every stored page CRC at extra
 I/O cost. Snapshots are owning, copied values (not borrowed page spans).
@@ -183,7 +183,7 @@ cmake --build out/build/linux-Release --target ToolingApiTests
 ctest --test-dir out/build/linux-Release -R '^tooling_api_tests$' --output-on-failure
 ```
 
-The native test makes a real SMP8 pak and a v2 `.tapp`, exercises the
+The native test makes a real SMPA pak and a v2 `.tapp`, exercises the
 engine-backed reader and a GUID-owning project scaffold, tests filename
 churn versus stable-ID diffs, and validates capture/pixel contracts.
 No Vulkan *device* is needed, but normal native dependencies must be

@@ -1,7 +1,7 @@
 # World tile streaming: cluster retirement epochs
 
 Status: **Migration in progress — NOT a completed cluster replacement.**
-Base: the existing WorldPartition, SMP8 paged pak container, RegionRegistry,
+Base: the existing WorldPartition, SMPA pak container (SMP8 page layout), RegionRegistry,
 ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
 
 ## One active runtime World, multiple authored Maps
@@ -37,7 +37,7 @@ ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
    decides **visibility** of resident content. Never make residency depend
    exclusively on the current camera frustum.
 2. A **world tile** is a logical content manifest cell, not a pak. It may be
-   stored as one independently readable SMP8 page inside a regional pak.
+   stored as one independently readable SMPA page inside a regional pak.
    Shared meshes/materials/textures keep independent stable asset IDs.
 3. Cooked tiles contain immutable render-instance data, authored properties,
    dependency identifiers, conservative bounds and static spatial acceleration.
@@ -104,11 +104,11 @@ ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
   static/animated exclusion, transforms and every LOD.
 
 ### Epoch 3 — logical paging, storage, and dependencies
-- [x] Reserve a dedicated internal SMP8 `MapTile` kind and add
+- [x] Reserve a dedicated internal SMPA `MapTile` kind and add
   `AddMapTiles` / `ReadMapTile` adapters for independent placement pages;
   exercise multiple logical cells in one archive using the real PakWriter
   and PakReader in a headless test. Does not yet integrate with Project Build.
-- [x] Add world-scoped tile pages to SMP8 and discover the tile manifest
+- [x] Add world-scoped tile pages to SMPA and discover the tile manifest
   from the TOC without materializing each page. Include a dedicated
   persistent-placement page per authored Map.
 - [ ] Integrate ContentRegistry's content-addressed tile dependency join,
@@ -214,7 +214,7 @@ production integration and hardware acceptance gates.
 
 Epoch 1 includes a world-aware scene residency provider, priority/request
 budget and renderer-facing active Map interest. Epochs 2 and 3 now include
-authoring Map parsing, tile placement encoding, real SMP8 page packaging,
+authoring Map parsing, tile placement encoding, real SMPA page packaging,
 TOC discovery, persistent placements, recipe-driven Project Build and
 a compatibility ProjectScenes bridge plus a new direct World hierarchy
 Map adapter. **The direct streaming seam exists, but the production

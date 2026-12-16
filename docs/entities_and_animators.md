@@ -72,7 +72,7 @@ cluster is re-claimed by the next animator.
 ## Ownership + destruction
 
 ```
-int Kill(smvk::World* world, Enemy* enemy) {
+int Kill(tour::World* world, Enemy* enemy) {
     world->DestroyAudioSource(enemy->audio);
     world->DestroyMesh(enemy->mesh);   // the ATTACHED animator dies with it
     *enemy = {};

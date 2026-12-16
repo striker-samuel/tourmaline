@@ -35,14 +35,14 @@ have completed. The provider does **not** invent a pak-per-tile layout.
 ## How to use the planning API
 
 ```cpp
-engine::worldpartition::CubemapCaptureVolume volume;
+tour::worldpartition::CubemapCaptureVolume volume;
 volume.min = {-50, 0, -50};
 volume.max = {300, 40, 300};
 volume.cascades = {{64, 2}, {256, 3}, {512, 5}};
 
-std::vector<engine::worldpartition::CubemapTileCaptureSet> sets;
+std::vector<tour::worldpartition::CubemapTileCaptureSet> sets;
 std::string error;
-const bool ok = engine::worldpartition::PlanCubemapTileCaptures(
+const bool ok = tour::worldpartition::PlanCubemapTileCaptures(
     volume, triangleBvhOcclusionRay, sets, error);
 ```
 
@@ -61,7 +61,7 @@ This PR is a **draft foundation, not a finished production capture system**:
    manifests and KTX rows keyed by WorldTileKey, retaining the existing
    deterministic bake input hash and artifact identity rules.
 3. Publish these rows as independently readable logical tile records
-   using the existing SMP8 / ContentRegistry paths (not one pak per tile).
+   using the existing SMPA / ContentRegistry paths (not one pak per tile).
 4. Register the cubemap provider with the renderer's partition at attach,
    forward its camera/map interests, and bind callbacks to the existing
    cubemap texture loader and safe GPU deferred-retirement system.

@@ -1,5 +1,9 @@
 # Cooked world height envelope (first slice)
 
+> **Format-policy note:** the 273-blob compatibility statement below is about
+> terrain payload layouts. The current SMPA package policy rejects SMP9-or-
+> older magic versions; those packages must be recooked before runtime loading.
+
 PakCooker now emits an additional set of 16 RG16-in-RGBA8 height tiles at
 `terrain/occlusion/h_XX_ZZ` when `--terrain <dir>` is supplied.
 

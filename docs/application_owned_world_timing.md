@@ -49,7 +49,7 @@ while (accumulator >= step) {
 }
 const double alpha = accumulator / step;
 PublishPoseToPresentationWorld(previous, current, alpha);
-engine::WorldRenderTiming timing{};
+tour::WorldRenderTiming timing{};
 timing.shaderTimeSeconds = presentationTime;
 timing.shaderDeltaSeconds = presentationDelta;
 timing.presentationDeltaSeconds = presentationDelta;

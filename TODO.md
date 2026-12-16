@@ -1,7 +1,8 @@
 # TODO — active engineering backlog and historical audit log
 
-> **Current as of 2026-12-15 (`master`, post PR-audit through #436 and the
-> R9 global-bridge retirement).** The checklists in
+> **Current as of 2026-12-16 (`master`, post PR-audit through #436,
+> R7 compatibility retirement, and the engine namespace flattening).**
+> The checklists in
 > **Current priorities** below are the actionable backlog. The dated PR audit
 > entries and migrated `todo.txt` below are retained for provenance, **not**
 > independently authoritative current-state checklists. A merged PR establishes
@@ -14,7 +15,7 @@
 > instruction. Do not turn an old validation gap back into an implementation
 > task without checking the linked newer PR.
 
-## Current priorities — reconciled 2026-11-12
+## Current priorities — reconciled 2026-12-16
 
 ### LANDED — static compiled render graph (#401, merged as 506cf596)
 
@@ -77,14 +78,16 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   and never treats a package as a world (one world may span paks; one pak may
   hold several worlds). GI remains both finite authored `.givolume` sets AND
   an infinite logical tiled field (never a world-sized dense grid).
-- [ ] **GPU-driven sphere visibility hierarchy + multi-view (PARTIAL; #372).**
+- [ ] **GPU-driven sphere visibility hierarchy + multi-view (PARTIAL; #372/#431).**
   RFC LANDED (`docs/gpu_scene_visibility_hierarchy_proposal.md`). A flat
   multi-view GPU classify/compact/fused path exists, but it is validation-only
   (`engine/include/Engine/Renderer/gpu_visibility_runtime.h`), not the
-  production path. The GPU-resident balanced BVH4 sphere hierarchy replacing
-  the
-  CPU visibility traversal and the fixed `kMaxRasterDrawGroups = 65535` raster
-  geometry table (which today spills ~62% of the island's draw items to the
+  production path. #431 adds cooked spatial leaves, a conservative PVS proof
+  primitive, and authored HLOD recipe/fusion foundations; none is adopted by
+  the production visibility path. The GPU-resident balanced BVH4 sphere
+  hierarchy replacing the CPU visibility traversal and the fixed
+  `kMaxRasterDrawGroups = 65535` raster geometry table (which today spills
+  ~62% of the island's draw items to the
   legacy direct path). Byte-level layouts, VRAM cost models and rollout gates
   are specified in the RFC; keep #371's shader integration and measured
   regression in view.
@@ -98,15 +101,15 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   `docs/pak_linear_pso_flight_scene.md` for pak enumeration, runtime re-plan,
   frame-flight publication, consumer parity and rollback gates.
 
-- [ ] **GPU-scene physical geometry ownership (PARTIAL; #294/#295).**
+- [ ] **GPU-scene physical geometry ownership (PARTIAL; #294/#295/#356/#358).**
   Stable generation/LOD-indexed descriptor identities, per-flight publication,
   transient-ID aliasing, and live raster-command handoff **LANDED**.
-  **#356 DRAFT** moves indexed indirect descriptors to World-owned physical
-  Surface ranges, adds native-only IDs for resident LODs without meshlets,
-  retries failed metadata publication, and avoids duplicate cooked registration
-  on Vulkan 1.3 indexed-only devices. Still eliminate transient work IDs only
-  after all consumers use stable geometry identities end to end; add GPU-driven
-  LOD promotion demand/touch feedback and device-tested safe retirement.
+  **#356 and #358 LANDED:** indexed indirect descriptors use World-owned
+  physical Surface ranges; resident LODs without meshlets receive native-only
+  IDs; failed metadata publication retries; Vulkan 1.3 indexed-only devices
+  avoid duplicate cooked registration; GPU-driven LOD selection feeds streaming
+  demand/touch. Still replace revision-local work IDs end to end and validate
+  fence-safe retirement on Vulkan.
   Generation-aware descriptor-slot recycling **LANDED**: retired keys tombstone
   (zeroed row) for `MaxFramesInFlight`, then their slots are reused, so the
   `rows_` array no longer grows to the 65,535 cap. Validate eviction,
@@ -150,7 +153,8 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   deformed-geometry consumption, masked-layered coverage, lightmap admission,
   residency guarantees).
 - [ ] **Production Map and World asset pipeline (PARTIAL; #231/#232/#272).**
-  Authored Map identity, SMP8 packaging, scene tile providers, world-owned direct
+  Authored Map identity, SMPA packaging (the SMP8 paging layout), scene tile
+  providers, world-owned direct
   scene instances, leases, and the **default direct** `MapSceneStreaming`
   adapter LANDED. #272 supersedes the old claim that the default adapter still
   calls `ProjectScenes::LoadClusterFromPak`. The off-thread tile read +
@@ -172,8 +176,13 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   visually valid `TOURMALINE_MESH=0`/mesh and grid/grid32 captures.
   Historical sky-plus-sliver timings are not full-scene benchmarks.
   See `docs/renderer/gfxfilter_far_view_investigation.md`.
-- [ ] **Cooked static mesh BVHs and spatial integrity (#231/#232).**
-  Cook/serialize/reuse multi-LOD scene/static mesh BVHs with conservative
+- [ ] **Cooked static mesh BVHs and spatial integrity (#231/#232/#431).**
+  #431 landed deterministic count-bounded GLF1 spatial leaves, a bounded
+  parser/writer, conservative certified-rectangle PVS proof primitives, and
+  authored HLOD recipe/fusion foundations. Still integrate/adopt the leaves
+  against live scene-instance generations, extract and validate real occluders,
+  and prove invalidation across mutation and streaming. Continue to
+  cook/serialize/reuse multi-LOD scene/static mesh BVHs with conservative
   transforms/cross-cell bounds and deterministic recooks; validate malformed
   leaves, finite transforms, CRC/endian/alignment, tall objects and shared
   asset lifetimes across tile/pak unload. Existing placement codecs and lease
@@ -193,10 +202,12 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
   local/global transform caller classification/migration and deterministic +
   randomized CPU/GPU parity for reparent, remove/reuse, transform, visibility
   and binding mutations. The checked setter/animation migration are LANDED.
-- [ ] **WorldRenderer and public RHI boundary (#191 merged, #298 merged).**
+- [ ] **WorldRenderer and public RHI boundary (#191/#298 merged; namespace migration landed).**
   #191's config/pass-descriptor extraction is **merged**. Finish orchestration
-  extraction, public API/interface ownership, renderer/RHI seam and migration
-  gates described in the legacy namespace audit. #298's CPU debug-draw producer
+  extraction, public API/interface ownership, and renderer/RHI seam. The
+  `engine::` consolidation, flat `tour::` namespace migration, and R7 compat
+  re-export retirement are landed; do not reopen them as migration tasks.
+  #298's CPU debug-draw producer
   decoupling is **merged** (experimental), but it does **not** move the GPU
   debug-draw consumer; keep that half open until it is also moved and validated.
 - [ ] **Tile/scene world-cutover acceptance (#231/#232/#272).**

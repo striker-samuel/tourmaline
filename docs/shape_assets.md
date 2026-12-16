@@ -66,7 +66,7 @@ full scene-DAG parenting and rotation for shape placements.
 ## Persistent renderer instances
 
 `WorldRenderer::Shapes()` exposes a renderer-owned
-`tour::renderer::ShapeScene` registry for spline and point-cloud instances.
+`tour::ShapeScene` registry for spline and point-cloud instances.
 It holds tessellated local-space geometry, transform, flat color and depth
 mode until explicitly removed or cleared. Instance handles contain a slot
 index plus generation, so stale handles cannot modify recycled instances.
@@ -81,7 +81,7 @@ auto cloud = renderer.Shapes().LoadFile(
     glm::vec3(0.3f, 0.8f, 1.0f), error);
 // Or create from already parsed/tessellated source:
 auto curve = renderer.Shapes().Add(
-    tour::asset::DefaultShapeAsset(tour::asset::ShapeKind::Spline),
+    tour::DefaultShapeAsset(tour::ShapeKind::Spline),
     glm::mat4(1.0f), glm::vec3(1.0f, 0.8f, 0.2f), error);
 if (curve)
     renderer.Shapes().SetTransform(curve, newTransform);

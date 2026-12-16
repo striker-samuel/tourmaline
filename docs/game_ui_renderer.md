@@ -1,6 +1,6 @@
 # GameUiRenderer — textured rectangles and simple HUD layout
 
-\`tour::GameUiRenderer : engine::IRenderer\` is a **separate**, lightweight
+\`tour::GameUiRenderer : tour::IRenderer\` is a **separate**, lightweight
 rendergraph renderer for in-game UI. It is intentionally unrelated to the
 full ImGui/editor UI pass and the world-space \`World2DRenderer\`.
 

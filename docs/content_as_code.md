@@ -150,7 +150,7 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
   **AssetStore** (the pak-format boundary: meshes ship inside their
   scene's cluster; materials + textures resolve exactly as
   scene loading). The family -> member join is the pak's COOKED MESH
-  PLAN (SMP8, the Plan blob at `"#meshplan"` — see docs/pak_vnext.md):
+  PLAN (SMPA, preserving the SMP8 page layout; the Plan blob at `"#meshplan"` — see docs/pak_vnext.md):
   the cook resolved the ambiguity, the runtime NEVER string-scans the
   TOC; a missing plan/family is a version skew (loud failure,
   recook). A multi-scene pak whose scenes split one family refuses
@@ -197,7 +197,7 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
   (`Engine/Renderer/geometry_upload.h`) — caller-owned arena tokens,
   pool-independent mesh values; the cluster's
   `UploadStaticMeshesDirect` is its cluster-bookkeeping side.
-  STATUS UPDATE: the paged SMP8 container + the async pager
+  STATUS UPDATE: the paged SMPA container + the async pager
   (`engine/Asset/pak_pager.h`) have since LANDED — the pager serves
   the selective `ProjectRuntime::ReadAsset` lane (docs/pak_vnext.md).
   The permanent model (page-resident mesh rows owned by the store,
@@ -205,8 +205,8 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
   the documented follow-ups. **Format policy stands: when container
   changes land, the pak magic BUMPS — no version negotiation, no
   compat reader; stale paks fail loud at open and content recooks
-  from zero** (now exercised: the SMP7→SMP8 break recooked cleanly
-  without a reader).
+  from zero** (the initial SMP7→SMP8 break recooked cleanly without a
+  reader; current SMP9-or-older packages likewise require SMPA recooking).
 
 ## 4. GI as a first-class catalog asset
 

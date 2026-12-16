@@ -76,7 +76,7 @@ deterministic `CompileMapTilePlacements` phase. It handles nested transforms,
 cycle/ID validation, persistent placements and canonical root-cell ownership.
 
 The `.map` text reader, standalone `pak --map` mode, project-recipe
-`map <path>` directive, shared Project Build executor, and SMP8 MapTile pages
+`map <path>` directive, shared Project Build executor, and SMPA MapTile pages
 now provide an end-to-end **format/packaging** path. MapTile TOC discovery
 selects one WorldId without loading other Maps' pages. Persistent placements
 are separate pages so they do not evict with camera-facing tiles.
@@ -116,7 +116,7 @@ The separate authored Map editor/persistence UI has not been implemented.
 - Wire Map persistence and editor placement UI.
 - Complete the Project Build's static BVH and full dependency derivation for
   independently cooked local Scenes. (Map placement-page build is wired.)
-- Serialize tile placement manifest plus spatial BVH pages into SMP8.
+- Serialize tile placement manifest plus spatial BVH pages into SMPA.
 - Replace the synchronous legacy ProjectScenes bridge with budgeted
   asynchronous IO + incremental World and GPU-scene publication.
 - Preserve standalone scene/prefab compatibility across the cutover.

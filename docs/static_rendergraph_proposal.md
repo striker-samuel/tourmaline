@@ -1,6 +1,15 @@
 # RFC: Static compiled render graph
 
-Status: architecture decisions supplied by maintainer; implementation pending. This PR is documentation only, not a runtime change.
+> **Current status (2026-12-16):** the architecture was accepted and the core
+> compiled graph, Plan-driven executor, cache/prewarm, and declaration reuse
+> landed in #401 (`506cf596`). Renderer declaration/update separation, ASAP
+> scheduling, warming additional permutations, and full GPU validation remain
+> open; see the active checklist in `TODO.md`. The 32-byte BDA push ABI and
+> Vulkan binder are still design, not runtime implementation.
+
+Status at the original RFC review: architecture decisions supplied by
+maintainer; implementation pending. That PR was documentation only; the
+implementation landed later.
 
 ## Accepted constraints
 
@@ -10,7 +19,7 @@ One monolithic compiled graph per structural permutation; no independently compi
 
 Compile persistent graph variants at initialization or explicit structural changes. On a cache hit, frame execution must not build pass declarations, collect usages, sort dependencies, pack heaps, or analyze interior barriers. Record fresh GPU commands using current frame data. No split barriers (no Vulkan events); use synchronization2 full barriers at batch boundaries. Preserve logical insertion order for conflicting resource accesses; independent work may move.
 
-## Current baseline
+## Baseline recorded by the original RFC (historical before #401)
 
 - engine/include/Engine/Rendergraph/rendergraph.h: logical pools, RenderPass, callbacks, NewFrame clears passes only.
 - engine/src/Vulkan/impl.cpp: Execute resolves resources, collects physical usages, stable topological sort, compiles transient heap, resolves views, snapshots states, emits barriers and records. Stable min-index sort with forward-only edges preserves insertion order.

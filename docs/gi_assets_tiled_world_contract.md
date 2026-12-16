@@ -22,7 +22,7 @@ currently inspected code. The following are existing narrower precedents,
 **not** a shared-service implementation:
 - `WorldPartition` has signed 64-bit 2D world keys, negative-coordinate
   floor semantics, provider streaming interests and common budgets.
-- `map_tile_pak.h` writes indexed, seekable Map tiles into SMP8 paks.
+- `map_tile_pak.h` writes indexed, seekable Map tiles into SMPA paks (the SMP8 page layout).
 - `env_tile_pak.h` writes independently addressable environment subcell
   pages and a scene/world manifest.
 - `WorldFieldAsset.h` writes indexed `.wfb` 3D bricks (signed XYZ + LOD)

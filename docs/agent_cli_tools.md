@@ -16,7 +16,7 @@ Commands are run from the **repository root**. Paths below are examples.
   them after pipelines. Bash: `set -o pipefail`. PowerShell: check
   `$LASTEXITCODE` for native processes. Empty matches are not corruption.
 - `.tapp` is an appmanifest v2 **release pointer**; `#ids` asset identities
-  live in each SMP8 `.pak`. Distinguish logical assets (`assets`) from
+  live in each SMPA `.pak`. Distinguish logical assets (`assets`) from
   physical TOC pages (`entries`); one logical identity need not map to
   a single TOC page.
 - Listing metadata is cheap relative to decoding payloads; `validate
@@ -51,7 +51,7 @@ package inspectors or 3D mesh generators.
 
 ## tourinfo: package explorer
 
-`tools/tourinfo.py` reuses the SMP8 and IDTR readers/decoders in
+`tools/tourinfo.py` reuses the SMPA and IDTR readers/decoders in
 `tools/pak_browser.py`. Python standard library is sufficient for package
 metadata, identities, and CRC validation; optional `pip install lz4`
 is needed to inspect a compressed payload. No Qt or Vulkan needed.
@@ -302,7 +302,7 @@ For native code, use the `tourmaline::tooling` CMake target and
 `#include <tourmaline/tooling.h>`. The public API provides:
 
 - `InitializeProject` (project marker/recipe scaffold; canonical GUID)
-- `ReadPackageSnapshot` (native file-backed SMP8 TOC, IDTR, manifest)
+- `ReadPackageSnapshot` (native file-backed SMPA TOC, IDTR, manifest)
 - `DiffPackageSnapshots` (pure stable-ID/page comparison)
 - `BuildCapturePlan` (validated invocation and renderer pin overrides)
 - `CompareRgb8` (decoded RGB8 pixel-difference kernel)
@@ -316,7 +316,7 @@ to C++.
 
 ## tourdiff: compare cooked releases without filename churn
 
-`tools/tourdiff.py` compares SMP8 `.pak` files or appmanifest v2
+`tools/tourdiff.py` compares SMPA `.pak` files or appmanifest v2
 `.tapp` releases. Asset identities are matched by persistent `#ids`
 ID (kind, path, scene, owning mount index); physical pages by mount
 index, kind and TOC path (slot, CRC, codec, stored length). Changing

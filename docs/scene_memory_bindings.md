@@ -2,7 +2,7 @@
 
 PR #206 includes PR #207's arena-backed scene storage. The authoritative
 `Scene::hierarchy`, `localTransform`, and `globalTransform` fields are
-now `tour::mem::ArenaFlatArray<T>`, not `std::vector<T>`.
+now `tour::ArenaFlatArray<T>`, not `std::vector<T>`.
 
 ## Discover streams
 

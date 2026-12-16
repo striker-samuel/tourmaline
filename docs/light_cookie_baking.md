@@ -34,7 +34,7 @@ Malformed records are rejected on load. Existing tours without
 
 ## The geometric baker (implemented)
 
-`tour::gi::BakeSpotLightCookie(World&, const LightCookieBake&,
+`tour::BakeSpotLightCookie(World&, const LightCookieBake&,
 LightCookieBakeResult&, std::string&)` (Engine/GI/light_cookie_bake.*) turns
 a recipe into an opaque-coverage RGBA image, no GPU required:
 
@@ -44,7 +44,7 @@ a recipe into an opaque-coverage RGBA image, no GPU required:
    renderer's spot build).
 2. Assemble world-space triangles from **only** the recipe's occluder UUIDs
    (the source node transform is applied once, as in `AssembleTraceScene`),
-   and build an occluder-only `tour::gi::TriangleBvh`.
+   and build an occluder-only `tour::TriangleBvh`.
 3. Cast `samples` rays per texel from jittered emitter positions (a uniform
    disc of radius `radius`) through each cone-projected pixel to
    `distance`, averaging the unoccluded fraction in linear space — an opaque

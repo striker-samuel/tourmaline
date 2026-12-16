@@ -60,7 +60,7 @@ Scene assets named by numeric ID must still be cataloged in project content.
 
 `app/src/MapSceneStreaming.h` now exposes the **Cluster-free** adapter
 `app::MapSceneStreaming` (an alias of
-`engine::worldpartition::DirectMapSceneStreaming`). Its constructor takes
+`tour::worldpartition::DirectMapSceneStreaming`). Its constructor takes
 a `tour::World&` and a `ResolveScene` callback, NOT `ProjectScenes`.
 The callback resolves a scene content ID into
 `DirectScenePayload{scene, assets, resources}`: a retained immutable
@@ -68,7 +68,7 @@ The callback resolves a scene content ID into
 index remappings. The source must be fully validated and GPU-ready where
 needed before the callback returns. No fallback to Cluster loading occurs.
 
-The host binds a Map from an SMP8 `PakReader` with `BindMap(reader, mapId)`,
+The host binds a Map from an SMPA `PakReader` with `BindMap(reader, mapId)`,
 registers `&stream.Provider()` with
 `WorldRenderer::StreamingPartition()`, and sets the renderer's active
 Map interest to `mapId`. The streaming adapter sets the **World's**

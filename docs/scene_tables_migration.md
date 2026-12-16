@@ -5,8 +5,9 @@
 > PLANNED on its feature branch: baseline snapshots and phrasing below
 > (e.g. the SMP6→**SMP7/KPM7** magic bump, the 44-test baseline, the
 > branch's fork SHA) describe THAT MOMENT. The container format has
-> since moved on (the staged paged break, **SMP8/KPM8** — see
-> `docs/pak_vnext.md`, THE current pak format reference), and the
+> since moved on (the paged layout introduced by **SMP8/KPM8**, now under
+> the current **SMPA/KPMA** magic — see `docs/pak_vnext.md`, THE current
+> pak format reference), and the
 > suite is larger now (53 registered ctest targets; five GPU-window
 > tests excluded on hosted runners). Migration epochs already landed
 > are recorded here in this decision record; unlanded epochs stay

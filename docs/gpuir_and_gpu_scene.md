@@ -156,7 +156,7 @@ every LOD — required before GPU culling may reject the mesh). A leaf is
 
 Authoritative header: `engine/include/Engine/Renderer/gpu_scene_static.h`.
 
-The database owns **identity**; `tour::gfx::StaticGeometry` owns the cooked
+The database owns **identity**; `tour::StaticGeometry` owns the cooked
 **bytes** (one authority, no double bookkeeping). This is the physical
 geometry half the retired gfx-filter `State` used to own:
 
@@ -454,7 +454,7 @@ prerequisite for promoting the validation path to production ownership.
 | File | Contents |
 |---|---|
 | `engine/include/Engine/Renderer/gpu_scene.h` | `tour::gpu_scene::Database`, `Table`, `Row`, `Handle`; Mesh/Lod/Submesh/Instance/Leaf/LeafMember payloads + flags |
-| `engine/include/Engine/Renderer/gpu_scene_static.h` | `tour::gfx::StaticGeometry`, `Cluster`/`ClusterConstants`, `IndexedRange`, `worldMeshMap`/`worldLodMeshMap` |
+| `engine/include/Engine/Renderer/gpu_scene_static.h` | `tour::StaticGeometry`, `Cluster`/`ClusterConstants`, `IndexedRange`, `worldMeshMap`/`worldLodMeshMap` |
 | `engine/include/Engine/Renderer/gpu_scene_raster.h` | indexed raster ABI: `IndexedGeometry`, `RasterGroup`, `RasterIndirectCommand`, 8 PSO classes, push constants, prev-transform/Hi-Z/seed/history |
 | `engine/include/Engine/Renderer/gpu_scene_admission.h` | 4-way `GpuSceneAdmission` (Ready/Held/Unsupported/Invalid) + failure histogram |
 

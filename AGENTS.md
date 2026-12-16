@@ -31,9 +31,9 @@ The snapshot includes no user game code; compatible gameplay rules and assets
 are still required for actual re-simulation.
 
 
-**Native C++ consumers:** [docs/tooling_api.md](docs/tooling_api.md) documents the `tourmaline::tooling` STATIC CMake target and its project init, SMP8 snapshot/diff and capture/pixel helper APIs; the `tourinit` executable is a thin frontend over this library. Existing Python CLIs remain supported and are not yet bindings to the native API.
+**Native C++ consumers:** [docs/tooling_api.md](docs/tooling_api.md) documents the `tourmaline::tooling` STATIC CMake target and its project init, SMPA snapshot/diff and capture/pixel helper APIs; the `tourinit` executable is a thin frontend over this library. Existing Python CLIs remain supported and are not yet bindings to the native API.
 
-**Start with [docs/agent_cli_tools.md](docs/agent_cli_tools.md)** for headless package inspection (`tools/tourinfo.py`), native-backed named project scaffolding (`tools/project_init.py`), stable-ID release comparisons (`tools/tourdiff.py`), repeatable fresh-frame renderer capture (`tools/tourcapture.py`), Unix pipe / JSONL / glob / regex workflows, and decoded-pixel screenshot comparisons (`tools/pixel_compare.py`), golden-capture regression gates, benchmark comparison, and HZB diagnostics. This manual is the canonical discoverable entry point for agent-facing CLI commands. Prefer it to invoking a GUI for artifact inspection; keep existing content IDs and SMP8 compatibility rules intact.
+**Start with [docs/agent_cli_tools.md](docs/agent_cli_tools.md)** for headless package inspection (`tools/tourinfo.py`), native-backed named project scaffolding (`tools/project_init.py`), stable-ID release comparisons (`tools/tourdiff.py`), repeatable fresh-frame renderer capture (`tools/tourcapture.py`), Unix pipe / JSONL / glob / regex workflows, and decoded-pixel screenshot comparisons (`tools/pixel_compare.py`), golden-capture regression gates, benchmark comparison, and HZB diagnostics. This manual is the canonical discoverable entry point for agent-facing CLI commands. Prefer it to invoking a GUI for artifact inspection; packages use the current SMPA format and older packages must be recooked.
 
 
 ## Benchmarking and performance regression workflow
@@ -69,7 +69,7 @@ are still required for actual re-simulation.
   TestLogicalNodeTargets (test_tour.cpp).
 
 - **THE CONTENT REGISTRY** (`engine/include/Engine/Asset/
-  content_registry.h`, `tour::asset::ContentRegistry`): the ONE
+  content_registry.h`, `tour::ContentRegistry`): the ONE
   content-resolution authority — "an asset has ONE identity, ONE
   effective provider, possibly many available versions". The
   CONVERGENCE CONTRACT: `Read(id)` and `Read(kind, path)` resolve
@@ -79,7 +79,7 @@ are still required for actual re-simulation.
   serialized-path form alike — never the old split where the [ids]
   join read the manifest-named pak while the VFS overlay read
   whichever mount preceded. Byte lanes: an ADOPTED backend's resident
-  image first (one copy of the bytes), else the SMP8 pager (light
+  image first (one copy of the bytes), else the SMPA pager (light
   mount + one positional page read — never a whole-image preload on
   the read path). Providers toggle by name with a generation bump
   (between-launches mods; loaded resources never mutate). Pinned by
@@ -146,7 +146,7 @@ are still required for actual re-simulation.
   gate, pre-graphics in the `--project` launch — every manifest-listed
   pak EXISTS + opens (PakReader magic/CRC) + its CONTENT-ADDRESSED name
   matches the file's ACTUAL bytes, and an ENGINE SHADER SOURCE exists
-  (`smvk::shaders::HasAnySource`). A broken deployment fails loudly
+  (`tour::HasAnySource`). A broken deployment fails loudly
   before any Vulkan/window work. Unit-tested in test_pak_host.cpp.
 
 - **ProjectScenes** (docs/project_scenes.md): the scene-INSTANCE layer —
@@ -244,10 +244,10 @@ including/referencing engine-domain headers.
 
 **Rules for new + touched code:**
 
-1. New engine-owned types go in a `tour::` namespace (flat `tour::` for
-   the core families, `tour::shaders` / `tour::gfx` / `tour::asset` /
-   `tour::gi` / `tour::placement` / `tour::mem` / `tour::audio` style
-   for subsystems). NEVER declare engine concepts in `namespace smvk`.
+1. New engine-owned types go in `tour::` (flat for the migrated engine
+   families; retain a subsystem namespace only where current declarations
+   still use one, such as `tour::gpu_scene` or `tour::worldpartition`).
+   NEVER declare engine concepts in `namespace smvk`.
 2. NEVER add `using namespace ::smvk;` to a public header (R6 bans it
    with an EMPTY exception list - zero broad imports remain). In moved
    headers, QUALIFY the RHI types — the engine's public headers are all
@@ -257,21 +257,16 @@ including/referencing engine-domain headers.
    now `tour::WorldPage`) ambiguity that decided
    gfx_types.h; and a directive in one placement header silently
    covers every sibling in the same enclosing namespace — the
-   placement_pass.h lean). TU-LOCAL using-directives in .cpp files
-   (impl.cpp, pak.cpp, mesh.cpp, gfx_types.cpp) are the contained
-   escape hatch while a moved block still spells RHI names
-   unqualified.
-3. Migrations follow the landed pattern: declare in `tour::`, add the
-   `smvk::` compat re-export (`using ::tour::X;`, or a namespace alias
-   `namespace X = ::tour::Y;` for whole families), keep consumers
-   compiling, migrate call sites opportunistically, then RETIRE the
-   alias. Adding a compat re-export = a deliberate R7 baseline row in
-   the same commit.
-4. Legacy `smvk::` spellings of MIGRATED types (`smvk::World`,
-   `smvk::shaders::*`, `smvk::TextureStreamer`, `smvk::gfx::*`,
-   `smvk::MaterialValues`, ...) keep resolving through the R7-baselined
-   compat aliases — they are TRANSITIONAL, not the canonical surface.
-   New code writes the `tour::` spelling.
+   placement_pass.h lean). TU-LOCAL using-directives in .cpp files are
+   allowed only as a contained implementation convenience.
+3. The `engine::` consolidation and collision-free namespace flattening
+   into `tour::` are landed. The R7 `smvk::` compatibility re-export
+   baseline is zero; do not add aliases or use retired `smvk::` engine
+   spellings. New code uses the current declaration's `tour::` name.
+   R7 covers re-exports only: existing engine declarations such as
+   `smvk::EntityHandle` in `Engine/Scene/entity_handle.h` are a separate
+   API-boundary migration, not compatibility aliases; leave them for a
+   dedicated change.
 
 **Architecture guard names (stable R1–R9 IDs):**
 
@@ -283,7 +278,7 @@ including/referencing engine-domain headers.
 | R4 | Direct RHI Dependency Guard | No direct upward includes from public RHI headers into engine domains. |
 | R5 | Transitive RHI Dependency Guard | No transitive upward includes from public RHI headers into engine domains. |
 | R6 | Broad Namespace Import Guard | No broad `smvk` namespace imports in public headers. |
-| R7 | Legacy Namespace Compatibility Guard | Existing `smvk::` compatibility re-exports are tracked by exact per-file baseline. |
+| R7 | Legacy Namespace Compatibility Guard | No `smvk::` engine compatibility re-exports; baseline is zero. |
 | R8 | RHI Implementation Exposure Guard | Existing RHI implementation-state exposure in engine-facing headers is tracked by exact baseline. |
 | R9 | Global Namespace Pollution Guard | No new global engine-type declarations; legacy global re-exports are tracked by exact baseline. |
 
@@ -303,8 +298,8 @@ findings impossible to grow silently:
   unqualified carry the documented TU-LOCAL using-directive escape
   hatch — impl.cpp, pak.cpp). Any new public-header import fails
   outright.
-- **R7** — the `smvk::`-compat re-export blocks are confined to exact
-  per-file counts: a new compat alias anywhere, or a grown one, FAILS.
+- **R7** — the `smvk::` engine compatibility re-export baseline is zero;
+  adding a compat alias fails the architecture suite.
 - **R8** — RHI implementation-state exposure in engine-facing headers
   (`GetResourceManager`/`GetSwapchain`/`GetRendergraph`,
   `LinearPtr<Swapchain>` members, `ElementFrame`'s `Framebuffer*`,
@@ -654,8 +649,7 @@ assets as normal tracked files.
 - `PakAssetKind::Shader` (kind 12) stores compiled bytecode VERBATIM as
   a blob keyed by its VFS path (`content/shaders/<file>.spv`); the THIRD
   VFS-addressable kind.
-- `tour::shaders` (`Engine/Utils/shader_library.h`; `smvk::shaders` is
-  the R7-baselined compat alias) is THE unified
+- `tour` (`Engine/Utils/shader_library.h`) is THE unified
   shader reader: one process-wide overlay mounting (in precedence) loose
   DEV trees (the exe-relative `content/shaders/` the build syncs) over
   SHADER PACKAGES (`MountPak` — the production source is the
@@ -663,7 +657,7 @@ assets as normal tracked files.
   magic (SPIR-V on the Vulkan backend) — a corrupt blob fails at READ
   time with a named provider, never inside a driver. `Read(path)` is a
   drop-in for the old `readFile(...)` reads. Hosts call
-  `tour::shaders::Init()` before graphics initialization.
+  `tour::Init()` before graphics initialization.
 - `engine-shaders.pak` (the ENGINE-OWNED package) is built by
   `EngineScene_shaderpak` (`tools/pak_cooker/CMakeLists.txt`) from the
   AUTHORITATIVE DECLARED compiled-output list (`engine-shaders.list`)
@@ -926,7 +920,7 @@ when the exposure is deliberate.
   `static_assert(sizeof(...))` and the HLSL comment when editing either
   side; run `codegen.py --check`; never add sub-192 fields (FS-only
   extras go in `FrameUniforms::frameHot`).
-- Frame renderer plumbing: `engine::AppFrameContext`
+- Frame renderer plumbing: `tour::AppFrameContext`
   (engine/include/Engine/Rendergraph/FrameContext.h) carries per-frame
   handles; renderers snapshot what they need at Append time.
 - Target-heap packing (the packed render-target memory):
@@ -964,7 +958,7 @@ when the exposure is deliberate.
     row above), never a bare `std::vector` for allocator-managed scratch.
   - Streaming/file reads: `PakReader::OpenFile` (header+footer+TOC only +
     positional page reads — the pager's primitive) and `PakWriter`'s
-    `tour::mem::LinearAllocator` flush buffer (512 MB `Mark`/`Reset` cycle).
+  `tour::LinearAllocator` flush buffer (512 MB `Mark`/`Reset` cycle).
     Never slurp a whole pak into a `std::vector` or accumulate O(pak) blobs
     in memory.
 - New shaders: include `push_constants.hlsli` directly when possible
@@ -1057,7 +1051,7 @@ when the exposure is deliberate.
   `engine/shaders/engine_limits.hlsli` — whose ONLY C++ includer is
   `Engine/Core/Limits.h` (converts the macros to constexpr and #undefs
   them; never include the .hlsli from C++ anywhere else). Surface:
-  `engine::renderer::limits` (`Renderer/RendererLimits.h` — the GPU
+  `tour::renderer::limits` (`Renderer/RendererLimits.h` — the GPU
   material table cap + MaxSimultaneousLights, the RUNTIME how-many-
   lights-may-be-BOUND-AT-ONCE-per-frame budget, NOT a per-scene cap)
   and `smvk::limits` (`RHI/DescriptorLimits.h` bindless budgets +
