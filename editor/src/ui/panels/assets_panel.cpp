@@ -521,34 +521,33 @@ void EditorApp::DrawAssetsPanel() {
     // guids the .tour folder view resolves through the assetdb. Tolerant
     // — an unreadable/unref'd tour presents as a plain openable file.
     auto tourBakeRefs = [](const std::string& tourAbs, std::vector<std::string>& out) {
-        // The bake guids are `editorSet -k "bake.*.guid" -v "<guid>;…"` lines.
-        // Scan line-by-line and inspect only editorSet lines: no full LoadTour
-        // (which would build a Doc out of every node command), and no fixed
-        // tail window (the editorSet block is variable-sized, so a bounded
-        // read could miss the refs).
+        // SaveTour writes the two bake-ref editorSet lines FIRST (right after
+        // the 2-line header), so read the head instead of the whole file. The
+        // guid is the value up to its first ';' (the value is ';'-padded).
         std::ifstream f(tourAbs, std::ios::binary);
         if (!f)
             return;
-        std::string line;
-        while (std::getline(f, line)) {
-            if (line.rfind("editorSet -k", 0) != 0)
-                continue;
-            for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
-                if (line.find(key) == std::string::npos)
-                    continue;
-                // Value is `-v "<guid>;;;…"`: the guid is up to the first ';'.
-                const size_t v = line.find("-v");
+        constexpr size_t kHead = 4 * 1024;
+        std::string head;
+        head.resize(kHead);
+        f.read(head.data(), static_cast<std::streamsize>(head.size()));
+        head.resize(static_cast<size_t>(f.gcount()));
+        for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
+            size_t pos = 0;
+            while ((pos = head.find(key, pos)) != std::string::npos) {
+                const size_t v = head.find("-v", pos);
                 if (v == std::string::npos)
-                    continue;
-                const size_t q = line.find('"', v + 2);
+                    break;
+                const size_t q = head.find('"', v + 2);
                 if (q == std::string::npos)
-                    continue;
-                const size_t e = line.find(';', q + 1);
+                    break;
+                const size_t e = head.find(';', q + 1);
                 if (e == std::string::npos)
-                    continue;
-                const std::string guid = line.substr(q + 1, e - q - 1);
+                    break;
+                const std::string guid = head.substr(q + 1, e - q - 1);
                 if (!guid.empty() && guid.find('"') == std::string::npos)
                     out.push_back(guid);
+                pos = e;
             }
         }
     };
