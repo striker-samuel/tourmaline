@@ -521,42 +521,34 @@ void EditorApp::DrawAssetsPanel() {
     // guids the .tour folder view resolves through the assetdb. Tolerant
     // — an unreadable/unref'd tour presents as a plain openable file.
     auto tourBakeRefs = [](const std::string& tourAbs, std::vector<std::string>& out) {
-        // The bake guids live in the editorSettings block, which SaveTour
-        // writes LAST. Read the file tail instead of a full LoadTour: a
-        // multi-MB scene would otherwise parse every node command just to
-        // find these two guids. (A tour whose editorSettings block exceeds
-        // the tail degrades to "no bake refs", never a crash.)
+        // The bake guids are `editorSet -k "bake.*.guid" -v "<guid>;…"` lines.
+        // Scan line-by-line and inspect only editorSet lines: no full LoadTour
+        // (which would build a Doc out of every node command), and no fixed
+        // tail window (the editorSet block is variable-sized, so a bounded
+        // read could miss the refs).
         std::ifstream f(tourAbs, std::ios::binary);
         if (!f)
             return;
-        f.seekg(0, std::ios::end);
-        const std::streamoff size = f.tellg();
-        if (size <= 0)
-            return;
-        constexpr std::streamoff kTail = 256 * 1024;
-        const std::streamoff from = size > kTail ? size - kTail : 0;
-        f.seekg(from, std::ios::beg);
-        std::string tail;
-        tail.resize(static_cast<size_t>(size - from));
-        f.read(tail.data(), static_cast<std::streamsize>(tail.size()));
-        // Each line is `editorSet -k "bake.*.guid" -v "<guid>;;;…"`: the
-        // guid is the value up to its first ';' (the value is ';'-padded).
-        for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
-            size_t pos = 0;
-            while ((pos = tail.find(key, pos)) != std::string::npos) {
-                const size_t v = tail.find("-v", pos);
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind("editorSet -k", 0) != 0)
+                continue;
+            for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
+                if (line.find(key) == std::string::npos)
+                    continue;
+                // Value is `-v "<guid>;;;…"`: the guid is up to the first ';'.
+                const size_t v = line.find("-v");
                 if (v == std::string::npos)
-                    break;
-                const size_t q = tail.find('"', v + 2);
+                    continue;
+                const size_t q = line.find('"', v + 2);
                 if (q == std::string::npos)
-                    break;
-                const size_t e = tail.find(';', q + 1);
+                    continue;
+                const size_t e = line.find(';', q + 1);
                 if (e == std::string::npos)
-                    break;
-                const std::string guid = tail.substr(q + 1, e - q - 1);
+                    continue;
+                const std::string guid = line.substr(q + 1, e - q - 1);
                 if (!guid.empty() && guid.find('"') == std::string::npos)
                     out.push_back(guid);
-                pos = e;
             }
         }
     };
