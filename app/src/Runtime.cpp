@@ -55,6 +55,10 @@ app::AudioGraphs& Context::audio() {
     return *m_audio;
 }
 
+tour::WorldRendererSettings& Context::renderSettings() {
+    return m_renderer.Settings();
+}
+
 tour::RandomService& Context::random() {
     // The engine's session-owned gameplay RNG service (tour::App
     // members outlive every game element).

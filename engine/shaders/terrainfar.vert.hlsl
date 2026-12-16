@@ -3,12 +3,12 @@
 
 // Tiled terrain FAR vertex shader (L3 blocks, TerrainFarLayout).
 //
-// VSIn location 0 = packed half4 grid (ix, iz, unused, skirtFlag);
+// VSIn location 0 = packed half4 grid (ix, iz, skirtDepth, skirtFlag);
 // location 1 = RGBA8 terrain attributes (alpha=0 means hole). World XZ reconstructs from the block
 // id (firstInstance via SV_InstanceID — placement_instanced precedent) as
-// origin + grid * 16 m; height + normal sample the R16 height atlas (TRUE
+// origin + grid * blockSize / 16; height + normal sample the R16 height atlas (TRUE
 // 16-bit heights, so hardware linear filtering interpolates correctly).
-// Skirt verts drop by kFarSkirtDepth.
+// Skirt verts drop by the same block-specific distance as the near mesh.
 //
 // Push: ONE block (DXC single-push rule) — the scene mirror + terrain tail
 // in terrain_push.hlsli (TERRAIN_NOPC excludes the scene pc from this
@@ -37,11 +37,6 @@ struct VSOut
 };
 
 static const float kFarQuads = 16.0f; // kFarQuads in terrain_blocks.h (block grid)
-// Skirt drop, meters — MUST equal kSkirtDepth in
-// Rendergraph/terrain_blocks.h (the bake side). No shared constant crosses
-// the HLSL/C++ boundary here; both literals are pinned by TerrainBlocksTests
-// (skirt-drop) on the bake side and by the far-phase screenshot here.
-static const float kFarSkirtDepth = 3.0f;
 
 float FarHeight01(float2 uv)
 {
@@ -74,14 +69,13 @@ VSOut mainVS(VSIn IN)
 
     float worldY = pcT.baseY + hC * pcT.range;
     if (IN.packedGrid.w > 0.5f)
-        worldY -= kFarSkirtDepth;
+        worldY -= IN.packedGrid.z;
     float3 worldPos = float3(gridXZ.x, worldY, gridXZ.y);
 
-    // Central-difference normal in world units (1 m taps).
-    float dx = ((pcT.baseY + hR * pcT.range)
-        - (pcT.baseY + hL * pcT.range)) * 0.5f;
-    float dz = ((pcT.baseY + hU * pcT.range)
-        - (pcT.baseY + hD * pcT.range)) * 0.5f;
+    // Match SampleNormal on the baked LODs, even for non-metre H grids.
+    float slopeScale = 0.5f * pcT.range * pcT.invWorldSize / texelUv;
+    float dx = (hR - hL) * slopeScale;
+    float dz = (hU - hD) * slopeScale;
     float3 N = normalize(float3(-dx, 1.0f, -dz));
 
     // The same authored channels reach the near and far material paths.

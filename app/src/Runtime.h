@@ -49,6 +49,7 @@
 
 #include <Engine/App/Element.h>
 #include <Engine/Core/Random.h> // tour::RandomService (the ctx.random() facade)
+#include <Engine/Renderer/WorldRendererSettings.h>
 
 #include <cstdint>
 #include <functional>
@@ -89,6 +90,8 @@ class Context {
     [[nodiscard]] tour::WorldRenderer& renderer() {
         return m_renderer;
     }
+    // Per-view live controls, usable without the full renderer header.
+    [[nodiscard]] tour::WorldRendererSettings& renderSettings();
 
     // The SCENE SERVICE (ProjectScenes over the session — scene
     // instances by id, additive loads, the ownership-aware

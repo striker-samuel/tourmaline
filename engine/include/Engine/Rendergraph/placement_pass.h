@@ -698,6 +698,15 @@ struct PlacementGpuTiles {
 struct PlacementDrawPrograms {
     smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule;
     smvk::ShaderProgram program{};
+    smvk::ShaderProgram depthOnly{};
+
+    // Opaque indirect placement draws skip the depth prepass. Each visible
+    // fragment must occlude later geometry, even with single-sample depth.
+    static constexpr smvk::DepthSettings OpaqueDepth() {
+        return {.depthFunc = smvk::CompareOp::GreaterEqual,
+                .writeEnable = true,
+                .depthTestEnable = true};
+    }
 
     [[nodiscard]] bool Valid() const {
         return program.shaderCount == 2 && !vsModule.empty() && !psModule.empty();
@@ -724,10 +733,13 @@ struct PlacementDrawPrograms {
         smvk::Shader ps{
             .module = psModule, .entryPoint = "mainPS", .stage = smvk::ShaderStage::Fragment};
         program = {.shaders = {vs, ps}, .shaderCount = 2};
+        // Same instance transforms in the camera and light views.
+        depthOnly = {.shaders = {vs}, .shaderCount = 1};
         return true;
     }
     void Destroy() {
         program = smvk::ShaderProgram();
+        depthOnly = {};
         vsModule = {};
         psModule = {};
     }
@@ -745,6 +757,7 @@ struct PlacementDrawPrograms {
         if (!any)
             return false;
         program = smvk::ShaderProgram();
+        depthOnly = {};
         Ensure(ctx);
         return true;
     }
@@ -2108,6 +2121,69 @@ struct PlacementWorldRuntime {
     float haloMeters = 2.0f; // WorldTileHaloMeters(minSpacing, texel)
     uint32_t slotBudget = 8; // concurrent resident GPU tiles
     uint32_t viewBudget = 1; // per-view visible sets per tile
+    uint32_t maxInstancesPerTile = kPlacementMaxTileInstances;
+    bool castDirectionalShadows = false; // opaque prototypes, set before Create
+    bool reflectWater = false;           // one more compact list per flight
+
+    // Each published tile has two auxiliary output buffers per flight.
+    // The light views and optional mirror use disjoint ranges. The mask
+    // and prefix bins stay in workgroup memory.
+    static constexpr uint32_t kShadowCascades = 4;
+    struct ShadowSet {
+        smvk::Holder<smvk::BufferHandle> visible, indirect;
+        smvk::LogicalBufferHandle visibleL{}, indirectL{};
+
+        static constexpr uint64_t CommandOffset(uint32_t cascade) {
+            return uint64_t(cascade) * kPlacementMaxProtos * kPlacementIndirectStride;
+        }
+        bool Create(smvk::ResourceManager& ctx,
+                    smvk::RenderGraph& rg,
+                    uint32_t capacity,
+                    uint32_t viewCount) {
+            visible = ctx.CreateBuffer(sizeof(uint32_t) * capacity * viewCount,
+                                       smvk::BufferType_Storage,
+                                       "placement shadow indices");
+            indirect = ctx.CreateBuffer(
+                CommandOffset(viewCount), smvk::BufferType_Indirect, "placement shadow commands");
+            if (visible.empty() || indirect.empty())
+                return false;
+            visibleL = rg.AddExternalBuffer(visible, "placement shadow indices");
+            indirectL = rg.AddExternalBuffer(indirect, "placement shadow commands");
+            return !visibleL.empty() && !indirectL.empty();
+        }
+        void Destroy(smvk::RenderGraph& rg) {
+            if (!visibleL.empty())
+                rg.FreeBuffer(visibleL);
+            if (!indirectL.empty())
+                rg.FreeBuffer(indirectL);
+        }
+    };
+    std::vector<ShadowSet> shadowSets; // [slot * viewBudget + flight]
+    smvk::Holder<smvk::ShaderModuleHandle> shadowModule;
+    smvk::ShaderProgram shadowProgram{};
+
+    struct ShadowPush {
+        uint64_t instances, count, visible, indirect, alive, renderViews, protoTable;
+        uint32_t viewBase, flags;
+        glm::vec3 camPos;
+        uint32_t protoCount;
+        uint32_t cascadeCount, mirrorView;
+    };
+    static_assert(sizeof(ShadowPush) == 88 && offsetof(ShadowPush, camPos) == 64 &&
+                  offsetof(ShadowPush, protoCount) == 76 && offsetof(ShadowPush, mirrorView) == 84);
+    struct ShadowFrame {
+        smvk::ShaderProgram* program;
+        ShadowPush push;
+        uint32_t viewCount;
+    };
+    static void RecordShadowCull(smvk::CommandBuffer& cmd,
+                                 const smvk::FrameContext& fc,
+                                 const smvk::PassData& pd) {
+        const auto& f = fc.rg->FrameData().Get<ShadowFrame>(pd.frameSlot);
+        cmd.BindComputePipeline(*f.program);
+        cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::All);
+        cmd.Dispatch(f.viewCount, 1, 1);
+    }
 
     // ---- the owned stack ----
     PlacementSystem system; // the CPU tile map + the tokens
@@ -2257,7 +2333,7 @@ struct PlacementWorldRuntime {
             return false;
         Destroy(rg);
         PlacementPassDesc desc{};
-        desc.maxInstancesPerTile = 65536;
+        desc.maxInstancesPerTile = maxInstancesPerTile;
         desc.maxTiles = slotBudget;
         if (!pass.Ensure(ctx, rg, desc))
             return false;
@@ -2283,6 +2359,26 @@ struct PlacementWorldRuntime {
         for (auto& v : vis)
             if (!v.Create(ctx, rg, desc.maxInstancesPerTile))
                 return false;
+        if (castDirectionalShadows || reflectWater) {
+            try {
+                shadowModule = ctx.CreateShaderModule(
+                    readFile("content/shaders/placement_shadow.cs.hlsl.spv"), "placementShadowCS");
+            } catch (...) {
+                return false;
+            }
+            if (shadowModule.empty())
+                return false;
+            smvk::Shader cs{.module = shadowModule,
+                            .entryPoint = "mainCS",
+                            .stage = smvk::ShaderStage::Compute};
+            shadowProgram = {.shaders = {cs}, .shaderCount = 1};
+            shadowSets.resize(vis.size());
+            const uint32_t count =
+                (castDirectionalShadows ? kShadowCascades : 0u) + (reflectWater ? 1u : 0u);
+            for (auto& set : shadowSets)
+                if (!set.Create(ctx, rg, desc.maxInstancesPerTile, count))
+                    return false;
+        }
         active.resize(slotBudget); // default-constructed in place (the
                                    // Holders' copies are deleted)
         // The layer (the caller keeps it alive) registered on the CPU
@@ -2299,11 +2395,19 @@ struct PlacementWorldRuntime {
         for (auto& v : vis)
             v.Destroy(rg);
         vis.clear();
+        for (auto& set : shadowSets)
+            set.Destroy(rg);
+        shadowSets.clear();
+        shadowProgram = {};
+        shadowModule = {};
         program.Destroy(rg);
         constraint.Destroy(rg);
         cullPrograms.Destroy();
         scatter.Destroy();
         pass.Destroy(rg);
+        // The runtime is host-owned and can outlive the Vulkan device.
+        // PlacementPass keeps its module across buffer-only rebuilds.
+        pass.DestroyShaders();
         if (!protoTableLogical.empty())
             rg.FreeBuffer(protoTableLogical);
         protoTableLogical = {};
@@ -2323,6 +2427,117 @@ struct PlacementWorldRuntime {
             !active[size_t(slot)].published)
             return nullptr;
         return &vis[size_t(slot) * size_t(viewBudget) + size_t(view)];
+    }
+
+    bool RecordAuxiliaryCulls(smvk::ResourceManager& ctx,
+                              smvk::RenderGraph& rg,
+                              uint32_t flight,
+                              smvk::LogicalBufferHandle views,
+                              uint64_t viewsAddress,
+                              uint32_t viewBase,
+                              uint32_t cascades,
+                              const glm::vec3& eye,
+                              uint32_t mirrorView = UINT32_MAX) {
+        const bool mirror = mirrorView != UINT32_MAX;
+        if (!created || shadowSets.empty() || flight >= viewBudget || !protoTableCount ||
+            !viewsAddress || views.empty() || (!cascades && !mirror) ||
+            cascades > kShadowCascades || (cascades && !castDirectionalShadows) ||
+            (mirror && !reflectWater))
+            return false;
+        smvk::BufferSyncRequest read{}, write{};
+        read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        write.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
+        read.barrierMasks.stageMask = write.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+        for (uint32_t s = 0; s < active.size(); ++s) {
+            const auto& tile = active[s];
+            if (!tile.published)
+                continue;
+            const auto& out = shadowSets[s * viewBudget + flight];
+            auto& rp = rg.AddComputePass("PlacementShadowCull");
+            rp.AddBufferHint(pass.instanceLogicals[s], read);
+            rp.AddBufferHint(pass.countLogicals[s], read);
+            if (!tile.aliveL.empty())
+                rp.AddBufferHint(tile.aliveL, read);
+            rp.AddBufferHint(views, read);
+            rp.AddBufferHint(protoTableLogical, read);
+            rp.AddBufferHint(out.visibleL, write);
+            rp.AddBufferHint(out.indirectL, write);
+            auto& frame = rg.PassFrameData<ShadowFrame>(rp);
+            frame.program = &shadowProgram;
+            frame.viewCount = cascades + uint32_t(mirror);
+            frame.push = {pass.TileInstancesAddress(ctx, s),
+                          pass.TileCountAddress(ctx, s),
+                          ctx.GetBufferDeviceAddress(out.visible),
+                          ctx.GetBufferDeviceAddress(out.indirect),
+                          tile.aliveBDA,
+                          viewsAddress,
+                          ctx.GetBufferDeviceAddress(protoTableBuffer),
+                          viewBase,
+                          kPlacementCullFrustum | kPlacementCullDistance |
+                              (tile.aliveBDA ? kPlacementCullAlive : 0u),
+                          eye,
+                          protoTableCount,
+                          cascades,
+                          mirrorView};
+            rp.SetRecordFn(&RecordShadowCull);
+        }
+        return true;
+    }
+
+    // Keep graph reads and draw selection identical across the camera,
+    // shadow and mirror passes, even before a tile has published.
+    void HintDraws(smvk::RenderPass& drawPass,
+                   smvk::LogicalBufferHandle views,
+                   uint32_t view,
+                   bool auxiliary = false) const {
+        smvk::BufferSyncRequest vertexRead{};
+        vertexRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        vertexRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+        smvk::BufferSyncRequest indirectRead{};
+        indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
+        indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
+        drawPass.AddBufferHint(views, vertexRead);
+        for (size_t s = 0; s < active.size(); ++s) {
+            const auto* vs = VisSet(int32_t(s), view);
+            if (!vs)
+                continue;
+            drawPass.AddBufferHint(pass.instanceLogicals[s], vertexRead);
+            const auto* set = auxiliary ? &shadowSets[s * viewBudget + view] : nullptr;
+            drawPass.AddBufferHint(set ? set->visibleL : vs->visibleL, vertexRead);
+            drawPass.AddBufferHint(set ? set->indirectL : vs->indirectL, indirectRead);
+        }
+    }
+
+    void DrawVisible(smvk::ResourceManager& ctx,
+                     smvk::CommandBuffer& cmd,
+                     uint32_t view,
+                     uint64_t renderViews,
+                     uint32_t renderViewIndex,
+                     uint32_t slice = UINT32_MAX) const {
+        for (size_t s = 0; s < active.size(); ++s) {
+            const auto* vs = VisSet(int32_t(s), view);
+            if (!vs)
+                continue;
+            const auto* set = slice == UINT32_MAX ? nullptr : &shadowSets[s * viewBudget + view];
+            const uint64_t indices =
+                set ? ctx.GetBufferDeviceAddress(set->visible) +
+                          sizeof(uint32_t) * slice * pass.desc.maxInstancesPerTile
+                    : vs->VisibleAddress(ctx);
+            const smvk::BufferHandle commands =
+                set ? smvk::BufferHandle(set->indirect) : vs->IndirectBuffer();
+            const uint64_t base = set ? ShadowSet::CommandOffset(slice) : 0;
+            const PlacementVsPush tail{indices,
+                                       pass.TileInstancesAddress(ctx, uint32_t(s)),
+                                       renderViews,
+                                       renderViewIndex,
+                                       0u};
+            cmd.PushConstants(kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
+            for (uint32_t proto = 0; proto < protoTableCount; ++proto)
+                cmd.DrawIndexedIndirect(commands,
+                                        base + uint64_t(proto) * kPlacementIndirectStride,
+                                        1,
+                                        kPlacementIndirectStride);
+        }
     }
     // The prototype table the renderer registers once per mesh-table change:
     // builds the per-proto rows (bounds + species distance from the layer's

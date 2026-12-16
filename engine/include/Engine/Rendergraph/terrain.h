@@ -30,15 +30,15 @@
 // not CPU collision or heightfield-based shadow raymarching.
 //
 // Shadows (T3): shadowmap RECEIVE (lights[0] sun convention, PCF/EVSM like
-// default_pom) times... minned with the heightfield RAYMARCHED distant
-// self-shadow (terrain_shadow.hlsli, HZD-style). Mode/steps ride the frag
+// default_pom) combined with distance-aware heightfield self-shadowing
+// (terrain_shadow.hlsli) by minimum visibility. Mode/steps ride the frag
 // push tail from the RunConfig snapshot (TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
 //
 // Draw recording (RecordBlocks): CPU frustum-cull per block (AABB vs the 6
 // viewProj planes) + distance LOD, then grouped binds (3x near full-format
 // + 1x far) with one DrawIndexed per visible block. The terrain rides the
 // SAME scene push constants as the Main pass; per-draw tails (shade/far)
-// overlay bytes 192..240 like ::tour::PlacementVsPush.
+// overlay bytes [192, 256).
 
 #include <Engine/App/world.h>
 #include <Engine/Memory/pool.h>
@@ -52,6 +52,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace smvk::terrain {
@@ -82,14 +83,8 @@ struct TerrainBlockInfo {
 
 inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
 
-// Per-draw tail @192 for ALL terrain draws (44 B; HLSL mirrors:
-// terrain.frag.hlsl TerrainFragTail reads every word, terrainfar.vert.hlsl
-// TerrainFarPushHlsl reads the world half). Words 0..5 are layout-identical
-// for both readers. The far VS takes its block id from firstInstance
-// (gl_InstanceIndex), its block coords from blockSize/blocksPerAxis, and its
-// skirt drop from the kFarSkirtDepth literal (== kSkirtDepth in
-// terrain_blocks.h); far draws always push hfShadow=2 (receive + raymarch)
-// with the caller's steps.
+// Per-draw tail @192 for all LODs, mirrored by terrain_push.hlsli.
+// The far VS receives its block id via firstInstance (gl_InstanceIndex).
 struct TerrainBlockPush {
     uint32_t atlasSlot = 0xFFFFFFFFu; // R16 height-atlas bindless slot
     float originX = 0.0f;             // world origin (atlas uv00)
@@ -97,8 +92,8 @@ struct TerrainBlockPush {
     float invWorldSize = 0.0f; // 1/worldSize (uv = (xz-origin)*inv)
     float baseY = 0.0f;        // worldY = baseY + h01*range
     float range = 1.0f;
-    int32_t hfShadow = 1;                 // 0 off | 1 receive | 2 receive+raymarch
-    int32_t hfSteps = 16;                 // legacy raymarch fallback steps
+    int32_t hfShadow = 2;                 // 0 off | 1 receive | 2 receive+raymarch
+    int32_t hfSteps = 32;                 // full-resolution ray budget
     uint32_t occlusionSlot = 0xFFFFFFFFu; // optional packed maximum height atlas
     // ::tour::World-size-driven far-block addressing (the near verts are baked
     // world-space; the far VS reconstructs XZ from blockIdx * blockSize):
@@ -108,9 +103,18 @@ struct TerrainBlockPush {
     // Height-atlas texel size in UV (1 / atlasRes, atlasRes == tilesPerAxis
     // * hRes): the far VS's central-difference normal taps.
     float invAtlasRes = 1.0f / 4096.0f;
+    uint32_t shadowHeightSlot = 0xFFFFFFFFu; // atlasSlot or ground + baked meshes
+    float waterLevel = -3.4e38f;
+    uint32_t waterReflection = UINT32_MAX;
+    uint32_t ecotopes = 0;
 };
-static_assert(sizeof(TerrainBlockPush) == 48,
-              "TerrainBlockPush moved - update terrain.frag.hlsl + terrainfar.vert.hlsl");
+static_assert(sizeof(TerrainBlockPush) == 64 &&
+                  offsetof(TerrainBlockPush, shadowHeightSlot) == 48 &&
+                  offsetof(TerrainBlockPush, waterLevel) == 52 &&
+                  offsetof(TerrainBlockPush, waterReflection) == 56 &&
+                  offsetof(TerrainBlockPush, ecotopes) == 60 &&
+                  192 + sizeof(TerrainBlockPush) <= 256,
+              "TerrainBlockPush moved - update terrain_push.hlsli");
 
 inline constexpr uint32_t kTerrainPushOffset = 192;
 
@@ -122,13 +126,15 @@ struct TerrainField {
     TerrainDesc desc{};
 
     // Baked state (valid == built from a ::tour::TerrainSource).
-    TerrainHField hfield{};                 // kept for queries (collision/T3 CPU)
-    Holder<BufferHandle> vertexBuffer;      // ALL blocks x 3 near LODs
-    Holder<BufferHandle> indexBuffers[3]{}; // one shared topology per LOD
-    Holder<BufferHandle> farVertexBuffer;   // ALL blocks, ::tour::TerrainFarVertex
-    Holder<BufferHandle> farIndexBuffer;    // one shared far topology
-    Holder<TextureHandle> heightAtlas{};    // merged 4096 R16 (one slot)
-    Holder<TextureHandle> occlusionAtlas{}; // cooked 2048x1024 R16 max hierarchy
+    TerrainHField hfield{};                    // kept for queries (collision/T3 CPU)
+    Holder<BufferHandle> vertexBuffer;         // ALL blocks x 3 near LODs
+    Holder<BufferHandle> indexBuffers[3]{};    // one shared topology per LOD
+    Holder<BufferHandle> farVertexBuffer;      // ALL blocks, ::tour::TerrainFarVertex
+    Holder<BufferHandle> farIndexBuffer;       // one shared far topology
+    Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
+    Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
+    Holder<TextureHandle> shadowHeightAtlas{}; // only if baked meshes raised samples
+    uint32_t shadowHeightSlot = 0xFFFFFFFFu;
     uint32_t occlusionSlot = 0xFFFFFFFFu;
     uint32_t atlasSlot = 0xFFFFFFFFu;
     bool valid = false;
@@ -148,6 +154,12 @@ struct TerrainField {
     ShaderProgram program{};
     Holder<ShaderModuleHandle> farVsModule;
     ShaderProgram farProgram{}; // far VS + the SAME terrain frag
+    std::optional<float> waterLevel;
+    bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
+    Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
+    ShaderProgram waterProgram{};
+    bool EnsureWaterShaders(ResourceManager& ctx);
+    [[nodiscard]] bool WaterInView(const glm::mat4& viewProj, const glm::vec3& eye) const;
 
     [[nodiscard]] bool ShadersValid() const {
         return program.shaderCount == 2 && !vsModule.empty() && !psModule.empty();
@@ -189,13 +201,14 @@ struct TerrainField {
                           const StencilSettings& stencil,
                           const BlendSettings& blend,
                           const MSAASettings& msaa,
-                          int hfShadow = 1,
-                          int hfSteps = 16,
+                          int hfShadow = 2,
+                          int hfSteps = 32,
                           bool reflection = false,
                           float reflectionDistance = 0,
                           uint32_t maxBlocks = UINT32_MAX,
                           ShaderProgram* reflectionNear = nullptr,
-                          ShaderProgram* reflectionFar = nullptr);
+                          ShaderProgram* reflectionFar = nullptr,
+                          uint32_t waterReflection = UINT32_MAX);
 };
 
 } // namespace smvk::terrain

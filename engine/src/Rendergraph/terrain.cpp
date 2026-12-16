@@ -28,11 +28,11 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     bool ok = true;
     try {
         if (vsModule.empty())
-            vsModule = ctx.CreateShaderModule(tour::Read(vsPath ? vsPath : kTerrainVsPath),
-                                              "terrainVert");
+            vsModule =
+                ctx.CreateShaderModule(tour::Read(vsPath ? vsPath : kTerrainVsPath), "terrainVert");
         if (psModule.empty())
-            psModule = ctx.CreateShaderModule(tour::Read(psPath ? psPath : kTerrainPsPath),
-                                              "terrainFrag");
+            psModule =
+                ctx.CreateShaderModule(tour::Read(psPath ? psPath : kTerrainPsPath), "terrainFrag");
         if (farVsModule.empty())
             farVsModule = ctx.CreateShaderModule(
                 tour::Read(farVsPath ? farVsPath : kTerrainFarVsPath), "terrainFarVert");
@@ -56,7 +56,30 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     return ok;
 }
 
+static constexpr const char* kWaterVs = "content/shaders/terrain_water.vert.hlsl.spv";
+static constexpr const char* kWaterPs = "content/shaders/terrain_water.frag.hlsl.spv";
+
+bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
+    try {
+        if (waterVsModule.empty())
+            waterVsModule = ctx.CreateShaderModule(tour::Read(kWaterVs), "terrainWaterVert");
+        if (waterPsModule.empty())
+            waterPsModule = ctx.CreateShaderModule(tour::Read(kWaterPs), "terrainWaterFrag");
+    } catch (...) {
+        return false;
+    }
+    if (waterVsModule.empty() || waterPsModule.empty())
+        return false;
+    Shader vs{.module = waterVsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+    Shader ps{.module = waterPsModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
+    waterProgram = {.shaders = {vs, ps}, .shaderCount = 2};
+    return true;
+}
+
 void TerrainField::DestroyShaders() {
+    waterProgram = {};
+    waterVsModule = {};
+    waterPsModule = {};
     program = ShaderProgram();
     farProgram = ShaderProgram();
     vsModule = {};
@@ -69,6 +92,12 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     any |= SwapShaderModule(ctx, kTerrainVsPath, "terrainVert", vsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainPsPath, "terrainFrag", psModule, retired);
     any |= SwapShaderModule(ctx, kTerrainFarVsPath, "terrainFarVert", farVsModule, retired);
+    if (waterLevel) {
+        bool changed = SwapShaderModule(ctx, kWaterVs, "terrainWaterVert", waterVsModule, retired);
+        changed |= SwapShaderModule(ctx, kWaterPs, "terrainWaterFrag", waterPsModule, retired);
+        if (changed)
+            any |= EnsureWaterShaders(ctx);
+    }
     if (!any)
         return false;
     program = ShaderProgram();
@@ -85,6 +114,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         return false;
     }
     const TerrainHField& hf = src.hfield;
+    if (!src.occlusionTiles.empty() && src.occlusionTiles.size() != hf.tiles.size())
+        return false;
     // ::tour::World-size-driven grid: one G-block of meta.gBlock meters (default
     // 256) per cell, so blocksPerAxis == worldSize/gBlock; the height atlas
     // tiles likewise derive from worldSize/hTileSize. The default 4096 m
@@ -140,8 +171,11 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     for (uint32_t gz = 0; gz < blocksPerAxis; ++gz) {
         for (uint32_t gx = 0; gx < blocksPerAxis; ++gx) {
             TerrainBlockInfo& info = blocks[size_t(gz) * size_t(blocksPerAxis) + gx];
+            float skirtDepth = kSkirtDepth;
             for (int l = 0; l < 3; ++l) {
-                BakeGBlockVerts(hf, masks, gx, gz, kBlockLods[l], kSkirtDepth, scratch);
+                BakeGBlockVerts(hf, masks, gx, gz, kBlockLods[l], skirtDepth, scratch);
+                if (l == 0)
+                    skirtDepth = scratch.FitLodSkirts();
                 info.vertexBase[size_t(l)] = int32_t(verts.size());
                 verts.insert(verts.end(), scratch.verts.begin(), scratch.verts.end());
                 if (l == 0) {
@@ -152,6 +186,9 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                 }
             }
             BakeFarBlockVerts(hf, masks, gx, gz, farScratch);
+            const uint16_t packedDepth = glm::packHalf1x16(skirtDepth);
+            for (auto& vertex : farScratch)
+                vertex.p[2] = packedDepth;
             info.farVertexBase = int32_t(farVerts.size());
             farVerts.insert(farVerts.end(), farScratch.begin(), farScratch.end());
         }
@@ -184,8 +221,9 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
             return false;
         }
     }
-    farVertexBuffer = ctx.CreateBuffer(
-        sizeof(::tour::TerrainFarVertex) * farVerts.size(), BufferType_Vertex, "terrain far vertices");
+    farVertexBuffer = ctx.CreateBuffer(sizeof(::tour::TerrainFarVertex) * farVerts.size(),
+                                       BufferType_Vertex,
+                                       "terrain far vertices");
     if (farVertexBuffer.empty()) {
         smvk::OnResourceExhaustion("terrain/far vertices");
         Destroy();
@@ -209,9 +247,15 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     this->atlasRes = atlasRes;
     std::vector<uint16_t> atlasPixels;
     atlasPixels.resize(size_t(atlasRes) * size_t(atlasRes));
-    for (uint32_t tz = 0; tz < tilesPerAxis; ++tz) {
-        for (uint32_t tx = 0; tx < tilesPerAxis; ++tx) {
-            const auto& px = hf.tiles[size_t(tz) * tilesPerAxis + tx];
+    const auto copyTiles = [&](const auto& tiles) {
+        for (size_t i = 0; i < tiles.size(); ++i) {
+            const auto& px = tiles[i];
+            if (px.empty())
+                continue;
+            if (px.size() != size_t(hRes) * hRes * 4)
+                return false;
+            const size_t tx = i % tilesPerAxis;
+            const size_t tz = i / tilesPerAxis;
             for (uint32_t py = 0; py < hRes; ++py) {
                 for (uint32_t x = 0; x < hRes; ++x) {
                     const size_t s = (size_t(py) * hRes + x) * 4;
@@ -220,7 +264,10 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                 }
             }
         }
-    }
+        return true;
+    };
+    if (!copyTiles(hf.tiles))
+        return false;
     {
         ImageCreateInfo ci;
         ci.type = ImageType::Image2D;
@@ -235,12 +282,26 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
             return false;
         }
         atlasSlot = ctx.GetTextureBindlessIndex(heightAtlas);
+        shadowHeightSlot = atlasSlot;
+        if (!src.occlusionTiles.empty()) {
+            if (!copyTiles(src.occlusionTiles)) {
+                Destroy();
+                return false;
+            }
+            ci.name = "terrain/shadow-height-atlas";
+            shadowHeightAtlas = ctx.CreateTexture(ci, atlasPixels.data());
+            if (!shadowHeightAtlas.empty())
+                shadowHeightSlot = ctx.GetTextureBindlessIndex(shadowHeightAtlas);
+            else
+                std::fprintf(stderr, "[terrain] baked mesh shadow heights unavailable\n");
+        }
     }
     // Optional cooked mesh+terrain max-Y hierarchy. This is a distinct
     // sampled texture: no hardware mip reductions, each hierarchy level
-    // was max-filtered conservatively during pak cooking. Older paks keep
-    // the legacy fixed-step terrain raymarch.
-    if (src.occlusionPyramid.size() == size_t(kOcclusionAtlasWidth) * kOcclusionAtlasHeight * 2) {
+    // was max-filtered conservatively during pak cooking. Other layouts
+    // march the height atlas directly, without empty-space skipping.
+    if (atlasRes == 4096 &&
+        src.occlusionPyramid.size() == size_t(kOcclusionAtlasWidth) * kOcclusionAtlasHeight * 2) {
         std::vector<uint16_t> maxHeights(size_t(kOcclusionAtlasWidth) * kOcclusionAtlasHeight);
         for (size_t i = 0; i < maxHeights.size(); ++i)
             maxHeights[i] = uint16_t(src.occlusionPyramid[2 * i]) |
@@ -320,6 +381,8 @@ void TerrainField::Destroy() {
     farVertexBuffer = {};
     farIndexBuffer = {};
     heightAtlas = {};
+    shadowHeightAtlas = {};
+    shadowHeightSlot = 0xFFFFFFFFu;
     occlusionAtlas = {};
     atlasSlot = 0xFFFFFFFFu;
     occlusionSlot = 0xFFFFFFFFu;
@@ -375,7 +438,31 @@ inline bool AabbInFrustum(const glm::vec3& mn, const glm::vec3& mx, const glm::v
     return true;
 }
 
+bool VisibleWaterBlock(const TerrainBlockInfo& b,
+                       float level,
+                       const glm::vec3& eye,
+                       float maxD2,
+                       const glm::vec4 planes[6]) {
+    if (b.min.y > level)
+        return false;
+    const glm::vec3 lo(b.min.x, level, b.min.z);
+    const glm::vec3 hi(b.max.x, level, b.max.z);
+    const glm::vec3 toPlane = glm::clamp(eye, lo, hi) - eye;
+    return glm::dot(toPlane, toPlane) <= maxD2 && AabbInFrustum(lo, hi, planes);
+}
+
 } // namespace
+
+bool TerrainField::WaterInView(const glm::mat4& viewProj, const glm::vec3& eye) const {
+    if (!waterLevel || waterProgram.shaderCount != 2)
+        return false;
+    glm::vec4 planes[6];
+    ExtractFrustumPlanes(viewProj, planes);
+    const float maxD2 = desc.maxDrawDistance * desc.maxDrawDistance;
+    return std::any_of(blocks.begin(), blocks.end(), [&](const auto& b) {
+        return VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes);
+    });
+}
 
 uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     const glm::mat4& viewProj,
@@ -391,7 +478,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     float reflectionDistance,
                                     uint32_t maxBlocks,
                                     ShaderProgram* reflectionNear,
-                                    ShaderProgram* reflectionFar) {
+                                    ShaderProgram* reflectionFar,
+                                    uint32_t waterReflection) {
     if (!valid || blocks.empty() || vertexBuffer.empty())
         return 0;
     if (reflection ? (!reflectionNear || !reflectionFar) : !ShadersValid())
@@ -403,16 +491,22 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     // Cull + LOD split per block. Distance = closest approach from the
     // eye to the block AABB (squared, vs the desc splits).
     std::vector<uint32_t> lodBlocks[4];
+    std::vector<uint32_t> wetBlocks;
+    const bool water = !reflection && waterLevel && waterProgram.shaderCount == 2;
     const float near2 = desc.lodNearFull * desc.lodNearFull;
     const float mid2 = desc.lodMid * desc.lodMid;
     const float far2 = desc.lodFar * desc.lodFar;
     const float maxD = reflection ? reflectionDistance : desc.maxDrawDistance;
     const float maxD2 = maxD * maxD;
     const bool useFarReflection = reflection && !farVertexBuffer.empty() &&
-        !farIndexBuffer.empty() && reflectionFar->shaderCount == 2;
+                                  !farIndexBuffer.empty() && reflectionFar->shaderCount == 2;
     uint32_t accepted = 0;
     for (uint32_t bi = 0; bi < blocks.size(); ++bi) {
         const TerrainBlockInfo& b = blocks[bi];
+        // A submerged block can be outside the camera frustum while
+        // its water surface is visible. Test the plane independently.
+        if (water && VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes))
+            wetBlocks.push_back(bi);
         if (!AabbInFrustum(b.min, b.max, planes))
             continue;
         const glm::vec3 d = glm::clamp(eye, b.min, b.max) - eye;
@@ -421,34 +515,40 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             continue;
         if (accepted >= maxBlocks)
             break;
-        const int lod = reflection ? (useFarReflection ? 3 : 2) :
-            (d2 > far2 ? 3 : (d2 > mid2 ? 2 : (d2 > near2 ? 1 : 0)));
+        const int lod = reflection ? (useFarReflection ? 3 : 2)
+                                   : (d2 > far2 ? 3 : (d2 > mid2 ? 2 : (d2 > near2 ? 1 : 0)));
         lodBlocks[lod].push_back(bi);
         ++accepted;
     }
     if (lodBlocks[0].empty() && lodBlocks[1].empty() && lodBlocks[2].empty() &&
-        lodBlocks[3].empty())
+        lodBlocks[3].empty() && wetBlocks.empty())
         return 0;
 
     // Shared tail words (atlas + world mapping + shadow mode).
     TerrainBlockPush tail{};
     tail.atlasSlot = atlasSlot;
+    tail.shadowHeightSlot = shadowHeightSlot;
     tail.occlusionSlot = occlusionSlot;
     tail.originX = hfield.meta.originX;
     tail.originZ = hfield.meta.originZ;
     tail.invWorldSize = 1.0f / hfield.meta.worldSize;
     tail.baseY = hfield.meta.baseY;
     tail.range = hfield.meta.range;
-    tail.hfShadow = hfShadow;
+    tail.hfShadow = reflection ? 0 : hfShadow;
     tail.hfSteps = hfSteps;
+    tail.ecotopes = ecotopes ? 1u : 0u;
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
+    if (water) {
+        tail.waterLevel = *waterLevel;
+        tail.waterReflection = waterReflection;
+    }
 
     uint32_t drawn = 0;
     // The scene pc rides every bind: pushed AFTER each pipeline bind so
     // the draws never depend on a prior push in the pass. The terrain
-    // tail overlays bytes 192..224 after it (placement precedent).
+    // tail overlays bytes [192, 256) after it.
     const auto pushPcTail = [&cmd, &push, &tail]() {
         cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
         cmd.PushConstants(kTerrainPushOffset, sizeof(TerrainBlockPush), &tail, ShaderStage::All);
@@ -459,42 +559,52 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         if (lodBlocks[l].empty() || indexBuffers[l].empty())
             continue;
         cmd.BindIndexBuffer(indexBuffers[l], 0);
-        cmd.BindRenderPipeline(reflection ? *reflectionNear : program,
-                               ::tour::TerrainFull,
-                               depth,
-                               stencil,
-                               blend,
-                               msaa,
-                               RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+        cmd.BindRenderPipeline(
+            reflection ? *reflectionNear : program,
+            ::tour::TerrainFull,
+            depth,
+            stencil,
+            blend,
+            msaa,
+            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
         pushPcTail();
         for (uint32_t bi : lodBlocks[l]) {
             cmd.DrawIndexed(indicesPerLod[size_t(l)], 1, 0, blocks[bi].vertexBase[size_t(l)], 0);
             ++drawn;
         }
     }
-    // Far phase: VS-fetch verts, one tail push per block (identical words
-    // except hfShadow forced FULL on) + block id via firstInstance.
+    // Far phase shares the same shadow mode. Only firstInstance changes.
     if (!lodBlocks[3].empty() && !farVertexBuffer.empty() && !farIndexBuffer.empty() &&
         (reflection ? useFarReflection : FarShadersValid())) {
         cmd.BindVertexBuffer(farVertexBuffer, 0, 0);
         cmd.BindIndexBuffer(farIndexBuffer, 0);
-        cmd.BindRenderPipeline(reflection ? *reflectionFar : farProgram,
-                               ::tour::TerrainFarGrid,
+        cmd.BindRenderPipeline(
+            reflection ? *reflectionFar : farProgram,
+            ::tour::TerrainFarGrid,
+            depth,
+            stencil,
+            blend,
+            msaa,
+            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+        pushPcTail();
+        for (uint32_t bi : lodBlocks[3]) {
+            cmd.DrawIndexed(farIndexCount, 1, 0, blocks[bi].farVertexBase, bi);
+            ++drawn;
+        }
+    }
+    // Reversed-Z depth against the actual selected terrain LOD cuts the
+    // shoreline. Write water depth so later opaque draws occlude correctly.
+    if (!wetBlocks.empty()) {
+        cmd.BindRenderPipeline(waterProgram,
+                               ::tour::Empty,
                                depth,
                                stencil,
                                blend,
                                msaa,
-                               RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
+                               RasterSettings{.cullMode = CullMode::None});
         pushPcTail();
-        TerrainBlockPush farTail = tail;
-        farTail.hfShadow = reflection ? 0 : 2;
-        for (uint32_t bi : lodBlocks[3]) {
-            cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
-            cmd.PushConstants(
-                kTerrainPushOffset, sizeof(TerrainBlockPush), &farTail, ShaderStage::All);
-            cmd.DrawIndexed(farIndexCount, 1, 0, blocks[bi].farVertexBase, bi);
-            ++drawn;
-        }
+        for (uint32_t bi : wetBlocks)
+            cmd.Draw(6, 1, 0, bi);
     }
     return drawn;
 }

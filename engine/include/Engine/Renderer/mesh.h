@@ -454,7 +454,8 @@ static_assert(offsetof(TerrainVertex, tangent) == 20);
 static_assert(offsetof(TerrainVertex, color) == 28);
 
 // GPU TERRAIN FAR vertex (12 bytes): half4 grid + RGBA8 mask attributes.
-// p = half4(ix, iz, unused, skirtFlag); the RGB attribute channels
+// p = half4(ix, iz, skirtDepth, skirtFlag). The block bake fills depth.
+// The RGB attribute channels
 // are available to terrain materials, alpha=0 marks a clipping hole.
 // World XZ reconstructs in the VS; Y samples the R16 height atlas.
 struct TerrainFarVertex {

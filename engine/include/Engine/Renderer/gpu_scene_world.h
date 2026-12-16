@@ -22,6 +22,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -68,7 +69,11 @@ struct SourceRecord {
     // per-instance override when a material instance is bound, else the base
     // material default. Forwarded to the lit FS location-9 input.
     uint32_t userData = 0;
+    uint32_t blockOrder = InvalidIndex;
 };
+// Flattened root nodes in draw order within each movable block. Bind once
+// per topology. The ordinary transform journal remains the CPU authority.
+using InstanceBlocks = std::vector<std::vector<uint32_t>>;
 struct LevelSource {
     float simplifyError = 0.0f;
     // Per-surface transient geometry registrations, in authored surface
@@ -320,17 +325,25 @@ class SceneRegistry {
         auto it = instances_.find(key);
         if (it == instances_.end())
             return false;
-        const Instance* existing = db.instances.Get(it->second);
+        if (!UpdateRow(it->second, model, db))
+            return false;
+        changed_.push_back(it->second);
+        return true;
+    }
+
+    // Cached block handles keep their membership. The caller schedules
+    // one bounds refit per changed chunk instead of reclassifying each row.
+    [[nodiscard]] static bool UpdateRow(InstanceId id,
+                                        const glm::dmat4& model,
+                                        RenderDatabase& db) {
+        const Instance* existing = db.instances.Get(id);
         if (!existing)
             return false;
         Instance next = *existing;
         SetTransform(next, model);
         if (std::memcmp(existing, &next, sizeof(Instance)) == 0)
             return false;
-        const bool updated = db.instances.Update(it->second, next);
-        if (updated)
-            changed_.push_back(it->second);
-        return updated;
+        return db.instances.Update(id, next);
     }
 
     // Current Scene journals still publish float matrices. This adapter
@@ -430,6 +443,10 @@ class SceneRegistry {
 // consumed after global transform recalculation, not before.
 class WorldSynchronizer {
   public:
+    // A provider can be replaced without editing the world's topology.
+    void InvalidateBlockLayout() {
+        revision_ = ~uint64_t(0);
+    }
     // Resolves the per-surface transient geometry registrations for a LOD
     // (worldMesh, lod). Returns one ID per authored surface (1..16) in
     // surface order; a non-resident/unregistered surface is InvalidIndex. An
@@ -439,15 +456,32 @@ class WorldSynchronizer {
     SyncStats Synchronize(World& world,
                           RenderDatabase& db,
                           uint64_t geometryRevision = 0,
-                          const GeometryLookup& geometryLookup = {}) {
+                          const GeometryLookup& geometryLookup = {},
+                          const InstanceBlocks& blocks = {}) {
         if (world_ != &world) {
             Reset(db);
             world_ = &world;
         }
         SyncStats stats{};
-        if (revision_ != world.gpuSceneTopologyRevision) {
+        if (revision_ != world.gpuSceneTopologyRevision || blocks.empty() != blockNodes_.empty()) {
             // Persistent source identity mapping: AppArena, not a heap vector.
             const size_t nodeCount = world.m_hierarchy.hierarchy.size();
+            const bool rebuildLeaves = !blockNodes_.empty() || !blocks.empty();
+            blockNodes_.clear();
+            if (!blocks.empty()) {
+                blockNodes_.resize(nodeCount);
+                uint32_t order = 0, chunk = 0;
+                for (const auto& block : blocks) {
+                    for (size_t i = 0; i < block.size(); ++i) {
+                        // One fused-cull lane walks a whole leaf serially.
+                        if (i % 64 == 0)
+                            ++chunk;
+                        if (block[i] >= nodeCount || blockNodes_[block[i]].chunk)
+                            throw std::invalid_argument("Invalid or duplicate instance block node");
+                        blockNodes_[block[i]] = {{}, chunk, order++};
+                    }
+                }
+            }
             if (nodeCount > nodeKeyCapacity_) {
                 nodeKeys_ = static_cast<SourceKey*>(
                     smvk::AppArena().Allocate(nodeCount * sizeof(SourceKey), alignof(SourceKey)));
@@ -469,9 +503,10 @@ class WorldSynchronizer {
                     const uint32_t merged = nodes[local];
                     if (merged == InvalidIndex || merged >= nodeKeyCount_)
                         continue;
-                    const uint32_t gen = local < c->m_hierarchy.nodeGeneration.size()
-                                             ? (c->m_hierarchy.nodeGeneration[local] & ::tour::kNodeGenMask)
-                                             : 0;
+                    const uint32_t gen =
+                        local < c->m_hierarchy.nodeGeneration.size()
+                            ? (c->m_hierarchy.nodeGeneration[local] & ::tour::kNodeGenMask)
+                            : 0;
                     nodeKeys_[merged] = {owner->second, local, gen};
                 }
             }
@@ -568,12 +603,13 @@ class WorldSynchronizer {
                     continue;
                 }
                 SourceRecord record{};
+                if (!blockNodes_.empty())
+                    record.blockOrder = blockNodes_[item.node].order;
                 record.instance = key;
                 record.mesh = {owner->second, loc.handle.index(), loc.handle.gen()};
                 std::construct_at(scratchMeshes + meshCount++,
                                   MeshSourceEntry{record.mesh, item.mesh});
-                record.globalModel =
-                    tour::GlobalTransformDouble(world.m_hierarchy, item.node);
+                record.globalModel = tour::GlobalTransformDouble(world.m_hierarchy, item.node);
                 record.material = item.material; // interim World index
                 record.userData = world.ResolvedItemUserData(item);
                 // Closeup fades need a discarding MASK depth pass, even if the
@@ -581,8 +617,7 @@ class WorldSynchronizer {
                 // factor every frame, so no per-camera CPU publication is
                 // required for the fade band.
                 record.flags = static_cast<uint32_t>(item.flags);
-                if (tour::IsDitherCloseupNode(world.m_hierarchy,
-                                                                  int(item.node)))
+                if (tour::IsDitherCloseupNode(world.m_hierarchy, int(item.node)))
                     record.flags |= kDitherCloseupFlags;
                 // Per-instance pipeline classification, independent of
                 // mesh sharing. Keep legacy admission until both raster
@@ -653,6 +688,12 @@ class WorldSynchronizer {
                              skipNoCluster,
                              skipNoOwner,
                              recordCount);
+            // New slots are sequential. Group each block's payloads into a
+            // single upload span while preserving existing generational IDs.
+            if (!blocks.empty() && recordCount)
+                std::stable_sort(records, records + recordCount, [](const auto& a, const auto& b) {
+                    return a.blockOrder < b.blockOrder;
+                });
             stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount), db);
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
@@ -726,7 +767,21 @@ class WorldSynchronizer {
             const bool meshPublicationChanged = geometryRevision_ != geometryRevision;
             revision_ = world.gpuSceneTopologyRevision;
             geometryRevision_ = geometryRevision;
-            stats.leafPublicationOk = SyncLeaves(db, meshPublicationChanged);
+            if (rebuildLeaves) {
+                leafRegistry_.Clear(db);
+                (void)registry_.TakeDeltas();
+                for (size_t node = 0; node < nodeKeyCount_; ++node) {
+                    if (const auto id = registry_.Find(nodeKeys_[node])) {
+                        auto* member = blockNodes_.empty() ? nullptr : &blockNodes_[node];
+                        if (member && member->chunk)
+                            member->id = id;
+                        leafRegistry_.Upsert(id, db, member ? member->chunk : 0);
+                    }
+                }
+                stats.leafPublicationOk = leafRegistry_.Flush(db);
+            } else {
+                stats.leafPublicationOk = SyncLeaves(db, meshPublicationChanged);
+            }
             world.m_hierarchy.gpuSceneGlobalChanges.clear();
             std::fill(world.m_hierarchy.gpuSceneGlobalQueued.begin(),
                       world.m_hierarchy.gpuSceneGlobalQueued.end(),
@@ -748,12 +803,22 @@ class WorldSynchronizer {
         auto& dirty = world.m_hierarchy.gpuSceneGlobalChanges;
         std::sort(dirty.begin(), dirty.end());
         dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
+        uint32_t previousChunk = 0;
         for (::tour::NodeId node : dirty) {
+            if (node < blockNodes_.size() && blockNodes_[node].id) {
+                const auto& member = blockNodes_[node];
+                if (SceneRegistry::UpdateRow(
+                        member.id, tour::GlobalTransformDouble(world.m_hierarchy, node), db)) {
+                    if (previousChunk != member.chunk)
+                        leafRegistry_.RefitChunk(member.chunk);
+                    previousChunk = member.chunk;
+                    ++stats.updated;
+                }
+                continue;
+            }
             if (node < nodeKeyCount_ && node < world.m_hierarchy.globalTransform.size() &&
                 registry_.UpdateGlobal(
-                    nodeKeys_[node],
-                    tour::GlobalTransformDouble(world.m_hierarchy, node),
-                    db))
+                    nodeKeys_[node], tour::GlobalTransformDouble(world.m_hierarchy, node), db))
                 ++stats.updated;
         }
         for (::tour::NodeId node : dirty)
@@ -764,6 +829,7 @@ class WorldSynchronizer {
         return stats;
     }
     void Reset(RenderDatabase& db) {
+        blockNodes_.clear();
         leafRegistry_.Clear(db);
         registry_.Clear(db);
         (void)registry_.TakeDeltas();
@@ -1010,6 +1076,11 @@ class WorldSynchronizer {
     }
 
     LeafRegistry leafRegistry_;
+    struct BlockNode {
+        Handle<Instance> id{};
+        uint32_t chunk = 0, order = InvalidIndex;
+    };
+    std::vector<BlockNode> blockNodes_;
     const World* world_ = nullptr;
     uint64_t revision_ = ~uint64_t(0);
     uint64_t geometryRevision_ = ~uint64_t(0);

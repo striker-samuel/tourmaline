@@ -176,6 +176,14 @@ struct RelativeFrustum {
 };
 
 enum class CandidateStatus : uint32_t { Ok, InvalidView, InvalidSnapshot, CapacityExceeded };
+// An overflow is recoverable with narrower frusta. A corrupt snapshot or
+// invalid view must stay on the direct path even when retry is forced.
+[[nodiscard]] constexpr bool SelectShadowLeavesPerCascade(CandidateStatus status,
+                                                          bool force,
+                                                          bool disableRetry) {
+    return status == CandidateStatus::CapacityExceeded ? !disableRetry
+                                                       : status == CandidateStatus::Ok && force;
+}
 enum class CandidateMode : uint32_t {
     Frustum,
     PassAll // debug/parity: identical candidates, no coarse rejection

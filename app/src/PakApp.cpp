@@ -10,6 +10,8 @@
 // engine runtime, tour:: = the renderer layer.
 
 #include "AssetManager.h" // World-owned runtime asset service
+#include "BistroLiveDetail.h"
+#include "BistroTerrain.h"
 #include "DeployCheck.h"
 #include "Host.h"
 #include "PakPreload.h"
@@ -493,6 +495,10 @@ int RunPakApp(PakAppConfig cfg) {
     // window/context/swapchain + the frame sync — the default DrawFrame
     // pump drives the element between its acquire and present; the
     // renderer never acquires/presents on its own).
+    // Must outlive renderer teardown. The placement runtime borrows the
+    // world's height and mask arrays until the renderer detaches.
+    auto terrainPlacement =
+        cfg.run.bistroTerrain ? std::make_unique<bistro::TerrainPlacement>() : nullptr;
     PakViewerApp app;
     app.SetTitleScene(sceneId);
     try {
@@ -590,6 +596,10 @@ int RunPakApp(PakAppConfig cfg) {
                                  sceneIndex,
                                  nodeBudget = cfg.cli.sceneNodeBudget,
                                  rendererRaw,
+                                 placement = terrainPlacement.get(),
+                                 placementShadows = cfg.run.bistroTerrainShadows,
+                                 zoneMap = cfg.run.bistroTerrainZones,
+                                 waterLevel = cfg.run.terrainWaterLevel,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
                                     -> tour::LinearPtr<tour::World> {
@@ -609,8 +619,8 @@ int RunPakApp(PakAppConfig cfg) {
             auto captureShapePlacements = [&](const PakPreload& preload) {
                 if (!preload.backend)
                     return true; // loader reports this failure
-                const auto* e = preload.backend->Reader().Find(
-                    tour::PakAssetKind::ShapePlacements, tour::kShapePlacementsPakPath);
+                const auto* e = preload.backend->Reader().Find(tour::PakAssetKind::ShapePlacements,
+                                                               tour::kShapePlacementsPakPath);
                 if (!e)
                     return true; // legacy scene without shape instances
                 try {
@@ -708,7 +718,9 @@ int RunPakApp(PakAppConfig cfg) {
             // renderer owns GPU residency. The reader is held alive by
             // the worker callback, and every page is CRC-checked on its
             // first independently seekable fetch.
-            if (world && envPageBackend && !envSceneName.empty()) {
+            // An explicit valley map supplies live zones after load. A baked
+            // prototype table would prevent their env grid from rebuilding.
+            if (world && envPageBackend && !envSceneName.empty() && zoneMap.empty()) {
                 const auto envWorld = tour::SceneWorldId(envSceneName);
                 const tour::PakReader& metadataReader = envPageBackend->Reader();
                 if (metadataReader.Find(tour::PakAssetKind::EnvTile,
@@ -734,10 +746,10 @@ int RunPakApp(PakAppConfig cfg) {
                         return nullptr;
                     }
                     const uint32_t count = uint32_t(cooked.records.size());
-                    const int64_t originX = int64_t(std::floor(
-                        double(cooked.gridMin.x) / tour::worldpartition::kEnvTileSize));
-                    const int64_t originZ = int64_t(std::floor(
-                        double(cooked.gridMin.y) / tour::worldpartition::kEnvTileSize));
+                    const int64_t originX = int64_t(
+                        std::floor(double(cooked.gridMin.x) / tour::worldpartition::kEnvTileSize));
+                    const int64_t originZ = int64_t(
+                        std::floor(double(cooked.gridMin.y) / tour::worldpartition::kEnvTileSize));
                     const uint32_t dimX = cooked.dimX, dimZ = cooked.dimZ;
                     auto pageReader = [backend = envPageBackend,
                                        pagePak,
@@ -794,6 +806,14 @@ int RunPakApp(PakAppConfig cfg) {
                     std::make_shared<app::AssetManager>(*session, *world, &ctx, rendererRaw);
                 world->OwnGameAssets(std::move(assets));
             }
+            if (world && placement) {
+                try {
+                    placement->Attach(*world, *rendererRaw, placementShadows, waterLevel, zoneMap);
+                } catch (const std::exception& e) {
+                    std::cerr << "[BistroTerrain] " << e.what() << "\n";
+                    return nullptr;
+                }
+            }
             *worldHandle = world.get();
             return world;
         });
@@ -802,10 +822,14 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
+        if (cfg.run.bistroTerrain)
+            passCfg.terrain = true;
         std::optional<bool> memoryAliasing; // the parsed token, applied below
         ApplyPassCsv(passCfg, cfg.cli.withCsv.c_str(), true, &memoryAliasing);
         ApplyPassCsv(passCfg, cfg.cli.withoutCsv.c_str(), false, &memoryAliasing);
         renderer.Configure(passCfg, cfg.run);
+        if (cfg.run.bistroLiveDetail)
+            renderer.SetDetailProvider(bistro::LiveDetail{});
         // The global memory-aliasing gate the token reported: applied
         // HERE, at wiring time — before app.Run() attaches the element
         // and any target claims happen, so the CLI token wins over the
@@ -924,8 +948,7 @@ int RunPakApp(PakAppConfig cfg) {
                     {{"path", pakPath},
                      {"modified_file_clock_ticks",
                       stampError ? tour::Json(nullptr)
-                                 : tour::Json(
-                                       std::to_string(stamp.time_since_epoch().count()))}});
+                                 : tour::Json(std::to_string(stamp.time_since_epoch().count()))}});
             }
             if (!renderer.ConfigureSnapshotSequence(directory,
                                                     cfg.cli.snapshotKeyframeInterval,
@@ -1104,6 +1127,7 @@ int RunPakApp(PakAppConfig cfg) {
         app.Shutdown();
         exitCode = EXIT_FAILURE;
     }
+    terrainPlacement.reset();
     tour::ShutdownMemory(); // footprint report (used/committed/reserved)
     return exitCode;
 }

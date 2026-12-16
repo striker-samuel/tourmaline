@@ -25,6 +25,9 @@ namespace tour::gpu_scene {
 struct LeafCell {
     int64_t x = 0;
     int64_t z = 0;
+    // Nonzero keys are fixed membership chunks of a movable instance block.
+    // Their bounds follow their contents, independently of the spatial grid.
+    uint32_t chunk = 0;
     bool operator==(const LeafCell&) const = default;
     auto operator<=>(const LeafCell&) const = default;
 };
@@ -49,13 +52,13 @@ class LeafRegistry {
 
     // On a changed instance, update only its old/new leaf. IDs contain
     // the generation: reusing a GPU slot cannot inherit stale membership.
-    void Upsert(InstanceId id, const RenderDatabase& db) {
+    void Upsert(InstanceId id, const RenderDatabase& db, uint32_t chunk = 0) {
         const Instance* instance = db.instances.Get(id);
         if (!instance) {
             Remove(id);
             return;
         }
-        const LeafCell next = CellFor(*instance);
+        const LeafCell next = chunk ? LeafCell{0, 0, chunk} : CellFor(*instance);
         const uint64_t key = Pack(id);
         if (auto it = membership_.find(key); it != membership_.end()) {
             if (it->second == next) {
@@ -71,6 +74,10 @@ class LeafRegistry {
             state.members.insert(pos, id);
         membership_.emplace(key, next);
         dirty_.insert(next);
+    }
+
+    void RefitChunk(uint32_t chunk) {
+        dirty_.insert({0, 0, chunk});
     }
 
     void Remove(InstanceId id) {
@@ -246,7 +253,15 @@ class LeafRegistry {
             values.reserve(count);
             for (InstanceId id : state.members)
                 values.push_back({glm::uvec4(id.slot, id.generation, 0u, 0u)});
-            auto fresh = db.leafMembers.InsertContiguous(values);
+            // A single row is already contiguous. Avoid scanning and sorting
+            // the entire free list for every relocated one-instance leaf.
+            std::vector<Handle<LeafMember>> fresh;
+            if (count == 1) {
+                if (const auto row = db.leafMembers.Insert(values.front()))
+                    fresh.push_back(row);
+            } else {
+                fresh = db.leafMembers.InsertContiguous(values);
+            }
             if (fresh.size() != count)
                 return false;
             for (auto old : state.memberRows)

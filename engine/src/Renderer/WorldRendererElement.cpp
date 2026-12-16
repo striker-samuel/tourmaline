@@ -201,6 +201,10 @@ void WorldRendererElement::Update(float dt) {
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
         cam.cameraPosition_ += cam.getForward() * (m_benchMoveSpeed * dt);
+        if (m_host.BenchFinalFrame()) {
+            const auto eye = cam.getPosition();
+            std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
+        }
     }
     // Bench turn (--bench_turn): constant-rate yaw around the WORLD
     // up vector (world-space pre-multiply keeps any spawn pitch
@@ -348,7 +352,8 @@ void WorldRendererElement::HandleShortcuts() {
     // (sizes + VMA budgets/usage) as another floating tool window.
     // The chord mirrors HUD_TOGGLE (Ctrl+T): bare M stays the
     // motion-blur toggle, bare Ctrl stays camera-descend.
-    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
+    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
+         m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
         m_input.isKeyPressed(keybind::VRAM_VIEWER_TOGGLE)) {
         m_renderer.m_vramWindow = !m_renderer.m_vramWindow;
     }
@@ -393,7 +398,8 @@ void WorldRendererElement::HandleShortcuts() {
     // Ctrl+F freezes culling (holds frustum/eye/HZB, camera stays
     // live); bare F stays the particle toggle (Ctrl+M/Ctrl+T chord
     // precedent — works in FPS and UI modes).
-    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
+    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
+         m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
         m_input.isKeyPressed(keybind::CULLING_FREEZE_TOGGLE)) {
         m_renderer.m_freezeCullingView = !m_renderer.m_freezeCullingView;
     }
@@ -462,7 +468,8 @@ void WorldRendererElement::HandleShortcuts() {
     // Ctrl+T toggles the text-only stats HUD (top-left overlay). The
     // chord (either Ctrl) avoids every bare-key binding; T alone does
     // nothing. Works in FPS and UI modes like the other toggles.
-    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
+    if ((m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
+         m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL)) &&
         m_input.isKeyPressed(keybind::HUD_TOGGLE)) {
         m_renderer.m_showHud = !m_renderer.m_showHud;
         std::fprintf(stderr, "[ui] stats HUD %s\n", m_renderer.m_showHud ? "on" : "off");
@@ -505,11 +512,13 @@ void WorldRendererElement::UpdateCamera(float dt) {
     movement.right_ = m_input.isKeyHeld(::tour::TOUR_KEY_D);
 
     // Up and down in camera orientation, not world space.
-    movement.up_ = m_input.isKeyHeld(::tour::TOUR_KEY_E) || m_input.isKeyHeld(::tour::TOUR_KEY_SPACE);
-    movement.down_ = m_input.isKeyHeld(::tour::TOUR_KEY_Q) || m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL);
+    movement.up_ =
+        m_input.isKeyHeld(::tour::TOUR_KEY_E) || m_input.isKeyHeld(::tour::TOUR_KEY_SPACE);
+    movement.down_ =
+        m_input.isKeyHeld(::tour::TOUR_KEY_Q) || m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL);
 
-    movement.fastSpeed_ =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+    movement.fastSpeed_ = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                          m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
 
     // Gamepad camera: left stick moves (camera-relative), right stick
     // looks, triggers rise/sink, right shoulder sprints. Mouse/keyboard

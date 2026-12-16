@@ -1762,6 +1762,10 @@ target_include_directories(GpuSceneHlodTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/
 set_target_properties(GpuSceneHlodTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME gpu_scene_hlod_tests COMMAND GpuSceneHlodTests)
 
+add_executable(BistroDetailTests test_bistro_detail.cpp)
+set_target_properties(BistroDetailTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME bistro_detail_tests COMMAND BistroDetailTests)
+
 # GPUScene hierarchical scene instancing: device-free prototype oracle
 # (world = instance * local composition + validation + visible-mesh expansion).
 add_executable(GpuSceneScenePrototypeTests test_gpu_scene_scene_prototype.cpp)

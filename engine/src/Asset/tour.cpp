@@ -1090,6 +1090,8 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
             f << " -guid " << r.guid;
         if (!r.name.empty())
             f << " -name " << Quote(r.name);
+        if (sourceVerb && r.resident)
+            f << " -resident";
         if (!r.root && !r.asset && !r.nameSpace.empty())
             f << " -namespace " << Quote(r.nameSpace);
         if (r.hasTranslate || r.hasRotate) {
@@ -1731,7 +1733,7 @@ bool LoadTourFromString(const std::string& text,
             //   -n) — the doc's own source scene. (-p is a PATH here,
             //   not a parent id, so parse manually, not via ParseFlags.)
             //   PER-NODE ASSET: `source -n <parent> -p "<blob>" [-guid
-            //   <g>] [-name "<n>"] [-t x y z] [-enabled off]` — a sourced
+            //   <g>] [-name "<n>"] [-resident] [-t x y z] [-enabled off]` — a sourced
             //   MESH ASSET (.geometry/.mesh) placed under the parent:
             //   the asset-bind semantic. Meshes never ride `reference`
             //   (that verb references another .tour scene).
@@ -1789,6 +1791,8 @@ bool LoadTourFromString(const std::string& text,
                         // that carried -instance — parse it back so the flag
                         // survives the cook's re-save.
                         r.instance = true;
+                    } else if (tok == "-resident") {
+                        r.resident = true;
                     } else if (tok == "-t") {
                         double x = 0, y = 0, z = 0;
                         std::string v;

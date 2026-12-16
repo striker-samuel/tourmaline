@@ -2967,6 +2967,10 @@ bool smvk::VulkanCore::Init() {
                 vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
                 g_multiDrawIndirect = (supported.multiDrawIndirect == VK_TRUE);
                 feats2.features.multiDrawIndirect = g_multiDrawIndirect ? VK_TRUE : VK_FALSE;
+                // Transparent color can blend while the auxiliary AO and
+                // specular MRTs overwrite. Different attachment states
+                // require independentBlend even on drivers that tolerate it.
+                feats2.features.independentBlend = supported.independentBlend;
                 // Fragment-stage storage writes (texture-streaming feedback
                 // atomics in the materials, set 0 binding 4): core-optional
                 // since 1.0, universal on desktop. No emulation exists, so a
@@ -3022,7 +3026,8 @@ bool smvk::VulkanCore::Init() {
             // marker timings. Probed, never required: non-NVIDIA devices
             // simply skip it (isDeviceSuitable above only gates the required
             // config_.deviceExtensions list). No feature struct exists for
-            // this extension — the name alone switches it on.
+            // this extension. Vulkan 1.2+ supplies timeline semaphores, and
+            // we also need the present-ID dependency below.
             // GATED on the Streamline integration actually running: the
             // extension exists ONLY for the Reflex/PCL path, so enabling it
             // without sl.common driving it (the editor never loads
@@ -3033,6 +3038,8 @@ bool smvk::VulkanCore::Init() {
             // + nvlddmkm 4101 reset); with the extension gated off the same
             // frame runs in tens of ms.
             bool enableLowLatency2 = false;
+            VkPhysicalDevicePresentIdFeaturesKHR presentId{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
             {
                 uint32_t extCount = 0;
                 if (vkEnumerateDeviceExtensionProperties(
@@ -3041,12 +3048,18 @@ bool smvk::VulkanCore::Init() {
                     std::vector<VkExtensionProperties> exts(extCount);
                     if (vkEnumerateDeviceExtensionProperties(
                             physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
+                        bool hasLatency = false, hasPresentId = false;
                         for (const auto& e : exts) {
-                            if (std::strcmp(e.extensionName, VK_NV_LOW_LATENCY_2_EXTENSION_NAME) ==
-                                0) {
-                                enableLowLatency2 = true;
-                                break;
-                            }
+                            hasLatency |= std::strcmp(e.extensionName,
+                                                      VK_NV_LOW_LATENCY_2_EXTENSION_NAME) == 0;
+                            hasPresentId |=
+                                std::strcmp(e.extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME) == 0;
+                        }
+                        if (hasLatency && hasPresentId) {
+                            VkPhysicalDeviceFeatures2 query{
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &presentId};
+                            vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
+                            enableLowLatency2 = presentId.presentId == VK_TRUE;
                         }
                     }
                 }
@@ -3180,8 +3193,12 @@ bool smvk::VulkanCore::Init() {
             }
             if (enableOpacityMicromaps)
                 enabledExtensions.push_back(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
-            if (enableLowLatency2)
+            if (enableLowLatency2) {
+                presentId.pNext = feats2.pNext;
+                feats2.pNext = &presentId;
+                enabledExtensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
                 enabledExtensions.push_back(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+            }
             if (enableDeviceFault)
                 enabledExtensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
             if (enableDiagnosticsConfig)
@@ -6521,7 +6538,7 @@ bool smvk::VulkanResourceManager::EnsureReadbackStaging(VkDeviceSize size) {
                                               VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
     if (grown.empty()) {
         std::fprintf(stderr,
-                     "[OOM] readback staging VMA allocation of %llu bytes failed. "
+                     "[OOM] readback staging buffer creation of %llu bytes failed. "
                      "No recovery — aborting.\n",
                      (unsigned long long)want);
         std::fflush(stderr);
@@ -9010,6 +9027,16 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
     }
 #endif
     auto handle = buffers_.create(std::move(desc));
+    if (handle.empty()) {
+        // A full per-thread handle shard can reject an otherwise successful
+        // VMA allocation. No holder owns the buffer on this path.
+        std::fprintf(stderr,
+                     "[Vulkan] buffer handle shard full (%u slots) for %s\n",
+                     smvk::kShardCapacity,
+                     debugName ? debugName : "unnamed buffer");
+        vmaDestroyBuffer(m_allocator, desc.vkBuffer, desc.vma_alloc);
+        return {};
+    }
     // Init global sync state: Undefined / None until first use.
     SetBufferSyncState(handle, BufferGlobalSyncState{});
     return {this, handle};

@@ -19,10 +19,6 @@ static const bool s_shadowTexelLod = [] {
     const char* e = std::getenv("TOURMALINE_SHADOW_TEXEL_LOD");
     return e && std::strcmp(e, "1") == 0;
 }();
-static const bool s_shadowCpuCascadeLeaves = [] {
-    const char* e = std::getenv("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
-    return e && std::strcmp(e, "1") == 0;
-}();
 const auto shadowTexelsPerWorldUnit = [&](const tour::gpu_scene::GpuSceneRenderView& view,
                                           uint32_t cascadeIndex) {
     const auto extent = m_viewportResources.directionalShadows.tileExtent;
@@ -239,9 +235,15 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
             }
         }
 
-        // Capacity overflow is *never* clamped: use the proven direct
-        // path instead, so shadow coverage remains complete.
-        if (s_shadowCpuCascadeLeaves || (selected.Valid() && selected.candidateCount > 0)) {
+        // A shared overflow says nothing about whether an individual cascade
+        // fits. Retry from the complete ticket set, keeping the direct path
+        // for every cascade that cannot publish a complete GPU submission.
+        const auto pin = m_headlessPins.shadowCpuCascadeLeaves;
+        const bool perCascade = tour::gpu_scene::SelectShadowLeavesPerCascade(
+            selected.status, pin == OnOffPin::On, pin == OnOffPin::Off);
+        uint32_t overflowMask = 0;
+        uint32_t readyMask = 0;
+        if (perCascade || (selected.Valid() && selected.candidateCount > 0)) {
         for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci) {
             const uint32_t sourceView = cascadeViewBase + ci;
             if (sourceView >= m_renderViews.Count())
@@ -268,10 +270,12 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
             // Optional exact per-cascade coarse selection: CPU rejects
             // irrelevant leaves before allocating/scanning GPU candidates.
             // Start from all tickets, not the shared camera-centric union.
-            const auto cascadeSelected = s_shadowCpuCascadeLeaves ?
+            const auto cascadeSelected = perCascade ?
                 tour::gpu_scene::SelectPassedInstanceRangesFrame(
                     m_gpuSceneDatabase, batchSpan, frustum,
                     tour::gpu_scene::CandidateMode::Frustum, 65536u, 1048560u) : selected;
+            if (cascadeSelected.status == tour::gpu_scene::CandidateStatus::CapacityExceeded)
+                overflowMask |= 1u << ci;
             if (!cascadeSelected.Valid() || cascadeSelected.candidateCount == 0u)
                 continue; // retain the established direct fallback
             const uint32_t candidates = cascadeSelected.candidateCount;
@@ -431,16 +435,21 @@ if (s_gpuSceneShadows && m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady &&
             validator.MarkDispatched(flight);
         }
         }
+        for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci)
+            if (gpuCascades[ci].ready)
+                readyMask |= 1u << ci;
         const double prepMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepStart)
                 .count();
         if (m_frameCounter % 60 == 0) {
             std::fprintf(stderr,
                          "[GpuSceneShadow] ticket %.3f ms | coarse %.3f ms (%u candidates, radius %.1f m) | "
-                         "tickets %zu rejected %u unculled %u status %u | prep %.3f ms\n",
+                         "tickets %zu rejected %u unculled %u status %u | prep %.3f ms "
+                         "perCascade=%d readyMask=0x%x overflowMask=0x%x\n",
                          ticketMs, selectMs, selected.candidateCount, shadowFar,
                          tickets.size(), selected.rejectedLeaves, selected.unculledLeaves,
-                         static_cast<uint32_t>(selected.status), prepMs);
+                         static_cast<uint32_t>(selected.status), prepMs,
+                         int(perCascade), readyMask, overflowMask);
         }
     }
 }

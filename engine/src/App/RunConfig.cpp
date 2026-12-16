@@ -9,6 +9,7 @@
 
 #include <algorithm> // std::clamp (the giIntensity pin bound)
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -174,9 +175,18 @@ RunConfig RunConfig::Parse() {
         c.terrainPinned = true;
         c.terrain = std::atoi(v) != 0;
     }
+    if ((v = Get("TOURMALINE_TERRAIN_WATER")) != nullptr) {
+        const std::string raw = Trimmed(v);
+        float level = 0;
+        const auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), level);
+        if (error == std::errc{} && end == raw.data() + raw.size() && std::isfinite(level))
+            c.terrainWaterLevel = level;
+        else if (StrCaseCmp(raw.c_str(), "off") != 0)
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_TERRAIN_WATER (want metres or off): %s\n", v);
+    }
     // Tiled-terrain heightfield shadows (terrain_hfield/blocks + shadow).
-    // hfshadow: 0|off|1|near|2|full (unset = receive-only default at T2,
-    // full once the raymarcher lands at T3). Invalid warns, stays unset.
+    // hfshadow: 0|off|1|near|2|full (unset = full). Invalid warns, stays unset.
     if ((v = Get("TOURMALINE_TERRAIN_HFSHADOW")) != nullptr) {
         const std::string hs = Trimmed(v);
         if (hs == "0" || StrCaseCmp(hs.c_str(), "off") == 0)
@@ -499,7 +509,8 @@ RunConfig RunConfig::Parse() {
             c.localContactShadows = on ? OnOffPin::On : OnOffPin::Off;
         else
             std::fprintf(stderr,
-                         "[RunConfig] bad TOURMALINE_LOCAL_CONTACT_SHADOWS (want 1|on|0|off): %s\n", v);
+                         "[RunConfig] bad TOURMALINE_LOCAL_CONTACT_SHADOWS (want 1|on|0|off): %s\n",
+                         v);
     }
     // Geometry LOD streaming: parsed for the log line only - the
     // SERIALIZER reads the env directly (the defer decision happens at
@@ -606,8 +617,33 @@ RunConfig RunConfig::Parse() {
         c.iblKilled = std::atoi(v) == 0;
 
     // Geometry / culling (WorldRenderer.cpp:800..848, :909; gfx_types.cpp).
+    if ((v = Get("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES")) != nullptr) {
+        bool on = false;
+        if (IsOnOff(Trimmed(v), on))
+            c.shadowCpuCascadeLeaves = on ? OnOffPin::On : OnOffPin::Off;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SHADOW_CPU_CASCADE_LEAVES: %s\n", v);
+    }
     if ((v = Get("TOURMALINE_HIZ")) != nullptr)
         c.hizKilled = std::atoi(v) == 0;
+    if ((v = Get("TOURMALINE_DETAIL_RADIUS")) != nullptr) {
+        const auto raw = Trimmed(v);
+        float metres = 0;
+        const auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), metres);
+        if (error == std::errc{} && end == raw.data() + raw.size() && std::isfinite(metres) &&
+            metres >= 0.0f)
+            c.detailRadius = metres;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DETAIL_RADIUS (metres): %s\n", v);
+    }
+    c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
+    c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
+    c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
+    if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
+        c.bistroTerrainZones = v;
+        if (!c.volumetric.has_value())
+            c.volumetric = OnOffPin::On;
+    }
     if ((v = Get("TOURMALINE_LOD")) != nullptr)
         c.lodKilled = std::atoi(v) == 0;
     if ((v = Get("TOURMALINE_LODFULL")) != nullptr)
@@ -730,6 +766,17 @@ void RunConfig::Log() const {
         if (o)
             std::fprintf(stderr, " %s=%s", n, o->c_str());
     };
+    if (detailRadius)
+        std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
+    if (bistroLiveDetail)
+        std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
+    if (bistroTerrain)
+        std::fprintf(
+            stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
+    if (!bistroTerrainZones.empty())
+        std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=%s", bistroTerrainZones.c_str());
+    if (terrainWaterLevel)
+        std::fprintf(stderr, " TERRAIN_WATER=%.3f", *terrainWaterLevel);
     if (rngSeed)
         std::fprintf(stderr, " RNG_SEED=%llu", static_cast<unsigned long long>(*rngSeed));
     if (aa)
@@ -748,6 +795,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " LIGHTMAP=%s", onOffStr(*lightmap));
     if (probePremix)
         std::fprintf(stderr, " PROBE_PREMIX=%s", onOffStr(*probePremix));
+    if (shadowCpuCascadeLeaves)
+        std::fprintf(stderr, " SHADOW_CPU_CASCADE_LEAVES=%s", onOffStr(*shadowCpuCascadeLeaves));
     if (contactShadows)
         std::fprintf(stderr, " CONTACT_SHADOWS=%s", onOffStr(*contactShadows));
     if (localContactShadows)
@@ -813,6 +862,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TEXSTREAM_MIP_BIAS",
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
+        "TOURMALINE_TERRAIN_WATER",
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS",
         "TOURMALINE_CAM_FWD",
         "TOURMALINE_CAM_YAW",
@@ -856,7 +906,13 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_AUTO_EXPOSURE",
         "TOURMALINE_CUBEMAP",
         "TOURMALINE_HIZ",
+        "TOURMALINE_SHADOW_CPU_CASCADE_LEAVES",
         "TOURMALINE_LOD",
+        "TOURMALINE_DETAIL_RADIUS",
+        "TOURMALINE_BISTRO_LIVE_DETAIL",
+        "TOURMALINE_BISTRO_TERRAIN",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES",
         "TOURMALINE_LODFULL",
         "TOURMALINE_SHADERLOD",
         "TOURMALINE_SPLIT",

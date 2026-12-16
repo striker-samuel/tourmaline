@@ -1,0 +1,230 @@
+# Bistro terrain stress scene
+
+`bistro-terrain-40km-flight` flies 3 km through a synthetic valley at
+300 m/s. The square runs from −20,000 to +20,000 metres on both X and Z.
+The camera starts at (0, 125, 300) and reaches (0, 125, −2700) after 600
+measured frames. The benchmark enables automatic exposure and disables AA.
+The low sun (72° azimuth, 14° elevation) lights the valley across its width.
+This scene turns off screen-space AO because neither the terrain nor the
+indirect shells populate the depth prepass. Explicit run pins still win.
+
+## Build the pak
+
+Use a Release Ninja build from the repository root. The generator needs
+NumPy. Supply the original static Bistro glTF with its buffers and textures.
+The source assets and generated pak stay local. Use a fresh output directory.
+
+```powershell
+$build = "out/build/x64-Release"
+$source = "path/to/bistro_static.gltf"
+$root = "out/perf/BistroTerrain40"
+$geometry = "models/BistroShell/BistroShell.geometry"
+$shell = "$root/content/models/BistroShell"
+cmake --build $build --target Benchmark Cook Pak HlodBake Import
+cmake --build $build --target App
+New-Item -ItemType Directory -Force $shell | Out-Null
+python tools/bistro_terrain.py --out "$root/terrain"
+& "$build/HlodBake.exe" $source "$shell/BistroShell.gltf" 8000 512
+& "$build/Import.exe" "$shell/BistroShell.gltf"
+& "$build/Cook.exe" "$root/content" $geometry --lods off --lightmap off
+& "$build/Pak.exe" "$root/content" $geometry --terrain "$root/terrain" --out-pak "$root/BistroTerrain40.pak"
+```
+
+An existing [Bistro shell](gpu_scene_hlod.md#packed-bistro-benchmark) also
+works. Copy its `.geometry`, `.gltf.meta`, material, PNG and KTX2 sidecars
+together before the Cook and Pak steps. Check that the pak reports one
+material, one texture and 1,634 terrain entries.
+
+## Run
+
+```powershell
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/terrain-flight
+```
+
+For an interactive view use a fresh PowerShell session from the repository root.
+
+```powershell
+$env:TOURMALINE_BISTRO_TERRAIN = "1"
+$env:TOURMALINE_BISTRO_TERRAIN_SHADOWS = "1"
+$env:TOURMALINE_TERRAIN = "1"
+$env:TOURMALINE_TERRAIN_HFSHADOW = "full"
+$env:TOURMALINE_TERRAIN_HFSHADOW_STEPS = "32"
+$env:TOURMALINE_AUTO_EXPOSURE = "1"
+$env:TOURMALINE_CAM_POS = "-230,156,380"
+$env:TOURMALINE_CAM_FWD = "0.1,-0.36,-0.927"
+Push-Location out/build/x64-Release
+try {
+    .\App.exe --pak ../../perf/BistroTerrain40/BistroTerrain40.pak
+} finally {
+    Pop-Location
+}
+```
+
+## River and water plane
+
+The optional `bistro-terrain-40km-river` scenario uses the same camera
+path and shell. After the Cook step above, generate and package the river
+separately so the original dry workload remains reproducible.
+
+```powershell
+python tools/bistro_terrain.py --river --out "$root/terrain-river"
+& "$build/Pak.exe" "$root/content" $geometry --terrain "$root/terrain-river" --out-pak "$root/BistroTerrain40River.pak"
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-river --exe "$build/Benchmark.exe" --repeat 5 --output out/perf/river-flight
+```
+
+For the interactive river view, use the same environment as above with
+these changes and open `BistroTerrain40River.pak` instead.
+
+```powershell
+$env:TOURMALINE_TERRAIN_WATER = "29"
+$env:TOURMALINE_CAM_POS = "232,104,345"
+$env:TOURMALINE_CAM_FWD = "-0.42,-0.305,-0.855"
+```
+
+`TOURMALINE_TERRAIN_WATER` is the world-space Y coordinate in metres.
+Zero and negative heights are valid. Unset or `off` leaves the field dry.
+The river generator cuts the valley floor and masks building footprints
+at 29 m. A runtime height check also rejects submerged building centres
+when the level changes. The footprint mask stays tied to the cooked level.
+
+Potentially wet blocks draw two triangles each. The terrain depth buffer
+cuts the shoreline at the current LOD. The shader estimates bed colour
+and absorption from the R16 height atlas, filters ripples by pixel footprint,
+and mixes the result with a Fresnel reflection. Direct lighting receives
+both cascade and heightfield shadows. The water writes opaque depth.
+
+The half-resolution mirrored view includes terrain, static surfaces and
+the textured GPU placement layer. The reflected placement list uses its
+own frustum and shares the shadow buffers in a separate range. A host
+planar receiver takes priority, in which case the water reflects the sky.
+There is no underwater camera effect, fluid simulation or gameplay collision.
+
+## Valley fog and ecotopes
+
+The optional `bistro-terrain-40km-zones` flight uses the same river and
+route. It reads five synthetic regions from [the valley map](../benchmarks/bistro_valley.json).
+Keep the map alongside the test setup. The pak contains the terrain paint,
+and the host reads the JSON at startup for the 3D fog volumes.
+
+```powershell
+python tools/bistro_terrain.py --river --zones benchmarks/bistro_valley.json --out "$root/terrain-zones"
+& "$build/Pak.exe" "$root/content" $geometry --terrain "$root/terrain-zones" --out-pak "$root/BistroTerrain40Zones.pak"
+python tools/perf_harness.py bench --scenario bistro-terrain-40km-zones --exe "$build/Benchmark.exe" --repeat 5 --output out/perf/valley-flight
+```
+
+In the interactive river setup, add the following settings and open
+`BistroTerrain40Zones.pak` from the build directory. Use the zones pin
+only with the matching pak. Unset it for the original river and dry scenes.
+
+```powershell
+$env:TOURMALINE_BISTRO_TERRAIN_ZONES = "../../../benchmarks/bistro_valley.json"
+$env:TOURMALINE_VOLUMETRIC = "1"
+```
+
+The valley preset enables a 48-step march out to 2,050 m. Density falls
+exponentially above Y = 32 m. Set `TOURMALINE_VOLUMETRIC=0` for the
+analytic fallback while keeping the same ground, placement and water.
+For a comparison with uniform volumetric haze, copy the JSON and set every
+`density` to 0.000115. The main view includes fog up to the water surface.
+The planar capture shares the ground palette and does not march a second
+fog ray along the reflection.
+
+Each zone has an XYZ centre and half extents in metres, a right-handed
+`yaw` in degrees about Y, an outward `feather` in metres, a positive
+`priority`, an extinction `density` in inverse metres and an `ecotope`.
+The highest-priority influencing box wins. Its feather fades into the
+base environment. The environment grid covers the central corridor,
+within the engine's 16 km grid limit. Beyond the zones, the full 40 km
+landscape still has height fog and procedural ecotope weights.
+
+| Region | Ecotope | Extinction (1/m) |
+| --- | --- | ---: |
+| Willow Bend | Wetland | 0.00155 |
+| Sunward Heath | Heath | 0.000035 |
+| Westmere | Wetland | 0.00225 |
+| Mill Meadow | Meadow | 0.000085 |
+| Lower Marsh | Wetland | 0.00190 |
+
+Restart to pick up density edits. Regenerate the masks and repack after
+changing a footprint, priority or ecotope. The cooker blends the box
+influence at ground height with drainage, elevation and soil noise. R is
+heath, B is wetland and the remaining weight is meadow. G preserves the
+original building suitability and A remains solid. GPU placement multiplies
+suitability by `1 - B` in addition to the water-level check. These weights
+change the terrain material and settlement density. They spawn no vegetation.
+
+## Inspect building shadows
+
+The Bistro exteriors cast directional shadows by default. Set
+`TOURMALINE_BISTRO_TERRAIN_SHADOWS=0` to disable their casting while
+keeping placement and terrain self-shadowing fixed. Use the valley camera
+above or move closer with `TOURMALINE_CAM_POS=-85,105,158` and
+`TOURMALINE_CAM_FWD=0,-0.28,-0.96`.
+
+The GPU culls the same resident instances against each sun cascade.
+It applies the placement spacing verdict and draw distance even for
+off-camera casters. Each tile uses one dispatch with a workgroup per
+cascade and separate ranges for the resulting indices and draw commands.
+The depth pass uses the same opaque shell, rotation and scale as Main.
+Ground and walls receive shadows on their direct sunlight. Outside the
+cascade range only the terrain heightfield can cast distant shadows.
+
+## Inspect terrain self-shadowing
+
+For a clear view of overlapping ridges use `TOURMALINE_CAM_POS=3870,912,1770`
+and `TOURMALINE_CAM_FWD=0.02,-0.4,-0.916`. Compare the same camera in
+`near` and `full` modes. The camera, sky and sun stay fixed.
+
+| `TOURMALINE_TERRAIN_HFSHADOW` | Main-view terrain lighting, all LODs |
+| --- | --- |
+| `off` or `0` | No directional shadow receive |
+| `near` or `1` | Cascaded shadow maps only |
+| `full` or `2` (default) | Cascades and heightfield self-shadowing |
+
+In full mode each sunlit receiver traces toward the sun for up to 4,096 m
+horizontally, including beyond the last cascade. The shader stops at the
+world edge and fades the last 16% of the range. It combines shadow factors
+by taking the lower visibility and leaves sky irradiance intact. The
+step budget is 4–64 (default 32). More steps can resolve narrower ridges.
+
+The cooked maximum-height pyramid skips clear intervals of up to eight
+samples. Only a filtered full-resolution R16 sample can confirm a hit.
+Paks without the pyramid use the same march without skipping. A separate
+caster atlas is needed only for cooked static meshes that raised heights.
+The ground still supplies the receiver height, placement and collision.
+Terrain holes affect raster coverage only. GPU-placed shells are absent
+from the heightfield shadow calculation. Planar reflections omit the march.
+
+## What the scene exercises
+
+- The height source has 4 × 4 RG16 tiles of 1,024 samples per side.
+  The sample pitch is 9.765625 m. The occlusion atlas assumes a 4,096-square
+  source. The 40 × 40 render blocks each have four geometry LODs. Terrain
+  geometry and source data are resident for the session. Regenerate the
+  terrain and rebuild the pak to pick up the finer relief. The deterministic
+  generator folds five bands from 690 m down to 38 m into the hills while
+  keeping flatter sites in the valley and highland basins. Each block's
+  skirt covers its measured LOD edge error. The fragment shader adds
+  filtered surface variations down to 0.61 m without changing collision.
+- The 1,600 paint tiles have 256 × 256 samples each. R controls ground
+  colour, G controls placement probability and A keeps the terrain solid.
+  Eight probes roughly 55 m from each site use the quantized heights,
+  including adjacent tiles. The outer 100 m is unpainted.
+- WorldPartition clips the placement window to the terrain edges.
+  A 1 km camera radius requires at most nine 1 km placement tiles. The GPU
+  evaluates 320 candidates per tile from a fixed graph seed. It filters by
+  paint and a 75 m spacing rule, varies yaw and scale, culls by frustum
+  and distance (900 m), then compacts visible indices for indirect draws.
+  Constraint generation admits one new tile per frame. The runtime can
+  retain previous tiles until the slot budget needs them.
+- There are 512,000 possible candidates over the map, up to 2,880 in the
+  resident slots. Neither count measures visible instances. The benchmark
+  logs published placement slots and their Z range every 60 frames. The
+  separate task/mesh triangle counter excludes placement indirect draws.
+- The app shares one exterior HLOD and an opaque base-colour atlas.
+  The placement fragment shader uses direct sun, sky irradiance and fog.
+  These draws skip the depth prepass and write reversed-Z depth in Main,
+  including with MSAA off. They have no motion vectors, physics or navigation
+  representation and do not cast into spot or point lights. Spacing is local to
+  each tile. Buildings can overlap at seams or intersect sloped ground.
+  This scene leaves foliage, impostors and grass for later assets.

@@ -269,8 +269,8 @@ int main() {
                   native, conflicts, tour::IndexedRange{}, InvalidIndex, hasNativeSuffix) ==
               InvalidIndex);
         native.resize(kMaxRasterDrawGroups);
-        CHECK(RegisterNativeIndexedRange(
-                  native, conflicts, first, InvalidIndex, hasNativeSuffix) == InvalidIndex);
+        CHECK(RegisterNativeIndexedRange(native, conflicts, first, InvalidIndex, hasNativeSuffix) ==
+              InvalidIndex);
     }
     // Indexed geometry is keyed by persistent mesh slot + generation + LOD,
     // not by a transient filter mesh number. Re-registration must not
@@ -528,10 +528,43 @@ int main() {
         const SourceKey authoredKey = sync.SourceForNode(uint32_t(authored));
         CHECK(key1.registration != 0 && key1.registration != authoredKey.registration);
         CHECK(key1.registration == key2.registration && key1.slot != key2.slot);
-        CHECK(key1.generation == ::tour::NodeGenerationOf(world.m_hierarchy, ::tour::NodeHandleSlot(first)));
+        CHECK(key1.generation ==
+              ::tour::NodeGenerationOf(world.m_hierarchy, ::tour::NodeHandleSlot(first)));
         CHECK(sync.Find(key1) && sync.Find(key2));
         const auto steady = sync.Synchronize(world, snapshot);
         CHECK(!steady.topologyReconciled && steady.created == 0);
+        // A shared block crosses spatial cells without reallocating its
+        // instances or republishing its member range on any flight.
+        const uint32_t a = tour::NodeHandleSlot(first), b = tour::NodeHandleSlot(second);
+        const InstanceBlocks blocks{{a, b}};
+        const auto bound = sync.Synchronize(world, snapshot, 0, {}, blocks);
+        CHECK(bound.topologyReconciled && bound.leafPublicationOk);
+        const auto idA = sync.Find(key1), idB = sync.Find(key2);
+        const auto leaf = sync.LeafForInstance(idA);
+        CHECK(leaf && sync.LeafForInstance(idB) == leaf);
+        CHECK(sync.LeafForInstance(sync.Find(authoredKey)) != leaf);
+        const auto range = snapshot.leaves.Get(leaf)->range;
+        CHECK(range.y == 2);
+        const auto discard = [](size_t, const void*, size_t) { return true; };
+        CHECK(snapshot.leafMembers.Publish(0, true, discard));
+        CHECK(snapshot.instances.Publish(0, true, discard));
+        for (auto node : {a, b}) {
+            world.m_hierarchy.localTransform[node][3].x = 384.0f;
+            tour::markAsChanged(world.m_hierarchy, int(node));
+        }
+        tour::recalculateGlobalTransforms(world.m_hierarchy);
+        const auto moved = sync.Synchronize(world, snapshot, 0, {}, blocks);
+        CHECK(moved.updated == 2 && !moved.topologyReconciled && moved.leafPublicationOk);
+        CHECK(sync.Find(key1) == idA && sync.Find(key2) == idB);
+        CHECK(sync.LeafForInstance(idA) == leaf && snapshot.leaves.Get(leaf)->range == range);
+        CHECK(snapshot.leafMembers.PendingRows(0) == 0 && snapshot.instances.PendingRows(0) == 2);
+        CHECK(tour::JoinDoubleFloat(snapshot.instances.Get(idA)->worldPosition).x == 384.0);
+        CHECK(sync.Synchronize(world, snapshot, 0, {}, blocks).updated == 0);
+        sync.InvalidateBlockLayout();
+        CHECK(sync.Synchronize(world, snapshot, 0, {}, InstanceBlocks{{a}, {b}}).leafPublicationOk);
+        CHECK(sync.LeafForInstance(idA) != sync.LeafForInstance(idB));
+        CHECK(sync.Synchronize(world, snapshot).topologyReconciled);
+        CHECK(sync.LeafForInstance(idA) == sync.LeafForInstance(idB));
         // Streaming can temporarily present an invalid LOD chain after
         // an asset reload. Do not accept an old resident mask or consume
         // this geometry revision; retry once metadata is repaired.
@@ -791,14 +824,12 @@ int main() {
     CHECK(added.created == 1);
     const auto largeId = largeBridge.Find(large.instance);
     CHECK(largeId);
-    const auto worldPosition =
-        tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
+    const auto worldPosition = tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
     CHECK(glm::length(worldPosition - glm::dvec3(large.globalModel[3])) < 0.01);
     glm::dmat4 movedDouble = large.globalModel;
     movedDouble[3].x += 0.125;
     CHECK(largeBridge.UpdateGlobal(large.instance, movedDouble, largeDb));
-    const auto movedPosition =
-        tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
+    const auto movedPosition = tour::JoinDoubleFloat(largeDb.instances.Get(largeId)->worldPosition);
     CHECK(std::abs(movedPosition.x - (largeOrigin.x + 0.375)) < 0.01);
     CHECK(!largeBridge.UpdateGlobal(large.instance, movedDouble, largeDb));
 

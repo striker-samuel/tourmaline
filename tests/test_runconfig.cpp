@@ -14,6 +14,7 @@
 
 #include <Engine/App/RunConfig.h>
 #include <Engine/RHI/vulkan_layer_filter.h>
+#include <Engine/Renderer/WorldRendererSettings.h>
 
 namespace {
 
@@ -48,6 +49,46 @@ void UnsetVar(const char* n) {
 } // namespace
 
 int main() {
+    {
+        tour::WorldRendererSettings settings;
+        Check(settings.DetailRadius() == 100.0f && settings.SetDetailRadius(0.0f) &&
+                  settings.DetailRadius() == 0.0f && settings.SetDetailRadius(85.5f),
+              "settings.detail-radius-live");
+        Check(!settings.SetDetailRadius(-1) && !settings.SetDetailRadius(NAN) &&
+                  !settings.SetDetailRadius(INFINITY) && settings.DetailRadius() == 85.5f,
+              "settings.detail-radius-rejects-invalid");
+        SetVar("TOURMALINE_BISTRO_LIVE_DETAIL", "1");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN");
+        UnsetVar("TOURMALINE_VOLUMETRIC");
+        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "valley.json");
+        Check(tour::RunConfig::Parse().bistroTerrainZones.empty(),
+              "settings.no-zones-outside-bistro");
+        SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
+        const auto valley = tour::RunConfig::Parse();
+        Check(valley.bistroTerrainZones == "valley.json" && valley.volumetric == tour::OnOffPin::On,
+              "settings.valley-enables-fog");
+        SetVar("TOURMALINE_VOLUMETRIC", "0");
+        Check(tour::RunConfig::Parse().volumetric == tour::OnOffPin::Off,
+              "settings.valley-fog-override");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN_ZONES");
+        UnsetVar("TOURMALINE_VOLUMETRIC");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS");
+        SetVar("TOURMALINE_DETAIL_RADIUS", " 80.5 ");
+        const auto run = tour::RunConfig::Parse();
+        Check(run.bistroLiveDetail && run.detailRadius == 80.5f, "settings.detail-startup");
+        Check(run.bistroTerrain, "settings.bistro-terrain");
+        Check(run.bistroTerrainShadows, "settings.bistro-casters-default");
+        SetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS", "0");
+        Check(!tour::RunConfig::Parse().bistroTerrainShadows, "settings.bistro-casters-off");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS");
+        for (const char* bad : {"-1", "nan", "inf", "12m", "1e90"}) {
+            SetVar("TOURMALINE_DETAIL_RADIUS", bad);
+            Check(!tour::RunConfig::Parse().detailRadius, "settings.bad-radius");
+        }
+        UnsetVar("TOURMALINE_BISTRO_LIVE_DETAIL");
+        UnsetVar("TOURMALINE_BISTRO_TERRAIN");
+        UnsetVar("TOURMALINE_DETAIL_RADIUS");
+    }
     // Loader layer filter is deterministic, retains caller filters, and leaves
     // unrelated layers (notably Khronos validation) enabled.
     {
@@ -83,7 +124,10 @@ int main() {
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
                               "TOURMALINE_CAM_YAW",
-                              "TOURMALINE_TERRAIN"};
+                              "TOURMALINE_TERRAIN",
+                              "TOURMALINE_TERRAIN_HFSHADOW",
+                              "TOURMALINE_TERRAIN_WATER",
+                              "TOURMALINE_TERRAIN_HFSHADOW_STEPS"};
     for (const char* n : kTouched)
         UnsetVar(n);
     {
@@ -92,7 +136,32 @@ int main() {
         Check(!c.meshSet && c.mesh, "runconfig.default-mesh-on");
         Check(c.capture < 0, "runconfig.default-capture-off");
         Check(!c.terrainPinned, "runconfig.default-terrain-unpinned");
+        Check(!c.terrainWaterLevel, "terrain.water-default-dry");
+        Check(c.terrainHfShadow == -1 && !c.terrainHfShadowSteps, "terrain.shadow-unpinned");
     }
+    SetVar("TOURMALINE_TERRAIN_WATER", "0");
+    Check(tour::RunConfig::Parse().terrainWaterLevel == 0.0f, "terrain.water-sea-level");
+    SetVar("TOURMALINE_TERRAIN_WATER", " -12.75 ");
+    Check(tour::RunConfig::Parse().terrainWaterLevel == -12.75f, "terrain.water-negative");
+    for (const char* value : {"off", "NaN", "inf", "12m", "1e90"}) {
+        SetVar("TOURMALINE_TERRAIN_WATER", value);
+        Check(!tour::RunConfig::Parse().terrainWaterLevel, "terrain.water-off-or-invalid");
+    }
+    UnsetVar("TOURMALINE_TERRAIN_WATER");
+    SetVar("TOURMALINE_TERRAIN_HFSHADOW", "off");
+    Check(tour::RunConfig::Parse().terrainHfShadow == 0, "terrain.shadow-off");
+    SetVar("TOURMALINE_TERRAIN_HFSHADOW", "near");
+    Check(tour::RunConfig::Parse().terrainHfShadow == 1, "terrain.shadow-near");
+    SetVar("TOURMALINE_TERRAIN_HFSHADOW", "full");
+    SetVar("TOURMALINE_TERRAIN_HFSHADOW_STEPS", "64");
+    {
+        const auto c = tour::RunConfig::Parse();
+        Check(c.terrainHfShadow == 2 && c.terrainHfShadowSteps == 64, "terrain.shadow-full");
+    }
+    SetVar("TOURMALINE_TERRAIN_HFSHADOW_STEPS", "65");
+    Check(!tour::RunConfig::Parse().terrainHfShadowSteps, "terrain.shadow-budget-limit");
+    UnsetVar("TOURMALINE_TERRAIN_HFSHADOW");
+    UnsetVar("TOURMALINE_TERRAIN_HFSHADOW_STEPS");
 
     // The gameplay seed is a strict unsigned 64-bit decimal, including zero.
     UnsetVar("TOURMALINE_RNG_SEED");
@@ -111,8 +180,7 @@ int main() {
     SetVar("TOURMALINE_AA", "msaa2xcustom");
     {
         const tour::RunConfig c = tour::RunConfig::Parse();
-        Check(c.aa.has_value() && *c.aa == tour::AaPin::Msaa2xCustom,
-              "runconfig.parse-aa-custom");
+        Check(c.aa.has_value() && *c.aa == tour::AaPin::Msaa2xCustom, "runconfig.parse-aa-custom");
     }
     SetVar("TOURMALINE_AA", "msaa2x");
     SetVar("TOURMALINE_MESH", "0");
@@ -167,6 +235,16 @@ int main() {
     UnsetVar("TOURMALINE_BLOOM_THRESHOLD");
     UnsetVar("TOURMALINE_AUTO_EXPOSURE");
     UnsetVar("TOURMALINE_CUBEMAP");
+
+    UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
+    Check(!tour::RunConfig::Parse().shadowCpuCascadeLeaves, "runconfig.shadow-auto");
+    SetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES", "1");
+    Check(tour::RunConfig::Parse().shadowCpuCascadeLeaves == tour::OnOffPin::On,
+          "runconfig.shadow-force-per-cascade");
+    SetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES", "0");
+    Check(tour::RunConfig::Parse().shadowCpuCascadeLeaves == tour::OnOffPin::Off,
+          "runconfig.shadow-legacy-shared");
+    UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
 
     // Local contact shadows are independent of the sun and opt-in.
     UnsetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS");

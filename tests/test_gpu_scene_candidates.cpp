@@ -116,10 +116,24 @@ void CheckCoarse() {
                   "cand.frame-arena-range-matches");
         }
     }
-    const auto frameOverflow = SelectPassedInstanceRangesFrame(
-        db, frameTickets, view, CandidateMode::PassAll, 2, 8);
-    Check(frameOverflow.status == CandidateStatus::CapacityExceeded &&
-              frameOverflow.ranges.empty(), "cand.frame-arena-overflow-fails");
+    const auto frameOverflow =
+        SelectPassedInstanceRangesFrame(db, frameTickets, view, CandidateMode::PassAll, 2, 8);
+    Check(frameOverflow.status == CandidateStatus::CapacityExceeded && frameOverflow.ranges.empty(),
+          "cand.frame-arena-overflow-fails");
+    Check(SelectShadowLeavesPerCascade(frameOverflow.status, false, false) &&
+              !SelectShadowLeavesPerCascade(frameOverflow.status, false, true) &&
+              !SelectShadowLeavesPerCascade(frameSelection.status, false, false) &&
+              SelectShadowLeavesPerCascade(frameSelection.status, true, false) &&
+              !SelectShadowLeavesPerCascade(CandidateStatus::InvalidSnapshot, true, false) &&
+              !SelectShadowLeavesPerCascade(CandidateStatus::InvalidView, false, false),
+          "cand.shadow-retry-only-overflow-or-valid-forced");
+    const auto oneCascade =
+        SelectPassedInstanceRangesFrame(db, frameTickets, view, CandidateMode::Frustum, 4, 3);
+    const auto shared =
+        SelectPassedInstanceRangesFrame(db, frameTickets, view, CandidateMode::PassAll, 4, 3);
+    Check(shared.status == CandidateStatus::CapacityExceeded && shared.ranges.empty() &&
+              oneCascade.Valid() && oneCascade.candidateCount == 3,
+          "cand.shadow-retry-narrower-frustum-fits");
     if (!frameTickets.empty()) {
         const LeafTicket duplicates[2] = {frameTickets.front(), frameTickets.front()};
         Check(SelectPassedInstanceRangesFrame(db, duplicates, view).status ==

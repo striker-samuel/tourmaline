@@ -197,9 +197,9 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
                 if (!ParseFloat(v, 0.01f, 1000.0f, opts.benchMoveSpeed))
                     return RejectNumeric("--bench_move", v, "a speed in m/s, 0.01..1000", exitCode);
             }
-        } else if (std::strncmp(a, "--bench_move=", 14) == 0 ||
+        } else if (std::strncmp(a, "--bench_move=", 13) == 0 ||
                    std::strncmp(a, "--bench-move=", 13) == 0) {
-            const char* v = a + (std::strncmp(a, "--bench_move=", 14) == 0 ? 14 : 13);
+            const char* v = a + 13;
             if (!ParseFloat(v, 0.01f, 1000.0f, opts.benchMoveSpeed))
                 return RejectNumeric("--bench_move", v, "a speed in m/s, 0.01..1000", exitCode);
         } else if (std::strcmp(a, "--bench_turn") == 0 || std::strcmp(a, "--bench-turn") == 0) {

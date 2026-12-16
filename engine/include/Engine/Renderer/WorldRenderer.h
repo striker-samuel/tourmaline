@@ -51,6 +51,7 @@
 #include <Engine/Renderer/DebugDrawChannel.h>
 #include <Engine/Renderer/ShapeScene.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
+#include <Engine/Renderer/WorldRendererSettings.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
@@ -1950,6 +1951,25 @@ class WorldRenderer : public IRenderer {
     void Configure(WorldRendererConfig passes, const RunConfig& run);
     void ApplyRunConfig(const RunConfig& run);
 
+    WorldRendererSettings& Settings() noexcept {
+        return m_settings;
+    }
+    const WorldRendererSettings& Settings() const noexcept {
+        return m_settings;
+    }
+    // Called after camera and streaming updates, before scene publication.
+    // Updates existing transforms only. Return true when detail ownership
+    // changes so previous geometry cannot seed depth for the new occupants.
+    // A provider can register fixed membership blocks on its first call.
+    // Keep membership immutable until a topology or provider change.
+    using DetailProvider =
+        std::function<bool(World&, glm::vec3, float, gpu_scene::InstanceBlocks&)>;
+    void SetDetailProvider(DetailProvider provider) {
+        m_gpuSceneSync.InvalidateBlockLayout();
+        m_detailBlocks.clear();
+        m_detailProvider = std::move(provider);
+    }
+
     // WORLD SOURCE
     // The host is responsible for all content loading. The renderer knows
     // nothing about paks, scene files, or scene discovery.
@@ -2569,6 +2589,8 @@ class WorldRenderer : public IRenderer {
     // validation culler or the renderer's normal scene draw list.
     tour::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
+    tour::PlacementDrawPrograms m_placementSurfaceDraw;
+    uint32_t m_placementSurfaceMaterial = UINT32_MAX;
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
     tour::PlacementIndirectCmd m_gpuPlacementSeeds[8]{};
     uint32_t m_gpuPlacementSeedCount = 0;
@@ -3285,12 +3307,16 @@ class WorldRenderer : public IRenderer {
     // its LayerBinding and WorldMaskGrid for the full attachment lifetime.
     // The renderer creates/destroys only its GPU resources, records
     // BeginFrame -> cull/compaction/indirect, and consumes the commands
-    // in Main. The source meshes MUST already live in the static vertex
-    // heap; seeds are their absolute indexed-draw ranges. Off by default.
+    // in Main and, for runtimes opting into castDirectionalShadows, each
+    // sun cascade. The source meshes MUST already live in the static vertex
+    // heap. The optional shared opaque material enables textured sun and
+    // sky shading for all seeds. Otherwise the vertex tint path is used.
     void SetGpuPlacementRuntime(tour::PlacementWorldRuntime* runtime,
                                 const tour::PlacementIndirectCmd* seeds,
                                 uint32_t seedCount,
-                                float interestRadius = 64.0f) {
+                                float interestRadius = 64.0f,
+                                uint32_t surfaceMaterial = UINT32_MAX) {
+        m_placementSurfaceMaterial = surfaceMaterial;
         m_gpuPlacementRuntime = runtime;
         m_gpuPlacementSeedCount = seedCount > 8 ? 8 : seedCount;
         for (uint32_t i = 0; i < m_gpuPlacementSeedCount; ++i)
@@ -3660,6 +3686,9 @@ class WorldRenderer : public IRenderer {
     static constexpr float kMainViewFarPlane = 100000.0f;
 
     WorldRendererConfig m_passes{};
+    WorldRendererSettings m_settings{};
+    DetailProvider m_detailProvider;
+    gpu_scene::InstanceBlocks m_detailBlocks;
     // Host world loader (see SetWorldSource): called once during
     // onAttach (after the context exists).
     WorldSource m_worldSource;
@@ -4264,6 +4293,8 @@ class WorldRenderer : public IRenderer {
     struct ShadowCascadeFrame {
         IRenderer::PushConstants cascadePC{};
         uint32_t casterViewIndex = UINT32_MAX;
+        uint32_t placementFlight = 0;
+        uint32_t placementCascade = UINT32_MAX;
         bool tsBegin = false;
         bool tsEnd = false;
         bool evsm = false;
@@ -4329,6 +4360,7 @@ class WorldRenderer : public IRenderer {
     };
     struct MainFrame {
         IRenderer::PushConstants pc{};
+        uint32_t waterReflection = UINT32_MAX;
         bool useMsaa = false;
         uint32_t gfxSlot = UINT32_MAX;
         bool sceneRasterActive = false;
@@ -5233,6 +5265,8 @@ class WorldRenderer : public IRenderer {
     std::optional<smvk::PlanarReflectionSettings> m_planarReflectionSettings;
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
+        uint32_t placementFlight = 0;
+        uint32_t placementSlice = UINT32_MAX;
         smvk::RenderView cullView{};
         glm::vec3 eye{};
         float maxDistance = 0;
@@ -6009,8 +6043,8 @@ class WorldRenderer : public IRenderer {
     smvk::terrain::TerrainField m_terrain{};
     // Heightfield shadow mode/steps for the terrain frag tail (RunConfig
     // snapshot at Configure: TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
-    int m_terrainHfShadow = 1;
-    int m_terrainHfSteps = 16;
+    int m_terrainHfShadow = 2;
+    int m_terrainHfSteps = 32;
     // World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the runtime
     // rework of the old OBB-volume zone system): the zone tables BAKE onto
     // the 64 m tile grid whenever they change (a cheap per-frame HASH, not

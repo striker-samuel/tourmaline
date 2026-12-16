@@ -240,17 +240,14 @@ void TestRoundTrip() {
         Check(back.commands[0].verb == tour::Verb::Rename &&
                   back.commands[0].text == "Shop \"Wall\"",
               "tour rename quoting");
-        Check(back.commands[1].verb == tour::Verb::SetTranslate &&
-                  back.commands[1].vec.x == 1.25f,
+        Check(back.commands[1].verb == tour::Verb::SetTranslate && back.commands[1].vec.x == 1.25f,
               "tour translate");
-        Check(back.commands[5].verb == tour::Verb::SetMatAttr &&
-                  back.commands[5].vec4.y == 0.5f,
+        Check(back.commands[5].verb == tour::Verb::SetMatAttr && back.commands[5].vec4.y == 0.5f,
               "tour baseColor");
         Check(back.commands[6].number == 0.9, "tour metallic");
         Check(back.commands[7].number == 1.0, "tour alphaMode mask");
         Check(back.commands[8].flag == true, "tour noLightmap");
-        Check(back.commands[9].verb == tour::Verb::SetVisibility &&
-                  back.commands[9].flag == true,
+        Check(back.commands[9].verb == tour::Verb::SetVisibility && back.commands[9].flag == true,
               "tour visibility");
         Check(back.commands[10].node2 == 12, "tour parent");
     }
@@ -263,10 +260,8 @@ void TestRoundTrip() {
         Check(back.overrides[1].attr == tour::OverrideAttr::NoLightmap &&
                   !back.overrides[1].enabled,
               "tour override disabled");
-        Check(tour::OverridePatternMatches("Building_.*", "Building_A"),
-              "tour override match");
-        Check(!tour::OverridePatternMatches("Building_.*", "Tree_01"),
-              "tour override non-match");
+        Check(tour::OverridePatternMatches("Building_.*", "Building_A"), "tour override match");
+        Check(!tour::OverridePatternMatches("Building_.*", "Tree_01"), "tour override non-match");
         Check(!tour::OverridePatternMatches("([bad", "anything"), "tour override bad regex");
         Check(back.overrides[2].attr == tour::OverrideAttr::Plug &&
                   back.overrides[2].plug == "physics.mass" &&
@@ -276,8 +271,7 @@ void TestRoundTrip() {
                   back.overrides[3].value == tour::plugs::Value::Bool(false),
               "tour boolean plug override round trip");
         Check(back.overrides[4].plug == "trigger.tag" &&
-                  back.overrides[4].value ==
-                      tour::plugs::Value::String("Zone A"),
+                  back.overrides[4].value == tour::plugs::Value::String("Zone A"),
               "tour string plug override round trip");
     }
     Check(back.connections.size() == 1 && back.connections[0].source.node == 7 &&
@@ -362,8 +356,7 @@ void TestTourFormat() {
     if (back.commands.size() == 4) {
         Check(back.commands[0].verb == tour::Verb::SetVisibility && back.commands[0].flag,
               "format visibility reload");
-        Check(back.commands[1].verb == tour::Verb::CreateLight &&
-                  back.commands[1].text == "Spot_1",
+        Check(back.commands[1].verb == tour::Verb::CreateLight && back.commands[1].text == "Spot_1",
               "format create reload");
         Check(back.commands[2].verb == tour::Verb::SetLightAttr &&
                   (back.commands[2].node & tour::kCreateLightRefBase) != 0 &&
@@ -536,8 +529,7 @@ void TestReplay() {
     Check(tour::OverrideAttrFromString("visibility", r.attr) &&
               r.attr == tour::OverrideAttr::Visibility,
           "override attr parse");
-    Check(tour::OverrideAttrFromString("static", r.attr) &&
-              r.attr == tour::OverrideAttr::Static,
+    Check(tour::OverrideAttrFromString("static", r.attr) && r.attr == tour::OverrideAttr::Static,
           "override static attr parse");
     Check(tour::OverrideAttrFromString("volumetricShadow", r.attr) &&
               r.attr == tour::OverrideAttr::VolumetricShadow,
@@ -680,7 +672,8 @@ void TestReferences() {
     Check(::tour::findNodeByName(cluster->m_hierarchy, "REF wheel") >= 0, "ref placeholder node");
     // Reference namespaces (Maya): the subtree takes '<ref>:' — root
     // namespace is the master tour (its nodes carry no prefix).
-    Check(::tour::findNodeByName(cluster->m_hierarchy, "vehicle:Wheel") >= 0, "ref subtree namespaced");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "vehicle:Wheel") >= 0,
+          "ref subtree namespaced");
     Check(::tour::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "ref nested placeholder");
     Check(::tour::findNodeByName(cluster->m_hierarchy, "vehicle:gear:Gear") >= 0,
           "ref nested namespaced chain");
@@ -982,6 +975,7 @@ void TestRootReference() {
     // VERB SPLIT: a sourced MESH ASSET (not a .tour scene) — the writer
     // must serialize it as the per-node `source` verb.
     other.asset = true;
+    other.resident = true;
     doc.references.push_back(other);
     const std::string tourPath = (dir / "def.tour").string();
     Check(tour::SaveTour(tourPath, doc, err), "rootref save");
@@ -1004,9 +998,46 @@ void TestRootReference() {
     if (back.references.size() == 2) {
         Check(back.references[0].root && back.references[0].source == "scene.geometry",
               "rootref roundtrip");
+        Check(!back.references[0].resident && back.references[1].resident,
+              "rootref explicit resident asset roundtrip");
         Check(!back.references[1].root && back.references[1].asset &&
                   back.references[1].source == "extra.geometry",
               "rootref second stays normal (sourced asset)");
+    }
+    // A standalone asset normally becomes a separate streamable page.
+    // A resident skyline must stay in the entry page at every altitude.
+    for (bool resident : {false, true}) {
+        auto entry = std::make_unique<tour::WorldPage>(nullptr);
+        entry->SetOfflineMode(true);
+        addNode(entry->m_hierarchy, -1, 0);
+        tour::Doc placed;
+        auto asset = other;
+        asset.source = "scene.geometry";
+        asset.resident = resident;
+        placed.references.push_back(asset);
+        std::vector<std::unique_ptr<tour::WorldPage>> pages;
+        std::vector<std::string> issues;
+        const auto count = ApplySceneReferences(*entry,
+                                                placed,
+                                                dir.generic_string(),
+                                                nullptr,
+                                                nullptr,
+                                                nullptr,
+                                                smvk::MeshOptConfig{},
+                                                smvk::MeshletConfig{},
+                                                0,
+                                                nullptr,
+                                                &issues,
+                                                nullptr,
+                                                true,
+                                                nullptr,
+                                                nullptr,
+                                                nullptr,
+                                                nullptr,
+                                                {},
+                                                &pages);
+        Check(count == 1 && issues.empty() && pages.size() == (resident ? 0u : 1u),
+              resident ? "rootref resident stays in entry" : "rootref ordinary asset streams");
     }
     // Bind parity A: definition build (empty root + root reference).
     auto defCluster = std::make_unique<tour::WorldPage>(nullptr);
@@ -1060,8 +1091,10 @@ void TestRootReference() {
         namesMatch = namesMatch && ::tour::getNodeName(defCluster->m_hierarchy, int(n)) ==
                                        ::tour::getNodeName(dirCluster->m_hierarchy, int(n));
     Check(namesMatch, "rootref parity names/ids (no placeholder, no ns)");
-    Check(::tour::findNodeByName(defCluster->m_hierarchy, "Alpha") == 1, "rootref first glTF root at id 1");
-    Check(::tour::findNodeByName(defCluster->m_hierarchy, "REF scene") < 0, "rootref makes no placeholder");
+    Check(::tour::findNodeByName(defCluster->m_hierarchy, "Alpha") == 1,
+          "rootref first glTF root at id 1");
+    Check(::tour::findNodeByName(defCluster->m_hierarchy, "REF scene") < 0,
+          "rootref makes no placeholder");
     // Root + normal reference together: the normal one keeps its
     // placeholder and namespace; the root one stays bare.
     {
@@ -1240,7 +1273,8 @@ void TestTourReferences() {
                   (L->flags & ::tour::SceneLight::kSceneLightFlag_CastShadow) != 0,
               "tourref -ref attr applied in replay");
     }
-    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0, "tourref nested placeholder");
+    Check(::tour::findNodeByName(cluster->m_hierarchy, "REF gear") >= 0,
+          "tourref nested placeholder");
     Check(::tour::findNodeByName(cluster->m_hierarchy, "sub:gear:Gear") >= 0,
           "tourref nested namespaced chain");
 
@@ -1399,7 +1433,8 @@ void TestLightVerbs() {
     Check(cluster->m_hierarchy.hierarchy.size() == beforeNodes + 1, "light replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "light replay parent");
-    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "Key Spot", "light replay name");
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "Key Spot",
+          "light replay name");
     const ::tour::LightRow* lit = FindLight(cluster->m_hierarchy, newNode);
     Check(lit != nullptr, "light replay link");
     const ::tour::SceneLight* L = cluster->lights.get(cluster->lights.getHandle(lit->light));
@@ -1423,12 +1458,10 @@ void TestLightVerbs() {
     bc.text = "intensity";
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
-          "light replay rejects bad ref");
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "light replay rejects bad ref");
     tour::Doc parseBad;
-    Check(
-        !tour::LoadTourFromString("setLightAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
-        "light parser rejects bad attr");
+    Check(!tour::LoadTourFromString("setLightAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
+          "light parser rejects bad attr");
 }
 
 // Unified createNode form: new files write `createNode -at <type>`;
@@ -1538,8 +1571,7 @@ void TestGiVolumeVerbs() {
               back.commands[1].node == (tour::kCreateGiVolumeRefBase | 0u) &&
               back.commands[1].text == "spacing" && back.commands[1].number == 0.25,
           "GI volume attr roundtrip");
-    Check(!tour::Describe(back.commands[0]).empty() &&
-              !tour::Describe(back.commands[1]).empty(),
+    Check(!tour::Describe(back.commands[0]).empty() && !tour::Describe(back.commands[1]).empty(),
           "GI volume describe");
 
     // Replay: root + one imported node; create under root.
@@ -1553,7 +1585,8 @@ void TestGiVolumeVerbs() {
           "GI volume replay appends node");
     const uint32_t newNode = uint32_t(beforeNodes);
     Check(cluster->m_hierarchy.hierarchy[newNode].parent == root, "GI volume replay parent");
-    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1", "GI volume replay name");
+    Check(::tour::getNodeName(cluster->m_hierarchy, int(newNode)) == "GIVolume_1",
+          "GI volume replay name");
     const ::tour::GiVolumeRow* cvit = FindGiVolume(cluster->m_hierarchy, newNode);
     Check(cvit != nullptr, "GI volume replay link");
     Check(cvit != nullptr && cvit->volume.priority == 2u && cvit->volume.spacing == 0.25f &&
@@ -1592,8 +1625,7 @@ void TestGiVolumeVerbs() {
     dc.node = newNode;
     dc.name = "GIVolume_1";
     del.commands.push_back(dc);
-    Check(tour::ApplyTourToCluster(*cluster, del, &warns, &err),
-          "GI volume delete replay ok");
+    Check(tour::ApplyTourToCluster(*cluster, del, &warns, &err), "GI volume delete replay ok");
     Check(FindGiVolume(cluster->m_hierarchy, newNode) == nullptr, "GI volume delete drops def");
 
     // Out-of-range -ref fails loudly; unknown attr fails at parse.
@@ -1607,8 +1639,7 @@ void TestGiVolumeVerbs() {
     Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
           "GI volume replay rejects bad ref");
     tour::Doc parseBad;
-    Check(!tour::LoadTourFromString(
-              "setGiVolumeAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
+    Check(!tour::LoadTourFromString("setGiVolumeAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
           "GI volume parser rejects bad attr");
 
     // The density gates + the optimizer seed parse and round-trip (the
@@ -1684,8 +1715,7 @@ void TestGiVolumeVerbs() {
         auto cluster2 = std::make_unique<tour::WorldPage>(nullptr);
         cluster2->SetOfflineMode(true);
         addNode(cluster2->m_hierarchy, -1, 0);
-        Check(tour::ApplyTourToCluster(*cluster2, rd, &warns, &err),
-              "GI volume seed replay ok");
+        Check(tour::ApplyTourToCluster(*cluster2, rd, &warns, &err), "GI volume seed replay ok");
         const ::tour::GiVolumeRow* seedRow = FindGiVolume(cluster2->m_hierarchy, 1u);
         Check(seedRow != nullptr && seedRow->volume.optSpacing == 1.30313f &&
                   seedRow->volume.optPhase[0] == 0.25f && seedRow->volume.optPhase[2] == 0.75f,
@@ -1814,15 +1844,14 @@ void TestCubemapVerbs() {
     tour::Doc back;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "cube tour load");
     Check(back.commands.size() == 2, "cube tour command count");
-    Check(back.commands[0].verb == tour::Verb::CreateCubemap &&
-              back.commands[0].text == "Cube_1" && back.commands[0].number == 1.5,
+    Check(back.commands[0].verb == tour::Verb::CreateCubemap && back.commands[0].text == "Cube_1" &&
+              back.commands[0].number == 1.5,
           "cube create roundtrip");
     Check(back.commands[1].verb == tour::Verb::SetCubemapAttr &&
               back.commands[1].node == (tour::kCreateCubemapRefBase | 0u) &&
               back.commands[1].number == 2.5,
           "cube attr roundtrip");
-    Check(!tour::Describe(back.commands[0]).empty() &&
-              !tour::Describe(back.commands[1]).empty(),
+    Check(!tour::Describe(back.commands[0]).empty() && !tour::Describe(back.commands[1]).empty(),
           "cube describe");
 
     // Replay onto a offline cluster.
@@ -1872,11 +1901,9 @@ void TestCubemapVerbs() {
     bc.text = "radius";
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
-          "cube replay rejects bad ref");
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "cube replay rejects bad ref");
     tour::Doc parseBad;
-    Check(!tour::LoadTourFromString(
-              "setCubemapAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
+    Check(!tour::LoadTourFromString("setCubemapAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
           "cube parser rejects bad attr");
 }
 
@@ -1893,8 +1920,7 @@ void TestCreateNode() {
     const tour::CreateNodeType* t = tour::FindCreateNodeType("spotLight");
     Check(t && t->kind == tour::CreateNodeKind::Dag, "createnode spotLight is dag");
     Check(tour::FindCreateNodeType("material") &&
-              tour::FindCreateNodeType("material")->kind ==
-                  tour::CreateNodeKind::System,
+              tour::FindCreateNodeType("material")->kind == tour::CreateNodeKind::System,
           "createnode material is system");
     Check(tour::FindCreateNodeType("point") != nullptr, "createnode legacy alias point");
     Check(tour::FindCreateNodeType("nope") == nullptr, "createnode unknown type misses");
@@ -1963,8 +1989,7 @@ void TestCreateNode() {
     Check(!warns.empty(), "createnode system replay reported");
     // Unknown -at fails the file loudly.
     tour::Doc parseBad;
-    Check(!tour::LoadTourFromString(
-              "createNode -at frobnicate -p 0 -name \"X\";\n", parseBad, err),
+    Check(!tour::LoadTourFromString("createNode -at frobnicate -p 0 -name \"X\";\n", parseBad, err),
           "createnode parser rejects bad type");
     // Legacy spellings still load (backward compat).
     tour::Doc legacy;
@@ -2019,9 +2044,8 @@ void TestTerrainVerbs() {
               (rc.node2 & 0xFFFFu) == 2u && ((rc.node2 >> 16) & 0xFFFFu) == 2u,
           "terrain create roundtrip");
     const tour::Command& rp = back.commands[1];
-    Check(rp.verb == tour::Verb::TerrainPaint &&
-              rp.node == (tour::kCreateTerrainRefBase | 0u) && rp.text == "raise" &&
-              rp.number == 2.0,
+    Check(rp.verb == tour::Verb::TerrainPaint && rp.node == (tour::kCreateTerrainRefBase | 0u) &&
+              rp.text == "raise" && rp.number == 2.0,
           "terrain paint roundtrip");
 
     // Replay onto a offline cluster: group + 4 tile children + meshes from
@@ -2073,8 +2097,7 @@ void TestTerrainVerbs() {
     bc.vec4 = glm::vec4(1, 1, 1, 0);
     bc.number = 1.0;
     bad.commands.push_back(bc);
-    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err),
-          "terrain paint rejects bad ref");
+    Check(!tour::ApplyTourToCluster(*cluster, bad, nullptr, &err), "terrain paint rejects bad ref");
     tour::Doc parseBad;
     Check(!tour::LoadTourFromString(
               "terrainPaint -ref 0 -at frobnicate -t 1 1 1 0 -v 1;\n", parseBad, err),
@@ -2132,7 +2155,7 @@ void TestDelete() {
     doc2.commands.push_back(d);
     tour::Command r2{};
     r2.verb = tour::Verb::Rename; // ids stay addressable after
-    r2.node = uint32_t(g0);             // the delete (Maya parity)
+    r2.node = uint32_t(g0);       // the delete (Maya parity)
     r2.text = "Deleted_Wall";
     doc2.commands.push_back(r2);
     Check(tour::ApplyTourToCluster(*cluster, doc2, &warns, &err), "delete replay ok");
@@ -2140,7 +2163,8 @@ void TestDelete() {
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g0)) == nullptr,
           "delete drops material link");
     Check(FindLight(cluster->m_hierarchy, uint32_t(g0)) == nullptr, "delete drops light link");
-    Check(::tour::getNodeName(cluster->m_hierarchy, g0) == "Deleted_Wall", "delete keeps ids stable");
+    Check(::tour::getNodeName(cluster->m_hierarchy, g0) == "Deleted_Wall",
+          "delete keeps ids stable");
     Check(FindMaterial(cluster->m_hierarchy, uint32_t(g1)) &&
               FindMaterial(cluster->m_hierarchy, uint32_t(g1))->material == m0.index(),
           "delete leaves siblings alone");
@@ -2180,8 +2204,7 @@ void TestIdentityLayers() {
     // ...and shortest unique path (bare name when it already is unique).
     Check(tour::DagShortestUniquePath(scene, uint32_t(meshA)) == "grpA/Mesh",
           "dag shortest duplicated");
-    Check(tour::DagShortestUniquePath(scene, uint32_t(solo)) == "Solo",
-          "dag shortest unique-name");
+    Check(tour::DagShortestUniquePath(scene, uint32_t(solo)) == "Solo", "dag shortest unique-name");
     Check(tour::DagShortestUniquePath(scene, uint32_t(grpA)) == "grpA", "dag shortest group");
     uint32_t hit = UINT32_MAX;
     Check(tour::ResolveDagPath(scene, "grpB/Mesh", hit) && hit == uint32_t(meshB),
@@ -2233,8 +2256,7 @@ void TestIdentityLayers() {
         doc.commands.push_back(d);
         std::string err;
         std::vector<std::string> warns;
-        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
-              "uuid delete after rename");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "uuid delete after rename");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshA)) == nullptr,
               "uuid delete unlinks renamed node");
     }
@@ -2280,8 +2302,7 @@ void TestDeleteAddressing() {
     tour::Doc back;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "uuid load");
     Check(back.commands.size() == 2 && back.commands[0].verb == tour::Verb::SetUuid &&
-              back.commands[0].uuid == d.uuid &&
-              back.commands[1].verb == tour::Verb::Delete &&
+              back.commands[0].uuid == d.uuid && back.commands[1].verb == tour::Verb::Delete &&
               back.commands[1].uuid == d.uuid && back.commands[1].name == "Mesh",
           "uuid round-trip");
     Check(tour::ApplyTourToCluster(*cluster, back, &warns, &err), "uuid replay ok");
@@ -2300,8 +2321,7 @@ void TestDeleteAddressing() {
         d2.uuid = "fedcba9876543210fedcba9876543210";
         doc2.commands.push_back(d2);
         SetNodeUuidRaw(cluster->m_hierarchy, uint32_t(meshB), d2.uuid);
-        Check(tour::ApplyTourToCluster(*cluster, doc2, &warns, &err),
-              "uuid wins over stale id");
+        Check(tour::ApplyTourToCluster(*cluster, doc2, &warns, &err), "uuid wins over stale id");
         Check(FindMesh(cluster->m_hierarchy, uint32_t(meshB)) == nullptr,
               "uuid delete hits by uuid");
     }
@@ -2432,13 +2452,12 @@ void TestLogicalNodeTargets() {
         Check(tour::SaveTour(TempTour(), doc, err), "logical save");
         tour::Doc back;
         Check(tour::LoadTour(TempTour(), back, err, &warns), "logical load");
-        Check(
-            back.commands.size() == 2 && back.commands[0].verb == tour::Verb::SetVisibility &&
-                back.commands[0].uuid == hexA && back.commands[0].name == "Mesh" &&
-                back.commands[0].flag && back.commands[1].verb == tour::Verb::SetTranslate &&
-                back.commands[1].uuid == hexA && back.commands[1].node == UINT32_MAX &&
-                back.commands[1].vec == t.vec,
-            "logical round-trip");
+        Check(back.commands.size() == 2 && back.commands[0].verb == tour::Verb::SetVisibility &&
+                  back.commands[0].uuid == hexA && back.commands[0].name == "Mesh" &&
+                  back.commands[0].flag && back.commands[1].verb == tour::Verb::SetTranslate &&
+                  back.commands[1].uuid == hexA && back.commands[1].node == UINT32_MAX &&
+                  back.commands[1].vec == t.vec,
+              "logical round-trip");
     }
 
     // UUID KEY + STALE ID: the recorded uuid wins over a -n that no
@@ -2452,8 +2471,7 @@ void TestLogicalNodeTargets() {
         v.uuid = hexA;
         v.flag = true;
         doc.commands.push_back(v);
-        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
-              "logical uuid replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical uuid replay ok");
         Check(cluster->m_hierarchy.hidden[size_t(meshA)] != 0 &&
                   cluster->m_hierarchy.hidden[size_t(meshB)] == 0,
               "logical uuid hits the uuid node only");
@@ -2484,8 +2502,7 @@ void TestLogicalNodeTargets() {
         v.name = "grpA/Mesh";
         v.vec = glm::vec3(7.0f, 0.0f, 0.0f);
         doc.commands.push_back(v);
-        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
-              "logical path replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical path replay ok");
         Check(cluster->m_hierarchy.localTransform[size_t(meshA)][3] ==
                   glm::vec4(7.0f, 0.0f, 0.0f, 1.0f),
               "logical path hits");
@@ -2505,8 +2522,10 @@ void TestLogicalNodeTargets() {
         r.text = "RenamedLeaf";
         doc.commands.push_back(r);
         Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical rename ok");
-        Check(::tour::getNodeName(cluster->m_hierarchy, meshB) == "RenamedLeaf", "logical rename hits");
-        Check(::tour::getNodeName(cluster->m_hierarchy, meshA) == "Mesh", "logical rename spares sibling");
+        Check(::tour::getNodeName(cluster->m_hierarchy, meshB) == "RenamedLeaf",
+              "logical rename hits");
+        Check(::tour::getNodeName(cluster->m_hierarchy, meshA) == "Mesh",
+              "logical rename spares sibling");
     }
 
     // UNIQUE-NAME key (no uuid, stale id).
@@ -2519,8 +2538,7 @@ void TestLogicalNodeTargets() {
         s.name = "Solo";
         s.flag = true;
         doc.commands.push_back(s);
-        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err),
-              "logical unique-name ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "logical unique-name ok");
         Check(cluster->m_hierarchy.staticRoot[size_t(grpA)] != 0, "logical unique-name hits");
     }
 
@@ -2812,8 +2830,7 @@ void TestAudioSource() {
         // runs clean too (reference-replay semantics: creates append,
         // rows upsert — no error path).
         tour::Doc second = back;
-        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
-              "audio replay second ok");
+        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr), "audio replay second ok");
     }
     std::error_code ec;
     std::filesystem::remove(TempTour(), ec);
@@ -2863,8 +2880,8 @@ void TestAudioRoom() {
     Check(back.commands.size() == 5, "room command count");
     if (back.commands.size() == 5) {
         const auto& cc = back.commands[0];
-        Check(cc.verb == tour::Verb::CreateAudioRoom && cc.text == "Hall" &&
-                  cc.vec.y == 2.0f && cc.svec.x == 14.0f && cc.svec.z == 12.0f,
+        Check(cc.verb == tour::Verb::CreateAudioRoom && cc.text == "Hall" && cc.vec.y == 2.0f &&
+                  cc.svec.x == 14.0f && cc.svec.z == 12.0f,
               "room create payload");
         Check(back.commands[1].verb == tour::Verb::SetAudioRoomAttr &&
                   back.commands[1].text == "rt60" && back.commands[1].number == 1.9,
@@ -2908,8 +2925,7 @@ void TestAudioRoom() {
         std::string rerr;
         Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "room replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "room replay node");
-        const tour::AudioRoomRow* it =
-            tour::FindAudioRoom(cluster->m_hierarchy, 1);
+        const tour::AudioRoomRow* it = tour::FindAudioRoom(cluster->m_hierarchy, 1);
         Check(it != nullptr, "room replay link");
         if (it != nullptr) {
             const tour::SceneAudioRoom& def = it->room;
@@ -2924,8 +2940,7 @@ void TestAudioRoom() {
         const float sx = glm::length(glm::vec3(cluster->m_hierarchy.localTransform[1][0]));
         Check(std::abs(t.y - 2.0f) < 1e-4f && std::abs(sx - 14.0f) < 1e-3f, "room replay shape");
         tour::Doc second = back;
-        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr),
-              "room replay second ok");
+        Check(tour::ApplyTourToCluster(*cluster, second, &rw, &rerr), "room replay second ok");
     }
     // The association verbs on a CREATED GIVOLUME: attach drops the
     // row on the GI node (both associations coexist), remove drops the
@@ -2957,13 +2972,11 @@ void TestAudioRoom() {
             addNode(cluster->m_hierarchy, -1, 0);
             std::vector<std::string> rw;
             std::string rerr;
-            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
-                  "room attach replay ok");
+            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr), "room attach replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
                       tour::FindAudioRoom(cluster->m_hierarchy, 1) != nullptr,
                   "room attach coexists with givolume");
-            const tour::AudioRoomRow* row =
-                tour::FindAudioRoom(cluster->m_hierarchy, 1);
+            const tour::AudioRoomRow* row = tour::FindAudioRoom(cluster->m_hierarchy, 1);
             Check(row && row->room.rt60 == 2.4f, "room attach attr applies");
         }
         // Save + reload round-trips the -owner addressing.
@@ -2988,8 +3001,7 @@ void TestAudioRoom() {
             addNode(cluster->m_hierarchy, -1, 0);
             std::vector<std::string> rw;
             std::string rerr;
-            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr),
-                  "room remove replay ok");
+            Check(tour::ApplyTourToCluster(*cluster, gd, &rw, &rerr), "room remove replay ok");
             Check(FindGiVolume(cluster->m_hierarchy, 1) != nullptr &&
                       tour::FindAudioRoom(cluster->m_hierarchy, 1) == nullptr,
                   "room remove leaves the givolume");
@@ -3040,11 +3052,11 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     Check(back.commands.size() == 3, "camera command count");
     if (back.commands.size() == 3) {
         const auto& cc = back.commands[0];
-        Check(cc.verb == tour::Verb::CreateCamera && cc.text == "Shot_1" &&
-                  cc.vec.x == 1.0f && cc.svec.y == 20.0f && cc.vec4.y == 35.0f,
+        Check(cc.verb == tour::Verb::CreateCamera && cc.text == "Shot_1" && cc.vec.x == 1.0f &&
+                  cc.svec.y == 20.0f && cc.vec4.y == 35.0f,
               "camera create payload");
-        Check(back.commands[1].verb == tour::Verb::SetCamAttr &&
-                  back.commands[1].text == "fovY" && back.commands[1].number == 40.0,
+        Check(back.commands[1].verb == tour::Verb::SetCamAttr && back.commands[1].text == "fovY" &&
+                  back.commands[1].number == 40.0,
               "camera fov attr");
         Check(back.commands[2].text == "position" && back.commands[2].vec4.x == 4.0f,
               "camera position attr");
@@ -4160,17 +4172,20 @@ void TestDitherCloseup() {
     Check(!::tour::IsDitherCloseupNode(scene, far), "dither sibling unaffected");
     Check(!::tour::IsDitherCloseupNode(scene, root), "dither root unaffected");
     // Band edges against the flagged ancestor's translate (grp @ 10,0,0).
-    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
+    Check(::tour::DitherCloseupStateFor(
+              scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
               ::tour::DitherCloseupState::Hidden,
           "dither hide edge");
-    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupSolidM, 0, 0)) ==
+    Check(::tour::DitherCloseupStateFor(
+              scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupSolidM, 0, 0)) ==
               ::tour::DitherCloseupState::Off,
           "dither solid edge");
     Check(::tour::DitherCloseupStateFor(
               scene,
               mesh,
-              glm::vec3(10.0f + 0.5f * (::tour::kDitherCloseupHideM + ::tour::kDitherCloseupSolidM), 0, 0)) ==
-              ::tour::DitherCloseupState::Fade,
+              glm::vec3(10.0f + 0.5f * (::tour::kDitherCloseupHideM + ::tour::kDitherCloseupSolidM),
+                        0,
+                        0)) == ::tour::DitherCloseupState::Fade,
           "dither mid band fade");
     Check(::tour::DitherCloseupStateFor(scene, mesh, atGrp) == ::tour::DitherCloseupState::Hidden,
           "dither camera at anchor hidden");
@@ -4180,14 +4195,16 @@ void TestDitherCloseup() {
     // Flag the ROOT too: the mesh's NEAREST flagged ancestor (grp) wins
     // (the tighter authoring intent owns the fade band).
     ::tour::MarkDitherCloseup(scene, root);
-    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
+    Check(::tour::DitherCloseupStateFor(
+              scene, mesh, glm::vec3(10.0f + ::tour::kDitherCloseupHideM, 0, 0)) ==
               ::tour::DitherCloseupState::Hidden,
           "dither nearest ancestor wins");
     // Clearing the group flag falls back to the root anchor (0,0,0).
     ::tour::ClearDitherCloseup(scene, grp);
-    Check(::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(::tour::kDitherCloseupHideM, 0, 0)) ==
-              ::tour::DitherCloseupState::Hidden,
-          "dither root anchor fallback");
+    Check(
+        ::tour::DitherCloseupStateFor(scene, mesh, glm::vec3(::tour::kDitherCloseupHideM, 0, 0)) ==
+            ::tour::DitherCloseupState::Hidden,
+        "dither root anchor fallback");
     // Tour verb round-trip: setDitherCloseup replays onto the scene.
     {
         std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
@@ -4235,7 +4252,8 @@ void TestSceneFlagTables() {
     ::tour::MarkCastsVolumetricShadow(scene, b);
     Check(::tour::IsDitherCloseupNode(scene, a) && !::tour::IsDitherCloseupNode(scene, b),
           "flagtables create dither authored");
-    Check(::tour::IsCastsVolumetricShadowNode(scene, b) && !::tour::IsCastsVolumetricShadowNode(scene, a),
+    Check(::tour::IsCastsVolumetricShadowNode(scene, b) &&
+              !::tour::IsCastsVolumetricShadowNode(scene, a),
           "flagtables create volumetric authored");
 
     // --- delete (Epoch 6b): ::tour::deleteSceneNodes RETIRES the slot — the
@@ -4332,7 +4350,8 @@ void TestSceneFlagTables() {
         Check(loaded.castsVolumetricShadow.size() == 2 && loaded.castsVolumetricShadow[0] == 0 &&
                   loaded.castsVolumetricShadow[1] != 0,
               "flagtables roundtrip volumetric table");
-        Check(::tour::getNodeName(loaded, 1) == "root", "flagtables roundtrip name rides compaction");
+        Check(::tour::getNodeName(loaded, 1) == "root",
+              "flagtables roundtrip name rides compaction");
         std::error_code ec;
         std::filesystem::remove(TempTour(), ec);
     }
@@ -4378,8 +4397,7 @@ void TestMaterialContactFlag() {
         Check(tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse");
         std::vector<std::string> rw;
         std::string rerr;
-        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
-              "contactflag tour replay ok");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "contactflag tour replay ok");
         const tour::Material* mat =
             cluster->materials.get(cluster->materials.getHandle(mOn.index()));
         Check(mat && tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) == 0u,
@@ -4404,8 +4422,7 @@ void TestMaterialContactFlag() {
         Check(tour::LoadTour(TempTour(), doc, err, &warns), "contactflag tour parse 2");
         std::vector<std::string> rw;
         std::string rerr;
-        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr),
-              "contactflag tour replay 2");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &rw, &rerr), "contactflag tour replay 2");
         const tour::Material* mat =
             cluster->materials.get(cluster->materials.getHandle(mOn.index()));
         Check(mat && tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) ==
@@ -4462,8 +4479,7 @@ void TestLightmapOptIn() {
         std::filesystem::remove(TempTour(), ec);
     }
     // Override attr name round-trips.
-    Check(std::string(tour::OverrideAttrName(tour::OverrideAttr::Lightmap)) ==
-              "lightmap",
+    Check(std::string(tour::OverrideAttrName(tour::OverrideAttr::Lightmap)) == "lightmap",
           "lm override attr name");
 }
 
@@ -4704,7 +4720,8 @@ void TestMayaNodeNamePropagation() {
           "every allocated node has a nonempty name");
     ::tour::setNodeName(scene, a, "Group");
     ::tour::setNodeName(scene, b, "Group");
-    Check(::tour::getNodeName(scene, b) == "Group1", "sibling collision receives Maya-style suffix");
+    Check(::tour::getNodeName(scene, b) == "Group1",
+          "sibling collision receives Maya-style suffix");
     ::tour::setNodeName(scene, leaf, "Mesh");
     const std::string rootPath = ::tour::getNodeName(scene, root);
     Check(DagFullPath(scene, uint32_t(leaf)) == rootPath + "/Group/Mesh", "child full DAG path");
@@ -4856,49 +4873,57 @@ void TestAuthoredHlodRecipe() {
     tour::Doc doc, loaded;
     std::string err;
     Check(tour::LoadTourFromString(
-        "setHlodRecipe -n 7 -type \"string\" -v \"1 1 150 10 0.125 0.25 1\";\n",doc,err),
-        "hlod.parse");
-    Check(doc.commands.size()==1 && doc.commands[0].verb==tour::Verb::SetHlodRecipe,
-        "hlod.verb");
-    const auto path=TempTour();
-    Check(tour::SaveTour(path,doc,err) && tour::LoadTour(path,loaded,err),
-        "hlod.tour.roundtrip");
+              "setHlodRecipe -n 7 -type \"string\" -v \"1 1 150 10 0.125 0.25 1\";\n", doc, err),
+          "hlod.parse");
+    Check(doc.commands.size() == 1 && doc.commands[0].verb == tour::Verb::SetHlodRecipe,
+          "hlod.verb");
+    const auto path = TempTour();
+    Check(tour::SaveTour(path, doc, err) && tour::LoadTour(path, loaded, err),
+          "hlod.tour.roundtrip");
     hr::Recipe r;
-    Check(loaded.commands.size()==1 && hr::Decode(loaded.commands[0].text,r) &&
-        r.enabled && r.distance==150 && r.minArea==0.25, "hlod.recipe.values");
-    Check(!hr::Decode("1 1 10 20 0 0 1",r), "hlod.bad.hysteresis");
-    Check(hr::Omit(r,{0,0,0},{0.1,0.1,0.1},false), "hlod.omit.small");
-    Check(!hr::Omit(r,{0,0,0},{0.1,0.1,0.1},true), "hlod.keep.protected");
-    Check(!hr::Omit(r,{0,0,0},{10,10,0.0001},false), "hlod.keep.thin.wall");
-    Check(!hr::WantProxy(r,{0,0,0},{10,10,10},{159,0,0},false,true,true),
-        "hlod.near.bounds");
-    Check(hr::WantProxy(r,{0,0,0},{10,10,10},{160,0,0},false,true,true),
-        "hlod.authored.distance");
-    Check(hr::WantProxy(r,{0,0,0},{10,10,10},{155,0,0},true,true,true),
-        "hlod.hysteresis");
-    Check(!hr::WantProxy(r,{0,0,0},{10,10,10},{160,0,0},false,false,true),
-        "hlod.missing.proxy");
+    Check(loaded.commands.size() == 1 && hr::Decode(loaded.commands[0].text, r) && r.enabled &&
+              r.distance == 150 && r.minArea == 0.25,
+          "hlod.recipe.values");
+    Check(!hr::Decode("1 1 10 20 0 0 1", r), "hlod.bad.hysteresis");
+    Check(hr::Omit(r, {0, 0, 0}, {0.1, 0.1, 0.1}, false), "hlod.omit.small");
+    Check(!hr::Omit(r, {0, 0, 0}, {0.1, 0.1, 0.1}, true), "hlod.keep.protected");
+    Check(!hr::Omit(r, {0, 0, 0}, {10, 10, 0.0001}, false), "hlod.keep.thin.wall");
+    Check(!hr::WantProxy(r, {0, 0, 0}, {10, 10, 10}, {159, 0, 0}, false, true, true),
+          "hlod.near.bounds");
+    Check(hr::WantProxy(r, {0, 0, 0}, {10, 10, 10}, {160, 0, 0}, false, true, true),
+          "hlod.authored.distance");
+    Check(hr::WantProxy(r, {0, 0, 0}, {10, 10, 10}, {155, 0, 0}, true, true, true),
+          "hlod.hysteresis");
+    Check(!hr::WantProxy(r, {0, 0, 0}, {10, 10, 10}, {160, 0, 0}, false, false, true),
+          "hlod.missing.proxy");
     ::tour::MeshData mesh;
-    for (auto p : {glm::vec3(0,0,0),glm::vec3(1,0,0),glm::vec3(0,1,0)}) {
+    for (auto p : {glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0)}) {
         ::tour::MeshVertex v{};
-        v.pos=p; v.normal={0,0,1}; v.tangent={1,0,0,1};
+        v.pos = p;
+        v.normal = {0, 0, 1};
+        v.tangent = {1, 0, 0, 1};
         mesh.vertices.push_back(v);
     }
-    mesh.indices={0,1,2};
-    const hr::LodSource lods[]={{0,&mesh},{2,&mesh}};
-    hr::Source a{},b{};
-    a.node=1; a.batch=5; a.eligible=true; a.lods=lods;
-    a.originalHi={1,1,1};
-    b=a; b.node=2; b.rootFromMesh[0][0]=-1;
-    const hr::Source sources[]={a,b};
+    mesh.indices = {0, 1, 2};
+    const hr::LodSource lods[] = {{0, &mesh}, {2, &mesh}};
+    hr::Source a{}, b{};
+    a.node = 1;
+    a.batch = 5;
+    a.eligible = true;
+    a.lods = lods;
+    a.originalHi = {1, 1, 1};
+    b = a;
+    b.node = 2;
+    b.rootFromMesh[0][0] = -1;
+    const hr::Source sources[] = {a, b};
     hr::Fusion fused;
-    Check(hr::Fuse(r,sources,fused) && fused.blocks.size()==1 &&
-        fused.blocks[0].mesh.indices.size()==6 && fused.replaced.size()==2,
-        "hlod.fuse.compatible");
-    Check(!fused.blocks.empty() && fused.blocks[0].mesh.indices[4]==5 &&
-        fused.blocks[0].mesh.vertices[3].tangent.w==-1,
-        "hlod.mirrored.winding");
-    Check(mesh.indices.size()==3 && mesh.vertices.size()==3, "hlod.sources.preserved");
+    Check(hr::Fuse(r, sources, fused) && fused.blocks.size() == 1 &&
+              fused.blocks[0].mesh.indices.size() == 6 && fused.replaced.size() == 2,
+          "hlod.fuse.compatible");
+    Check(!fused.blocks.empty() && fused.blocks[0].mesh.indices[4] == 5 &&
+              fused.blocks[0].mesh.vertices[3].tangent.w == -1,
+          "hlod.mirrored.winding");
+    Check(mesh.indices.size() == 3 && mesh.vertices.size() == 3, "hlod.sources.preserved");
     std::filesystem::remove(path);
 }
 

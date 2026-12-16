@@ -190,6 +190,342 @@
       "frames": 60
     },
     {
+      "id": "bistro-grid32-tile",
+      "label": "Bistro 32x32 packed four-way tile, fixed exterior HLOD",
+      "subsystem": "gfx-filter",
+      "notes": "Historical 7,738 square metres per placement. Six detailed cells, 1,018 exterior instances. Retain the original cook for this baseline. The tighter layout is bistro-tight32.",
+      "source_args": [
+        "--project",
+        "../../perf/BistroTile32/BistroTile32.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3.11475,
+          67.2062,
+          -12.7236
+        ],
+        "forward": [
+          0,
+          -0.06,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3.11475,67.2062,-12.7236",
+        "TOURMALINE_CAM_FWD": "0,-0.06,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
+      "id": "bistro-tight32",
+      "label": "Bistro 32x32 compact repeat",
+      "subsystem": "gfx-filter",
+      "notes": "Tighter, rotated 32x32 layout, 100 m fixed detail area, no distant grouping.",
+      "source_args": [
+        "--project",
+        "../../perf/BistroTight32/BistroTight32.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3.11475,
+          67.2062,
+          -12.7236
+        ],
+        "forward": [
+          0,
+          -0.06,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3.11475,67.2062,-12.7236",
+        "TOURMALINE_CAM_FWD": "0,-0.06,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
+      "id": "bistro-30km",
+      "label": "Bistro 30 km square, dense rotated exterior stress test",
+      "subsystem": "gfx-filter",
+      "notes": "World XZ square centered on the source block. 134,647 blocks, five detailed and 134,642 sharing one 7,872-triangle exterior. See docs/gpu_scene_hlod.md for the relaxation and cook.",
+      "source_args": [
+        "--project",
+        "../../perf/Bistro30km/Bistro30km.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3.11475,
+          67.2062,
+          -12.7236
+        ],
+        "forward": [
+          0,
+          -0.06,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3.11475,67.2062,-12.7236",
+        "TOURMALINE_CAM_FWD": "0,-0.06,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
+      "id": "bistro-30km-grouped",
+      "label": "Bistro 30 km square, grouped distant HLODs",
+      "subsystem": "gfx-filter",
+      "notes": "Same 134,647 pivots as bistro-30km. Distant 4x4 groups share a second coarse mesh beyond 2.2 km. Fixed at cook time. See docs/gpu_scene_hlod.md.",
+      "source_args": [
+        "--project",
+        "../../perf/Bistro30kmFar/Bistro30kmFar.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3.11475,
+          67.2062,
+          -12.7236
+        ],
+        "forward": [
+          0,
+          -0.06,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3.11475,67.2062,-12.7236",
+        "TOURMALINE_CAM_FWD": "0,-0.06,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
+      "id": "bistro-30km-overhead",
+      "label": "Bistro 30 km square, grouped HLODs, entire map in view",
+      "subsystem": "gfx-filter",
+      "notes": "Extreme overhead stress view from 40.4 km above the center. Uses the same cook as bistro-30km-grouped.",
+      "source_args": [
+        "--project",
+        "../../perf/Bistro30kmFar/Bistro30kmFar.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          0,
+          40400,
+          404
+        ],
+        "forward": [
+          0,
+          -0.99995,
+          -0.01
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,40400,404",
+        "TOURMALINE_CAM_FWD": "0,-0.99995,-0.01",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 60
+    },
+    {
+      "id": "bistro-30km-flight",
+      "label": "Bistro 30 km, 3 km straight flight",
+      "subsystem": "gfx-filter",
+      "notes": "600 measured steps at 60 Hz. Fly 300 m/s along -Z at a constant altitude of 67 m, crossing the 2.2 km grouped boundary.",
+      "source_args": [
+        "--project",
+        "../../perf/Bistro30kmFar/Bistro30kmFar.tapp"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          0,
+          67,
+          0
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,67,0",
+        "TOURMALINE_CAM_FWD": "0,0,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off"
+      },
+      "frames": 600
+    },
+    {
+      "id": "bistro-30km-live-flight",
+      "label": "Bistro 30 km, camera-relative detail, 3 km flight",
+      "subsystem": "gfx-filter",
+      "notes": "Same flight as bistro-30km-flight. Five reusable detail subtrees. Complete exterior groups follow the camera.",
+      "source_args": [
+        "--project",
+        "../../perf/Bistro30kmLive/Bistro30kmLive.tapp"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          0,
+          67,
+          0
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,67,0",
+        "TOURMALINE_CAM_FWD": "0,0,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_BISTRO_LIVE_DETAIL": "1",
+        "TOURMALINE_DETAIL_RADIUS": "100"
+      },
+      "frames": 600
+    },
+    {
+      "id": "bistro-terrain-40km-flight",
+      "label": "Bistro terrain 40 km, valley flight",
+      "subsystem": "gfx-filter",
+      "notes": "3 km along the valley at 300 m/s. Camera-driven GPU placement from a shared shell on the 40 km tiled heightfield. See docs/bistro_terrain.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/BistroTerrain40/BistroTerrain40.pak"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          0,
+          125,
+          300
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,125,300",
+        "TOURMALINE_CAM_FWD": "0,0,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1"
+      },
+      "frames": 600
+    },
+    {
+      "id": "bistro-terrain-40km-river",
+      "label": "Bistro terrain 40 km, river flight",
+      "subsystem": "gfx-filter",
+      "notes": "3 km through the river valley with water at 29 m, planar reflections and directional shadows. See docs/bistro_terrain.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/BistroTerrain40/BistroTerrain40River.pak"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          0,
+          125,
+          300
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,125,300",
+        "TOURMALINE_CAM_FWD": "0,0,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29"
+      },
+      "frames": 600
+    },
+    {
+      "id": "bistro-terrain-40km-zones",
+      "label": "Bistro terrain 40 km, valley fog and ecotopes",
+      "subsystem": "gfx-filter",
+      "notes": "3 km along a valley with five authored environment zones, GPU placement, ecotope masks and river reflections. See docs/bistro_terrain.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/BistroTerrain40/BistroTerrain40Zones.pak"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          0,
+          125,
+          300
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "0,125,300",
+        "TOURMALINE_CAM_FWD": "0,0,-1",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/bistro_valley.json",
+        "TOURMALINE_VOLUMETRIC": "1"
+      },
+      "frames": 600
+    },
+    {
       "id": "bistro-fp-lights-off",
       "label": "Bistro Forward+ baseline (crowd off)",
       "subsystem": "forward+",

@@ -7,11 +7,8 @@
 // block the scene reads (FrameUniforms.env), so the terrain composites
 // with the world's lighting/exposure.
 //
-// Shadows (T3): shadowmap RECEIVE (lights[0] sun convention + PCF/EVSM
-// cascade helpers, same as default_pom) MINNED with the heightfield
-// RAYMARCHED distant self-shadow (terrain_shadow.hlsli, HZD-style: covers
-// inter-ridge shadows out to 1.5 km, including beyond the last cascade).
-// Mode/steps ride the 32B tail (C++ TerrainBlockPush mirror).
+// Minimum of PCF/EVSM visibility and heightfield visibility, including
+// inter-ridge shadows beyond the last cascade.
 //
 // Push: ONE block (DXC single-push rule) — the scene mirror + terrain tail
 // in terrain_push.hlsli (TERRAIN_NOPC excludes the scene pc from this
@@ -23,8 +20,9 @@
 
 // Must be defined after common.hlsli symbols.
 #include "shadows.hlsli"
-#include "terrain_shadow.hlsli"
 #include "terrain_push.hlsli"
+#include "terrain_material.hlsli"
+#include "terrain_shadow.hlsli"
 
 static const float PI = 3.14159265359f;
 
@@ -37,8 +35,12 @@ struct VSOut
     [[vk::location(3)]] float4 color : COLOR1;
 };
 
+#include "terrain_grain.hlsli"
+
 float4 mainPS(VSOut IN) : SV_Target0
 {
+    float2 xz = IN.worldPos.xz;
+    float footprint = max(length(ddx(xz)), length(ddy(xz)));
     // Vertex alpha carries hole coverage rather than material opacity.
     // This is the SOLE hole-masking mechanism: interpolated alpha clips
     // coastline triangles cleanly (the per-vertex NaN clip-coordinate
@@ -48,13 +50,28 @@ float4 mainPS(VSOut IN) : SV_Target0
     FrameUniforms frame = pcT.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
 
-    float3 N = normalize(IN.normal);
-    // Default look: R blends soil/grass, slope exposes rock.
-    // G/B remain available as authored terrain material attributes.
-    float3 albedo = lerp(float3(0.16f, 0.20f, 0.11f),
-        float3(0.55f, 0.56f, 0.50f), IN.color.r);
-    float rockT = saturate((1.0f - N.y) * 3.2f);
-    albedo = lerp(albedo, float3(0.36f, 0.33f, 0.30f), rockT);
+    float viewDepth = length(IN.worldPos - frame.cameraPos.xyz);
+    float2 uv = (xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
+    float pitch = pcT.invAtlasRes / pcT.invWorldSize;
+    float2 dx = float2(pcT.invAtlasRes, 0.0f);
+    float2 slope = float2(
+        TerrainHeight01(pcT.atlasSlot, uv + dx) - TerrainHeight01(pcT.atlasSlot, uv - dx),
+        TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
+        * (0.5f * pcT.range / pitch);
+    float3 fieldN = normalize(float3(-slope.x, 1.0f, -slope.y));
+    float3 N = normalize(lerp(fieldN, IN.normal, smoothstep(0.7f, 2.0f, footprint / pitch)));
+    // Fine soil breakup stays fixed in world space across all block LODs.
+    float3 grain = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f))
+                 + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
+                 + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
+                 + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
+    N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
+    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes);
+    albedo *= 1.0f + 0.24f * grain.x;
+    // Narrow band of damp soil above the waterline, tied to the
+    // rasterized height so it follows every geometry LOD.
+    float dry = smoothstep(0.0f, 1.1f, IN.worldPos.y - pcT.waterLevel);
+    albedo = lerp(float3(0.16, 0.135, 0.09) * (1.0 + 0.26 * grain.x), albedo, dry);
 
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
@@ -66,34 +83,13 @@ float4 mainPS(VSOut IN) : SV_Target0
     float shadow = 1.0f;
     if (pcT.hfShadow >= 1)
     {
-        Light light = pcT.bLights.Get().lights[0];
-        if (light.shadow_map_index >= 0 && pcT.numCascades > 0)
-        {
-            uint evsm = pcT.frameUniforms.Get().evsmMode;
-            if (evsm != 0u)
-                shadow = GetShadowFactorEvsmCascaded(0, IN.worldPos, N, -L,
-                    light.shadow_map_index, pcT.numCascades,
-                    frame.view, pcT.cascadeBuffer,
-                    (uint)light.shadow_map_index, EVSM_EXPONENT, IN.pos.xy);
-            else
-                // PCF: the COMPARISON sampler (pcT.comparisonSamplerId);
-                // EVSM above keeps the regular linear sampler (moments).
-                shadow = GetShadowFactorCascaded(pcT.comparisonSamplerId, IN.worldPos, N, -L,
-                    light.shadow_map_index, pcT.numCascades,
-                    frame.view, pcT.cascadeBuffer);
-        }
+        shadow = TerrainSunVisibility(IN.worldPos, N, L, IN.pos.xy);
         // Heightfield raymarch: min() keeps the darkest occluder without
         // double-darkening where both agree.
-        if (pcT.hfShadow >= 2)
+        if (pcT.hfShadow >= 2 && NdotL > 0.0f && shadow > 0.0f)
         {
-            float hf = pcT.occlusionSlot != 0xFFFFFFFFu
-                ? TerrainHierarchicalShadow(pcT.occlusionSlot,
-                    float2(pcT.originX, pcT.originZ), pcT.invWorldSize,
-                    pcT.baseY, pcT.range, IN.worldPos, L)
-                : TerrainRaymarchShadow(pcT.atlasSlot,
-                    float2(pcT.originX, pcT.originZ), pcT.invWorldSize,
-                    pcT.baseY, pcT.range, IN.worldPos, L, pcT.hfSteps);
-            shadow = min(shadow, hf);
+            float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+            shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth));
         }
     }
     sunE *= shadow;
@@ -112,7 +108,6 @@ float4 mainPS(VSOut IN) : SV_Target0
     // Env fog (same factor/mode the scene pixels blend with). Zones own
     // the fog color + density: the zone look lerps with the plain env by
     // the same weight.
-    float viewDepth = length(IN.worldPos - frame.cameraPos.xyz);
     float3 fogHdr = env.fogColor.rgb * env.fogColor.w;
     float fogDensity = env.fogDensityHeight.x;
     if (zoneWeight > 0.0)

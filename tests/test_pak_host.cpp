@@ -36,6 +36,7 @@
 #include "AssetManager.h"
 #include "AssetStore.h"
 #include "AudioRuntime.h"
+#include "BistroValley.h"
 #include "DeployCheck.h"
 #include "Host.h"
 #include "PakPreload.h"
@@ -85,6 +86,37 @@ bool ParseOk(std::vector<const char*> argv, app::ViewerOptions& opts) {
 bool ParseFails(std::vector<const char*> argv, int& exitCode) {
     app::ViewerOptions opts;
     return !app::ParsePakAppArgs(int(argv.size()), argv.data(), opts, exitCode);
+}
+
+void TestBistroValley() {
+    using namespace tour::worldpartition;
+    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
+                      "benchmarks/bistro_valley.json";
+    tour::TransformHierarchy scene;
+    app::bistro::InstallValley(scene, path.string());
+    scene.environment = scene.defaultEnvironment;
+    tour::recalculateGlobalTransforms(scene);
+    const auto extent = ComputeEnvGridExtent(scene, {});
+    WorldEnvTiles grid;
+    const bool built =
+        grid.Build(scene, extent.gridMin, extent.dimX, extent.dimZ, extent.yMin, extent.yMax);
+    Check(built && grid.RecordCount() == 6 && grid.AnyVolumetricFog(), "valley.five-volumes");
+    if (!built)
+        return;
+    const auto marsh = grid.At({-516, 55, -1320});
+    const auto heath = grid.At({660, 126, -990});
+    const auto base = grid.Records()[0].vol.y;
+    Check(marsh.record && grid.Records()[marsh.record].vol.y > 10 * base, "valley.dense-westmere");
+    Check(heath.record && grid.Records()[heath.record].vol.y < base, "valley.clear-heath");
+    // Westmere's top face is at 105 m with an outside fade of 154 m.
+    const auto fade = grid.At({-516, 182, -1320});
+    Check(fade.record == marsh.record && std::abs(fade.weight - 0.5f) < 1e-4f &&
+              grid.At({-516, 270, -1320}).record == 0,
+          "valley.height-feather-and-base");
+    // A point along the rotated bend's long axis lies outside an
+    // unrotated box of the same width, but should have full coverage.
+    const auto bend = grid.At({235, 41, 192});
+    Check(bend.record && bend.weight > 0.999f, "valley.bend-rotation");
 }
 
 void TestCliParse() {
@@ -181,6 +213,10 @@ void TestCliParse() {
             opts.benchFrames == 64 &&
             (opts.benchMoveSpeed > 4.49f && opts.benchMoveSpeed < 4.51f) && opts.sceneIndex == 2,
         "cli.numerics-well-formed-accepted");
+    for (const char* flag : {"--bench_move=300", "--bench-move=300"}) {
+        Check(ParseOk({"App", "--pak", "x.pak", flag}, opts) && opts.benchMoveSpeed == 300.0f,
+              "cli.bench-move-inline");
+    }
     // ---- The dedicated options object (finding #16): the parser cannot
     // erase host-supplied config. Pre-install an extension hook + a run
     // pin, parse, verify both survive untouched (the old wholesale
@@ -2024,6 +2060,7 @@ int main() {
 #endif
     TestParallelCrcFirstUse();
     TestCliParse();
+    TestBistroValley();
     TestRuntime();
     TestPakPathResolution();
     TestPakCorruption();

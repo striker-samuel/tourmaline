@@ -36,9 +36,13 @@ publication: this PR aligns shader and host limits.
   Invalid or unsupported projections fall back to perspective metric.
   This metric does not bound receiver-space depth error or guarantee
   silhouette parity; do not enable by default without captures.
-- TOURMALINE_SHADOW_CPU_CASCADE_LEAVES=1: CPU selects exact per-cascade
-  leaf ranges before GPU work allocation. Invalid/empty selection
-  retains existing fallback. Fused production path is separate.
+- The default shared shadow selection retries each cascade from the
+  complete leaf set on capacity overflow. Set
+  `TOURMALINE_SHADOW_CPU_CASCADE_LEAVES=1` to force individual selection
+  for valid shared queries too, or `=0` to retain the old shared-only policy.
+  Invalid inputs and any unsuccessful cascade keep the direct fallback.
+  The `GpuSceneShadow` log reports the shared status, retry mode, ready
+  mask and per-cascade overflow mask. The fused path is separate.
 - Eight-bin indexed temporal capacity regression check and device-free
   orthographic scale test. Build and GPU validation remain outstanding.
 

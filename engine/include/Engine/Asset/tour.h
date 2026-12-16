@@ -479,6 +479,9 @@ struct ReferenceCmd {
     // placement instead of duplicating the subtree, so a grid of N identical
     // cells becomes 1 prototype + N placements (see gpu_scene_scene_prototype).
     bool instance = false;
+    // Per-node source -resident keeps an unsplit mesh asset in the owning
+    // page. Useful for a shared skyline needed beyond the streaming radius.
+    bool resident = false;
 };
 
 struct Command {

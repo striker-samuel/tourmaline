@@ -158,15 +158,6 @@ bool World::LoadTerrainFromPak(const PakReader& reader, std::string& err) {
     }
     const bool hasOcclusion = blobs.size() == legacy + occlusion;
     if (hasOcclusion) {
-        for (uint32_t tz = 0; tz < nH; ++tz)
-            for (uint32_t tx = 0; tx < nH; ++tx) {
-                const std::string path = "terrain/occlusion/" + terrain::HTileName(tx, tz);
-                const auto* entry = reader.Find(PakAssetKind::Terrain, path);
-                if (!entry || reader.Payload(*entry).size() != size_t(meta.hRes) * meta.hRes * 4) {
-                    err = "missing or malformed " + path;
-                    return false;
-                }
-            }
         const auto* entry = reader.Find(PakAssetKind::Terrain, terrain::kOcclusionPyramidPath);
         if (!entry || reader.Payload(*entry).size() != size_t(terrain::kOcclusionAtlasWidth) *
                                                            terrain::kOcclusionAtlasHeight * 2) {
@@ -194,6 +185,21 @@ bool World::LoadTerrainFromPak(const PakReader& reader, std::string& err) {
             }
             auto& dst = hf.tiles[size_t(tz) * size_t(nH) + size_t(tx)];
             dst.assign(bytes.begin(), bytes.end());
+            if (hasOcclusion) {
+                const std::string path = "terrain/occlusion/" + terrain::HTileName(tx, tz);
+                const auto* entry = reader.Find(PakAssetKind::Terrain, path);
+                const auto shadow = entry ? reader.Payload(*entry) : std::span<const uint8_t>{};
+                if (shadow.size() != dst.size()) {
+                    err = "missing or malformed " + path;
+                    return false;
+                }
+                if (!std::equal(shadow.begin(), shadow.end(), dst.begin())) {
+                    auto& tiles = terrainSource.occlusionTiles;
+                    if (tiles.empty())
+                        tiles.resize(hf.tiles.size());
+                    tiles[size_t(tz) * nH + tx].assign(shadow.begin(), shadow.end());
+                }
+            }
         }
     }
     if (!hf.valid()) {

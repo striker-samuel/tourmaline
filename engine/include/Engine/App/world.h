@@ -49,6 +49,9 @@ struct TerrainSource {
     std::vector<std::vector<uint8_t>> masks{};
     // Optional packed conservative max-Y pyramid from the cook.
     std::vector<uint8_t> occlusionPyramid{};
+    // Sparse overrides for the shadow ray's full-resolution height samples.
+    // Empty tiles share the unmodified ground used by collision and placement.
+    std::vector<std::vector<uint8_t>> occlusionTiles{};
     bool hasTerrain = false;
 };
 

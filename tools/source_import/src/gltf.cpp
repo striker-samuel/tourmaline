@@ -1816,7 +1816,8 @@ tour::WorldPageLightHandle SourceSceneImporter::getOrCreateLight(int gltfLightIn
     dst.flags = (staticLight || src.name.rfind("STATIC_", 0) == 0)
                     ? ::tour::SceneLight::kSceneLightFlag_Static
                     : 0u;
-    dst.type = src.type == smvk::source::LightType::Directional ? ::tour::SceneLight::Type::Directional
+    dst.type = src.type == smvk::source::LightType::Directional
+                   ? ::tour::SceneLight::Type::Directional
                : src.type == smvk::source::LightType::Spot
                    ? ::tour::SceneLight::Type::Spot
                    : ::tour::SceneLight::Type::Point; // unknown type: skip the node link
@@ -2747,9 +2748,9 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
     gltfNodeMap_[size_t(gltfNodeIndex)] = groupNode;
 
     ::tour::setNodeName(cluster.m_hierarchy,
-                groupNode,
-                sourceNode.name.empty() ? "Node" : sourceNode.name,
-                /*dedupe=*/false);
+                        groupNode,
+                        sourceNode.name.empty() ? "Node" : sourceNode.name,
+                        /*dedupe=*/false);
 
     // RAW local (as authored). The TOP node of each imported chain
     // (importUnder) additionally carries the coordFix basis on the
@@ -2824,10 +2825,10 @@ void SourceSceneImporter::importNodeRecursive(int gltfNodeIndex,
 
             const int primNode = addNode(cluster.m_hierarchy, groupNode, level + 1);
             ::tour::setNodeName(cluster.m_hierarchy,
-                        primNode,
-                        (sourceNode.name.empty() ? "Node" : sourceNode.name) +
-                            std::string("Shape") + std::to_string(primIndex),
-                        /*dedupe=*/false);
+                                primNode,
+                                (sourceNode.name.empty() ? "Node" : sourceNode.name) +
+                                    std::string("Shape") + std::to_string(primIndex),
+                                /*dedupe=*/false);
             cluster.m_hierarchy.localTransform[primNode] = glm::mat4(1.0f);
             cluster.m_hierarchy.globalTransform[primNode] = glm::mat4(1.0f);
             const tour::WorldPageStaticMeshHandle primMesh =
@@ -3655,7 +3656,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
     if (doc.references.empty())
         return 0;
     struct Level {
-        tour::Doc doc;            // owning copy (nested docs parsed fresh)
+        tour::Doc doc;                  // owning copy (nested docs parsed fresh)
         std::string baseDir;            // resolve relative sources against this
         std::vector<std::string> chain; // normalized sources up the chain
         std::string nsPrefix;           // reference-namespace chain ("a:b:")
@@ -4128,8 +4129,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 if (sameSource && !cachedMesh->asset.nodes.empty()) {
                     const size_t perRef = cachedMesh->asset.nodes.size(); // + placeholder - root
                     const size_t count = doc.references.size();
-                    const size_t maxSlots =
-                        size_t(::tour::kNodeSlotCountMax - 1);
+                    const size_t maxSlots = size_t(::tour::kNodeSlotCountMax - 1);
                     if (count <= maxSlots / perRef) {
                         const size_t wanted = cluster.m_hierarchy.hierarchy.size() + count * perRef;
                         if (wanted < ::tour::kNodeSlotCountMax &&
@@ -4301,7 +4301,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 // shipped meshleted=0.
                 const std::string meshBaseUri =
                     std::filesystem::path(modelSource).is_relative() ? modelSource : resolved;
-                // SPILL BUDGET: every NON-ROOT unsplit reference becomes its
+                // SPILL BUDGET: by default a NON-ROOT unsplit reference becomes its
                 // OWN bounded cluster (a separate streaming page) instead of
                 // merging into the main cluster. The island's districts and
                 // terrain sections are distinct streaming units — the old
@@ -4310,7 +4310,9 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 // they loaded/unloaded with map_ruins as one blob. Reused
                 // (instanced) references add no meshes and never spill.
                 const bool reuse = builtMeshCache.find(resolved) != builtMeshCache.end();
-                const bool spillToOwnPage = outPartPages && !reuse && !isRoot;
+                // A shared exterior may span the whole map and must remain
+                // visible outside the scene streamer's admission radius.
+                const bool spillToOwnPage = outPartPages && !reuse && !isRoot && !r.resident;
                 if (spillToOwnPage) {
                     // Build this UNSplit reference into its OWN bounded cluster
                     // and register it beside the main cluster (the authoring
@@ -4503,8 +4505,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                         t.node2 += subtreeBase;
                     // NOTE: CreateLight.node2 is the shadow bit, not a
                     // node — only .node (the parent) shifts.
-                    if (t.verb == tour::Verb::AssignMaterial ||
-                        t.verb == tour::Verb::SetMatAttr)
+                    if (t.verb == tour::Verb::AssignMaterial || t.verb == tour::Verb::SetMatAttr)
                         t.material += matBase;
                     sub.commands.push_back(std::move(t));
                 }
@@ -4520,8 +4521,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 // reference keeps its geometry + every valid edit).
                 std::vector<std::string> replayWarns;
                 std::string replayErr;
-                if (!tour::ApplyTourToCluster(
-                        cluster, sub, &replayWarns, &replayErr, false)) {
+                if (!tour::ApplyTourToCluster(cluster, sub, &replayWarns, &replayErr, false)) {
                     const std::string m = "[References] tour replay failed for '" + resolved +
                                           "': " + replayErr + " (geometry kept)";
                     std::cerr << m << "\n";

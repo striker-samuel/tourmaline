@@ -212,8 +212,15 @@ struct RunConfig {
     bool iblKilled = false;       // IBL=0 mutes ambient
 
     // ---- geometry / culling ----
+    // Unset retries individual shadow frusta only when the shared selection overflows.
+    std::optional<OnOffPin> shadowCpuCascadeLeaves;
     bool hizKilled = false;
-    bool lodKilled = false; // LOD=0 pins LOD0
+    std::optional<float> detailRadius; // metres, camera-centered detail provider
+    bool bistroLiveDetail = false;     // host's opt-in packed Bistro adapter
+    bool bistroTerrain = false;        // GPU scatter over the 40 km test scene
+    bool bistroTerrainShadows = true;  // directional shadows from placed shells
+    std::string bistroTerrainZones;    // optional valley map for the ecotope terrain pak
+    bool lodKilled = false;            // LOD=0 pins LOD0
     bool lodFullKilled = false;
     bool shaderLodKilled = false;
     bool splitKilled = false; // SPLIT=0 legacy prepass flow
@@ -297,8 +304,9 @@ struct RunConfig {
     // hfshadow: -1 unset | 0|off | 1|near (shadowmap receive only) |
     //           2|full (receive + raymarched distant self-shadow)
     int terrainHfShadow = -1;
-    // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 16)
+    // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
+    std::optional<float> terrainWaterLevel; // horizontal water plane, world Y in metres
 
     // Parse the environment once. Never throws; bad values warn to stderr
     // and fall back to defaults (same as the historical per-site behavior).

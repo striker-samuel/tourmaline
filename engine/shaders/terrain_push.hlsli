@@ -7,9 +7,8 @@
 // Terrain push block: DXC allows a SINGLE push_constant block per entry, so
 // terrain shaders that need the per-draw tail declare ONE block here.
 // Bytes 0..192 mirror the scene PushConstants EXACTLY (same field order as
-// push_constants.hlsli — the app pushes the scene pc first, then the 36B
-// tail at 192); bytes 192..224 carry the C++ TerrainBlockPush tail
-// (Rendergraph/terrain.h, static_assert(sizeof==32) pins it).
+// push_constants.hlsli). Bytes [192, 256) carry the C++ TerrainBlockPush
+// tail (Rendergraph/terrain.h, static_assert(sizeof==64) pins it).
 // Shaders using this block MUST #define TERRAIN_NOPC before including
 // common.hlsli (excludes the scene pc from that stage — same split as
 // DEFAULT_DIRECT_PASS / PLACEMENT_INSTANCED_PASS).
@@ -55,6 +54,10 @@ struct TerrainPushBlock
     float blockSize;
     uint blocksPerAxis;
     float invAtlasRes;
+    uint shadowHeightSlot;
+    float waterLevel;
+    uint waterReflection;
+    uint ecotopes;
 };
 
 GPU_PUSH(TerrainPushBlock, pcT);

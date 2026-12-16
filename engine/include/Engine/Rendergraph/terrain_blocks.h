@@ -4,7 +4,7 @@
 #pragma once
 // G-block geometry bake (CPU side, header-only for testability).
 //
-// A G-block is a 256 m square of terrain surface baked from the H-field at
+// A G-block is a square of terrain surface baked from the H-field at
 // one of three LOD grids (L0 64 / L1 32 / L2 16 quads per edge) into the
 // 32-byte ::tour::TerrainVertex stream (world space, TerrainFullLayout — the
 // article's Terrain I..III full-float layout). Every block shares one
@@ -12,14 +12,13 @@
 // vertexBase like the old tile field.
 //
 // Cracks: each block carries a skirt — the border ring duplicated and
-// dropped by skirtDepth (3 m). Skirt triangles are wound at bake time to
+// dropped by at least 3 m, extended for LOD edge error. Triangles are wound to
 // face outward (normal check, not convention), so back-face culling never
 // eats them.
 //
 // Color: S-tile RGBA channels are retained as terrain vertex attributes.
-// Alpha marks solid ground (0 = hole, 255 = solid); the vertex shaders
-// generate NaN clip coordinates for holes and the pixel shader discards
-// masked fragments. Normals come from SampleNormal (H-field central differences).
+// Alpha marks solid ground (0 = hole, 255 = solid). The pixel shader
+// discards masked fragments. Normals come from SampleNormal.
 
 #include <cstdint>
 #include <span>
@@ -79,6 +78,36 @@ struct GBlockMesh {
     std::vector<::tour::TerrainVertex> verts;
     glm::vec3 bmin{0.0f};
     glm::vec3 bmax{0.0f};
+
+    // Called once after baking L0 with the default skirt. Each ring is a
+    // contiguous copy of one edge. The coarser grids are nested, so their
+    // largest pairwise separation occurs at one of these fine vertices.
+    float FitLodSkirts() {
+        constexpr uint32_t row = kBlockLods[0] + 1;
+        if (verts.size() != row * row + 4 * row)
+            return kSkirtDepth;
+        auto* rings = verts.data() + row * row;
+        float depth = kSkirtDepth;
+        for (uint32_t r = 0; r < 4; ++r) {
+            const auto* edge = rings + r * row;
+            for (uint32_t i = 1; i < row - 1; ++i) {
+                float lo = edge[i].pos.y, hi = lo;
+                for (uint32_t l = 1; l < 3; ++l) {
+                    const uint32_t stride = kBlockLods[0] / kBlockLods[l];
+                    const uint32_t j = i - i % stride;
+                    const float t = float(i - j) / float(stride);
+                    const float h = glm::mix(edge[j].pos.y, edge[j + stride].pos.y, t);
+                    lo = std::min(lo, h);
+                    hi = std::max(hi, h);
+                }
+                depth = std::max(depth, hi - lo + 0.25f);
+            }
+        }
+        for (uint32_t i = 0; i < 4 * row; ++i)
+            rings[i].pos.y -= depth - kSkirtDepth;
+        bmin.y -= depth - kSkirtDepth;
+        return depth;
+    }
 };
 
 // Bakes one block (gx,gz in 0..15) at `quads` resolution. Appends nothing:
@@ -249,10 +278,10 @@ inline void BakeFarBlockVerts(const TerrainHField& hf,
         ::tour::TerrainFarVertex v{};
         const float x = x0 + float(i) * step; // top ring
         ::tour::PackTerrainFarVertex(float(i),
-                             float(kFarQuads),
-                             SampleMaskRGBA(masks, meta, worldSize, x, z0 + blockSize),
-                             true,
-                             v);
+                                     float(kFarQuads),
+                                     SampleMaskRGBA(masks, meta, worldSize, x, z0 + blockSize),
+                                     true,
+                                     v);
         out.push_back(v);
     }
     for (uint32_t j = 0; j <= kFarQuads; ++j) {
@@ -266,10 +295,10 @@ inline void BakeFarBlockVerts(const TerrainHField& hf,
         ::tour::TerrainFarVertex v{};
         const float z = z0 + float(j) * step; // right ring
         ::tour::PackTerrainFarVertex(float(kFarQuads),
-                             float(j),
-                             SampleMaskRGBA(masks, meta, worldSize, x0 + blockSize, z),
-                             true,
-                             v);
+                                     float(j),
+                                     SampleMaskRGBA(masks, meta, worldSize, x0 + blockSize, z),
+                                     true,
+                                     v);
         out.push_back(v);
     }
 }

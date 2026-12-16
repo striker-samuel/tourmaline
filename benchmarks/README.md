@@ -25,6 +25,24 @@ You can keep separate entries for shadow draw-call stress, alpha/overdraw, fog/v
 
 ## Validation and measurement notes
 
+The [packed Bistro recipe](../docs/gpu_scene_hlod.md#packed-bistro-benchmark)
+builds `bistro-tight32` and two 30 km scenes. The latter pair,
+`bistro-30km` and `bistro-30km-grouped`, have identical placements and
+different distant meshes. Use `bistro-30km-overhead` to see the entire grouped
+map at once. The older `bistro-grid32-tile` and `bistro-grid32-overlook`
+use different layouts. Keep each workload's performance history separate.
+
+For the [moving grid benchmark](../docs/gpu_scene_hlod.md#live-bistro-detail-and-moving-benchmarks)
+use `bistro-30km-flight` (fixed detail) or `bistro-30km-live-flight`
+(camera-relative detail). Both fly 3 km over 600 frames. Override the latter
+with `--env TOURMALINE_DETAIL_RADIUS=65` to change the radius in metres.
+
+The [40 km heightfield workload](../docs/bistro_terrain.md) uses
+`bistro-terrain-40km-flight`. Its camera crosses GPU placement tiles with a
+single shared exterior mesh. The `bistro-terrain-40km-river` variant adds
+a carved channel and reflected water at 29 m. Keep these results separate
+from the live grid.
+
 - A scenario uses either `--project <manifest.tapp>` or one or more `--pak <path.pak>` launch pairs. Optional `--scene <name>` / `--scene-index <n>` selectors are allowed. **Source paths in the catalog are relative to the benchmark binary's working directory**, typically its build directory; they are not searched relative to `benchmarks/`.
 - The harness always supplies `--disable_control --bench <frames> --present immediate` and fixes its warmup to 10 frames. The dedicated `Benchmark` executable refuses runs without a positive `--bench` argument. A GPU-capable graphical session is required for real frame timings.
 - For a scenario, the harness removes inherited `TOURMALINE_*` shell pins, then applies the JSON environment and explicit `--env` overrides. The runner's `compare` mode rejects differing scenario IDs, frame counts, scene args, app args, or environment pins; keep the workload identical when comparing code revisions.

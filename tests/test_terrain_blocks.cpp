@@ -88,6 +88,23 @@ smvk::terrain::MaskSet CheckerMasks() {
 int main() {
     using namespace smvk::terrain;
 
+    // A tall L1 peak that L2 misses must also cover the L0 trough next
+    // to it. Verify the adjusted lower bound and all four skirt rings.
+    {
+        GBlockMesh block;
+        BakeGBlockVerts(FlatField(8, 0.5f), {}, 0, 0, kBlockLods[0], kSkirtDepth, block);
+        Check(Near(block.FitLodSkirts(), kSkirtDepth), "blocks.flat-skirt");
+        constexpr uint32_t row = kBlockLods[0] + 1;
+        auto* first = block.verts.data() + row * row;
+        const float initial = block.bmin.y;
+        first[3 * row + 1].pos.y -= 16.0f;
+        first[3 * row + 2].pos.y += 24.0f;
+        const float depth = block.FitLodSkirts();
+        Check(Near(depth, 28.25f), "blocks.skirt-covers-intermediate-lod");
+        Check(Near(block.bmin.y, initial - depth + kSkirtDepth), "blocks.skirt-extended-bounds");
+        Check(Near(first[0].pos.y, block.bmin.y), "blocks.skirt-other-edge");
+    }
+
     // Bake counts at quads=4: 25 surface + 20 skirt verts,
     // 96 surface + 96 skirt indices.
     {
@@ -163,19 +180,19 @@ int main() {
                                      -3.0f,
                                      float(r < 2 ? (r == 0 ? 0 : quads) : e));
                 };
-                const size_t off = size_t(quads) * quads * 6 +
-                                   (size_t(ring) * quads + i) * 6;
-                const glm::vec3 a = pos(idx[off]), bb = pos(idx[off + 1]),
-                                cc = pos(idx[off + 2]);
+                const size_t off = size_t(quads) * quads * 6 + (size_t(ring) * quads + i) * 6;
+                const glm::vec3 a = pos(idx[off]), bb = pos(idx[off + 1]), cc = pos(idx[off + 2]);
                 const glm::vec3 n = glm::cross(bb - a, cc - a);
-                const glm::vec3 away = ring == 0 ? glm::vec3(0, 0, -1)
-                    : ring == 1 ? glm::vec3(0, 0, 1)
-                    : ring == 2 ? glm::vec3(-1, 0, 0) : glm::vec3(1, 0, 0);
+                const glm::vec3 away = ring == 0   ? glm::vec3(0, 0, -1)
+                                       : ring == 1 ? glm::vec3(0, 0, 1)
+                                       : ring == 2 ? glm::vec3(-1, 0, 0)
+                                                   : glm::vec3(1, 0, 0);
                 outward &= glm::dot(n, away) > 0.0f;
             }
-        Check(outward, quads == 64 ? "blocks.l0-skirt-outward"
-                       : quads == 32 ? "blocks.l1-skirt-outward"
-                                     : "blocks.l2-far-skirt-outward");
+        Check(outward,
+              quads == 64   ? "blocks.l0-skirt-outward"
+              : quads == 32 ? "blocks.l1-skirt-outward"
+                            : "blocks.l2-far-skirt-outward");
     }
     // Sloped field: normals tilt, AABB spans the slope.
     {

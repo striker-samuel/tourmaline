@@ -2,6 +2,16 @@
 
 Tourmaline supports one opt-in planar receiver with an internal low-cost reflected view or an externally supplied HDR capture. Both use the same pre-tonemap composite after SSR. Default is disabled. No second WorldRenderer, duplicate forward+ lighting, shadow updates, SSR or post chain.
 
+## Terrain water
+
+The [Bistro river](bistro_terrain.md#river-and-water-plane) can borrow
+the internal capture when no planar receiver or external capture is set.
+This path renders a half-resolution mirrored view before Main and reads
+it in the water shader. It skips the post-SSR planar composite. The
+uncropped plane uses a 4.5 km capture distance and includes textured GPU
+placement through a separate visibility list alongside the light views.
+The host receiver API below retains its direct geometry path and priority.
+
 ## Internal capture API
 
 ```cpp

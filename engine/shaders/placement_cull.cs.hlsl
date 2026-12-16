@@ -33,9 +33,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     const uint proto = min(inst.prototypeId, pc.protoCount - 1);
     const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
 
-    bool visible = PlacementSphereVisible(pc.renderViews, pc.renderViewIndex,
-        pc.cullFlags, row.bounds, row.drawDistance, pc.camPos,
-        inst.position, inst.scale);
+    bool visible = PlacementInstanceVisible(pc.renderViews, pc.renderViewIndex,
+                                            pc.cullFlags, row, pc.camPos, inst);
     if (visible && (pc.cullFlags & PLACEMENT_CULL_ALIVE) != 0
         && pc.alive.Get().v[slot].y == 0)
         visible = false; // constraint-killed instance

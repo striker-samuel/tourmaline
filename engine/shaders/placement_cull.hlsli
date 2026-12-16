@@ -132,4 +132,13 @@ bool PlacementSphereVisible(
     return true;
 }
 
+// Match the vertex shader's rotation around the authored prototype pivot.
+bool PlacementInstanceVisible(GPU_PTR(RenderViewBuffer) views, uint view, uint flags,
+                              PlacementProtoRow row, float3 eye, PlacementRenderInstance inst)
+{
+    float4 bounds = float4(mul(PlacementQuatMatrix(inst.rotation), row.bounds.xyz), row.bounds.w);
+    return PlacementSphereVisible(views, view, flags, bounds, row.drawDistance,
+                                  eye, inst.position, inst.scale);
+}
+
 #endif

@@ -13,6 +13,11 @@ project(Import)
 # headless/CLI form.
 add_executable(Import main.cpp)
 
+# Explicit offline target for static block proxies. Outputs feed the normal importer.
+add_executable(HlodBake EXCLUDE_FROM_ALL hlod_bake.cpp)
+target_link_libraries(HlodBake PRIVATE source_import meshoptimizer nlohmann_json::nlohmann_json)
+set_target_properties(HlodBake PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
 target_link_libraries(Import
 PRIVATE
 source_import

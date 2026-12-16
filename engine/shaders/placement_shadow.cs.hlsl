@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+// One workgroup per sun cascade plus an optional reflected view. The verdict mask
+// and prototype counters live only inside the group (12 KiB at maximum
+// tile size). Only visible indices and complete indirect commands survive.
+#include "placement_cull.hlsli"
+
+#define PLACEMENT_AUX_VIEWS 5
+#define SHADOW_THREADS 128
+struct ShadowIndices { uint v[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_TILE_INSTANCES]; };
+struct ShadowCommands { PlacementIndirectCmd c[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_PROTOS]; };
+
+// Mirrors PlacementWorldRuntime::ShadowPush.
+struct ShadowPush {
+    GPU_PTR_READ(PlacementInstanceBuffer) instances;
+    GPU_PTR_READ(PlacementCountBuffer) count;
+    GPU_PTR_WRITE(ShadowIndices) visible;
+    GPU_PTR_WRITE(ShadowCommands) indirect;
+    GPU_PTR_READ(PlacementFlag2Buffer) alive;
+    GPU_PTR_READ(RenderViewBuffer) renderViews;
+    GPU_PTR_READ(PlacementProtoTableBuffer) protoTable;
+    uint viewBase;
+    uint flags;
+    float3 camPos;
+    uint protoCount;
+    uint cascadeCount;
+    uint mirrorView;
+};
+GPU_PUSH(ShadowPush, pc);
+
+groupshared uint mask[PLACEMENT_MAX_TILE_INSTANCES / PLACEMENT_MASK_BITS];
+groupshared uint bins[PLACEMENT_MAX_PROTOS];
+
+[numthreads(SHADOW_THREADS, 1, 1)]
+void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    const uint capacity = pc.count.Get().capacity;
+    const uint live = min(pc.count.Get().count, capacity);
+    const uint slice = group.x;
+    const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
+    for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
+        mask[word] = 0;
+    for (uint p = lane; p < pc.protoCount; p += SHADOW_THREADS)
+        bins[p] = 0;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
+        if ((pc.flags & PLACEMENT_CULL_ALIVE) != 0 && pc.alive.Get().v[slot].y == 0)
+            continue;
+        const PlacementRenderInstance inst = pc.instances.Get().items[slot];
+        const uint proto = min(inst.prototypeId, pc.protoCount - 1);
+        const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
+        if (PlacementInstanceVisible(pc.renderViews, view, pc.flags,
+                                     row, pc.camPos, inst)) {
+            InterlockedOr(mask[slot / 32], 1u << (slot % 32));
+            InterlockedAdd(bins[proto], 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Convert counts to append cursors. Rewrite zero-count commands too,
+    // so a newly empty cascade cannot replay last frame's residents.
+    if (lane == 0) {
+        uint offset = 0;
+        for (uint proto = 0; proto < pc.protoCount; ++proto) {
+            const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
+            PlacementIndirectCmd cmd;
+            cmd.indexCount = row.indexCount;
+            cmd.firstIndex = row.firstIndex;
+            cmd.vertexOffset = row.vertexOffset;
+            cmd.firstInstance = offset;
+            cmd.instanceCount = bins[proto];
+            pc.indirect.Get().c[slice * PLACEMENT_MAX_PROTOS + proto] = cmd;
+            bins[proto] = offset;
+            offset += cmd.instanceCount;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
+        if ((mask[slot / 32] & (1u << (slot % 32))) == 0)
+            continue;
+        const uint proto = min(pc.instances.Get().items[slot].prototypeId, pc.protoCount - 1);
+        uint index;
+        InterlockedAdd(bins[proto], 1u, index);
+        pc.visible.Get().v[slice * capacity + index] = slot;
+    }
+}

@@ -43,6 +43,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <glm/ext/matrix_clip_space.hpp>
 #include <glm/glm.hpp>
 
 #include <SDL3/SDL.h>
@@ -61,8 +62,8 @@
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/meshparticles.h>
 #include <Engine/Rendergraph/placement_pass.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 
 namespace {
 
@@ -118,9 +119,7 @@ struct CullFrame {
     ::tour::PlacementCullPush push{};
     uint32_t groups = 0;
 };
-void RecordCull(smvk::CommandBuffer& cmd,
-                const smvk::FrameContext& fc,
-                const smvk::PassData& pd) {
+void RecordCull(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
     const CullFrame& f = fc.rg->FrameData().Get<CullFrame>(pd.frameSlot);
     ::tour::PlacementCullPrograms::PushAndDispatchCull(cmd, *f.program, f.push, f.groups);
 }
@@ -173,7 +172,8 @@ void RecordMeshSim(smvk::CommandBuffer& cmd,
                    const smvk::FrameContext& fc,
                    const smvk::PassData& pd) {
     const MeshSimFrame& f = fc.rg->FrameData().Get<MeshSimFrame>(pd.frameSlot);
-    f.mp->PushAndDispatchSim(cmd, f.mp->simProgram, f.push, f.mp->SimGroupsFor(f.push.maxParticles));
+    f.mp->PushAndDispatchSim(
+        cmd, f.mp->simProgram, f.push, f.mp->SimGroupsFor(f.push.maxParticles));
 }
 struct MeshCullFrame {
     smvk::MeshParticles* mp = nullptr;
@@ -220,16 +220,12 @@ struct DrawFrame {
     ::tour::PlacementVsPush tail{};
     smvk::BufferHandle indirectBuf{};
 };
-void RecordDraw(smvk::CommandBuffer& cmd,
-                const smvk::FrameContext& fc,
-                const smvk::PassData& pd) {
+void RecordDraw(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
     const DrawFrame& f = fc.rg->FrameData().Get<DrawFrame>(pd.frameSlot);
     cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(*f.program,
                            ::tour::Static,
-                           smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
-                                               .writeEnable = false,
-                                               .depthTestEnable = false},
+                           tour::PlacementDrawPrograms::OpaqueDepth(),
                            smvk::StencilSettings{},
                            smvk::BlendSettings{},
                            smvk::MSAASettings{},
@@ -237,8 +233,10 @@ void RecordDraw(smvk::CommandBuffer& cmd,
     cmd.PushConstants(
         ::tour::kPlacementVsPushOffset, sizeof(f.tail), &f.tail, smvk::ShaderStage::All);
     for (int p = 0; p < 3; ++p)
-        cmd.DrawIndexedIndirect(
-            f.indirectBuf, uint64_t(p) * ::tour::kPlacementIndirectStride, 1, ::tour::kPlacementIndirectStride);
+        cmd.DrawIndexedIndirect(f.indirectBuf,
+                                uint64_t(p) * ::tour::kPlacementIndirectStride,
+                                1,
+                                ::tour::kPlacementIndirectStride);
 }
 
 // ---------------------------------------------------------------------------
@@ -289,12 +287,14 @@ bool SortedEqual(std::vector<::tour::RenderInstance> a, std::vector<::tour::Rend
     auto key = [](const ::tour::RenderInstance& r) {
         return std::pair<uint32_t, uint32_t>(r.stableLow, r.customB);
     };
-    std::sort(a.begin(), a.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
-        return key(l) < key(r);
-    });
-    std::sort(b.begin(), b.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
-        return key(l) < key(r);
-    });
+    std::sort(
+        a.begin(), a.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
+            return key(l) < key(r);
+        });
+    std::sort(
+        b.begin(), b.end(), [&](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
+            return key(l) < key(r);
+        });
     for (size_t i = 0; i < a.size(); ++i) {
         const ::tour::RenderInstance& x = a[i];
         const ::tour::RenderInstance& y = b[i];
@@ -443,7 +443,8 @@ void BuildGridCompoundProgram(::tour::PlacementProgram& prog) {
         ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.13f, 7.5f, -3.0f, 0.0f}},
         ::tour::FieldInstr{.op = ::tour::FieldOp::Power, .a = 1, .params = {2.0f, 0, 0, 0}},
         ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 2},
-        ::tour::FieldInstr{.op = ::tour::FieldOp::Remap, .a = 3, .params = {0.1f, 0.9f, 0.15f, 1.0f}},
+        ::tour::FieldInstr{
+            .op = ::tour::FieldOp::Remap, .a = 3, .params = {0.1f, 0.9f, 0.15f, 1.0f}},
         ::tour::FieldInstr{.op = ::tour::FieldOp::Smoothstep, .a = 4, .params = {0.2f, 0.8f}},
     };
     prog.acceptIndex = 5;
@@ -468,7 +469,8 @@ void BuildHfCompoundProgram(::tour::PlacementProgram& prog) {
         ::tour::FieldInstr{.op = ::tour::FieldOp::Noise2, .params = {0.07f, 0, 0, 0}},
         ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 0, .b = 1},
         ::tour::FieldInstr{.op = ::tour::FieldOp::Mul, .a = 3, .b = 2},
-        ::tour::FieldInstr{.op = ::tour::FieldOp::Remap, .a = 4, .params = {0.0f, 0.8f, 0.1f, 0.95f}},
+        ::tour::FieldInstr{
+            .op = ::tour::FieldOp::Remap, .a = 4, .params = {0.0f, 0.8f, 0.1f, 0.95f}},
     };
     prog.acceptIndex = 5;
 }
@@ -558,12 +560,12 @@ int main() {
         pass.ClearTile(rm, 0);
         ::tour::PlacementTilePush push;
         ok = ::tour::PlacementPass::BuildTilePush(lb,
-                                          tile,
-                                          view,
-                                          ecoView,
-                                          pass.TileInstancesAddress(rm, 0),
-                                          pass.TileCountAddress(rm, 0),
-                                          push);
+                                                  tile,
+                                                  view,
+                                                  ecoView,
+                                                  pass.TileInstancesAddress(rm, 0),
+                                                  pass.TileCountAddress(rm, 0),
+                                                  push);
         Check(ok, "gpu.grid-push-built");
         host.RunFrame([&](smvk::RenderGraph& g) {
             smvk::RenderPass& eval = pass.AddEvalPass(g, 0, "PlacementEvalGrid");
@@ -638,7 +640,8 @@ int main() {
         ::tour::PlacementDomainParams prm;
         ::tour::ScatterBDAs bdas = meshGpu.Addresses(rm);
         ok = FillScatterParams(lb, view, ecoView, bdas, prm);
-        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Mesh, "gpu.mesh-params-filled");
+        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Mesh,
+              "gpu.mesh-params-filled");
         ok = paramsGpu.Upload(rm, rg, prm);
         Check(ok, "gpu.mesh-params-uploaded");
 
@@ -684,8 +687,9 @@ int main() {
         hf.heights.resize(81);
         for (uint32_t z = 0; z < 9; ++z)
             for (uint32_t x = 0; x < 9; ++x)
-                hf.heights[z * 9 + x] = 3.0f * float(x) - 1.5f * float(z) +
-                                        2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
+                hf.heights[z * 9 + x] =
+                    3.0f * float(x) - 1.5f * float(z) +
+                    2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
         ::tour::HeightfieldDomain hdom;
         hdom.field = &hf;
         hdom.extentMin = glm::vec2(100.0f, 200.0f);
@@ -720,7 +724,8 @@ int main() {
         ::tour::ScatterBDAs bdas{};
         bdas.heights = hfGpu.Address(rm);
         ok = FillScatterParams(lb, view, ecoView, bdas, prm);
-        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Heightfield, "gpu.hf-params-filled");
+        Check(ok && prm.domainKind == ::tour::kPlacementScatterDomain_Heightfield,
+              "gpu.hf-params-filled");
         ok = paramsGpu.Upload(rm, rg, prm);
         Check(ok, "gpu.hf-params-uploaded");
 
@@ -803,11 +808,11 @@ int main() {
         host.RunFrame([&](smvk::RenderGraph& g) {
             smvk::RenderPass& eval =
                 ::tour::PlacementScatterPrograms::AddScatterPass(g,
-                                                         pass,
-                                                         3,
-                                                         cloudGpu.ReadLogicals(),
-                                                         paramsGpu.logical,
-                                                         "PlacementScatterPaintedPoints");
+                                                                 pass,
+                                                                 3,
+                                                                 cloudGpu.ReadLogicals(),
+                                                                 paramsGpu.logical,
+                                                                 "PlacementScatterPaintedPoints");
             ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
             frame.program = &scatter.pointProgram;
             frame.push = push;
@@ -857,12 +862,12 @@ int main() {
         tiny.ClearTile(rm, 0);
         ::tour::PlacementTilePush push;
         ok = ::tour::PlacementPass::BuildTilePush(lb,
-                                          tile,
-                                          view,
-                                          ecoView,
-                                          tiny.TileInstancesAddress(rm, 0),
-                                          tiny.TileCountAddress(rm, 0),
-                                          push);
+                                                  tile,
+                                                  view,
+                                                  ecoView,
+                                                  tiny.TileInstancesAddress(rm, 0),
+                                                  tiny.TileCountAddress(rm, 0),
+                                                  push);
         Check(ok, "gpu.tiny-push-built");
         host.RunFrame([&](smvk::RenderGraph& g) {
             smvk::RenderPass& eval = tiny.AddEvalPass(g, 0, "PlacementEvalOverflow");
@@ -929,24 +934,24 @@ int main() {
         ::tour::PlacementEcoView ecoView{};
         ::tour::PlacementTilePush push;
         ok = ::tour::PlacementPass::BuildTilePush(lb,
-                                          tile,
-                                          view,
-                                          ecoView,
-                                          pass.TileInstancesAddress(rm, 3),
-                                          pass.TileCountAddress(rm, 3),
-                                          push);
+                                                  tile,
+                                                  view,
+                                                  ecoView,
+                                                  pass.TileInstancesAddress(rm, 3),
+                                                  pass.TileCountAddress(rm, 3),
+                                                  push);
         Check(ok, "gpu.con-scatter-push");
 
         const uint64_t instBda = pass.TileInstancesAddress(rm, 3);
         const uint64_t countBda = pass.TileCountAddress(rm, 3);
         ::tour::PlacementConPush conPush;
         ::tour::PlacementConstraint::BuildConPush(instBda,
-                                          con.HeadAddress(rm),
-                                          con.NextAddress(rm),
-                                          con.Flag2Address(rm),
-                                          con.ParamsAddress(rm),
-                                          countBda,
-                                          conPush);
+                                                  con.HeadAddress(rm),
+                                                  con.NextAddress(rm),
+                                                  con.Flag2Address(rm),
+                                                  con.ParamsAddress(rm),
+                                                  countBda,
+                                                  conPush);
 
         host.RunFrame([&](smvk::RenderGraph& g) {
             smvk::RenderPass& eval = pass.AddEvalPass(g, 3, "PlacementEvalCon");
@@ -1020,10 +1025,10 @@ int main() {
                     continue;
                 }
                 const uint32_t j = it->second;
-                const uint64_t pi = ::tour::PriorityOf(
-                    ::tour::MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[i].customB));
-                const uint64_t pj = ::tour::PriorityOf(
-                    ::tour::MakeStableID(lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[j].customB));
+                const uint64_t pi = ::tour::PriorityOf(::tour::MakeStableID(
+                    lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[i].customB));
+                const uint64_t pj = ::tour::PriorityOf(::tour::MakeStableID(
+                    lb.program.graphSeed, lb.program.nodeId, tile, 0, gpu[j].customB));
                 if (pi > pj || (pi == pj && gpu[i].customB < gpu[j].customB))
                     it->second = i;
             }
@@ -1114,10 +1119,11 @@ int main() {
         // (::tour::EvaluateTile's contract) — the GPU slot order is
         // atomic-arbitrary, so the mirror is sorted by customB first.
         std::vector<::tour::RenderInstance> mirror = gpu;
-        std::sort(
-            mirror.begin(), mirror.end(), [](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
-                return l.customB < r.customB;
-            });
+        std::sort(mirror.begin(),
+                  mirror.end(),
+                  [](const ::tour::RenderInstance& l, const ::tour::RenderInstance& r) {
+                      return l.customB < r.customB;
+                  });
         std::vector<::tour::StableID> mirrorIds;
         mirrorIds.reserve(mirror.size());
         for (const ::tour::RenderInstance& r : mirror)
@@ -1241,12 +1247,12 @@ int main() {
         pass2.ClearTile(rm, 0);
         ::tour::PlacementTilePush push;
         ok = ::tour::PlacementPass::BuildTilePush(lb,
-                                          tile,
-                                          view,
-                                          ecoView,
-                                          pass2.TileInstancesAddress(rm, 0),
-                                          pass2.TileCountAddress(rm, 0),
-                                          push);
+                                                  tile,
+                                                  view,
+                                                  ecoView,
+                                                  pass2.TileInstancesAddress(rm, 0),
+                                                  pass2.TileCountAddress(rm, 0),
+                                                  push);
         Check(ok, "gpu.vis-scatter-push");
 
         ::tour::PlacementCullPush cullPush;
@@ -1306,7 +1312,8 @@ int main() {
             preFrame.program = &cullProgs.prefixProgram;
             preFrame.push = cullPush;
             pre.SetRecordFn(&RecordPrefix);
-            smvk::RenderPass& sc = ::tour::PlacementCullPrograms::AddScatterVisPass(g, pass2, 0, vis);
+            smvk::RenderPass& sc =
+                ::tour::PlacementCullPrograms::AddScatterVisPass(g, pass2, 0, vis);
             ScatterVisFrame& scFrame = g.PassFrameData<ScatterVisFrame>(sc);
             scFrame.program = &cullProgs.scatterProgram;
             scFrame.push = scPush;
@@ -1472,8 +1479,9 @@ int main() {
         hf.heights.resize(81);
         for (uint32_t z = 0; z < 9; ++z)
             for (uint32_t x = 0; x < 9; ++x)
-                hf.heights[z * 9 + x] = 3.0f * float(x) - 1.5f * float(z) +
-                                        2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
+                hf.heights[z * 9 + x] =
+                    3.0f * float(x) - 1.5f * float(z) +
+                    2.0f * ::tour::ValueNoise2D(float(x) * 0.3f, float(z) * 0.3f, 42);
         ::tour::HeightfieldDomain hdom;
         hdom.field = &hf;
         hdom.extentMin = glm::vec2(100.0f, 200.0f);
@@ -1724,7 +1732,8 @@ int main() {
                       binsOut.total < n,
                   "gpu.rt-total-visible-regime");
             ::tour::PlacementIndirectCmd cmds[2];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
+            ok =
+                rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
             Check(ok, "gpu.rt-indirect-readback");
             Check(cmds[0].instanceCount == binsOut.counts[0] && cmds[0].firstInstance == 0 &&
                       cmds[1].instanceCount == binsOut.counts[1] &&
@@ -1868,20 +1877,22 @@ int main() {
         // The per-tile CPU oracle (min-spaced) + the RAW (spacing 0)
         // reference — the constraint must actually kill a measurable
         // fraction or the checks below are vacuous.
-        const auto oracleFor =
-            [&](int32_t tx, int32_t tz, float minSpacing, std::vector<::tour::RenderInstance>& out) {
-                ::tour::WorldTileData data;
-                if (!::tour::BuildWorldTileDomain(field, maskGrid, 8.0f, tx, tz, 2.0f, data))
-                    return false;
-                ::tour::PlacementSystem::LayerBinding layer = lb;
-                ::tour::HeightfieldDomain dom = data.domain;
-                dom.field = &data.heights;
-                layer.heightfield = &dom;
-                layer.ecotope = &data.eco;
-                layer.config.minSpacing = minSpacing;
-                out = ::tour::EvaluateTile(layer, ::tour::TileID{tx, 0, tz});
-                return true;
-            };
+        const auto oracleFor = [&](int32_t tx,
+                                   int32_t tz,
+                                   float minSpacing,
+                                   std::vector<::tour::RenderInstance>& out) {
+            ::tour::WorldTileData data;
+            if (!::tour::BuildWorldTileDomain(field, maskGrid, 8.0f, tx, tz, 2.0f, data))
+                return false;
+            ::tour::PlacementSystem::LayerBinding layer = lb;
+            ::tour::HeightfieldDomain dom = data.domain;
+            dom.field = &data.heights;
+            layer.heightfield = &dom;
+            layer.ecotope = &data.eco;
+            layer.config.minSpacing = minSpacing;
+            out = ::tour::EvaluateTile(layer, ::tour::TileID{tx, 0, tz});
+            return true;
+        };
         std::vector<::tour::RenderInstance> minSpaced[2], rawRef[2];
         Check(oracleFor(0, 0, 4.0f, minSpaced[0]) && !minSpaced[0].empty(),
               "gpu.rr-oracle-tileA-minspaced");
@@ -1953,7 +1964,9 @@ int main() {
             }
             return cap;
         };
-        const auto zIs = [](int32_t z) { return [z](const ::tour::TileKey& k) { return k.tile.z == z; }; };
+        const auto zIs = [](int32_t z) {
+            return [z](const ::tour::TileKey& k) { return k.tile.z == z; };
+        };
         // TWO tiles in one interest (the pacing: one trio per frame —
         // both must still reach their own correct constraint state).
         const glm::vec4 interestAB[1] = {glm::vec4(-8.0f, 0.0f, 8.0f, 8.0f)};
@@ -1973,12 +1986,13 @@ int main() {
                     continue;
                 ++checked;
                 const bool isTileB = at.key.tile.x == -1;
-                const std::vector<::tour::RenderInstance>& oracle = isTileB ? minSpaced[1] : minSpaced[0];
+                const std::vector<::tour::RenderInstance>& oracle =
+                    isTileB ? minSpaced[1] : minSpaced[0];
                 // (#6) the immutable halves arrived with the publish.
                 const ::tour::PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
                 ::tour::PlacementIndirectCmd cmds[2] = {};
-                ok = vs &&
-                     rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
+                ok = vs && rm.DownloadDataFromBuffer(
+                               vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
                 Check(ok && cmds[0].indexCount == 300 && cmds[1].indexCount == 300,
                       "gpu.rr-seed-applied-at-publish (the cached table)");
                 // (#5) the bins: alive-only cull == the min-spaced oracle.
@@ -2029,8 +2043,8 @@ int main() {
                     continue;
                 const ::tour::PlacementVisibleSet* vs = rt->VisSet(int32_t(s));
                 ::tour::PlacementIndirectCmd cmds[2] = {};
-                ok = vs &&
-                     rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
+                ok = vs && rm.DownloadDataFromBuffer(
+                               vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
                 Check(ok && cmds[0].indexCount == 300, "gpu.rr-lru-new-tenant-seeded");
                 break; // one representative is enough
             }
@@ -2047,8 +2061,8 @@ int main() {
         // the documented deferral contract), so drive frames until BOTH
         // current-interest tiles are empty.
         {
-            lb.program.instrs[1] =
-                ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask, .params = {-2.0f, -1.0f, 0, 0}};
+            lb.program.instrs[1] = ::tour::FieldInstr{.op = ::tour::FieldOp::SlopeMask,
+                                                      .params = {-2.0f, -1.0f, 0, 0}};
             ::tour::DependencyVersions deps2;
             deps2.biome = 3;
             std::vector<::tour::RenderInstance> updated[1];
@@ -2353,8 +2367,7 @@ int main() {
               "gpu.mp-bin-counts-parity");
         Check(bins.offsets[1] == bins.counts[0], "gpu.mp-bin-offsets-parity");
         tour::PlacementIndirectCmd cmds[2];
-        ok = rm.DownloadDataFromBuffer(
-            mp.indirectBuffer, cmds, tour::kPlacementIndirectStride * 2);
+        ok = rm.DownloadDataFromBuffer(mp.indirectBuffer, cmds, tour::kPlacementIndirectStride * 2);
         Check(ok, "gpu.mp-indirect-readback");
         Check(cmds[0].indexCount == 300 && cmds[0].firstIndex == 0 && cmds[1].indexCount == 300 &&
                   cmds[1].firstIndex == 64,
@@ -2464,11 +2477,13 @@ int main() {
     std::fprintf(stderr, "[place-gpu] stage: the draw\n");
     {
         using namespace smvk::terrain;
-        // ---- the static-mesh heap: one quad (the retirement-fuzz path).
+        // Draw the front (white) quad first, then a smaller, oppositely
+        // wound blue quad just below it. A two-sided draw with read-only
+        // depth would show the hidden face through the white surface.
         tour::AllocateStaticVertexFmt(rm);
         auto cluster = std::make_unique<tour::WorldPage>(&rm);
         tour::MeshData up;
-        up.vertices.resize(4);
+        up.vertices.resize(8);
         up.vertices[0].pos = glm::vec3(-0.5f, 0.0f, -0.5f);
         up.vertices[1].pos = glm::vec3(0.5f, 0.0f, -0.5f);
         up.vertices[2].pos = glm::vec3(0.5f, 0.0f, 0.5f);
@@ -2478,9 +2493,14 @@ int main() {
             v.normal = glm::vec3(0.0f, 1.0f, 0.0f);
             v.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
         }
-        up.indices = {0, 1, 2, 0, 2, 3};
+        for (size_t i = 0; i < 4; ++i) {
+            up.vertices[i + 4].pos = up.vertices[i].pos * 0.5f;
+            up.vertices[i + 4].color = glm::vec4(0, 0, 1, 1);
+            up.vertices[i].pos.y = 0.1f;
+        }
+        up.indices = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};
         up.aabbMin = glm::vec3(-0.5f, 0.0f, -0.5f);
-        up.aabbMax = glm::vec3(0.5f, 0.0f, 0.5f);
+        up.aabbMax = glm::vec3(0.5f, 0.1f, 0.5f);
         const auto meshHandle = cluster->UploadMesh(up);
         Check(!meshHandle.empty(), "gpu.draw-mesh-uploaded");
         const tour::StaticMesh* mesh = cluster->staticMeshes.get(meshHandle);
@@ -2573,19 +2593,24 @@ int main() {
         rt->tileSize = 8.0f;
         rt->haloMeters = 2.0f;
         rt->slotBudget = 1;
-        rt->viewBudget = 1;
+        rt->viewBudget = 2;
+        rt->castDirectionalShadows = true;
+        rt->reflectWater = true;
+        rt->maxInstancesPerTile = lb.config.candidatesPerTile;
         Check(rt->Create(rm, rg), "gpu.draw-rt-create");
 
         // The draw programs (the placement VS + the diagnostic unlit PS).
         tour::PlacementDrawPrograms drawProgs;
         Check(drawProgs.Ensure(rm), "gpu.draw-programs");
+        Check(drawProgs.depthOnly.shaderCount == 1, "gpu.draw-shadow-depth-only");
 
         // ---- a REAL camera: a perspective + look-at over the tile ----
         // (the tile lives at y ~ -33..-28 on [0,8]^2; the eye hovers 14m
         // above, looking down-forward; the Vulkan Y flip baked in.)
         const glm::vec3 eye(4.0f, -18.0f, -3.0f);
         const glm::vec3 at(4.0f, -30.0f, 4.0f);
-        glm::mat4 proj = glm::perspective(1.0f, 1.0f, 0.5f, 100.0f);
+        // Vulkan reversed Z, matching the placement pipeline and zero clear.
+        glm::mat4 proj = glm::perspectiveRH_ZO(1.0f, 1.0f, 100.0f, 0.5f);
         proj[1][1] *= -1.0f; // the Vulkan clip-space Y flip
         const glm::mat4 view = glm::lookAt(eye, at, glm::vec3(0.0f, 1.0f, 0.0f));
         const glm::mat4 viewProj = proj * view;
@@ -2616,6 +2641,14 @@ int main() {
                     slabBytes[32 + (p * 2 + 1) * 4 + k] = hi[k] / nhi;
                 }
             }
+        }
+        // View 0 is the visible reference. View 1 (camera) and two of
+        // the four cascades at base 2 reject the entire tile.
+        slabBytes.resize(6 * 64);
+        for (size_t i = 1; i < 6; ++i) {
+            std::copy_n(slabBytes.begin(), 64, slabBytes.begin() + i * 64);
+            if (i == 1 || i == 3 || i == 4)
+                slabBytes[i * 64 + 32 + 3] = -1000.0f;
         }
         smvk::Holder<smvk::BufferHandle> drawSlab = rm.CreateBuffer(
             sizeof(float) * slabBytes.size(), smvk::BufferType_Storage, "placement draw view slab");
@@ -2654,8 +2687,24 @@ int main() {
             targetView, smvk::Format::RGBA8_UNorm, "placement draw target view");
         Check(!targetLogical.empty(), "gpu.draw-target-logical");
 
-        // The prototype table (the static command halves): the SAME quad
-        // mesh for the three prototype bins (indexCount 6, the heap's
+        smvk::ImageCreateInfo depthInfo = ci;
+        depthInfo.format = smvk::Format::D32_Float;
+        depthInfo.usage = smvk::ImageUsage::DepthStencilAttachment;
+        depthInfo.name = "placement draw depth";
+        auto depth = rm.CreateImage(depthInfo, nullptr);
+        Check(!depth.empty(), "gpu.draw-depth-created");
+        smvk::ImageViewCreateInfo depthVci = vci;
+        depthVci.format = depthInfo.format;
+        depthVci.subresourceRange = {smvk::ImageAspect::Depth, 0, 1, 0, 1};
+        depthVci.name = "placement draw depth view";
+        auto depthView = rm.CreateImageView(depth, depthVci);
+        Check(!depthView.empty(), "gpu.draw-depth-view");
+        const auto depthLogical =
+            rg.AddExternalImageView(depthView, depthInfo.format, depthVci.name);
+        Check(!depthLogical.empty(), "gpu.draw-depth-logical");
+
+        // The prototype table (the static command halves): the SAME two-quad
+        // mesh for the three prototype bins (indexCount 12, the heap's
         // firstIndex/baseVertex). Registered as METADATA before the first
         // chain records (SeedIndirect caches it; draw-build push-carries
         // it — no GPU seed upload exists).
@@ -2722,6 +2771,10 @@ int main() {
                           smvk::AttachmentLoadOp::Clear,
                           smvk::AttachmentStoreOp::Store,
                           smvk::ClearColor(0.1f, 0.2f, 0.3f, 1.0f));
+            draw.SetDepth(depthLogical,
+                          smvk::AttachmentLoadOp::Clear,
+                          smvk::AttachmentStoreOp::DontCare,
+                          smvk::ClearDepthStencil(0, 0));
             // The ordering edges: the draw reads the chain's outputs.
             // TWO hint shapes (the production pairing rule, gfx_types'
             // AddConsumeHints): the indirect COMMAND fetch runs at the
@@ -2745,11 +2798,12 @@ int main() {
             indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
             indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
             draw.AddBufferHint(vs->indirectL, indirectRead);
-            const ::tour::PlacementVsPush tail{vs->VisibleAddress(rm),
-                                       rt->pass.TileInstancesAddress(rm, uint32_t(drawSlot)),
-                                       rm.GetBufferDeviceAddress(drawSlab),
-                                       0u,
-                                       0u};
+            const ::tour::PlacementVsPush tail{
+                vs->VisibleAddress(rm),
+                rt->pass.TileInstancesAddress(rm, uint32_t(drawSlot)),
+                rm.GetBufferDeviceAddress(drawSlab),
+                0u,
+                0u};
             // CAPTURE DISCIPLINE: the graph executes AFTER this record
             // callback returns (GpuHost::RunFrame -> rg->Execute), so the
             // recording lambda must own everything it touches that lives
@@ -2802,9 +2856,10 @@ int main() {
             // firstIndex/baseVertex) + the dynamic halves from this
             // frame's bins.
             ::tour::PlacementIndirectCmd cmds[3];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
+            ok =
+                rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
             Check(ok, "gpu.draw-cmd-readback");
-            Check(up.indices.size() == 6, "gpu.draw-fixture-quad-6idx");
+            Check(up.indices.size() == 12, "gpu.draw-fixture-two-quads");
             bool cmdsOk = true;
             for (int p = 0; p < 3; ++p) {
                 if (cmds[p].indexCount != up.indices.size() ||
@@ -2828,7 +2883,7 @@ int main() {
             ok = rm.DownloadDataFromImage(
                 target, smvk::ImageLayout::ColorAttachmentOptimal, px.data(), px.size());
             Check(ok, "gpu.draw-target-readback");
-            size_t lit = 0, firstLit = SIZE_MAX;
+            size_t lit = 0, firstLit = SIZE_MAX, hidden = 0;
             for (size_t i = 0; i + 3 < px.size(); i += 4) {
                 // The clear (0.1, 0.2, 0.3) -> (25, 51, 76); a drawn pixel
                 // is the white*shade quad (>= 140 on R).
@@ -2837,8 +2892,11 @@ int main() {
                     if (firstLit == SIZE_MAX)
                         firstLit = i;
                 }
+                if (px[i + 2] > 100 && px[i] < 20)
+                    ++hidden;
             }
             Check(lit > 100, "gpu.draw-first-frame-pixels");
+            Check(hidden == 0, "gpu.draw-rear-face-occluded");
             if (lit > 0)
                 std::fprintf(stderr,
                              "[place-gpu] draw: %zu/%zu pixels lit"
@@ -2863,36 +2921,117 @@ int main() {
         // ---- THE CHANGED-PROTOTYPE-TABLE regression: re-registering the
         // metadata reaches the NEXT recorded frame (the push capture is
         // by value at recording time; an already-recorded frame is
-        // immune by design). The changed value stays a VALID heap
-        // addressing (firstIndex + 1 on proto 1: the quad's indices
-        // 1..6 instead of 0..5 — different triangles, same heap).
+        // immune by design). Draw only the rear face in bin 1 as a
+        // positive control that the hidden blue geometry really rasterizes.
         if (drawSlot >= 0) {
             ::tour::PlacementIndirectCmd seeds2[3];
             fillSeeds(seeds2);
-            seeds2[1].firstIndex = surf.firstIndex + 1;
+            seeds2[1].firstIndex = surf.firstIndex + 6;
+            seeds2[1].indexCount = 6;
             Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3), "gpu.draw-table-reregistered");
             host.RunFrame(recordDrawFrame);
             rm.FlushUploads();
             rm.WaitForUploads();
             const ::tour::PlacementVisibleSet* vs = rt->VisSet(size_t(drawSlot));
             ::tour::PlacementIndirectCmd cmds[3];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
+            ok =
+                rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 3);
             Check(ok, "gpu.draw-changed-table-readback");
             Check(cmds[0].firstIndex == surf.firstIndex &&
-                      cmds[1].firstIndex == surf.firstIndex + 1 &&
-                      cmds[2].firstIndex == surf.firstIndex &&
-                      cmds[1].indexCount == up.indices.size(),
+                      cmds[1].firstIndex == surf.firstIndex + 6 &&
+                      cmds[2].firstIndex == surf.firstIndex && cmds[1].indexCount == 6,
                   "gpu.draw-changed-table-seen");
             // Stability: the frame after the change still rasterizes.
             std::vector<uint8_t> px(size_t(targetW) * targetH * 4, 0);
-            if (rm.DownloadDataFromImage(
-                    target, smvk::ImageLayout::ColorAttachmentOptimal, px.data(), px.size())) {
-                size_t lit = 0;
-                for (size_t i = 0; i + 3 < px.size(); i += 4)
-                    if (px[i] > 100)
-                        ++lit;
-                Check(lit > 100, "gpu.draw-changed-table-pixels");
+            Check(rm.DownloadDataFromImage(
+                      target, smvk::ImageLayout::ColorAttachmentOptimal, px.data(), px.size()),
+                  "gpu.draw-changed-table-readback-pixels");
+            size_t lit = 0, blue = 0;
+            for (size_t i = 0; i + 3 < px.size(); i += 4) {
+                if (px[i] > 100)
+                    ++lit;
+                if (px[i + 2] > 100 && px[i] < 20)
+                    ++blue;
             }
+            Check(lit > 100, "gpu.draw-changed-table-pixels");
+            Check(blue > 0, "gpu.draw-rear-face-visible-without-front");
+
+            // Save the reference bins for the two matching light views.
+            const uint32_t total =
+                cmds[0].instanceCount + cmds[1].instanceCount + cmds[2].instanceCount;
+            std::vector<uint32_t> reference(total);
+            Check(total && rm.DownloadDataFromBuffer(
+                               vs->visible, reference.data(), total * sizeof(uint32_t)),
+                  "gpu.placement-shadow-reference");
+            auto sortBins = [&](std::vector<uint32_t>& indices) {
+                for (const auto& bin : cmds) {
+                    if (uint64_t(bin.firstInstance) + bin.instanceCount > indices.size())
+                        return false;
+                    auto first = indices.begin() + bin.firstInstance;
+                    std::sort(first, first + bin.instanceCount);
+                }
+                return true;
+            };
+            Check(sortBins(reference), "gpu.placement-shadow-reference-offsets");
+            // Same resident instances, disjoint camera/cascade results in
+            // one frame. A camera-only list loses these off-screen casters.
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->BeginFrame(rm, g, interest, 1, deps);
+                const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                rt->RecordCullChain(
+                    rm, g, 0, drawSlabL, views, 1, eye, tour::kPlacementCullFrustum);
+                Check(rt->RecordAuxiliaryCulls(rm, g, 1, drawSlabL, views, 2, 4, eye, 0),
+                      "gpu.placement-independent-shadow-culls");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            auto emptyView = [&](smvk::BufferHandle buffer, size_t offset) {
+                tour::PlacementIndirectCmd commands[3]{};
+                Check(rm.DownloadDataFromBuffer(buffer, commands, sizeof(commands), offset),
+                      "gpu.placement-shadow-indirect-readback");
+                return !commands[0].instanceCount && !commands[1].instanceCount &&
+                       !commands[2].instanceCount;
+            };
+            const auto& shadow = rt->shadowSets[drawSlot * rt->viewBudget + 1];
+            Check(emptyView(rt->VisSet(drawSlot)->indirect, 0),
+                  "gpu.placement-camera-rejects-tile");
+            Check(emptyView(shadow.indirect, shadow.CommandOffset(1)) &&
+                      emptyView(shadow.indirect, shadow.CommandOffset(2)),
+                  "gpu.placement-shadow-rejects-outside-cascade");
+            // The mirror occupies the fifth slice, with a non-contiguous
+            // view index outside the light's four-view range.
+            for (uint32_t ci : {0u, 3u, 4u}) {
+                tour::PlacementIndirectCmd commands[3]{};
+                Check(rm.DownloadDataFromBuffer(
+                          shadow.indirect, commands, sizeof(commands), shadow.CommandOffset(ci)) &&
+                          std::memcmp(commands, cmds, sizeof(commands)) == 0,
+                      "gpu.placement-shadow-prototype-commands");
+                std::vector<uint32_t> indices(total);
+                Check(rm.DownloadDataFromBuffer(shadow.visible,
+                                                indices.data(),
+                                                total * sizeof(uint32_t),
+                                                ci * rt->maxInstancesPerTile * sizeof(uint32_t)) &&
+                          sortBins(indices) && indices == reference,
+                      "gpu.placement-offscreen-casters-retained");
+            }
+            // Without light views the mirror must start at slice zero
+            // and replace the old command even when everything is culled.
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->BeginFrame(rm, g, interest, 1, deps);
+                Check(rt->RecordAuxiliaryCulls(rm,
+                                               g,
+                                               1,
+                                               drawSlabL,
+                                               rm.GetBufferDeviceAddress(drawSlab),
+                                               UINT32_MAX,
+                                               0,
+                                               eye,
+                                               1),
+                      "gpu.placement-mirror-without-light");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            Check(emptyView(shadow.indirect, 0), "gpu.placement-mirror-clears-stale-slice");
         }
         rt->Destroy(rg);
     }
@@ -3146,7 +3285,8 @@ int main() {
             Check(ok && binsOut.counts[0] == 2 && binsOut.counts[1] == 1 && binsOut.total == 3,
                   "gpu.baked-t0-bins");
             ::tour::PlacementIndirectCmd cmds[2];
-            ok = rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
+            ok =
+                rm.DownloadDataFromBuffer(vs->indirect, cmds, ::tour::kPlacementIndirectStride * 2);
             Check(ok && cmds[0].instanceCount == 2 && cmds[0].indexCount == 300 &&
                       cmds[0].firstIndex == 0 && cmds[1].instanceCount == 1 &&
                       cmds[1].indexCount == 300 && cmds[1].firstIndex == 64,

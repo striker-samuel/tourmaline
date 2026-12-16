@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
@@ -344,6 +345,9 @@ void tour::App::MainLoop() {
     m_clockInitialized = false;
     m_framePacer.Reset();
     double benchPollMs = 0.0, benchGameMs = 0.0, benchDrawMs = 0.0;
+    std::vector<double> benchLoopMs;
+    if (frameBudget_ > 0)
+        benchLoopMs.reserve(std::min(frameBudget_, 65536));
     while (!windowShouldClose_) {
         if (frameBudget_ == 0) {
             UpdateVrrFrameLimit();
@@ -411,6 +415,8 @@ void tour::App::MainLoop() {
             benchPollMs += ms(t1 - t0).count();
             benchGameMs += ms(t2 - t1).count();
             benchDrawMs += ms(t3 - t2).count();
+            // Same-frame wall clock, including the final measured draw.
+            benchLoopMs.push_back(ms(t3 - t0).count());
         }
         ++m_inputTapeFrame;
         if (m_totalFrameLimit != 0 && m_inputTapeFrame >= m_totalFrameLimit)
@@ -439,6 +445,21 @@ void tour::App::MainLoop() {
                 if (++benchFrames_ >= frameBudget_) {
                     const double avgMs = benchAccum_ / benchFrames_ * 1000.0;
                     std::printf("[perf] avg frame %.4f ms over %d frames\n", avgMs, benchFrames_);
+                    // Report motion/streaming stalls separately from the
+                    // historical start-to-start average used by perf_harness.
+                    std::sort(benchLoopMs.begin(), benchLoopMs.end());
+                    const auto n = benchLoopMs.size();
+                    const auto over =
+                        benchLoopMs.end() -
+                        std::upper_bound(benchLoopMs.begin(), benchLoopMs.end(), 1000.0 / 60.0);
+                    std::printf("[perf] loop ms p50 %.4f p95 %.4f p99 %.4f max %.4f "
+                                "over60 %zu/%zu\n",
+                                benchLoopMs[(n - 1) / 2],
+                                benchLoopMs[(95 * n - 1) / 100],
+                                benchLoopMs[(99 * n - 1) / 100],
+                                benchLoopMs.back(),
+                                size_t(over),
+                                n);
                     std::printf("[perf] sections poll %.3f ms game %.3f ms draw %.3f ms\n",
                                 benchPollMs / benchFrames_,
                                 benchGameMs / benchFrames_,
