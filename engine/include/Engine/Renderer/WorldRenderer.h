@@ -1476,19 +1476,17 @@ struct AppResources {
     // (see UpdateDecals — per-frame re-derivation, live edits included).
     smvk::Holder<smvk::BufferHandle> decalsBuffer;
     smvk::LogicalBufferHandle decalsLogical{}; // rendergraph alias (stable)
-    // World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the runtime
-    // rework of the old per-frame zone ring): the zone LOOK records
-    // (EnvTileRecord[64], records[0] = the base) + the 64 m tile CELLS
-    // (EnvTileCell grid, recreated when the grid extent changes). BAKED
-    // from the WORLD's zone entities on a dirty hash (see UpdateEnvTiles —
-    // load/edit, not per frame). No rendergraph alias: reached through
-    // FrameUniforms::envZones/envTileCells (raw BDAs) by the terrain/
-    // volumetric FS via the tile-address resolver.
+    // The dirty-hash bake supplies the shared zone records and shapes.
+    // Streaming changes the cell, page and index arrays together. Only
+    // overwrite a snapshot after the corresponding flight fence retires.
+    struct EnvTileFlight {
+        smvk::Holder<smvk::BufferHandle> buffer;
+        size_t capacity = 0;
+        uint64_t revision = 0;
+    };
+    std::array<EnvTileFlight, smvk::limits::MaxFramesInFlight> envTileFlights{};
     smvk::Holder<smvk::BufferHandle> envTileRecordsBuffer;
-    smvk::Holder<smvk::BufferHandle> envTileCellsBuffer;
     smvk::Holder<smvk::BufferHandle> envTileShapesBuffer;
-    smvk::Holder<smvk::BufferHandle> envTileIndicesBuffer;
-    smvk::Holder<smvk::BufferHandle> envTilePageTableBuffer;
     smvk::Holder<smvk::BufferHandle> envTileFarIndicesBuffer;
     smvk::Holder<smvk::BufferHandle>
         spotShadowBuffer; // GpuCascadeDescription * kMaxLocalShadowTiles per frame (spot tiles +
@@ -5634,7 +5632,6 @@ class WorldRenderer : public IRenderer {
     tour::worldfields::WorldFieldProvider m_worldFieldProvider{m_worldFields};
     tour::worldpartition::WorldPartition m_worldPartition;
     tour::worldpartition::WorldEnvTileProvider m_envTileProvider;
-    uint64_t m_envTileResidentRevision = 0;
     tour::worldpartition::WorldId m_activeMapId = 0;
     double m_mapStreamingRadius = 512.0;
     std::unique_ptr<smvk::ThreadPool> m_worldFieldWorkPool;
@@ -6059,9 +6056,6 @@ class WorldRenderer : public IRenderer {
     uint64_t m_envTilesDirtyHash = 0;         // the zone-table fingerprint
     bool m_envTilesPublished = false;         // buffers exist + built
     uint32_t m_envTileZoneCount = UINT32_MAX; // overflow log dedupe
-    size_t m_envTileIndexBytes = 0;
-    size_t m_envTileTableBytes = 0;
-    size_t m_envTileCellBytes = 0; // the cells buffer size (recreate key)
     bool m_envCooked = false;
     bool m_envCookedHashInitialized = false;
     uint64_t m_envCookedHash = 0;

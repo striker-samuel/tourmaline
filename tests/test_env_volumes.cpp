@@ -92,7 +92,8 @@ int main() {
         Check(::tour::ZoneCovers(s, z, glm::vec3(1e6f, -1e6f, 1e6f)), "envvol.allinf-covers");
         MutateEnvVolume(s, z, [](::tour::EnvVolume& v) { v.enabled = false; });
         Check(!::tour::ZoneCovers(s, z, glm::vec3(0, 0, 0)), "envvol.disabled-covers-nothing");
-        Check(::tour::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == UINT32_MAX, "envvol.disabled-skipped");
+        Check(::tour::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == UINT32_MAX,
+              "envvol.disabled-skipped");
     }
     // Legacy INF scale still unbounds the whole axis (regression).
     {
@@ -115,8 +116,10 @@ int main() {
         MutateEnvVolume(s, b, [](::tour::EnvVolume& v) { v.priority = 9.0f; });
         const ::tour::EnvRow* rowA = FindEnv(s, a);
         const ::tour::EnvRow* rowB = FindEnv(s, b);
-        Check(rowA && ::tour::ZonePriority(s, a, rowA->environment) == 5.0f, "envvol.priority-fallback");
-        Check(rowB && ::tour::ZonePriority(s, b, rowB->environment) == 9.0f, "envvol.priority-volume-wins");
+        Check(rowA && ::tour::ZonePriority(s, a, rowA->environment) == 5.0f,
+              "envvol.priority-fallback");
+        Check(rowB && ::tour::ZonePriority(s, b, rowB->environment) == 9.0f,
+              "envvol.priority-volume-wins");
         Check(::tour::ZoneAtPosition(s, glm::vec3(0, 0, 0)) == b, "envvol.resolve-volume-priority");
     }
     // Tour replay: envvol.n keys parse, validate, and default priority
@@ -537,7 +540,8 @@ int main() {
                 ::tour::TransformHierarchy s;
                 const uint32_t z = makeTileZone(
                     s, glm::vec3(32, 8, 32), glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0, 1, 0), 5.0f);
-                MutateEnvVolume(s, z, [](::tour::EnvVolume& v) { v.infMask = ::tour::kEnvInfNegY; });
+                MutateEnvVolume(
+                    s, z, [](::tour::EnvVolume& v) { v.infMask = ::tour::kEnvInfNegY; });
                 const auto e = ComputeEnvGridExtent(s,
                                                     EnvGridBounds{glm::vec3(-32.0f, -16.0f, -32.0f),
                                                                   glm::vec3(32.0f, 48.0f, 32.0f)});
@@ -564,8 +568,8 @@ int main() {
         tour::worldpartition::StreamingInterest interest{};
         interest.position = glm::dvec3(32, 0, 32);
         interest.radiusMeters = 0;
-        interest.layerMask = tour::worldpartition::StreamLayerBit(
-            tour::worldpartition::StreamLayer::Environment);
+        interest.layerMask =
+            tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Environment);
         partition.SetInterests(&interest, 1);
         partition.UpdateFrame(1);
         const auto first = provider.Revision();
@@ -632,6 +636,13 @@ int main() {
               "envtile.async-valid-ticket-accepted");
         Check(provider.ResidentCount() == 1 && provider.IndexCount() == 1,
               "envtile.async-publication-only-after-activation");
+        const auto live = provider.Layout();
+        Check(live.tableOffset == provider.PackedCellCount() * sizeof(EnvTileCell) &&
+                  live.indexOffset ==
+                      live.tableOffset + provider.PageTableCount() * sizeof(uint32_t) &&
+                  live.bytes == live.indexOffset + sizeof(uint32_t) &&
+                  live.Capacity() >= live.bytes,
+              "envtile.flight-snapshot-ranges");
         const auto revision = provider.Revision();
         partition.UpdateFrame(3);
         Check(provider.Revision() == revision, "envtile.async-steady-state-does-not-publish");
@@ -639,6 +650,10 @@ int main() {
         provider.SetSource(&baked, 21);
         Check(provider.ResidentCount() == 0 && provider.PendingCount() == 0,
               "envtile.async-revision-invalidates-residency");
+        const auto empty = provider.Layout();
+        Check(empty.tableOffset >= sizeof(EnvTileCell) && empty.indexOffset > empty.tableOffset &&
+                  empty.bytes > empty.indexOffset && empty.Capacity() == live.Capacity(),
+              "envtile.flight-snapshot-empty-addresses-stay-in-bounds");
     }
 
     // Shared resource budgeting: a canceled environment page returns its
@@ -818,9 +833,8 @@ int main() {
         Check(reader.has_value(), "envtile.smp8-reader-open");
         if (reader) {
             tour::Manifest manifest;
-            Check(tour::ReadEnvManifest(*reader, world, manifest) &&
-                      manifest.records.size() == 2 && manifest.pagePresent.size() == 1 &&
-                      manifest.pagePresent[0] == 1,
+            Check(tour::ReadEnvManifest(*reader, world, manifest) && manifest.records.size() == 2 &&
+                      manifest.pagePresent.size() == 1 && manifest.pagePresent[0] == 1,
                   "envtile.smp8-cooked-manifest");
             std::vector<uint32_t> ids;
             Check(tour::ReadEnvPage(

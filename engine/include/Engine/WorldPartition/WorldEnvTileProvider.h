@@ -18,6 +18,7 @@
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <Engine/WorldPartition/WorldPartition.h>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -301,6 +302,22 @@ class WorldEnvTileProvider final : public IWorldStreamProvider {
     }
     size_t IndexCount() const {
         return indices_.size();
+    }
+    // One resident snapshot, addressed through three BDAs. Keep every
+    // address in bounds even when no cells or candidates are resident.
+    struct SnapshotLayout {
+        size_t tableOffset;
+        size_t indexOffset;
+        size_t bytes;
+
+        size_t Capacity() const {
+            return std::bit_ceil(std::max(bytes, size_t(32768)));
+        }
+    };
+    SnapshotLayout Layout() const {
+        const size_t table = std::max(PackedCellCount(), size_t(1)) * sizeof(EnvTileCell);
+        const size_t indices = table + std::max(PageTableCount(), size_t(1)) * sizeof(uint32_t);
+        return {table, indices, indices + std::max(IndexCount(), size_t(1)) * sizeof(uint32_t)};
     }
     uint64_t Revision() const {
         return revision_;

@@ -8,6 +8,14 @@ declared, parsed, and covered by `WarnUnknown` in `engine/include/Engine/App/Run
 
 ## The bench/capture contract
 
+For spike diagnosis pass `--env TOURMALINE_HITCH_LOG=10` to the performance
+harness. Frames exceeding 10 ms inside the host draw emit `[HostHitch]`
+with acquisition, deferred frees, element work and presentation times.
+`[Hitch]` breaks down the renderer separately, including partition work
+and environment page publication. Both counters include warmup. The
+benchmark loop percentiles include input and game updates and exclude the
+first ten frames. Use separate runs without hitch logging for timings.
+
 Headless-ish deterministic capture (auto-exits after the bench budget):
 
 ```powershell

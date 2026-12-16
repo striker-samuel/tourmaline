@@ -298,12 +298,14 @@ void tour::App::DrawFrame() {
     }
     const auto acquireStart = std::chrono::steady_clock::now();
     auto fb = m_swapchain->AcquireFramebuffer();
+    const auto acquired = std::chrono::steady_clock::now();
     m_lastAcquireWaitMs =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - acquireStart)
-            .count();
+        std::chrono::duration<double, std::milli>(acquired - acquireStart).count();
     if (m_resourceFreeQueue.size() != m_swapchain->framesInFlight())
         ResetFreeQueue(m_swapchain->framesInFlight());
     DrainFreeQueue(fb.frameIndex);
+    const bool trace = m_hitchLogMs > 0;
+    const auto drained = trace ? std::chrono::steady_clock::now() : acquired;
     m_freeQueueRingCurrent = fb.frameIndex % uint32_t(m_resourceFreeQueue.size());
     const auto ext = m_swapchain->GetExtent();
     tour::ElementFrame frame{&fb, ext, tour::LayerRect::Full()};
@@ -313,7 +315,23 @@ void tour::App::DrawFrame() {
     for (const auto& element : m_elements)
         if (element)
             element->onRender(frame);
+    const auto rendered = trace ? std::chrono::steady_clock::now() : acquired;
     m_swapchain->EndAndPresentFramebuffer(fb);
+    if (trace) {
+        using ms = std::chrono::duration<double, std::milli>;
+        const auto presented = std::chrono::steady_clock::now();
+        const double total = ms(presented - acquireStart).count();
+        if (total > m_hitchLogMs)
+            std::fprintf(
+                stderr,
+                "[HostHitch] f%llu %.2fms acquire %.2f drain %.2f elements %.2f present %.2f\n",
+                (unsigned long long)(m_inputTapeFrame + 1),
+                total,
+                m_lastAcquireWaitMs,
+                ms(drained - acquired).count(),
+                ms(rendered - drained).count(),
+                ms(presented - rendered).count());
+    }
     // Nsight Graphics SDK: procedural capture/trace trigger, polled once per
     // frame (1-based). Frame-boundary marking is opt-in via
     // TOURMALINE_NGFX_BOUNDARY for headless/non-present workloads and is not

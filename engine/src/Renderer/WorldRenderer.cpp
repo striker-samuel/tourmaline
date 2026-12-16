@@ -3493,9 +3493,10 @@ void WorldRenderer::onDetach() {
     m_envPageReader = {};
     m_envCooked = false;
     m_envCookedHashInitialized = false;
-    m_envTileResidentRevision = 0;
     // Ensure GPU idle before destroying ImGui Vulkan resources/Holders.
     m_host.WaitForDeviceIdle();
+    for (auto& flight : m_resources.envTileFlights)
+        flight = AppResources::EnvTileFlight{};
     if (m_gpuPlacementRuntime)
         m_gpuPlacementRuntime->Destroy(*m_rendergraph);
     m_placementSurfaceDraw.Destroy();
@@ -6742,9 +6743,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // publish the record array BDA + the tile-grid header + the cell
     // grid BDA. A failed buffer = count 0 -> the consumers take the
     // plain resolved env path.
-    if (m_envTilesPublished && !m_resources.envTileRecordsBuffer.empty() &&
-        !m_resources.envTileCellsBuffer.empty() && !m_resources.envTileShapesBuffer.empty() &&
-        !m_resources.envTileIndicesBuffer.empty() && !m_resources.envTilePageTableBuffer.empty() &&
+    const auto& envFlight = m_resources.envTileFlights[currentFrame];
+    if (m_envTilesPublished && !envFlight.buffer.empty() &&
+        envFlight.revision == m_envTileProvider.Revision() &&
+        !m_resources.envTileRecordsBuffer.empty() && !m_resources.envTileShapesBuffer.empty() &&
         !m_resources.envTileFarIndicesBuffer.empty()) {
         data.envZones = m_context->GetBufferDeviceAddress(m_resources.envTileRecordsBuffer);
         data.envZoneCount = m_envTiles.RecordCount();
@@ -6757,11 +6759,11 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.envTileMinZ = m_envTiles.GridMin().y;
         data.envTileDimX = m_envTiles.DimX();
         data.envTileDimZ = m_envTiles.DimZ();
-        data.envTileCells = m_context->GetBufferDeviceAddress(m_resources.envTileCellsBuffer);
+        const auto layout = m_envTileProvider.Layout();
+        data.envTileCells = m_context->GetBufferDeviceAddress(envFlight.buffer);
         data.envTileShapes = m_context->GetBufferDeviceAddress(m_resources.envTileShapesBuffer);
-        data.envTileIndices = m_context->GetBufferDeviceAddress(m_resources.envTileIndicesBuffer);
-        data.envTilePageTable =
-            m_context->GetBufferDeviceAddress(m_resources.envTilePageTableBuffer);
+        data.envTileIndices = data.envTileCells + layout.indexOffset;
+        data.envTilePageTable = data.envTileCells + layout.tableOffset;
         data.envTileFarIndices =
             m_context->GetBufferDeviceAddress(m_resources.envTileFarIndicesBuffer);
         data.envTileFarCount = m_envTiles.FarCandidateCount();
@@ -16419,15 +16421,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // (a hitch that also mints pipelines is compilation; a hitch with a
     // stable pipeline count is genuine traversal/alloc cost). Logged at
     // the frame end below.
-    static const double sHitchBudgetMs = [] {
-        const char* e = std::getenv("TOURMALINE_HITCH_LOG");
-        return e ? std::atof(e) : 0.0;
-    }();
+    const double hitchBudgetMs = m_headlessPins.hitchLogMs;
+    const auto hitchTick = [&] { return hitchBudgetMs > 0 ? bench_clk::now() : rfT0; };
     static size_t sHitchLastPipelines = 0;
     // Decal + env-zone ring uploads BEFORE UpdateFrameUniforms: it
     // reads their live counts/addresses into FrameUniforms.
     (void)UpdateDecals(fb.frameIndex);
     UpdateEnvTiles(fb.frameIndex);
+    const auto hitchEnv = hitchTick();
+    auto hitchPartition = hitchEnv;
     // ::tour::World-field residency + publication BEFORE UpdateFrameUniforms
     // for the same reason (it reads the live BDA/count) — and because
     // the publication contract needs the uploads enqueued before
@@ -16518,62 +16520,51 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // Residency/LRU clocks require a monotonic simulation frame, not the
         // swapchain's cycling frames-in-flight slot (fb.frameIndex).
         m_worldPartition.UpdateFrame(m_frameCounter);
-        // Publish the provider's resident candidate stream only on a
-        // membership/bake change, not per frame. Cells without residency
-        // intentionally resolve the base environment.
-        if (m_envTilesPublished && m_envTileProvider.Revision() != m_envTileResidentRevision) {
-            const size_t bytes =
-                m_envTileProvider.PackedCellCount() * sizeof(tour::worldpartition::EnvTileCell);
-            const size_t tableBytes = m_envTileProvider.PageTableCount() * sizeof(uint32_t);
-            const size_t indexBytes = m_envTileProvider.IndexCount() * sizeof(uint32_t);
-            if (m_envTileCellBytes != bytes || m_resources.envTileCellsBuffer.empty()) {
-                m_resources.envTileCellsBuffer =
-                    m_context->CreateBuffer(std::max(bytes, size_t(32)),
-                                            smvk::BufferType_Storage,
-                                            "env tile resident 4x4 cell pages");
-                m_envTileCellBytes = m_resources.envTileCellsBuffer.empty() ? 0 : bytes;
+        hitchPartition = hitchTick();
+        // A varying candidate count used to retire a buffer nearly every
+        // frame. Retiring a resource while uploads are pending drains the
+        // upload queues. Keep a grow-only snapshot per fenced flight instead.
+        auto& flight = m_resources.envTileFlights[fb.frameIndex];
+        const auto& provider = m_envTileProvider;
+        if (m_envTilesPublished &&
+            (flight.buffer.empty() || flight.revision != provider.Revision())) {
+            const auto layout = provider.Layout();
+            if (flight.buffer.empty() || flight.capacity < layout.bytes) {
+                auto buffer = m_context->CreateBuffer(
+                    layout.Capacity(), smvk::BufferType_Storage, "env tile resident snapshot");
+                if (!buffer.empty()) {
+                    flight.buffer = std::move(buffer);
+                    flight.capacity = layout.Capacity();
+                }
             }
-            if (m_envTileTableBytes != tableBytes || m_resources.envTilePageTableBuffer.empty()) {
-                m_resources.envTilePageTableBuffer =
-                    m_context->CreateBuffer(std::max(tableBytes, size_t(4)),
-                                            smvk::BufferType_Storage,
-                                            "env tile root page table");
-                m_envTileTableBytes = m_resources.envTilePageTableBuffer.empty() ? 0 : tableBytes;
-            }
-            if (m_envTileIndexBytes != indexBytes || m_resources.envTileIndicesBuffer.empty()) {
-                m_resources.envTileIndicesBuffer =
-                    m_context->CreateBuffer(std::max(indexBytes, size_t(4)),
-                                            smvk::BufferType_Storage,
-                                            "env tile resident candidates");
-                m_envTileIndexBytes = m_resources.envTileIndicesBuffer.empty() ? 0 : indexBytes;
-            }
-            if (!m_resources.envTileCellsBuffer.empty() &&
-                !m_resources.envTilePageTableBuffer.empty() &&
-                !m_resources.envTileIndicesBuffer.empty()) {
-                if (bytes)
-                    m_context->UploadDataToBuffer(m_resources.envTileCellsBuffer,
-                                                  m_envTileProvider.PackedCells(),
-                                                  bytes,
-                                                  smvk::PipelineStageBit_Vertex |
-                                                      smvk::PipelineStageBit_Fragment,
-                                                  smvk::AccessFlags::ShaderRead);
-                m_context->UploadDataToBuffer(m_resources.envTilePageTableBuffer,
-                                              m_envTileProvider.PageTable(),
-                                              tableBytes,
-                                              smvk::PipelineStageBit_Vertex |
-                                                  smvk::PipelineStageBit_Fragment,
-                                              smvk::AccessFlags::ShaderRead);
-                if (indexBytes)
-                    m_context->UploadDataToBuffer(m_resources.envTileIndicesBuffer,
-                                                  m_envTileProvider.Indices(),
-                                                  indexBytes,
-                                                  smvk::PipelineStageBit_Vertex |
-                                                      smvk::PipelineStageBit_Fragment,
-                                                  smvk::AccessFlags::ShaderRead);
-                m_envTileResidentRevision = m_envTileProvider.Revision();
+            // On allocation failure keep the old revision unpublished and
+            // retry next use of this slot. Never address a stale page table.
+            if (!flight.buffer.empty() && flight.capacity >= layout.bytes) {
+                const auto upload = [&](const void* src, size_t bytes, size_t offset) {
+                    if (bytes)
+                        m_context->UploadDataToBuffer(flight.buffer,
+                                                      src,
+                                                      bytes,
+                                                      smvk::PipelineStageBit_Vertex |
+                                                          smvk::PipelineStageBit_Fragment,
+                                                      smvk::AccessFlags::ShaderRead,
+                                                      0,
+                                                      offset);
+                };
+                upload(provider.PackedCells(),
+                       provider.PackedCellCount() * sizeof(worldpartition::EnvTileCell),
+                       0);
+                upload(provider.PageTable(),
+                       provider.PageTableCount() * sizeof(uint32_t),
+                       layout.tableOffset);
+                upload(provider.Indices(),
+                       provider.IndexCount() * sizeof(uint32_t),
+                       layout.indexOffset);
+                flight.revision = provider.Revision();
             }
         }
     }
+    const auto hitchPublish = hitchTick();
     // Let the game recycle already resident detail roots at the final view
     // pose. Never reuse the previous occupants' depth or static shadow tiles.
     const bool detailChanged =
@@ -16635,6 +16626,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             frameEnv.fogMode = 1; // exp2 analytic fallback
     }
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
+    const auto hitchUniforms = hitchTick();
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
     UpdateMaterials(fb.frameIndex);
     const auto rfT0b = bench_clk::now();
@@ -18036,7 +18028,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
     }
     m_renderViews.Upload(*m_context, fb.frameIndex);
-    rfTPreA1 = bench_clk::now();
+    rfTPreA1 = rfTPreA_T1 = rfTPreA2 = bench_clk::now();
 
     // GPU Scene GI variants: same mesh-compatible fragment ABI as the
     // GI-free path. Sponza's convex volumes require the .gi3 permutation.
@@ -18607,7 +18599,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                          topoFailReason);
                         }
                     }
-                    rfTPreA_T1 = bench_clk::now();
+                    rfTPreA_T1 = rfTPreA2 = bench_clk::now();
                     if (topologyValid) {
                         auto& viewBuffer = m_gpuSceneMeshletViewBuffers[fb.frameIndex];
                         const auto origin = glm::dvec3(m_cameraPositioner.cameraPosition_);
@@ -26378,10 +26370,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // texture-streaming stats and linear-allocator commit state, so
     // a hitch line names its phase without opening the Optick
     // capture.
-    if (sHitchBudgetMs > 0.0) {
+    if (hitchBudgetMs > 0.0) {
         const double frameMs =
             std::chrono::duration<double, std::milli>(bench_clk::now() - rfT0).count();
-        if (frameMs > sHitchBudgetMs) {
+        if (frameMs > hitchBudgetMs) {
             const size_t pipelines = m_rendergraph->PipelineCacheCount();
             std::fprintf(stderr,
                          "[Hitch] f%llu %.1fms pipelines %llu (+%llu, total %llu)\n",
@@ -26393,6 +26385,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             {
                 using msd = std::chrono::duration<double, std::milli>;
                 const double updMs = msd(rfT1 - rfT0).count();
+                std::fprintf(stderr,
+                             "[Hitch]   env %.2f partition %.2f publish %.2f uniforms %.2f "
+                             "lights+materials %.2f\n",
+                             msd(hitchEnv - rfT0).count(),
+                             msd(hitchPartition - hitchEnv).count(),
+                             msd(hitchPublish - hitchPartition).count(),
+                             msd(hitchUniforms - hitchPublish).count(),
+                             msd(rfT0b - hitchUniforms).count());
                 const double streamMs = msd(rfT0c - rfT0b).count();
                 const double preAMs = msd(rfPA - rfT1).count();
                 const double preBMs = msd(rfPB - rfPA).count();

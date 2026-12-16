@@ -149,6 +149,9 @@ class App {
     void SetFrameBudget(int n) {
         frameBudget_ = n;
     }
+    void SetHitchLogMs(float ms) {
+        m_hitchLogMs = ms;
+    }
     int GetFrameBudget() const {
         return frameBudget_;
     }
@@ -302,6 +305,7 @@ class App {
     void DrainFreeQueue(uint32_t flight);
     PresentMode m_presentMode = PresentMode::Fifo; // requested; pump applies
     double m_lastAcquireWaitMs = 0.0;
+    float m_hitchLogMs = 0.0f;
     // DEFAULT element pump (overridable host frame): present-mode drift +
     // resize rebuilds (elements observe via onResize), acquire ->
     // onPreRender/onRender stack -> present, deferred frees.
