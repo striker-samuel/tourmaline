@@ -3624,7 +3624,7 @@ void TestVertexLayoutShaderAbi() {
             {&::tour::Static, "Static"},
             {&::tour::StaticLightmapped, "StaticLightmapped"},
             {&::tour::Skinned, "Skinned"},
-            {&::tour::DebugLine, "DebugLine"},
+            {&::tour::DebugLineLayout, "DebugLine"},
             {&::tour::TerrainFull, "TerrainFull"},
             {&::tour::TerrainReduced, "TerrainLow"},
             {&::tour::TerrainFarGrid, "TerrainFar"},
@@ -3702,7 +3702,7 @@ void TestVertexLayoutShaderAbi() {
             {"content/shaders/default.vert.hlsl.spv", &::tour::Skinned},
             {"content/shaders/terrain.vert.hlsl.spv", &::tour::TerrainFull},
             {"content/shaders/terrainfar.vert.hlsl.spv", &::tour::TerrainFarGrid},
-            {"content/shaders/debugline.vert.hlsl.spv", &::tour::DebugLine},
+            {"content/shaders/debugline.vert.hlsl.spv", &::tour::DebugLineLayout},
         };
         bool abiOk = true;
         int reflected = 0;

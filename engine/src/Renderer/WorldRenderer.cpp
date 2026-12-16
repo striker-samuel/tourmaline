@@ -12669,7 +12669,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         for (const auto& r : f.debugDrawRanges) {
             const bool tested = r.depth == tour::DebugDepthMode::Tested;
             cmd.BindRenderPipeline(self->m_gfxRenderer.LineProgram(),
-                                   ::tour::DebugLine,
+                                   ::tour::DebugLineLayout,
                                    tested
                                        ? transparentDepth
                                        : smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
@@ -12692,7 +12692,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     }
     if (f.selectionLineVerts && !self->m_selectionLineBuffer.empty()) {
         cmd.BindRenderPipeline(self->m_gfxRenderer.LineProgram(),
-                               ::tour::DebugLine,
+                               ::tour::DebugLineLayout,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
                                                    .writeEnable = false,
                                                    .depthTestEnable = false},

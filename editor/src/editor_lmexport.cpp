@@ -141,7 +141,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
     if (!drawWires || self->m_lmExportLines.empty() || self->m_lmExportLinesCount == 0)
         return;
     cmd.BindRenderPipeline(self->m_lineProgram,
-                           ::tour::DebugLine,
+                           ::tour::DebugLineLayout,
                            smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                                .writeEnable = false,
                                                .depthTestEnable = true},

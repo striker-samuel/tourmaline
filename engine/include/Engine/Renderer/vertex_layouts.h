@@ -14,7 +14,7 @@ using smvk::Format;
 
 inline const VertexLayoutDesc Empty{};
 
-inline const VertexLayoutDesc DebugLine{
+inline const VertexLayoutDesc DebugLineLayout{
     .bindings = {{.binding = 0,
                   .stride = sizeof(DebugLineVertex),
                   .inputRate = VertexInputRate::Vertex,

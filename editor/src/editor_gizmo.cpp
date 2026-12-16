@@ -283,7 +283,7 @@ void EditorApp::RecordGizmo(smvk::CommandBuffer& cmd,
             if (depthPipeline)
                 cmd.BindRenderPipeline(
                     self->m_lineProgram,
-                    ::tour::DebugLine,
+                    ::tour::DebugLineLayout,
                     smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
                                         .writeEnable = false,
                                         .depthTestEnable = true},
@@ -295,7 +295,7 @@ void EditorApp::RecordGizmo(smvk::CommandBuffer& cmd,
             else
                 cmd.BindRenderPipeline(
                     self->m_lineProgram,
-                    ::tour::DebugLine,
+                    ::tour::DebugLineLayout,
                     smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
                                         .writeEnable = false,
                                         .depthTestEnable = false},
