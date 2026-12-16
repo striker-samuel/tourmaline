@@ -521,20 +521,43 @@ void EditorApp::DrawAssetsPanel() {
     // guids the .tour folder view resolves through the assetdb. Tolerant
     // — an unreadable/unref'd tour presents as a plain openable file.
     auto tourBakeRefs = [](const std::string& tourAbs, std::vector<std::string>& out) {
-        tour::Doc td;
-        std::string terr;
-        if (!tour::LoadTour(tourAbs, td, terr))
+        // The bake guids live in the editorSettings block, which SaveTour
+        // writes LAST. Read the file tail instead of a full LoadTour: a
+        // multi-MB scene would otherwise parse every node command just to
+        // find these two guids. (A tour whose editorSettings block exceeds
+        // the tail degrades to "no bake refs", never a crash.)
+        std::ifstream f(tourAbs, std::ios::binary);
+        if (!f)
             return;
-        for (const auto& [k, v] : td.editorSettings) {
-            if (k != "bake.gicook.guid" && k != "bake.cubemap.guid")
-                continue;
-            std::string g = v;
-            // The tokenizer glues the statement ';' onto the last
-            // quoted -v token (see the tour tests); trim it.
-            while (!g.empty() && (g.back() == ';' || g.back() == ' ' || g.back() == '\r'))
-                g.pop_back();
-            if (!g.empty())
-                out.push_back(g);
+        f.seekg(0, std::ios::end);
+        const std::streamoff size = f.tellg();
+        if (size <= 0)
+            return;
+        constexpr std::streamoff kTail = 256 * 1024;
+        const std::streamoff from = size > kTail ? size - kTail : 0;
+        f.seekg(from, std::ios::beg);
+        std::string tail;
+        tail.resize(static_cast<size_t>(size - from));
+        f.read(tail.data(), static_cast<std::streamsize>(tail.size()));
+        // Each line is `editorSet -k "bake.*.guid" -v "<guid>;;;…"`: the
+        // guid is the value up to its first ';' (the value is ';'-padded).
+        for (const char* key : {"bake.gicook.guid", "bake.cubemap.guid"}) {
+            size_t pos = 0;
+            while ((pos = tail.find(key, pos)) != std::string::npos) {
+                const size_t v = tail.find("-v", pos);
+                if (v == std::string::npos)
+                    break;
+                const size_t q = tail.find('"', v + 2);
+                if (q == std::string::npos)
+                    break;
+                const size_t e = tail.find(';', q + 1);
+                if (e == std::string::npos)
+                    break;
+                const std::string guid = tail.substr(q + 1, e - q - 1);
+                if (!guid.empty() && guid.find('"') == std::string::npos)
+                    out.push_back(guid);
+                pos = e;
+            }
         }
     };
     // Entries: directories first, then files, both by name (skip
