@@ -739,7 +739,7 @@ struct PlacementDrawPrograms {
     }
     void Destroy() {
         program = smvk::ShaderProgram();
-        depthOnly = {};
+        depthOnly = smvk::ShaderProgram();
         vsModule = {};
         psModule = {};
     }
@@ -757,7 +757,7 @@ struct PlacementDrawPrograms {
         if (!any)
             return false;
         program = smvk::ShaderProgram();
-        depthOnly = {};
+        depthOnly = smvk::ShaderProgram();
         Ensure(ctx);
         return true;
     }
@@ -2398,7 +2398,7 @@ struct PlacementWorldRuntime {
         for (auto& set : shadowSets)
             set.Destroy(rg);
         shadowSets.clear();
-        shadowProgram = {};
+        shadowProgram = smvk::ShaderProgram();
         shadowModule = {};
         program.Destroy(rg);
         constraint.Destroy(rg);

@@ -77,7 +77,7 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
-    waterProgram = {};
+    waterProgram = smvk::ShaderProgram();
     waterVsModule = {};
     waterPsModule = {};
     program = ShaderProgram();
