@@ -14,6 +14,7 @@
 #include <iostream>
 
 #include "ktx.h"
+#include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 
 // Lives in tour (ENGINE-OWNED policy; the header carries the smvk
 // compat aliases). The RHI names it builds on are qualified here:
@@ -99,6 +100,11 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         return {};
     }
 
+    if (!IsKtx2Magic(static_cast<const uint8_t*>(payload), payloadSize)) {
+        std::cerr << "TextureStreamer: failed to decode " << debugName << " (bad magic)"
+                  << std::endl;
+        return {};
+    }
     ktxTexture2* ktxTex = nullptr;
     const KTX_error_code loadRes =
         ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(payload),
@@ -408,6 +414,11 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
     const bool texTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
     const auto traceT0 = std::chrono::steady_clock::now();
 
+    if (!IsKtx2Magic(static_cast<const uint8_t*>(e.payloadData), e.payloadSize)) {
+        std::cerr << "TextureStreamer: re-decode failed for " << e.name << " (bad magic)"
+                  << std::endl;
+        return false;
+    }
     ktxTexture2* ktxTex = nullptr;
     const KTX_error_code loadRes =
         ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(e.payloadData),
@@ -598,8 +609,7 @@ void TextureStreamer::Update(uint32_t frameIndex) {
     uint64_t total = residentTotal();
     if (total > config_.budgetBytes) {
         SMVK_PROFILE_STREAM("TexStreamer_Downgrades");
-        tour::FrameVector<Entry*> cands{
-            tour::LinearAllocatorSTL<Entry*>{&tour::FrameAllocator()}};
+        tour::FrameVector<Entry*> cands{tour::LinearAllocatorSTL<Entry*>{&tour::FrameAllocator()}};
         for (auto& [key, e] : entries_) {
             (void)key;
             if (e.errorPinned)

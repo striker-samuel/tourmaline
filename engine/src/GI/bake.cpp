@@ -13,8 +13,8 @@
 #include <map>
 #include <thread>
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/ktx_decode.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/thread_pool.h>
@@ -767,7 +767,7 @@ glm::vec3 GiTraceScene::TraceIrradiance(const glm::vec3& origin,
 std::optional<glm::vec3> GiAverageKtxTexel(std::span<const uint8_t> ktxBytes) {
     // Decode on the CPU (libktx), average a small mip in linear space:
     // baked albedo/emissive/metallic should include texture content.
-    if (ktxBytes.empty())
+    if (ktxBytes.empty() || !IsKtx2Magic(ktxBytes.data(), ktxBytes.size()))
         return std::nullopt;
     ktxTexture2* raw = nullptr;
     if (ktxTexture2_CreateFromMemory(reinterpret_cast<const ktx_uint8_t*>(ktxBytes.data()),
@@ -879,7 +879,8 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::TransformHierarchy
         if (node >= scene.globalTransform.size())
             continue;
         const ::tour::SceneLight* lp = lightAt(node, lit->light);
-        if (!lp || (!includeDynamic && (lp->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0))
+        if (!lp ||
+            (!includeDynamic && (lp->flags & ::tour::SceneLight::kSceneLightFlag_Static) == 0))
             continue; // runtime-only light: never baked
         const ::tour::SceneLight& L = *lp;
         const glm::mat4& G = scene.globalTransform[node];

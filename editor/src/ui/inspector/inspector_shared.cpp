@@ -41,6 +41,7 @@
 #include <imgui_internal.h>    // DockBuilder: initial workspace graph + user reset
 #include <stb_image.h>         // stbi_load (AssetSidecarThumb; impl in editor_branding)
 
+#include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 #include <ktx.h>
 
 #include <cmath>
@@ -106,7 +107,8 @@ const EditorApp::TexPreview& EditorApp::ResolveDiffusePreview(uint32_t matWorld)
         return pv;
     }
     ktxTexture2* raw = nullptr;
-    if (ktxTexture2_CreateFromMemory(src->data(),
+    if (!tour::IsKtx2Magic(src->data(), src->size()) ||
+        ktxTexture2_CreateFromMemory(src->data(),
                                      static_cast<ktx_size_t>(src->size()),
                                      KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
                                      &raw) != KTX_SUCCESS) {

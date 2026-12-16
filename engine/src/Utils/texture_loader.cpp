@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "ktx.h"
+#include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 
 namespace smvk {
 namespace {
@@ -62,6 +63,10 @@ Holder<TextureHandle> LoadKtxTextureMemory(ResourceManager& ctx,
                                            const ImageCreateInfo& imageCI) {
     if (data == nullptr || dataSize == 0) {
         std::cerr << "Failed to load KTX texture (empty payload): " << debugName << std::endl;
+        return {};
+    }
+    if (!tour::IsKtx2Magic(static_cast<const uint8_t*>(data), dataSize)) {
+        std::cerr << "Failed to decode KTX texture (bad magic): " << debugName << std::endl;
         return {};
     }
     ktxTexture2* ktxTex = nullptr;
@@ -286,6 +291,11 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
     auto runOne = [&](const KtxTailJob& job) {
         if (job.data == nullptr || job.dataSize == 0) {
             std::cerr << "Failed to load digest texture (empty payload): " << job.debugName
+                      << std::endl;
+            return Holder<TextureHandle>{};
+        }
+        if (!tour::IsKtx2Magic(static_cast<const uint8_t*>(job.data), job.dataSize)) {
+            std::cerr << "Failed to decode digest texture (bad magic): " << job.debugName
                       << std::endl;
             return Holder<TextureHandle>{};
         }

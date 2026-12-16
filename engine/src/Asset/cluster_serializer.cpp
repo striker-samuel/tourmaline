@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Asset/cluster_serializer.h>
-#include <Engine/Scene/static_export.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
+#include <Engine/Scene/static_export.h>
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +19,7 @@
 
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h>
+#include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/RHI/resource_manager.h>
@@ -113,7 +114,8 @@ struct TexCookResult {
 // Best-effort: parse/transcode failure reads conservative (alpha used).
 bool SourceAlphaAllOpaque(const std::vector<uint8_t>& src) {
     ktxTexture2* tex = nullptr;
-    if (ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(src.data()),
+    if (!tour::IsKtx2Magic(src.data(), src.size()) ||
+        ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(src.data()),
                                      static_cast<ktx_size_t>(src.size()),
                                      0,
                                      &tex) != KTX_SUCCESS ||
@@ -204,7 +206,8 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
     const uint8_t* embedBytes = src.data();
     size_t embedSize = src.size();
     ktxTexture2* ktxTex = nullptr;
-    if (ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(src.data()),
+    if (!tour::IsKtx2Magic(src.data(), src.size()) ||
+        ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(src.data()),
                                      static_cast<ktx_size_t>(src.size()),
                                      KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
                                      &ktxTex) != KTX_SUCCESS ||
@@ -303,19 +306,20 @@ TexCookResult CookTexturePayload(const TexCookJob& job) {
         ktxTexture2_Destroy(ktxTex);
         haveDigest = ::tour::BuildTextureDigest(meta, digestBytes);
     }
-    r.blob = haveDigest ? ::tour::BuildTexturePayloadV4(job.uri,
-                                                job.samp.magFilter,
-                                                job.samp.minFilter,
-                                                job.samp.wrapS,
-                                                job.samp.wrapT,
-                                                std::span<const uint8_t>(embedBytes, embedSize),
-                                                std::span<const uint8_t>(digestBytes))
-                        : ::tour::BuildTexturePayload(job.uri,
-                                              job.samp.magFilter,
-                                              job.samp.minFilter,
-                                              job.samp.wrapS,
-                                              job.samp.wrapT,
-                                              std::span<const uint8_t>(embedBytes, embedSize));
+    r.blob = haveDigest
+                 ? ::tour::BuildTexturePayloadV4(job.uri,
+                                                 job.samp.magFilter,
+                                                 job.samp.minFilter,
+                                                 job.samp.wrapS,
+                                                 job.samp.wrapT,
+                                                 std::span<const uint8_t>(embedBytes, embedSize),
+                                                 std::span<const uint8_t>(digestBytes))
+                 : ::tour::BuildTexturePayload(job.uri,
+                                               job.samp.magFilter,
+                                               job.samp.minFilter,
+                                               job.samp.wrapS,
+                                               job.samp.wrapT,
+                                               std::span<const uint8_t>(embedBytes, embedSize));
     r.digested = haveDigest;
     return r;
 }
@@ -714,7 +718,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     uri = "<cluster-local>#mesh." + std::to_string(h.index());
                 bvhUriByPoolIndex[bci].emplace(h.index(), uri);
                 const ::tour::MeshData* upload = bcluster.GetRetainedUpload(h);
-                const ::tour::StaticMesh* mesh = const_cast<::tour::WorldPage&>(bcluster).staticMeshes.get(h);
+                const ::tour::StaticMesh* mesh =
+                    const_cast<::tour::WorldPage&>(bcluster).staticMeshes.get(h);
                 if (!upload && !mesh)
                     continue; // stale pool entry: the mesh pass below fails loudly
                 BvhMeshAabb a;
@@ -760,7 +765,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             meshIdByUri[uri] = pakId;
             local.mesh[h.index()] = pakId;
 
-            const ::tour::StaticMesh* mesh = const_cast<::tour::WorldPage&>(cluster).staticMeshes.get(h);
+            const ::tour::StaticMesh* mesh =
+                const_cast<::tour::WorldPage&>(cluster).staticMeshes.get(h);
             if (!mesh)
                 return fail("stale mesh handle in pool");
             // Full vertex/index payloads only exist when the cluster was
@@ -768,8 +774,9 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // hold GPU-side allocations only and cannot be serialized.
             const ::tour::MeshData* upload = cluster.GetRetainedUpload(h);
             if (!upload)
-                return fail("no retained upload for mesh: " + uri +
-                            " (import with ::tour::WorldPage::SetRetainUploads(true) to cook paks)");
+                return fail(
+                    "no retained upload for mesh: " + uri +
+                    " (import with ::tour::WorldPage::SetRetainUploads(true) to cook paks)");
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
@@ -834,8 +841,10 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // policy.
             static_assert(sizeof(::tour::PackedVertexPosition) == 12,
                           "::tour::PackedVertexPosition layout changed");
-            static_assert(sizeof(::tour::PackedVertexShading) == 16, "::tour::PackedVertexShading layout changed");
-            static_assert(sizeof(::tour::PackedVertexLightmap) == 8, "::tour::PackedVertexLightmap layout changed");
+            static_assert(sizeof(::tour::PackedVertexShading) == 16,
+                          "::tour::PackedVertexShading layout changed");
+            static_assert(sizeof(::tour::PackedVertexLightmap) == 8,
+                          "::tour::PackedVertexLightmap layout changed");
             static_assert(sizeof(uint32_t) == 4, "index stream layout changed");
             std::vector<::tour::PackedVertexPosition> positions(upload->vertices.size());
             std::vector<::tour::PackedVertexShading> shading(upload->vertices.size());
@@ -851,7 +860,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // written below (+32) — blob.size() here is header + marker only.
             const uint64_t posOff = AlignUp16(blob.size() + 32);
             PutU64(blob, posOff);
-            const uint64_t shadeOff = posOff + positions.size() * sizeof(::tour::PackedVertexPosition);
+            const uint64_t shadeOff =
+                posOff + positions.size() * sizeof(::tour::PackedVertexPosition);
             PutU64(blob, shadeOff);
             // The OPTIONAL lightmap stream: its section exists only for
             // charted meshes (lmOff != 0); uncharted meshes store 0 and the
@@ -928,7 +938,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // fills it - GltfToSceneImporter::BuildSkinData).
             {
                 const ::tour::MeshData* up = cluster.GetRetainedUpload(h);
-                const std::vector<::tour::PackedSkinInfluences>& skin = up ? up->skin : kEmptySkinStream;
+                const std::vector<::tour::PackedSkinInfluences>& skin =
+                    up ? up->skin : kEmptySkinStream;
                 PutU32(blob, static_cast<uint32_t>(skin.size()));
                 if (!skin.empty())
                     blob.insert(blob.end(),
@@ -1012,7 +1023,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
-            static_assert(sizeof(::tour::MaterialValues) == 128, "::tour::MaterialValues layout changed");
+            static_assert(sizeof(::tour::MaterialValues) == 128,
+                          "::tour::MaterialValues layout changed");
             const uint8_t* mv = reinterpret_cast<const uint8_t*>(&mat->values);
             blob.insert(blob.end(), mv, mv + sizeof(::tour::MaterialValues));
             PutU32(blob, static_cast<uint32_t>(mat->shadingModel));
@@ -1096,8 +1108,10 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                 // Digested payloads stay uncompressed (tail-range direct
                 // addressing into the pak image); legacy payloads follow the
                 // writer's compression setting as before.
-                if (!writer.AddBlob(
-                        ::tour::PakAssetKind::Texture, res.filePart, std::move(res.blob), res.digested))
+                if (!writer.AddBlob(::tour::PakAssetKind::Texture,
+                                    res.filePart,
+                                    std::move(res.blob),
+                                    res.digested))
                     return fail("invalid texture path: " + res.filePart);
             }
         }
@@ -1290,10 +1304,11 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                                     std::to_string(row.node));
                     meshRows.push_back(&row);
                 }
-                std::sort(
-                    meshRows.begin(), meshRows.end(), [&](const ::tour::MeshRow* a, const ::tour::MeshRow* b) {
-                        return slotToDense[a->node] < slotToDense[b->node];
-                    });
+                std::sort(meshRows.begin(),
+                          meshRows.end(),
+                          [&](const ::tour::MeshRow* a, const ::tour::MeshRow* b) {
+                              return slotToDense[a->node] < slotToDense[b->node];
+                          });
                 PutU32(blob, static_cast<uint32_t>(meshRows.size()));
                 for (const ::tour::MeshRow* row : meshRows) {
                     const auto it = local.mesh.find(row->mesh);
@@ -1420,10 +1435,11 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                                     std::to_string(row.node));
                     lightRows.push_back(&row);
                 }
-                std::sort(
-                    lightRows.begin(), lightRows.end(), [&](const ::tour::LightRow* a, const ::tour::LightRow* b) {
-                        return slotToDense[a->node] < slotToDense[b->node];
-                    });
+                std::sort(lightRows.begin(),
+                          lightRows.end(),
+                          [&](const ::tour::LightRow* a, const ::tour::LightRow* b) {
+                              return slotToDense[a->node] < slotToDense[b->node];
+                          });
                 PutU32(blob, static_cast<uint32_t>(lightRows.size()));
                 for (const ::tour::LightRow* row : lightRows) {
                     const auto it = local.light.find(row->light);
@@ -1464,10 +1480,11 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                                     std::to_string(row.node));
                     camRows.push_back(&row);
                 }
-                std::sort(
-                    camRows.begin(), camRows.end(), [&](const ::tour::CameraRow* a, const ::tour::CameraRow* b) {
-                        return slotToDense[a->node] < slotToDense[b->node];
-                    });
+                std::sort(camRows.begin(),
+                          camRows.end(),
+                          [&](const ::tour::CameraRow* a, const ::tour::CameraRow* b) {
+                              return slotToDense[a->node] < slotToDense[b->node];
+                          });
                 PutU32(blob, static_cast<uint32_t>(camRows.size()));
                 for (const ::tour::CameraRow* row : camRows) {
                     const auto it = local.camera.find(row->camera);
@@ -1541,10 +1558,11 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                                     std::to_string(row.node));
                     decalRows.push_back(&row);
                 }
-                std::sort(
-                    decalRows.begin(), decalRows.end(), [&](const ::tour::DecalRow* a, const ::tour::DecalRow* b) {
-                        return slotToDense[a->node] < slotToDense[b->node];
-                    });
+                std::sort(decalRows.begin(),
+                          decalRows.end(),
+                          [&](const ::tour::DecalRow* a, const ::tour::DecalRow* b) {
+                              return slotToDense[a->node] < slotToDense[b->node];
+                          });
                 PutU32(blob, static_cast<uint32_t>(decalRows.size()));
                 for (const ::tour::DecalRow* row : decalRows) {
                     const auto it = local.decal.find(row->decal);
@@ -1730,7 +1748,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                 }
                 std::sort(assocRows.begin(),
                           assocRows.end(),
-                          [&slotToDense](const ::tour::SchemaAssocRow* a, const ::tour::SchemaAssocRow* b) {
+                          [&slotToDense](const ::tour::SchemaAssocRow* a,
+                                         const ::tour::SchemaAssocRow* b) {
                               return slotToDense[a->node] < slotToDense[b->node];
                           });
                 PutU32(blob, static_cast<uint32_t>(assocRows.size()));
@@ -1756,8 +1775,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             {
                 std::vector<const tour::AudioRoomRow*> roomRows;
                 roomRows.reserve(cluster.m_hierarchy.tables.audioRooms.size());
-                for (const tour::AudioRoomRow& row :
-                     cluster.m_hierarchy.tables.audioRooms) {
+                for (const tour::AudioRoomRow& row : cluster.m_hierarchy.tables.audioRooms) {
                     if (row.node >= slotToDense.size() || slotToDense[row.node] == UINT32_MAX)
                         return fail("scene audio-room row references"
                                     " retired node slot " +
@@ -1766,8 +1784,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                 }
                 std::sort(roomRows.begin(),
                           roomRows.end(),
-                          [&](const tour::AudioRoomRow* a,
-                              const tour::AudioRoomRow* b) {
+                          [&](const tour::AudioRoomRow* a, const tour::AudioRoomRow* b) {
                               return slotToDense[a->node] < slotToDense[b->node];
                           });
                 PutU32(blob, static_cast<uint32_t>(roomRows.size()));
@@ -1951,14 +1968,15 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                 std::vector<lb::Member> leafInputs;
                 leafInputs.reserve(bvhPrims.size());
                 for (const auto& p : bvhPrims)
-                    leafInputs.push_back({p.node, {{p.bounds.mn.x, p.bounds.mn.y, p.bounds.mn.z},
-                                                  {p.bounds.mx.x, p.bounds.mx.y, p.bounds.mx.z}}});
+                    leafInputs.push_back({p.node,
+                                          {{p.bounds.mn.x, p.bounds.mn.y, p.bounds.mn.z},
+                                           {p.bounds.mx.x, p.bounds.mx.y, p.bounds.mx.z}}});
                 lb::Data bakedLeaves;
                 if (lb::Build(leafInputs, nodeCount, stateHash, bakedLeaves)) {
                     auto leafBytes = lb::Pack(bakedLeaves);
-                    if (leafBytes.empty() ||
-                        !writer.AddBlob(::tour::PakAssetKind::Plan, lb::Path(SceneTocPath(ci, multi)),
-                                        std::move(leafBytes)))
+                    if (leafBytes.empty() || !writer.AddBlob(::tour::PakAssetKind::Plan,
+                                                             lb::Path(SceneTocPath(ci, multi)),
+                                                             std::move(leafBytes)))
                         return fail("static leaf bake serialize failed");
                 } else {
                     std::fprintf(stderr, "[LeafBake] invalid/oversized scene; runtime fallback\n");
@@ -2000,7 +2018,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                     PutF32(blob, rec.scale.z);
                 }
             }
-            if (!writer.AddBlob(::tour::PakAssetKind::Scene, SceneTocPath(ci, multi), std::move(blob)))
+            if (!writer.AddBlob(
+                    ::tour::PakAssetKind::Scene, SceneTocPath(ci, multi), std::move(blob)))
                 return fail("scene blob rejected");
             if (stats)
                 stats->nodes += nodeCount;
@@ -2069,7 +2088,9 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
     // a plan fails the AssetStore's family acquire loudly (a version
     // skew between the catalog and the cooked content - recook).
     if (!meshPlan.empty()) {
-        if (!writer.AddBlob(::tour::PakAssetKind::Plan, ::tour::kPakMeshPlanPath, ::tour::WriteMeshPlanBlob(meshPlan)))
+        if (!writer.AddBlob(::tour::PakAssetKind::Plan,
+                            ::tour::kPakMeshPlanPath,
+                            ::tour::WriteMeshPlanBlob(meshPlan)))
             return fail("mesh plan blob rejected");
     }
 
@@ -2135,16 +2156,17 @@ bool SerializeCluster(const ::tour::WorldPage& cluster,
 // SceneLinkMaps + ParseSceneBlob are declared in the header (the
 // GPU-less structure-only lane: ListPakScenes, tools, tests). The
 // definition below matches - external linkage, no defaults repeated.
-bool ParseSceneBlob(std::span<const uint8_t> payload,
-                    ::tour::TransformHierarchy& scene,
-                    std::string& nameOut,
-                    const SceneLinkMaps* maps,
-                    std::string& err,
-                    tour::Skeleton* skeletonOut,
-                    bool* hasSkeletonOut,
-                    bool wantNodeNames,
-                    CookedStaticBvhOut* cookedStaticBvhOut,
-                    std::vector<::tour::WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut) {
+bool ParseSceneBlob(
+    std::span<const uint8_t> payload,
+    ::tour::TransformHierarchy& scene,
+    std::string& nameOut,
+    const SceneLinkMaps* maps,
+    std::string& err,
+    tour::Skeleton* skeletonOut,
+    bool* hasSkeletonOut,
+    bool wantNodeNames,
+    CookedStaticBvhOut* cookedStaticBvhOut,
+    std::vector<::tour::WorldPage::HierarchyInstanceRecord>* hierarchyInstancesOut) {
     auto fail = [&](const std::string& msg) {
         err = msg;
         return false;
@@ -2165,8 +2187,7 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
     if (!c.ok || nodeCount == 0 || nodeCount > 16 * 1024 * 1024)
         return fail("bad scene node count");
     if (scene.nodeSlotBudget && nodeCount > scene.nodeSlotBudget)
-        tour::CrashNodeBudget(
-            "pak scene parse", nodeCount, scene.nodeSlotBudget);
+        tour::CrashNodeBudget("pak scene parse", nodeCount, scene.nodeSlotBudget);
     // Stash the recorded linkage first (single parse), then grow the
     // scene in index order with addNode (sibling order preserved), then
     // restore the recorded linkage verbatim as authoritative.
@@ -2231,7 +2252,8 @@ bool ParseSceneBlob(std::span<const uint8_t> payload,
         if (maps && maps->materials) {
             if (pakId >= maps->materials->size())
                 return fail("bad scene material mapping");
-            scene.tables.materials.push_back(::tour::MaterialRow{node, (*maps->materials)[pakId].index()});
+            scene.tables.materials.push_back(
+                ::tour::MaterialRow{node, (*maps->materials)[pakId].index()});
         }
     }
     const uint32_t namePairCount = c.u32();
@@ -2888,14 +2910,15 @@ namespace {
 // Scene blobs in index order ("#scene" first, then "#scene.N").
 std::vector<const ::tour::PakTocEntry*> OrderedSceneEntries(const ::tour::PakReader& reader) {
     auto sceneEntries = reader.BlobsOfKind(::tour::PakAssetKind::Scene);
-    std::sort(
-        sceneEntries.begin(), sceneEntries.end(), [](const ::tour::PakTocEntry* a, const ::tour::PakTocEntry* b) {
-            const uint32_t ia = SceneBlobIndex(a->path);
-            const uint32_t ib = SceneBlobIndex(b->path);
-            if (ia != ib)
-                return ia < ib;
-            return a->path < b->path;
-        });
+    std::sort(sceneEntries.begin(),
+              sceneEntries.end(),
+              [](const ::tour::PakTocEntry* a, const ::tour::PakTocEntry* b) {
+                  const uint32_t ia = SceneBlobIndex(a->path);
+                  const uint32_t ib = SceneBlobIndex(b->path);
+                  if (ia != ib)
+                      return ia < ib;
+                  return a->path < b->path;
+              });
     return sceneEntries;
 }
 
@@ -2917,7 +2940,8 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t kind = c.u32();
         const std::string name = c.str();
-        if (!c.ok || kind == 0 || kind > static_cast<uint32_t>(::tour::GiBinding::Kind::GiVolume) || name.empty() || name.size() > 512) {
+        if (!c.ok || kind == 0 || kind > static_cast<uint32_t>(::tour::GiBinding::Kind::GiVolume) ||
+            name.empty() || name.size() > 512) {
             err = "bad gi registry entry";
             return false;
         }
@@ -3284,7 +3308,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
 
         const ::tour::WorldPageMaterialHandle h = cluster->CreateMaterialFromValues(
             values,
-            shading <= 2 ? static_cast<::tour::ShadingModel>(shading) : ::tour::ShadingModel::DefaultLit,
+            shading <= 2 ? static_cast<::tour::ShadingModel>(shading)
+                         : ::tour::ShadingModel::DefaultLit,
             alpha <= 2 ? static_cast<::tour::AlphaMode>(alpha) : ::tour::AlphaMode::Opaque,
             cutoff,
             ds != 0,
@@ -3486,10 +3511,13 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         // the cooker stores mesh blobs uncompressed.
         if (e->flags & ::tour::PakEntryFlag_Lz4)
             return fail("mesh blob compressed (recook from zero): " + e->path);
-        const size_t posBytes = static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexPosition);
-        const size_t shadeBytes = static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexShading);
+        const size_t posBytes =
+            static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexPosition);
+        const size_t shadeBytes =
+            static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexShading);
         const size_t lmBytes =
-            lmOff != 0 ? static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexLightmap) : 0;
+            lmOff != 0 ? static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexLightmap)
+                       : 0;
         const size_t idxBytes = static_cast<size_t>(indexCount) * sizeof(uint32_t);
         if (posOff + posBytes > e->size || shadeOff + shadeBytes > e->size ||
             lmOff + lmBytes > e->size || idxOff + idxBytes > e->size)
@@ -3569,9 +3597,10 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             if (!c.ok || skinCount > 16 * 1024 * 1024 ||
                 c.off + uint64_t(skinCount) * sizeof(::tour::PackedSkinInfluences) > c.img.size())
                 return fail("corrupt mesh skin section: " + e->path);
-            skin.assign(reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off),
-                        reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off) +
-                            skinCount);
+            skin.assign(
+                reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off),
+                reinterpret_cast<const ::tour::PackedSkinInfluences*>(c.img.data() + c.off) +
+                    skinCount);
             c.off += size_t(skinCount) * sizeof(::tour::PackedSkinInfluences);
         }
         // Trailing impostor-proxy section (sparse, optional): present only

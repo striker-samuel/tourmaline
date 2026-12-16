@@ -25,6 +25,24 @@ struct DecodedRgba8 {
     std::vector<uint8_t> rgba; // width * height * 4, row-major
 };
 
+// Fail-closed KTX2 magic gate: every ktxTexture2_CreateFromMemory call MUST
+// run this first. libktx's memory stream reads the 12-byte identifier (and
+// the rest of the header) before it knows the buffer is short, so a
+// truncated or non-KTX2 blob can AV-read past the heap allocation inside
+// ktxMemStream_getdata (a real editor crash). The magic is the identity
+// (the repo's "magic is the version, fail-closed" data rule): no 12-byte
+// identifier, no parse.
+inline bool IsKtx2Magic(const uint8_t* data, size_t size) {
+    static constexpr uint8_t kKtx2Identifier[12] = {
+        0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A};
+    if (data == nullptr || size < sizeof(kKtx2Identifier))
+        return false;
+    for (size_t i = 0; i < sizeof(kKtx2Identifier); ++i)
+        if (data[i] != kKtx2Identifier[i])
+            return false;
+    return true;
+}
+
 // Decode a KTX2 payload to RGBA8 (mip 0, or the smallest mip whose width
 // fits maxDim — never upscale a small texture). Basis-supercompressed
 // payloads transcode to RGBA32 first. nullopt on decode failure / < 3

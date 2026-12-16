@@ -14,7 +14,7 @@ std::optional<DecodedRgba8> DecodeKtx2ToRgba8(std::span<const uint8_t> ktxBytes,
     // GiDecodeKtxTexelData): libktx CPU decode, Basis transcoded to RGBA32,
     // mip 0 or the smallest mip that fits maxDim. RGB is returned RAW (no
     // transfer conversion) — `srgb` reports the KTX2 transfer function.
-    if (ktxBytes.empty() || maxDim == 0)
+    if (ktxBytes.empty() || maxDim == 0 || !IsKtx2Magic(ktxBytes.data(), ktxBytes.size()))
         return std::nullopt;
     ktxTexture2* raw = nullptr;
     if (ktxTexture2_CreateFromMemory(reinterpret_cast<const ktx_uint8_t*>(ktxBytes.data()),
