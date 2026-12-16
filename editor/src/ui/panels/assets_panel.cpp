@@ -553,7 +553,7 @@ void EditorApp::DrawAssetsPanel() {
         bool dir = false;
         IconType icon{};
         bool gltf = false; // .gltf with a manifest: presents as folder
-        bool tour = false; // .tour with bake refs: presents as folder
+        bool tour = false; // is a .tour file (bake-refs check deferred to open)
         bool back = false; // the expanded view's ".." tile
         // Drag-drop payload kinds ("" = not draggable).
         bool dragMesh = false;
@@ -840,31 +840,11 @@ void EditorApp::DrawAssetsPanel() {
                     if (isGltf)
                         icon = IconType::Folder;
                 } else if (e == ".tour") {
-                    // With bake-asset refs (a cook ran —
-                    // RecordBakeAssetsFromCook) the tour presents as a
-                    // FOLDER of its bakes, mirroring the glTF-with-manifest
-                    // presentation; without refs it stays a plain openable
-                    // file (the legacy behavior).
-                    // Cache the bake-refs lookup: LoadTour parses the whole
-                    // .tour (multi-MB scene files), which must not run every
-                    // frame just to pick the folder-vs-file icon. Re-parse
-                    // only when the file's mtime changes.
-                    std::error_code mtec;
-                    const auto mt = fs::last_write_time(p, mtec);
-                    const uint64_t mtTicks = mtec ? 0u : uint64_t(mt.time_since_epoch().count());
-                    const std::string abs = p.generic_string();
-                    const auto refsIt = m_assetsTourHasRefs.find(abs);
-                    if (refsIt == m_assetsTourHasRefs.end() || refsIt->second.first != mtTicks) {
-                        std::vector<std::string> refs;
-                        tourBakeRefs(abs, refs);
-                        const bool has = std::any_of(refs.begin(), refs.end(), visibleBakeRef);
-                        m_assetsTourHasRefs[abs] = {mtTicks, has};
-                        isTour = has;
-                    } else {
-                        isTour = refsIt->second.second;
-                    }
-                    if (isTour)
-                        icon = IconType::Folder;
+                    // A .tour lists as a plain openable file. Its bake-refs
+                    // check would need a full LoadTour parse (multi-MB scene
+                    // files) just to pick a folder icon, so it is deferred to
+                    // the double-click handler below.
+                    isTour = true; // mark "is a .tour file", not "has bake refs"
                 } else if (e == ".geometry" || e == ".mesh")
                     dragMesh = true;
                 else if (e == ".material")
@@ -1121,12 +1101,19 @@ void EditorApp::DrawAssetsPanel() {
                     m_assetsExpandGltf = e.abs.Str();
                     clearAssetSelection();
                 } else if (e.tour) {
-                    // A .tour with bake refs: open the FOLDER (its bake
-                    // assets). The tour itself stays openable INSIDE (the
-                    // source tile's isOpenable branch below) and via the
-                    // header Open button.
-                    m_assetsExpandTour = e.abs.Str();
-                    clearAssetSelection();
+                    // Deferred bake-refs check: the listing never parses
+                    // tours, so resolve the clicked tour's bake refs now
+                    // (one LoadTour) to decide expand-vs-open.
+                    std::vector<std::string> refs;
+                    tourBakeRefs(e.abs.Str(), refs);
+                    if (std::any_of(refs.begin(), refs.end(), visibleBakeRef)) {
+                        m_assetsExpandTour = e.abs.Str();
+                        clearAssetSelection();
+                    } else if (!m_cookRunning) {
+                        OpenAnySceneFile(e.abs.Str());
+                    } else {
+                        Log("Assets: a cook is running - wait for it to finish.");
+                    }
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
                 } else if (isOpenable(e.abs.Str())) {

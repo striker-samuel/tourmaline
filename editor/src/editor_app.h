@@ -2582,13 +2582,6 @@ class EditorApp : public tour::App {
         int kind = 0;     // smvk::assets::AssetKind
     };
     std::vector<CachedAssetRow> m_assetsMetaCache;
-    // Cached "does this .tour have visible bake refs" determination. The
-    // directory listing calls LoadTour (a full tour parse) per .tour per
-    // frame just to pick the folder-vs-file icon; on a scenes folder with
-    // multi-MB .tour files that is the "opening a folder is slow" hitch.
-    // Keyed on path + mtime (uint64 ticks): LoadTour runs only when the
-    // file changes.
-    std::unordered_map<std::string, std::pair<uint64_t, bool>> m_assetsTourHasRefs;
     // ---- SVG icon set (editor/icons/*.svg, rasterized once) ----
     // nanosvg -> premultiplied RGBA8 textures, each registered as an
     // ImGui user texture (ImGui_ImplVulkan_AddTexture) so the asset
