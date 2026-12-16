@@ -216,8 +216,8 @@ enum class ViewMode : int {
     VertexColors = 4, // default_vertexcolor_debug: vertex colors (F6)
     Baked = 5,        // baked atlas irradiance (F8 — App's GI debug view)
     Meshlets = 6,     // meshdebug: flat per-meshlet colors (F3)
-    FlatUv0 = 7,      // UV EDITOR WINDOW channel: uvflat0, TEXCOORD0 + diffuse
-    FlatUv1 = 8,      // UV EDITOR WINDOW channel: uvflat1, atlas uv2 + lightmap
+    FlatUv0 = 7,      // UV preview channel: TEXCOORD0 + diffuse
+    FlatUv1 = 8,      // UV preview channel: atlas UVs + legacy lightmap output
     Cascades = 9,     // shadow cascade coverage (F4)
     Lods = 10,        // LOD index by color (F5)
     Pom = 11,         // parallax occlusion mapping (F11)
@@ -251,11 +251,6 @@ inline const char* ViewModeName(ViewMode m) {
     }
     return "?";
 }
-// Modes that need the lightmap atlas GPU layers (Baked F8, FlatUv1).
-inline bool ViewModeNeedsAtlas(ViewMode m) {
-    return m == ViewMode::Baked || m == ViewMode::FlatUv1;
-}
-
 // Second viewport (side-strip inset showing a UV debug view next to the
 // main view; F5 cycles). Skipped while the main view is itself a UV view.
 enum class SecondView : int {
@@ -338,12 +333,6 @@ inline const char* SelModeName(SelMode m) {
     }
     return "?";
 }
-// UV editor window channel test (FlatUv0/1 are NOT viewport modes — the
-// separate UV editor window owns both; see m_uvWinMode).
-inline bool IsFlatUvViewMode(ViewMode m) {
-    return m == ViewMode::FlatUv0 || m == ViewMode::FlatUv1;
-}
-
 // ---------------------------------------------------------------------------
 // vi-style MODAL operation. One ACTIVE mode interprets every key via its
 // own keymap (per-mode table first, global fallback; see editor_modal.cpp).
@@ -626,7 +615,7 @@ class EditorApp : public tour::App {
         ViewMode viewMode = ViewMode::Lit; // this panel's view
         ViewportRect rect;                 // computed every frame
         bool hovered = false;              // mouse inside this viewport
-        tour::FrameUniforms frame{};     // CPU copy (picking/gizmo math)
+        tour::FrameUniforms frame{};       // CPU copy (picking/gizmo math)
         glm::mat4 viewProj{1.0f};
         uint64_t frameAddr = 0; // this flight's frame-uniform slice
         // Locked look-through: scene camera node id this panel follows
@@ -714,18 +703,6 @@ class EditorApp : public tour::App {
     bool m_showSelRadial = false;       // Q radial popup request (mouse pos cached)
     ImVec2 m_selRadialPos{0.0f, 0.0f};
     bool m_inspectorCycle = true; // Up/Down arrows cycle the node selection
-    // UV editor window RETIRED (the Live view window replaced the canvas
-    // era; solid backgrounds everywhere — no transparent content
-    // regions). The members + plumbing below stay commented for a
-    // possible future re-enable (the flat-UV SHADERS were already
-    // commented out at their load site when this was retired).
-    // bool m_showUvEditor = false; // View menu toggle
-    // ViewMode m_uvWinMode = ViewMode::FlatUv0; // FlatUv0 = TEXCOORD0, FlatUv1 = uv2
-    // float m_uvWinZoom = 1.0f;
-    // glm::vec2 m_uvWinPan{ 0.0f, 0.0f };
-    // ImVec2 m_uvWinRectMin{ 0.0f, 0.0f }; // canvas rect (screen px, last DrawUI)
-    // ImVec2 m_uvWinRectMax{ 0.0f, 0.0f };
-    // bool m_uvWinHovered = false; // canvas hover (last DrawUI; F-reset gate)
     bool IsSelected(uint32_t node) const;
     void SetSelection(uint32_t node); // single
     void AddToSelection(uint32_t node);
@@ -784,26 +761,16 @@ class EditorApp : public tour::App {
                                         float mouseX,
                                         float mouseY,
                                         smvk::Extent2D extent) const;
-    // Flat-UV window pick RETIRED with the UV editor canvas.
-    // std::optional<SubHit> PickFlatUvWindow(float mouseX, float mouseY) const;
     void ApplySubSelection(const SubHit& h); // node + face/vert per m_selMode
     // Flat-UV NDC helpers (must match uvflat.vert.hlsli transform).
-    // Zoom/pan form (the UV window owns its nav state); the indexed
-    // shorthands below read the UV window state (single pane).
+    // Zoom/pan form shared by the inline UV preview and lightmap export.
     glm::vec2 UvToFlatNdc(glm::vec2 uv, float zoom, glm::vec2 pan) const;
-    glm::vec2 FlatNdcToUv(glm::vec2 ndc, float zoom, glm::vec2 pan) const;
-    // glm::vec2 UvToFlatNdc(glm::vec2 uv) const; // UV window nav (retired)
-    // glm::vec2 FlatNdcToUv(glm::vec2 ndc) const; // UV window nav (retired)
     //  Resolve the selected face/vertex UVs for highlight batches.
     bool SelectedFaceUvs(glm::vec2 outUv[3], ViewMode mode) const;
     bool SelectedVertUv(glm::vec2& outUv, ViewMode mode) const;
     // World-space positions for the 3D face/vertex highlight.
     bool SelectedFaceWorld(glm::vec3 outW[3]) const;
     bool SelectedVertWorld(glm::vec3& outW) const;
-    // UV editor window RETIRED (see the members' note above).
-    // void DrawUvEditorWindow();
-    // void RecordUvWindowPass(smvk::LogicalImageViewHandle swapView,
-    //	uint32_t flight);
     void DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex popup
     // Rubber-band state (window pixels, viewport-local rect in m_vpBox*).
     bool m_vpBoxDragging = false;
@@ -909,7 +876,6 @@ class EditorApp : public tour::App {
     // second row. Hides with the panels (m_uiMode); the combined
     // menu+toolbar offset feeds m_menuH so panels, splitters and the
     // viewport rects shift together.
-    int m_toolTab = 0; // RETIRED with the tool tabs (the one-bar toolbar carries every section)
     float DrawToolTabs(float top); // renders the toolbar; returns height
     void DrawOutliner();
     void DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet = nullptr);
@@ -1376,6 +1342,10 @@ class EditorApp : public tour::App {
     bool m_projectExportDirty = false;
     bool m_projectExportVisualMode = true;
     int m_projectExportSelectedPak = 0;
+    // Set true at every recipe-text mutation (Load/apply/Text-tab edits);
+    // DrawProjectExportWindow re-parses once per set and caches the parsed
+    // form for the Configure tab (the per-frame re-parse was waste).
+    bool m_projectExportPreviewDirty = true;
     char m_projectExportNewIncludeBuf[512]{};
     char m_projectExportNewDependsBuf[128]{};
     char m_projectExportNewPakBuf[128]{};
@@ -2028,15 +1998,14 @@ class EditorApp : public tour::App {
     // a local is undone). Called from Do/Undo/Redo/PushDone.
     void NoteLocalOverrideWritten(uint32_t node,
                                   tour::OverrideAttr attr); // rule drops ownership of node
-    void ReassertWideOverrides(uint32_t node);                    // reapply matching rules
+    void ReassertWideOverrides(uint32_t node);              // reapply matching rules
     // True revert: undoes + erases every local entry for node+attr, then
     // lets matching wide rules resume. The badge flips back to inherited
     // (or wide) because HasLocalOverride goes false.
     bool ClearLocalOverrides(uint32_t node, tour::OverrideAttr attr);
     // Last enabled rule of an attr matching the node name (later wins);
     // null when nothing wide applies (inspector evaluated-state badges).
-    const OverrideRule* LastWideRuleFor(tour::OverrideAttr attr,
-                                        const std::string& nodeName) const;
+    const OverrideRule* LastWideRuleFor(tour::OverrideAttr attr, const std::string& nodeName) const;
     void SaveOverridesToDoc(tour::Doc& doc) const;
     void LoadOverridesFromDoc(const tour::Doc& doc);
     void DrawOverridesPanel();                  // wide-rule editor tab
@@ -2128,8 +2097,8 @@ class EditorApp : public tour::App {
     // nodes once inlined, so overrides (local + wide regex) apply per
     // occurrence without touching the referenced asset.
     std::vector<tour::ReferenceCmd> m_references; // master tour list
-    std::vector<uint32_t> m_refPlaceholders;            // world ids, parallel
-    std::vector<int> m_refPhCluster;                    // cluster ids until the base maps
+    std::vector<uint32_t> m_refPlaceholders;      // world ids, parallel
+    std::vector<int> m_refPhCluster;              // cluster ids until the base maps
     // Material-asset POOL imports in creation order (see
     // tour::MaterialAssetCmd): asset-browser materials + the
     // editor-default seed, each minted into cluster 0's pool beyond the
@@ -2598,6 +2567,21 @@ class EditorApp : public tour::App {
     // the tour stays openable from the browser, nested inside its own
     // folder view). Empty = normal directory view.
     std::string m_assetsExpandTour;
+    // Cached collection-view derived-asset list. While a Meshes/Materials/
+    // Animations filter is active the browser would otherwise recursively
+    // scan the whole content tree for .gltf.meta and re-parse every
+    // manifest EVERY FRAME (O(tree) filesystem + parse — the large-project
+    // "everything slow" browser). Rebuilt only on a directory change or
+    // every kAssetMetaScanRefreshFrames (~2s), so new files still surface
+    // without the per-frame cost. Owned strings (NOT the frame arena).
+    std::string m_assetsMetaScanDir;    // directory the cache covers
+    uint64_t m_assetsMetaScanFrame = 0; // m_frameCounter when last rebuilt
+    struct CachedAssetRow {
+        std::string abs;  // derived asset absolute path
+        std::string name; // display name (manifest name, else file)
+        int kind = 0;     // smvk::assets::AssetKind
+    };
+    std::vector<CachedAssetRow> m_assetsMetaCache;
     // ---- SVG icon set (editor/icons/*.svg, rasterized once) ----
     // nanosvg -> premultiplied RGBA8 textures, each registered as an
     // ImGui user texture (ImGui_ImplVulkan_AddTexture) so the asset
@@ -3107,7 +3091,7 @@ class EditorApp : public tour::App {
         uint32_t depth = 0;      // octree emitting depth (grid = 0)
     };
     std::vector<CubemapDensityProbe> m_cubemapDensity; // prediction cache
-    tour::TriangleBvh m_cubemapDensityBvh;         // occlusion source (empty = no cull)
+    tour::TriangleBvh m_cubemapDensityBvh;             // occlusion source (empty = no cull)
     std::string m_cubemapDensityInfo;                  // one-line status for the GI panel
     std::string m_cubemapDensityScene;                 // scene stem the cache was built for
     void RefreshCubemapDensity();                      // rebuild BVH + placement from m_cook
@@ -3369,10 +3353,6 @@ class EditorApp : public tour::App {
     static void RecordTrianglePreview(smvk::CommandBuffer&,
                                       const smvk::FrameContext&,
                                       const smvk::PassData&);
-    // UV editor window line upload RETIRED with the canvas.
-    // smvk::Holder<smvk::BufferHandle> m_uvWinLines{};
-    // uint32_t m_uvWinLinesCap = 0;
-
     // ---- imgui ----
     tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
 

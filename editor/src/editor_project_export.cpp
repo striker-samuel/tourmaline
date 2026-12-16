@@ -25,6 +25,14 @@
 namespace editor {
 namespace {
 
+// Cached parse of the export recipe text. DrawProjectExportWindow needs
+// the parsed form (the Configure tab) every frame, but the recipe text
+// only changes on edit — a per-frame re-parse of a 64 KiB recipe is waste.
+// Rebuilt when m_projectExportPreviewDirty is set (every text mutation).
+smvk::project::ProjectRecipe g_exportPreview;
+smvk::project::RecipeDiagnostic g_exportPreviewError;
+bool g_exportPreviewParsed = false;
+
 bool RecipeNameValid(const std::string& filename) {
     namespace fs = std::filesystem;
     if (filename.empty() || filename.front() == '.' || filename.find('/') != std::string::npos ||
@@ -111,7 +119,6 @@ std::string WithBakeFlag(const std::string& source, const std::string& target, b
     return source + (source.empty() || source.back() == '\n' ? "" : "\n") + replacement + "\n";
 }
 
-
 // Patch a single directive within a recipe header or one [pak] section.
 // Edit only the selected line: unrecognized directives and comments remain intact.
 std::string WithRecipeDirective(const std::string& source,
@@ -142,16 +149,15 @@ std::string WithRecipeDirective(const std::string& source,
         const size_t nonspace = source.find_first_not_of(" \t", at);
         if (nonspace != std::string::npos && nonspace < stop &&
             (source.compare(nonspace, directive.size(), directive) == 0 ||
-             source.compare(nonspace, key.size(), key) == 0 &&
-                 nonspace + key.size() == stop)) {
+             source.compare(nonspace, key.size(), key) == 0 && nonspace + key.size() == stop)) {
             const size_t comment = source.find('#', nonspace + key.size());
             const std::string suffix = comment != std::string::npos && comment < stop
                                            ? " " + source.substr(comment, stop - comment)
                                            : "";
             const size_t removeEnd = eol == std::string::npos ? stop : eol + 1;
             const std::string replacement =
-                value.empty() ? "" : key + " " + value + suffix +
-                                         (eol == std::string::npos ? "" : "\n");
+                value.empty() ? ""
+                              : key + " " + value + suffix + (eol == std::string::npos ? "" : "\n");
             return source.substr(0, at) + replacement + source.substr(removeEnd);
         }
         if (eol == std::string::npos)
@@ -162,8 +168,7 @@ std::string WithRecipeDirective(const std::string& source,
         return source;
     const size_t insertAt = sectionEnd;
     const std::string prefix = insertAt > 0 && source[insertAt - 1] != '\n' ? "\n" : "";
-    return source.substr(0, insertAt) + prefix + key + " " + value + "\n" +
-           source.substr(insertAt);
+    return source.substr(0, insertAt) + prefix + key + " " + value + "\n" + source.substr(insertAt);
 }
 
 // Append repeated directives rather than replacing the first owned item.
@@ -177,8 +182,7 @@ std::string WithRecipeListItem(const std::string& source,
     const size_t next = source.find("[pak ", start + 1);
     const size_t insertAt = next == std::string::npos ? source.size() : next;
     const std::string prefix = insertAt > 0 && source[insertAt - 1] != '\n' ? "\n" : "";
-    return source.substr(0, insertAt) + prefix + key + " " + value + "\n" +
-           source.substr(insertAt);
+    return source.substr(0, insertAt) + prefix + key + " " + value + "\n" + source.substr(insertAt);
 }
 
 // Remove one repeated include/depends directive, without touching siblings.
@@ -218,8 +222,7 @@ std::string WithoutRecipePak(const std::string& source, const std::string& id) {
     if (start == std::string::npos)
         return source;
     const size_t next = source.find("[pak ", start + 1);
-    return source.substr(0, start) +
-           (next == std::string::npos ? "" : source.substr(next));
+    return source.substr(0, start) + (next == std::string::npos ? "" : source.substr(next));
 }
 
 std::string RecipeValue(const std::string& value) {
@@ -252,6 +255,7 @@ bool EditorApp::LoadProjectExportRecipe(const std::string& filename) {
         m_projectExportRecipeNameBuf, sizeof(m_projectExportRecipeNameBuf), "%s", filename.c_str());
     m_projectExportRecipeName = filename;
     m_projectExportDirty = false;
+    m_projectExportPreviewDirty = true;
     m_projectExportStatus = "Loaded " + filename;
     return true;
 }
@@ -276,6 +280,7 @@ void EditorApp::OpenProjectExportWindow() {
     m_projectExportDirty = false;
     m_projectExportRecipeText.fill('\0');
     m_showProjectExportWindow = true;
+    m_projectExportPreviewDirty = true;
     if (!m_projectExportRecipes.empty()) {
         const auto preferred = std::find(
             m_projectExportRecipes.begin(), m_projectExportRecipes.end(), "game.tourrecipe");
@@ -396,6 +401,7 @@ void EditorApp::DrawProjectExportWindow() {
         m_projectExportRecipeText.fill('\0');
         std::memcpy(m_projectExportRecipeText.data(), next.data(), next.size());
         m_projectExportDirty = true;
+        m_projectExportPreviewDirty = true;
     };
     const auto directiveInput = [&](const char* label,
                                     const char* id,
@@ -409,15 +415,21 @@ void EditorApp::DrawProjectExportWindow() {
         if (ImGui::InputText(label, buf, sizeof(buf))) {
             const std::string value(buf);
             if (allowEmpty || !value.empty())
-                apply(WithRecipeDirective(m_projectExportRecipeText.data(), pak, key,
+                apply(WithRecipeDirective(m_projectExportRecipeText.data(),
+                                          pak,
+                                          key,
                                           value.empty() ? "" : RecipeValue(value)));
         }
         ImGui::PopID();
     };
-    smvk::project::ProjectRecipe preview;
-    smvk::project::RecipeDiagnostic previewError;
-    const bool parsed = smvk::project::ParseProjectRecipeText(
-        m_projectExportRecipeText.data(), preview, previewError);
+    if (m_projectExportPreviewDirty) {
+        m_projectExportPreviewDirty = false;
+        g_exportPreviewParsed = smvk::project::ParseProjectRecipeText(
+            m_projectExportRecipeText.data(), g_exportPreview, g_exportPreviewError);
+    }
+    const smvk::project::ProjectRecipe& preview = g_exportPreview;
+    const smvk::project::RecipeDiagnostic& previewError = g_exportPreviewError;
+    const bool parsed = g_exportPreviewParsed;
 
     if (ImGui::BeginTabBar("##recipeViews")) {
         if (ImGui::BeginTabItem("Configure")) {
@@ -433,7 +445,8 @@ void EditorApp::DrawProjectExportWindow() {
                 ImGui::SeparatorText("Default baking");
                 auto bake = [&](const char* label, const char* key, bool on) {
                     if (ImGui::Checkbox(label, &on))
-                        apply(WithRecipeDirective(m_projectExportRecipeText.data(), "",
+                        apply(WithRecipeDirective(m_projectExportRecipeText.data(),
+                                                  "",
                                                   std::string("bake ") + key,
                                                   on ? "on" : "off"));
                 };
@@ -464,20 +477,23 @@ void EditorApp::DrawProjectExportWindow() {
                     directiveInput("Owned scene", "scene", pak.id, "scene", pak.scene, true);
                     bool transitive = pak.dependenciesTransitive;
                     if (ImGui::Checkbox("Transitive dependencies", &transitive))
-                        apply(WithRecipeDirective(m_projectExportRecipeText.data(), pak.id,
+                        apply(WithRecipeDirective(m_projectExportRecipeText.data(),
+                                                  pak.id,
                                                   "dependencies",
                                                   transitive ? "transitive" : "none"));
                     ImGui::TextDisabled("Per-package bake overrides");
-                    auto pakBake = [&](const char* label, const char* key,
+                    auto pakBake = [&](const char* label,
+                                       const char* key,
                                        const std::optional<bool>& overrideValue) {
-                        int selection = !overrideValue.has_value() ? 0 :
-                                        (*overrideValue ? 1 : 2);
+                        int selection = !overrideValue.has_value() ? 0 : (*overrideValue ? 1 : 2);
                         ImGui::PushID(key);
                         if (ImGui::Combo(label, &selection, "Inherit\0On\0Off\0")) {
-                            apply(WithRecipeDirective(
-                                m_projectExportRecipeText.data(), pak.id,
-                                std::string("bake ") + key,
-                                selection == 0 ? "" : selection == 1 ? "on" : "off"));
+                            apply(WithRecipeDirective(m_projectExportRecipeText.data(),
+                                                      pak.id,
+                                                      std::string("bake ") + key,
+                                                      selection == 0   ? ""
+                                                      : selection == 1 ? "on"
+                                                                       : "off"));
                         }
                         ImGui::PopID();
                     };
@@ -489,18 +505,20 @@ void EditorApp::DrawProjectExportWindow() {
                         ImGui::TextUnformatted(pak.includes[i].c_str());
                         ImGui::SameLine();
                         if (ImGui::SmallButton("Remove##include"))
-                            apply(WithoutRecipeListItem(m_projectExportRecipeText.data(),
-                                                        pak.id, "include", i));
+                            apply(WithoutRecipeListItem(
+                                m_projectExportRecipeText.data(), pak.id, "include", i));
                         ImGui::PopID();
                     }
-                    ImGui::InputTextWithHint("##newInclude", "content/models/**",
+                    ImGui::InputTextWithHint("##newInclude",
+                                             "content/models/**",
                                              m_projectExportNewIncludeBuf,
                                              sizeof(m_projectExportNewIncludeBuf));
                     ImGui::SameLine();
                     if (ImGui::Button("Add include") && m_projectExportNewIncludeBuf[0]) {
-                        apply(WithRecipeListItem(
-                            m_projectExportRecipeText.data(), pak.id, "include",
-                            RecipeValue(m_projectExportNewIncludeBuf)));
+                        apply(WithRecipeListItem(m_projectExportRecipeText.data(),
+                                                 pak.id,
+                                                 "include",
+                                                 RecipeValue(m_projectExportNewIncludeBuf)));
                         m_projectExportNewIncludeBuf[0] = '\0';
                     }
                     ImGui::TextDisabled("Depends on (pak IDs)");
@@ -509,18 +527,20 @@ void EditorApp::DrawProjectExportWindow() {
                         ImGui::TextUnformatted(pak.depends[i].c_str());
                         ImGui::SameLine();
                         if (ImGui::SmallButton("Remove##depends"))
-                            apply(WithoutRecipeListItem(m_projectExportRecipeText.data(),
-                                                        pak.id, "depends", i));
+                            apply(WithoutRecipeListItem(
+                                m_projectExportRecipeText.data(), pak.id, "depends", i));
                         ImGui::PopID();
                     }
-                    ImGui::InputTextWithHint("##newDepends", "shared",
+                    ImGui::InputTextWithHint("##newDepends",
+                                             "shared",
                                              m_projectExportNewDependsBuf,
                                              sizeof(m_projectExportNewDependsBuf));
                     ImGui::SameLine();
                     if (ImGui::Button("Add dependency") && m_projectExportNewDependsBuf[0]) {
-                        apply(WithRecipeListItem(
-                            m_projectExportRecipeText.data(), pak.id, "depends",
-                            RecipeValue(m_projectExportNewDependsBuf)));
+                        apply(WithRecipeListItem(m_projectExportRecipeText.data(),
+                                                 pak.id,
+                                                 "depends",
+                                                 RecipeValue(m_projectExportNewDependsBuf)));
                         m_projectExportNewDependsBuf[0] = '\0';
                     }
                     if (ImGui::Button("Remove package")) {
@@ -529,17 +549,20 @@ void EditorApp::DrawProjectExportWindow() {
                     }
                 }
                 ImGui::EndGroup();
-                ImGui::InputTextWithHint("##newPak", "new-package-id",
+                ImGui::InputTextWithHint("##newPak",
+                                         "new-package-id",
                                          m_projectExportNewPakBuf,
                                          sizeof(m_projectExportNewPakBuf));
                 ImGui::SameLine();
                 if (ImGui::Button("Add package") && m_projectExportNewPakBuf[0]) {
                     const std::string id(m_projectExportNewPakBuf);
-                    const bool safe = id.find_first_not_of(
-                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
-                                      std::string::npos;
+                    const bool safe =
+                        id.find_first_not_of(
+                            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+                        std::string::npos;
                     if (!safe || preview.FindPak(id))
-                        m_projectExportStatus = "Choose a unique package ID (letters, digits, - or _).";
+                        m_projectExportStatus =
+                            "Choose a unique package ID (letters, digits, - or _).";
                     else {
                         std::string next(m_projectExportRecipeText.data());
                         if (!next.empty() && next.back() != '\n')
@@ -556,16 +579,18 @@ void EditorApp::DrawProjectExportWindow() {
         }
         if (ImGui::BeginTabItem("Text")) {
             m_projectExportVisualMode = false;
-            ImGui::TextDisabled("Full .tourrecipe source. Comments and advanced directives are preserved.");
+            ImGui::TextDisabled(
+                "Full .tourrecipe source. Comments and advanced directives are preserved.");
             if (ImGui::InputTextMultiline("##tourrecipe",
                                           m_projectExportRecipeText.data(),
                                           m_projectExportRecipeText.size(),
                                           ImVec2(-1.0f, 310.0f),
-                                          ImGuiInputTextFlags_AllowTabInput))
+                                          ImGuiInputTextFlags_AllowTabInput)) {
                 m_projectExportDirty = true;
+                m_projectExportPreviewDirty = true;
+            }
             if (!parsed)
-                ImGui::TextWrapped("%s",
-                                   previewError.Format(m_projectExportRecipeNameBuf).c_str());
+                ImGui::TextWrapped("%s", previewError.Format(m_projectExportRecipeNameBuf).c_str());
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

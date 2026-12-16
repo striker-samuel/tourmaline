@@ -1008,9 +1008,8 @@ struct FrameUniforms {
     // active OBB count; the shader's loop bound is min(regCount, MAX_REG).
     // regEnabled flips the default_lit ambient between the OBB field and
     // the lightmap branch (which itself may be off). ----
-    // Offsets below are POST-lightmap-deprecation (#if 0 block above is
-    // compiled out): everything shifted 64 bytes down from the stale
-    // pre-deprecation comments.
+    // Offsets below are post-lightmap deprecation; the old atlas fields
+    // are not part of this reflected layout.
     uint64_t regObbs = 0;        // 784 SgRegularObbGpu array (56 B each)
     uint32_t regLayers[56] = {}; // 792 8 volumes x 7 layer slots
     uint32_t regCount = 0;       // 1016 active OBB count
@@ -1965,9 +1964,8 @@ class WorldRenderer : public IRenderer {
     //    per frame because it is the SAME object. The host must keep
     //    the world alive across every rendered frame (stop or relaunch
     //    the renderer before the world dies).
-    using WorldSource =
-        std::function<tour::LinearPtr<tour::World>(smvk::ResourceManager& ctx,
-                                                        smvk::OverlayVfs& contentVfs)>;
+    using WorldSource = std::function<tour::LinearPtr<tour::World>(smvk::ResourceManager& ctx,
+                                                                   smvk::OverlayVfs& contentVfs)>;
     void SetWorldSource(WorldSource source) {
         m_worldSource = std::move(source);
     }
@@ -2242,8 +2240,7 @@ class WorldRenderer : public IRenderer {
     // probe pre-mix, EVSM) are HOST-OWNED session state — the editor's
     // PushRenderQuality prefs, the App's panels/keys, the TOURMALINE_*
     // pins — and never scene content (see RenderQualityConfig).
-    void PushPostfxEnv(const ::tour::SceneRenderSettings& r,
-                       const tour::SceneEnv& env) {
+    void PushPostfxEnv(const ::tour::SceneRenderSettings& r, const tour::SceneEnv& env) {
         m_bloomEnabled = r.bloomEnabled;
         m_bloomIntensity = std::clamp(r.bloomIntensity, 0.0f, 2.0f);
         m_bloomThreshold = std::max(r.bloomThreshold, 0.0f);
@@ -3173,7 +3170,7 @@ class WorldRenderer : public IRenderer {
     uint64_t m_gpuScenePhysicalTopologyRevision = ~uint64_t(0);
     void RefreshGpuScenePhysicalIndexedRanges(bool nativeOnly = false);
     tour::LinearPtr<tour::World> m_worldOwned; // the source-moved form
-    tour::World* m_borrowedWorld = nullptr;         // the embedded-host form
+    tour::World* m_borrowedWorld = nullptr;    // the embedded-host form
 
     // (Camera drive + UI-mode switching moved to WorldRendererElement:
     // the element polls the input, accumulates the virtual cursor and
@@ -3509,7 +3506,9 @@ class WorldRenderer : public IRenderer {
     // from their world-space simplifier error projected to pixels at the
     // instance distance. Returns the LOD mesh (LOD0 fallback when disabled
     // or uncooked). `outLod` receives the selected index for stats.
-    tour::StaticMesh* LodMeshForNode(::tour::NodeId node, uint32_t worldMesh, uint32_t* outLod = nullptr);
+    tour::StaticMesh* LodMeshForNode(::tour::NodeId node,
+                                     uint32_t worldMesh,
+                                     uint32_t* outLod = nullptr);
     // Cheap LOD index for filter/direct split decisions (cached chains, no
     // mesh fetch). Returns 0 when LODs are disabled or uncooked.
     uint32_t LodIndexForNode(::tour::NodeId node, uint32_t worldMesh) const;
@@ -3947,8 +3946,7 @@ class WorldRenderer : public IRenderer {
         glm::vec4 boxMaxPad{0.0f};    // xyz = depth-fitted box max (world), w = pad
     };
     static_assert(sizeof(CubemapProbeGpu) == 64);
-    tour::ArenaFlatArray<CubemapProbeGpu>
-        m_cubemapProbes; // cached probe rows (<= 32 appended)
+    tour::ArenaFlatArray<CubemapProbeGpu> m_cubemapProbes; // cached probe rows (<= 32 appended)
     void LoadCubemaps();
     // ---- Cubemap probe streaming (distance residency) -----------------
     // LoadCubemaps used to upload EVERY manifest row up front (KTX decode
@@ -4259,7 +4257,8 @@ class WorldRenderer : public IRenderer {
                           const IRenderer::PushConstants& scenePC,
                           const GpuCascadeSubmission& sub,
                           const smvk::MSAASettings& msaa,
-                          uint32_t batchIndex = 0, uint32_t batchCount = 1);
+                          uint32_t batchIndex = 0,
+                          uint32_t batchCount = 1);
     static void HintGpuCascade(smvk::RenderPass& pass, const GpuCascadeSubmission& sub);
     struct ShadowCascadeFrame {
         IRenderer::PushConstants cascadePC{};
@@ -4406,9 +4405,9 @@ class WorldRenderer : public IRenderer {
     // Per-flight stats buffers + the readback plumbing (own ticket).
     smvk::Holder<smvk::BufferHandle> m_sdsmStatsBuffers[2]{};
     tour::ArenaFlatArray<uint8_t> m_pendingSdsmStats; // kSdsmStatsBytes; readback destination
-    uint64_t m_sdsmReadbackTicket = 0;                     // own 1-in-flight async ticket
-    uint32_t m_sdsmReadbackSlot = 0;                       // flight slot the ticket copies
-    bool m_sdsmStatsArmed = false;                         // the stats pass ran this frame
+    uint64_t m_sdsmReadbackTicket = 0;                // own 1-in-flight async ticket
+    uint32_t m_sdsmReadbackSlot = 0;                  // flight slot the ticket copies
+    bool m_sdsmStatsArmed = false;                    // the stats pass ran this frame
     bool EvsmActive() const {
         return m_evsmEnabled && m_viewportResources.evsmDir.Valid() &&
                m_viewportResources.evsmDir.ShadersValid() && m_viewportResources.evsmSpot.Valid() &&
@@ -4858,7 +4857,7 @@ class WorldRenderer : public IRenderer {
     bool m_regLoaded = false;
     bool m_regEnabled = false; // UI toggle (dynamic-object GI)
     struct RegVolume {
-        tour::SgRegularVolume volume;            // CPU mirror (OBB; coeffs freed)
+        tour::SgRegularVolume volume;                // CPU mirror (OBB; coeffs freed)
         smvk::Holder<smvk::TextureHandle> layers[7]; // RGBA16F 3D
         uint32_t layerSlots[7] = {};                 // bindless slots
     };

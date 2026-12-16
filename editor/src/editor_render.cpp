@@ -13,7 +13,7 @@
 // render RAW-LUX HDR into the shared preview HDR (m_sceneHdr) and one
 // engine-tonemapper layer per viewport rect resolves it to the LDR
 // swapchain (authored operator + manual exposure - the App's chain).
-// Baked + the UV editor window canvas keep their own Reinhard + gamma
+// Baked and flat-UV diagnostic views keep their own Reinhard + gamma
 // display mapping and write the swap directly. (The legacy Lit+Shadows
 // editor mode + its single-cascade shadow atlas are gone — the editor
 // passes render per-view-mode previews.)
@@ -245,13 +245,11 @@ bool EditorApp::EnsureBuffers(uint32_t flightCount) {
         m_context->CreateBuffer(sizeof(tour::FrameUniforms) * flightCount * kMaxViewports,
                                 smvk::BufferType_Uniform,
                                 "editor frames");
-    m_frameHotBuf =
-        m_context->CreateBuffer(sizeof(tour::FramePSHot) * flightCount * kMaxViewports,
-                                smvk::BufferType_Uniform,
-                                "editor frame hot");
-    m_insetFrameUniforms = m_context->CreateBuffer(sizeof(tour::FrameUniforms) * flightCount,
-                                                   smvk::BufferType_Uniform,
-                                                   "editor inset frame");
+    m_frameHotBuf = m_context->CreateBuffer(sizeof(tour::FramePSHot) * flightCount * kMaxViewports,
+                                            smvk::BufferType_Uniform,
+                                            "editor frame hot");
+    m_insetFrameUniforms = m_context->CreateBuffer(
+        sizeof(tour::FrameUniforms) * flightCount, smvk::BufferType_Uniform, "editor inset frame");
     m_materialsBuf =
         m_context->CreateBuffer(sizeof(tour::MaterialValues) * kMaxMaterials * flightCount,
                                 smvk::BufferType_Storage,
@@ -366,9 +364,8 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
         frame.evsmMode = 0;
         frame.decalCount = 0;
         // NOTE (lightmaps deprecated): FrameUniforms no longer carries the
-        // baked-irradiance atlas slots (see the #if 0 block in
-        // Engine/Renderer/WorldRenderer.h) — the editor's m_lmGpu upload
-        // path is retained, but nothing consumes it per-frame anymore.
+        // baked-irradiance atlas slots. The editor's m_lmGpu upload path is
+        // retained for lightmap tools, but nothing consumes it per-frame.
         frame.regEnabled = 0;
         frame.regCount = 0;
         frame.dsEnabled = 0;
@@ -513,8 +510,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
     UploadMaterials(flight);
 }
 
-void EditorApp::ApplyEnvToFrame(tour::FrameUniforms& frame,
-                                smvk::EnvironmentSettings& env) const {
+void EditorApp::ApplyEnvToFrame(tour::FrameUniforms& frame, smvk::EnvironmentSettings& env) const {
     const EditorEnv& e = CurrentEnv();
     // RAW lux in (see the file header + m_sceneHdr): the lit view runs
     // the App's HDR + tonemap display chain, so the env values are the
@@ -1144,8 +1140,7 @@ void EditorApp::DrawFlatUvNodes(smvk::CommandBuffer& cmd,
              c = m_world->m_hierarchy.hierarchy[c].nextSibling)
             stack.push_back(uint32_t(c));
     }
-    const smvk::VertexLayoutDesc& fmt =
-        HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    const smvk::VertexLayoutDesc& fmt = HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(prog,
@@ -1246,7 +1241,6 @@ void EditorApp::BuildFlatUvWires(std::vector<tour::DebugLineVertex>& outLines,
         }
     }
 }
-
 
 smvk::ShaderProgram& EditorApp::InsetProgram() {
     switch (m_secondView) {
@@ -1461,8 +1455,7 @@ void EditorApp::RecordInset(smvk::CommandBuffer& cmd,
     auto* self = static_cast<EditorApp*>(const_cast<void*>(pd.config));
     const InsetFrame& f = fc.rg->FrameData().Get<InsetFrame>(pd.frameSlot);
     smvk::ShaderProgram& prog = self->InsetProgram();
-    const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    const smvk::VertexLayoutDesc& fmt = self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     const smvk::DepthSettings depth{
@@ -1556,8 +1549,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
         return;
     }
     smvk::ShaderProgram& prog = self->MainProgram(mode);
-    const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    const smvk::VertexLayoutDesc& fmt = self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     const smvk::DepthSettings depth{
@@ -1972,8 +1964,7 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
     // color (App parity - the preview's tonemap layer applies the
     // same exposure, see PreviewExposure).
     const float meshletColorPreScale = 1.0f / PreviewExposure();
-    const smvk::VertexLayoutDesc& fmt =
-        HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    const smvk::VertexLayoutDesc& fmt = HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(m_meshDebugProgram,
@@ -2115,16 +2106,16 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const float lmy = float(m_input.getMouseY()) - vp.y;
     const bool inVp = (!m_uiMode || m_dockViewportVisible) && lmx >= 0.0f && lmy >= 0.0f &&
                       lmx < vp.w && lmy < vp.h;
-    const bool altNav =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
+    const bool altNav = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
+                        m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
     // An earlier viewport drag must not globally bypass ImGui mouse
     // capture: menus, popups and floating panels can overlap the stage.
     // Only the currently exposed/hovered viewport may accept scene
     // interaction when the UI is otherwise capturing the mouse.
     const bool uiEats =
         m_imgui && m_imgui->WantsCaptureMouse() && !(m_uiMode && m_dockViewportHovered && inVp);
-    const bool shiftHeld =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+    const bool shiftHeld = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     uint32_t insetXAbs = 0;
     const bool insetActive = SecondViewActive() && m_vpLayout == 0 &&
                              InsetStrip(m_viewports[0].rect, insetXAbs).width != 0;
@@ -2158,7 +2149,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     ResolveScatterDepthSample();
 
     // Viewports keep the mesh/face/vertex click + rubber-band box.
-    // Flat-UV picking lives in the UV editor window (ImGui mouse).
     // ---- terrain height painting --------------------------------------
     // Paint mode replaces the pointer press path entirely: no box select, no
     // gizmo grab, no picking. One stamp per click; drags stamp at
@@ -2319,8 +2309,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             auto it = m_terrainGroups.find(group);
             float tHit = 0.0f;
             if (group != UINT32_MAX && it != m_terrainGroups.end() &&
-                tour::TerrainRaycast(
-                    it->second.data.heights, rayOrigin, rayDir, 5000.0f, tHit)) {
+                tour::TerrainRaycast(it->second.data.heights, rayOrigin, rayDir, 5000.0f, tHit)) {
                 const glm::vec3 hit = rayOrigin + rayDir * tHit;
                 const glm::vec2 hitXZ(hit.x, hit.z);
                 const float spacing =
@@ -2600,8 +2589,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             SMVK_PROFILE_UI("Editor_UI");
             m_imgui->NewFrame(extent);
             DrawUI(extent);
-            // UV editor window canvas retired (see RecordUvWindowPass).
-            // RecordUvWindowPass(m_swapViews[fb.imageIndex], flight);
             // The docked live viewport now draws the inline target as a
             // normal ImGui::Image in its own Viewport window, just like
             // detached platform windows. Do not composite into the main

@@ -165,11 +165,12 @@ void EditorApp::UpdateModalInput() {
         return;
     if (m_selRadialOpen)
         return;
-    const bool ctrl =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
-    const bool shift =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
-    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
+    const bool ctrl = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
+                      m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
+    const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                       m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
+                     m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
 
     // ---- central key registry (modal_bindings.h: the single place) ----
     // Every binding lives here exactly once, with the modes it belongs
@@ -178,7 +179,12 @@ void EditorApp::UpdateModalInput() {
     // the validator flags those, and same-scope duplicates are errors).
     static const ModalBindingDef kModalBindings[] = {
         // LAYOUT: object-level editing (mirrors the old kLayout table).
-        {::tour::TOUR_KEY_W, 0, kScopeLayout, &EditorApp::ModalGizmoTranslate, "gizmo: translate", "W"},
+        {::tour::TOUR_KEY_W,
+         0,
+         kScopeLayout,
+         &EditorApp::ModalGizmoTranslate,
+         "gizmo: translate",
+         "W"},
         {::tour::TOUR_KEY_E, 0, kScopeLayout, &EditorApp::ModalGizmoRotate, "gizmo: rotate", "E"},
         {::tour::TOUR_KEY_R, 0, kScopeLayout, &EditorApp::ModalGizmoScale, "gizmo: scale", "R"},
         {::tour::TOUR_KEY_G, 0, kScopeLayout, &EditorApp::ModalGizmoCycle, "gizmo: cycle", "G"},
@@ -192,9 +198,19 @@ void EditorApp::UpdateModalInput() {
          &EditorApp::ModalSelRadial,
          "select: radial (Mesh/Face/Vertex)",
          "Q"},
-        {::tour::TOUR_KEY_Z, 0, kScopeLayout, &EditorApp::ModalWireframeToggle, "view: wireframe all", "Z"},
+        {::tour::TOUR_KEY_Z,
+         0,
+         kScopeLayout,
+         &EditorApp::ModalWireframeToggle,
+         "view: wireframe all",
+         "Z"},
         {::tour::TOUR_KEY_F, 0, kScopeLayout, &EditorApp::ModalFrameSel, "frame selection", "F"},
-        {::tour::TOUR_KEY_F, kModalShift, kScopeLayout, &EditorApp::ModalFrameAll, "frame all", "Shift+F"},
+        {::tour::TOUR_KEY_F,
+         kModalShift,
+         kScopeLayout,
+         &EditorApp::ModalFrameAll,
+         "frame all",
+         "Shift+F"},
         {::tour::TOUR_KEY_UP,
          0,
          kScopeLayout,
@@ -208,7 +224,12 @@ void EditorApp::UpdateModalInput() {
          "selection: next node",
          "Down"},
         // LIGHTING: sun/env + lightmap authoring (old kLighting table).
-        {::tour::TOUR_KEY_W, 0, kScopeLighting, &EditorApp::ModalGizmoTranslate, "gizmo: translate", "W"},
+        {::tour::TOUR_KEY_W,
+         0,
+         kScopeLighting,
+         &EditorApp::ModalGizmoTranslate,
+         "gizmo: translate",
+         "W"},
         {::tour::TOUR_KEY_E, 0, kScopeLighting, &EditorApp::ModalGizmoRotate, "gizmo: rotate", "E"},
         {::tour::TOUR_KEY_R, 0, kScopeLighting, &EditorApp::ModalGizmoScale, "gizmo: scale", "R"},
         {::tour::TOUR_KEY_G, 0, kScopeLighting, &EditorApp::ModalGizmoCycle, "gizmo: cycle", "G"},
@@ -219,14 +240,24 @@ void EditorApp::UpdateModalInput() {
          &EditorApp::ModalFrameAll,
          "frame all",
          "Shift+F"},
-        {::tour::TOUR_KEY_L, 0, kScopeGlobal, &EditorApp::ModalLightGizmosToggle, "light gizmos", "L"},
+        {::tour::TOUR_KEY_L,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalLightGizmosToggle,
+         "light gizmos",
+         "L"},
         {::tour::TOUR_KEY_J,
          0,
          kScopeGlobal,
          &EditorApp::ModalGiVolumePreviewCycle,
          "view: GI volumes (off/wire/solid)",
          "J"},
-        {::tour::TOUR_KEY_F8, 0, kScopeGlobal, &EditorApp::ModalViewBaked, "view: baked irradiance", "F8"},
+        {::tour::TOUR_KEY_F8,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalViewBaked,
+         "view: baked irradiance",
+         "F8"},
         {::tour::TOUR_KEY_F5,
          kModalShift,
          kScopeLighting,
@@ -271,9 +302,19 @@ void EditorApp::UpdateModalInput() {
          "."},
         // TEST: verify (old kTest table).
         {::tour::TOUR_KEY_C, 0, kScopeTest, &EditorApp::ModalCook, "cook to .pak", "C"},
-        {::tour::TOUR_KEY_T, 0, kScopeTest, &EditorApp::ModalTexModeCycle, "textures: residency mode", "T"},
+        {::tour::TOUR_KEY_T,
+         0,
+         kScopeTest,
+         &EditorApp::ModalTexModeCycle,
+         "textures: residency mode",
+         "T"},
         // PROFILE: stub (old kProfile table).
-        {::tour::TOUR_KEY_O, 0, kScopeProfile, &EditorApp::ModalProfileStub, "profile: placeholder", "O"},
+        {::tour::TOUR_KEY_O,
+         0,
+         kScopeProfile,
+         &EditorApp::ModalProfileStub,
+         "profile: placeholder",
+         "O"},
         // GLOBAL: mode switches, App-parity debug views (F1/F2/F3/F4/F5/
         // F6/F9/F10/F11 — the same keys the standalone App uses, wired
         // straight through to the editor passes), window toggles and
@@ -285,7 +326,12 @@ void EditorApp::UpdateModalInput() {
         {::tour::TOUR_KEY_4, 0, kScopeGlobal, &EditorApp::ModalModeProfile, "mode: PROFILE", "4"},
         {::tour::TOUR_KEY_F1, 0, kScopeGlobal, &EditorApp::ModalViewLit, "view: lit", "F1"},
         {::tour::TOUR_KEY_F2, 0, kScopeGlobal, &EditorApp::ModalViewUnlit, "view: unlit", "F2"},
-        {::tour::TOUR_KEY_F3, 0, kScopeGlobal, &EditorApp::ModalViewMeshlets, "view: meshlets", "F3"},
+        {::tour::TOUR_KEY_F3,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalViewMeshlets,
+         "view: meshlets",
+         "F3"},
         {::tour::TOUR_KEY_F4,
          0,
          kScopeGlobal,
@@ -300,8 +346,18 @@ void EditorApp::UpdateModalInput() {
          "view: vertex colors",
          "F6"},
         {::tour::TOUR_KEY_F9, 0, kScopeGlobal, &EditorApp::ModalViewUv0, "view: UV0", "F9"},
-        {::tour::TOUR_KEY_F10, 0, kScopeGlobal, &EditorApp::ModalViewLmUv, "view: UV1 (lightmap)", "F10"},
-        {::tour::TOUR_KEY_F11, 0, kScopeGlobal, &EditorApp::ModalViewPom, "view: parallax (POM)", "F11"},
+        {::tour::TOUR_KEY_F10,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalViewLmUv,
+         "view: UV1 (lightmap)",
+         "F10"},
+        {::tour::TOUR_KEY_F11,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalViewPom,
+         "view: parallax (POM)",
+         "F11"},
         // F12 is intentionally UNBOUND (a debugger breakpoint hotkey). The
         // frame-time histogram stays reachable via the View menu only
         // (ModalFrameHistogramToggle).
@@ -324,7 +380,12 @@ void EditorApp::UpdateModalInput() {
          "viewport: single/quad",
          "V"},
         {::tour::TOUR_KEY_I, 0, kScopeGlobal, &EditorApp::ModalUiToggle, "ui: panels on/off", "I"},
-        {::tour::TOUR_KEY_DELETE, 0, kScopeGlobal, &EditorApp::ModalDelete, "delete: selection", "Del"},
+        {::tour::TOUR_KEY_DELETE,
+         0,
+         kScopeGlobal,
+         &EditorApp::ModalDelete,
+         "delete: selection",
+         "Del"},
         {::tour::TOUR_KEY_D,
          kModalCtrl,
          kScopeGlobal,
@@ -369,7 +430,12 @@ void EditorApp::UpdateModalInput() {
          "redo",
          "Ctrl+Shift+Z"},
         {::tour::TOUR_KEY_Y, kModalCtrl, kScopeGlobal, &EditorApp::ModalRedo, "redo", "Ctrl+Y"},
-        {::tour::TOUR_KEY_S, kModalCtrl, kScopeGlobal, &EditorApp::ModalSave, "tour: save", "Ctrl+S"},
+        {::tour::TOUR_KEY_S,
+         kModalCtrl,
+         kScopeGlobal,
+         &EditorApp::ModalSave,
+         "tour: save",
+         "Ctrl+S"},
         {::tour::TOUR_KEY_S,
          kModalCtrl | kModalAlt,
          kScopeGlobal,
@@ -540,7 +606,8 @@ void EditorApp::ModalToggleVisibility() {
     int n = 0;
     int skippedRef = 0;
     for (uint32_t t : targets) {
-        if (t == UINT32_MAX || t >= m_world->m_hierarchy.hierarchy.size() || m_deletedNodes.contains(t))
+        if (t == UINT32_MAX || t >= m_world->m_hierarchy.hierarchy.size() ||
+            m_deletedNodes.contains(t))
             continue;
         if (IsRefPlaceholder(t)) {
             // Placeholder visibility is owned by the reference's
@@ -740,15 +807,7 @@ void EditorApp::ModalUnparentSelection() {
 }
 
 void EditorApp::ModalFrameSel() {
-    // UV editor window retired — F always frames the selection.
-    // if (m_showUvEditor && m_uvWinHovered) {
-    //	m_uvWinZoom = 1.0f;
-    //	m_uvWinPan = glm::vec2(0.0f);
-    //	Log("UV window reset (zoom 1, pan 0).");
-    //}
-    {
-        FrameSelection();
-    }
+    FrameSelection();
 }
 
 void EditorApp::ModalFrameAll() {

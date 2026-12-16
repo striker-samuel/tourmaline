@@ -133,32 +133,6 @@ uint CortaoComputeRayOcclusion(float offsetDither,
 
         float inverseSampleCount = 1.0 / float(CORTAO_SAMPLE_COUNT);
 
-#if 0
-			//WIP code for a new mathematically optimal sample pattern.
-			float minRadius = 1.41 / (1400.0 * 0.2);
-
-#if 1
-				float radius = minRadius * pow(1.0 / minRadius, (float(i) + offsetDither) * inverseSampleCount);
-				
-				float2 innerSpiral = float2(spiral * radius);
-				float2 outerSpiral = float2(spiral * radius);
-				
-				float sampleWeight = radius * sqrt(2.0 * log(1.0 / minRadius) * inverseSampleCount); //The square root of the percentage of the area of the circle that the sample can be placed in
-	
-				float sampleMipmap = log2(radius);
-#else
-				float innerRadius = minRadius * pow(1.0 / minRadius, (float(i) + 0.0) * inverseSampleCount);
-				float outerRadius = minRadius * pow(1.0 / minRadius, (float(i) + 1.0) * inverseSampleCount);
-	
-				float2 innerSpiral = float2(spiral * innerRadius);
-				float2 outerSpiral = float2(spiral * outerRadius);
-	
-				float sampleArea = outerRadius*outerRadius - innerRadius*innerRadius;
-				float sampleWeight = sqrt(sampleArea); //The square root of the percentage of the area of the circle that the sample can be placed in
-	
-				float sampleMipmap = log2(outerRadius);
-#endif
-#else
         // The skew is how much we suck the sample distribution into the center.
         float skew = 3.5;
 
@@ -182,8 +156,6 @@ uint CortaoComputeRayOcclusion(float offsetDither,
 
         // The mip level depends on how far away we are from the center.
         float sampleMipmap = log2(outerRadius);
-#endif
-
         // dynamic stuff from here on
 
         // Optimized lerp between the inner and outer sample positions based on a random dither

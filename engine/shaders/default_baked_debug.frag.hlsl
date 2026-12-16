@@ -65,19 +65,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
                          ditheredTransp, clipPos.xy))
         discard;
 
-    // Lobe-0 atlas amplitude (layer 0 rgb; .a is lobe-1 R, ignored) - Lightmaps deprecated.
-#if 0
-    FrameUniforms frame = pc.frameUniforms.Get();
-    float3 irr = textures[NonUniformResourceIndex(frame.lmLayers[0])]
-        .Sample(samplers[0], IN.lightmapUv).rgb;
-
-    // Baked values are HDR (lux-scale bounce); compress for LDR display.
-    float3 c = irr / (1.0f + max(irr, 0.0f));
-    c = pow(max(c, 0.0f), 1.0f / 2.2f);
-
-    OUT.outColor = float4(SanitizeHdr(c), 1.0f);
-#else
+    // Lightmap atlas sampling is retired; keep the debug view visibly empty.
     OUT.outColor = float4(0.0f, 0.0f, 0.0f, 1.0f);
-#endif
     return OUT;
 }

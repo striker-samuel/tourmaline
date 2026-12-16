@@ -391,13 +391,3 @@ int PinCurrentThreadToCore(int core);
 int LogicalCoreCount();
 
 } // namespace tour
-
-// COMPAT (the namespace/RHI boundary audit, todo item 8.4): the audio
-// subsystem is ENGINE-OWNED and lives in tour::audio; these smvk::
-// aliases keep the existing call sites compiling through the consumer
-// migration. RETIRE them as call sites move to tour::audio. (The
-// graph-era additions — AudioClipResolver, AudioInstance — carry NO
-// aliases: new surface is tour::-only from day one, never a new R7
-// row.)
-namespace smvk::audio {
-} // namespace smvk::audio

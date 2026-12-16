@@ -239,12 +239,12 @@ void EditorApp::DrawAssetsPanel() {
         // paths are intentionally separate from this source creation.
         if (ImGui::BeginMenu("New Procedural Shape")) {
             for (tour::ShapeKind kind : {tour::ShapeKind::Spline,
-                                                tour::ShapeKind::PointCloud,
-                                                tour::ShapeKind::Plane,
-                                                tour::ShapeKind::Box,
-                                                tour::ShapeKind::Sphere,
-                                                tour::ShapeKind::Cylinder,
-                                                tour::ShapeKind::Cone}) {
+                                         tour::ShapeKind::PointCloud,
+                                         tour::ShapeKind::Plane,
+                                         tour::ShapeKind::Box,
+                                         tour::ShapeKind::Sphere,
+                                         tour::ShapeKind::Cylinder,
+                                         tour::ShapeKind::Cone}) {
                 const char* name = tour::ShapeKindName(kind);
                 if (!ImGui::MenuItem(name))
                     continue;
@@ -651,37 +651,71 @@ void EditorApp::DrawAssetsPanel() {
             }
         };
     // Recursive .gltf.meta scan under the current directory (the
-    // collection views list every derived asset of the kind).
-    std::vector<std::string> gltfMetas;
-    if (m_assetsFilter != 0 || !expandGltf.empty()) {
-        std::vector<fs::path> stack{fs::path(m_assetsDir)};
-        while (!stack.empty()) {
-            const fs::path d = stack.back();
-            stack.pop_back();
-            std::error_code sec;
-            for (fs::directory_iterator it(d, sec), end; !sec && it != end; it.increment(sec)) {
-                if (sec)
-                    break;
-                std::error_code fec;
-                if (it->is_directory(fec) && !fec) {
-                    stack.push_back(it->path());
-                    continue;
+    // Meshes/Materials/Animations collection views list every derived
+    // asset of the kind). CACHED: the O(tree) filesystem walk + manifest
+    // parse must not run every frame while a filter is active (the
+    // large-project browser stalls). Rebuilt on a directory change or
+    // every kAssetMetaScanRefreshFrames (~2s at 60 fps) so new files
+    // still surface without a per-frame rescan.
+    if (m_assetsFilter >= 1 && m_assetsFilter <= 3) {
+        static constexpr uint64_t kAssetMetaScanRefreshFrames = 120;
+        if (m_assetsMetaScanDir != m_assetsDir ||
+            m_frameCounter >= m_assetsMetaScanFrame + kAssetMetaScanRefreshFrames) {
+            m_assetsMetaScanDir = m_assetsDir;
+            m_assetsMetaScanFrame = m_frameCounter;
+            m_assetsMetaCache.clear();
+            std::vector<fs::path> stack{fs::path(m_assetsDir)};
+            while (!stack.empty()) {
+                const fs::path d = stack.back();
+                stack.pop_back();
+                std::error_code sec;
+                for (fs::directory_iterator it(d, sec), end; !sec && it != end; it.increment(sec)) {
+                    if (sec)
+                        break;
+                    std::error_code fec;
+                    if (it->is_directory(fec) && !fec) {
+                        stack.push_back(it->path());
+                        continue;
+                    }
+                    if (!it->is_regular_file(fec) || fec)
+                        continue;
+                    const std::string n = it->path().filename().string();
+                    if (!(n.size() > 10 && n.compare(n.size() - 10, 10, ".gltf.meta") == 0))
+                        continue;
+                    const std::string meta = it->path().string();
+                    const std::string gltf = meta.substr(0, meta.size() - 5); // strip ".meta"
+                    smvk::assets::AssetManifest man;
+                    std::string merr;
+                    if (!smvk::assets::LoadAssetManifest(gltf, man, merr))
+                        continue;
+                    const std::string base = fs::path(gltf).parent_path().generic_string();
+                    for (const auto& e : man.entries) {
+                        CachedAssetRow row;
+                        row.abs = (fs::path(base) / e.file).generic_string();
+                        row.name = e.name.empty() ? e.file : e.name;
+                        row.kind = static_cast<int>(e.kind);
+                        m_assetsMetaCache.push_back(std::move(row));
+                    }
                 }
-                if (!it->is_regular_file(fec) || fec)
-                    continue;
-                const std::string n = it->path().filename().string();
-                if (n.size() > 10 && n.compare(n.size() - 10, 10, ".gltf.meta") == 0)
-                    gltfMetas.push_back(it->path().string());
             }
         }
     }
     if (m_assetsFilter != 0) {
         if (m_assetsFilter <= 3) {
             // Collection view: every derived asset of the kind under the
-            // current directory tree.
-            for (const std::string& meta : gltfMetas) {
-                const std::string gltf = meta.substr(0, meta.size() - 5); // strip ".meta"
-                manifestChildren(gltf, m_assetsFilter - 1, files);
+            // current directory tree (served from the cached scan above).
+            for (const CachedAssetRow& row : m_assetsMetaCache) {
+                if (row.kind != m_assetsFilter - 1)
+                    continue;
+                if (HideAssetBrowserFile(fs::path(row.abs)))
+                    continue;
+                Entry t{};
+                t.name = put(row.name);
+                t.abs = put(row.abs);
+                t.icon = iconForAsset(static_cast<smvk::assets::AssetKind>(row.kind));
+                t.dragMesh = (row.kind == static_cast<int>(smvk::assets::AssetKind::Geometry));
+                t.dragMaterial = (row.kind == static_cast<int>(smvk::assets::AssetKind::Material));
+                files.push_back(std::move(t));
             }
         } else {
             // Visible bake/cook collections (GI bakes / lightmap cooks /

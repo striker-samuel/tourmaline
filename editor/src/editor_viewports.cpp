@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Editor viewports: multisection state + rubber-band box select +
-// viewport chrome (borders, camera combos, box rectangle) drawn with
+// viewport chrome (borders and box rectangle) drawn with
 // ImGui over the rendered viewports.
 
 #include "editor_app.h"
@@ -175,8 +175,8 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     out.pen = pen.inProximity;
     out.eraser = out.pen && pen.eraser;
     out.pressure = out.pen ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
-    out.pressed =
-        out.pen ? m_input.isPenPressed() : m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT);
+    out.pressed = out.pen ? m_input.isPenPressed()
+                          : m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT);
     out.held = out.pen ? pen.down : m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT);
     out.released = m_input.isPenReleased() ||
                    (!out.pen && m_input.isMouseButtonReleased(::tour::TOUR_MOUSE_BUTTON_LEFT));
@@ -645,16 +645,14 @@ void EditorApp::DrawViewportChrome() {
                     field = &it->second.data.heights;
             }
             float t = 0;
-            if (m_paintScatter &&
-                m_placement.preview.domainKind == tour::DomainKind::MeshSurface &&
+            if (m_paintScatter && m_placement.preview.domainKind == tour::DomainKind::MeshSurface &&
                 m_scatterScreenPointValid && m_scatterScreenPointViewport == index) {
                 center = m_scatterScreenPoint;
                 found = true;
             } else if (field && tour::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
                 center = origin + dir * t;
                 found = true;
-            } else if (m_paintScatter &&
-                       m_placement.preview.domainKind == tour::DomainKind::Grid &&
+            } else if (m_paintScatter && m_placement.preview.domainKind == tour::DomainKind::Grid &&
                        std::fabs(dir.y) > 1e-5f) {
                 const float h = m_placement.preview.domainKind == tour::DomainKind::Grid
                                     ? m_placement.preview.grid.origin.y
@@ -719,129 +717,6 @@ void EditorApp::DrawViewportChrome() {
                     1.5f);
         dl->PopClipRect();
     }
-    //// Per-viewport camera picker + VIEW TYPE chip (UV views are panel
-    //// types: any panel can show UV0/UV1/lightmap debug like a camera
-    //// view). Top-left inside each rect.
-    // for (int i = 0; i < count; ++i) {
-    //	EditorViewport& vp = m_viewports[i];
-    //	ImGui::SetNextWindowPos(
-    //		OverlayScreenPx(vp.rect.x + 8.0f, vp.rect.y + 8.0f), ImGuiCond_Always);
-    //	ImGui::SetNextWindowBgAlpha(1.0f);
-    //	ImGui::PushID(i);
-    //	char label[32];
-    //	std::snprintf(label, sizeof(label), "##vpchip%d", i);
-    //	if (ImGui::Begin(label, nullptr,
-    //		ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-    //		ImGuiWindowFlags_NoSavedSettings |
-    //		ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoMove |
-    //		ImGuiWindowFlags_NoNav)) {
-    //		// Camera combo: free orbit cameras, or a locked look-through
-    //		// binding to a scene camera node (viewport follows the node
-    //		// until released back to an orbit camera).
-    //		std::string bindLabel;
-    //		bool bound = false;
-    //		uint32_t boundNode = UINT32_MAX;
-    //		if (vp.boundNode >= 0 && m_world
-    //			&& FindNodeCamera(uint32_t(vp.boundNode)) != nullptr) {
-    //			bound = true;
-    //			boundNode = uint32_t(vp.boundNode);
-    //			bindLabel = "Cam: "
-    //				+ ::tour::getNodeName(m_world->scene, int(boundNode));
-    //		}
-    //		else {
-    //			bindLabel = m_editorCams[vp.camIdx].name;
-    //		}
-    //		if (ImGui::BeginCombo("##cam", bindLabel.c_str())) {
-    //			for (size_t c = 0; c < m_editorCams.size(); ++c)
-    //				if (ImGui::Selectable(m_editorCams[c].name.c_str(),
-    //						!bound && int(c) == vp.camIdx)) {
-    //					vp.camIdx = int(c);
-    //					vp.boundNode = -1;
-    //				}
-    //			// Scene cameras (hierarchy order, stable list).
-    //			if (m_world && !m_world->scene.tables.cameras.empty()) {
-    //				ImGui::Separator();
-    //				std::vector<uint32_t> camNodes;
-    //				for (const ::tour::CameraRow& _row : m_world->scene.tables.cameras) {
-    //				const ::tour::NodeId n = _row.node; (void)ci;
-    //					(void)ci;
-    //					if (n < m_world->scene.hierarchy.size()
-    //						&& !m_deletedNodes.contains(n))
-    //						camNodes.push_back(n);
-    //				}
-    //				std::sort(camNodes.begin(), camNodes.end());
-    //				for (uint32_t n : camNodes) {
-    //					const std::string item = "Cam: "
-    //						+ ::tour::getNodeName(m_world->scene, int(n));
-    //					if (ImGui::Selectable(item.c_str(),
-    //							bound && boundNode == n)) {
-    //						vp.boundNode = int(n);
-    //						Log("Viewport " + std::to_string(i)
-    //							+ " look-through: '"
-    //							+ ::tour::getNodeName(m_world->scene, int(n))
-    //							+ "' (#" + std::to_string(n) + ").");
-    //					}
-    //				}
-    //			}
-    //			else {
-    //				ImGui::TextDisabled("no scene cameras (Create > Camera)");
-    //			}
-    //			ImGui::EndCombo();
-    //		}
-    //		if (ImGui::IsItemHovered())
-    //			ImGui::SetTooltip(bound
-    //				? "Locked look-through: viewport follows the camera "
-    //				  "node (orbit nav parked; move the node instead). "
-    //				  "Pick an orbit camera to release."
-    //				: "Free orbit. Bind a scene camera node for locked "
-    //				  "look-through.");
-    //		if (bound) {
-    //			ImGui::SameLine();
-    //			ImGui::TextDisabled("[locked]");
-    //		}
-    //		ImGui::SameLine();
-    //		// View type combo (this panel's shading/debug view). Flat UV
-    //		// panes are not viewports anymore (separate UV editor
-    //		// window) — 3D modes only here.
-    //		if (ImGui::BeginCombo("##view", ViewModeName(vp.viewMode))) {
-    //			for (int m = 0; m <= int(ViewMode::Pom); ++m) {
-    //				const ViewMode vm = ViewMode(m);
-    //				if (vm == ViewMode::FlatUv0 || vm == ViewMode::FlatUv1)
-    //					continue;
-    //				// Atlas views need the loaded lightmap GPU layers.
-    //				if (ViewModeNeedsAtlas(vm) && !m_lmGpu)
-    //					continue;
-    //				if (ImGui::Selectable(ViewModeName(vm),
-    //						int(vp.viewMode) == m)) {
-    //					vp.viewMode = vm;
-    //					if (vp.viewMode == ViewMode::Meshlets &&
-    //						!m_meshletDebugHasData && !EnsureMeshletDebug())
-    //						Log("Meshlet view: no cooked meshlets in this "
-    //							"scene; meshes show as flat fallbacks.");
-    //				}
-    //			}
-    //			ImGui::EndCombo();
-    //		}
-    //		ImGui::SameLine();
-    //		// Selection-mode combo (Mesh/Face/Vertex highlight, Q radial).
-    //		if (ImGui::BeginCombo("##selmode", SelModeName(m_selMode))) {
-    //			for (int m = 0; m <= int(SelMode::Vertex); ++m) {
-    //				if (ImGui::Selectable(SelModeName(SelMode(m)),
-    //						int(m_selMode) == m)) {
-    //					m_selMode = SelMode(m);
-    //					ClearSubSelection();
-    //					Log(std::string("Selection mode: ") +
-    //						SelModeName(m_selMode) + " (highlight only).");
-    //				}
-    //			}
-    //			ImGui::EndCombo();
-    //		}
-    //		if (ImGui::IsItemHovered())
-    //			ImGui::SetTooltip("Q opens the selection radial.");
-    //	}
-    //	ImGui::End();
-    //	ImGui::PopID();
-    // }
     //  Convex GI volume preview (LIGHTING 'V': off/wireframe/solid).
     DrawGiVolumePreviewOverlay();
     DrawCaptureBallOverlay();
@@ -1483,6 +1358,6 @@ void EditorApp::DrawCaptureBallOverlay() {
     }
 }
 
-       // the canvas era — solid backgrounds everywhere now)
+// the canvas era — solid backgrounds everywhere now)
 
 } // namespace editor

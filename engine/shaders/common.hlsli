@@ -825,21 +825,6 @@ struct FrameUniforms
     GPU_PTR_READ(ForwardPlusDecalTileIndexBuffer) decalTileIndices; // 768
 uint decalCount;                                         // 776 0 = decals off
     uint decalMaxPerTile;                                    // 780 list stride
-#if 0 // Lightmaps deprecated - SG 2D lightmaps (STATIC geometry; Engine/GI/lightmap.h).
-    // The atlas layers ride the bindless Texture2D array; the atlas-space
-    // UVs are COOKED into the mesh's texCoord2 and the lobe count rides
-    // the draw ring — no chunk buffer exists. Static/dynamic separation:
-    // draws flagged with a lobe count sample the atlas; everything else
-    // (dynamic objects) samples the regular 3D probe grids below or the
-    // fallback ambient. lmLayerKind selects the GPU layout: 0 = the
-    // classic 9 RGBA16F stream layers (half h = lobe*3 + channel ->
-    // layer h/4), 1 = BC6H one-texture-per-lobe (12 slots, texture l =
-    // lobe l, .rgb = the amplitude). ----
-    uint lmLayers[12];                                       // 784 atlas bindless slots
-    uint lmEnabled;                                          // 832 1 = lightmap branch active
-    uint lmLayerKind;                                        // 836 0 = RGBA16F stream, 1 = BC6H per-lobe
-    uint2 lmPad;                                              // 840 (align regObbs to 8)
-#endif
     // ---- SG regular 3D probe volumes (DYNAMIC objects; Ready-at-Dawn
     // grids, Engine/GI/regular_volume.h). Hand-placed artist OBBs with
     // density params, baked per volume; 7 RGBA16F 3D textures each,

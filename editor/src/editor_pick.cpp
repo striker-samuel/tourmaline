@@ -12,16 +12,12 @@
 
 #include "editor_app.h"
 
-#include <algorithm>
-#include <cfloat>
-#include <cmath>
-#include <unordered_set>
-
-#include <glm/gtc/type_ptr.hpp>
-
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Scene/spatial_volume.h> // the shared OBB decode (audio rooms)
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
 
 namespace editor {
 namespace {
@@ -103,21 +99,6 @@ glm::vec2 EditorApp::UvToFlatNdc(glm::vec2 uv, float zoom, glm::vec2 pan) const 
     const glm::vec2 t = (uv - glm::vec2(0.5f)) * z + glm::vec2(0.5f) + pan;
     return t * 2.0f - glm::vec2(1.0f);
 }
-
-glm::vec2 EditorApp::FlatNdcToUv(glm::vec2 ndc, float zoom, glm::vec2 pan) const {
-    const float z = (zoom > 1e-6f) ? zoom : 1.0f;
-    const glm::vec2 t = (ndc + glm::vec2(1.0f)) * 0.5f;
-    return (t - glm::vec2(0.5f) - pan) / z + glm::vec2(0.5f);
-}
-
-// UV-window indexed shorthands RETIRED with the canvas (they read the
-// commented m_uvWinZoom/m_uvWinPan nav state).
-// glm::vec2 EditorApp::UvToFlatNdc(glm::vec2 uv) const {
-//	return UvToFlatNdc(uv, m_uvWinZoom, m_uvWinPan);
-//}
-// glm::vec2 EditorApp::FlatNdcToUv(glm::vec2 ndc) const {
-//	return FlatNdcToUv(ndc, m_uvWinZoom, m_uvWinPan);
-//}
 
 glm::vec3 EditorApp::MouseRay(float mouseX,
                               float mouseY,
@@ -488,7 +469,6 @@ std::optional<EditorApp::SubHit> EditorApp::PickSubObject(int vpIdx,
         return std::nullopt;
     return best;
 }
-
 
 void EditorApp::ApplySubSelection(const SubHit& h) {
     if (h.node == UINT32_MAX)

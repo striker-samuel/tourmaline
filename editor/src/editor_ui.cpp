@@ -1264,10 +1264,6 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // Viewport chrome overlays the image; presentation aspect is 4:3.
     DrawLiveViewStage();
     DrawVerbToast();
-    // UV editor window retired (the Live view window replaced the
-    // canvas era; solid backgrounds everywhere now — no transparent
-    // content regions). See editor_viewports.cpp's DrawUvEditorWindow.
-    // DrawUvEditorWindow(); // floating UV editor (View menu; canvas via GPU)
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
@@ -2499,9 +2495,6 @@ void EditorApp::DrawMenuBar() {
         }
         if (ImGui::MenuItem("Workspace panels", "I", m_uiMode))
             ModalUiToggle();
-        // UV editor window retired (see the DrawUvEditorWindow note).
-        // if (ImGui::MenuItem("UV editor window", nullptr, m_showUvEditor))
-        //	m_showUvEditor = !m_showUvEditor;
         if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))
             m_showCookWindow = !m_showCookWindow;
         ImGui::EndMenu();
