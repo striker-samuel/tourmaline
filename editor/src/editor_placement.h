@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -191,6 +192,24 @@ int64_t GetAttrI(const PNode& n, const char* name);
 void SetAttrI(PNode& n, const char* name, int64_t v);
 const std::string& GetAttrS(const PNode& n, const char* name);
 void SetAttrS(PNode& n, const char* name, const std::string& v);
+// Typed authoring values. Compound edits validate all components before
+// touching storage. Missing slots read their declared defaults.
+using Float2 = std::array<float, 2>;
+using Float3 = std::array<float, 3>;
+using Int2 = std::array<int, 2>;
+using KnobValue = std::variant<float, Float2, Float3, Int2>;
+std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name);
+bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value);
+
+template <typename T>
+std::optional<T> ReadKnobAs(const PNode& node, const std::string& name) {
+    auto value = ReadKnob(node, name);
+    if (value)
+        if (const auto* typed = std::get_if<T>(&*value))
+            return *typed;
+    return std::nullopt;
+}
+
 // Default scaffold: Grid -> Density -> Accept -> Layer plus Prototypes,
 // Transform, Spacing pre-wired. A new graph compiles and previews
 // immediately.

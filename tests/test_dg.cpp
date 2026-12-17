@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #include "editor_dg.h"
@@ -273,7 +274,29 @@ void TestKnobSchemas() {
     }
 }
 
+void TestTypedKnobs() {
+    using namespace placement;
+    PNode n;
+    n.kind = NodeKind::Grid;
+    Check(ReadKnobAs<Int2>(n, "cells") == Int2{8, 8}, "knob.defaults");
+    Check(!ReadKnobAs<Float2>(n, "cells") && !ReadKnob(n, "domain"), "knob.type-check");
+    Check(WriteKnob(n, "cells", Int2{4, 16}) &&
+              ReadKnobAs<Float2>(n, "extent") == Float2{64, 64},
+          "knob.short-record");
+    const auto before = n.f;
+    Check(!WriteKnob(n, "cells", Int2{3, 65}) && !WriteKnob(n, "cells", Float2{3, 4}) &&
+              !WriteKnob(n, "origin", Float3{1, 2, std::numeric_limits<float>::infinity()}) &&
+              n.f == before,
+          "knob.atomic-rejection");
+    PNode back;
+    Check(ParseNode(SerializeNode(n), back) && ReadKnobAs<Int2>(back, "cells") == Int2{4, 16},
+          "knob.roundtrip");
+    SetAttr(n, "cellsZ", 2.5);
+    Check(!ReadKnob(n, "cells"), "knob.fractional-cell");
+}
+
 int main() {
+    TestTypedKnobs();
     TestKnobSchemas();
     TestRegistry();
     TestConnections();
