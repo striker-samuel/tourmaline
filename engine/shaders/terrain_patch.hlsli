@@ -14,3 +14,6 @@ struct TerrainPatch {
 };
 // 512^2 roots and at most 64 pages subdivided into 64 leaves each.
 struct TerrainPatches { TerrainPatch items[266240]; };
+
+// Five indirect words and 64 compacted instance indices per workgroup.
+struct TerrainDraws { uint words[4160*69]; };

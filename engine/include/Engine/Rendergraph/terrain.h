@@ -47,6 +47,9 @@ struct Runtime;
 struct TerrainGeometry {
     std::array<std::vector<uint32_t>, 4> lodBlocks;
     std::vector<uint32_t> wetBlocks;
+    smvk::LogicalBufferHandle input{}, output{};
+    smvk::BufferHandle draws{};
+    uint64_t drawAddress = 0;
     uint64_t address = 0;
     uint32_t count = 0;
     [[nodiscard]] bool HasGround() const {
@@ -139,6 +142,8 @@ struct TerrainField {
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
 
+    Holder<ShaderModuleHandle> cullModule;
+    ShaderProgram cullProgram{};
     Holder<ShaderModuleHandle> vsModule;
     Holder<ShaderModuleHandle> psModule;
     ShaderProgram program{};
@@ -197,7 +202,18 @@ struct TerrainField {
                       float maxDistance = -1.0f,
                       uint32_t maxBlocks = UINT32_MAX) const;
 
+    void ReleasePatchBindings(RenderGraph& graph);
+    void CullPatches(ResourceManager& ctx,
+                     RenderGraph& graph,
+                     tour::TerrainGeometry& geometry,
+                     uint32_t flight,
+                     LogicalBufferHandle hiz,
+                     uint64_t address,
+                     uint32_t info,
+                     const glm::mat4& vp,
+                     const glm::vec3& eye);
     void PreparePatches(ResourceManager& ctx,
+                        RenderGraph& graph,
                         tour::TerrainGeometry& geometry,
                         const glm::mat4& vp,
                         const glm::vec3& eye,

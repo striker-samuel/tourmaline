@@ -29,7 +29,10 @@ uint2 GridPoint(uint vertex, out bool skirt)
 
 VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
-    TerrainPatch leaf = pcT.patches.Get().items[instance];
+    uint id = instance;
+    if (pcT.firstVisible != 0u)
+        id = pcT.draws.Get().words[pcT.firstVisible + instance];
+    TerrainPatch leaf = pcT.patches.Get().items[id];
     uint row = leaf.grid & 255u;
     uint step = (leaf.grid >> 8u) & 255u;
     uint edges = leaf.grid >> 16u;

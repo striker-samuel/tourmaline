@@ -44,7 +44,8 @@ struct Slot {
     Metrics metrics;
 };
 struct Flight {
-    Holder<BufferHandle> patches;
+    Holder<BufferHandle> patches, commands;
+    LogicalBufferHandle input{}, output{};
     size_t capacity = 0;
 };
 struct Runtime {
@@ -191,7 +192,31 @@ struct Runtime {
 };
 } // namespace tour::terrain_lod
 
+namespace tour::terrain_lod {
+struct CullPush {
+    glm::mat4 vp;
+    glm::vec3 eye;
+    uint32_t info;
+    uint64_t patches, hiz, output;
+    uint32_t count, indexCount;
+};
+static_assert(sizeof(CullPush) == 112 && offsetof(CullPush, info) == 76 &&
+              offsetof(CullPush, output) == 96);
+struct CullFrame {
+    smvk::ShaderProgram* shader;
+    CullPush push;
+};
+void RecordCull(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
+    const auto& f = fc.rg->FrameData().Get<CullFrame>(pd.frameSlot);
+    cmd.BindComputePipeline(*f.shader);
+    cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::Compute);
+    cmd.Dispatch((f.push.count + 63u) / 64u, 1, 1);
+}
+} // namespace tour::terrain_lod
+
 namespace smvk::terrain {
+
+static constexpr const char* kTerrainCull = "content/shaders/terrain_cull.cs.hlsl.spv";
 
 static constexpr const char* kTerrainDepthPs = "content/shaders/terrain_depth.frag.hlsl.spv";
 
@@ -228,6 +253,16 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
         Shader vs{.module = farVsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
         Shader ps{.module = psModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         farProgram = {.shaders = {vs, ps}, .shaderCount = 2};
+    }
+    try {
+        if (cullModule.empty())
+            cullModule = ctx.CreateShaderModule(tour::Read(kTerrainCull), "terrainCull");
+        if (!cullModule.empty()) {
+            Shader cs{.module = cullModule, .entryPoint = "mainCS", .stage = ShaderStage::Compute};
+            cullProgram = {.shaders = {cs}, .shaderCount = 1};
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[terrain] occlusion unavailable: %s\n", e.what());
     }
     // A missing optional variant leaves the lit programs available.
     const auto ensurePair = [&](const char* path,
@@ -276,6 +311,8 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
+    cullModule = {};
+    cullProgram = ShaderProgram();
     waterProgram = smvk::ShaderProgram();
     waterVsModule = {};
     waterPsModule = {};
@@ -294,6 +331,7 @@ void TerrainField::DestroyShaders() {
 
 bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleHandle>& retired) {
     bool any = false;
+    any |= SwapShaderModule(ctx, kTerrainCull, "terrainCull", cullModule, retired);
     any |= SwapShaderModule(ctx, kTerrainVsPath, "terrainVert", vsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainPsPath, "terrainFrag", psModule, retired);
     any |= SwapShaderModule(ctx, kTerrainFarVsPath, "terrainFarVert", farVsModule, retired);
@@ -648,6 +686,10 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
     geometry.address = 0;
+    geometry.drawAddress = 0;
+    geometry.input = {};
+    geometry.output = {};
+    geometry.draws = {};
     for (auto& lod : lodBlocks)
         lod.clear();
     wetBlocks.clear();
@@ -685,7 +727,65 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     }
 }
 
+void TerrainField::ReleasePatchBindings(RenderGraph& graph) {
+    if (!detail)
+        return;
+    for (auto& f : detail->flights) {
+        if (!f.input.empty())
+            graph.FreeBuffer(f.input);
+        if (!f.output.empty())
+            graph.FreeBuffer(f.output);
+        f.input = {};
+        f.output = {};
+    }
+}
+
+void TerrainField::CullPatches(ResourceManager& ctx,
+                               RenderGraph& graph,
+                               tour::TerrainGeometry& geometry,
+                               uint32_t flight,
+                               LogicalBufferHandle hiz,
+                               uint64_t address,
+                               uint32_t info,
+                               const glm::mat4& vp,
+                               const glm::vec3& eye) {
+    namespace lod = tour::terrain_lod;
+    if (!detail || !info || !address || hiz.empty() || !geometry.count || !geometry.address ||
+        geometry.input.empty() || cullProgram.shaderCount != 1 ||
+        flight >= smvk::limits::MaxFramesInFlight)
+        return;
+    auto& dst = detail->flights[flight];
+    if (dst.commands.empty()) {
+        const size_t groups = (dst.capacity + 63) / 64;
+        dst.commands = ctx.CreateBuffer(
+            sizeof(uint32_t) * groups * (5 + 64), BufferType_Indirect, "terrain visible patches");
+        if (dst.commands.empty())
+            return;
+        dst.output = graph.AddExternalBuffer(dst.commands, "terrain indirect and remap");
+    }
+    const auto output = ctx.GetBufferDeviceAddress(dst.commands);
+    if (!output || dst.output.empty())
+        return;
+    geometry.draws = dst.commands;
+    geometry.output = dst.output;
+    geometry.drawAddress = output;
+    auto& pass = graph.AddComputePass("TerrainPatchCull");
+    BufferSyncRequest read{};
+    read.barrierMasks.stageMask = PipelineStageBit_Compute;
+    read.barrierMasks.accessMask = AccessFlags::ShaderRead;
+    pass.AddBufferHint(hiz, read);
+    pass.AddBufferHint(dst.input, read);
+    BufferSyncRequest write = read;
+    write.barrierMasks.accessMask = AccessFlags::ShaderWrite;
+    pass.AddBufferHint(dst.output, write);
+    auto& frame = graph.PassFrameData<lod::CullFrame>(pass);
+    frame = {&cullProgram,
+             {vp, eye, info, geometry.address, address, output, geometry.count, lod::PatchIndices}};
+    pass.SetRecordFn(&lod::RecordCull);
+}
+
 void TerrainField::PreparePatches(ResourceManager& ctx,
+                                  RenderGraph& graph,
                                   tour::TerrainGeometry& geometry,
                                   const glm::mat4& vp,
                                   const glm::vec3& eye,
@@ -814,6 +914,13 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             count * sizeof(lod::Patch), BufferType_Uniform, "terrain selected patches");
         if (next.empty())
             return;
+        if (!dst.input.empty())
+            graph.FreeBuffer(dst.input);
+        if (!dst.output.empty())
+            graph.FreeBuffer(dst.output);
+        dst.output = {};
+        dst.commands = {};
+        dst.input = graph.AddExternalBuffer(next, "terrain selected patches");
         dst.patches = std::move(next);
         dst.capacity = count;
     }
@@ -822,6 +929,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                            sizeof(lod::Patch) * patches.size(),
                            PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                            AccessFlags::ShaderRead);
+    geometry.input = dst.input;
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
 }
@@ -920,9 +1028,20 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
         pushPcTail();
         const uint64_t address = geometry.address ? geometry.address : detail->rootAddress;
-        cmd.PushConstants(0, sizeof(address), &address, ShaderStage::All);
+        const bool indirect = pass == tour::TerrainPass::Main && geometry.drawAddress != 0;
+        const uint32_t groups = (geometry.count + 63u) / 64u;
+        struct Header {
+            uint64_t patches, draws;
+            uint32_t firstVisible, pad;
+        };
+        const Header header{
+            address, indirect ? geometry.drawAddress : 0, indirect ? 5u * groups : 0u, 0};
+        cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
-            cmd.DrawIndexed(tour::terrain_lod::PatchIndices, geometry.count, 0, 0, 0);
+            if (indirect)
+                cmd.DrawIndexedIndirect(geometry.draws, 0, groups, 5 * sizeof(uint32_t));
+            else
+                cmd.DrawIndexed(tour::terrain_lod::PatchIndices, geometry.count, 0, 0, 0);
             ++drawn;
         } else {
             for (auto& group : lodBlocks)

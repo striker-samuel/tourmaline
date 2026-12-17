@@ -3537,6 +3537,12 @@ void WorldRenderer::onDetach() {
     m_ddgiCachedWorld = nullptr;
     m_ddgiReset = true;
     m_ddgiProbesDirty = true;
+    if (m_terrain.detail) {
+        m_terrain.ReleasePatchBindings(*m_rendergraph);
+        m_terrain.Destroy();
+        m_terrain.DestroyShaders();
+        m_terrainGeometry = {};
+    }
     if (!m_gpuPlacementViewLogical.empty())
         m_rendergraph->FreeBuffer(m_gpuPlacementViewLogical);
     m_gpuPlacementViewLogical = {};
@@ -17956,6 +17962,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                frameData.cameraPos,
                                m_terrain.waterProgram.shaderCount == 2);
         m_terrain.PreparePatches(*m_context,
+                                 *m_rendergraph,
                                  m_terrainGeometry,
                                  frameData.viewProj,
                                  frameData.cameraPos,
@@ -21828,6 +21835,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                receivers ? fc.gbufferView : smvk::LogicalImageViewHandle{},
                                smvk::AttachmentLoadOp::Clear,
                                receivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{});
+        if (!m_terrainGeometry.input.empty()) {
+            smvk::BufferSyncRequest read{};
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            pass.AddBufferHint(m_terrainGeometry.input, read);
+        }
         auto& frame = m_rendergraph->PassFrameData<TerrainDepthFrame>(pass);
         frame = {&m_terrain,
                  &m_terrainGeometry,
@@ -21862,6 +21875,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                   m_viewportResources.renderDepth.bindlessIndex,
                                                   "TerrainHiz");
             }
+            // Only reuse an existing current-frame pyramid. Depth always
+            // draws every selected patch, including on a camera cut.
+            m_terrain.CullPatches(*m_context,
+                                  *m_rendergraph,
+                                  m_terrainGeometry,
+                                  fb.frameIndex,
+                                  logical,
+                                  address,
+                                  info,
+                                  frameData.viewProj,
+                                  frameData.cameraPos);
             recordPlacementCull(logical, address, info);
             const bool receivers = fc.terrainGbufferPrimed;
             auto& pass =
@@ -23507,6 +23531,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const uint64_t mainSkinBda = fc.skinDeformedBda;
     const uint32_t mainSkinBase = fc.skinDeformedBase;
     const bool mainSkinValid = fc.skinDeformedValid;
+    if (terrainActive && !m_terrainGeometry.input.empty()) {
+        smvk::BufferSyncRequest read{};
+        read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+        read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        mainPass.AddBufferHint(m_terrainGeometry.input, read);
+        if (!m_terrainGeometry.output.empty()) {
+            read.barrierMasks.stageMask =
+                smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_DrawIndirect;
+            read.barrierMasks.accessMask =
+                smvk::AccessFlags::ShaderRead | smvk::AccessFlags::IndirectCommandRead;
+            mainPass.AddBufferHint(m_terrainGeometry.output, read);
+        }
+    }
     // Pair the placement compute writes with Main's VS BDA fetches
     // and fixed-function indirect-command reads. DrawIndirect uses its
     // OWN stage, not AllGraphics; absent this edge the first-frame

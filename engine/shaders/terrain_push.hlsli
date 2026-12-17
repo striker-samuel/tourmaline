@@ -7,7 +7,7 @@
 // Terrain push block: DXC allows a SINGLE push_constant block per entry, so
 // terrain shaders that need the per-draw tail declare ONE block here.
 // The first 64 bytes replace the unused model matrix. Bytes 64..192 match
-// push_constants.hlsli). Bytes [192, 256) carry the C++ TerrainBlockPush
+// push_constants.hlsli. Bytes [192, 256) carry the C++ TerrainBlockPush
 // tail (Rendergraph/terrain.h, static_assert(sizeof==64) pins it).
 // Shaders using this block MUST #define TERRAIN_NOPC before including
 // common.hlsli (excludes the scene pc from that stage — same split as
@@ -18,8 +18,9 @@
 struct TerrainPushBlock
 {
     GPU_PTR_READ(TerrainPatches) patches;
-    uint2 reserved0;
-    uint4 reserved1;
+    GPU_PTR_READ(TerrainDraws) draws;
+    uint firstVisible;
+    uint3 reserved1;
     uint4 reserved2;
     uint4 reserved3;
     GPU_PTR_READ(FrameUniforms) frameUniforms;
