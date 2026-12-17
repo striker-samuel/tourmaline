@@ -7,15 +7,6 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 
-// TerrainGrid binds a single set of RGBA8 masks per block at every LOD.
-// The instance stream selects the same origin and skirt for every pass.
-struct VSIn
-{
-    [[vk::location(0)]] float4 attributes : COLOR0;
-    [[vk::location(1)]] float4 block : POSITION;
-    uint vertex : SV_VertexID;
-};
-
 struct VSOut
 {
     float4 pos : SV_Position;
@@ -25,61 +16,58 @@ struct VSOut
     [[vk::location(3)]] float4 color : COLOR1;
 };
 
-// L0 is 65 x 65 followed by bottom, top, left and right rings.
-// BuildSharedGridIndices selects every second/fourth mask on coarser LODs.
+// BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
 uint2 GridPoint(uint vertex, out bool skirt)
 {
-    uint id = vertex % 4485u;
-    uint i = id % 65u;
-    uint j = id / 65u;
-    skirt = j >= 65u;
-    if (j < 65u)
+    uint i = vertex % 17u;
+    uint j = vertex / 17u;
+    skirt = j >= 17u;
+    if (!skirt)
         return uint2(i, j);
-    return j < 67u ? uint2(i, (j - 65u) * 64u) : uint2((j - 67u) * 64u, i);
+    return j < 19u ? uint2(i, (j - 17u) * 16u) : uint2((j - 19u) * 16u, i);
 }
 
-#ifndef TERRAIN_FAR
-// Match SampleH01 on the CPU. Hardware bilinear subtexel precision can
-// shift near silhouettes relative to placement, depth and the shoreline.
-// Gather the four clamped texels at the center of the footprint and do
-// the two interpolations with the original floating-point weights.
-float GridHeight(float2 local, float pitch)
+VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
-    precise float2 p = clamp(local, 0.0f, rcp(pcT.invWorldSize) - 0.0001f) / pitch - 0.5f;
-    float2 cell = floor(p);
-    float2 f = p - cell;
-    float4 taps = textures[NonUniformResourceIndex(pcT.atlasSlot)].GatherRed(
-        samplers[2], (cell + 1.0f) * pcT.invAtlasRes);
-    precise float2 h = taps.wx + (taps.zy - taps.wx) * f.x;
-    precise float height = pcT.baseY + (h.x + (h.y - h.x) * f.y) * pcT.range;
-    return height;
-}
-#endif
-
-VSOut mainVS(VSIn IN)
-{
+    TerrainPatch leaf = pcT.patches.Get().items[instance];
+    uint row = leaf.grid & 255u;
+    uint step = (leaf.grid >> 8u) & 255u;
+    uint edges = leaf.grid >> 16u;
     bool skirt;
-    uint2 grid = GridPoint(IN.vertex, skirt);
-    precise float2 xz = IN.block.xy + float2(grid) * (pcT.blockSize / 64.0f);
-    float2 origin = float2(pcT.originX, pcT.originZ);
-    float pitch = IN.block.w;
-#ifdef TERRAIN_FAR
-    float2 uv = (xz - origin) * pcT.invWorldSize;
+    uint2 grid = GridPoint(vertex, skirt);
+    // Collapse odd boundary vertices, including their skirts, onto the
+    // shared even sample on a 2:1 interface. Parent morph is interior-only.
+    if ((grid.x == 0 && (edges & 1u)) || (grid.x == 16 && (edges & 2u)))
+        grid.y &= ~1u;
+    if ((grid.y == 0 && (edges & 4u)) || (grid.y == 16 && (edges & 8u)))
+        grid.x &= ~1u;
+    precise float2 xz = leaf.region.xy + float2(grid) * (leaf.region.z / 16.0f);
+    uint2 coord = step ? grid * step : grid * (row - 1u) / 16u;
+    uint index = leaf.first + coord.y * row + coord.x;
+    uint2 data = leaf.samples.Get().data[index];
+    float y = asfloat(data.x);
+    float2 uv = (xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
+    // Large root grids economise on coarse samples. Both sides of a
+    // root boundary must still use identical displacement.
+    uint2 pageCoord = coord + uint2(leaf.first % row, leaf.first / row);
+    if (row < 17u || (pcT.blocksPerAxis > 64u && (any(pageCoord == 0) || any(pageCoord == 128))))
+        y = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+#ifndef TERRAIN_FAR
+    if (leaf.region.w > 0 && all(grid > 0u) && all(grid < 16u) && any(grid & 1u))
+    {
+        // A cell is split along the (0,1)-(1,0) diagonal.
+        int delta = (int(grid.x & 1u) - int(grid.y & 1u) * int(row)) * int(step);
+        float a = asfloat(leaf.samples.Get().data[int(index) - delta].x);
+        float b = asfloat(leaf.samples.Get().data[int(index) + delta].x);
+        y = lerp(y, (a + b) * 0.5f, leaf.region.w);
+    }
+#endif
     float2 dx = float2(pcT.invAtlasRes, 0.0f);
-    float y = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
     float2 slope = float2(
         TerrainHeight01(pcT.atlasSlot, uv + dx) - TerrainHeight01(pcT.atlasSlot, uv - dx),
         TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
         * (0.5f * pcT.range * pcT.invWorldSize / pcT.invAtlasRes);
-#else
-    float2 dx = float2(pitch, 0.0f);
-    float y = GridHeight(xz - origin, pitch);
-    float2 slope = float2(
-        GridHeight(xz + dx - origin, pitch) - GridHeight(xz - dx - origin, pitch),
-        GridHeight(xz + dx.yx - origin, pitch) - GridHeight(xz - dx.yx - origin, pitch))
-        / (2.0f * pitch);
-#endif
-    float3 world = float3(xz.x, skirt ? y - IN.block.z : y, xz.y);
+    float3 world = float3(xz.x, skirt ? y - 3.0f : y, xz.y);
     float4x4 viewProj = pcT.frameUniforms.Get().viewProj;
     if (pcT.mainRenderView < MAX_RENDER_VIEWS)
         viewProj = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
@@ -93,6 +81,6 @@ VSOut mainVS(VSIn IN)
     OUT.normal = f16tof32(f32tof16(OUT.normal));
 #endif
     OUT.tangentBFlip = float4(normalize(float3(1.0f, slope.x, 0.0f)), -1.0f);
-    OUT.color = IN.attributes;
+    OUT.color = float4((data.y >> uint4(0, 8, 16, 24)) & 255u) * (1.0f / 255.0f);
     return OUT;
 }

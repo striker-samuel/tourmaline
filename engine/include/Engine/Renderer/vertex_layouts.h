@@ -220,21 +220,4 @@ inline const VertexLayoutDesc TerrainReduced{
                                   .format = Format::RGBA8_UNorm,
                                   .offset = offsetof(TerrainVertex, color)}}}}};
 
-// The index addresses a mask in the finest grid. firstInstance picks
-// the matching block record for both near and far draws.
-inline const VertexLayoutDesc TerrainGrid{
-    .bindings = {{.binding = 0,
-                  .stride = sizeof(TerrainGridMask),
-                  .inputRate = VertexInputRate::Vertex,
-                  .attributes = {{.semantic = VertexSemantic::Color,
-                                  .location = 0,
-                                  .format = Format::RGBA8_UNorm,
-                                  .offset = 0}}},
-                 {.binding = 1,
-                  .stride = sizeof(TerrainGridBlock),
-                  .inputRate = VertexInputRate::Instance,
-                  .attributes = {{.semantic = VertexSemantic::Position,
-                                  .location = 1,
-                                  .format = Format::RGBA32_Float,
-                                  .offset = 0}}}}};
 } // namespace tour

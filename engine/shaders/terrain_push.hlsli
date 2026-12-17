@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-#include "gpu_platform.hlsli"
+#include "terrain_patch.hlsli"
 
 // Terrain push block: DXC allows a SINGLE push_constant block per entry, so
 // terrain shaders that need the per-draw tail declare ONE block here.
-// Bytes 0..192 mirror the scene PushConstants EXACTLY (same field order as
+// The first 64 bytes replace the unused model matrix. Bytes 64..192 match
 // push_constants.hlsli). Bytes [192, 256) carry the C++ TerrainBlockPush
 // tail (Rendergraph/terrain.h, static_assert(sizeof==64) pins it).
 // Shaders using this block MUST #define TERRAIN_NOPC before including
@@ -17,7 +17,11 @@
 
 struct TerrainPushBlock
 {
-    float4x4 model;
+    GPU_PTR_READ(TerrainPatches) patches;
+    uint2 reserved0;
+    uint4 reserved1;
+    uint4 reserved2;
+    uint4 reserved3;
     GPU_PTR_READ(FrameUniforms) frameUniforms;
     GPU_PTR_READ(LightBuffer) bLights;
     GPU_PTR_READ(MaterialsBuffer) bMats;

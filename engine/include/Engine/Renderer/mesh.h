@@ -428,7 +428,7 @@ struct PackedSkinInfluences {
 static_assert(sizeof(PackedSkinInfluences) == 8);
 
 // Full 32-byte vertex for probe and material preview meshes.
-// Heightfields use TerrainGridMask and TerrainGridBlock below.
+// Heightfield patch data is addressed directly by the vertex shader.
 struct TerrainVertex {
     glm::vec3 pos;       // @ 0  (12 B)
     uint16_t normal[4];  // @ 12 (8 B)  half xyz (w pad)
@@ -440,16 +440,6 @@ static_assert(offsetof(TerrainVertex, pos) == 0);
 static_assert(offsetof(TerrainVertex, normal) == 12);
 static_assert(offsetof(TerrainVertex, tangent) == 20);
 static_assert(offsetof(TerrainVertex, color) == 28);
-
-// Shared by all terrain LODs. Material channels stay byte-exact and
-// the block's world origin and fitted skirt travel once per instance.
-struct TerrainGridMask {
-    uint8_t rgba[4];
-};
-struct TerrainGridBlock {
-    float x, z, skirtDepth, texel;
-};
-static_assert(sizeof(TerrainGridMask) == 4 && sizeof(TerrainGridBlock) == 16);
 
 // Floating-point input to PackTerrainVertex for these preview meshes.
 struct TerrainVertexSrc {

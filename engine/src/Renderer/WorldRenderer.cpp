@@ -16736,6 +16736,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
     UpdateMaterials(fb.frameIndex);
     const auto rfT0b = bench_clk::now();
+    const bool warmTerrain = m_settings.warmup_.framesLeft != 0;
     UpdateTextureStreaming(frameData, renderExtent);
     UpdateGeometryStreaming();
     // Hardware sun shadows: build BLAS from the SHARED static position/
@@ -17949,11 +17950,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Otherwise an uncropped water plane can use it directly in Main.
     smvk::PlanarReflectionSettings waterSettings{};
     const bool terrainActive = m_passes.terrain && m_terrainEnabled && m_terrain.valid;
-    if (terrainActive)
+    if (terrainActive) {
         m_terrain.SelectBlocks(m_terrainGeometry,
                                frameData.viewProj,
                                frameData.cameraPos,
                                m_terrain.waterProgram.shaderCount == 2);
+        m_terrain.PreparePatches(*m_context,
+                                 m_terrainGeometry,
+                                 frameData.viewProj,
+                                 frameData.cameraPos,
+                                 renderExtent.height,
+                                 fb.frameIndex,
+                                 warmTerrain ? &m_settings.warmup_.viewProjection : nullptr);
+    }
     const bool terrainDepth = terrainActive && m_passes.forwardPlusPrepass &&
                               m_terrain.DepthReady() && m_terrainGeometry.HasGround() &&
                               !m_viewportResources.renderDepth.logicalView.empty();

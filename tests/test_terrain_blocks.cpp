@@ -338,42 +338,15 @@ int main() {
         const glm::vec3 n = SampleNormal(f, -1920.0f, -2000.0f);
         Check(n.x < -0.05f && n.y > 0.9f, "blocks.slope-normal-tilts");
     }
-    // Check every remapped triangle against the standalone CPU mesh.
-    // Includes all four skirt rings, both copies of each corner, and
-    // RGBA right up to a neighboring mask tile.
     {
-        TerrainHField f = FlatField(8, 0.5f);
-        MaskSet chk = CheckerMasks();
-        GBlockMesh fine;
-        BakeGBlockVerts(f, chk, 3, 5, kBlockLods[0], kSkirtDepth, fine);
-        Check(fine.verts.size() == kGridVertices, "blocks.shared-vertex-count");
-        bool matches = true;
-        for (uint32_t lod = 0; lod < 3; ++lod) {
-            GBlockMesh reference;
-            const auto q = kBlockLods[lod];
-            BakeGBlockVerts(f, chk, 3, 5, q, kSkirtDepth, reference);
-            std::vector<uint32_t> direct, shared;
-            BuildBlockIndices(q, direct);
-            BuildSharedGridIndices(lod, shared);
-            Check(shared.size() == size_t(q) * (q + 4) * 6 && shared.size() == direct.size(),
-                  "blocks.shared-index-count");
-            for (size_t i = 0; i < direct.size() && i < shared.size(); ++i) {
-                if (shared[i] >= fine.verts.size()) {
-                    matches = false;
-                    break;
-                }
-                const auto& a = fine.verts[shared[i]];
-                const auto& b = reference.verts[direct[i]];
-                matches &= a.pos == b.pos;
-                for (int c = 0; c < 4; ++c)
-                    matches &= a.color[c] == b.color[c];
-            }
-        }
-        Check(matches, "blocks.shared-grid-positions-skirts-and-masks");
-        Check(1600ull * (kGridVertices * sizeof(tour::TerrainGridMask) +
-                         sizeof(tour::TerrainGridBlock)) <
-                  28ull * 1024 * 1024,
-              "blocks.40km-grid-under-28-mib");
+        using namespace tour::terrain_lod;
+        std::vector<uint32_t> indices;
+        BuildBlockIndices(Quads, indices);
+        Check(indices.size() == PatchIndices &&
+                  *std::max_element(indices.begin(), indices.end()) == 356,
+              "lod.patch-vertex-id");
+        Check((1600ull * 290 + PageCount * Side * Side) * sizeof(Sample) < 12ull * 1024 * 1024,
+              "lod.40km-resident-samples");
     }
     // Mask attributes: checker produces both dark and light verts in a block;
     // absent masks produce uniform dark.
@@ -427,9 +400,9 @@ int main() {
                   b.verts[0].color[2] == 192 && b.verts[0].color[3] == 0,
               "blocks.near-mask-hole");
         Check(b.verts[1].color[3] == 255, "blocks.near-mask-solid");
-        BakeGBlockVerts(f, mask, 0, 0, kBlockLods[0], kSkirtDepth, b);
+        BakeGBlockVerts(f, mask, 0, 0, tour::terrain_lod::Quads, kSkirtDepth, b);
         std::vector<uint32_t> farIndices;
-        BuildSharedGridIndices(2, farIndices);
+        BuildBlockIndices(tour::terrain_lod::Quads, farIndices);
         const auto& rgba0 = b.verts[farIndices[0]].color;
         Check(rgba0[0] == 64 && rgba0[1] == 128 && rgba0[2] == 192 && rgba0[3] == 0,
               "blocks.far-mask-hole");

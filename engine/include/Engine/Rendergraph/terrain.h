@@ -9,31 +9,18 @@
 // The block grid derives from the meta: blocksPerAxis = worldSize / gBlock
 // (default 16 x 16 G-blocks of 256 m), the H-tile grid from
 // tilesPerAxis = worldSize / hTileSize (default 4 x 4 of 1024 m):
-//  - L0/L1/L2 (64/32/16 quads) share one RGBA8 mask stream. Each
-//    topology addresses a subset of the finest grid including skirts.
-//  - L3 reuses L2 indices with hardware-filtered heights.
-// All passes displace from the same R16 height atlas in the vertex shader.
-// Heights/normals come from the H-field (computed normals; the import stub
-// stays reserved). Vertex color preserves S-tile RGBA attributes at all
-// LODs: R = default surface blend, G/B = user material attributes,
-// A < 0.5 = clipping hole (0 = hole, 255 = solid).
-//
-// Height atlas: the tilesPerAxis^2 H-tiles merged into ONE atlasRes^2
-// R16_UNORM texture (RG16 bits copied verbatim — linear filtering stays
-// CORRECT, unlike packed-RGBA filtering). The ground atlas serves both
-// vertex paths and the default shadow raymarch. Hole masking applies to
-// visual terrain. CPU collision and heightfield shadows use ground heights.
+// One shared 16x16 patch draws the resident roots and streamed quadtree
+// leaves. Each sample stores height and the authored RGBA8 attributes
+// (A < 0.5 clips holes). The R16 atlas remains available to material,
+// normal, water and shadow queries independently of streaming.
 //
 // Shadows (T3): shadowmap RECEIVE (lights[0] sun convention, PCF/EVSM like
 // default_pom) combined with distance-aware heightfield self-shadowing
 // (terrain_shadow.hlsli) by minimum visibility. Mode/steps ride the frag
 // push tail from the RunConfig snapshot (TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
 //
-// Geometry production (SelectBlocks): CPU frustum-cull per block (AABB vs the 6
-// viewProj planes) + distance LOD, then grouped binds (3x near
-// + 1x far) with one DrawIndexed per visible block. The terrain rides the
-// SAME scene push constants as the Main pass; per-draw tails (shade/far)
-// overlay bytes [192, 256).
+// SelectBlocks culls roots and water. PreparePatches refines the visible
+// roots once for depth and shading. Reflection uses a separate root list.
 
 #include <Engine/App/world.h>
 #include <Engine/Memory/pool.h>
@@ -51,12 +38,17 @@
 #include <vector>
 
 namespace tour {
+namespace terrain_lod {
+struct Runtime;
+}
 
 // Produced once per view. Depth, occlusion and shading consume identical
 // block IDs, index ranges, skirts and far-grid instance IDs.
 struct TerrainGeometry {
     std::array<std::vector<uint32_t>, 4> lodBlocks;
     std::vector<uint32_t> wetBlocks;
+    uint64_t address = 0;
+    uint32_t count = 0;
     [[nodiscard]] bool HasGround() const {
         return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
                !lodBlocks[3].empty();
@@ -71,8 +63,8 @@ namespace smvk::terrain {
 
 // ---- configuration ------------------------------------------------------
 struct TerrainDesc {
-    // LOD splits (AABB closest-approach distance, meters): < lodNearFull
-    // draws L0, < lodMid draws L1, < lodFar draws L2, else far L3.
+    // Distance buckets order root submission. lodFar also bounds live
+    // page demand. Geometric error selects subdivisions inside each root.
     float lodNearFull = 400.0f;
     float lodMid = 900.0f;
     float lodFar = 2000.0f;
@@ -81,9 +73,7 @@ struct TerrainDesc {
 
 // Per-block baked constants (16 x 16 grid, row-major: idx = gz * 16 + gx).
 struct TerrainBlockInfo {
-    // ::tour::World-space AABB over the L0 surface, skirt bottom included in min.
-    // Shared by all 4 LODs (L1/L2/far stay inside the L0 hull: same
-    // heights, coarser grids + identical skirt drop).
+    // Includes the source filtering footprint and skirt depth.
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
 };
@@ -132,10 +122,9 @@ struct TerrainField {
     TerrainDesc desc{};
 
     // Baked state (valid == built from a ::tour::TerrainSource).
-    TerrainHField hfield{};                    // kept for queries (collision/T3 CPU)
-    Holder<BufferHandle> vertexBuffer;         // one RGBA8 mask per L0 vertex
-    Holder<BufferHandle> indexBuffers[3]{};    // one shared topology per LOD
-    Holder<BufferHandle> gridBlocks;           // instance-rate origin, skirt, pitch
+    TerrainHField hfield{}; // kept for queries (collision/T3 CPU)
+    std::shared_ptr<tour::terrain_lod::Runtime> detail;
+    Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
     Holder<TextureHandle> shadowHeightAtlas{}; // only if baked meshes raised samples
@@ -144,11 +133,9 @@ struct TerrainField {
     uint32_t atlasSlot = 0xFFFFFFFFu;
     bool valid = false;
 
-    std::vector<TerrainBlockInfo> blocks; // blocksPerAxis^2, row-major
-    std::array<uint32_t, 3> indicesPerLod{0, 0, 0};
+    std::vector<TerrainBlockInfo> blocks;           // blocksPerAxis^2, row-major
     uint32_t blocksPerAxis = kDefaultBlocksPerAxis; // worldSize / gBlock
-    uint32_t atlasRes = 4096;                       // tilesPerAxis * hRes
-    uint32_t vertexCount = 0;
+    uint32_t atlasRes = 4096;                       // capped at 4096
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
 
@@ -196,8 +183,7 @@ struct TerrainField {
     [[nodiscard]] bool ReloadShaders(ResourceManager& ctx,
                                      std::vector<ShaderModuleHandle>& retired);
 
-    // Bakes G-blocks from the harvested source (H + S masks). Masks bake
-    // into the shared mask stream. Source tiles are released by the caller.
+    // Build root coverage and retain page sources for asynchronous refinement.
     bool BuildFromSource(ResourceManager& ctx,
                          const ::tour::TerrainSource& src,
                          const TerrainDesc& d = TerrainDesc{});
@@ -211,6 +197,13 @@ struct TerrainField {
                       float maxDistance = -1.0f,
                       uint32_t maxBlocks = UINT32_MAX) const;
 
+    void PreparePatches(ResourceManager& ctx,
+                        tour::TerrainGeometry& geometry,
+                        const glm::mat4& vp,
+                        const glm::vec3& eye,
+                        uint32_t height,
+                        uint32_t flight,
+                        const glm::mat4* warm);
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const tour::TerrainGeometry& geometry,
                           tour::TerrainPass pass,

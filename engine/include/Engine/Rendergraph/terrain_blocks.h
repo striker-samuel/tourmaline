@@ -2,14 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// CPU reference mesh and block bounds. The GPU gets the mask from the
-// finest grid plus one block record. Coarser index buffers address the
-// same samples including skirts. See terrain_grid.hlsli.
-//
-// Cracks: each block carries a skirt — the border ring duplicated and
-// dropped by at least 3 m, extended for LOD edge error. Triangles are wound to
-// face outward (normal check, not convention), so back-face culling never
-// eats them.
+// CPU reference mesh and index generation. The patch shader maps
+// BuildBlockIndices to the sampled grid and its four skirt rings.
 //
 // Color: S-tile RGBA channels are retained as terrain vertex attributes.
 // Alpha marks solid ground (0 = hole, 255 = solid). The pixel shader
@@ -230,28 +224,6 @@ inline void BuildBlockIndices(uint32_t quads,
             else
                 out.insert(out.end(), {a, b, sa, b, sb, sa});
         }
-    }
-}
-
-inline constexpr uint32_t kGridRow = kBlockLods[0] + 1;
-inline constexpr uint32_t kGridVertices = kGridRow * (kGridRow + 4);
-static_assert(kGridRow == 65 && kGridVertices == 4485); // terrain_grid.hlsli
-
-// L0 contains all samples needed by the nested L1 and L2 grids. L3 uses
-// the L2 topology with cheaper height filtering. Map the four skirt rings
-// separately so each corner retains both of its downward-facing edges.
-inline void BuildSharedGridIndices(uint32_t lod, std::vector<uint32_t>& out) {
-    const uint32_t quads = kBlockLods[lod];
-    const uint32_t step = kBlockLods[0] / quads;
-    const uint32_t row = quads + 1;
-    BuildBlockIndices(quads, out);
-    if (lod == 0)
-        return;
-    for (auto& i : out) {
-        const uint32_t x = i % row;
-        const uint32_t z = i / row;
-        const uint32_t sharedRow = z < row ? z * step : kGridRow + (z - row);
-        i = sharedRow * kGridRow + x * step;
     }
 }
 
