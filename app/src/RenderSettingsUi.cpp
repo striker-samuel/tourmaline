@@ -5,6 +5,7 @@
 #include <Engine/App/app.h>
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
+#include <Engine/ImGui/atmosphere_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/RendererLimits.h>
@@ -686,6 +687,33 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 ImGui::SeparatorText("Atmosphere");
                 {
                     ImGui::Checkbox("Sky dome (K)", &m_skyEnabled);
+                    tour::ui::DrawAtmosphereControls(m_settings.Atmosphere(),
+                                                     m_cameraPositioner.cameraPosition_.y);
+                    auto& clock = m_settings.TimeOfDay();
+                    ImGui::Checkbox("Time of day", &clock.enabled);
+                    if (clock.enabled) {
+                        ImGui::SliderFloat("Local hour",
+                                           &clock.hour,
+                                           0.f,
+                                           23.999f,
+                                           "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Checkbox("Play day cycle", &clock.playing);
+                        ImGui::DragFloat("Seconds per day",
+                                         &clock.daySeconds,
+                                         5.f,
+                                         1.f,
+                                         86400.f,
+                                         "%.1f",
+                                         ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Checkbox("Blend day/night probes", &clock.blendProbes);
+                        if (m_giBlendActive && m_giVolumesEnabled)
+                            ImGui::Text("Night GI %.1f%%",
+                                        daynight::Evaluate(clock, m_giBlendAlpha).probeAlpha *
+                                            100.f);
+                        else
+                            ImGui::TextDisabled("No active day/night GI pair");
+                    }
                     if (m_world) {
                         tour::SceneEnv& se = m_world->m_hierarchy.environment;
                         auto authored = [&]() { m_world->m_hierarchy.envAuthored = true; };

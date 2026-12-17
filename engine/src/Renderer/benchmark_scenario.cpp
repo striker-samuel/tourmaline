@@ -291,6 +291,19 @@ void WorldRenderer::ExportBenchmarkScenario() {
     if (m_headlessPins.shadowMinCasterTexels > 0.0f)
         s.environment["TOURMALINE_SHADOW_MIN_CASTER_TEXELS"] =
             scalar(m_headlessPins.shadowMinCasterTexels);
+    const auto atmosphere = m_settings.Atmosphere().Sanitized();
+    for (const auto& p : AtmosphereParameters)
+        s.environment[p.pin] = scalar(atmosphere.*p.field);
+    const auto& clock = m_settings.TimeOfDay();
+    if (clock.enabled) {
+        s.environment["TOURMALINE_TIME_OF_DAY"] = scalar(clock.hour);
+        if (clock.playing)
+            s.environment["TOURMALINE_DAY_SECONDS"] = scalar(clock.daySeconds);
+        if (clock.blendProbes && m_giBlendActive && !m_headlessPins.dayProbes.empty()) {
+            s.environment["TOURMALINE_DAY_PROBES"] = m_headlessPins.dayProbes;
+            s.environment["TOURMALINE_NIGHT_PROBES"] = m_headlessPins.nightProbes;
+        }
+    }
     if (m_headlessPins.bistroLiveDetail)
         pin("TOURMALINE_BISTRO_LIVE_DETAIL", true);
     if (m_headlessPins.bistroLiveDetail || m_headlessPins.detailRadius)

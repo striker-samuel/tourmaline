@@ -60,7 +60,7 @@ float3 EvaluateSkyColorFromFrame(float3 dir, GPU_PTR(FrameUniforms) framePtr, fl
     zenith.rgb *= skyScale;
     return AtmosphereSky(dir, zenith,
         framePtr.Get().env.ground.rgb * skyScale, framePtr.Get().env.sunDirection,
-        framePtr.Get().env.sunColor);
+        framePtr.Get().env.sunColor, framePtr.Get().atmosphere, framePtr.Get().airScale.zw);
 }
 
 // Diffuse irradiance for N (hemispheric blend of sky + ground).
@@ -752,7 +752,7 @@ void EnvZoneFog(EnvZoneLook z, FrameUniforms frame,
     out float3 fogHdr, out float fogDensity)
 {
     fogHdr = z.fogColor * frame.env.fogColor.w;
-    fogDensity = max(z.fogDensity, 0.0);
+    fogDensity = max(z.fogDensity, 0.0) * frame.airScale.x;
 }
 
 // Exp2 fog factor with an EXPLICIT density (the zone-blended density -

@@ -1967,6 +1967,7 @@ void EditorApp::DrawFrame() {
     // Frame-time histogram hook (View menu only; zero cost while
     // disabled): the single record per editor frame.
     tour::profiler::RecordFrameTime(real_delta_time_s * 1000.0);
+    daynight::Advance(m_dayNight, float(real_delta_time_s));
     {
         SMVK_PROFILE_SCOPE("Editor_Update");
         Update();

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <array>
@@ -83,6 +84,7 @@ struct ValleyMap {
         glm::dvec2 start, goal;
         bool debug;
     };
+    tour::AtmosphereSettings air;
     bool basalt = false;
     std::optional<Navigation> navigation;
 };
@@ -90,6 +92,27 @@ struct ValleyMap {
 // The same map paints the terrain masks in tools/bistro_terrain.py. The
 // runtime keeps the exact 3D volumes for the per-segment fog lookup.
 inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
+    ValleyMap result;
+    if (map.contains("atmosphereScale")) {
+        const auto& air = map.at("atmosphereScale");
+        if (!air.is_object())
+            throw std::runtime_error("expected an atmosphereScale object");
+        for (const auto& [key, value] : air.items()) {
+            bool accepted = false;
+            for (const auto& p : tour::AtmosphereParameters) {
+                if (key != p.key || !value.is_number())
+                    continue;
+                const float f = value.get<float>();
+                if (std::isfinite(f) && f >= p.low && f <= p.high) {
+                    result.air.*p.field = f;
+                    accepted = true;
+                }
+                break;
+            }
+            if (!accepted)
+                throw std::runtime_error("invalid atmosphereScale setting " + key);
+        }
+    }
     const auto& zones = map.at("zones");
     if (!zones.is_array() || zones.empty() ||
         zones.size() + scene.tables.envs.size() >= tour::worldpartition::kEnvTileMaxRecords)
@@ -166,7 +189,6 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
                      habitat.c_str(),
                      look.volumetricDensity);
     }
-    ValleyMap result;
     result.basalt = map.value("basalt", false);
     if (map.contains("navigation")) {
         const auto& nav = map.at("navigation");

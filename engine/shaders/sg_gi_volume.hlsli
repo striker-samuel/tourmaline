@@ -850,7 +850,10 @@ void SgGiVolumeComposite(GPU_PTR(FrameUniforms) frame, uint volMask, float3 pos,
     hit = false;
     if (frame.Get().giVolumesEnabled == 0u)
         return;
-    const uint volCount = min(frame.Get().giVolumeCount, (uint)SG_GI_VOLUME_MAX);
+    // Zero-weight endpoints must not claim coverage. A hit from an
+    // excluded set would otherwise suppress the uncovered sky fallback.
+    const float alpha = frame.Get().giBlendEnabled != 0u ? saturate(frame.Get().giBlendAlpha) : 0.0;
+    const uint volCount = alpha >= 1.0 ? 0u : min(frame.Get().giVolumeCount, (uint)SG_GI_VOLUME_MAX);
     [loop]
     for (int v = int(volCount) - 1; v >= 0; --v) // HIGH priority first
     {
@@ -879,13 +882,13 @@ void SgGiVolumeComposite(GPU_PTR(FrameUniforms) frame, uint volMask, float3 pos,
     // The B walk ignores the A tile mask (the mask culls THIS set's
     // volumes; correctness lives in the per-pixel weights - the mask
     // is a hoist).
-    if (frame.Get().giBlendEnabled != 0u)
+    if (alpha > 0.0)
     {
         float3 ampsB[SG_GI_LOBES];
         float transB;
         bool hitB;
         SgGiVolumeCompositeSetB(frame, pos, ampsB, transB, hitB);
-        const float a = saturate(frame.Get().giBlendAlpha);
+        const float a = alpha;
         [unroll]
         for (uint l = 0; l < SG_GI_LOBES; ++l)
             amps[l] = lerp(amps[l], ampsB[l], a);

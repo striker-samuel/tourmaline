@@ -645,7 +645,7 @@ PSOut mainPS(PSIn IN)
     // GI BLEND: the B set's own ray table (its own volumes/grids);
     // per segment the two composites are evaluated independently and
     // the RESULTING ambient is interpolated (docs/content_as_code.md).
-    const bool giBlendOn = volumeGiOn && frame.giBlendEnabled != 0u;
+    const bool giBlendOn = volumeGiOn && frame.giBlendEnabled != 0u && frame.giBlendAlpha > 0.0;
     const float giBlendA = saturate(frame.giBlendAlpha);
     if (giBlendOn)
         SgGiVolumeRayPrepB(vp.frameUniforms, camPos, rayDir, rayLen, rayPrepB);
@@ -686,7 +686,7 @@ PSOut mainPS(PSIn IN)
         float fogRatio = 1.0;
         float3 scatterTint = 1.0;
         float globalHeight = vp.heightFalloff > 0.0
-            ? exp(-max(wpos.y - vp.heightBase, 0.0) * vp.heightFalloff) : 1.0;
+            ? exp(-max(wpos.y - vp.heightBase, 0.0) * (vp.heightFalloff * frame.airScale.y)) : 1.0;
         float sigma = density * globalHeight;
         if (zonesLive)
         {
@@ -705,7 +705,7 @@ PSOut mainPS(PSIn IN)
             float localHeight = globalHeight;
             if (look.heightProfile.y != 0.0)
                 localHeight = exp(-max(wpos.y - look.heightProfile.x, 0.0)
-                                  * max(look.heightProfile.y, 0.0));
+                                  * (max(look.heightProfile.y, 0.0) * frame.airScale.y));
             sigma = lerp(sigma, max(look.volumetricDensity, 0.0) * localHeight, zoneW);
             // Equal colors keep the existing GI/sun lighting exactly neutral.
             scatterTint = clamp(1.0 + zoneW * (look.fogColor - fogColor) * invFogColor, 0.0, 2.0);
@@ -830,7 +830,9 @@ PSOut mainPS(PSIn IN)
         // pass-through skip.
         if (segIntensity > 1e-6)
         {
-            const float trans = exp(-sigma * segW);
+            // Scale the optical path once, after local, global and
+            // streamed densities combine. Sampling and shadows stay in world units.
+            const float trans = exp(-sigma * (segW * frame.airScale.x));
             const float scatterWeight =
                 throughput * segIntensity * (1.0 - trans);
             scatter += SanitizeHdr(source * scatterWeight);

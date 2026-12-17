@@ -581,6 +581,12 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     // every load/rebind). The snapshot never re-reads the environment,
     // so pins are stable for the whole run.
     m_headlessPins = run;
+    SeedAtmosphere({});
+    auto& clock = m_settings.TimeOfDay();
+    clock.enabled = run.timeOfDay || run.daySeconds || !run.dayProbes.empty();
+    clock.hour = run.timeOfDay.value_or(12.f);
+    clock.playing = run.daySeconds.has_value();
+    clock.daySeconds = run.daySeconds.value_or(1200.f);
     m_camFovDegOverride = run.camFovDeg;
     // Resolve the transparent submit mode ONCE here (RecordMain runs after the
     // frame's producers, so it is too late to select the path for RenderFrame).
@@ -3144,7 +3150,12 @@ bool WorldRenderer::onAttach() {
     // cooked by cubemap reprojection; GiBaker --cv-spec). Composited
     // over the octree world field by priority at runtime. Missing
     // manifest is the normal state (no bake yet) - non-fatal.
-    LoadGiVolumes();
+    if (m_headlessPins.dayProbes.empty() ||
+        !AdoptGiVolumeBlend({m_headlessPins.dayProbes}, {m_headlessPins.nightProbes}, 0.f)) {
+        LoadGiVolumes();
+    } else if (m_headlessPins.giVolumesKilled) {
+        m_giVolumesEnabled = false;
+    }
     // Reflection cubemaps for specular IBL (cubemap_baker output):
     // replaces the analytic sky specular with captured environment.
     // Missing file is non-fatal (falls back to analytic sky).
@@ -6426,6 +6437,15 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // Configurable skydome IBL + fog (single source for sky/sun/fog,
     // built from the world's scene env by the caller).
     data.env = env.ToFrameData();
+    const auto air = m_settings.Atmosphere().Sanitized();
+    data.atmosphere = {air.rayleigh, air.mie, air.anisotropy, air.ObserverKm(data.cameraPos.y)};
+    data.airScale = {air.distanceScale, air.heightScale, air.rayleighHeightKm, air.mieHeightKm};
+    // Exp2 density is inverse optical distance. Linear endpoints are
+    // authored in metres. Keep anchor positions in world coordinates.
+    data.env.fogDensityHeight.x *= air.distanceScale;
+    data.env.fogDensityHeight.z *= air.heightScale;
+    data.env.fogDensityHeight.w /= air.distanceScale;
+    data.env.fogEndAndFlags.x /= air.distanceScale;
     // Ambient sources (N cycles All -> Lightmaps -> Probes -> SkyIbl
     // -> Off -> Baked): per-source isolation - the sky IBL flag
     // enables the analytic sky as the ambient FALLBACK (pixels no
@@ -6740,7 +6760,9 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         }
         data.giVolumeCountB = nB;
         data.giBlendEnabled = 1u;
-        data.giBlendAlpha = m_giBlendAlpha;
+        data.giBlendAlpha = m_clockLighting.active && m_settings.TimeOfDay().blendProbes
+                                ? m_clockLighting.probeAlpha
+                                : m_giBlendAlpha;
     }
     // Convex-volume tile masks: published under the decal tile-list
     // freshness contract above, with the DsActive() term the dispatch
@@ -16696,9 +16718,25 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // view, the shadow fits and every secondary view take it as a
     // parameter below - never member state). A worldless frame falls
     // back to engine defaults (Initialize refuses those anyway).
+    // Advance once per view frame. Keep the scene (and its environment
+    // tile cache) independent of the animated lighting.
+    auto& clock = m_settings.TimeOfDay();
+    daynight::Advance(clock, m_renderTiming.shaderDeltaSeconds);
+    const auto lighting = daynight::Evaluate(clock, m_giBlendAlpha);
+    if (lighting.active != m_clockLighting.active ||
+        (lighting.active &&
+         (std::abs(lighting.daylight - m_clockLighting.daylight) > .3f ||
+          std::abs(lighting.sun.elevation - m_clockLighting.sun.elevation) > 10.f ||
+          std::abs(std::remainder(lighting.sun.azimuth - m_clockLighting.sun.azimuth, 360.f)) >
+              20.f)))
+        m_ddgiReset = true;
+    m_clockLighting = lighting;
     smvk::EnvironmentSettings frameEnv =
-        m_world ? MapSceneEnv(m_world->m_hierarchy.environment, m_debugView == ViewMode::Unlit)
+        m_world ? MapSceneEnv(daynight::Resolve(m_world->m_hierarchy.environment, lighting),
+                              m_debugView == ViewMode::Unlit)
                 : smvk::EnvironmentSettings{};
+    if (lighting.active)
+        frameEnv.fogColor *= daynight::Lerp(.06f, 1.f, lighting.daylight);
     // TOURMALINE_SKY_COLOR diagnostic: a flat linear-RGB sky override so a
     // render-path test can paint the dome a solid color and see whether the
     // world occludes it. Applied once per frame (after MapSceneEnv) so the
@@ -24935,11 +24973,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         volDesc.giRefreshDist = m_volumetricGiRefresh;
         volDesc.fieldCadence = m_volumetricFieldCadence;
         volDesc.heightBase = m_volumetricHeightBase;
+        volDesc.aerialPerspective = m_settings.Atmosphere().Sanitized().aerialPerspective;
         m_viewportResources.volumetric.Ensure(*m_context, *m_rendergraph, renderExtent, volDesc);
-        const bool volOn = m_passes.volumetric && m_volumetricEnabled &&
-                           m_viewportResources.volumetric.Valid() &&
-                           !m_viewportResources.renderDepth.logicalView.empty() &&
-                           m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX
+        const bool canComposite = m_passes.volumetric && m_viewportResources.volumetric.Valid() &&
+                                  !m_viewportResources.renderDepth.logicalView.empty() &&
+                                  m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
+                                  !DebugVisualizationActive();
+        const bool volOn = canComposite &&
+                           m_volumetricEnabled
                            // Zero ANALYTIC density still marches when the world-field
                            // fog is live (the bricks carry their own extinction) OR
                            // when the env-zone tables author fog (the tile records
@@ -24948,10 +24989,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                            // same scan via envZoneFlags bit1).
                            && (m_volumetricDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
                                ZoneVolumetricFogLive()) &&
-                           m_volumetricIntensity > 0.0f
-                           // Debug views: fog would Beer-Lambert the flat readout
-                           // and add scatter on top (DebugVisualizationActive).
-                           && !DebugVisualizationActive();
+                           m_volumetricIntensity > 0.0f;
         if (volOn) {
             // Forward+ FOG tile lists for the fog's in-scatter leg: the
             // DEDICATED march-range lists (not the surface lists —
@@ -25091,6 +25129,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             useHdr(m_viewportResources.volumetric.postHdr.Current());
             volumetricEmitted = true;
+        } else if (canComposite && volDesc.aerialPerspective > 0.f) {
+            auto& fog = m_viewportResources.volumetric;
+            fog.AddComposite(*m_rendergraph,
+                             sceneHdrView,
+                             sceneHdrBindless,
+                             m_viewportResources.renderDepth.logicalView,
+                             m_viewportResources.renderDepth.bindlessIndex,
+                             frameUniformsAddress,
+                             linearSampler,
+                             renderExtent,
+                             volDesc,
+                             false);
+            useHdr(fog.postHdr.Current());
         }
     }
 
@@ -25149,7 +25200,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          m_viewportResources.renderDepth.bindlessIndex,
                          frameUniformsAddress,
                          linearSampler,
-                         authoredFogDensity,
+                         authoredFogDensity * frameData.airScale.x,
                          m_volumetricMaxDistance,
                          m_volumetricUseSun ? 1u : 0u,
                          grDesc,

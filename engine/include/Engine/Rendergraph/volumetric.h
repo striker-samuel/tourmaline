@@ -104,6 +104,7 @@ struct VolumetricDesc {
     const char* name = "volumetric";
     const char* viewName = "volumetricView";
     const char* logicalName = "volumetricLogical";
+    float aerialPerspective = 0.f; // independent of local fog distance and density
 };
 
 // Preset -> steps. The divisor stays 1 (full-res; see above).
@@ -224,8 +225,8 @@ struct VolumetricCompositePush {
     float invDepthH = 0.0f;
     float maxDistance = 80.0f;  // the sky clamp (matches the integrate)
     float depthFalloff = 0.02f; // the bilateral band scale (2% of z)
-    uint32_t pad0 = 0;
-    uint32_t pad1 = 0;
+    float aerialPerspective = 0.f;
+    uint32_t compositeFog = 1;
 };
 static_assert(sizeof(VolumetricCompositePush) == 56);
 
@@ -672,7 +673,6 @@ struct VolumetricFog {
                                   float terrainRange = 0) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
-        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
         assert(extent.width != 0 && extent.height != 0);
@@ -790,40 +790,58 @@ struct VolumetricFog {
             pass.SetRecordFn(&Record<VolumetricPush>);
         }
 
-        // ---- Pass 2: the COMPOSITE (full res) - the depth-aware
-        // bilateral upsample of the half-res fog + the HDR
-        // reconstruction into the SAME 1:1 output target the old
-        // combined pass wrote (exposure/DLSS/tonemap downstream are
-        // untouched - the whole point of the split).
-        {
-            VolumetricCompositePush cpush{};
-            cpush.frameUniforms = frameUniformsAddr;
-            cpush.hdrTextureIndex = hdrBindlessIndex;
+        AddComposite(rg,
+                     hdrView,
+                     hdrBindlessIndex,
+                     depthView,
+                     depthBindlessIndex,
+                     frameUniformsAddr,
+                     linearSamplerIndex,
+                     depthExtent,
+                     overrideDesc,
+                     true);
+        return pass;
+    }
+
+    // Without local fog only the scene HDR and depth are read. This lets
+    // distance haze run independently without a march or a second HDR pass.
+    void AddComposite(RenderGraph& rg,
+                      LogicalImageViewHandle hdrView,
+                      uint32_t hdrBindlessIndex,
+                      LogicalImageViewHandle depthView,
+                      uint32_t depthBindlessIndex,
+                      uint64_t frameUniformsAddr,
+                      uint32_t linearSamplerIndex,
+                      Extent2D depthExtent,
+                      const VolumetricDesc& settings,
+                      bool withFog) const {
+        postHdr.Select(hdrView);
+        VolumetricCompositePush cpush{};
+        cpush.frameUniforms = frameUniformsAddr;
+        cpush.hdrTextureIndex = hdrBindlessIndex;
+        cpush.depthTextureIndex = depthBindlessIndex;
+        cpush.samplerIndex = linearSamplerIndex;
+        cpush.invDepthW = 1.0f / static_cast<float>(std::max(1u, depthExtent.width));
+        cpush.invDepthH = 1.0f / static_cast<float>(std::max(1u, depthExtent.height));
+        cpush.maxDistance = (std::max)(1.0f, settings.maxDistance);
+        cpush.aerialPerspective = settings.aerialPerspective;
+        cpush.compositeFog = withFog ? 1u : 0u;
+
+        RenderPass& cpass = rg.AddPass(withFog ? "VolumetricComposite" : "AerialPerspective");
+        if (withFog) {
             cpush.fogTextureIndex = fogBindlessIndex;
             cpush.fogDepthTextureIndex = fogDepthBindlessIndex;
-            cpush.depthTextureIndex = depthBindlessIndex;
-            cpush.samplerIndex = linearSamplerIndex;
-            cpush.invDepthW = 1.0f / static_cast<float>(std::max(1u, depthExtent.width));
-            cpush.invDepthH = 1.0f / static_cast<float>(std::max(1u, depthExtent.height));
-            cpush.maxDistance = (std::max)(1.0f, overrideDesc.maxDistance);
-            cpush.depthFalloff = 0.02f;
-            cpush.pad0 = 0;
-            cpush.pad1 = 0;
-
-            RenderPass& cpass = rg.AddPass("VolumetricComposite");
-            cpass.SetOffset(0, 0)
-                .SetExtent(extent)
-                .SetInputImages({hdrView, depthView, fogLogical, fogDepthLogical})
-                .SetColor({postHdr.Current().logicalView},
-                          AttachmentLoadOp::DontCare,
-                          AttachmentStoreOp::Store);
-            Frame<VolumetricCompositePush>& frame =
-                rg.PassFrameData<Frame<VolumetricCompositePush>>(cpass);
-            frame.program = const_cast<ShaderProgram*>(&compositeProgram);
-            frame.push = cpush;
-            cpass.SetRecordFn(&Record<VolumetricCompositePush>);
+            cpass.SetInputImages({hdrView, depthView, fogLogical, fogDepthLogical});
+        } else {
+            cpass.SetInputImages({hdrView, depthView});
         }
-        return pass;
+        cpass.SetOffset(0, 0).SetExtent(extent).SetColor(
+            {postHdr.Current().logicalView}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+        Frame<VolumetricCompositePush>& frame =
+            rg.PassFrameData<Frame<VolumetricCompositePush>>(cpass);
+        frame.program = const_cast<ShaderProgram*>(&compositeProgram);
+        frame.push = cpush;
+        cpass.SetRecordFn(&Record<VolumetricCompositePush>);
     }
 
     // Uses the stored desc from Ensure().

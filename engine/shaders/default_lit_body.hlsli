@@ -1570,7 +1570,10 @@ float envVis = 1.0f;
     // the hybrid path (giHybridCompile) keeps the octahedral diffuse but
     // restores the SG roughW specular crossover, fetching SG coefficients
     // ONLY on the rough (roughW > 0) subset.
-    if (giHybridCompile != 0u)
+    // The compact atlases contain A only. Paired probes need the SG
+    // composite for both diffuse and specular, including at the endpoints.
+    const bool singleSet = frame.giBlendEnabled == 0u;
+    if (giHybridCompile != 0u && singleSet)
     {
         float3 octaE;
         float volTrans = 1.0;
@@ -1608,7 +1611,7 @@ float envVis = 1.0f;
             }
         }
     }
-    else if (giCompactSpecCompile != 0u)
+    else if (giCompactSpecCompile != 0u && singleSet)
     {
         // Compact rough-specular path: octahedral diffuse + the baked SG
         // specular response sampled from the compact atlas (the 9-lobe SG
@@ -1644,7 +1647,7 @@ float envVis = 1.0f;
             }
         }
     }
-    else if (giOctaCompile != 0u)
+    else if (giOctaCompile != 0u && singleSet)
     {
         float3 octaE;
         float volTrans = 1.0;

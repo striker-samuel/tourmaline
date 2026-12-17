@@ -1106,8 +1106,10 @@ struct FrameUniforms {
     uint64_t envTilePageTable = 0;  // 1728 root-page -> physical slot BDA
     uint64_t envTileFarIndices = 0; // 1736 far candidate shortlist
     uint32_t envTileFarCount = 0;   // 1744
-    uint32_t envTileReserved[33] =
-        {}; // 1736 pinned lmLayers tail // 1712 (keeps lmLayers@1888 pinned)
+    uint32_t envTileReserved[3]{};  // 1748, retain alignment at 1760
+    glm::vec4 atmosphere{1.f, 1.f, .76f, .002f}; // Rayleigh, Mie, g, observer km
+    glm::vec4 airScale{1.f, 1.f, 8.f, 1.2f};     // path and vertical m/unit, scale heights km
+    uint32_t envReservedTail[22]{};              // 1792..1880
     // ---- SG 2D lightmaps (STATIC geometry, Engine/GI/lightmap.h):
     // atlas layers ride the bindless texture slots. lmLayerKind selects
     // the layout: 0 = the classic 9 RGBA16F stream layers, 1 = BC6H
@@ -1364,6 +1366,8 @@ static_assert(offsetof(FrameUniforms, envTileIndices) == 1720, "envTileIndices H
 static_assert(offsetof(FrameUniforms, envTilePageTable) == 1728, "envTilePageTable HLSL mirror");
 static_assert(offsetof(FrameUniforms, envTileFarIndices) == 1736, "far BDA HLSL mirror");
 static_assert(offsetof(FrameUniforms, envTileFarCount) == 1744, "far count HLSL mirror");
+static_assert(offsetof(FrameUniforms, atmosphere) == 1760);
+static_assert(offsetof(FrameUniforms, airScale) == 1776);
 static_assert(offsetof(FrameUniforms, envTileReserved) == 1748,
               "envTileReserved offset: HLSL mirror");
 // SG 2D lightmap tail (append-only; see the block above envZoneReserved).
@@ -1962,6 +1966,10 @@ class WorldRenderer : public IRenderer {
     void Configure(WorldRendererConfig passes);
     void Configure(WorldRendererConfig passes, const RunConfig& run);
     void ApplyRunConfig(const RunConfig& run);
+    void SeedAtmosphere(AtmosphereSettings profile) {
+        m_headlessPins.atmosphere.Apply(profile);
+        m_settings.Atmosphere() = profile.Sanitized();
+    }
 
     WorldRendererSettings& Settings() noexcept {
         return m_settings;
@@ -3682,6 +3690,7 @@ class WorldRenderer : public IRenderer {
 
     WorldRendererConfig m_passes{};
     WorldRendererSettings m_settings{};
+    daynight::Lighting m_clockLighting{};
     DetailProvider m_detailProvider;
     gpu_scene::InstanceBlocks m_detailBlocks;
     // Host world loader (see SetWorldSource): called once during

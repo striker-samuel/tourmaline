@@ -3,6 +3,8 @@
 #pragma once
 
 #include <Engine/Renderer/texture_warmup.h>
+#include <Engine/Scene/atmosphere_settings.h>
+#include <Engine/Scene/day_night.h>
 #include <cmath>
 
 namespace tour {
@@ -11,6 +13,22 @@ namespace tour {
 // before rendering. The detail provider owns its authored geometry budget.
 class WorldRendererSettings {
   public:
+    AtmosphereSettings& Atmosphere() noexcept {
+        return atmosphere_;
+    }
+    const AtmosphereSettings& Atmosphere() const noexcept {
+        return atmosphere_;
+    }
+
+    // With blendProbes enabled bind a day/night GI pair once. The clock
+    // controls its alpha in all views without changing either binding.
+    daynight::Settings& TimeOfDay() noexcept {
+        return clock_;
+    }
+    const daynight::Settings& TimeOfDay() const noexcept {
+        return clock_;
+    }
+
     [[nodiscard]] float DetailRadius() const noexcept {
         return detailRadius_;
     }
@@ -45,6 +63,8 @@ class WorldRendererSettings {
 
   private:
     friend class WorldRenderer;
+    AtmosphereSettings atmosphere_{};
+    daynight::Settings clock_{};
     TextureWarmup warmup_{};
     float detailRadius_ = 100.0f;
 };

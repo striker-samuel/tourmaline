@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <sstream>
 
+#include <Engine/ImGui/atmosphere_controls.h>
 #include <imgui.h>
 
 namespace editor {
@@ -80,26 +81,7 @@ void EditorApp::ResolveSceneEnv() {
             m_envCurrent = UINT32_MAX;
     }
     m_world->m_hierarchy.environment = *src;
-    // Preview only: never change the authored default/per-node environment.
-    // A cooked scene retains its base look until gameplay opts in to a clock.
-    if (m_dayNight.enabled) {
-        auto& env = m_world->m_hierarchy.environment;
-        const auto sun = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
-                                             : daynight::ArtisticPosition(m_dayNight.hour);
-        env.sunAzimuth = sun.azimuth;
-        // The existing renderer expects a sun above the horizon. Keep the
-        // signed altitude in the solar model and turn off direct light below it.
-        env.sunElevation = std::max(0.0f, sun.elevation);
-        const float daylight = daynight::Smooth(-6.0f, 8.0f, sun.elevation);
-        const float twilight = daynight::Smooth(-12.0f, 3.0f, sun.elevation) *
-                               (1.0f - daynight::Smooth(3.0f, 23.0f, sun.elevation));
-        env.sunIntensity =
-            src->sunIntensity * daylight * daynight::Smooth(-1.0f, 2.0f, sun.elevation);
-        env.sunColor = glm::mix(src->sunColor, glm::vec3(1.0f, 0.43f, 0.21f), twilight * 0.85f);
-        env.skyColor = glm::mix(glm::vec3(0.015f, 0.026f, 0.07f), src->skyColor, daylight);
-        env.skyColor = glm::mix(env.skyColor, glm::vec3(0.85f, 0.31f, 0.14f), twilight * 0.45f);
-        env.skyIntensity = src->skyIntensity * (0.01f + 0.99f * daylight);
-    }
+    // The preview clock resolves against this base at render time.
     m_world->m_hierarchy.envAuthored = true;
     // Persist the selection (default block = none): cluster resolve
     // merges it first-valid-wins like defaultCameraNode, so the pick
@@ -302,7 +284,10 @@ void EditorApp::DrawEnvPanel() {
             ImGui::TextDisabled("Solar position is approximate (NOAA);");
             ImGui::TextDisabled("timezone/DST is chosen explicitly.");
         }
-        daynight::Advance(m_dayNight, ImGui::GetIO().DeltaTime);
+        ImGui::Checkbox("Blend day/night probes", &m_dayNight.blendProbes);
+        if (m_dayNight.blendProbes)
+            ImGui::Text("Night weight for paired GI volumes %.1f%%",
+                        daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
         const auto pos = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
                                              : daynight::ArtisticPosition(m_dayNight.hour);
         ImGui::Text("Sun azimuth %.1f / altitude %.1f deg", pos.azimuth, pos.elevation);
@@ -448,6 +433,11 @@ void EditorApp::DrawEnvPanel() {
     // ---- sky & atmosphere ----
     ImGui::Separator();
     ImGui::Text("Sky & atmosphere");
+    const auto previousAir = m_atmosphere;
+    tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
+    for (const auto& p : tour::AtmosphereParameters)
+        if (previousAir.*p.field != m_atmosphere.*p.field)
+            m_tourDirty = true;
     {
         float col4[4] = {e.skyColor.x, e.skyColor.y, e.skyColor.z, 1.0f};
         if (attr::Color(
@@ -1248,7 +1238,10 @@ void EditorApp::SaveEnvToDoc(tour::Doc& doc) const {
     auto put = [&](const std::string& key, const std::string& val) {
         doc.editorSettings.emplace_back(key, val);
     };
+    for (const auto& p : tour::AtmosphereParameters)
+        put(std::string("atmosphere.") + p.key, std::to_string(m_atmosphere.*p.field));
     put("daynight.enabled", m_dayNight.enabled ? "1" : "0");
+    put("daynight.blendProbes", m_dayNight.blendProbes ? "1" : "0");
     put("daynight.physical", m_dayNight.physical ? "1" : "0");
     put("daynight.hour", std::to_string(m_dayNight.hour));
     put("daynight.daySeconds", std::to_string(m_dayNight.daySeconds));
@@ -1404,6 +1397,7 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
     if (!m_world)
         return;
     auto& scene = m_world->m_hierarchy;
+    m_atmosphere = {};
     m_dayNight = daynight::Settings{}; // avoid carrying settings into another scene
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
@@ -1558,10 +1552,21 @@ void EditorApp::LoadEnvFromDoc(const tour::Doc& doc) {
         const std::string field = (dot == std::string::npos) ? key : key.substr(dot + 1);
         // Bake references (see SaveEnvToDoc): restored into the members
         // so the next save carries them forward.
+        if (key.rfind("atmosphere.", 0) == 0) {
+            for (const auto& p : tour::AtmosphereParameters)
+                if (key.substr(11) == p.key) {
+                    m_atmosphere.*p.field = StrFloat(val, m_atmosphere.*p.field);
+                    m_atmosphere = m_atmosphere.Sanitized();
+                    break;
+                }
+            continue;
+        }
         if (key.rfind("daynight.", 0) == 0) {
             const std::string fieldName = key.substr(9);
             if (fieldName == "enabled")
                 m_dayNight.enabled = StrFloat(val, 0.0f) != 0.0f;
+            else if (fieldName == "blendProbes")
+                m_dayNight.blendProbes = StrFloat(val, 1.0f) != 0.0f;
             else if (fieldName == "physical")
                 m_dayNight.physical = StrFloat(val, 0.0f) != 0.0f;
             else if (fieldName == "hour")

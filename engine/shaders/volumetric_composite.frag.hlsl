@@ -4,6 +4,7 @@
 #define VOLUMETRIC_COMPOSITE_PASS
 #include "common.hlsli"
 #include "dof.hlsli"
+#include "atmosphere.hlsli"
 #include "gpu_platform.hlsli"
 
 // Volumetric fog COMPOSITE (the full-resolution half of the perf
@@ -41,7 +42,7 @@ struct PSOut
 };
 
 // Must match Engine/Rendergraph/volumetric.h VolumetricCompositePush
-// (48 bytes). uint64 BDA leads; scalars after.
+// (56 bytes). uint64 BDA leads; scalars after.
 struct VolumetricCompositePush
 {
     GPU_PTR_READ(FrameUniforms) frameUniforms; // invProj (view dist)
@@ -55,8 +56,8 @@ struct VolumetricCompositePush
     float maxDistance;         // the sky clamp (matches the integrate)
     float depthFalloff;        // the bilateral band scale (0.02: the
                                // falloff grows with distance)
-    uint pad0;
-    uint pad1;
+    float aerialPerspective;
+    uint compositeFog;
 };
 
 GPU_PUSH(VolumetricCompositePush, cp);
@@ -66,13 +67,10 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     PSOut OUT;
     FrameUniforms frame = cp.frameUniforms.Get();
     Texture2D hdrTex = textures[NonUniformResourceIndex(cp.hdrTextureIndex)];
-    Texture2D fogTex = textures[NonUniformResourceIndex(cp.fogTextureIndex)];
-    Texture2D fogDepthTex =
-        textures[NonUniformResourceIndex(cp.fogDepthTextureIndex)];
     Texture2D depthTex = textures[NonUniformResourceIndex(cp.depthTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(cp.samplerIndex)];
 
-    const float3 hdr = SanitizeHdr(hdrTex.Sample(smp, IN.uv).rgb);
+    float3 hdr = SanitizeHdr(hdrTex.Sample(smp, IN.uv).rgb);
 
     // This pixel's view distance (the bilateral key): background
     // clamps to the fog max distance - the same value the sky-side
@@ -81,6 +79,26 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
                               1.0 / max(cp.invDepthH, 1e-9));
     int2 fullPx = int2(pos.xy);
     const float ndcDepth = depthTex.Load(int3(fullPx, 0)).r;
+    // Use the finite surface distance before the local fog clamp. Far
+    // terrain may have positive reversed depth below the DoF threshold.
+    // Clear sky already contains the full atmospheric column.
+    [branch]
+    if (cp.aerialPerspective > 0.0 && ndcDepth > 0.0 && ndcDepth <= 1.0)
+    {
+        float3 v = DofUnprojectView(IN.uv * 2.0 - 1.0, ndcDepth, frame.invProj);
+        float3 toHit = mul(frame.invView, float4(v, 0.0)).xyz;
+        hdr = AtmosphereAerial(hdr, toHit, frame.env.skyZenith, frame.env.sunDirection.xyz,
+            frame.env.sunColor, frame.atmosphere, frame.airScale, cp.aerialPerspective);
+    }
+    [branch]
+    if (cp.compositeFog == 0u)
+    {
+        OUT.outColor = float4(SanitizeHdr(hdr), 1.0);
+        return OUT;
+    }
+
+    Texture2D fogTex = textures[NonUniformResourceIndex(cp.fogTextureIndex)];
+    Texture2D fogDepthTex = textures[NonUniformResourceIndex(cp.fogDepthTextureIndex)];
     float zFull;
     if (DofIsBackgroundOrGarbage(ndcDepth))
     {

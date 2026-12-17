@@ -471,7 +471,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
     // runs the App's RAW-LUX HDR display chain (see the file header + m_sceneHdr)
     // - the lux go in unscaled and the per-viewport tonemap layer brings
     // them down with the authored operator + exposure, exactly like the App.
-    const EditorEnv& envSet = CurrentEnv();
+    const auto envSet = daynight::Resolve(CurrentEnv(), daynight::Evaluate(m_dayNight));
     smvk::EnvironmentSettings env{};
     env.sunAzimuthDeg = envSet.sunAzimuth;
     env.sunElevationDeg = envSet.sunElevation;
@@ -511,7 +511,7 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
 }
 
 void EditorApp::ApplyEnvToFrame(tour::FrameUniforms& frame, smvk::EnvironmentSettings& env) const {
-    const EditorEnv& e = CurrentEnv();
+    const auto e = daynight::Resolve(CurrentEnv(), daynight::Evaluate(m_dayNight));
     // RAW lux in (see the file header + m_sceneHdr): the lit view runs
     // the App's HDR + tonemap display chain, so the env values are the
     // same numbers the App renders with (sky 600, sun 10000...) and the
@@ -2881,6 +2881,10 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
                                        ++m_wysiwygParticleTick,
                                        m_wysiwyg->CameraPositioner().cameraPosition_))
         std::fprintf(stderr, "[Particles] preview simulation submission failed\n");
+    m_wysiwyg->Settings().Atmosphere() = m_atmosphere;
+    auto& previewClock = m_wysiwyg->Settings().TimeOfDay();
+    previewClock = m_dayNight;
+    previewClock.playing = false; // advanced once in EditorApp::DrawFrame
     m_wysiwyg->SetNextRenderTiming(timing);
     // The render extent: the Live tab's content rect (captured by
     // DrawLiveViewTab, one frame of lag) through the protective

@@ -91,4 +91,26 @@ int main() {
     s.hour = nan;
     Advance(s, 1.0f);
     assert(std::isnan(s.hour)); // invalid original state is not silently reset
+    Settings clock;
+    assert(Evaluate(clock, .33f).probeAlpha == .33f);
+    clock.enabled = true;
+    const auto noon = Evaluate(clock);
+    assert(noon.active && noon.probeAlpha == 0 && noon.direct == 1);
+    clock.hour = 0;
+    const auto midnight = Evaluate(clock);
+    assert(midnight.probeAlpha == 1 && midnight.direct == 0);
+    clock.hour = 6;
+    auto dawn = Evaluate(clock);
+    assert(dawn.probeAlpha > 0 && dawn.probeAlpha < 1);
+    clock.hour += .01f;
+    assert(Evaluate(clock).probeAlpha < dawn.probeAlpha);
+    clock.blendProbes = false;
+    assert(Evaluate(clock, .64f).probeAlpha == .64f);
+    struct Base {
+        float sunColor[3]{1, 1, 1}, skyColor[3]{.5f, .5f, .5f};
+        float sunAzimuth = 0, sunElevation = 65, sunIntensity = 100;
+    } base;
+    auto dark = Resolve(base, midnight);
+    assert(dark.sunIntensity == 0 && dark.skyColor[0] < .05f && base.sunIntensity == 100);
+    assert(Resolve(base, noon).sunIntensity == 100);
 }

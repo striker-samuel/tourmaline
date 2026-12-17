@@ -24,6 +24,20 @@ scene placement) and `WorldPartition` (spatial demand and stream lifecycle).
 - `HeightfieldChannel` and `BiomeChannel`: demonstration of two independent
   formats and spatial resolutions using the same implementation.
 
+## Painting, resolution and texture formats
+
+See [Painting world channels](world_channel_painting.md) for editor
+presets, the world-level resolution profile, the TRM3 cook and packed
+texture views. Levels can select full, half or quarter resolution per
+axis. The terrain source PNGs remain at their native resolution. The
+registry can also resolve a new CPU surface against a world profile
+before its first tile allocation.
+
+[Atmospheric scale](atmosphere_scale.md) covers compressed worlds, fog
+distance and height, and physical sky controls.
+[Time of day](time_of_day.md) describes the independent per-view solar
+clock and day/night GI volume interpolation.
+
 ## CPU navigation
 
 The terrain preview can install a
@@ -44,7 +58,8 @@ if (nav && nav->FindPath({-2470, 0, 6262}, {-2420, 0, 6304}, route)) {
 ```
 
 `Build(centerX, centerZ, sampler)` replaces the 64 × 64 m patch on a
-1 m lattice. The sampler returns an optional `Nav::Column{floor, ceiling}`
+1 m lattice by default. Half and quarter resolution use 2 m and 4 m
+spacing across the same patch. The sampler returns an optional `Nav::Column{floor, ceiling}`
 at the requested XZ point. Omit the ceiling for open sky and return
 `std::nullopt` for water, holes or missing terrain. The sampler is borrowed
 only during the build. An unsuccessful rebuild clears the old mesh.
@@ -82,14 +97,15 @@ calculation or high-performance GPU path.
    independently of the fixed `StreamLayer` enum and root-cell `StreamRequest`.
 3. Implement real asynchronous channel IO/cook, fallback, budgets, dependency
    tracking and fence-safe GPU retirement through `WorldPartition`.
-4. Design world-authored channel manifests and lossless on-disk edit persistence.
+4. Extend the terrain resolution profile and mask persistence to arbitrary
+   channel manifests and host-defined formats.
 5. Make runtime terrain, physics, placement, rendering, and editor queries use
    channel facades while preserving the optimized internal heightfield path.
 6. Retain historical `.tour` `CreateTerrain`, `TerrainPaint` and
    `kCreateTerrainRefBase` meanings; migration requires separate fixtures.
 7. Add GPU, large-world, teleport, multi-world, seam and persistence tests.
 
-The application renderer and terrain editor still use their existing data
-sources. The navigation preview reads the same CPU terrain. See
+The terrain editor works on the source tiles. The renderer uses packed
+cooked pages and its existing terrain patch cache. The navigation preview reads the same CPU terrain. See
 `docs/world_partition.md`, `docs/terrain_world_semantics.md` and
 `docs/terrain_legacy_migration_contract.md` for existing constraints.

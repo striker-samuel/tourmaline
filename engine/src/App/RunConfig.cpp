@@ -662,6 +662,35 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DETAIL_RADIUS (metres): %s\n", v);
     }
+    auto boundedFloat = [&](const char* name, float low, float high) -> std::optional<float> {
+        if (const char* value = Get(name)) {
+            const auto raw = Trimmed(value);
+            float n = 0;
+            const auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), n);
+            if (error == std::errc{} && end == raw.data() + raw.size() && std::isfinite(n) &&
+                n >= low && n <= high)
+                return n;
+            std::fprintf(stderr, "[RunConfig] bad %s: %s\n", name, value);
+        }
+        return {};
+    };
+    for (size_t i = 0; i < std::size(AtmosphereParameters); ++i) {
+        const auto& p = AtmosphereParameters[i];
+        c.atmosphere.values[i] = boundedFloat(p.pin, p.low, p.high);
+    }
+    c.timeOfDay = boundedFloat("TOURMALINE_TIME_OF_DAY", 0, 24);
+    if (c.timeOfDay == 24.f)
+        c.timeOfDay = 0;
+    c.daySeconds = boundedFloat("TOURMALINE_DAY_SECONDS", 1, 86400);
+    if ((v = Get("TOURMALINE_DAY_PROBES")))
+        c.dayProbes = Trimmed(v);
+    if ((v = Get("TOURMALINE_NIGHT_PROBES")))
+        c.nightProbes = Trimmed(v);
+    if (c.dayProbes.empty() != c.nightProbes.empty()) {
+        std::fprintf(stderr, "[RunConfig] both day and night GI probe paths are required\n");
+        c.dayProbes.clear();
+        c.nightProbes.clear();
+    }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
@@ -793,6 +822,14 @@ void RunConfig::Log() const {
         if (o)
             std::fprintf(stderr, " %s=%s", n, o->c_str());
     };
+    for (size_t i = 0; i < atmosphere.values.size(); ++i)
+        if (atmosphere.values[i])
+            std::fprintf(stderr, " %s=%g", AtmosphereParameters[i].key, *atmosphere.values[i]);
+    if (timeOfDay || daySeconds)
+        std::fprintf(stderr,
+                     " TIME_OF_DAY=%g DAY_SECONDS=%g",
+                     timeOfDay.value_or(12),
+                     daySeconds.value_or(0));
     if (detailRadius)
         std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
     if (bistroLiveDetail)
@@ -952,6 +989,10 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_SHADOW_MIN_CASTER_TEXELS",
         "TOURMALINE_GPU_SCENE_MIN_PIXELS",
         "TOURMALINE_LOD",
+        "TOURMALINE_TIME_OF_DAY",
+        "TOURMALINE_DAY_SECONDS",
+        "TOURMALINE_DAY_PROBES",
+        "TOURMALINE_NIGHT_PROBES",
         "TOURMALINE_DETAIL_RADIUS",
         "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
@@ -1137,6 +1178,9 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TRANSPARENCY",
     };
     auto known = [&](const char* n) {
+        for (const auto& p : AtmosphereParameters)
+            if (std::string_view(n) == p.pin)
+                return true;
         for (const char* k : kKnown)
             if (std::strcmp(n, k) == 0)
                 return true;

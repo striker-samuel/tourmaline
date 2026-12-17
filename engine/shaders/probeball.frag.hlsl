@@ -61,6 +61,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     // baked capture (which intentionally excludes the direct sun disc).
     const float4 sunDirection = pb.frame.Get().env.sunDirection;
     const float4 sunColor = pb.frame.Get().env.sunColor;
-    rgb += AtmosphereSunDisc(R, sunDirection, sunColor) * intensity;
+    rgb += AtmosphereSunDisc(R, sunDirection, sunColor,
+        pb.frame.Get().atmosphere, pb.frame.Get().airScale.zw) * intensity;
     return float4(rgb, 1.0f);
 }

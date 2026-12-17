@@ -87,6 +87,52 @@ int main() {
         UnsetVar("TOURMALINE_BISTRO_TERRAIN_ZONES");
         UnsetVar("TOURMALINE_VOLUMETRIC");
         UnsetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS");
+        tour::AtmosphereSettings atmosphere;
+        Check(atmosphere.ObserverKm(6500) == .002f && atmosphere.distanceScale == 1 &&
+                  atmosphere.heightScale == 1 && atmosphere.aerialPerspective == 0,
+              "atmosphere.original-scale");
+        atmosphere.referenceY = 30;
+        atmosphere.cameraAltitude = 1;
+        atmosphere.heightScale = 4;
+        Check(std::abs(atmosphere.ObserverKm(280) - 1.f) < 1e-5f &&
+                  atmosphere.ObserverKm(-100) == .002f && atmosphere.ObserverKm(50000) == 90.f,
+              "atmosphere.camera-relative-altitude");
+        SetVar("TOURMALINE_ATMOSPHERE_DISTANCE", " 6.5 ");
+        SetVar("TOURMALINE_ATMOSPHERE_HEIGHT", "0");
+        SetVar("TOURMALINE_ATMOSPHERE_MIE", "0");
+        SetVar("TOURMALINE_ATMOSPHERE_G", "nan");
+        SetVar("TOURMALINE_ATMOSPHERE_AERIAL", "0.625");
+        const auto airPins = tour::RunConfig::Parse();
+        airPins.atmosphere.Apply(atmosphere);
+        Check(atmosphere.distanceScale == 6.5f && atmosphere.heightScale == 4 &&
+                  atmosphere.aerialPerspective == .625f && atmosphere.mie == 0 &&
+                  atmosphere.anisotropy == .76f,
+              "atmosphere.independent-override-and-bad-values");
+        atmosphere.distanceScale = std::nanf("");
+        atmosphere.mieHeightKm = -1.f;
+        Check(atmosphere.Sanitized().distanceScale == 1 &&
+                  atmosphere.Sanitized().mieHeightKm == .05f,
+              "atmosphere.game-safety");
+        for (const auto& p : tour::AtmosphereParameters)
+            UnsetVar(p.pin);
+        SetVar("TOURMALINE_TIME_OF_DAY", "24");
+        SetVar("TOURMALINE_DAY_SECONDS", "120");
+        SetVar("TOURMALINE_DAY_PROBES", "day.givolume");
+        UnsetVar("TOURMALINE_NIGHT_PROBES");
+        const auto noon = tour::RunConfig::Parse();
+        Check(noon.timeOfDay == 0.f && noon.daySeconds == 120.f && noon.dayProbes.empty(),
+              "settings.clock-wrap-and-incomplete-pair");
+        SetVar("TOURMALINE_NIGHT_PROBES", "night.givolume");
+        SetVar("TOURMALINE_TIME_OF_DAY", "25");
+        SetVar("TOURMALINE_DAY_SECONDS", "nan");
+        const auto pair = tour::RunConfig::Parse();
+        Check(!pair.timeOfDay && !pair.daySeconds && pair.nightProbes == "night.givolume" &&
+                  pair.dayProbes == "day.givolume",
+              "settings.clock-validation");
+        UnsetVar("TOURMALINE_TIME_OF_DAY");
+        UnsetVar("TOURMALINE_DAY_SECONDS");
+        UnsetVar("TOURMALINE_DAY_PROBES");
+        UnsetVar("TOURMALINE_NIGHT_PROBES");
         SetVar("TOURMALINE_DETAIL_RADIUS", " 80.5 ");
         const auto run = tour::RunConfig::Parse();
         Check(run.bistroLiveDetail && run.detailRadius == 80.5f, "settings.detail-startup");

@@ -126,6 +126,7 @@ struct TerrainPlacement {
         if (!zoneMap.empty()) {
             const auto map = InstallValley(scene, zoneMap);
             world.terrainSource.basalt = map.basalt;
+            renderer.SeedAtmosphere(map.air);
             if (map.navigation)
                 InstallNavigation(world, renderer, *map.navigation, waterLevel);
         }

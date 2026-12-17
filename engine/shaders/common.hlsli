@@ -920,7 +920,10 @@ uint decalCount;                                         // 776 0 = decals off
     uint64_t envTilePageTable;                                  // 1728 root-page indirection BDA
     uint64_t envTileFarIndices;                                   // 1736 far OBB shortlist BDA
     uint envTileFarCount;                                        // 1744
-    uint envTileReserved[33];                                    // 1748 pinned tail                                   // 1736 pinned tail                                     // 1712 (keeps lmLayers@1888 pinned)
+    uint envTileReserved[3];                                    // 1748
+    float4 atmosphere;                                          // 1760 Rayleigh, Mie, g, observer km
+    float4 airScale;                                            // 1776 optical and vertical m/unit, scale heights km
+    uint envReservedTail[22];                                   // 1792..1880
     // ---- SG 2D lightmaps (STATIC geometry): atlas layers ride the
     // bindless texture slots (mirror of the C++ APPEND-ONLY tail — every
     // pinned offset above stays put). lmLayerKind: 0 = 9 RGBA16F stream

@@ -123,6 +123,7 @@ void TestEcotopeLighting() {
     using namespace tour::worldpartition;
     auto config = nlohmann::json::parse(R"({
         "basalt": true,
+        "atmosphereScale": {"distanceScale":5,"heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1},
         "navigation": {"world":1,"start":[0,0],"goal":[1,1]},
         "daylight": {"sunIntensity":32000,"sunAzimuth":90,"sunElevation":15,
                      "sunColor":[1,0.8,0.5],"sunScattering":0.1,"anisotropy":0.5,"bloomIntensity":0.1},
@@ -149,6 +150,24 @@ void TestEcotopeLighting() {
     config["zones"][1]["density"] = 0.005;
     tour::TransformHierarchy scene;
     const auto map = app::bistro::InstallValleySettings(scene, config);
+    Check(map.air.distanceScale == 5 && map.air.heightScale == 2 && map.air.mie == 1.5f &&
+              map.air.referenceY == 29 && map.air.rayleigh == 1 && map.air.aerialPerspective == 1,
+          "atmosphere.map-parameters");
+    for (const auto* bad : {R"({"aerialPerspective":5})",
+                            R"({"mie":-1})",
+                            R"({"heightScale":0})",
+                            R"({"misprint":1})"}) {
+        auto wrong = config;
+        wrong["atmosphereScale"] = nlohmann::json::parse(bad);
+        tour::TransformHierarchy empty;
+        bool rejected = false;
+        try {
+            app::bistro::InstallValleySettings(empty, wrong);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected && empty.tables.envs.empty(), "atmosphere.reject-bad-map-before-mutation");
+    }
     Check(map.basalt && map.navigation && map.navigation->world && !map.navigation->debug,
           "ecotope.map-and-navigation");
     const auto& sun = scene.defaultEnvironment;
