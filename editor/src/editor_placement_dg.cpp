@@ -25,10 +25,14 @@ namespace {
 using namespace tour;
 namespace dg = editor::dg;
 
-dg::NodeType MakeType(std::string name, const char* category, std::vector<dg::AttributeDef> attrs) {
+dg::NodeType MakeType(std::string name,
+                      const char* category,
+                      std::vector<dg::AttributeDef> attrs,
+                      std::vector<dg::KnobDef> knobs = {}) {
     dg::NodeType t;
     t.name = std::move(name);
     t.category = category;
+    t.knobs = std::move(knobs);
     t.attrs = std::move(attrs);
     // attributeAffects: every authored attr -> every output pin.
     std::vector<std::string> outputs;
@@ -63,6 +67,7 @@ std::vector<KindType> BuildAll() {
     using dg::Num;
     using dg::Pin;
     using dg::Str;
+    using K = dg::KnobType;
     using C = dg::Channel;
 
     add(NodeKind::Grid,
@@ -75,7 +80,13 @@ std::vector<KindType> BuildAll() {
                   Num("extentZ", "ez", 64.0),
                   Num("cellsX", "cx", 8.0),
                   Num("cellsZ", "cz", 8.0),
-                  Pin("domain", "dom", C::Domain, true)}));
+                  Pin("domain", "dom", C::Domain, true)},
+                 {{"origin", "Origin", "The grid's world origin (m)", K::Vec3,
+                   {"originX", "originY", "originZ"}, 0.5f, "%.3f"},
+                  {"extent", "Extent XZ", "The grid's X/Z extents (m)", K::Vec2,
+                   {"extentX", "extentZ"}, 0.5f, "%.1f", 1, 512},
+                  {"cells", "Cells XZ", "The cell counts per axis", K::IVec2,
+                   {"cellsX", "cellsZ"}, 1, "%d", 1, 64}}));
 
     add(NodeKind::Mesh,
         MakeType("placement.mesh",
@@ -85,7 +96,9 @@ std::vector<KindType> BuildAll() {
     add(NodeKind::Density,
         MakeType("placement.density",
                  "Field",
-                 {Num("value", "v", 0.5), Pin("out", "o", C::Field, true)}));
+                 {Num("value", "v", 0.5), Pin("out", "o", C::Field, true)},
+                 {{"value", "Density", "The per-cell spawn probability", K::Float,
+                   {"value"}, 0.01f, "%.2f", 0, 1, dg::KnobWidget::Slider}}));
 
     add(NodeKind::Noise,
         MakeType("placement.noise",
@@ -93,7 +106,11 @@ std::vector<KindType> BuildAll() {
                  {Num("frequency", "freq", 0.02),
                   Num("offsetX", "ox", 0.0),
                   Num("offsetZ", "oz", 0.0),
-                  Pin("out", "o", C::Field, true)}));
+                  Pin("out", "o", C::Field, true)},
+                 {{"frequency", "Frequency", "The value-noise frequency", K::Float,
+                   {"frequency"}, 0.002f, "%.4f", 0.0005f, 1},
+                  {"offset", "Offset", "The noise coordinate offset", K::Vec2,
+                   {"offsetX", "offsetZ"}, 0.5f, "%.1f"}}));
 
     add(NodeKind::Slope,
         MakeType("placement.slope",

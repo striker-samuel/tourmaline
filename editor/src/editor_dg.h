@@ -32,6 +32,7 @@
 // holds a value; foo1.input / foo2.input are Plug endpoints whose
 // values live in each instance's DataBlock.
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -134,12 +135,40 @@ inline AttributeDef Pin(const char* name, const char* shortName, Channel ch, boo
 
 // ---- node types (schema + attributeAffects) --------------------------------
 
+// A knob groups named storage attributes into one logical edit. Keeping
+// the component names independent of labels preserves the tour wire format.
+enum class KnobType { Float, Vec2, Vec3, IVec2 };
+enum class KnobWidget { Drag, Slider };
+struct KnobDef {
+    const char* name;
+    const char* label;
+    const char* hint;
+    KnobType type;
+    std::array<const char*, 3> components;
+    float step;
+    const char* format;
+    float min = 0;
+    float max = 0; // equal bounds mean unbounded
+    KnobWidget widget = KnobWidget::Drag;
+
+    size_t width() const {
+        return type == KnobType::Float ? 1 : type == KnobType::Vec3 ? 3 : 2;
+    }
+};
+
 struct NodeType {
     std::string name;                // unique type name ("placement.density")
     std::string category;            // UI grouping ("Field")
     std::vector<AttributeDef> attrs; // slot order = storage order
     // attributeAffects(src, dst): dirty metadata, NOT dataflow.
     std::vector<std::pair<std::string, std::string>> affects;
+    std::vector<KnobDef> knobs;
+    const KnobDef* findKnob(const std::string& key) const {
+        for (const auto& knob : knobs)
+            if (key == knob.name)
+                return &knob;
+        return nullptr;
+    }
     const AttributeDef* findAttr(const char* name) const;
     const AttributeDef* findInput(const char* name) const;  // !kAttrOutput
     const AttributeDef* findOutput(const char* name) const; // kAttrOutput
