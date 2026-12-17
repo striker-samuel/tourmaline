@@ -367,7 +367,7 @@ struct VolumetricFog {
     }
 
     void DestroyShaders() {
-        terrainProgram = {};
+        terrainProgram = ShaderProgram();
         terrainModule = {};
         integrateProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
@@ -399,7 +399,7 @@ struct VolumetricFog {
             any |= SwapShaderModule(ctx, terrainPath, "terrainFogShadow", terrainModule, retired);
         if (!any)
             return false;
-        terrainProgram = {};
+        terrainProgram = ShaderProgram();
         integrateProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         EnsureShaders(ctx);
