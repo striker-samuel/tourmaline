@@ -17,6 +17,8 @@
 
 #include "editor_dg.h"
 
+#include <cmath>
+#include <limits>
 #include <unordered_map>
 
 namespace editor::placement {
@@ -270,6 +272,85 @@ std::optional<NodeKind> KindOfTypeName(const std::string& typeName) {
     if (it == kByName.end())
         return std::nullopt;
     return NodeKind(it->second);
+}
+
+namespace {
+bool ValidComponent(const dg::KnobDef& knob, float v) {
+    if (!std::isfinite(v) || (knob.min < knob.max && (v < knob.min || v > knob.max)))
+        return false;
+    return knob.type != dg::KnobType::IVec2 ||
+           (std::trunc(v) == v && double(v) >= std::numeric_limits<int>::lowest() &&
+            double(v) <= std::numeric_limits<int>::max());
+}
+
+const dg::AttributeDef* Component(const dg::NodeType& type, const dg::KnobDef& knob, size_t i) {
+    const auto* key = knob.components[i];
+    const auto* a = key ? type.findAttr(key) : nullptr;
+    return a && a->type == dg::AttrType::Double && a->is(dg::kAttrStorable) ? a : nullptr;
+}
+} // namespace
+
+std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name) {
+    const auto* type = PlacementType(node.kind);
+    const auto* knob = type ? type->findKnob(name) : nullptr;
+    if (!knob)
+        return std::nullopt;
+    Float3 v{};
+    for (size_t i = 0; i < knob->width(); ++i) {
+        const auto* a = Component(*type, *knob, i);
+        if (!a)
+            return std::nullopt;
+        v[i] = a->slot < node.f.size() ? node.f[a->slot] : float(a->defDouble);
+        if (!ValidComponent(*knob, v[i]))
+            return std::nullopt;
+    }
+    switch (knob->type) {
+    case dg::KnobType::Float:
+        return v[0];
+    case dg::KnobType::Vec2:
+        return Float2{v[0], v[1]};
+    case dg::KnobType::Vec3:
+        return v;
+    case dg::KnobType::IVec2:
+        return Int2{int(v[0]), int(v[1])};
+    }
+    return std::nullopt;
+}
+
+bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value) {
+    const auto* type = PlacementType(node.kind);
+    const auto* knob = type ? type->findKnob(name) : nullptr;
+    if (!knob)
+        return false;
+    Float3 v{};
+    if (auto* scalar = std::get_if<float>(&value); scalar && knob->type == dg::KnobType::Float)
+        v[0] = *scalar;
+    else if (auto* pair = std::get_if<Float2>(&value); pair && knob->type == dg::KnobType::Vec2)
+        v = {(*pair)[0], (*pair)[1]};
+    else if (auto* xyz = std::get_if<Float3>(&value); xyz && knob->type == dg::KnobType::Vec3)
+        v = *xyz;
+    else if (auto* cells = std::get_if<Int2>(&value); cells && knob->type == dg::KnobType::IVec2)
+        v = {float((*cells)[0]), float((*cells)[1])};
+    else
+        return false;
+
+    std::array<uint32_t, 3> slots{};
+    for (size_t i = 0; i < knob->width(); ++i) {
+        const auto* a = Component(*type, *knob, i);
+        if (!a || !a->is(dg::kAttrWritable) || !ValidComponent(*knob, v[i]))
+            return false;
+        slots[i] = a->slot;
+    }
+    // A legacy short record may omit intervening nonzero defaults.
+    for (const auto& a : type->attrs) {
+        if (a.type != dg::AttrType::Double || !a.is(dg::kAttrStorable))
+            continue;
+        if (a.slot >= node.f.size())
+            node.f.push_back(float(a.defDouble));
+    }
+    for (size_t i = 0; i < knob->width(); ++i)
+        node.f[slots[i]] = v[i];
+    return true;
 }
 
 // ---- DataBlock access (the MDataHandle side over PNode's storage) ----------
