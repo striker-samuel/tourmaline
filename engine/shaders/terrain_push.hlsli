@@ -15,15 +15,32 @@
 // Drift rule: any field added to PushConstants below byte 192 must be
 // mirrored here (like DefaultVsPush in default.vert.hlsl).
 
+#ifdef TERRAIN_WATER
+// The water draw reuses the grass header slots at bytes 16..31.
+// The final component holds speed in the first section and foam in the second.
+struct RiverSection { float4 centerDistance; float4 acrossGradeParam; };
+struct RiverSegment { RiverSection a; RiverSection b; };
+struct RiverSegments { RiverSegment items[65536]; };
+static const uint WATER_LAKE = 0u;
+static const uint WATER_OCEAN = 1u;
+static const uint WATER_RIVER = 2u;
+#else
 struct TerrainGrassBatches { uint4 batches[1024]; };
+#endif
 
 struct TerrainPushBlock
 {
     GPU_PTR_READ(TerrainPatches) patches;
     GPU_PTR_READ(TerrainDraws) draws;
+#ifdef TERRAIN_WATER
+    uint waterCells;
+    uint waterModel;
+    GPU_PTR_READ(RiverSegments) rivers;
+#else
     uint firstVisible;
     uint grassPass;
     GPU_PTR_READ(TerrainGrassBatches) grass;
+#endif
     uint4 reserved2;
     uint4 reserved3;
     GPU_PTR_READ(FrameUniforms) frameUniforms;

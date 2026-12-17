@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #define TERRAIN_NOPC
+#define TERRAIN_WATER
 #include "light.hlsli"
 #include "common.hlsli"
 #include "environment.hlsli"
@@ -16,10 +17,68 @@ struct WaterIn {
     [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
     [[vk::location(2)]] float4 deep : TEXCOORD2;
     [[vk::location(3)]] float4 shallows : TEXCOORD3;
+    [[vk::location(4)]] float4 river : TEXCOORD4;
+    [[vk::location(5)]] float4 flow : TEXCOORD5;
 };
 
-// Ripples animate shading on a fixed plane. By design they emit no
+// Ripples animate shading on fixed geometry. By design they emit no
 // wave motion vectors. Temporal passes retain the opaque prepass velocity.
+
+// Air to fresh water. Unpolarized parallel and perpendicular components.
+// The same indices determine the refracted view ray and its radiance scale.
+static const float kEta = 1.0f / 1.333f;
+static const float kInvPi = 1.0f / 3.14159265f;
+
+float WaterCosT(float cosI)
+{
+    return sqrt(1.0f - kEta * kEta * (1.0f - cosI * cosI));
+}
+
+float WaterFresnel(float cosI)
+{
+    float cosT = WaterCosT(cosI);
+    float rs = (kEta * cosI - cosT) / (kEta * cosI + cosT);
+    float rp = (cosI - kEta * cosT) / (cosI + kEta * cosT);
+    return 0.5f * (rs * rs + rp * rp);
+}
+
+// Cook-Torrance with correlated Smith masking. Include the incident cosine.
+// Broadening the normalized GGX distribution preserves the sun's energy as
+// the waves become subpixel. The solar disc subtends half its angle in H.
+float WaterSun(float3 N, float3 V, float3 L, float NoV, float alpha2, float discCos)
+{
+    float NoL = saturate(dot(N, L));
+    float3 H = (V + L) * rsqrt(max(dot(V + L, V + L), 1e-8f));
+    float NoH = saturate(dot(N, H));
+    float VoH = saturate(dot(V, H));
+    float a2 = alpha2 + (discCos > 0.0f ? 0.5f * (1.0f - discCos) : 0.0f);
+    float d = (1.0f - NoH * NoH) + NoH * NoH * a2;
+    float D = kInvPi * a2 / (d * d);
+    float gv = NoL * sqrt(NoV * NoV * (1.0f - alpha2) + alpha2);
+    float gl = NoV * sqrt(NoL * NoL * (1.0f - alpha2) + alpha2);
+    return WaterFresnel(VoH) * D * (0.5f * NoL / max(gv + gl, 1e-5f));
+}
+
+// Use the same sky radiance scale as the scene IBL. The sky dome also
+// contains the direct sun and its halo, so sampling it here would add
+// a second highlight on top of the microfacet lobe.
+float3 WaterSky(float3 R, EnvironmentFrameData env, float3 skyScale)
+{
+    if (env.fogEndAndFlags.y < 0.5f)
+        return 0;
+    return EvaluateSkyGradient(float3(R.x, abs(R.y), R.z), env) * skyScale;
+}
+
+// Gravity wave dispersion, omega^2 = g k. Cross-seas and phase modulation
+// break up long regular wave trains. Fade before the wavelength aliases.
+float2 Wave(float2 p, float footprint, float2 dir, float wavelength, float t, float phase)
+{
+    float k = 6.2831853f / wavelength;
+    float a = dot(p, dir) * k - sqrt(9.81f * k) * t + phase;
+    float fade = 1.0f - smoothstep(0.13f, 0.5f, footprint / wavelength);
+    return dir * fade * cos(a);
+}
+
 // Advect different bands along the wind. Stretch the crests across
 // the flow and rotate each lattice to break up parallel wave trains.
 float2 Ripple(float2 p, float footprint, float2 wind, float spacing, float speed, float time)
@@ -38,31 +97,103 @@ float4 mainPS(WaterIn input) : SV_Target0
     float3 P = input.worldPos;
     float2 p = P.xz;
     float2 uv = (p - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
-    float ground = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
-    float depth = max(pcT.waterLevel - ground, 0.0f);
+    const bool river = pcT.waterModel == WATER_RIVER;
+    const bool ocean = pcT.waterModel == WATER_OCEAN;
+    bool onMap = all(uv >= 0.0f) && all(uv <= 1.0f);
+    float ground = pcT.baseY + TerrainHeight01(pcT.atlasSlot, saturate(uv)) * pcT.range;
+    float depth = max(P.y - ground, 0.0f);
+    if (ocean && !onMap)
+        depth += length(uv - saturate(uv)) / pcT.invWorldSize * 0.08f;
     float distanceToEye = length(frame.cameraPos - P);
     float3 V = (frame.cameraPos - P) / max(distanceToEye, 0.0001f);
     float3 L = normalize(env.sunDirection.xyz + 1e-9f);
     float t = frame.time;
     float footprint = max(length(ddx(p)), length(ddy(p)));
-    float2 slope = 0.035f * Ripple(p, footprint, float2(0.60, 0.80), 6.1f, 1.65f, t)
-                 + 0.055f * Ripple(p, footprint, float2(-0.19, 0.98), 2.6f, 1.12f, t)
-                 + 0.059f * Ripple(p, footprint, float2(0.12, 0.99), 1.1f, 0.81f, t)
-                 + 0.040f * Ripple(p, footprint, float2(0.87, 0.49), 0.44f, 0.53f, t)
-                 + 0.029f * Ripple(p, footprint, float2(-0.68, 0.73), 0.18f, 0.32f, t);
+    float2 slope = 0;
+    float foam = 0;
+    float2 baseSlope = 0;
+    [branch]
+    if (river)
+    {
+        float2 downstream = normalize(input.flow.xy);
+        float2 across = float2(-downstream.y, downstream.x);
+        float2 st = input.river.xy;
+        st.y -= t * input.river.z;
+        // Stretch foam filaments along the stream. Broad, slowly turning
+        // eddies warp the smaller bands instead of a regular noise grid.
+        float3 swell = TerrainGrain(st * float2(1.0f,0.42f), footprint, 3.2f, float2(0.8f,0.6f));
+        st += 0.39f * swell.yz;
+        float3 current = TerrainGrain(st * float2(1.35f, 0.50f), footprint, 0.89f, float2(0.6f,-0.8f));
+        float3 eddies = TerrainGrain(st + float2(0, 0.38f * t), footprint, 0.34f, float2(0.8f,0.6f));
+        float3 spray = TerrainGrain(st * float2(1.3f, 1.0f), footprint, 0.095f, float2(0.6f,-0.8f));
+        float grade = input.flow.z;
+        baseSlope = downstream * grade;
+        float2 wave = swell.yz * 0.055f + current.yz * 0.11f + eddies.yz * 0.082f + spray.yz * 0.066f;
+        wave += 0.038f * Wave(st, footprint * 1.6f, float2(0.28f, -0.96f), 1.18f, t,
+                               current.x * 3.8f + swell.x * 5.2f);
+        slope = across * wave.x + downstream * wave.y;
+        float bank = smoothstep(0.60f, 1.0f, abs(input.flow.w));
+        float aeration = saturate(0.05f + bank * 0.20f + max(grade, 0.0f) * 2.1f);
+        float crests = 0.43f * swell.x + 0.55f * current.x + 0.46f * eddies.x + 0.37f * spray.x;
+        float streaks = 1.0f - smoothstep(0.005f, 0.11f, abs(current.x + 0.18f * eddies.x + 0.09f * spray.x));
+        float bubbles = smoothstep(0.42f, 0.78f, crests + aeration)
+                      + 0.55f * streaks * smoothstep(0.24f, 0.55f, aeration + crests);
+        bubbles *= saturate(0.74f + 0.72f * spray.x + 0.35f * eddies.x);
+        foam = saturate(input.river.w * lerp(bubbles, 0.25f * aeration, smoothstep(0.05f, 0.5f, footprint)));
+    }
+    else if (ocean)
+    {
+        float3 wind = TerrainGrain(p - t * float2(1.7f, 3.8f), footprint, 94.0f, float2(0.96f,0.28f));
+        float3 swell = TerrainGrain(p - t * float2(3.2f, 2.4f), footprint, 19.0f, float2(0.8f,0.6f));
+        float3 chop = TerrainGrain(p - t * float2(0.7f, 1.5f), footprint, 1.35f, float2(0.6f,-0.8f));
+        float2 sea = p + 8.0f * wind.yz + 2.1f * swell.yz;
+        slope = 0.018f * wind.yz + 0.068f * swell.yz + 0.044f * chop.yz
+              + 0.045f * Wave(sea, footprint * 1.6f, float2(0.6f,0.8f), 29.5f, t, 3.5f * swell.x)
+              + 0.039f * Wave(sea, footprint * 1.7f, float2(0.28f,0.96f), 9.7f, t, 4.2f * swell.x)
+              + 0.032f * Wave(sea, footprint * 2.1f, float2(-0.6f,0.8f), 4.3f, t, 2.4f * chop.x)
+              + 0.068f * Ripple(p, footprint, float2(0.12, 0.99), 0.73f, 0.81f, t)
+              + 0.065f * Ripple(p, footprint, float2(0.87, 0.49), 0.22f, 0.53f, t);
+        float surf = (1.0f - smoothstep(0.3f, 3.2f, depth)) * smoothstep(0.0f, 0.25f, depth);
+        float crest = 0.5f * swell.x + 0.65f * chop.x + length(slope);
+        foam = max(surf * smoothstep(0.06f, 0.46f, crest), smoothstep(0.56f, 0.74f, crest));
+    }
+    else
+    {
+        float3 breeze = TerrainGrain(p - t * float2(0.24f,0.32f), footprint, 4.6f, float2(0.8f,0.6f));
+        float2 pond = p + 0.43f * breeze.yz;
+        slope = 0.017f * breeze.yz
+              + 0.010f * Wave(pond, footprint * 1.6f, float2(0.6f,0.8f), 2.4f, t, 4.8f * breeze.x)
+              + 0.008f * Wave(pond, footprint * 1.6f, float2(-0.28f,0.96f), 0.77f, t, 3.6f * breeze.x)
+              + 0.036f * Ripple(p, footprint, float2(0.6f, 0.8f), 0.37f, 0.41f, t)
+              + 0.032f * Ripple(p, footprint, float2(-0.3f, 0.95f), 0.14f, 0.25f, t);
+    }
     slope *= input.shallows.a * lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
+    slope += baseSlope;
     float3 N = normalize(float3(slope.x, 1, slope.y));
     float3 R = reflect(-V, N);
 
+    // The projected wave variance goes into the microfacet lobe as detail
+    // disappears. This also suppresses single-pixel specular flashes.
+    float3 nx = ddx(N), ny = ddy(N);
+    float variance = min(0.06f, 0.17f * (dot(nx, nx) + dot(ny, ny)));
+    float alpha = river ? 0.046f : (ocean ? 0.016f : 0.009f);
+    float unresolved = river ? 0.072f : (ocean ? 0.030f : 0.020f);
+    alpha += unresolved * input.shallows.a * smoothstep(0.035f, 0.95f, footprint);
+    float alpha2 = alpha * alpha + variance;
     float NoV = saturate(dot(N, V));
-    float fresnel = 0.0204f + 0.9796f * pow(1 - NoV, 5);
-    float3 reflected = EvaluateSkyGradient(float3(R.x, abs(R.y), R.z), env) * input.skyScale;
-    if (pcT.waterReflection != 0xffffffffu) {
-        // With an uncropped mirrored camera the flat plane is invariant
-        // under reflection. Oblique clipping only changes clip-space Z.
+    float NoL = saturate(dot(N, L));
+    float fresnel = WaterFresnel(max(NoV, 0.50f * sqrt(alpha2)));
+    float3 reflected = WaterSky(R, env, input.skyScale);
+    if (!river && pcT.waterReflection != 0xffffffffu)
+    {
+        // Project the deviation from a flat mirror through the mirrored
+        // camera. Blend back to the sky at the edge of the capture.
         float2 screen = input.pos.xy * frame.invViewportSize;
-        float2 tap = screen + float2(dot(frame.view[0].xz, slope), dot(frame.view[2].xz, slope))
-                            * (0.15f * saturate(depth * 0.8f));
+        float3 delta = R - float3(-V.x, V.y, -V.z);
+        float3 viewDelta = mul((float3x3)frame.view, delta * float3(1,-1,1));
+        float2 offset = viewDelta.xy * float2(frame.proj[0][0], frame.proj[1][1])
+                      + (screen * 2.0f - 1.0f) * viewDelta.z;
+        float2 tap = screen + offset * (0.18f * saturate(depth * 0.8f));
         float2 edge = min(tap, 1 - tap);
         float weight = smoothstep(0, 0.025f, min(edge.x, edge.y));
         float4 mirror = textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
@@ -72,21 +203,61 @@ float4 mainPS(WaterIn input) : SV_Target0
     }
 
     float3 up = float3(0, 1, 0);
-    float visibility = TerrainSunVisibility(P, up, L, input.pos.xy);
-    if (pcT.hfShadow >= 2 && L.y > 0 && visibility > 0)
-        visibility = min(visibility, TerrainRaymarchShadow(uv, pcT.waterLevel, L, distanceToEye));
-    float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0) * visibility;
+    float3 surfaceN = normalize(float3(baseSlope.x, 1, baseSlope.y));
+    float visibility = TerrainSunVisibility(P, surfaceN, L, input.pos.xy);
+    if (onMap && pcT.hfShadow >= 2 && L.y > 0 && visibility > 0)
+        visibility = min(visibility, TerrainRaymarchShadow(uv, P.y, L, distanceToEye));
+    float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0) * visibility * smoothstep(0, 0.025f, L.y);
     float3 fogHdr;
     float fogDensity;
     float3 indirect = EnvSurfaceLighting(P, up, frame, fogHdr, fogDensity);
-    // Approximate the bed and its optical path using the terrain atlas.
-    // Avoid reading the Main color/depth attachments during their write.
-    float path = depth / max(0.65f, sqrt(0.4375f + 0.5625f * NoV * NoV));
-    float3 transmission = exp(-path * input.deep.a * float3(0.95f, 0.49f, 0.32f));
-    float3 body = lerp(input.deep.rgb, input.shallows.rgb, transmission) *
-                  (indirect + sun * (saturate(dot(L, N)) / 3.14159265f));
-    float3 glint = sun * (1.1f * pow(saturate(dot(R, L)), 2350.0f) * saturate(8 * L.y));
-    float3 color = lerp(body, reflected + glint, fresnel);
+
+    float incoming = saturate(dot(surfaceN, L));
+    float extinction = input.deep.a * (pcT.waterModel == WATER_LAKE ? 0.56f : 1.0f);
+    float3 submerged = input.deep.rgb * 0.22f;
+    // At depth >= 16 m there is no bed correction. Both refracted legs
+    // are at least the vertical depth. Even blue transmits at most
+    // exp(-2 * 0.16 * 30) < 0.00007 here. Clear water stays on the full path.
+    [branch]
+    if (depth < 16.0f || depth * extinction < 30.0f)
+    {
+        // Refract onto the local heightfield, then correct the path once for
+        // sloping beds. No sampling Main attachments during their write.
+        float3 T = -kEta * V + (kEta * NoV - WaterCosT(NoV)) * N;
+        float invDown = rcp(max(-T.y, 0.25f));
+        float2 bedPos = p + T.xz * (min(depth, 16.0f) * invDown);
+        float bedGrain = 0;
+        [branch]
+        if (onMap && depth < 16.0f)
+        {
+            float2 bedUV = (bedPos - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
+            float bedY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, saturate(bedUV)) * pcT.range;
+            float bedDepth = clamp(P.y - bedY, depth * 0.5f, depth * 2.0f);
+            float fade = smoothstep(10.0f, 16.0f, depth);
+            depth = lerp(bedDepth, depth, fade);
+            bedGrain = TerrainGrain(bedPos, footprint, 0.85f, float2(0.8f,0.6f)).x
+                     + TerrainGrain(bedPos, footprint, 0.17f, float2(0.6f,-0.8f)).x;
+            bedGrain *= 1.0f - fade;
+        }
+        // Beer-Lambert attenuation for both the downward illumination and
+        // the return path. Palette RGB tints the wet bed and the asymptotic
+        // in-scattered light. Only transmitted energy crosses the interface.
+        float path = depth * (invDown + rcp(WaterCosT(incoming)));
+        float3 trans = exp(-path * extinction * float3(0.475f, 0.245f, 0.16f));
+        float3 bed = input.shallows.rgb * (0.28f + 0.10f * bedGrain);
+        submerged = lerp(submerged, bed, trans);
+    }
+    float3 inWater = indirect + sun * (incoming * (1.0f - WaterFresnel(incoming)) * kInvPi);
+    float3 body = submerged * (kEta * kEta) * inWater;
+    float3 color = lerp(body, reflected, fresnel);
+    // Attenuate the reflected solar beam through the same air column
+    // used for the visible sun disc, including at a low sun elevation.
+    float2 column = AtmosphereOutwardColumn(kAtmosphereRadius + frame.atmosphere.w,
+        frame.atmosphere.w, saturate(L.y), frame.airScale.zw);
+    float3 beam = sun * AtmosphereTransmittance(column, frame.atmosphere.xy);
+    color += beam * WaterSun(N, V, L, NoV, alpha2, env.sunDirection.w);
+    float3 foamLight = indirect + sun * (kInvPi * lerp(incoming, NoL, 0.25f));
+    color = lerp(color, foamLight * float3(0.52f, 0.56f, 0.55f), foam);
     float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, fogDensity);
     return float4(SanitizeHdr(lerp(color, fogHdr, fog)), 1);
 }

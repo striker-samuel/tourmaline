@@ -46,7 +46,7 @@ struct Slot {
 struct Flight {
     Holder<BufferHandle> patches, commands;
     LogicalBufferHandle input{}, output{};
-    size_t capacity = 0;
+    size_t capacity = 0, riverCapacity = 0;
 };
 struct Runtime {
     std::array<Slot, PageCount> slots{};
@@ -349,7 +349,7 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     any |= SwapShaderModule(ctx, kTerrainFarVsPath, "terrainFarVert", farVsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainDepthPs, "terrainDepth", depthPsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainGbufferPs, "terrainGbuffer", gbufferPsModule, retired);
-    if (waterLevel) {
+    if (waterProgram.shaderCount == 2) {
         bool changed = SwapShaderModule(ctx, kWaterVs, "terrainWaterVert", waterVsModule, retired);
         changed |= SwapShaderModule(ctx, kWaterPs, "terrainWaterFrag", waterPsModule, retired);
         if (changed)
@@ -408,6 +408,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     hfield = hf; // retained for queries (collision / T3 CPU)
     this->blocksPerAxis = blocksPerAxis;
     blocks.resize(size_t(blocksPerAxis) * size_t(blocksPerAxis));
+    perimeterHigh = -std::numeric_limits<float>::infinity();
 
     namespace lod = tour::terrain_lod;
     detail = std::make_shared<lod::Runtime>();
@@ -476,6 +477,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         info.max = {x + meta.gBlock, hi, z + meta.gBlock};
         globalMinY = std::min(globalMinY, info.min.y);
         globalMaxY = std::max(globalMaxY, info.max.y);
+        if (!gx || !gz || gx + 1 == blocksPerAxis || gz + 1 == blocksPerAxis)
+            perimeterHigh = std::max(perimeterHigh, hi);
         rt.coarse.push_back(
             {{x, z, meta.gBlock, 0},
              address + sizeof(lod::Sample) * stride * i,
@@ -747,6 +750,10 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
     geometry.address = 0;
+    geometry.ocean = false;
+    geometry.mainLoadsTerrainDepth = false;
+    geometry.riverAddress = 0;
+    geometry.riverCount = 0;
     geometry.grassAddress = 0;
     geometry.grassCount = 0;
     geometry.drawAddress = 0;
@@ -854,7 +861,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                   const glm::vec3& eye,
                                   uint32_t height,
                                   uint32_t flight,
-                                  const glm::mat4* warm) {
+                                  const glm::mat4* warm,
+                                  const tour::WaterSettings& water) {
+    geometry.ocean =
+        waterLevel && (water.plane == tour::WaterPlane::Ocean ||
+                       (water.plane == tour::WaterPlane::Auto && perimeterHigh < *waterLevel));
     namespace lod = tour::terrain_lod;
     if (!detail || flight >= smvk::limits::MaxFramesInFlight)
         return;
@@ -968,16 +979,25 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f)});
         });
     }
+    const auto rivers = water.riversEnabled && waterProgram.shaderCount == 2
+                            ? water.Rivers()
+                            : std::span<const tour::RiverSegment>{};
     if (patches.empty()) {
         for (auto& group : geometry.lodBlocks)
             group.clear();
-        return;
+        if (rivers.empty())
+            return;
     }
+    // Append the ribbon stream to this flight's patch allocation. Main
+    // already declares its vertex read, and growing one flight never
+    // changes the capacity or addresses still in use by another.
     auto& dst = rt.flights[flight];
-    if (dst.capacity < patches.size()) {
-        size_t count = std::bit_ceil(std::max(size_t(512), patches.size()));
+    if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size()) {
+        size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
+        const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
         auto next =
-            ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch),
+            ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                                 riverCapacity * sizeof(tour::RiverSegment),
                              BufferType_Uniform,
                              "terrain selected patches");
         if (next.empty())
@@ -991,15 +1011,30 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         dst.input = graph.AddExternalBuffer(next, "terrain selected patches");
         dst.patches = std::move(next);
         dst.capacity = count;
+        dst.riverCapacity = riverCapacity;
     }
-    ctx.UploadDataToBuffer(dst.patches,
-                           patches.data(),
-                           sizeof(lod::Patch) * patches.size(),
-                           PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
-                           AccessFlags::ShaderRead);
+    if (!patches.empty())
+        ctx.UploadDataToBuffer(dst.patches,
+                               patches.data(),
+                               sizeof(lod::Patch) * patches.size(),
+                               PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                               AccessFlags::ShaderRead);
     geometry.input = dst.input;
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
+    if (!rivers.empty()) {
+        const size_t offset =
+            dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch);
+        ctx.UploadDataToBuffer(dst.patches,
+                               rivers.data(),
+                               rivers.size_bytes(),
+                               PipelineStageBit_Vertex,
+                               AccessFlags::ShaderRead,
+                               0,
+                               offset);
+        geometry.riverAddress = geometry.address + offset;
+        geometry.riverCount = uint32_t(rivers.size());
+    }
     if (!grassBatches.empty()) {
         const size_t offset = dst.capacity * sizeof(lod::Patch);
         ctx.UploadDataToBuffer(dst.patches,
@@ -1060,9 +1095,14 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     const auto& lodBlocks = geometry.lodBlocks;
     const auto& wetBlocks = geometry.wetBlocks;
     // The damp band uses the same waterline in Main and the G-buffer.
-    // Only Main draws the water plane.
+    // Depth-only passes also need the opaque surface, especially with
+    // MSAA where Main's transient depth cannot feed fog and motion.
+    // The G-buffer path keeps the terrain's normal and material.
     const bool shoreline = waterLevel && waterProgram.shaderCount == 2 && !wetBlocks.empty();
-    const bool water = pass == tour::TerrainPass::Main && shoreline;
+    const bool plane = waterLevel && (geometry.ocean || !wetBlocks.empty());
+    const bool waterDepth = pass == tour::TerrainPass::Depth;
+    const bool water = (pass == tour::TerrainPass::Main || waterDepth) &&
+                       waterProgram.shaderCount == 2 && (plane || geometry.riverCount);
     if (!geometry.HasGround() && !water)
         return 0;
 
@@ -1076,13 +1116,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.invWorldSize = 1.0f / hfield.meta.worldSize;
     tail.baseY = hfield.meta.baseY;
     tail.range = hfield.meta.range;
-    tail.hfShadow = reflection ? 0 : hfShadow;
+    tail.hfShadow = hfShadow;
     tail.hfSteps = hfSteps;
     tail.ecotopes = ecotopes ? (basalt ? 2u : 1u) : 0u;
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
-    if (shoreline) {
+    if (shoreline || (water && plane)) {
         tail.waterLevel = *waterLevel;
         tail.waterReflection = waterReflection;
     }
@@ -1095,6 +1135,65 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
         cmd.PushConstants(kTerrainPushOffset, sizeof(TerrainBlockPush), &tail, ShaderStage::All);
     };
+    // SelectBlocks visits roots in row-major order. Both root shaders
+    // use the instance ID directly, so a contiguous run needs one draw.
+    const auto forEachRun = [](const auto& roots, const auto& draw) {
+        for (size_t first = 0; first < roots.size();) {
+            size_t end = first + 1;
+            while (end < roots.size() && roots[end] == roots[end - 1] + 1)
+                ++end;
+            draw(roots[first], uint32_t(end - first));
+            first = end;
+        }
+    };
+    const auto drawWater = [&]() {
+        ShaderProgram depthOnly{.shaders = {waterProgram.shaders[0]}, .shaderCount = 1};
+        cmd.BindRenderPipeline(waterDepth ? depthOnly : waterProgram,
+                               ::tour::Empty,
+                               depth,
+                               stencil,
+                               blend,
+                               msaa,
+                               RasterSettings{.cullMode = CullMode::None});
+        pushPcTail();
+        struct WaterHeader {
+            uint64_t roots, draws;
+            uint32_t cells, model;
+            uint64_t rivers;
+        };
+        static_assert(sizeof(WaterHeader) == 32 && offsetof(WaterHeader, rivers) == 24);
+        const uint32_t cells = spatialWater ? detail->waterCells : 0u;
+        WaterHeader waterHeader{detail->rootAddress, 0, cells, geometry.ocean ? 1u : 0u, 0};
+        cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
+        if (cells)
+            cmd.BindIndexBuffer(indexBuffer, 0);
+        forEachRun(wetBlocks, [&](uint32_t base, uint32_t count) {
+            if (cells)
+                cmd.DrawIndexed(6 * cells * cells, count, detail->waterFirst, 0, base);
+            else
+                cmd.Draw(6, count, 0, base);
+        });
+        // One strip per boundary root and four corner quads. The strips
+        // share boundary samples with the plane, including spatial palettes.
+        if (geometry.ocean) {
+            const uint32_t base = blocksPerAxis * blocksPerAxis;
+            cmd.Draw(6 * std::max(1u, cells), 4 * blocksPerAxis, 0, base);
+            cmd.Draw(6, 4, 0, base + 4 * blocksPerAxis);
+        }
+        if (geometry.riverCount) {
+            waterHeader.model = 2;
+            waterHeader.rivers = geometry.riverAddress;
+            cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
+            cmd.Draw(6, geometry.riverCount, 0, 0);
+        }
+    };
+    // With terrain depth loaded, the shoreline is already resolved. Draw
+    // opaque water first so depth testing can reject covered ground shading.
+    // Main clears its own depth with MSAA, so keep ground first there and
+    // when the prepass is absent. Never drop a root or a depth receiver.
+    const bool waterFirst = waterDepth || geometry.mainLoadsTerrainDepth;
+    if (water && waterFirst)
+        drawWater();
     if (geometry.HasGround()) {
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
@@ -1126,11 +1225,11 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                 cmd.DrawIndexed(tour::terrain_lod::PatchIndices, geometry.count, 0, 0, 0);
             ++drawn;
         } else {
-            for (auto& group : lodBlocks)
-                for (uint32_t bi : group) {
-                    cmd.DrawIndexed(tour::terrain_lod::PatchIndices, 1, 0, 0, bi);
+            for (const auto& group : lodBlocks)
+                forEachRun(group, [&](uint32_t base, uint32_t count) {
+                    cmd.DrawIndexed(tour::terrain_lod::PatchIndices, count, 0, 0, base);
                     ++drawn;
-                }
+                });
         }
         if (!reflection && geometry.grassCount && !grassVs.empty()) {
             Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
@@ -1149,44 +1248,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             ++drawn;
         }
     }
-    // Reversed-Z depth against the actual selected terrain LOD cuts the
-    // shoreline. Write water depth so later opaque draws occlude correctly.
-    if (water) {
-        cmd.BindRenderPipeline(waterProgram,
-                               ::tour::Empty,
-                               depth,
-                               stencil,
-                               blend,
-                               msaa,
-                               RasterSettings{.cullMode = CullMode::None});
-        pushPcTail();
-        // The water VS uses firstVisible as the cell count. Explicitly
-        // clear it for uniform water (the scene PC aliases the model matrix).
-        struct WaterHeader {
-            uint64_t roots, draws;
-            uint32_t cells, grass;
-        };
-        static_assert(sizeof(WaterHeader) == 24 && offsetof(WaterHeader, cells) == 16);
-        const uint32_t cells = spatialWater ? detail->waterCells : 0u;
-        const WaterHeader waterHeader{detail->rootAddress, 0, cells, 0};
-        cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
-        if (cells)
-            cmd.BindIndexBuffer(indexBuffer, 0);
-        // SelectBlocks visits roots in row-major order. Instance IDs are
-        // root indices in both water shaders, so contiguous wet blocks
-        // share a draw without a remap buffer or drawing the dry gaps.
-        for (size_t first = 0; first < wetBlocks.size();) {
-            size_t end = first + 1;
-            while (end < wetBlocks.size() && wetBlocks[end] == wetBlocks[end - 1] + 1)
-                ++end;
-            const uint32_t count = uint32_t(end - first);
-            if (cells)
-                cmd.DrawIndexed(6 * cells * cells, count, detail->waterFirst, 0, wetBlocks[first]);
-            else
-                cmd.Draw(6, count, 0, wetBlocks[first]);
-            first = end;
-        }
-    }
+    if (water && !waterFirst)
+        drawWater();
     return drawn;
 }
 

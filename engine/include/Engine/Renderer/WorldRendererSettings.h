@@ -5,6 +5,7 @@
 #include <Engine/Renderer/texture_warmup.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/day_night.h>
+#include <Engine/Scene/water_settings.h>
 #include <cmath>
 
 namespace tour {
@@ -13,6 +14,12 @@ namespace tour {
 // before rendering. The detail provider owns its authored geometry budget.
 class WorldRendererSettings {
   public:
+    WaterSettings& Water() noexcept {
+        return water_;
+    }
+    const WaterSettings& Water() const noexcept {
+        return water_;
+    }
     AtmosphereSettings& Atmosphere() noexcept {
         return atmosphere_;
     }
@@ -63,6 +70,7 @@ class WorldRendererSettings {
 
   private:
     friend class WorldRenderer;
+    WaterSettings water_{};
     AtmosphereSettings atmosphere_{};
     daynight::Settings clock_{};
     TextureWarmup warmup_{};

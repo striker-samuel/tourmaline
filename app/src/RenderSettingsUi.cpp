@@ -694,6 +694,15 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (m_world && m_world->terrainSource.hasTerrain)
                         tour::ui::DrawWorldPalette(m_world->terrainSource.hfield.meta.palette,
                                                    true);
+                    if (m_terrain.valid && m_terrain.waterProgram.shaderCount == 2) {
+                        auto& water = m_settings.Water();
+                        int model = int(water.plane);
+                        if (m_terrain.waterLevel &&
+                            ImGui::Combo("Water surface", &model, "Auto\0Lake / shallow\0Ocean\0"))
+                            water.plane = static_cast<tour::WaterPlane>(model);
+                        if (!water.Rivers().empty())
+                            ImGui::Checkbox("River ribbons", &water.riversEnabled);
+                    }
                     auto& clock = m_settings.TimeOfDay();
                     ImGui::Checkbox("Time of day", &clock.enabled);
                     if (clock.enabled) {

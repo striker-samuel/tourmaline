@@ -51,6 +51,20 @@ void UnsetVar(const char* n) {
 int main() {
     {
         tour::WorldRendererSettings settings;
+        auto& water = settings.Water();
+        const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
+        const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};
+        const tour::RiverPoint reversal[] = {{0, 3, 0, 1}, {5, 2, 0, 1}, {1, 1, 0, 1}};
+        Check(water.AddRiver(channel, 3.5f, 1.2f) && water.AddRiver(flat, 0, 0) &&
+                  water.Rivers().size() == 3 && water.Rivers()[1].speed == 3.5f &&
+                  water.Rivers()[1].foam == 1.2f && water.Rivers()[2].start.distance == 0 &&
+                  water.Rivers()[2].end.grade == 0 && water.Rivers()[2].end.acrossX == -2,
+              "settings.independent-rivers");
+        Check(!water.AddRiver(reversal) && !water.AddRiver(flat, NAN) &&
+                  !water.AddRiver(flat, 1, -1) && water.Rivers().size() == 3,
+              "settings.reject-river-without-partial-append");
+        water.ClearRivers();
+        Check(water.Rivers().empty(), "settings.clear-rivers");
         Check(settings.DetailRadius() == 100.0f && settings.SetDetailRadius(0.0f) &&
                   settings.DetailRadius() == 0.0f && settings.SetDetailRadius(85.5f),
               "settings.detail-radius-live");
@@ -192,6 +206,8 @@ int main() {
                               "TOURMALINE_TERRAIN_HFSHADOW",
                               "TOURMALINE_TERRAIN_GRASS",
                               "TOURMALINE_TERRAIN_WATER",
+                              "TOURMALINE_WATER_MODEL",
+                              "TOURMALINE_RIVER",
                               "TOURMALINE_TERRAIN_HFSHADOW_STEPS"};
     for (const char* n : kTouched)
         UnsetVar(n);
@@ -208,6 +224,34 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
     UnsetVar("TOURMALINE_TERRAIN_GRASS");
+    UnsetVar("TOURMALINE_WATER_MODEL");
+    UnsetVar("TOURMALINE_RIVER");
+    Check(tour::RunConfig::Parse().water.plane == tour::WaterPlane::Auto, "water.auto");
+    SetVar("TOURMALINE_WATER_MODEL", "lake");
+    Check(tour::RunConfig::Parse().water.plane == tour::WaterPlane::Lake, "water.lake");
+    SetVar("TOURMALINE_WATER_MODEL", "Ocean");
+    Check(tour::RunConfig::Parse().water.plane == tour::WaterPlane::Ocean, "water.ocean");
+    UnsetVar("TOURMALINE_WATER_MODEL");
+    SetVar("TOURMALINE_RIVER", "0,12,0,4;10,11,0,6;10,10,8,2");
+    auto water = tour::RunConfig::Parse().water;
+    const auto river = water.Rivers();
+    Check(river.size() == 2 && river[0].start.acrossZ == 2 &&
+              river[0].end.acrossX == river[1].start.acrossX &&
+              river[0].end.acrossZ == river[1].start.acrossZ && river[1].end.distance == 18 &&
+              river[1].end.y == 10 && river[0].end.grade == river[1].start.grade &&
+              river[0].end.grade == 2.f / 18.f && river[1].end.grade == 0.125f &&
+              river[0].speed == 2.5f && river[1].foam == 1.f,
+          "water.shared-bend-and-flow");
+    for (const char* value : {"0,1,2,3",
+                              "0,1,2,3;4,1,1,0",
+                              "0,0,0,3;0,2,0,2",
+                              "0,1,0,4;1,1,0,3;0,1,0,3",
+                              "0,1,0,4;1,1,0,3;",
+                              "0,nan,0,4;1,1,0,3"}) {
+        SetVar("TOURMALINE_RIVER", value);
+        Check(tour::RunConfig::Parse().water.Rivers().empty(), "water.invalid-river");
+    }
+    UnsetVar("TOURMALINE_RIVER");
     SetVar("TOURMALINE_TERRAIN_WATER", "0");
     Check(tour::RunConfig::Parse().terrainWaterLevel == 0.0f, "terrain.water-sea-level");
     SetVar("TOURMALINE_TERRAIN_WATER", " -12.75 ");

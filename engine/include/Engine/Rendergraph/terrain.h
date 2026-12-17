@@ -28,6 +28,7 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Scene/water_settings.h>
 #include <Engine/platform.h>
 
 #include <glm/glm.hpp>
@@ -50,6 +51,10 @@ struct TerrainGeometry {
     std::vector<uint32_t> wetBlocks;
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
+    bool ocean = false;
+    bool mainLoadsTerrainDepth = false;
+    uint64_t riverAddress = 0;
+    uint32_t riverCount = 0;
     uint64_t grassAddress = 0;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
@@ -159,6 +164,7 @@ struct TerrainField {
     Holder<ShaderModuleHandle> gbufferPsModule;
     ShaderProgram gbufferProgram{}, farGbufferProgram{};
     std::optional<float> waterLevel;
+    float perimeterHigh = 0;
     bool basalt = false;
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
@@ -228,7 +234,8 @@ struct TerrainField {
                         const glm::vec3& eye,
                         uint32_t height,
                         uint32_t flight,
-                        const glm::mat4* warm);
+                        const glm::mat4* warm,
+                        const tour::WaterSettings& water);
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const tour::TerrainGeometry& geometry,
                           tour::TerrainPass pass,

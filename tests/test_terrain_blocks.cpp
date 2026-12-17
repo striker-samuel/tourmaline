@@ -208,7 +208,14 @@ int main() {
         Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
                   mainView.lodBlocks[3] == std::vector<uint32_t>{3},
               "blocks.mirror-independent-budget");
+        mainView.mainLoadsTerrainDepth = true;
+        mainView.ocean = true;
+        mainView.riverCount = 1;
+        mainView.riverAddress = 1234;
         field.SelectBlocks(mainView, vp, glm::vec3(100.0f), true);
+        Check(!mainView.mainLoadsTerrainDepth && !mainView.ocean && !mainView.riverCount &&
+                  !mainView.riverAddress,
+              "blocks.no-stale-water-or-depth-load");
         Check(!mainView.HasGround() && mainView.wetBlocks.empty(), "blocks.no-stale-geometry");
     }
 

@@ -188,6 +188,39 @@ RunConfig RunConfig::Parse() {
             std::fprintf(
                 stderr, "[RunConfig] bad TOURMALINE_TERRAIN_WATER (want metres or off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_WATER_MODEL")) != nullptr) {
+        const auto mode = Trimmed(v);
+        if (StrCaseCmp(mode.c_str(), "ocean") == 0)
+            c.water.plane = WaterPlane::Ocean;
+        else if (StrCaseCmp(mode.c_str(), "lake") == 0)
+            c.water.plane = WaterPlane::Lake;
+        else if (StrCaseCmp(mode.c_str(), "auto") != 0)
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_WATER_MODEL (auto|ocean|lake): %s\n", v);
+    }
+    // A single ribbon for preview. Games may supply multiple rivers through Water().
+    if ((v = Get("TOURMALINE_RIVER")) != nullptr) {
+        std::vector<RiverPoint> points;
+        const char* end = v + std::strlen(v);
+        const char* pos = v;
+        auto number = [&](float& value, char delimiter) {
+            auto result = std::from_chars(pos, end, value);
+            pos = result.ptr;
+            if (result.ec != std::errc{})
+                return false;
+            if (pos == end)
+                return delimiter == ';';
+            return *pos++ == delimiter && pos != end;
+        };
+        bool ok = true;
+        while (pos < end && ok) {
+            auto& p = points.emplace_back();
+            ok = number(p.x, ',') && number(p.y, ',') && number(p.z, ',') && number(p.width, ';');
+        }
+        if (!ok || !c.water.AddRiver(points))
+            std::fprintf(stderr,
+                         "[RunConfig] invalid river, expected x,y,z,width;x,y,z,width...\n");
+    }
     // Tiled-terrain heightfield shadows (terrain_hfield/blocks + shadow).
     // hfshadow: 0|off|1|near|2|full (unset = full). Invalid warns, stays unset.
     if ((v = Get("TOURMALINE_TERRAIN_HFSHADOW")) != nullptr) {
@@ -841,6 +874,11 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=%s", bistroTerrainZones.c_str());
     if (!bistroTerrainZones.empty())
         std::fprintf(stderr, " TERRAIN_GRASS=%d", int(terrainGrass));
+    if (water.plane != WaterPlane::Auto)
+        std::fprintf(
+            stderr, " WATER_MODEL=%s", water.plane == WaterPlane::Ocean ? "ocean" : "lake");
+    if (!water.Rivers().empty())
+        std::fprintf(stderr, " RIVER_SEGMENTS=%zu", water.Rivers().size());
     if (terrainWaterLevel)
         std::fprintf(stderr, " TERRAIN_WATER=%.3f", *terrainWaterLevel);
     if (rngSeed)
@@ -938,6 +976,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TERRAIN_HFSHADOW",
         "TOURMALINE_TERRAIN_GRASS",
         "TOURMALINE_TERRAIN_WATER",
+        "TOURMALINE_WATER_MODEL",
+        "TOURMALINE_RIVER",
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS",
         "TOURMALINE_CAM_FWD",
         "TOURMALINE_CAM_YAW",

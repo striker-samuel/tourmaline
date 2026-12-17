@@ -3,6 +3,7 @@
 
 #pragma once
 #include <Engine/Scene/atmosphere_settings.h>
+#include <Engine/Scene/water_settings.h>
 // Central run configuration: ALL TOURMALINE_* env vars, parsed once.
 //
 // Layering (environments are authored content):
@@ -317,7 +318,8 @@ struct RunConfig {
     int terrainHfShadow = -1;
     // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
-    bool terrainGrass = true;               // ecotope-painted terrain only
+    bool terrainGrass = true; // ecotope-painted terrain only
+    WaterSettings water{};
     std::optional<float> terrainWaterLevel; // horizontal water plane, world Y in metres
 
     // Parse the environment once. Never throws; bad values warn to stderr

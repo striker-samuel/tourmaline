@@ -13,28 +13,30 @@ lighting. Explicit AO settings can now use depth from hills and buildings.
 The renderer selects visible terrain patches once for the main camera.
 The depth prepass, GPU Scene occluder pass and Main share their heights,
 edge stitching, skirts and interpolated hole mask. The reflection selects
-its own coarse roots. Water remains a separate Main draw. It writes
-opaque depth there. Ripples animate the shading of a fixed surface, so
-the renderer intentionally omits wave motion vectors.
+its own coarse roots. Water writes opaque depth in Main. Depth-only passes
+also draw its surface with the vertex shader alone. The G-buffer variant
+keeps the ground normals and materials for its receivers. Ripples animate
+the shading of a fixed surface, so the renderer omits wave motion vectors.
 
 With the Forward+ prepass enabled, the solid ground primes the 1x reversed-Z
 depth buffer. Before binning the procedural camera draws, the renderer builds
-a current-frame MIN depth pyramid from this ground. A building is rejected
-only if its entire projected prototype sphere is behind terrain. Visible
+a current-frame MIN depth pyramid from the prepass. A building is rejected
+only if its entire projected prototype sphere is occluded. Visible
 buildings then write their own depth. Shadow and reflection lists use their
 own views. When GPU Scene uses temporal occlusion, the renderer also adds
-ground to the separate seed depth before building that pyramid.
+ground and opaque water to the separate seed depth before building that pyramid.
 
 The motion pass reconstructs camera velocity from the completed prepass.
 Scene meshes still replay their own velocities over this base. First frames
-and camera cuts have no camera history. Water pixels can carry the motion
-of the ground below the surface.
+and camera cuts have no camera history. When the prepass writes the
+G-buffer, water pixels can carry the motion of the ground below the surface.
 
 ### Patch selection and residency
 
-Terrain and water extend to the camera's far plane or the edge of the
-authored world. Each 1 km block has a resident coarse root. The renderer
-requests detail for visible roots within 2 km, nearest first. A pending cinematic texture warmup can use remaining slots for roots
+Terrain and lake water extend to the camera's far plane or the edge of the
+authored world. Ocean water continues beyond that boundary. Each 1 km block
+has a resident coarse root. The renderer requests detail for visible roots
+within 2 km, nearest first. A pending cinematic texture warmup can use remaining slots for roots
 inside the supplied frustum. Terrain work has its own four-page batch limit
 and runs independently of the texture fetch time budget.
 
@@ -166,23 +168,76 @@ $env:TOURMALINE_CAM_POS = "232,104,345"
 $env:TOURMALINE_CAM_FWD = "-0.42,-0.305,-0.855"
 ```
 
-`TOURMALINE_TERRAIN_WATER` is the world-space Y coordinate in metres.
-Zero and negative heights are valid. Unset or `off` leaves the field dry.
-The river generator cuts the valley floor and masks building footprints
-at 29 m. A runtime height check also rejects submerged building centres
-when the level changes. The footprint mask stays tied to the cooked level.
+The benchmark above floods a carved valley with one horizontal plane.
+`TOURMALINE_TERRAIN_WATER` sets its world-space Y in metres, including zero
+and negative values. Unset or `off` disables the plane. The generator masks
+building footprints at 29 m. A runtime height check also rejects building
+centres below the plane. The footprint mask stays tied to the cooked level.
 
-Potentially wet blocks draw two triangles each. The terrain depth buffer
-cuts the shoreline at the current LOD. The shader estimates bed colour
-and absorption from the R16 height atlas, filters ripples by pixel footprint,
-and mixes the result with a Fresnel reflection. Direct lighting receives
-both cascade and heightfield shadows. The water writes opaque depth.
+Choose `TOURMALINE_WATER_MODEL` at startup or **Water surface** under
+**Atmosphere** in the viewer.
+
+| Model | Surface |
+| --- | --- |
+| `auto` (default) | Selects ocean if every perimeter block lies entirely below the plane. Otherwise selects lake. |
+| `ocean` | Adds long swells, shore foam and an extension beyond the terrain boundary to the horizon. |
+| `lake` | Keeps the plane inside the terrain bounds, with smaller ripples and clearer shallows. |
+
+Wet blocks share instanced draws. A uniform palette needs two triangles
+per block. Spatial palettes use the coarse terrain grid to interpolate the
+painted colours. The terrain depth buffer cuts the shoreline at the current
+LOD. Water receives sun and heightfield shadows and writes opaque depth.
+Waves change shading only and emit no motion vectors.
+
+All three surfaces use dielectric Fresnel for air and water (index 1.333)
+and a GGX sun reflection with Smith masking. Unresolved ripples broaden the
+highlight as they fade with distance. A refracted ray samples the R16
+height atlas to estimate the bottom. Beer–Lambert attenuation accounts for
+the path down to the bed and back to the surface. The [world palette](world_palette.md)
+sets the bed tint, deep scattering colour, absorption and ripple strength.
+Refraction approximates terrain only. Submerged meshes are absent from this
+estimate.
+
+When Main loads the camera prepass depth, it draws opaque water before
+shading the ground. This allows early depth rejection below the surface
+while preserving the terrain geometry in the prepass. In Main, MSAA and
+views without terrain depth draw the ground first. The separate 1× MSAA
+prepass includes water so fog ends at the surface. Beyond 16 m of water,
+the shader skips the bed calculation when a conservative upper bound on
+transmission is below 0.00007 in all three channels. Clear water still
+evaluates the bed at that depth.
 
 The half-resolution mirrored view includes terrain, static surfaces and
 the textured GPU placement layer. The reflected placement list uses its
-own frustum and shares the shadow buffers in a separate range. A host
+own frustum and shares the shadow buffers in a separate range. The automatic
+water mirror can draw coarse terrain beyond the mesh distance limit within
+its root budget. It uses up to 16 heightfield shadow steps in full mode. A host
 planar receiver takes priority, in which case the water reflects the sky.
-There is no underwater camera effect, fluid simulation or gameplay collision.
+
+### Sloping rivers and rapids
+
+On a terrain view, supply a downstream centreline with a surface height and
+full width in metres at each point. The renderer joins the banks at bends
+and draws two triangles per segment. Ribbons can run alongside the plane
+or on their own. They reflect the sky and carry foam downstream, with more
+foam at the banks and on steeper reaches.
+
+```cpp
+auto& water = context.renderSettings().Water(); // app::Context
+water.plane = tour::WaterPlane::Ocean;
+const tour::RiverPoint channel[] = {
+    {0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9},
+};
+const bool added = water.AddRiver(channel, 3.5f, 1.2f); // speed (m/s), foam multiplier
+```
+
+Call `AddRiver` once per channel. A rejected chain leaves the others intact.
+Use `ClearRivers()` to replace them or `riversEnabled` to toggle visibility.
+For a single preview, set
+`$env:TOURMALINE_RIVER = "0,35,0,4;12,33,2,6;25,29,8,9"`.
+The coordinates must fit the local bed and banks. The ribbon does not carve
+the bed or change grass, building placement or navigation. Neither water
+surface simulates fluids, underwater effects or gameplay collision.
 
 ## Valley fog and ecotopes
 

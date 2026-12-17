@@ -747,6 +747,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrainHfShadow = run.terrainHfShadow >= 0 ? run.terrainHfShadow : 2;
     m_terrainHfSteps = run.terrainHfShadowSteps.value_or(32);
     m_terrain.waterLevel = run.terrainWaterLevel;
+    m_settings.Water() = run.water;
     m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
     // Point the FPS camera at the curated default spawn (Camera keeps
@@ -3298,7 +3299,7 @@ bool WorldRenderer::onAttach() {
             if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource))
                 std::cerr << "[WorldRenderer] terrain build failed - running "
                              "without the field\n";
-            else if (m_terrain.waterLevel && !m_terrain.EnsureWaterShaders(*m_context)) {
+            else if (!m_terrain.EnsureWaterShaders(*m_context)) {
                 std::cerr << "[WorldRenderer] terrain water shaders unavailable\n";
                 m_terrain.waterLevel.reset();
             }
@@ -11850,12 +11851,16 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     if (self->m_passes.terrain && self->m_terrainEnabled && self->m_terrain.valid &&
         planar.terrainNearProgram.shaderCount == 2 && planar.terrainFarProgram.shaderCount == 2) {
         tour::TerrainGeometry reflected;
+        // The automatic water mirror can see mountains beyond the mesh
+        // budget. Keep the resident roots to the view limit. An explicit
+        // host receiver retains its own distance and draw limits.
+        const bool waterMirror = !self->m_planarReflectionSettings && self->m_terrain.waterLevel;
         self->m_terrain.SelectBlocks(reflected,
                                      f.cullView.m_viewProjectionMatrix,
                                      f.eye,
                                      false,
                                      3,
-                                     f.maxDistance,
+                                     waterMirror ? -1.f : f.maxDistance,
                                      f.maxDraws);
         draws = self->m_terrain.RecordBlocks(
             cmd,
@@ -11868,8 +11873,8 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             smvk::StencilSettings{},
             smvk::BlendSettings::Opaque(),
             smvk::MSAASettings::Count1(),
-            0,
-            0,
+            waterMirror ? self->m_terrainHfShadow : 0,
+            std::min(self->m_terrainHfSteps, 16),
             &planar.terrainNearProgram,
             &planar.terrainFarProgram);
     }
@@ -18004,10 +18009,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  frameData.cameraPos,
                                  renderExtent.height,
                                  fb.frameIndex,
-                                 warmTerrain ? &m_settings.warmup_.viewProjection : nullptr);
+                                 warmTerrain ? &m_settings.warmup_.viewProjection : nullptr,
+                                 m_settings.Water());
     }
+    const bool terrainCoverage = m_terrainGeometry.HasGround() || m_terrainGeometry.ocean ||
+                                 !m_terrainGeometry.wetBlocks.empty() ||
+                                 m_terrainGeometry.riverCount;
     const bool terrainDepth = terrainActive && m_passes.forwardPlusPrepass &&
-                              m_terrain.DepthReady() && m_terrainGeometry.HasGround() &&
+                              m_terrain.DepthReady() && terrainCoverage &&
                               !m_viewportResources.renderDepth.logicalView.empty();
     const bool waterMirror = !m_planarReflectionSettings && !m_planarReflectionCapture &&
                              terrainActive && m_terrain.waterLevel &&
@@ -21826,6 +21835,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // required when the export itself exists.
         &&
         (!m_viewportResources.ssgi.envSpec.Valid() || m_viewportResources.ssgi.MsaaEnvSpecValid());
+    m_terrainGeometry.mainLoadsTerrainDepth = terrainDepth && !useMsaa;
     // SSSR-style thin G-buffer (see gbuffer.frag.hlsl): the Forward+
     // depth prepass writes it (RGBA8 oct normal + roughness + metal -
     // the prepass already rasterizes every opaque surface; Main is
