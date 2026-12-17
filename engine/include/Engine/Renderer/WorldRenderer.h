@@ -372,7 +372,7 @@ struct RenderQualityConfig {
     uint32_t cascadeResolution = 1024; // 512/1024/2048/4096
     float cascadeLambda = 0.8f;
     bool sdsmEnabled = true;
-    float cascadeMaxDistance = 0.0f; // 0 = scene far
+    float cascadeMaxDistance = 0.0f; // 0 = automatic, up to 1200 m
     float cascadeDepthBiasScale = 1.0f;
     float cascadeNormalBiasScale = 1.0f;
     // Local-light shadow budgets (per-light flags exist on the lights;
@@ -3111,7 +3111,12 @@ class WorldRenderer : public IRenderer {
     uint64_t m_gpuSceneRasterEligibilityGeometryRevision = ~uint64_t(0);
     bool m_gpuSceneRasterEligible = false;
     bool m_gpuSceneRasterDrawActive = false;
-    bool m_gpuSceneRasterPreviouslyActive = false;
+    // Per-renderer startup choice. Camera motion can empty a candidate set
+    // without changing the configured GPU backend.
+    bool m_gpuSceneTaskMeshRequested = true;
+    bool m_gpuSceneIndexedMeshletsRequested = false;
+    bool GpuSceneCookedMeshletsWanted() const;
+    std::string_view m_gpuScenePathLabel = "pending";
     // Live A/B toggle for the GPU-scene cutover (the old static env-only
     // TOURMALINE_GPU_SCENE_RASTER): initialized from the env pin, toggled at
     // runtime by keybind::GPU_SCENE_TOGGLE so a scene can flip GPU-scene vs

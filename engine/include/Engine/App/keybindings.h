@@ -44,8 +44,8 @@ constexpr int MOTION_DEBUG_TOGGLE = ::tour::TOUR_KEY_V;
 constexpr int LOD_TOGGLE = ::tour::TOUR_KEY_L;
 // GPU-scene cutover A/B (m_gpuSceneRasterEnabled): flips the whole GPU-driven
 // culling + seed-history chain on/off so a scene can be compared against the
-// legacy direct path live. U was free.
-constexpr int GPU_SCENE_TOGGLE = ::tour::TOUR_KEY_U;
+// legacy direct path live. Modified U chords leave the backend alone.
+constexpr KeyChord GPU_SCENE_TOGGLE{Key::U};
 constexpr KeyChord PARTICLES_TOGGLE{Key::F}; // GPU particle system on/off
 constexpr int DEFERRED_SHADOWS_TOGGLE = ::tour::TOUR_KEY_H;
 // G was free (the old filtered-view A/B toggle died with the legacy

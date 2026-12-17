@@ -249,6 +249,12 @@ float3 VolForwardPlusLights(FrameUniforms frame, float3 pos, float3 rayDir,
 float SampleFogSunCSM(float3 wpos, float4x4 view)
 {
     float viewDepth = max(-mul(view, float4(wpos, 1.0)).z, 0.0);
+    // Match the surface handoff at the last split. Terrain occlusion is
+    // sampled separately and continues beyond the local caster atlas.
+    float fade = vp.cascadeBuffer.Get().dir.finalCascadeFade;
+    float lastEnd = vp.cascadeBuffer.Get().dir.cascades[vp.numCascades - 1u].splitEnd;
+    if (fade > 0.0 && viewDepth >= lastEnd)
+        return 1.0;
     int first = SelectCascadeGpu(viewDepth, vp.cascadeBuffer, vp.numCascades);
 
     // BDA discipline (see shadows.hlsli SelectCascadeGpu): do NOT hoist
@@ -296,7 +302,14 @@ float SampleFogSunCSM(float3 wpos, float4x4 view)
             vp.cascadeBuffer.Get().dir.cascades[k].bias * kFogSunSoften,
             1e-6);
         float delta = storedDepth - receiver;
-        return saturate(delta / soft + 0.5);
+        float visibility = saturate(delta / soft + 0.5);
+        if (fade > 0.0 && k + 1 == int(vp.numCascades))
+        {
+            float start = k > 0 ? vp.cascadeBuffer.Get().dir.cascades[max(k - 1, 0)].splitEnd : 0.0;
+            float fadeStart = lastEnd - fade * (lastEnd - start);
+            visibility = lerp(visibility, 1.0, smoothstep(fadeStart, lastEnd, viewDepth));
+        }
+        return visibility;
     }
 
     return 1.0;
@@ -531,7 +544,18 @@ PSOut mainPS(PSIn IN)
         return OUT;
     }
 
-    uint nSteps = clamp(vp.steps, 4, 128);
+    // On long terrain marches, short rays can stop partway through the
+    // same quadratic distribution. Hold the sample positions fixed as
+    // depth changes and clip only the last segment to the actual hit.
+    // Keep at least a quarter of the budget on very close surfaces.
+    float budget = float(clamp(vp.steps, 4u, 128u));
+    float marchSpan = rayLen;
+    if (vp.terrainShadowIndex != 0xffffffffu)
+        marchSpan = max(rayLen, min(512.0, vp.maxDistance));
+    float stepCount = clamp(budget * sqrt(rayLen / marchSpan), 4.0, budget);
+    stepCount = max(stepCount, budget * 0.25);
+    uint nSteps = uint(ceil(stepCount));
+    float invSteps = rcp(stepCount);
     // Static IGN dither for the march origin (banding guard), hashed at
     // the NATIVE (half-res) pixel grid - the grain rides the half-res
     // lattice and the composite's upsample smooths it.
@@ -679,8 +703,8 @@ PSOut mainPS(PSIn IN)
     {
         if (i >= nSteps)
             break;
-        float fj0 = float(i) / float(nSteps);
-        float fj1 = float(i + 1u) / float(nSteps);
+        float fj0 = float(i) * invSteps;
+        float fj1 = min(float(i + 1u) * invSteps, 1.0);
         float s0 = rayLen * fj0 * fj0;
         float s1 = rayLen * fj1 * fj1;
         float segW = max(s1 - s0, 1e-6);

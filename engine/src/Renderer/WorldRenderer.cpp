@@ -145,14 +145,9 @@ static void AppendDdgiHashWord(std::string& text, uint32_t word) {
 // it. Two independent selectors want that stream: the task/mesh (mesh-shader)
 // path, and the separately-selectable INDEXED meshlet backend (P1). Disabling
 // task/mesh must not disable the indexed meshlet registration.
-static bool GpuSceneIndexedMeshletsWanted() {
-    const char* env = std::getenv("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS");
-    return env && std::strcmp(env, "1") == 0;
-}
-static bool GpuSceneCookedMeshletsWanted() {
-    const char* env = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
-    const bool taskMesh = (!env || std::strcmp(env, "0") != 0);
-    return smvk::SupportsMeshShaders() && (taskMesh || GpuSceneIndexedMeshletsWanted());
+bool WorldRenderer::GpuSceneCookedMeshletsWanted() const {
+    return smvk::SupportsMeshShaders() &&
+           (m_gpuSceneTaskMeshRequested || m_gpuSceneIndexedMeshletsRequested);
 }
 
 smvk::ShaderProgram& WorldRenderer::SpecProgramFor(const smvk::ShaderProgram& base,
@@ -751,6 +746,14 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrain.reliefMode = uint32_t(run.terrainRelief);
     m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
+    // The terrain demo already raymarches the heightfield for distant
+    // occluders. Keep the four local mesh projections fixed as the view
+    // moves across a roof. Startup pins and live controls can override these.
+    if (run.bistroTerrain && m_passes.terrain && m_terrainHfShadow >= 2) {
+        m_sdsmEnabled = false;
+        m_cascadeMaxDistance = 240.0f;
+        m_shadowFadeFraction = 0.3f;
+    }
     // Point the FPS camera at the curated default spawn (Camera keeps
     // a stable pointer to m_cameraPositioner, so lookAt is
     // assignment-safe). Initialize keeps it when the loaded world's
@@ -1124,6 +1127,15 @@ bool WorldRenderer::onAttach() {
     // Apply the startup pin per renderer, before allocating raster resources.
     if (const char* pin = std::getenv("TOURMALINE_GPU_SCENE_RASTER"))
         m_gpuSceneRasterEnabled = std::strcmp(pin, "0") != 0;
+    // On the Bistro terrain flight the GPU-indexed path avoids the meshlet
+    // dispatch cost. Keep task/mesh as the default for other scenes and
+    // honor the explicit startup selection for both registration and draw.
+    const char* indexedPin = std::getenv("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS");
+    m_gpuSceneIndexedMeshletsRequested = indexedPin && std::strcmp(indexedPin, "1") == 0;
+    const char* taskPin = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
+    m_gpuSceneTaskMeshRequested =
+        (taskPin ? std::strcmp(taskPin, "0") != 0 : !m_headlessPins.bistroTerrain) &&
+        !m_gpuSceneIndexedMeshletsRequested;
     // The host booted before attaching (::tour::App::Run: Initialize then
     // onAttach): resolve the borrowed graphics members off it. The
     // rendergraph + world below are the ELEMENT's own.
@@ -1194,7 +1206,7 @@ bool WorldRenderer::onAttach() {
     }
     // Headless final-cascade distance fade (TOURMALINE_SHADOW_FADE=<0..1>):
     // the far cascade fades to lit over the last this fraction of its band.
-    // 0 = hard cutoff (default). Clamped to [0, 0.95].
+    // 0 disables the fade. Accepted values range from 0 to 0.95.
     if (const char* fadeEnv = std::getenv("TOURMALINE_SHADOW_FADE")) {
         const float f = float(std::atof(trimEnv(fadeEnv).data()));
         if (f >= 0.0f && f <= 0.95f)
@@ -1202,11 +1214,11 @@ bool WorldRenderer::onAttach() {
     }
     // Headless cascade max-distance pin (TOURMALINE_CASCADE_MAX_DISTANCE=<m>):
     // caps CascadeFar() so the far cascade stops before a huge scene's tail.
-    // 0 = scene far clip (the default). This is the far-shadow coverage
+    // 0 = automatic range (up to 1200 m). This is the far-shadow coverage
     // lever — smaller = cheaper shadows, but distant casters stop shadowing.
     if (const char* cdmEnv = std::getenv("TOURMALINE_CASCADE_MAX_DISTANCE")) {
         const float d = float(std::atof(trimEnv(cdmEnv).data()));
-        if (d > 0.0f && d <= 10000.0f)
+        if ((d > 0.0f && d <= 10000.0f) || trimEnv(cdmEnv) == "0")
             m_cascadeMaxDistance = d;
     }
     // Headless LOD-hysteresis pin (TOURMALINE_LOD_HYSTERESIS=<0..1>): 0 =
@@ -7216,6 +7228,11 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     }
     // The delayed percentile near bound can miss disoccluded receivers.
     // Preserve the adaptive distribution, but never trim near coverage.
+    // Use a distribution hint for the fixed terrain range too. With a
+    // centimetre near clip, pure logarithmic spacing wastes the first two
+    // tiles. Cascade zero still covers receivers all the way to the camera.
+    if (!m_sdsmEnabled && m_headlessPins.bistroTerrain && m_terrainHfShadow >= 2)
+        splitNear = std::max(default_near_clip, std::min(4.0f, splitFar * 0.02f));
     auto splits = smvk::ComputeCoveredCascadeSplits(
         default_near_clip, splitNear, splitFar, m_cascadeLambda, NUM_CASCADES);
     // TMP-DIAG (TOURMALINE_SDSM_TRACE=1): one stderr line per frame —
@@ -17138,18 +17155,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // Silent fallback: the direct motion path still covers the frame.
         }
     }
-    // Explicit experimental cutover. The indexed renderer remains the
-    // default and wins automatically when any dependency is unavailable.
-    static const bool s_gpuSceneTaskMesh = [] {
-        const char* env = std::getenv("TOURMALINE_GPU_SCENE_TASK_MESH");
-        // The GPU Scene task/mesh cutover is the CANONICAL geometry path:
-        // ON by default (the env pin is an explicit opt-OUT, "0" only).
-        // The separately-selectable INDEXED meshlet backend (P1) takes
-        // precedence: selecting it disables the task/mesh path so the two
-        // backends never both own the meshlet-carrying meshes.
-        return (!env || std::strcmp(env, "0") != 0) && !GpuSceneIndexedMeshletsWanted();
-    }();
-    if (s_gpuSceneTaskMesh && smvk::SupportsMeshShaders()) {
+    if (m_gpuSceneTaskMeshRequested && smvk::SupportsMeshShaders()) {
         const char* const taskComputePaths[3] = {
             "content/shaders/gpu_scene_task_group_count.cs.hlsl.spv",
             "content/shaders/gpu_scene_task_group_scatter.cs.hlsl.spv",
@@ -17359,11 +17365,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
     }
-    // The indexed meshlet backend (P1) disables task/mesh (s_gpuSceneTaskMesh
+    // The indexed meshlet backend (P1) disables task/mesh (m_gpuSceneTaskMeshRequested
     // is false when it is selected) but still needs the meshlet temporal-history
     // clear kernel, which the task/mesh block above skips. Load it independently
     // so the indexed temporal path can arm.
-    if (GpuSceneIndexedMeshletsWanted() && m_gpuSceneTaskTemporalClearProgram.shaderCount != 1) {
+    if (m_gpuSceneIndexedMeshletsRequested && m_gpuSceneTaskTemporalClearProgram.shaderCount != 1) {
         try {
             if (m_gpuSceneTaskTemporalClearModule.empty())
                 m_gpuSceneTaskTemporalClearModule = m_context->CreateShaderModule(
@@ -19418,7 +19424,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // path rather than tripping the hard-error gate below — the
                 // indexed-raster fallback is the intended behavior there, not a
                 // silent degradation to abort on.
-                const bool g_taskMeshOn = s_gpuSceneTaskMesh && smvk::SupportsMeshShaders();
+                const bool g_taskMeshOn =
+                    m_gpuSceneTaskMeshRequested && smvk::SupportsMeshShaders();
                 const bool g_rasterMode = gpuSceneRasterMode;
                 const bool g_workReady = workReady && rasterReady;
                 const bool g_geoIds = m_gpuSceneTaskGeometryIdsCompatible;
@@ -19988,7 +19995,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // meshlet backend (they are mutually exclusive). Only the
                 // task/mesh leg may invalidate it here; the indexed leg owns
                 // its commit/invalidate in the compact Hi-Z flow below.
-                if (!m_gpuSceneTaskTemporalReady && !GpuSceneIndexedMeshletsWanted())
+                if (!m_gpuSceneTaskTemporalReady && !m_gpuSceneIndexedMeshletsRequested)
                     m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
                 if (taskReady) {
                     static bool s_taskActiveReported = false;
@@ -20528,18 +20535,46 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (dumpCull && !m_cullDump.path)
         std::fprintf(stderr, "[CullDump] FAILED: no Main candidate dispatch on requested frame\n");
-    if (m_gpuSceneRasterEnabled && m_gpuSceneRasterDrawActive != m_gpuSceneRasterPreviouslyActive) {
+    // Distinguish an empty, GPU-owned view from a real direct fallback.
+    // Log transitions only so the overlay and benchmark logs agree.
+    const std::string_view pathLabel = [&]() -> std::string_view {
+        if (m_gpuSceneRasterDrawActive) {
+            if (m_gpuSceneRasterDrawCapacity == 0 && !m_gpuSceneTaskMeshActive)
+                return "GPU scene (empty view)";
+            if (m_gpuSceneMeshletCompactActive)
+                return "GPU scene (indexed meshlets)";
+            return m_gpuSceneTaskMeshActive ? "GPU scene (task/mesh)" : "GPU scene (indexed)";
+        }
+        if (!m_gpuSceneRasterEnabled)
+            return "direct (GPU scene off, U)";
+        if (s_gpuSceneValidate)
+            return "direct (validation)";
+        if (m_wireframe)
+            return "direct (wireframe)";
+        if (ShaderLodActive())
+            return "direct (shader LOD)";
+        if (!m_gpuSceneRasterEligible)
+            return "direct (no eligible scene)";
+        if (!gpuSceneGiReady)
+            return "direct (GI variant unavailable)";
+        if (!gpuSceneRasterMode)
+            return "direct (view or shader unavailable)";
+        return "direct (GPU preparation failed)";
+    }();
+    if (pathLabel != m_gpuScenePathLabel) {
         std::fprintf(stderr,
                      "[GpuSceneRaster] %s admittedStatic=%u transparent=%u legacySources=%u"
-                     " candidates/maxCommands=%u (opt-in indexed Main)\n",
-                     !m_gpuSceneRasterDrawActive   ? "fallback"
+                     " candidates/maxCommands=%u frame=%llu path=%s\n",
+                     !m_gpuSceneRasterDrawActive   ? "direct"
                      : m_gpuSceneRasterLegacyCount ? "mixed"
                                                    : "active",
-                     m_gpuSceneRasterDrawActive ? m_gpuSceneRasterCompatibleCount : 0u,
-                     m_gpuSceneRasterDrawActive ? m_gpuSceneTransparentCompatibleCount : 0u,
-                     m_gpuSceneRasterDrawActive ? m_gpuSceneRasterLegacyCount : 0u,
-                     m_gpuSceneRasterDrawActive ? m_gpuSceneRasterDrawCapacity : 0u);
-        m_gpuSceneRasterPreviouslyActive = m_gpuSceneRasterDrawActive;
+                     m_gpuSceneRasterCompatibleCount,
+                     m_gpuSceneTransparentCompatibleCount,
+                     m_gpuSceneRasterLegacyCount,
+                     m_gpuSceneRasterDrawActive ? m_gpuSceneRasterDrawCapacity : 0u,
+                     (unsigned long long)m_frameCounter,
+                     pathLabel.data());
+        m_gpuScenePathLabel = pathLabel;
     }
     const uint64_t renderViewsAddress = m_renderViews.DeviceAddress(*m_context, fb.frameIndex);
 
@@ -21484,7 +21519,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // rendergraph sorts it after every depth writer via the read hint,
     // wherever Main / the Forward+ prepass wrote depth this frame.
     m_sdsmStatsArmed = false; // set true below iff the pass ran this frame
-    if (m_sdsmEnabled && m_passes.directionalShadows &&
+    // DDGI fits its coarse probe spacing to the same depth histogram,
+    // even when the sun uses fixed splits on the terrain flight.
+    const bool ddgiWants = m_ambientMode == AmbientMode::Ddgi && m_context &&
+                           m_context->SupportsRayQueries() && m_world;
+    const bool ddgiNeedsStats = ddgiWants && m_ddgiFarOverride < 0.0f;
+    if ((m_sdsmEnabled || ddgiNeedsStats) && m_passes.directionalShadows &&
         m_resources.sdsmStatsProgram.shaderCount == 1 &&
         m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
         !m_sdsmStatsBuffers[fb.frameIndex % 2].empty()) {
@@ -22845,7 +22885,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 static bool s_rasterMotionReported = false;
                 if (!s_rasterMotionReported && rasterMotionActive) {
                     s_rasterMotionReported = true;
-                    std::fprintf(stderr, "[GpuSceneMotion] active: indexed raster\n");
+                    std::fprintf(stderr,
+                                 "[GpuSceneMotion] active: %s\n",
+                                 gpuSceneMotionActive ? "indexed suffix alongside task/mesh"
+                                                      : "indexed raster");
                 }
             }
             auto& motionPass = m_viewportResources.motionVectors.AddMotionVectorPass(
@@ -23029,8 +23072,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // re-centered on the camera + distance-fitted every frame. The Main-side
     // READ hints are attached below after mainPass.
     // ---------------------------------------------------------------------
-    const bool ddgiWants = m_ambientMode == AmbientMode::Ddgi && m_context &&
-                           m_context->SupportsRayQueries() && m_world;
     bool ddgiRecorded = false;
     if (ddgiWants && m_context->RayTracingWorldReady()) {
         if (m_ddgiCachedWorld != m_world || m_ddgiFineSpacing != m_ddgiBuiltFineSpacing) {

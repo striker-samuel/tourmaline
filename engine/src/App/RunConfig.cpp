@@ -1071,6 +1071,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_EVSM",
         "TOURMALINE_EVSM_SOFT",
         "TOURMALINE_SDSM",
+        "TOURMALINE_SDSM_TRACE",
+        "TOURMALINE_SHADOW_FADE",
         "TOURMALINE_EVSM_DUMP",
         "TOURMALINE_SSR_DUMP",
         "TOURMALINE_IBL",

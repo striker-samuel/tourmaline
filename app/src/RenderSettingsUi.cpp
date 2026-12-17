@@ -199,11 +199,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         m_spotShadowResolution = spotOptions[std::clamp(spotIdx, 0, 2)];
                     ImGui::SliderFloat("Split lambda", &m_cascadeLambda, 0.0f, 1.0f, "%.2f");
                     ImGui::Checkbox("SDSM (fit splits to measured depth)", &m_sdsmEnabled);
-                    ImGui::SliderFloat("Shadow distance (m, 0 = scene far)",
+                    ImGui::SliderFloat("Shadow distance (m, 0 = automatic)",
                                        &m_cascadeMaxDistance,
                                        0.0f,
                                        500.0f,
                                        "%.0f");
+                    ImGui::SliderFloat(
+                        "Final cascade fade", &m_shadowFadeFraction, 0.0f, 0.95f, "%.2f");
                     ImGui::Text("Effective far: %.1f m (scene far %.1f m)",
                                 (double)CascadeFar(),
                                 (double)m_sceneFarClip);
@@ -2492,25 +2494,15 @@ void WorldRenderer::DrawHudOverlay() {
                 m_world ? m_world->LodStatDraws() : 0u,
                 m_world ? m_world->LodStatSwitched() : 0u,
                 (unsigned long long)m_lodShaderDraws);
-    // GPU-scene render path + raster stats (cheap CPU counters + the
-    // swapchain primitive counter — no GPU readback, so the overlay stays
-    // free every frame). The PATH line is the at-a-glance answer to "are
-    // meshlets running?" — green = task/mesh meshlet path (the only leg
-    // that computes F3/F5 flat debug colors), amber = indexed raster
-    // fallback (no meshlet debug colors), red = direct legacy.
+    // The indexed and task/mesh backends both consume the GPU scene.
     {
-        if (m_gpuSceneTaskMeshActive) {
-            ImGui::TextColored(ImVec4(0.35f, 1.0f, 0.45f, 1.0f),
-                               "path: TASK/MESH meshlets (work %u groups %u)",
-                               m_gpuSceneTaskMeshPlan.workCapacity,
-                               m_gpuSceneTaskMeshPlan.taskGroupCapacity);
-        } else if (m_gpuSceneRasterDrawActive) {
-            ImGui::TextColored(ImVec4(1.0f, 0.60f, 0.20f, 1.0f),
-                               "path: indexed raster (NO meshlet debug colors)");
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.40f, 1.0f),
-                               "path: direct legacy (no GPU scene)");
-        }
+        const auto color = m_gpuSceneRasterDrawActive ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
+                                                      : ImVec4(1.0f, 0.55f, 0.35f, 1.0f);
+        ImGui::TextColored(color, "path: %s", m_gpuScenePathLabel.data());
+        if (m_gpuSceneTaskMeshActive)
+            ImGui::Text("meshlets: work %u groups %u",
+                        m_gpuSceneTaskMeshPlan.workCapacity,
+                        m_gpuSceneTaskMeshPlan.taskGroupCapacity);
         const uint64_t tris = m_swapchain ? m_swapchain->GetPrimitiveCount(0u) : 0u;
         ImGui::Text("tris %.2fM | static %u | transp %u | legacy %u",
                     double(tris) / 1.0e6,

@@ -8,6 +8,28 @@ The low sun (72° azimuth, 14° elevation) lights the valley across its width.
 Screen-space AO stays off by default to preserve the original benchmark
 lighting. Explicit AO settings can now use depth from hills and buildings.
 
+## Close buildings and sun shadows
+
+The Bistro terrain demo selects indexed GPU Scene rendering at startup.
+The terrain and procedural placements still have their own draw passes.
+Set `TOURMALINE_GPU_SCENE_TASK_MESH=1` before launch to compare task/mesh
+on supported hardware. Press **U** to switch between the selected GPU
+backend and CPU direct drawing. The HUD identifies an empty GPU view
+separately. Search the log for `[GpuSceneRaster]` to see the frame and
+reason for each path change.
+
+With full heightfield shadows the demo uses four fixed sun cascades out to
+240 m of view depth. Mesh shadows fade over the last 30% of the final
+cascade. The ground and fog retain heightfield occlusion beyond that range.
+The heightfield contains terrain only, so it cannot cast distant building
+shadows. DDGI still uses depth statistics for probe spacing.
+
+| Startup setting | Effect |
+| --- | --- |
+| `TOURMALINE_CASCADE_MAX_DISTANCE` | Local sun shadow range in metres. Zero selects the automatic range up to 1,200 m. |
+| `TOURMALINE_SHADOW_FADE` | Fraction of the final cascade to fade, from 0 to 0.95. |
+| `TOURMALINE_SDSM=1` | Fit splits to measured depth again, within the selected maximum range. |
+
 ## Ground depth and motion
 
 The renderer selects visible terrain patches once for the main camera.
@@ -441,6 +463,12 @@ and extinction stay independent. The approximation can miss narrow ridges,
 and dynamic meshes still rely on the shadow maps. `near` and `off` bypass
 the terrain fog pass. The separate `TOURMALINE_VOLUMETRIC_STEPS` control
 changes how often the fog samples density and lighting along the camera ray.
+
+When the terrain shadow ceiling is active, the step count is an upper
+bound. Rays shorter than 512 m use a shorter section of the quadratic
+sampling pattern, keeping at least four segments and a quarter of the
+budget. The final segment ends at the visible surface. Distant rays
+retain the full step count.
 
 ## Inspect terrain self-shadowing
 

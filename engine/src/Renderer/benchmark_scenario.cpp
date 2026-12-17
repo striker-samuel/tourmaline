@@ -279,6 +279,11 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_DS", m_dsEnabled);
     pin("TOURMALINE_EVSM", m_evsmEnabled);
     pin("TOURMALINE_SDSM", m_sdsmEnabled);
+    s.environment["TOURMALINE_CASCADE_MAX_DISTANCE"] = scalar(m_cascadeMaxDistance);
+    s.environment["TOURMALINE_SHADOW_FADE"] = scalar(m_shadowFadeFraction);
+    pin("TOURMALINE_GPU_SCENE_RASTER", m_gpuSceneRasterEnabled);
+    pin("TOURMALINE_GPU_SCENE_TASK_MESH", m_gpuSceneTaskMeshRequested);
+    pin("TOURMALINE_GPU_SCENE_INDEXED_MESHLETS", m_gpuSceneIndexedMeshletsRequested);
     pin("TOURMALINE_TERRAIN", m_passes.terrain && m_terrainEnabled);
     // Scenario replay scrubs the shell, so preserve the host's scene setup
     // as well as the renderer switches. An unset zone path stays absent.
