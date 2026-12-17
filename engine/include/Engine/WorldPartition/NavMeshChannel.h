@@ -3,6 +3,7 @@
 #pragma once
 
 #include <Engine/Asset/navmesh.h>
+#include <Engine/WorldPartition/ChannelResolution.h>
 #include <Engine/WorldPartition/WorldChannels.h>
 
 namespace tour::worldchannels {
@@ -23,7 +24,7 @@ class NavMeshChannel final : public IWorldChannel {
     };
     using Sampler = std::function<std::optional<Column>(double x, double z)>;
 
-    explicit NavMeshChannel(WorldId world)
+    explicit NavMeshChannel(WorldId world, ResolutionProfile resolution = {})
         : desc_{Id,
                 world,
                 "navigation.walkable",
@@ -31,7 +32,7 @@ class NavMeshChannel final : public IWorldChannel {
                 ValueKind::Opaque,
                 worldpartition::StreamLayer::Navigation,
                 double(Cells),
-                Cells + 1,
+                resolution.Cells(Surface::Navigation, Cells) + 1,
                 false} {}
 
     const ChannelDesc& Descriptor() const noexcept override {
@@ -80,16 +81,18 @@ class NavMeshChannel final : public IWorldChannel {
         const double z0 = std::floor(centerZ) - Cells / 2;
         if (x0 + Radius == x0 || z0 + Radius == z0)
             return false;
-        constexpr uint32_t side = Cells + 1;
+        const uint32_t side = desc_.samplesPerAxis;
+        const unsigned cells = side - 1;
+        const double step = double(Cells) / cells;
         std::vector<uint32_t> grid(side * side, UINT32_MAX);
         NavMeshAsset next;
         next.vertices.reserve(grid.size());
-        next.triangles.reserve(Cells * Cells * 2);
+        next.triangles.reserve(cells * cells * 2);
         for (unsigned z = 0; z < side; ++z) {
             for (unsigned x = 0; x < side; ++x) {
-                if (auto h = Probe(sample, x0 + x, z0 + z)) {
+                if (auto h = Probe(sample, x0 + x * step, z0 + z * step)) {
                     grid[z * side + x] = uint32_t(next.vertices.size());
-                    next.vertices.push_back({x0 + x, *h, z0 + z});
+                    next.vertices.push_back({x0 + x * step, *h, z0 + z * step});
                 }
             }
         }
@@ -101,15 +104,15 @@ class NavMeshChannel final : public IWorldChannel {
         };
         std::array<uint32_t, Cells> previous;
         previous.fill(UINT32_MAX);
-        for (unsigned z = 0; z < Cells; ++z) {
+        for (unsigned z = 0; z < cells; ++z) {
             uint32_t left = UINT32_MAX;
-            for (unsigned x = 0; x < Cells; ++x) {
+            for (unsigned x = 0; x < cells; ++x) {
                 const unsigned k = z * side + x;
                 const auto a = grid[k], b = grid[k + 1], c = grid[k + side], d = grid[k + side + 1];
                 const auto above = previous[x];
                 previous[x] = UINT32_MAX;
                 if (a == UINT32_MAX || b == UINT32_MAX || c == UINT32_MAX || d == UINT32_MAX ||
-                    !Probe(sample, x0 + x + 0.5, z0 + z + 0.5)) {
+                    !Probe(sample, x0 + (x + .5) * step, z0 + (z + .5) * step)) {
                     left = UINT32_MAX;
                     continue;
                 }

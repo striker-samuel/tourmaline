@@ -28,7 +28,7 @@ namespace smvk::terrain {
 
 struct TerrainHField {
     TerrainMeta meta{};
-    // 16 tiles, row-major (tz * 4 + tx), each hRes*hRes RGBA8.
+    // Row-major height tiles. TRM3 uses R16_UNORM, TRM2 uses RG in RGBA8.
     std::vector<std::vector<uint8_t>> tiles{};
 
     // Paged sources keep empty per-tile vectors for the grid dimensions.
@@ -44,7 +44,7 @@ struct TerrainHField {
         const uint32_t n = tilesPerAxis();
         if (tiles.size() != size_t(n) * size_t(n))
             return false;
-        const size_t want = size_t(meta.hRes) * size_t(meta.hRes) * 4;
+        const size_t want = meta.HeightBytes();
         if (pages)
             return pages->Matches(tiles.size(), want);
         for (const auto& t : tiles) {
@@ -77,7 +77,7 @@ struct TerrainHField {
     iz = std::clamp(iz, 0, end);
     const int32_t tx = ix / res, tz = iz / res;
     const auto& px = f.Tile(size_t(tz) * size_t(n) + size_t(tx));
-    return TileH01At(px, f.meta.hRes, ix % res, iz % res);
+    return f.meta.ReadHeight(px.data(), size_t(iz % res) * res + ix % res) * (1.f / 65535.f);
 }
 
 // Normalized height at world XZ: GLOBAL bilinear over texel centers,

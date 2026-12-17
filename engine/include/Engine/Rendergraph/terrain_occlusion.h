@@ -50,21 +50,26 @@ inline uint32_t OcclusionLevelX(uint32_t level) {
 inline std::vector<uint8_t> NewOcclusionAtlas() {
     return std::vector<uint8_t>(size_t(kOcclusionAtlasWidth) * kOcclusionAtlasHeight * 2, 0);
 }
-// Write one input 1024x1024 RG16/RGBA8 H-tile into the 4x4 max base.
+// Each block of 4x4 height samples produces one maximum.
 // Values are MAX, never averages: safe for conservative ray skipping.
 inline void AccumulateOcclusionTile(std::vector<uint8_t>& atlas,
                                     std::span<const uint8_t> tile,
                                     uint32_t tx,
-                                    uint32_t tz) {
-    for (uint32_t z = 0; z < 256; ++z)
-        for (uint32_t x = 0; x < 256; ++x) {
+                                    uint32_t tz,
+                                    uint32_t res = 1024) {
+    const uint32_t side = res / 4;
+    if (!side || res > 4096 || res % 4 || tx >= 4096 / res || tz >= 4096 / res ||
+        tile.size() != size_t(res) * res * 4)
+        return;
+    for (uint32_t z = 0; z < side; ++z)
+        for (uint32_t x = 0; x < side; ++x) {
             uint16_t maxH = 0;
             for (uint32_t dz = 0; dz < 4; ++dz)
                 for (uint32_t dx = 0; dx < 4; ++dx) {
-                    const size_t i = (size_t(z * 4 + dz) * 1024 + (x * 4 + dx)) * 4;
+                    const size_t i = (size_t(z * 4 + dz) * res + (x * 4 + dx)) * 4;
                     maxH = std::max(maxH, PackHeightR16(tile[i], tile[i + 1]));
                 }
-            SetOcclusionSample(atlas, tx * 256 + x, tz * 256 + z, maxH);
+            SetOcclusionSample(atlas, tx * side + x, tz * side + z, maxH);
         }
 }
 // Build each higher level from the previous one. Every sample bounds

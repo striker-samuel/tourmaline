@@ -4,8 +4,10 @@
 > terrain payload layouts. The current SMPA package policy rejects SMP9-or-
 > older magic versions; those packages must be recooked before runtime loading.
 
-PakCooker now emits an additional set of 16 RG16-in-RGBA8 height tiles at
-`terrain/occlusion/h_XX_ZZ` when `--terrain <dir>` is supplied.
+With `--terrain <dir>`, PakCooker emits a shadow tile for each ground
+tile at `terrain/occlusion/h_XX_ZZ`. The current TRM3 layout uses R16 UNORM
+at the world's selected [height resolution](world_channel_painting.md).
+TRM2 stored the height in the red and green bytes of RGBA8.
 
 Each tile starts as the authored terrain H-tile, then receives the **highest
 world-space Y intersection** of the scene's placed, unskinned static mesh
@@ -18,16 +20,18 @@ heightfield occlusion/horizon computation, **not** a general geometry shadow
 replacement. It cannot faithfully represent stacked floors, caves, thin
 vertical walls with zero XZ area, alpha-masked geometry, or animated/skinned
 meshes. Heights exceeding the source terrain's configured `baseY..baseY+range`
-are clamped by the RG16 encoding, so author terrain range accordingly.
+are clamped to that range before encoding as R16 UNORM.
 
 The derived tiles are packaged under the existing Terrain pak kind and a
-different path, without changing the terrain/meta schema.
+different path. They share the ground height scale and resolution.
 
 ## Hierarchy and directional sun traversal
 
 PakCooker additionally emits `terrain/occlusion/max_pyramid`: a
 2048×1024 R16_UNORM raw little-endian atlas containing **maximum**
-height reductions of the derived tiles, not filtered/averaged heights.
+height reductions of the derived tiles for a 4096-wide source. Other
+source dimensions use direct height-atlas traversal and reserve this row
+in the package layout.
 The first level is 1024×1024 (each texel covers 4×4 source height
 texels), and levels 3..12 are packed horizontally to its right.
 See `terrain_occlusion.h` for the exact layout. Hierarchy maxima include

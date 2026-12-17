@@ -78,8 +78,30 @@ int main() {
               channels.Find("terrain.height") == nullptr,
           "unregister clears both indexes");
     check(!channels.Unregister(100) && channels.Count() == 1, "unknown unregister no-op");
+    wc::ResolutionProfile settings;
+    settings.world = wc::Resolution::Half;
+    settings.overrides[size_t(wc::Surface::Height)] = wc::Resolution::Full;
+    wc::WorldChannels reduced(11, settings);
+    auto sample = height;
+    sample.samplesPerAxis = 65;
+    check(reduced.SurfaceDescriptor(sample).samplesPerAxis == 65, "surface named override");
+    sample.name = "custom.field";
+    check(reduced.SurfaceDescriptor(sample).samplesPerAxis == 33 &&
+              reduced.SurfaceDescriptor(sample, wc::Resolution::Quarter).samplesPerAxis == 17,
+          "arbitrary surface inherits or overrides the world scale");
     using Nav = wc::NavMeshChannel;
     using Column = Nav::Column;
+    for (auto scale : {wc::Resolution::Full, wc::Resolution::Half, wc::Resolution::Quarter}) {
+        wc::ResolutionProfile profile;
+        profile.overrides[size_t(wc::Surface::Navigation)] = scale;
+        Nav patch(11, profile);
+        const auto n = Nav::Cells / unsigned(scale);
+        check(patch.Build(0, 0, [](double, double) { return Column{0}; }) &&
+                  patch.Descriptor().samplesPerAxis == n + 1 &&
+                  patch.Mesh().triangles.size() == size_t(n) * n * 2 &&
+                  patch.Mesh().vertices.front().x == -32 && patch.Mesh().vertices.back().z == 32,
+              "navigation scales independently at fixed footprint");
+    }
     check(channels.Register(std::make_unique<Nav>(11)), "CPU navigation registered");
     auto* nav = channels.Get<Nav>(Nav::Id);
     check(nav && channels.Find("navigation.walkable") == nav &&

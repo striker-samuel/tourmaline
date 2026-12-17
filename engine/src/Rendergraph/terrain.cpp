@@ -374,11 +374,10 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         return false;
     }
     const TerrainHField& hf = src.hfield;
-    if (src.shadowPages &&
-        !src.shadowPages->Matches(hf.tiles.size(), size_t(hf.meta.hRes) * hf.meta.hRes * 4))
+    if (src.shadowPages && !src.shadowPages->Matches(hf.tiles.size(), hf.meta.HeightBytes()))
         return false;
-    if (src.maskPages &&
-        !src.maskPages->Matches(src.masks.size(), size_t(kMaskTileRes) * kMaskTileRes * 4))
+    const auto maskBytes = hf.meta.resolution.MaskBytes(kMaskTileRes);
+    if (src.maskPages && !src.maskPages->Matches(src.masks.size(), maskBytes))
         return false;
     if (!src.occlusionTiles.empty() && src.occlusionTiles.size() != hf.tiles.size())
         return false;
@@ -393,12 +392,11 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         static_cast<double>(hf.meta.worldSize) / static_cast<double>(hf.meta.hTileSize)));
     if (blocksPerAxis < 1 || blocksPerAxis > tour::limits::MaxTerrainBlocksPerAxis ||
         tilesPerAxis < 1 || src.masks.size() != size_t(blocksPerAxis) * size_t(blocksPerAxis) ||
-        (!src.maskPages && !std::all_of(
-                               src.masks.begin(),
-                               src.masks.end(),
-                               [](const auto& tile) {
-                                   return tile.size() == size_t(kMaskTileRes) * kMaskTileRes * 4;
-                               }))) {
+        (!src.maskPages &&
+         !std::all_of(
+             src.masks.begin(),
+             src.masks.end(),
+             [maskBytes](const auto& tile) { return tile.size() == maskBytes; }))) {
         std::fprintf(stderr, "[terrain] no valid terrain source (empty or broken harvest)\n");
         return false;
     }
@@ -479,8 +477,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     boundsMax = {meta.originX + meta.worldSize, globalMaxY, meta.originZ + meta.worldSize};
 
     // Height atlas: tilesPerAxis^2 H-tiles merged into ONE atlasRes^2
-    // R16_UNORM image. RG16 bits copy verbatim (R=MSB, G=LSB -> uint16 =
-    // R*256+G), so the .r sample IS h01 and hardware linear filtering
+    // R16_UNORM image. ReadHeight handles native R16 and legacy RG
+    // packing so the .r sample is h01 and hardware linear filtering
     // interpolates TRUE heights (packed-channel filtering would corrupt
     // transitions). Cap each resident atlas at 32 MiB. Larger islands
     // retain full precision in the paged samples. Conservative maxima in
@@ -497,15 +495,14 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
             const auto& px = lease ? *lease : tiles[i];
             if (px.empty())
                 continue;
-            if (px.size() != size_t(hRes) * hRes * 4)
+            if (px.size() != hf.meta.HeightBytes())
                 return false;
             const size_t tx = i % tilesPerAxis;
             const size_t tz = i / tilesPerAxis;
             for (uint32_t py = 0; py < tileRes; ++py) {
                 for (uint32_t x = 0; x < tileRes; ++x) {
                     auto sample = [&](uint32_t ix, uint32_t iz) {
-                        size_t off = (size_t(iz) * hRes + ix) * 4;
-                        return PackHeightR16(px[off], px[off + 1]);
+                        return hf.meta.ReadHeight(px.data(), size_t(iz) * hRes + ix);
                     };
                     uint16_t y = sample((2 * x + 1) * hRes / (2 * tileRes),
                                         (2 * py + 1) * hRes / (2 * tileRes));

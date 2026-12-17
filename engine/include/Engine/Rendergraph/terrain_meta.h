@@ -14,6 +14,7 @@
 //   hRes                                   : 1024
 //   packing                                : rg16
 
+#include <Engine/WorldPartition/ChannelResolution.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +41,16 @@ struct TerrainMeta {
     // packing is always "rg16" in v1 (R=MSB, G=LSB); kept as a bool for
     // the fail-closed cooker check rather than a stringly runtime knob.
     bool packingRg16 = true;
+    tour::worldchannels::ResolutionProfile resolution{};
+    bool heightR16 = false; // TRM2 uses the original RGBA8 source pixels
+    size_t HeightBytes() const {
+        return size_t(hRes) * hRes * (heightR16 ? 2 : 4);
+    }
+    uint16_t ReadHeight(const uint8_t* bytes, size_t i) const {
+        if (heightR16)
+            return uint16_t(bytes[2 * i] | (uint32_t(bytes[2 * i + 1]) << 8));
+        return uint16_t((uint32_t(bytes[4 * i]) << 8) | bytes[4 * i + 1]);
+    }
 };
 
 // World-size-driven grid dimensions (the old fixed 4x4 H / 16x16 S grid is
@@ -79,6 +90,9 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
 [[nodiscard]] inline bool ParseTerrainMetaText(std::string_view text,
                                                TerrainMeta& meta,
                                                std::string& err) {
+    using namespace tour::worldchannels;
+    ResolutionProfile profile;
+    std::array<bool, ResolutionProfile::names.size() + 1> seenResolution{};
     bool seenBaseY = false, seenRange = false, seenWorld = false, seenOx = false, seenOz = false,
          seenHSize = false, seenHRes = false, seenGBlock = false, seenPacking = false;
     double worldSize = 0, hTileSize = 0, gBlock = 0, baseY = 0, range = 0, hRes = 0;
@@ -127,7 +141,32 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
         key = trim(key);
         val = trim(val);
 
-        if (key == "baseY") {
+        if (key.starts_with("resolution.")) {
+            const auto name = key.substr(11);
+            const auto& names = ResolutionProfile::names;
+            const size_t index =
+                size_t(std::find(names.begin(), names.end(), name) - names.begin());
+            if ((name != "world" && index == names.size()) || seenResolution[index]) {
+                err = "terrain meta: unknown or duplicate resolution " + std::string(name);
+                return false;
+            }
+            seenResolution[index] = true;
+            Resolution scale = Resolution::Inherit;
+            if (val == "full")
+                scale = Resolution::Full;
+            else if (val == "half")
+                scale = Resolution::Half;
+            else if (val == "quarter")
+                scale = Resolution::Quarter;
+            else if (val != "inherit" || name == "world") {
+                err = "terrain meta: invalid resolution for " + std::string(name);
+                return false;
+            }
+            if (name == "world")
+                profile.world = scale;
+            else
+                profile.overrides[index] = scale;
+        } else if (key == "baseY") {
             if (!parseNum(val, baseY)) {
                 err = "terrain meta: bad baseY";
                 return false;
@@ -204,7 +243,9 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
     meta.originX = static_cast<float>(ox);
     meta.originZ = static_cast<float>(oz);
     meta.hTileSize = static_cast<float>(hTileSize);
-    meta.hRes = 1024;
+    meta.resolution = profile;
+    meta.heightR16 = true;
+    meta.hRes = profile.Cells(Surface::Height, 1024);
     meta.gBlock = static_cast<float>(gBlock);
     meta.packingRg16 = true;
     // Grid layout: worldSize must divide into whole H-tiles (hTileSize) and
@@ -230,6 +271,9 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
 //   u32 magic "TRM2" | u32 hRes | f32 baseY range worldSize originX originZ
 //   hTileSize gBlock | (tilesPerAxis^2) x { f32 minY, f32 maxY } (row-major
 //   tz*tilesPerAxis+tx), tilesPerAxis = worldSize/hTileSize.
+// TRM3 adds world scale and per-channel overrides after the min/max
+// table. TRM3 uses R16_UNORM heights. Existing TRM2 paks remain readable.
+inline constexpr uint32_t kTerrainProfileMagic = 0x334D5254u;
 inline constexpr uint32_t kTerrainMetaMagic = 0x324D5254u; // "TRM2" LE
 [[nodiscard]] inline size_t TerrainMetaBlobSize(uint32_t tilesPerAxis) {
     return 4 + 4 + 7 * 4 + size_t(tilesPerAxis) * tilesPerAxis * 8;
@@ -239,10 +283,17 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
                                  const float* tileMinMax, // tilesPerAxis^2 * 2
                                  std::vector<uint8_t>& out) {
     const uint32_t n = TilesPerAxis(meta);
+    const bool profiled =
+        meta.heightR16 || meta.resolution != tour::worldchannels::ResolutionProfile{};
     out.resize(TerrainMetaBlobSize(n));
+    if (profiled) {
+        out.push_back(uint8_t(meta.resolution.world));
+        for (auto v : meta.resolution.overrides)
+            out.push_back(uint8_t(v));
+    }
     auto put32 = [&](size_t o, uint32_t v) { memcpy(out.data() + o, &v, 4); };
     auto putF = [&](size_t o, float v) { memcpy(out.data() + o, &v, 4); };
-    put32(0, kTerrainMetaMagic);
+    put32(0, profiled ? kTerrainProfileMagic : kTerrainMetaMagic);
     put32(4, meta.hRes);
     putF(8, meta.baseY);
     putF(12, meta.range);
@@ -265,7 +316,8 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     uint32_t magic = 0, hRes = 0;
     memcpy(&magic, blob.data() + 0, 4);
     memcpy(&hRes, blob.data() + 4, 4);
-    if (magic != kTerrainMetaMagic || hRes != 1024)
+    const bool profiled = magic == kTerrainProfileMagic;
+    if (!profiled && magic != kTerrainMetaMagic)
         return false;
     auto getF = [&](size_t o) {
         float v = 0;
@@ -279,7 +331,8 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     meta.originZ = getF(24);
     meta.hTileSize = getF(28);
     meta.gBlock = getF(32);
-    meta.hRes = 1024;
+    meta.hRes = hRes;
+    meta.heightR16 = profiled;
     meta.packingRg16 = true;
     if (!std::isfinite(meta.baseY) || !std::isfinite(meta.range) || !std::isfinite(meta.originX) ||
         !std::isfinite(meta.originZ) || !(meta.range > 0.0f) || !(meta.worldSize > 0.0f) ||
@@ -288,9 +341,20 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     const uint32_t n = TilesPerAxis(meta);
     if (n < 1 || n > tour::limits::MaxTerrainBlocksPerAxis ||
         meta.worldSize > tour::limits::MaxTerrainWorldSizeMeters ||
-        blob.size() != TerrainMetaBlobSize(n))
+        blob.size() !=
+            TerrainMetaBlobSize(n) + (profiled ? 1 + meta.resolution.overrides.size() : 0))
         return false;
     if (std::abs(static_cast<double>(n) * meta.hTileSize - meta.worldSize) > 0.5)
+        return false;
+    meta.resolution = {};
+    if (profiled) {
+        size_t pos = TerrainMetaBlobSize(n);
+        meta.resolution.world = tour::worldchannels::Resolution(blob[pos++]);
+        for (auto& v : meta.resolution.overrides)
+            v = tour::worldchannels::Resolution(blob[pos++]);
+    }
+    if (!meta.resolution.Valid() ||
+        hRes != meta.resolution.Cells(tour::worldchannels::Surface::Height, 1024))
         return false;
     tileMinMax.resize(size_t(n) * n * 2);
     for (uint32_t i = 0; i < n * n; ++i) {

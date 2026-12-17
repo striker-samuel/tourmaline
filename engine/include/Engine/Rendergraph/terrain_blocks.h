@@ -60,8 +60,8 @@ struct MaskSet {
     int32_t iy = int32_t((lz - float(tz) * tile) / texel);
     ix = std::clamp(ix, int32_t(0), int32_t(m.res) - 1);
     iy = std::clamp(iy, int32_t(0), int32_t(m.res) - 1);
-    const size_t offset = (size_t(iy) * size_t(m.res) + size_t(ix)) * 4;
-    return {px[offset], px[offset + 1], px[offset + 2], px[offset + 3]};
+    const auto offsets = meta.resolution.MaskOffsets(uint32_t(ix), uint32_t(iy), m.res);
+    return {px[offsets[0]], px[offsets[1]], px[offsets[2]], px[offsets[3]]};
 }
 
 [[nodiscard]] inline glm::vec4 SampleMaskRGBA(const MaskSet& m,

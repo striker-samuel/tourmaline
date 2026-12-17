@@ -173,8 +173,8 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     hf.meta = meta;
     hf.tiles.resize(size_t(nH) * size_t(nH));
     constexpr size_t MiB = 1024 * 1024;
-    const size_t heightBytes = size_t(meta.hRes) * meta.hRes * 4;
-    constexpr size_t maskBytes = size_t(terrain::kMaskTileRes) * terrain::kMaskTileRes * 4;
+    const size_t heightBytes = meta.HeightBytes();
+    const size_t maskBytes = meta.resolution.MaskBytes(terrain::kMaskTileRes);
     // The host has already mapped this exact image. Use the same positional
     // uncached page reader as the pak pager without reopening a mutable path.
     if (imagePin && imagePin->data() == reader.ImageData() && heightBytes <= 16 * MiB) {
@@ -236,7 +236,7 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
                 return false;
             }
             const auto bytes = reader.Payload(*found);
-            if (bytes.size() != size_t(meta.hRes) * size_t(meta.hRes) * 4) {
+            if (bytes.size() != heightBytes) {
                 err = terrain::HTileBlobPath(tx, tz) + " bad size";
                 return false;
             }
@@ -273,7 +273,7 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
                 return false;
             }
             const auto bytes = reader.Payload(*found);
-            if (bytes.size() != size_t(terrain::kMaskTileRes) * size_t(terrain::kMaskTileRes) * 4) {
+            if (bytes.size() != maskBytes) {
                 err = terrain::STileBlobPath(tx, tz) + " bad size";
                 return false;
             }

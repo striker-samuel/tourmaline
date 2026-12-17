@@ -12,7 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/Asset/pak.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 
@@ -64,6 +66,71 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 int main() {
     using namespace smvk::terrain;
 
+    {
+        using namespace tour::worldchannels;
+        constexpr auto full = Resolution::Full, half = Resolution::Half,
+                       quarter = Resolution::Quarter;
+        constexpr uint32_t side = 8;
+        std::vector<uint8_t> src(side * side * 4);
+        for (size_t i = 0; i < src.size(); i += 4) {
+            src[i] = 37;
+            src[i + 1] = 99;
+            src[i + 2] = 148;
+            src[i + 3] = 255;
+        }
+        src[1] = 0;
+        src[3] = 0;
+        for (auto e : {full, half, quarter})
+            for (auto d : {full, half, quarter})
+                for (auto a : {full, half, quarter}) {
+                    TerrainMeta m;
+                    auto& p = m.resolution;
+                    p.overrides[size_t(Surface::Ecotope)] = e;
+                    p.overrides[size_t(Surface::Density)] = d;
+                    p.overrides[size_t(Surface::Coverage)] = a;
+                    const auto layout = p.Textures(side);
+                    const auto pixels = [](auto r) {
+                        return (side / unsigned(r)) * (side / unsigned(r));
+                    };
+                    const auto size = 2 * pixels(e) + pixels(d) + pixels(a);
+                    const auto payload = terraincook::CookMasks(src, side, p);
+                    Check(layout.Bytes() == size && payload.size() == size, "mask.exact-bytes");
+                    Check(layout.count == (e == d && d == a ? 1
+                                           : d == a         ? 2
+                                                            : 3) &&
+                              (layout.count != 1 ||
+                               layout.planes[0].format == TextureFormat::RGBA8_UNorm),
+                          "mask.texture-groups");
+                    if (e == full && d == full && a == full)
+                        Check(payload == src, "mask.full-identity");
+                    std::vector<std::vector<uint8_t>> tiles{payload};
+                    MaskSet masks{&tiles, 1, side};
+                    m.originX = m.originZ = -4;
+                    bool ok = true;
+                    for (unsigned z = 0; z < side; ++z)
+                        for (unsigned x = 0; x < side; ++x) {
+                            auto v = SampleMaskBytes(
+                                masks, m, float(side), float(x) - 3.5f, float(z) - 3.5f);
+                            ok &= v.r == 37 && v.b == 148 &&
+                                  v.g == (std::max(x, z) < unsigned(d) ? 0 : 99) &&
+                                  v.a == (std::max(x, z) < unsigned(a) ? 0 : 255);
+                        }
+                    Check(ok, "mask.lanes-and-conservative-filter");
+                }
+        ResolutionProfile r;
+        r.world = half;
+        auto y = terraincook::CookHeights(src, side, r);
+        terraincook::PackHeightTexture(y);
+        TerrainHField f;
+        f.meta.heightR16 = true;
+        f.meta.worldSize = f.meta.hTileSize = 8;
+        f.meta.hRes = side / 2;
+        f.tiles.push_back(y);
+        Check(f.valid() && y.size() == r.HeightTexture(side).Bytes() &&
+                  f.meta.ReadHeight(y.data(), 0) == 37 * 256 + 74 &&
+                  Near(GlobalH01At(f, 1, 0), (37 * 256 + 99) / 65535.f, 1e-6f),
+              "height.r16-average");
+    }
     // valid() gates on 16 tiles x hRes^2 RGBA8.
     {
         TerrainHField f = MakeField(0.5f);
@@ -152,6 +219,30 @@ int main() {
                            "originX=-2048.0\noriginZ=-2048.0\nhTileSize=1024.0\n"
                            "hRes=1024\ngBlock=256.0\npacking=rg16\n";
         Check(ParseTerrainMetaText(good, m, err), "hfield.meta-good");
+        {
+            using namespace tour::worldchannels;
+            TerrainMeta scaled, loaded;
+            const auto doc =
+                std::string(good) +
+                "resolution.world=half\n"
+                "resolution.surface.ecotope=quarter\nresolution.terrain.coverage=full\n";
+            Check(ParseTerrainMetaText(doc, scaled, err) && scaled.hRes == 512 &&
+                      scaled.resolution.Cells(Surface::Ecotope, 256) == 64 &&
+                      scaled.resolution.Cells(Surface::Coverage, 256) == 256,
+                  "profile.override");
+            std::vector<uint8_t> blob;
+            std::vector<float> mm(32);
+            SerializeTerrainMeta(scaled, mm.data(), blob);
+            Check(ParseTerrainMetaBlob(blob, loaded, mm) &&
+                      loaded.resolution == scaled.resolution && loaded.heightR16 &&
+                      loaded.hRes == 512,
+                  "profile.blob");
+            blob.back() = 3;
+            Check(!ParseTerrainMetaBlob(blob, loaded, mm), "profile.reject-corrupt-divisor");
+            for (const auto* bad : {"world=full", "terrain.height=third", "unknown=quarter"})
+                Check(!ParseTerrainMetaText(doc + "resolution." + bad + "\n", scaled, err),
+                      "profile.reject-duplicate-unknown-invalid");
+        }
         Check(Near(m.baseY, -40.0f, 1e-5f) && Near(m.range, 420.0f, 1e-5f) &&
                   Near(m.originX, -2048.0f, 1e-4f) && m.hRes == 1024u && m.packingRg16,
               "hfield.meta-values");

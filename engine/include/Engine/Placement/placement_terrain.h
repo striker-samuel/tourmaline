@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/WorldPartition/ChannelResolution.h>
 // Procedural terrain: analytic heightfield shared by the placement Terrain
 // domain, the editor Create > Terrain flow, and the cooker (all three
 // consume identical samples — preview, viewport mesh and baked mesh
@@ -200,6 +201,7 @@ struct WorldMaskGrid {
     uint32_t tilesPerAxis = 0;
     uint32_t tileRes = 0;
     std::shared_ptr<const TerrainTileCache> pages{};
+    worldchannels::ResolutionProfile resolution{};
     const std::vector<uint8_t>& Tile(size_t i) const {
         return pages ? pages->Sample<1>(i) : (*tiles)[i];
     }
@@ -207,7 +209,9 @@ struct WorldMaskGrid {
         if (!tiles || tilesPerAxis == 0 || tileRes == 0)
             return false;
         const size_t count = size_t(tilesPerAxis) * size_t(tilesPerAxis);
-        const size_t bytes = size_t(tileRes) * size_t(tileRes) * 4;
+        if (!resolution.Valid())
+            return false;
+        const size_t bytes = resolution.MaskBytes(tileRes);
         if (pages)
             return pages->Matches(count, bytes);
         if (tiles->size() < count)

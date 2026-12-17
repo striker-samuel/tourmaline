@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // --terrain cook (see terrain_cook.h): stb_image PNG loads + strict
-// validation + raw-RGBA8 Terrain blobs + meta blob with per-tile min/max.
+// validation + packed Terrain blobs + meta blob with per-tile min/max.
 
 #include "terrain_cook.h"
+#include "terrain_channels.h"
 #include "world_height_bake.h"
 
 #include <cstdint>
@@ -79,13 +80,13 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                     stbi_image_free(p);
                 }
             } free{px};
-            if (w != int(meta.hRes) || h != int(meta.hRes)) {
+            if (w != 1024 || h != 1024) {
                 err = "terrain: " + path + " is " + std::to_string(w) + "x" + std::to_string(h) +
                       " (want 1024x1024)";
                 return false;
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
-            std::vector<uint8_t> payload(px, px + bytes);
+            auto payload = CookHeights({px, bytes}, unsigned(w), meta.resolution);
             // Per-tile world-Y bounds (G-block AABBs at T2 read these).
             {
                 float mn = 0, mx = 0;
@@ -98,7 +99,12 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             // alter the original RG16 H-tile or its terrain/meta min/max.
             std::vector<uint8_t> shadowHeights = payload;
             raisedSamples += RasterPlacedHeight(meta, tx, tz, scenes, shadowHeights);
-            smvk::terrain::AccumulateOcclusionTile(pyramid, shadowHeights, tx, tz);
+            // The runtime uses this acceleration structure only for a
+            // 4096-wide atlas. All other worlds march the height atlas.
+            if (nH * meta.hRes == 4096)
+                smvk::terrain::AccumulateOcclusionTile(pyramid, shadowHeights, tx, tz, meta.hRes);
+            PackHeightTexture(payload);
+            PackHeightTexture(shadowHeights);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 "terrain/occlusion/" + smvk::terrain::HTileName(tx, tz),
                                 std::move(shadowHeights))) {
@@ -111,12 +117,13 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 err = "terrain: AddBlob failed for " + path;
                 return false;
             }
-            std::cout << "Terrain H " << smvk::terrain::HTileName(tx, tz) << " (" << bytes
-                      << " B raw, Y " << tileMinMax[(size_t(tz) * nH + tx) * 2] << ".."
+            std::cout << "Terrain H " << smvk::terrain::HTileName(tx, tz) << " ("
+                      << meta.HeightBytes() << " B raw, Y "
+                      << tileMinMax[(size_t(tz) * nH + tx) * 2] << ".."
                       << tileMinMax[(size_t(tz) * nH + tx) * 2 + 1] << ")\n";
         }
     }
-    // One conservative hierarchy across ALL 16 tiles, including seams.
+    // The 4096-wide hierarchy includes seams across the full grid.
     smvk::terrain::FinishOcclusionAtlas(pyramid);
     if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                         smvk::terrain::kOcclusionPyramidPath,
@@ -124,7 +131,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
         return false;
     }
-    // S-tiles (test mask v1): 256 RGBA8, checker in R.
+    // Full-size source RGBA8 masks, independently filtered at cook time.
     for (uint32_t tz = 0; tz < nS; ++tz) {
         for (uint32_t tx = 0; tx < nS; ++tx) {
             const std::string path = terrainDir + "/" + smvk::terrain::STileName(tx, tz) + ".png";
@@ -146,7 +153,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 return false;
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
-            std::vector<uint8_t> payload(px, px + bytes);
+            auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
                                 std::move(payload))) {
@@ -156,7 +163,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         }
     }
     std::cout << "Terrain occlusion: " << raisedSamples
-              << " raised texel write(s) from placed static meshes\\n";
+              << " raised texel write(s) from placed static meshes\n";
     std::cout << "Terrain S: " << (nS * nS) << " mask tiles\n";
     // Meta blob (runtime form).
     {

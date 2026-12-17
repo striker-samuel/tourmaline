@@ -41,10 +41,12 @@
 #include <SDL3/SDL.h>
 #include <volk.h>
 
+#include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/WorldFields/WorldFieldAtlas.h>
 #include <Engine/WorldFields/WorldFieldGpu.h>
+#include <Engine/WorldPartition/ChannelTextures.h>
 
 namespace wf = tour::worldfields;
 
@@ -120,6 +122,58 @@ int main() {
     }
     std::printf("[wf-gpu] stage: ResourceManager ctor...\n");
     smvk::ResourceManager rm(window);
+    {
+        using namespace tour::worldchannels;
+        using Lane = ChannelTextures::Lane;
+        const unsigned side = 32;
+        std::vector<uint8_t> pixels(side * side * 4);
+        for (size_t i = 0; i < pixels.size(); ++i)
+            pixels[i] = uint8_t((i * 37 + i / 7) & 127);
+        for (auto density : {Resolution::Full, Resolution::Half, Resolution::Quarter}) {
+            ResolutionProfile p;
+            p.world = Resolution::Half;
+            p.overrides[size_t(Surface::Density)] = density;
+            p.overrides[size_t(Surface::Coverage)] =
+                density == Resolution::Quarter ? Resolution::Full : density;
+            auto bytes = terraincook::CookMasks(pixels, side, p);
+            ChannelTextures textures;
+            const bool ok = textures.UploadMasks(rm, p, bytes, side);
+            Check(ok, "gpu.channels-created");
+            if (!ok)
+                continue;
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto layout = p.Textures(side);
+            const auto offsets = p.MaskOffsets(0, 0, side);
+            for (size_t i = 0; i < layout.count; ++i) {
+                const auto& plane = layout.planes[i];
+                const auto lane = i == 0 ? Lane::Heath : i == 1 ? Lane::Density : Lane::Coverage;
+                const auto handle = textures.Get(lane).texture;
+                std::vector<uint8_t> readback(plane.Bytes());
+                Check(
+                    !handle.empty() &&
+                        rm.DownloadDataFromImage(rm.GetTextureImageHandle(handle),
+                                                 smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                                 readback.data(),
+                                                 readback.size()) &&
+                        std::equal(readback.begin(), readback.end(), bytes.begin() + plane.offset),
+                    "gpu.packed-channel-bytes");
+                for (unsigned j = 0; j < 4; ++j) {
+                    if (offsets[j] < plane.offset || offsets[j] >= plane.offset + plane.Bytes())
+                        continue;
+                    const auto binding = textures.Get(Lane(j));
+                    Check(binding.texture == handle &&
+                              binding.component == offsets[j] - plane.offset,
+                          "gpu.shared-channel-swizzle");
+                }
+            }
+            const auto old = textures.Get(Lane::Wetland).texture;
+            bytes.pop_back();
+            Check(!textures.UploadMasks(rm, p, bytes, side) &&
+                      textures.Get(Lane::Wetland).texture == old,
+                  "gpu.reject-short-channel-page");
+        }
+    }
 
     // ---- field setup: R8, two LODs, a 16-cell window over a 4-slot
     // pool (2x2x1 slots = a 136x136x68 atlas) — forced eviction churn. ----

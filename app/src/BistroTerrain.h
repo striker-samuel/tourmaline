@@ -52,7 +52,8 @@ struct TerrainPlacement {
             throw std::runtime_error("Bistro terrain requires a single-surface static prototype");
         const auto& geo = mesh->geometry;
         const auto& surface = geo.surfaces.front();
-        masks = {&src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages};
+        masks = {
+            &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages, meta.resolution};
         if (!surface.indexCount || !masks.Valid())
             throw std::runtime_error("Bistro prototype or terrain mask is missing");
 

@@ -25,7 +25,7 @@ inline bool BuildNavigation(tour::worldchannels::NavMeshChannel& channel,
                                        smvk::terrain::kMaskTileRes,
                                        source.maskPages};
     const size_t count = size_t(masks.tilesPerAxis) * masks.tilesPerAxis;
-    const size_t bytes = size_t(masks.res) * masks.res * 4;
+    const size_t bytes = m.resolution.MaskBytes(masks.res);
     if (source.masks.size() != count ||
         (masks.pages ? !masks.pages->Matches(count, bytes)
                      : !std::all_of(source.masks.begin(),
@@ -99,9 +99,11 @@ inline void InstallNavigation(tour::World& world,
     using Channel = tour::worldchannels::NavMeshChannel;
     if (renderer.ActiveMapId() && renderer.ActiveMapId() != request.world)
         throw std::runtime_error("navigation world does not match the active map");
+    const auto& resolution = world.terrainSource.hfield.meta.resolution;
     if (!world.channels)
-        world.channels = std::make_unique<tour::worldchannels::WorldChannels>(request.world);
-    if (!world.channels->Register(std::make_unique<Channel>(request.world)))
+        world.channels =
+            std::make_unique<tour::worldchannels::WorldChannels>(request.world, resolution);
+    if (!world.channels->Register(std::make_unique<Channel>(request.world, resolution)))
         throw std::runtime_error("cannot register terrain navigation channel");
 
     auto& channel = *world.channels->Get<Channel>(Channel::Id);

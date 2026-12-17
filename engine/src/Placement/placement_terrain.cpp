@@ -451,14 +451,14 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
             const uint32_t tx = uint32_t(ix) / meta.hRes;
             const uint32_t pxx = uint32_t(ix) % meta.hRes;
             const auto& tile = field.Tile(size_t(tz) * n + tx);
-            const size_t o = (size_t(py) * size_t(meta.hRes) + size_t(pxx)) * 4;
+            const size_t o = size_t(py) * meta.hRes + pxx;
             // Use the field's OWN meta mapping (baseY/range), never the
             // terrain_pack.h constants (kTerrainBaseY/kTerrainRange) — those
             // are a stale canonical default that diverges from a cooked
             // island (e.g. -43.889/292.24 vs -40/420), which floated placed
             // instances tens of meters above the real surface.
             out.heights[(size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                meta.baseY + smvk::terrain::DecodeH01(tile[o], tile[o + 1]) * meta.range;
+                meta.baseY + (meta.ReadHeight(tile.data(), o) * (1.f / 65535.f)) * meta.range;
         }
     }
     return out.valid();
@@ -495,10 +495,10 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
             const uint32_t tx = uint32_t(ix) / masks.tileRes;
             const uint32_t pxx = uint32_t(ix) % masks.tileRes;
             const auto& tile = masks.Tile(size_t(tz) * masks.tilesPerAxis + tx);
-            const size_t o = (size_t(py) * size_t(masks.tileRes) + size_t(pxx)) * 4;
+            const auto offsets = masks.resolution.MaskOffsets(pxx, py, masks.tileRes);
             for (uint32_t c = 0; c < 4; ++c)
                 out.weights[((size_t)c * h + size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                    float(tile[o + c]) * (1.0f / 255.0f);
+                    float(tile[offsets[c]]) * (1.0f / 255.0f);
         }
     }
     return out.valid();
