@@ -12,6 +12,13 @@ lighting. Explicit AO settings can now use depth from hills and buildings.
 
 The Bistro terrain demo selects indexed GPU Scene rendering at startup.
 The terrain and procedural placements still have their own draw passes.
+The interactive `App` viewer requests mailbox presentation for this demo
+to avoid waiting two refresh intervals on a missed deadline. The usual
+device fallback applies if mailbox is unavailable. Use `--present fifo`
+for strict VSync or `--max-fps 60` to limit rendering work. Explicit
+`--present`, `--vsync` and `--vrr` options take priority. Benchmarks
+continue to request immediate presentation by default.
+
 Set `TOURMALINE_GPU_SCENE_TASK_MESH=1` before launch to compare task/mesh
 on supported hardware. Press **U** to switch between the selected GPU
 backend and CPU direct drawing. The HUD identifies an empty GPU view

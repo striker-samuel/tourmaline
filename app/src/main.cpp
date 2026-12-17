@@ -79,5 +79,11 @@ int main(int argc, const char* argv[]) {
     int exitCode = 0;
     if (!app::ParsePakAppArgs(argc, argv, cfg.cli, exitCode))
         return exitCode;
+    // Avoid strict FIFO's two-refresh stalls on the interactive island.
+    // Leave benchmarks, VRR and explicit presentation choices to the host.
+    if (cfg.run.bistroTerrain && cfg.cli.benchFrames <= 0 && !cfg.cli.presentSet && !cfg.cli.vrr) {
+        cfg.cli.presentMode = "mailbox";
+        std::cerr << "[BistroTerrain] requesting mailbox presentation\n";
+    }
     return app::RunPakApp(cfg);
 }
