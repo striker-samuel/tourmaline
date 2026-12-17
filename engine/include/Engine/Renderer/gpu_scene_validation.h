@@ -1385,6 +1385,11 @@ class CandidateValidator {
         auto fresh = ctx.CreateBuffer(n, smvk::BufferType_Storage, label);
         if (fresh.empty())
             return false;
+        // This flight was acquired before Prepare. Submit unrelated copies
+        // queued during frame setup so retiring the previous scratch buffer
+        // does not force a synchronous wait for the whole upload queue.
+        if (!holder.empty())
+            ctx.FlushUploadsLocal();
         holder = std::move(fresh);
         capacity = n;
         return true;

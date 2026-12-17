@@ -2786,11 +2786,19 @@ struct PlacementWorldRuntime {
         // Keep the GPU slot map consistent with CPU residency evictions:
         // otherwise old GPU tenants stay visible forever and a later
         // return to an evicted tile may skip regeneration.
+        bool flushedForEviction = false;
         for (size_t s = 0; s < active.size(); ++s) {
             if (!active[s].published)
                 continue;
             if (system.findTile(active[s].key.programId, active[s].key.tile))
                 continue;
+            // Submit pending frame uploads once before retiring old tile
+            // buffers. Otherwise deferred destruction drains the queues
+            // synchronously, including copies unrelated to these tiles.
+            if (!flushedForEviction) {
+                ctx.FlushUploadsLocal();
+                flushedForEviction = true;
+            }
             active[s].Destroy(rg);
             slots.Release(int32_t(s));
         }
@@ -2930,6 +2938,10 @@ struct PlacementWorldRuntime {
             ActiveTile& at = active[size_t(slot)];
             if (existing < 0 && at.key.programId != 0)
                 system.ForgetTile(at.key); // GPU LRU replaced its CPU mirror
+            // Regeneration and LRU replacement can retire a live tenant
+            // after the new tile has queued its own copies.
+            if (at.published)
+                ctx.FlushUploadsLocal();
             at.Destroy(rg);
             at = std::move(pending);
             at.key = a.key;
