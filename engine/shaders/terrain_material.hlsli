@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "world_palette.hlsli"
+
 // Main and mirrored views read the same interpolated mask at every LOD.
 // In the ecotope layout G is reserved for placement and A for coverage.
-float3 TerrainGroundAlbedo(float3 paint, float up, uint ecotopes, float elevation)
+float4 TerrainGroundMaterial(float3 paint, float up, uint ecotopes, float elevation)
 {
     float3 soil;
     if (ecotopes != 0u)
@@ -13,18 +15,22 @@ float3 TerrainGroundAlbedo(float3 paint, float up, uint ecotopes, float elevatio
         float3 wetland = float3(0.065, 0.157, 0.079);
         soil = heath * paint.r + wetland * paint.b
              + meadow * saturate(1.0 - paint.r - paint.b);
-        // Cinder Sound. Steep coastal faces expose the same basalt as the
-        // high ridges. Oxidised scree settles on gentler slopes.
-        if (ecotopes == 2u)
-        {
-            float cliff = 1.0 - smoothstep(0.55, 0.96, up);
-            float bare = max(cliff, smoothstep(240.0, 1440.0, elevation));
-            float3 rock = lerp(float3(0.043, 0.037, 0.045), float3(0.18, 0.069, 0.032),
-                               smoothstep(0.55, 0.975, up));
-            return lerp(soil * 0.58, rock, bare);
-        }
     }
     else
         soil = lerp(float3(0.16, 0.20, 0.11), float3(0.55, 0.56, 0.50), paint.r);
-    return lerp(soil, float3(0.36, 0.33, 0.30), saturate((1.0 - up) * 3.2));
+    float wetlandWeight = ecotopes != 0u ? saturate(paint.b) : 0.0f;
+    float4 material = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND, PaletteWeights(paint.rb),
+        float4(soil, lerp(0.90f, 0.70f, wetlandWeight)));
+    // Retain the volcanic rock overlay above painted soil.
+    if (ecotopes == 2u)
+    {
+        float cliff = 1.0 - smoothstep(0.55, 0.96, up);
+        float bare = max(cliff, smoothstep(240.0, 1440.0, elevation));
+        float3 rock = lerp(float3(0.043, 0.037, 0.045), float3(0.18, 0.069, 0.032),
+                           smoothstep(0.55, 0.975, up));
+        material.rgb = lerp(material.rgb * 0.58, rock, bare);
+    }
+    else
+        material.rgb = lerp(material.rgb, float3(0.36, 0.33, 0.30), saturate((1.0 - up) * 3.2));
+    return material;
 }

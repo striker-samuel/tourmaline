@@ -15,6 +15,7 @@
 //   packing                                : rg16
 
 #include <Engine/WorldPartition/ChannelResolution.h>
+#include <Engine/WorldPartition/WorldPalette.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -42,6 +43,7 @@ struct TerrainMeta {
     // the fail-closed cooker check rather than a stringly runtime knob.
     bool packingRg16 = true;
     tour::worldchannels::ResolutionProfile resolution{};
+    tour::worldchannels::WorldPalette palette{};
     bool heightR16 = false; // TRM2 uses the original RGBA8 source pixels
     size_t HeightBytes() const {
         return size_t(hRes) * hRes * (heightR16 ? 2 : 4);
@@ -92,6 +94,8 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
                                                std::string& err) {
     using namespace tour::worldchannels;
     ResolutionProfile profile;
+    WorldPalette palette;
+    uint32_t seenPalette = 0;
     std::array<bool, ResolutionProfile::names.size() + 1> seenResolution{};
     bool seenBaseY = false, seenRange = false, seenWorld = false, seenOx = false, seenOz = false,
          seenHSize = false, seenHRes = false, seenGBlock = false, seenPacking = false;
@@ -141,7 +145,12 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
         key = trim(key);
         val = trim(val);
 
-        if (key.starts_with("resolution.")) {
+        if (key.starts_with("palette.")) {
+            if (!ParsePaletteRow(palette, seenPalette, key.substr(8), val)) {
+                err = "terrain meta: invalid or duplicate palette row " + std::string(key);
+                return false;
+            }
+        } else if (key.starts_with("resolution.")) {
             const auto name = key.substr(11);
             const auto& names = ResolutionProfile::names;
             const size_t index =
@@ -244,6 +253,7 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
     meta.originZ = static_cast<float>(oz);
     meta.hTileSize = static_cast<float>(hTileSize);
     meta.resolution = profile;
+    meta.palette = palette;
     meta.heightR16 = true;
     meta.hRes = profile.Cells(Surface::Height, 1024);
     meta.gBlock = static_cast<float>(gBlock);
@@ -273,6 +283,8 @@ inline constexpr const char* kTerrainMetaBlobPath = "terrain/meta";
 //   tz*tilesPerAxis+tx), tilesPerAxis = worldSize/hTileSize.
 // TRM3 adds world scale and per-channel overrides after the min/max
 // table. TRM3 uses R16_UNORM heights. Existing TRM2 paks remain readable.
+// Only worlds with an authored palette add a 64-byte TRM4 table after the profile.
+inline constexpr uint32_t kTerrainPaletteMagic = 0x344D5254u;
 inline constexpr uint32_t kTerrainProfileMagic = 0x334D5254u;
 inline constexpr uint32_t kTerrainMetaMagic = 0x324D5254u; // "TRM2" LE
 [[nodiscard]] inline size_t TerrainMetaBlobSize(uint32_t tilesPerAxis) {
@@ -283,8 +295,8 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
                                  const float* tileMinMax, // tilesPerAxis^2 * 2
                                  std::vector<uint8_t>& out) {
     const uint32_t n = TilesPerAxis(meta);
-    const bool profiled =
-        meta.heightR16 || meta.resolution != tour::worldchannels::ResolutionProfile{};
+    const bool profiled = meta.palette.Active() || meta.heightR16 ||
+                          meta.resolution != tour::worldchannels::ResolutionProfile{};
     out.resize(TerrainMetaBlobSize(n));
     if (profiled) {
         out.push_back(uint8_t(meta.resolution.world));
@@ -293,7 +305,15 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     }
     auto put32 = [&](size_t o, uint32_t v) { memcpy(out.data() + o, &v, 4); };
     auto putF = [&](size_t o, float v) { memcpy(out.data() + o, &v, 4); };
-    put32(0, profiled ? kTerrainProfileMagic : kTerrainMetaMagic);
+    if (meta.palette.Active()) {
+        for (auto word : meta.palette.words)
+            for (unsigned shift = 0; shift < 32; shift += 8)
+                out.push_back(uint8_t(word >> shift));
+    }
+    put32(0,
+          meta.palette.Active() ? kTerrainPaletteMagic
+          : profiled            ? kTerrainProfileMagic
+                                : kTerrainMetaMagic);
     put32(4, meta.hRes);
     putF(8, meta.baseY);
     putF(12, meta.range);
@@ -316,7 +336,8 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     uint32_t magic = 0, hRes = 0;
     memcpy(&magic, blob.data() + 0, 4);
     memcpy(&hRes, blob.data() + 4, 4);
-    const bool profiled = magic == kTerrainProfileMagic;
+    const bool hasPalette = magic == kTerrainPaletteMagic;
+    const bool profiled = hasPalette || magic == kTerrainProfileMagic;
     if (!profiled && magic != kTerrainMetaMagic)
         return false;
     auto getF = [&](size_t o) {
@@ -341,17 +362,28 @@ inline void SerializeTerrainMeta(const TerrainMeta& meta,
     const uint32_t n = TilesPerAxis(meta);
     if (n < 1 || n > tour::limits::MaxTerrainBlocksPerAxis ||
         meta.worldSize > tour::limits::MaxTerrainWorldSizeMeters ||
-        blob.size() !=
-            TerrainMetaBlobSize(n) + (profiled ? 1 + meta.resolution.overrides.size() : 0))
+        blob.size() != TerrainMetaBlobSize(n) +
+                           (profiled ? 1 + meta.resolution.overrides.size() : 0) +
+                           (hasPalette ? sizeof(meta.palette) : 0))
         return false;
     if (std::abs(static_cast<double>(n) * meta.hTileSize - meta.worldSize) > 0.5)
         return false;
+    meta.palette = {};
     meta.resolution = {};
     if (profiled) {
         size_t pos = TerrainMetaBlobSize(n);
         meta.resolution.world = tour::worldchannels::Resolution(blob[pos++]);
         for (auto& v : meta.resolution.overrides)
             v = tour::worldchannels::Resolution(blob[pos++]);
+        if (hasPalette) {
+            for (auto& word : meta.palette.words) {
+                word = 0;
+                for (unsigned shift = 0; shift < 32; shift += 8)
+                    word |= uint32_t(blob[pos++]) << shift;
+            }
+            if (!meta.palette.Active() || !meta.palette.Valid())
+                return false;
+        }
     }
     if (!meta.resolution.Valid() ||
         hRes != meta.resolution.Cells(tour::worldchannels::Surface::Height, 1024))

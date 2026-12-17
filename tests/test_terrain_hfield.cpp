@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "../tools/pak_cooker/terrain_channels.h"
+#include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Placement/placement_terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -105,13 +107,15 @@ int main() {
                         Check(payload == src, "mask.full-identity");
                     std::vector<std::vector<uint8_t>> tiles{payload};
                     MaskSet masks{&tiles, 1, side};
+                    const tour::WorldMaskGrid map{&tiles, 1, side, {}, p};
+                    Check(map.Valid(), "mask.runtime-map-layout");
                     m.originX = m.originZ = -4;
                     bool ok = true;
                     for (unsigned z = 0; z < side; ++z)
                         for (unsigned x = 0; x < side; ++x) {
                             auto v = SampleMaskBytes(
                                 masks, m, float(side), float(x) - 3.5f, float(z) - 3.5f);
-                            ok &= v.r == 37 && v.b == 148 &&
+                            ok &= v == map.Texel(x, z) && v.r == 37 && v.b == 148 &&
                                   v.g == (std::max(x, z) < unsigned(d) ? 0 : 99) &&
                                   v.a == (std::max(x, z) < unsigned(a) ? 0 : 255);
                         }
@@ -219,6 +223,79 @@ int main() {
                            "originX=-2048.0\noriginZ=-2048.0\nhTileSize=1024.0\n"
                            "hRes=1024\ngBlock=256.0\npacking=rg16\n";
         Check(ParseTerrainMetaText(good, m, err), "hfield.meta-good");
+        {
+            using namespace tour::worldchannels;
+            using B = PaletteBank;
+            using K = PaletteKey;
+            TerrainMeta painted, loaded;
+            const std::string doc = std::string(good) +
+                                    "resolution.surface.ecotope=half\n"
+                                    "palette.water.meadow=0000FF,0.5\n"
+                                    "palette.water.heath=FF0000,1.5\n"
+                                    "palette.water.wetland=00FF00,2\n"
+                                    "palette.simulation.wetland=0.9,0.1,0.5,0.75\n";
+            Check(ParseTerrainMetaText(doc, painted, err) && !m.palette.Active() &&
+                      painted.palette.Varies(B::Water) && !painted.palette.Enabled(B::Grass) &&
+                      painted.palette.words[0] == 0x20ff0000u && painted.palette.words[15] == 17u,
+                  "palette.packed-rgba-and-bank-flags");
+            const auto& p = painted.palette;
+            const auto mixed = p.Blend(B::Water, p.Weights(.25f, .5f));
+            Check(Near(mixed.x, .25f) && Near(mixed.y, .5f) && Near(mixed.z, .25f) &&
+                      Near(mixed.w, 1.5f, .008f),
+                  "palette.blend-in-linear-space");
+            auto normalized = p.Blend(B::Water, p.Weights(1.f, 1.f));
+            Check(Near(normalized.r, .5f) && Near(normalized.g, .5f) && Near(normalized.b, 0.f),
+                  "palette.oversubscribed-weights");
+            WorldPalette uniform;
+            for (auto k : {K::Meadow, K::Heath, K::Wetland})
+                uniform.Set(B::Water, k, {.5f, .5f, .5f, 1.f});
+            Check(!uniform.Varies(B::Water) &&
+                      Near(uniform.Blend(B::Water, {1, 0, 0}).r, .21586f) &&
+                      !uniform.Set(B::Grass, K::Heath, {0, 0, 1, 3}),
+                  "palette.uniform-srgb-decode");
+            std::vector<uint8_t> blob;
+            std::vector<float> mm(32);
+            SerializeTerrainMeta(painted, mm.data(), blob);
+            Check(blob.size() == TerrainMetaBlobSize(4) + 6 + 64 && blob[3] == '4' &&
+                      ParseTerrainMetaBlob(blob, loaded, mm) && loaded.palette == p &&
+                      loaded.resolution == painted.resolution,
+                  "palette.trm4-roundtrip");
+            blob.back() = 1;
+            Check(!ParseTerrainMetaBlob(blob, loaded, mm), "palette.reject-reserved-bank");
+            blob.pop_back();
+            Check(!ParseTerrainMetaBlob(blob, loaded, mm), "palette.reject-truncated-table");
+            SerializeTerrainMeta(m, mm.data(), blob);
+            Check(ParseTerrainMetaBlob(blob, loaded, mm) && !loaded.palette.Active() &&
+                      blob[3] == '3',
+                  "palette.legacy-clears-overrides");
+            for (const auto* bad : {"water.meadow=123456,1",
+                                    "water.heath=0000GG,1",
+                                    "soil.meadow=123456,1",
+                                    "water.other=232323,1",
+                                    "grass.heath=778899,nan",
+                                    "ground.heath=AABBCC,1.1",
+                                    "simulation.heath=0.1,0.2,0.3",
+                                    "simulation.heath=1,0,0,1,2",
+                                    "grass.meadow=123456,0.5x"})
+                Check(!ParseTerrainMetaText(doc + "palette." + bad + "\n", loaded, err),
+                      "palette.reject-invalid");
+            tour::TerrainSource source;
+            source.hasTerrain = true;
+            source.hfield.meta = painted;
+            auto& meta = source.hfield.meta;
+            meta.gBlock = meta.worldSize;
+            std::vector<uint8_t> mask(256 * 256 * 4, 255);
+            for (size_t i = 0; i < mask.size(); i += 4)
+                mask[i] = 0;
+            source.masks.push_back(terraincook::CookMasks(mask, 256, meta.resolution));
+            const auto sim = source.SamplePalette(B::Simulation, 0.f, 0.f);
+            Check(sim && Near(sim->r, .9f, .003f) && Near(sim->g, .1f, .003f) &&
+                      Near(sim->b, .5f, .003f) && Near(sim->a, .75f, .003f) &&
+                      !source.SamplePalette(B::Simulation, 2048.f, 0.f) &&
+                      !source.SamplePalette(B::Grass, 0.f, 0.f) &&
+                      !source.SamplePalette(B::Water, std::nanf(""), 0.f),
+                  "palette.cpu-simulation-samples-mixed-resolution");
+        }
         {
             using namespace tour::worldchannels;
             TerrainMeta scaled, loaded;

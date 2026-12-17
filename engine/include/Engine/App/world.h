@@ -51,6 +51,11 @@ struct TerrainSource {
     // Empty tiles share the unmodified ground used by collision and placement.
     std::vector<std::vector<uint8_t>> occlusionTiles{};
     bool hasTerrain = false;
+    // Look up a world palette at the cooked surface resolution. The result
+    // uses linear RGB and physical scalar units, or four simulation weights.
+    [[nodiscard]] std::optional<glm::vec4> SamplePalette(worldchannels::PaletteBank bank,
+                                                         float x,
+                                                         float z) const;
     bool basalt = false; // Optional volcanic rock palette for painted ecotopes.
 };
 

@@ -7,11 +7,13 @@
 #include <Engine/App/world.h>
 #include <Engine/ImGui/atmosphere_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
+#include <Engine/ImGui/world_palette_controls.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/RendererLimits.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Rendergraph/terrain_pack.h>
 #include <Engine/Rendergraph/volumetric.h>
 #include <algorithm>
 #include <array>
@@ -689,6 +691,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::Checkbox("Sky dome (K)", &m_skyEnabled);
                     tour::ui::DrawAtmosphereControls(m_settings.Atmosphere(),
                                                      m_cameraPositioner.cameraPosition_.y);
+                    if (m_world && m_world->terrainSource.hasTerrain)
+                        tour::ui::DrawWorldPalette(m_world->terrainSource.hfield.meta.palette,
+                                                   true);
                     auto& clock = m_settings.TimeOfDay();
                     ImGui::Checkbox("Time of day", &clock.enabled);
                     if (clock.enabled) {
@@ -2553,6 +2558,18 @@ void WorldRenderer::DrawWorldMapWindow() {
     };
     const auto* rt = m_gpuPlacementRuntime;
     const auto* paint = hasH && m_terrain.ecotopes && rt ? rt->masks : nullptr;
+    tour::WorldMaskGrid worldGrid{};
+    const auto* palette = hasH && m_world ? &m_world->terrainSource.hfield.meta.palette : nullptr;
+    if (!paint && palette && palette->Active()) {
+        const auto& src = m_world->terrainSource;
+        const auto& meta = src.hfield.meta;
+        worldGrid = {&src.masks,
+                     smvk::terrain::BlocksPerAxis(meta),
+                     smvk::terrain::kMaskTileRes,
+                     src.maskPages,
+                     meta.resolution};
+        paint = &worldGrid;
+    }
     if (paint && !paint->Valid())
         paint = nullptr;
     // Sample the painted S texel. R = heath, B = wetland, G = placement.
@@ -2560,9 +2577,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         const auto n = paint->tilesPerAxis, res = paint->tileRes;
         const auto uv = glm::clamp((p - bounds.lo) / (bounds.hi - bounds.lo), 0.f, 1.f);
         const auto ij = glm::min(glm::uvec2(uv * float(n * res)), glm::uvec2(n * res - 1));
-        const auto& tile = paint->Tile((ij.y / res) * n + ij.x / res);
-        const size_t i = ((ij.y % res) * res + ij.x % res) * 4;
-        return glm::vec3(tile[i], tile[i + 1], tile[i + 2]) / 255.f;
+        return glm::vec3(paint->Texel(ij.x, ij.y)) / 255.f;
     };
     const auto visible = [](NodeId) { return true; };
     wm::toolbar(
@@ -2639,6 +2654,15 @@ void WorldRenderer::DrawWorldMapWindow() {
                 const auto w = maskAt(p);
                 return glm::vec3(197, 134, 74) * w.r + glm::vec3(40, 125, 124) * w.b +
                        glm::vec3(133, 167, 84) * std::max(0.f, 1.f - w.r - w.b);
+            },
+            [&](glm::vec2 p, glm::vec3 base, float depth) {
+                using tour::worldchannels::PaletteBank;
+                if (!paint || !palette ||
+                    !(palette->Enabled(PaletteBank::Water) ||
+                      palette->Enabled(PaletteBank::Shallows)))
+                    return base;
+                const auto w = maskAt(p);
+                return tour::ui::MapWaterColor(*palette, glm::vec2(w.r, w.b), depth, base);
             });
     }
     canvas.grid();
@@ -3148,6 +3172,16 @@ void WorldRenderer::DrawWorldMapWindow() {
             std::snprintf(info, sizeof(info), "Water depth %.1f m", *m_terrain.waterLevel - *h);
         else if (interval > 0)
             std::snprintf(info, sizeof(info), "Contours %g m", interval);
+    }
+    if (canvas.hovered && m_world && hasH && m_map.ecotopes) {
+        if (auto v = m_world->terrainSource.SamplePalette(
+                tour::worldchannels::PaletteBank::Simulation, sample.x, sample.y)) {
+            ImGui::SetTooltip("Moisture %.2f   Fertility %.2f   Traction %.2f   Warmth %.2f",
+                              v->x,
+                              v->y,
+                              v->z,
+                              v->w);
+        }
     }
     canvas.finish(wm::xz(mapEye), height, info);
     ImGui::SetNextWindowSizeConstraints(ImVec2(200, 100), ImVec2(510, 600));

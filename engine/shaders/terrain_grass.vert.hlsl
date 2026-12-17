@@ -3,6 +3,7 @@
 
 #define TERRAIN_GRASS
 #include "terrain_grid.hlsli"
+#include "world_palette.hlsli"
 
 uint GrassHash(uint v)
 {
@@ -69,8 +70,12 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float azimuth = Random01(seed + 2u) * 6.2831853f + blade * 2.399963f;
     float2 lateral = float2(cos(azimuth), sin(azimuth));
     float2 tangent = float2(-lateral.y, lateral.x);
-    float height = (0.36f * meadow + 0.245f * heath + 0.57f * marsh)
-                 * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
+    float3 defaultTint = meadow * float3(0.24f, 0.48f, 0.061f)
+                       + heath * float3(0.69f, 0.315f, 0.064f)
+                       + marsh * float3(0.053f, 0.285f, 0.121f);
+    float4 grass = WorldPaletteSample(pcT.frameUniforms, PALETTE_GRASS, PaletteWeights(paint.rb),
+        float4(defaultTint,0.36f * meadow + 0.245f * heath + 0.57f * marsh));
+    float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
     float width = (0.012f + 0.011f * Random01(k + 7u))
                 * (1.0f + 2.7f * smoothstep(4.0f, 32.0f, dist)) * fade;
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
@@ -82,9 +87,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     if (pcT.mainRenderView < MAX_RENDER_VIEWS)
         vp = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
     o.pos = mul(vp, float4(o.worldPos, 1));
-    float3 tint = meadow * float3(0.24f, 0.48f, 0.061f)
-                + heath * float3(0.69f, 0.315f, 0.064f)
-                + marsh * float3(0.053f, 0.285f, 0.121f);
+    float3 tint = grass.rgb;
     tint *= (0.75f + 0.39f * Random01(k + 5u) + 0.12f * variation);
     o.color = float4(tint * (tip ? 1.32f : 0.31f), 1.0f);
     o.normal = normalize(normal + float3(lateral.x, 0, lateral.y) * 0.52f);

@@ -55,6 +55,7 @@ struct Runtime {
     std::vector<Patch> coarse;
     std::vector<int> lookup;
     uint64_t rootAddress = 0;
+    uint32_t waterFirst = 0, waterCells = 0;
     uint64_t uploads = 0, replacements = 0;
     // The source is independent of the World and of GPU resource lifetimes.
     // In a mapped session this copies page handles and empty tile headers.
@@ -425,6 +426,15 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     std::vector<lod::Sample> samples(blocks.size() * stride);
     std::vector<uint32_t> indices;
     BuildBlockIndices(lod::Quads, indices);
+    // Spatial water shares the resident root samples and index buffer.
+    // The usual 16x16 root needs only the skirt-free prefix of the ground IB.
+    rt.waterCells = cells;
+    if (cells != lod::Quads) {
+        rt.waterFirst = uint32_t(indices.size());
+        std::vector<uint32_t> reduced;
+        BuildBlockIndices(cells, reduced);
+        indices.insert(indices.end(), reduced.begin(), reduced.begin() + 6 * cells * cells);
+    }
     indexBuffer = ctx.CreateBuffer(
         indices.size() * sizeof(uint32_t), BufferType_Index, "terrain patch indices");
     rt.samples = ctx.CreateBuffer(
@@ -1150,8 +1160,24 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                msaa,
                                RasterSettings{.cullMode = CullMode::None});
         pushPcTail();
-        for (uint32_t bi : wetBlocks)
-            cmd.Draw(6, 1, 0, bi);
+        // The water VS uses firstVisible as the cell count. Explicitly
+        // clear it for uniform water (the scene PC aliases the model matrix).
+        struct WaterHeader {
+            uint64_t roots, draws;
+            uint32_t cells, grass;
+        };
+        static_assert(sizeof(WaterHeader) == 24 && offsetof(WaterHeader, cells) == 16);
+        const uint32_t cells = spatialWater ? detail->waterCells : 0u;
+        const WaterHeader waterHeader{detail->rootAddress, 0, cells, 0};
+        cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
+        if (cells)
+            cmd.BindIndexBuffer(indexBuffer, 0);
+        for (uint32_t bi : wetBlocks) {
+            if (cells)
+                cmd.DrawIndexed(6 * cells * cells, 1, detail->waterFirst, 0, bi);
+            else
+                cmd.Draw(6, 1, 0, bi);
+        }
     }
     return drawn;
 }

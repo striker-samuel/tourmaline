@@ -1109,7 +1109,8 @@ struct FrameUniforms {
     uint32_t envTileReserved[3]{};  // 1748, retain alignment at 1760
     glm::vec4 atmosphere{1.f, 1.f, .76f, .002f}; // Rayleigh, Mie, g, observer km
     glm::vec4 airScale{1.f, 1.f, 8.f, 1.2f};     // path and vertical m/unit, scale heights km
-    uint32_t envReservedTail[22]{};              // 1792..1880
+    worldchannels::WorldPalette worldPalette{};  // 1792..1856
+    uint32_t envReservedTail[6]{};               // 1856..1880
     // ---- SG 2D lightmaps (STATIC geometry, Engine/GI/lightmap.h):
     // atlas layers ride the bindless texture slots. lmLayerKind selects
     // the layout: 0 = the classic 9 RGBA16F stream layers, 1 = BC6H
@@ -1368,6 +1369,7 @@ static_assert(offsetof(FrameUniforms, envTileFarIndices) == 1736, "far BDA HLSL 
 static_assert(offsetof(FrameUniforms, envTileFarCount) == 1744, "far count HLSL mirror");
 static_assert(offsetof(FrameUniforms, atmosphere) == 1760);
 static_assert(offsetof(FrameUniforms, airScale) == 1776);
+static_assert(offsetof(FrameUniforms, worldPalette) == 1792);
 static_assert(offsetof(FrameUniforms, envTileReserved) == 1748,
               "envTileReserved offset: HLSL mirror");
 // SG 2D lightmap tail (append-only; see the block above envZoneReserved).

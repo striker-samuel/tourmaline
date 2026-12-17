@@ -78,6 +78,7 @@ void Document::load(const fs::path& directory) {
             {reinterpret_cast<const char*>(text.data()), text.size()}, meta, err))
         throw std::runtime_error(err);
     resolution = meta.resolution;
+    palette = meta.palette;
     metaFingerprint = fingerprint(text);
     blocks = int(smvk::terrain::BlocksPerAxis(meta));
     const int n = int(smvk::terrain::TilesPerAxis(meta));
@@ -122,7 +123,7 @@ void Document::save() {
     }
     if (profileChanged()) {
         // Retain comments, source dimensions, spacing and line endings.
-        // Only the resolution rows are owned by this editor.
+        // Rewrite only settings that actually changed.
         std::string input(text.begin(), text.end()), updated;
         const char* eol = input.find("\r\n") == std::string::npos ? "\n" : "\r\n";
         size_t start = 0;
@@ -131,7 +132,10 @@ void Document::save() {
             end = end == std::string::npos ? input.size() : end + 1;
             const auto line = std::string_view(input).substr(start, end - start);
             const auto first = line.find_first_not_of(" \t");
-            if (first == std::string_view::npos || !line.substr(first).starts_with("resolution."))
+            const auto body =
+                first == std::string_view::npos ? std::string_view{} : line.substr(first);
+            if (!(resolution != meta.resolution && body.starts_with("resolution.")) &&
+                !(palette != meta.palette && body.starts_with("palette.")))
                 updated += line;
             start = end;
         }
@@ -144,14 +148,18 @@ void Document::save() {
             updated += resolution.Label(scale);
             updated += eol;
         };
-        add("world", resolution.world);
-        for (size_t i = 0; i < resolution.names.size(); ++i)
-            if (resolution.overrides[i] != tour::worldchannels::Resolution::Inherit)
-                add(resolution.names[i], resolution.overrides[i]);
+        if (resolution != meta.resolution) {
+            add("world", resolution.world);
+            for (size_t i = 0; i < resolution.names.size(); ++i)
+                if (resolution.overrides[i] != tour::worldchannels::Resolution::Inherit)
+                    add(resolution.names[i], resolution.overrides[i]);
+        }
+        if (palette != meta.palette)
+            updated += tour::worldchannels::PaletteText(palette, eol);
         smvk::terrain::TerrainMeta parsed;
         std::string err;
         if (!smvk::terrain::ParseTerrainMetaText(updated, parsed, err) ||
-            parsed.resolution != resolution)
+            parsed.resolution != resolution || parsed.palette != palette)
             throw std::runtime_error("Invalid terrain metadata: " + err);
         auto tmp = source;
         tmp += ".painting";

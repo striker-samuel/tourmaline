@@ -14,6 +14,8 @@ struct WaterIn {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
     [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
+    [[vk::location(2)]] float4 deep : TEXCOORD2;
+    [[vk::location(3)]] float4 shallows : TEXCOORD3;
 };
 
 // Ripples animate shading on a fixed plane. By design they emit no
@@ -48,7 +50,7 @@ float4 mainPS(WaterIn input) : SV_Target0
                  + 0.059f * Ripple(p, footprint, float2(0.12, 0.99), 1.1f, 0.81f, t)
                  + 0.040f * Ripple(p, footprint, float2(0.87, 0.49), 0.44f, 0.53f, t)
                  + 0.029f * Ripple(p, footprint, float2(-0.68, 0.73), 0.18f, 0.32f, t);
-    slope *= lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
+    slope *= input.shallows.a * lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
     float3 N = normalize(float3(slope.x, 1, slope.y));
     float3 R = reflect(-V, N);
 
@@ -80,10 +82,8 @@ float4 mainPS(WaterIn input) : SV_Target0
     // Approximate the bed and its optical path using the terrain atlas.
     // Avoid reading the Main color/depth attachments during their write.
     float path = depth / max(0.65f, sqrt(0.4375f + 0.5625f * NoV * NoV));
-    float3 transmission = exp(-path * float3(0.95f, 0.49f, 0.32f));
-    float3 bottom = float3(0.23f, 0.22f, 0.14f);
-    float3 scatter = float3(0.013f, 0.093f, 0.115f);
-    float3 body = lerp(scatter, bottom, transmission) *
+    float3 transmission = exp(-path * input.deep.a * float3(0.95f, 0.49f, 0.32f));
+    float3 body = lerp(input.deep.rgb, input.shallows.rgb, transmission) *
                   (indirect + sun * (saturate(dot(L, N)) / 3.14159265f));
     float3 glint = sun * (1.1f * pow(saturate(dot(R, L)), 2350.0f) * saturate(8 * L.y));
     float3 color = lerp(body, reflected + glint, fresnel);

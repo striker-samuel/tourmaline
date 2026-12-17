@@ -20,7 +20,7 @@ float4 mainPS(VSOut IN) : SV_Target0 {
     FrameUniforms frame = pcT.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
     float3 N = normalize(IN.normal);
-    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes, IN.worldPos.y);
+    float3 albedo = TerrainGroundMaterial(IN.color.rgb, N.y, pcT.ecotopes, IN.worldPos.y).rgb;
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
     float3 sunE = env.sunColor.rgb * max(env.sunColor.w,0.0) * saturate(dot(N,L));
     float3 unusedFog;

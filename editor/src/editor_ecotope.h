@@ -57,8 +57,9 @@ class Document {
     }
     size_t dirtyCount() const;
     bool profileChanged() const {
-        return resolution != meta.resolution;
+        return resolution != meta.resolution || palette != meta.palette;
     }
+    tour::worldchannels::WorldPalette palette;
     tour::worldchannels::ResolutionProfile resolution;
     smvk::terrain::TerrainMeta meta;
     std::filesystem::path root;

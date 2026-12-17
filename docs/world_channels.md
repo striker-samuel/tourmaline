@@ -33,6 +33,9 @@ axis. The terrain source PNGs remain at their native resolution. The
 registry can also resolve a new CPU surface against a world profile
 before its first tile allocation.
 
+[World palettes](world_palette.md) describes the shared water, soil, grass
+and simulation values selected by the painted ecotope weights.
+
 [Atmospheric scale](atmosphere_scale.md) covers compressed worlds, fog
 distance and height, and physical sky controls.
 [Time of day](time_of_day.md) describes the independent per-view solar

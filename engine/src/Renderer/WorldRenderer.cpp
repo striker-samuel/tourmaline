@@ -6437,6 +6437,8 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // Configurable skydome IBL + fog (single source for sky/sun/fog,
     // built from the world's scene env by the caller).
     data.env = env.ToFrameData();
+    if (m_world && m_world->terrainSource.hasTerrain)
+        data.worldPalette = m_world->terrainSource.hfield.meta.palette;
     const auto air = m_settings.Atmosphere().Sanitized();
     data.atmosphere = {air.rayleigh, air.mie, air.anisotropy, air.ObserverKm(data.cameraPos.y)};
     data.airScale = {air.distanceScale, air.heightScale, air.rayleighHeightKm, air.mieHeightKm};
@@ -17997,6 +17999,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Otherwise an uncropped water plane can use it directly in Main.
     smvk::PlanarReflectionSettings waterSettings{};
     const bool terrainActive = m_passes.terrain && m_terrainEnabled && m_terrain.valid;
+    m_terrain.spatialWater = frameData.worldPalette.Varies(worldchannels::PaletteBank::Water) ||
+                             frameData.worldPalette.Varies(worldchannels::PaletteBank::Shallows);
     if (terrainActive) {
         m_terrain.SelectBlocks(m_terrainGeometry,
                                frameData.viewProj,

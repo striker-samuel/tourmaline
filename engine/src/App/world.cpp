@@ -28,6 +28,7 @@
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
 #include <Engine/Scene/scene.h>
@@ -120,6 +121,22 @@ void World::LoadBakedPlacements(const PakReader& reader) {
         std::cerr << "[World] baked placements: " << bakedPlacementCooked.size() << " cloud(s), "
                   << points << " instances\n";
     }
+}
+
+std::optional<glm::vec4> TerrainSource::SamplePalette(worldchannels::PaletteBank bank,
+                                                      float x,
+                                                      float z) const {
+    const auto& meta = hfield.meta;
+    if (!hasTerrain || !meta.palette.Enabled(bank) ||
+        !(x >= meta.originX && x < meta.originX + meta.worldSize && z >= meta.originZ &&
+          z < meta.originZ + meta.worldSize))
+        return std::nullopt;
+    const auto axis = smvk::terrain::BlocksPerAxis(meta);
+    if (!axis || masks.size() != size_t(axis) * axis)
+        return std::nullopt;
+    const smvk::terrain::MaskSet grid{&masks, axis, smvk::terrain::kMaskTileRes, maskPages};
+    const auto paint = smvk::terrain::SampleMaskBytes(grid, meta, meta.worldSize, x, z);
+    return meta.palette.Blend(bank, meta.palette.Weights(paint.r / 255.f, paint.b / 255.f));
 }
 
 bool World::LoadTerrainFromPak(const PakReader& reader,

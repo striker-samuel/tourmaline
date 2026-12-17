@@ -489,16 +489,11 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
     out.spacing = glm::vec2(texel, texel);
     out.weights.assign((size_t)4 * h * w, 0.0f);
     for (int32_t iz = iz0; iz <= iz1; ++iz) {
-        const uint32_t tz = uint32_t(iz) / masks.tileRes;
-        const uint32_t py = uint32_t(iz) % masks.tileRes;
         for (int32_t ix = ix0; ix <= ix1; ++ix) {
-            const uint32_t tx = uint32_t(ix) / masks.tileRes;
-            const uint32_t pxx = uint32_t(ix) % masks.tileRes;
-            const auto& tile = masks.Tile(size_t(tz) * masks.tilesPerAxis + tx);
-            const auto offsets = masks.resolution.MaskOffsets(pxx, py, masks.tileRes);
+            const auto texelValue = masks.Texel(uint32_t(ix), uint32_t(iz));
             for (uint32_t c = 0; c < 4; ++c)
                 out.weights[((size_t)c * h + size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                    float(tile[offsets[c]]) * (1.0f / 255.0f);
+                    float(texelValue[c]) * (1.0f / 255.0f);
         }
     }
     return out.valid();

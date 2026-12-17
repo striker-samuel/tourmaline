@@ -205,6 +205,13 @@ struct WorldMaskGrid {
     const std::vector<uint8_t>& Tile(size_t i) const {
         return pages ? pages->Sample<1>(i) : (*tiles)[i];
     }
+    // Logical full-grid coordinates. Read the actual packed plane for
+    // each component even when coverage and density have different scales.
+    glm::u8vec4 Texel(uint32_t x, uint32_t z) const {
+        const auto& tile = Tile(size_t(z / tileRes) * tilesPerAxis + x / tileRes);
+        const auto offset = resolution.MaskOffsets(x % tileRes, z % tileRes, tileRes);
+        return {tile[offset[0]], tile[offset[1]], tile[offset[2]], tile[offset[3]]};
+    }
     [[nodiscard]] bool Valid() const {
         if (!tiles || tilesPerAxis == 0 || tileRes == 0)
             return false;

@@ -190,6 +190,23 @@ void test(const fs::path& dir) {
     check(!d.profileChanged() && reopened.resolution == d.resolution && reopened.meta.hRes == 512 &&
               reopened.sample({1, -1}) == d.sample({1, -1}) && reopened.elevation({0, 0}) == 511.5f,
           "resolution roundtrip preserves full resolution source");
+    check(d.palette.Set(PaletteBank::Water, PaletteKey::Wetland, {.2f, .32f, .11f, 1.7f}) &&
+              d.palette.Set(PaletteBank::Simulation, PaletteKey::Wetland, {.94f, .7f, .4f, .55f}) &&
+              d.profileChanged() && !d.dirtyCount(),
+          "palette-only change");
+    d.save();
+    Document savedColors;
+    savedColors.load(dir);
+    check(d.palette == savedColors.palette && d.resolution == savedColors.resolution &&
+              !d.profileChanged(),
+          "palette and resolution survive save");
+    d.palette.Reset(PaletteBank::Water);
+    d.save();
+    Document resetColors;
+    resetColors.load(dir);
+    check(!resetColors.palette.Enabled(PaletteBank::Water) &&
+              resetColors.palette.Enabled(PaletteBank::Simulation),
+          "reset one palette bank");
     b.hardness = 0;
     d.stroke({-70.5f, 7.5f}, b);
     d.finish();

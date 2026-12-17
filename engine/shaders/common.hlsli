@@ -923,7 +923,8 @@ uint decalCount;                                         // 776 0 = decals off
     uint envTileReserved[3];                                    // 1748
     float4 atmosphere;                                          // 1760 Rayleigh, Mie, g, observer km
     float4 airScale;                                            // 1776 optical and vertical m/unit, scale heights km
-    uint envReservedTail[22];                                   // 1792..1880
+    uint4 worldPalette[4];                                      // 1792..1856 (WorldPalette.h)
+    uint envReservedTail[6];                                    // 1856..1880
     // ---- SG 2D lightmaps (STATIC geometry): atlas layers ride the
     // bindless texture slots (mirror of the C++ APPEND-ONLY tail — every
     // pinned offset above stays put). lmLayerKind: 0 = 9 RGBA16F stream

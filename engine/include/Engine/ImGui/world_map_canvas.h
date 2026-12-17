@@ -8,6 +8,7 @@
 #include <Engine/App/world_map_view.h>
 #include <cstdio>
 #include <imgui.h>
+#include <type_traits>
 
 namespace tour::worldmap {
 
@@ -345,14 +346,15 @@ struct Canvas {
 // Sample only the visible intersection. A shared vertex per sample bounds
 // the mesh to 161^2 vertices, even when zoomed into a single terrain tile.
 // The editor sees live stamps and neither host needs a preview descriptor.
-template <class Height, class Paint>
+template <class Height, class Paint, class WaterPaint = std::nullptr_t>
 float relief(const Canvas& c,
              Bounds bounds,
              float low,
              float high,
              std::optional<float> water,
              Height height,
-             Paint paint) {
+             Paint paint,
+             WaterPaint waterPaint = nullptr) {
     if (!c.state.terrain && !c.state.contours)
         return 0;
     const auto visible = c.visible();
@@ -394,6 +396,8 @@ float relief(const Canvas& c,
                     const float deep =
                         std::clamp((*water - y) / std::max(3.f, (high - low) * .08f), 0.f, 1.f);
                     color = glm::mix(glm::vec3(57, 151, 179), glm::vec3(23, 67, 110), deep);
+                    if constexpr (!std::is_same_v<WaterPaint, std::nullptr_t>)
+                        color = waterPaint(p, color, *water - y);
                 } else {
                     color = t < .5f
                                 ? glm::mix(glm::vec3(43, 83, 74), glm::vec3(150, 160, 103), 2 * t)

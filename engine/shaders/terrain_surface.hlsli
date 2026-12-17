@@ -52,9 +52,9 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                  + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
                  + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
     N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
-    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes,
+    float4 material = TerrainGroundMaterial(IN.color.rgb, N.y, pcT.ecotopes,
                                         IN.worldPos.y + 55.0f * grain.x);
-    albedo *= 1.0f + 0.24f * grain.x;
+    float3 albedo = material.rgb * (1.0f + 0.24f * grain.x);
     // Narrow band of damp soil above the waterline, tied to the
     // rasterized height so it follows every geometry LOD.
     float dry = smoothstep(0.0f, 1.1f, IN.worldPos.y - pcT.waterLevel);
@@ -63,9 +63,6 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     TerrainSurface surface;
     surface.normal = N;
     surface.albedo = albedo;
-    // The paint stores no PBR factors. Use a rough dielectric, smoother
-    // on damp banks and in wetland ecotopes. G is placement suitability.
-    float wetland = pcT.ecotopes != 0u ? saturate(IN.color.b) : 0.0f;
-    surface.roughness = lerp(0.55f, lerp(0.90f, 0.70f, wetland), dry);
+    surface.roughness = lerp(0.55f, material.a, dry);
     return surface;
 }

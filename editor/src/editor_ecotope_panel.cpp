@@ -4,9 +4,11 @@
 #include "editor_ecotope_panel.h"
 #include "editor_brush_presets.h"
 #include <Engine/ImGui/world_map_canvas.h>
+#include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
 #include <chrono>
 #include <cstdio>
+#include <glm/gtc/color_space.hpp>
 
 namespace editor {
 bool NativePickFolder(std::string& path);
@@ -282,8 +284,17 @@ void Panel::controls() {
     ImGui::TextDisabled("%zu dirty  |  %.2f m/px", d.dirtyCount(), d.pitch());
 
     resolutions();
+    tour::ui::DrawWorldPalette(d.palette, false);
+    if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
+        d.palette = d.meta.palette;
     presets();
-    ImGui::Combo("Overlay channel", &overlayChannel, "Ecotope\0Placement density\0Coverage\0");
+    ImGui::Combo("Overlay channel",
+                 &overlayChannel,
+                 "Ecotope\0Placement density\0Coverage\0Deep "
+                 "water\0Shallows\0Soil\0Grass\0Moisture\0Fertility\0Traction\0Warmth\0");
+    if (overlayChannel >= 3 &&
+        !d.palette.Enabled(tour::worldchannels::PaletteBank(std::min(4, overlayChannel - 3))))
+        ImGui::TextDisabled("Enable this group under World palette to preview it.");
     if (wm::toggle("Apply", brush.mode == Mode::Paint && !picking)) {
         brush.mode = Mode::Paint;
         map.tool = wm::Tool::Sculpt;
@@ -477,6 +488,17 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         [&](glm::vec2 point) { return d.elevation(point); },
         [&](glm::vec2 point, glm::vec3 base) {
             const auto t = d.sample(point);
+            if (overlayChannel >= 3) {
+                using namespace tour::worldchannels;
+                const auto bank = PaletteBank(std::min(4, overlayChannel - 3));
+                if (!d.palette.Enabled(bank))
+                    return base;
+                const auto weights = WorldPalette::Weights(t.r / 255.f, t.b / 255.f);
+                const auto value = d.palette.Blend(bank, weights);
+                if (bank == PaletteBank::Simulation)
+                    return glm::mix(base, glm::vec3(255.f * value[overlayChannel - 7]), overlay);
+                return glm::mix(base, 255.f * glm::convertLinearToSRGB(glm::vec3(value)), overlay);
+            }
             if (overlayChannel != 0) {
                 const float v = (overlayChannel == 1 ? t.g : t.a) / 255.f;
                 return glm::mix(
@@ -488,6 +510,10 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
             const auto rgb = glm::vec3(132, 182, 68) * std::max(0.f, 1 - heath - wet) +
                              glm::vec3(215, 125, 61) * heath + glm::vec3(36, 161, 165) * wet;
             return glm::mix(base, rgb, overlay);
+        },
+        [&](glm::vec2 point, glm::vec3 base, float depth) {
+            const auto t = d.sample(point);
+            return tour::ui::MapWaterColor(d.palette, glm::vec2(t.r, t.b) / 255.f, depth, base);
         });
     canvas.grid();
     if (map.tiles) {
@@ -515,6 +541,18 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
                       px.g / 2.55,
                       px.a / 2.55,
                       px.a < 128 ? "   Hole" : "");
+        if (overlayChannel >= 7 &&
+            d.palette.Enabled(tour::worldchannels::PaletteBank::Simulation)) {
+            const auto v = d.palette.Blend(tour::worldchannels::PaletteBank::Simulation,
+                                           d.palette.Weights(px.r / 255.f, px.b / 255.f));
+            std::snprintf(info,
+                          sizeof(info),
+                          "Moisture %.2f  Fertility %.2f  Traction %.2f  Warmth %.2f",
+                          v.x,
+                          v.y,
+                          v.z,
+                          v.w);
+        }
         if (map.tool == wm::Tool::Sculpt) {
             const float radius = applied.radius * map.view.scale;
             const ImVec2 cursor = wm::pixel(canvas.mouse);

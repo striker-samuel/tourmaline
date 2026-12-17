@@ -159,7 +159,8 @@ struct TerrainField {
     bool basalt = false;
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
-    bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
+    bool spatialWater = false; // interpolate existing root mask samples across water
+    bool ecotopes = false;     // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);

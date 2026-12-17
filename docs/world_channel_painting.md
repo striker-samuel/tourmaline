@@ -68,8 +68,10 @@ independently of the 2 m by 1 m agent and its 0.3 m ground probe.
 
 ## Texture layout and use
 
-New terrain cooks use TRM3 metadata and little-endian R16 UNORM ground
-and shadow heights. The reader also accepts TRM2 paks. Masks use linear
+Cooks with [world palettes](world_palette.md) use TRM4 metadata for the
+64-byte table. Other new terrain cooks use TRM3 metadata. Both layouts
+use little-endian R16 UNORM ground and shadow heights. The reader also
+accepts TRM2 paks. Masks use linear
 UNORM. Matching resolutions share one RGBA8 texture in heath, density,
 wetland, coverage order. Mixed layouts keep heath and wetland together
 in RG8. Density and coverage use another RG8 if their resolutions match,
