@@ -8,17 +8,7 @@
 struct VSOut
 {
     float4 pos : SV_Position;
-    float2 uv : TEXCOORD0;
-    // Unprojected far-plane position (clip z = 1) in world space,
-    // still homogeneous. Interpolating this is EXACT across the
-    // fullscreen triangle (worldH = invViewProj * clip is linear in the
-    // clip coords, and pos.w is 1 for all three vertices so the GPU's
-    // perspective correction is the identity), whereas interpolating
-    // the divided worldPos/camera-relative ray would bake the 1/w
-    // perspective divide in before interpolation and drift — enough to
-    // visibly shift the tight sun-disc rim. The pixel shader divides
-    // once (or folds the divide into the normalize, see sky.frag.hlsl).
-    float4 worldH : TEXCOORD1;
+    float3 worldRay : TEXCOORD0;
     nointerpolation float3 skyScale : TEXCOORD2;
     nointerpolation float3 fogColor : TEXCOORD3;
 };
@@ -31,9 +21,13 @@ VSOut mainVS(uint id : SV_VertexID)
         id & 2
     );
     o.pos = float4(uv * 2.0f - 1.0f, 0.0f, 1.0f);
-    o.uv = uv;
     o.skyScale = EnvCameraSky(pc.frameUniforms.Get(), o.fogColor);
-    float2 ndc = uv * 2.0f - 1.0f;
-    o.worldH = mul(pc.frameUniforms.Get().invViewProj, float4(ndc, 1.0f, 1.0f));
+    // Reversed Z puts the far plane at zero. Keep the ray in view
+    // space until rotation so a distant camera never contributes a large
+    // translation to the interpolator. Orthographic rays are parallel.
+    float3 viewRay = mul(pc.frameUniforms.Get().invProj, float4(o.pos.xy, 0.0f, 1.0f)).xyz;
+    if (pc.frameUniforms.Get().proj[3][3] != 0.0f)
+        viewRay = float3(0.0f, 0.0f, -1.0f);
+    o.worldRay = mul((float3x3)pc.frameUniforms.Get().invView, viewRay);
     return o;
 }

@@ -8,8 +8,7 @@
 struct PSIn
 {
     float4 pos : SV_Position;
-    float2 uv : TEXCOORD0;
-    float4 worldH : TEXCOORD1;
+    float3 worldRay : TEXCOORD0;
     nointerpolation float3 skyScale : TEXCOORD2;
     nointerpolation float3 fogColor : TEXCOORD3;
 };
@@ -23,18 +22,8 @@ PSOut mainPS(PSIn IN)
 {
     PSOut OUT;
 
-    // Narrow BDA reads only — never materializes the 1360+ byte
-    // FrameUniforms or the 128-byte EnvironmentFrameData (the old
-    // `FrameUniforms frame = pc.frameUniforms.Get()` was the hotspot).
-    // Ray from the VS-interpolated homogeneous far-plane position.
-    // dir = worldH.xyz/worldH.w - cameraPos, normalized; the /w is
-    // folded into the normalize (normalize(x/w - c) == normalize(x - c*w)
-    // for w > 0), so this is one MAD + normalize instead of the old
-    // 4x4 mul + divide + length/branch per pixel. uv/ndc reconstruction
-    // is gone — the VS ran it 3x per frame instead of ~millions.
-    float w = max(IN.worldH.w, 1e-6f);
-    float3 dir = normalize(IN.worldH.xyz - pc.frameUniforms.Get().cameraPos * w);
-
+    // Normalize after interpolation to preserve the sun-disc silhouette.
+    float3 dir = normalize(IN.worldRay);
     float3 sky = EvaluateSkyColorFromFrame(dir, pc.frameUniforms, IN.skyScale);
 
     // Blend the horizon band toward fog so distant geometry fading to fog
