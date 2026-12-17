@@ -199,6 +199,7 @@ int main() {
 
     // Defaults with a clean slate for the touched vars.
     const char* kTouched[] = {"TOURMALINE_AA",
+                              "TOURMALINE_BENCH_HIDDEN",
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
                               "TOURMALINE_CAM_YAW",
@@ -221,6 +222,12 @@ int main() {
         Check(!c.terrainWaterLevel, "terrain.water-default-dry");
         Check(c.terrainHfShadow == -1 && !c.terrainHfShadowSteps, "terrain.shadow-unpinned");
     }
+    Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-default");
+    SetVar("TOURMALINE_BENCH_HIDDEN", "1");
+    Check(tour::RunConfig::Parse().benchHidden, "bench.hidden-opt-in");
+    SetVar("TOURMALINE_BENCH_HIDDEN", "0");
+    Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-zero");
+    UnsetVar("TOURMALINE_BENCH_HIDDEN");
     Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-default");
     SetVar("TOURMALINE_TERRAIN_RELIEF", "-1");
     Check(tour::RunConfig::Parse().terrainRelief == 0, "terrain.relief-off");

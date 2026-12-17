@@ -21,11 +21,16 @@ struct GpuPassTiming {
     bool valid = false;
 };
 
-// Optional host wall times for the acquire path. Includes retried acquires.
+// Optional acquire diagnostics. Host wall times include retried acquires.
 struct FrameAcquireTimings {
     double fenceMs = 0.0;
     double readbackMs = 0.0;
     double imageMs = 0.0;
+    // The flight just retired. Gap is from the preceding GPU frame end to
+    // this frame's first timestamp. It can include work outside the timers.
+    // Negative means no valid sample for this acquisition.
+    double retiredGpuMs = -1.0;
+    double retiredGapMs = -1.0;
 };
 
 struct Framebuffer {

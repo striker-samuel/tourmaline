@@ -11172,6 +11172,7 @@ void smvk::detail::vulkan::VulkanSwapchain::WaitForNonMinimizedExtent() {
 }
 
 void smvk::detail::vulkan::VulkanSwapchain::Recreate() {
+    previousRetiredEnd_ = 0;
     // No new sync objects. Should investigate, can iamge# change? on OOD
     static uint64_t recreateCount = 0;
     fprintf(stderr, "[swapchain] Recreate #%llu\n", (unsigned long long)++recreateCount);
@@ -11366,6 +11367,7 @@ void smvk::detail::vulkan::VulkanSwapchain::CreateTimestampPools() {
     }
     gpuTimingValid_ = false;
     lastGpuMs_ = 0.0;
+    previousRetiredEnd_ = 0;
     lastGpuPasses_.clear();
     for (auto& passes : recordedGpuPasses_)
         passes.clear();
@@ -11857,6 +11859,14 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         timings->fenceMs += Milliseconds(retired - start).count();
         start = retired;
     }
+    // A missing query or a retry breaks the chain. Never carry the
+    // overlay's last successful result into a different flight's hitch log.
+    const uint64_t previousEnd = previousRetiredEnd_;
+    previousRetiredEnd_ = 0;
+    if (timings) {
+        timings->retiredGpuMs = -1.0;
+        timings->retiredGapMs = -1.0;
+    }
     // Frame retired => its start/end timestamps are ready. Pull the GPU
     // time for the CPU/GPU split overlay (non-blocking; the timeline wait
     // above already guarantees completion, first frames just have no data).
@@ -11873,6 +11883,15 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         if (qr == VK_SUCCESS && timestampPeriod_ > 0.0f && ticks[1] > ticks[0]) {
             lastGpuMs_ = double(ticks[1] - ticks[0]) * double(timestampPeriod_) / 1e6;
             gpuTimingValid_ = true;
+            if (timings) {
+                timings->retiredGpuMs = lastGpuMs_;
+                // Compare ticks before converting. An overlap, wrap or
+                // repeated read has no measurable positive queue gap.
+                if (previousEnd && ticks[0] >= previousEnd)
+                    timings->retiredGapMs =
+                        double(ticks[0] - previousEnd) * double(timestampPeriod_) / 1e6;
+                previousRetiredEnd_ = ticks[1];
+            }
         }
         lastGpuPasses_ = recordedGpuPasses_[currentFrame_];
         if (!lastGpuPasses_.empty() && stageTimersSupported_) {
@@ -13227,6 +13246,17 @@ bool tour::App::InitializePlatform() {
             SDL_WindowFlags windowFlags = fullscreenRequested_
                                               ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
                                               : (SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+            // Isolate visible-window presentation pacing while retaining
+            // the normal surface, swapchain, workload and frame accounting.
+            const bool hidden = benchHidden_ && frameBudget_ > 0;
+            if (hidden) {
+                if (fullscreenRequested_) {
+                    std::cerr << "Hidden benchmarks require windowed mode\n";
+                    return false;
+                }
+                windowFlags |= SDL_WINDOW_HIDDEN;
+                std::fprintf(stderr, "[bench] hidden window, Vulkan presentation enabled\n");
+            }
             window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
 
             if (!window) {
@@ -13236,7 +13266,8 @@ bool tour::App::InitializePlatform() {
             SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
             // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes
             // that need a cursor (image viewers, editors) call SetRelativeMouseMode(false).
-            SetRelativeMouseMode(true);
+            if (!hidden)
+                SetRelativeMouseMode(true);
 
             // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
             ::tour::Config audioCfg;

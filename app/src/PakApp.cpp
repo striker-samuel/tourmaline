@@ -970,6 +970,7 @@ int RunPakApp(PakAppConfig cfg) {
         }
         int benchFrames = cfg.cli.benchFrames;
         app.SetHitchLogMs(cfg.run.hitchLogMs);
+        app.SetBenchmarkHidden(cfg.run.benchHidden);
         if (benchFrames > 0) {
             app.SetFrameBudget(benchFrames);
             // Bench forces vsync off (uncapped immediate present): FIFO paces

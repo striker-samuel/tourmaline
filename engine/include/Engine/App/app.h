@@ -149,6 +149,10 @@ class App {
     void SetFrameBudget(int n) {
         frameBudget_ = n;
     }
+    // Only honored at window creation with a positive frame budget.
+    void SetBenchmarkHidden(bool hidden) {
+        benchHidden_ = hidden;
+    }
     void SetHitchLogMs(float ms) {
         m_hitchLogMs = ms;
     }
@@ -329,6 +333,7 @@ class App {
     bool m_replayOsClose = false;
     bool windowShouldClose_ = false;
     bool relativeMouseMode_ = false;
+    bool benchHidden_ = false;
     bool fullscreenRequested_ = false; // SDL_WINDOW_FULLSCREEN at window creation
     int frameBudget_ = 0;              // benchmark frame budget (0 = interactive)
     int benchFrames_ = 0;              // measured frames (post warmup)

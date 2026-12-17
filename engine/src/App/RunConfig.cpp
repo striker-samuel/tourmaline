@@ -765,6 +765,7 @@ RunConfig RunConfig::Parse() {
         c.debugView = v;
     if ((v = Get("TOURMALINE_HITCH_LOG")) != nullptr)
         c.hitchLogMs = ToFloat(v, 0.0f);
+    c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
         c.ssrStencilView = std::atoi(v);
@@ -952,6 +953,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " MESH=0");
     if (wireframe)
         std::fprintf(stderr, " WIREFRAME=1");
+    if (benchHidden)
+        std::fprintf(stderr, " BENCH_HIDDEN=1");
     if (hitchLogMs > 0)
         std::fprintf(stderr, " HITCH_LOG=%.1fms", static_cast<double>(hitchLogMs));
     if (renderScale > 0)
@@ -1105,6 +1108,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_GI_EXPORT_IRRADIANCE",
         "TOURMALINE_GI_EXPORT_SPECULAR",
         "TOURMALINE_HITCH_LOG",
+        "TOURMALINE_BENCH_HIDDEN",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",
         "TOURMALINE_MATERIAL_CENSUS",

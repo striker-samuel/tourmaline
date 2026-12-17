@@ -1705,7 +1705,8 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // (currentFrame_ < smvk::limits::MaxFramesInFlight), so they survive Recreate.
     VkQueryPool timestampPools_[smvk::limits::MaxFramesInFlight]{};
     bool timestampWritten_[smvk::limits::MaxFramesInFlight] = {};
-    float timestampPeriod_ = 0.0f; // ns per timestamp tick
+    uint64_t previousRetiredEnd_ = 0; // graphics queue timestamp, across flight slots
+    float timestampPeriod_ = 0.0f;    // ns per timestamp tick
     double lastGpuMs_ = 0.0;
     bool gpuTimingValid_ = false;
     // Stage-timer extensions of the frame-timer pools (GpuStageTimer):

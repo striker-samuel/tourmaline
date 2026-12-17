@@ -69,6 +69,35 @@ Comparison returns exit code 2 if median frame time regressed more than 5% (or t
 
 The first invocation after any shader or pipeline change pays **pipeline compilation** and first-use driver caches inside its measured frames — observed as 6.2 ms vs 1.6 ms medians on otherwise identical content. Bench mode therefore runs one **unmeasured priming invocation per distinct environment** before the measured repeats (a 12-frame run: enough for every pass to execute and compile, cheap enough to discard; see `PRIMING_BENCH_FRAMES`). Priming entries land in `result.json` under `"priming"` with their own logs (`warmup-*.log`) and are **never summarized**; a failed priming run fails the whole bench (the measured runs never start). The disk pipeline-cache save happens at process shutdown, outside the measured window.
 
+## Diagnosing a visible-window hitch
+
+For a separate diagnostic run, append `--env TOURMALINE_HITCH_LOG=16.66`
+to a bench command. Repeat in a different output directory with
+`--env TOURMALINE_BENCH_HIDDEN=1` added. This second run starts with a
+hidden SDL window and keeps the Vulkan surface, swapchain, acquire,
+render, present, camera motion and frame budget. It requires a windowed
+benchmark. Interactive sessions stay visible. A hidden run still needs
+a graphics session. Its timing cannot establish visible frame pacing.
+Keep the visible run as the player-facing result and use separate runs
+without logging to measure throughput.
+
+`[HostHitch]` reports host milliseconds for the current draw. The frame
+number includes the ten warmup frames. `fence`, `readback` and `image`
+are parts of `acquire`. Two GPU values describe the older flight that
+retired during this acquisition.
+
+- `retiredGpu` spans the frame's first and last GPU timestamps.
+- `retiredGap` measures the time between the previous frame's final
+  timestamp and this retired frame's first timestamp. A negative value
+  means the measurement is unavailable. This interval can include queue
+  waits, uploads and gaps in CPU submission.
+
+The CPU and GPU intervals overlap. Adding them double-counts time.
+If `fence` and `retiredGap` grow together while `retiredGpu` stays near
+baseline, compare window visibility and submission timing before tuning
+a shader. A short host `present` call can still be followed by a delay
+on the GPU queue.
+
 ## Resolution scaling (`--resolutions`)
 
 ```powershell

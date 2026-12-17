@@ -269,7 +269,8 @@ struct RunConfig {
     // ---- capture / audit ----
     int audit = -1;
     std::optional<std::string> debugView;
-    float hitchLogMs = 0.0f; // 0 = off
+    float hitchLogMs = 0.0f;  // 0 = off
+    bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool materialCensus = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;
