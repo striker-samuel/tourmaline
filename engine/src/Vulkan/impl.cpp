@@ -3504,6 +3504,11 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     : core_(CreateVulkanCoreWithWindow(configuration, window)) {
     // assert(window != nullptr && "headless not implemented yet");
     VmaAllocatorCreateInfo allocatorCreateInfo = {};
+    // A 4K RGBA16F target fits in 64 MiB. Keep partially occupied
+    // general-purpose blocks small on the 8 GiB profile. VMA can still
+    // dedicate larger allocations. Explicit residency pools set their
+    // own block sizes independently.
+    allocatorCreateInfo.preferredLargeHeapBlockSize = 64ull * 1024 * 1024;
     allocatorCreateInfo.physicalDevice = physicalDevice_;
     allocatorCreateInfo.device = device_;
     allocatorCreateInfo.instance = instance_;
