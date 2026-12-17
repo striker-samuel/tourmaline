@@ -40,9 +40,12 @@ struct Swapchain::Impl {
     std::unique_ptr<VulkanSwapchain> vulkan;
 };
 
-Swapchain::Swapchain(ResourceManager& ctx, SDL_Window* window) : impl_(std::make_unique<Impl>()) {
+Swapchain::Swapchain(ResourceManager& ctx, SDL_Window* window)
+    : Swapchain(ctx, window, PresentMode::Fifo) {}
+Swapchain::Swapchain(ResourceManager& ctx, SDL_Window* window, PresentMode initialMode)
+    : impl_(std::make_unique<Impl>()) {
     auto* vm = static_cast<VulkanResourceManager*>(ctx.GetVulkanOpaque());
-    impl_->vulkan = std::make_unique<VulkanSwapchain>(*vm, window);
+    impl_->vulkan = std::make_unique<VulkanSwapchain>(*vm, window, ToVkPresentMode(initialMode));
 }
 Swapchain::~Swapchain() = default;
 void Swapchain::Create() {

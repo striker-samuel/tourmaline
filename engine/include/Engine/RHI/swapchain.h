@@ -55,6 +55,7 @@ struct Framebuffer {
 class Swapchain {
   public:
     Swapchain(ResourceManager& ctx, SDL_Window* window);
+    Swapchain(ResourceManager& ctx, SDL_Window* window, PresentMode initialMode);
     ~Swapchain();
 
     Swapchain(const Swapchain&) = delete;

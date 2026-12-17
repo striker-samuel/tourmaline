@@ -1447,7 +1447,9 @@ namespace vulkan {
 class VulkanSwapchain final /*: public ISwapchain*/ {
 
   public:
-    VulkanSwapchain(VulkanResourceManager& context, SDL_Window* window);
+    VulkanSwapchain(VulkanResourceManager& context,
+                    SDL_Window* window,
+                    VkPresentModeKHR initialMode);
     VulkanSwapchain(const VulkanSwapchain&) = delete;
     VulkanSwapchain& operator=(const VulkanSwapchain&) = delete;
     VulkanSwapchain(VulkanSwapchain&&) = delete;

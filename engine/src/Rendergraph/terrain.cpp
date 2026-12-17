@@ -53,6 +53,7 @@ struct Runtime {
     std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
     std::array<uint32_t, terrain_relief::Count> reliefSlots{};
     bool reliefReady = false;
+    uint32_t warmedGrassPasses = 0;
     uint32_t peakSubcells = 0;
     std::array<Slot, PageCount> slots{};
     Flight flights[smvk::limits::MaxFramesInFlight]{};
@@ -325,6 +326,8 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
+    if (detail)
+        detail->warmedGrassPasses = 0;
     grassVs = {};
     cullModule = {};
     cullProgram = ShaderProgram();
@@ -362,6 +365,8 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     }
     if (!any)
         return false;
+    if (detail)
+        detail->warmedGrassPasses = 0;
     program = ShaderProgram();
     farProgram = ShaderProgram();
     depthProgram = ShaderProgram();
@@ -1299,7 +1304,12 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
-        if (!reflection && geometry.grassCount && !grassVs.empty()) {
+        // Bind once with this pass's real attachment formats before the camera
+        // reaches grass range. First visibility must not create three graphics
+        // pipelines in one frame. A warm bind never reads the batch address.
+        const uint32_t passBit = 1u << static_cast<uint32_t>(pass);
+        const bool warmGrass = grass && ecotopes && !(detail->warmedGrassPasses & passBit);
+        if (!reflection && (geometry.grassCount || warmGrass) && !grassVs.empty()) {
             Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
             ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
             cmd.BindRenderPipeline(blades,
@@ -1309,11 +1319,14 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                    blend,
                                    msaa,
                                    RasterSettings{.cullMode = CullMode::None});
-            pushPcTail();
-            const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
-            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-            cmd.Draw(15, geometry.grassCount, 0, 0);
-            ++drawn;
+            detail->warmedGrassPasses |= passBit;
+            if (geometry.grassCount) {
+                pushPcTail();
+                const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+                cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+                cmd.Draw(15, geometry.grassCount, 0, 0);
+                ++drawn;
+            }
         }
     }
     if (water && !waterFirst)

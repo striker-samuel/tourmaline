@@ -10913,10 +10913,10 @@ void smvk::Submitter::recycleSlot(CommandBufferPool* pool, uint32_t index) {
 }
 
 // VulkanSwapchain
-smvk::detail::vulkan::VulkanSwapchain::VulkanSwapchain(
-    VulkanResourceManager& context,
-    SDL_Window* window /*, uint32_t framesInFlight, uint32_t desiredImageCount*/)
-    : ctx_(context), window_(window) {
+smvk::detail::vulkan::VulkanSwapchain::VulkanSwapchain(VulkanResourceManager& context,
+                                                       SDL_Window* window,
+                                                       VkPresentModeKHR initialMode)
+    : ctx_(context), window_(window), requestedPresentMode_(initialMode) {
 
     depthFormat = fromVkFormat(findDepthFormat());
     Create();
@@ -13143,7 +13143,9 @@ bool tour::App::InitializeGraphicsCore() {
     if (g_platformOwner.load() != this || !window || m_context)
         return false;
     m_context = tour::MakeProcess<ResourceManager>(window, diskPipelineCacheEnabled_);
-    m_swapchain = tour::MakeProcess<Swapchain>(*m_context, window);
+    // Honor the startup selection on the first swapchain. Replacing a fresh
+    // FIFO chain on frame one can stall several subsequent visible presents.
+    m_swapchain = tour::MakeProcess<Swapchain>(*m_context, window, m_presentMode);
 
     m_rendergraph = tour::MakeProcess<RenderGraph>(*m_context);
     m_world = tour::MakeProcess<::tour::World>();
