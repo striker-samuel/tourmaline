@@ -3631,7 +3631,7 @@ void TestVertexLayoutShaderAbi() {
             {&::tour::DebugLineLayout, "DebugLine"},
             {&::tour::TerrainFull, "TerrainFull"},
             {&::tour::TerrainReduced, "TerrainLow"},
-            {&::tour::TerrainFarGrid, "TerrainFar"},
+            {&::tour::TerrainGrid, "TerrainGrid"},
         };
         bool allValid = true;
         for (const auto& [desc, name] : layouts) {
@@ -3704,8 +3704,8 @@ void TestVertexLayoutShaderAbi() {
             // inputs (the binding-2 skin stream is an additive tail;
             // skinning now rides the deformed heap, not VS locations 5/6).
             {"content/shaders/default.vert.hlsl.spv", &::tour::Skinned},
-            {"content/shaders/terrain.vert.hlsl.spv", &::tour::TerrainFull},
-            {"content/shaders/terrainfar.vert.hlsl.spv", &::tour::TerrainFarGrid},
+            {"content/shaders/terrain.vert.hlsl.spv", &::tour::TerrainGrid},
+            {"content/shaders/terrainfar.vert.hlsl.spv", &::tour::TerrainGrid},
             {"content/shaders/debugline.vert.hlsl.spv", &::tour::DebugLineLayout},
         };
         bool abiOk = true;

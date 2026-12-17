@@ -427,20 +427,8 @@ struct PackedSkinInfluences {
 };
 static_assert(sizeof(PackedSkinInfluences) == 8);
 
-// GPU TERRAIN vertex (32 bytes, ONE interleaved binding): the tiled
-// heightfield's own stream — never the glTF static streams (generated
-// geometry, no UVs/charts/skin; the tangent carries its bitangent-flip
-// handedness in w so no side channel is needed). Layout (offsets are
-// load-bearing, see TerrainFullLayout):
-//   POSITION      R32G32B32_FLOAT  @ 0   (pos.pos)
-//   NORMAL        R16G16B16A16_FLOAT @ 12  (normal[4], xyz + pad)
-//   TANGENT_BFLIP R16G16B16A16_FLOAT @ 20  (tangent[4], xyz + flip w)
-//   COLOR         R8G8B8A8_UNORM    @ 28  (color[4], albedo tint)
-// The LOWER-DETAIL format (TerrainReducedLayout) binds POSITION +
-// COLOR only, at the SAME offsets in the SAME 32-byte stride — one
-// vertex buffer serves both pipelines; the far/low pipeline just
-// fetches two attributes instead of four (the terrain LOD's cheap
-// shading path skips normal/tangent entirely).
+// Full 32-byte vertex for probe and material preview meshes.
+// Heightfields use TerrainGridMask and TerrainGridBlock below.
 struct TerrainVertex {
     glm::vec3 pos;       // @ 0  (12 B)
     uint16_t normal[4];  // @ 12 (8 B)  half xyz (w pad)
@@ -453,36 +441,17 @@ static_assert(offsetof(TerrainVertex, normal) == 12);
 static_assert(offsetof(TerrainVertex, tangent) == 20);
 static_assert(offsetof(TerrainVertex, color) == 28);
 
-// GPU TERRAIN FAR vertex (12 bytes): half4 grid + RGBA8 mask attributes.
-// p = half4(ix, iz, skirtDepth, skirtFlag). The block bake fills depth.
-// The RGB attribute channels
-// are available to terrain materials, alpha=0 marks a clipping hole.
-// World XZ reconstructs in the VS; Y samples the R16 height atlas.
-struct TerrainFarVertex {
-    uint16_t p[4];
-    uint8_t color[4];
+// Shared by all terrain LODs. Material channels stay byte-exact and
+// the block's world origin and fitted skirt travel once per instance.
+struct TerrainGridMask {
+    uint8_t rgba[4];
 };
-static_assert(sizeof(TerrainFarVertex) == 12);
-static_assert(offsetof(TerrainFarVertex, p) == 0);
-static_assert(offsetof(TerrainFarVertex, color) == 8);
+struct TerrainGridBlock {
+    float x, z, skirtDepth, texel;
+};
+static_assert(sizeof(TerrainGridMask) == 4 && sizeof(TerrainGridBlock) == 16);
 
-inline void PackTerrainFarVertex(float ix,
-                                 float iz,
-                                 const glm::vec4& attributes,
-                                 bool skirt,
-                                 TerrainFarVertex& out) noexcept {
-    out.p[0] = glm::packHalf1x16(ix);
-    out.p[1] = glm::packHalf1x16(iz);
-    out.p[2] = 0;
-    out.p[3] = glm::packHalf1x16(skirt ? 1.0f : 0.0f);
-    for (int c = 0; c < 4; ++c)
-        out.color[c] = uint8_t(glm::clamp(int(attributes[c] * 255.0f + 0.5f), 0, 255));
-}
-
-// CPU-side terrain vertex authoring form (floats in, packed at build
-// time): terrain block builders fill these and PackTerrainVertex
-// writes the GPU struct. colorAlpha rides the color.w channel (the
-// layered-blend weight future path; 1 by default).
+// Floating-point input to PackTerrainVertex for these preview meshes.
 struct TerrainVertexSrc {
     glm::vec3 pos;
     glm::vec3 normal{0.0f, 0.0f, 1.0f};

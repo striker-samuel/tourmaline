@@ -9,13 +9,10 @@
 // The block grid derives from the meta: blocksPerAxis = worldSize / gBlock
 // (default 16 x 16 G-blocks of 256 m), the H-tile grid from
 // tilesPerAxis = worldSize / hTileSize (default 4 x 4 of 1024 m):
-//  - near LODs L0/L1/L2 (64/32/16 quads, ::tour::TerrainVertex 32 B — the article's
-//    Terrain I..III full-float layout) with skirts, one vertex buffer +
-//    one shared index buffer per LOD;
-//  - far L3 (16 quads, ::tour::TerrainFarVertex 12 B half4 + RGBA8):
-//    grid coords and S-mask attributes; world XZ reconstructs in the
-//    VS from the per-block push tail (blockSize/blocksPerAxis), height
-//    samples the R16 atlas.
+//  - L0/L1/L2 (64/32/16 quads) share one RGBA8 mask stream. Each
+//    topology addresses a subset of the finest grid including skirts.
+//  - L3 reuses L2 indices with hardware-filtered heights.
+// All passes displace from the same R16 height atlas in the vertex shader.
 // Heights/normals come from the H-field (computed normals; the import stub
 // stays reserved). Vertex color preserves S-tile RGBA attributes at all
 // LODs: R = default surface blend, G/B = user material attributes,
@@ -23,11 +20,9 @@
 //
 // Height atlas: the tilesPerAxis^2 H-tiles merged into ONE atlasRes^2
 // R16_UNORM texture (RG16 bits copied verbatim — linear filtering stays
-// CORRECT, unlike packed-RGBA filtering). One bindless slot serves the far
-// VS, the shadow raymarch, and future collision/GI. Masks bake into vertex
-// color and are dropped after the build (GPU mask textures land with the
-// atlas in phase 4). Hole masking currently applies to visual terrain only,
-// not CPU collision or heightfield-based shadow raymarching.
+// CORRECT, unlike packed-RGBA filtering). The ground atlas serves both
+// vertex paths and the default shadow raymarch. Hole masking applies to
+// visual terrain. CPU collision and heightfield shadows use ground heights.
 //
 // Shadows (T3): shadowmap RECEIVE (lights[0] sun convention, PCF/EVSM like
 // default_pom) combined with distance-aware heightfield self-shadowing
@@ -35,7 +30,7 @@
 // push tail from the RunConfig snapshot (TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
 //
 // Geometry production (SelectBlocks): CPU frustum-cull per block (AABB vs the 6
-// viewProj planes) + distance LOD, then grouped binds (3x near full-format
+// viewProj planes) + distance LOD, then grouped binds (3x near
 // + 1x far) with one DrawIndexed per visible block. The terrain rides the
 // SAME scene push constants as the Main pass; per-draw tails (shade/far)
 // overlay bytes [192, 256).
@@ -91,17 +86,12 @@ struct TerrainBlockInfo {
     // heights, coarser grids + identical skirt drop).
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
-    // This block's first vertex index per near LOD (shared per-LOD
-    // indices are block-local; vertexOffset = vertexBase[lod]).
-    std::array<int32_t, 3> vertexBase{0, 0, 0};
-    // This block's first vertex index in the far buffer.
-    int32_t farVertexBase = 0;
 };
 
 inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
 
 // Per-draw tail @192 for all LODs, mirrored by terrain_push.hlsli.
-// The far VS receives its block id via firstInstance (gl_InstanceIndex).
+// firstInstance selects the block record at every LOD.
 struct TerrainBlockPush {
     uint32_t atlasSlot = 0xFFFFFFFFu; // R16 height-atlas bindless slot
     float originX = 0.0f;             // world origin (atlas uv00)
@@ -112,8 +102,7 @@ struct TerrainBlockPush {
     int32_t hfShadow = 2;                 // 0 off | 1 receive | 2 receive+raymarch
     int32_t hfSteps = 32;                 // full-resolution ray budget
     uint32_t occlusionSlot = 0xFFFFFFFFu; // optional packed maximum height atlas
-    // ::tour::World-size-driven far-block addressing (the near verts are baked
-    // world-space; the far VS reconstructs XZ from blockIdx * blockSize):
+    // World-to-grid scale for terrain and water:
     // blockSize == meta.gBlock, blocksPerAxis == worldSize / gBlock.
     float blockSize = 256.0f;
     uint32_t blocksPerAxis = 16;
@@ -144,10 +133,9 @@ struct TerrainField {
 
     // Baked state (valid == built from a ::tour::TerrainSource).
     TerrainHField hfield{};                    // kept for queries (collision/T3 CPU)
-    Holder<BufferHandle> vertexBuffer;         // ALL blocks x 3 near LODs
+    Holder<BufferHandle> vertexBuffer;         // one RGBA8 mask per L0 vertex
     Holder<BufferHandle> indexBuffers[3]{};    // one shared topology per LOD
-    Holder<BufferHandle> farVertexBuffer;      // ALL blocks, ::tour::TerrainFarVertex
-    Holder<BufferHandle> farIndexBuffer;       // one shared far topology
+    Holder<BufferHandle> gridBlocks;           // instance-rate origin, skirt, pitch
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
     Holder<TextureHandle> shadowHeightAtlas{}; // only if baked meshes raised samples
@@ -160,9 +148,7 @@ struct TerrainField {
     std::array<uint32_t, 3> indicesPerLod{0, 0, 0};
     uint32_t blocksPerAxis = kDefaultBlocksPerAxis; // worldSize / gBlock
     uint32_t atlasRes = 4096;                       // tilesPerAxis * hRes
-    uint32_t farIndexCount = 0;
     uint32_t vertexCount = 0;
-    uint32_t farVertexCount = 0;
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
 
@@ -211,7 +197,7 @@ struct TerrainField {
                                      std::vector<ShaderModuleHandle>& retired);
 
     // Bakes G-blocks from the harvested source (H + S masks). Masks bake
-    // into vertex color and are NOT retained. Idempotent (rebuilds).
+    // into the shared mask stream. Source tiles are released by the caller.
     bool BuildFromSource(ResourceManager& ctx,
                          const ::tour::TerrainSource& src,
                          const TerrainDesc& d = TerrainDesc{});

@@ -11824,7 +11824,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                      f.cullView.m_viewProjectionMatrix,
                                      f.eye,
                                      false,
-                                     self->m_terrain.farVertexBuffer.empty() ? 2 : 3,
+                                     3,
                                      f.maxDistance,
                                      f.maxDraws);
         draws = self->m_terrain.RecordBlocks(

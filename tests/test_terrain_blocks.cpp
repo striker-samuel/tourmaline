@@ -259,56 +259,42 @@ int main() {
         const glm::vec3 n = SampleNormal(f, -1920.0f, -2000.0f);
         Check(n.x < -0.05f && n.y > 0.9f, "blocks.slope-normal-tilts");
     }
-    // Far bake (Terrain IV): counts, skirt flags, shade range, index
-    // topology shared with the near pattern.
+    // Check every remapped triangle against the standalone CPU mesh.
+    // Includes all four skirt rings, both copies of each corner, and
+    // RGBA right up to a neighboring mask tile.
     {
         TerrainHField f = FlatField(8, 0.5f);
         MaskSet chk = CheckerMasks();
-        std::vector<tour::TerrainFarVertex> farVertices;
-        BakeFarBlockVerts(f, chk, 3, 5, farVertices);
-        const size_t surf = size_t(kFarQuads + 1) * size_t(kFarQuads + 1);
-        Check(farVertices.size() == surf + 4 * (kFarQuads + 1), "blocks.far-counts");
-        // Grid coords exact in half (integers to 2048); skirt flags set
-        // only on the rings.
-        bool gridOk = true;
-        for (uint32_t j = 0; j <= kFarQuads; ++j)
-            for (uint32_t i = 0; i <= kFarQuads; ++i) {
-                const auto& v = farVertices[j * (kFarQuads + 1) + i];
-                const float ix = glm::unpackHalf1x16(v.p[0]);
-                const float iz = glm::unpackHalf1x16(v.p[1]);
-                const float fl = glm::unpackHalf1x16(v.p[3]);
-                if (ix != float(i) || iz != float(j) || fl != 0.0f)
-                    gridOk = false;
+        GBlockMesh fine;
+        BakeGBlockVerts(f, chk, 3, 5, kBlockLods[0], kSkirtDepth, fine);
+        Check(fine.verts.size() == kGridVertices, "blocks.shared-vertex-count");
+        bool matches = true;
+        for (uint32_t lod = 0; lod < 3; ++lod) {
+            GBlockMesh reference;
+            const auto q = kBlockLods[lod];
+            BakeGBlockVerts(f, chk, 3, 5, q, kSkirtDepth, reference);
+            std::vector<uint32_t> direct, shared;
+            BuildBlockIndices(q, direct);
+            BuildSharedGridIndices(lod, shared);
+            Check(shared.size() == size_t(q) * (q + 4) * 6 && shared.size() == direct.size(),
+                  "blocks.shared-index-count");
+            for (size_t i = 0; i < direct.size() && i < shared.size(); ++i) {
+                if (shared[i] >= fine.verts.size()) {
+                    matches = false;
+                    break;
+                }
+                const auto& a = fine.verts[shared[i]];
+                const auto& b = reference.verts[direct[i]];
+                matches &= a.pos == b.pos;
+                for (int c = 0; c < 4; ++c)
+                    matches &= a.color[c] == b.color[c];
             }
-        for (size_t k = surf; k < farVertices.size(); ++k) {
-            if (glm::unpackHalf1x16(farVertices[k].p[3]) != 1.0f)
-                gridOk = false;
         }
-        Check(gridOk, "blocks.far-grid-skirt-flags");
-        // Shade varies with the checker, stays in [0,1].
-        float mnS = 1e30f, mxS = -1e30f;
-        for (size_t k = 0; k < surf; ++k) {
-            const float s = farVertices[k].color[0] / 255.0f;
-            mnS = std::min(mnS, s);
-            mxS = std::max(mxS, s);
-            if (!(s >= 0.0f && s <= 1.0f))
-                gridOk = false;
-        }
-        Check(mxS - mnS > 0.2f, "blocks.far-shade-varies");
-        // Far topology faces outward on real positions (winding check
-        // path with position span, like the runtime far bake).
-        std::vector<uint32_t> farIdx;
-        {
-            std::vector<glm::vec3> pos;
-            for (uint32_t j = 0; j <= kFarQuads; ++j)
-                for (uint32_t i = 0; i <= kFarQuads; ++i)
-                    pos.emplace_back(float(i), 0.0f, float(j));
-            for (uint32_t k = 0; k < 4 * (kFarQuads + 1); ++k)
-                pos.emplace_back(0.0f, -1000.0f, 0.0f);
-            BuildBlockIndices(kFarQuads, farIdx, pos);
-        }
-        Check(farIdx.size() == size_t(kFarQuads) * kFarQuads * 6 + 4 * kFarQuads * 6,
-              "blocks.far-index-counts");
+        Check(matches, "blocks.shared-grid-positions-skirts-and-masks");
+        Check(1600ull * (kGridVertices * sizeof(tour::TerrainGridMask) +
+                         sizeof(tour::TerrainGridBlock)) <
+                  28ull * 1024 * 1024,
+              "blocks.40km-grid-under-28-mib");
     }
     // Mask attributes: checker produces both dark and light verts in a block;
     // absent masks produce uniform dark.
@@ -362,17 +348,15 @@ int main() {
                   b.verts[0].color[2] == 192 && b.verts[0].color[3] == 0,
               "blocks.near-mask-hole");
         Check(b.verts[1].color[3] == 255, "blocks.near-mask-solid");
-        std::vector<tour::TerrainFarVertex> fv;
-        BakeFarBlockVerts(f, mask, 0, 0, fv);
-        Check(fv[0].color[0] == 64 && fv[0].color[1] == 128 && fv[0].color[2] == 192 &&
-                  fv[0].color[3] == 0,
+        BakeGBlockVerts(f, mask, 0, 0, kBlockLods[0], kSkirtDepth, b);
+        std::vector<uint32_t> farIndices;
+        BuildSharedGridIndices(2, farIndices);
+        const auto& rgba0 = b.verts[farIndices[0]].color;
+        Check(rgba0[0] == 64 && rgba0[1] == 128 && rgba0[2] == 192 && rgba0[3] == 0,
               "blocks.far-mask-hole");
-        // FAR grid caveat: kFarQuads=16 halves the near step (32m -> 16m),
-        // so vertex 1 (x=16) is STILL inside the 32m-wide hole texel -
-        // the first solid sample is vertex 2 (x=32, texel 1). The near
-        // check above keeps verts[1] because its 32m step lands exactly
-        // on the texel boundary.
-        Check(fv[2].color[3] == 255, "blocks.far-mask-solid");
+        // First two 16 m steps on the far grid reach the 32 m boundary.
+        Check(b.verts[farIndices[2]].color[3] == 0 && b.verts[farIndices[6 + 2]].color[3] == 255,
+              "blocks.far-mask-solid");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

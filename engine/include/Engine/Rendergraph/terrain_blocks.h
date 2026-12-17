@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// G-block geometry bake (CPU side, header-only for testability).
-//
-// A G-block is a square of terrain surface baked from the H-field at
-// one of three LOD grids (L0 64 / L1 32 / L2 16 quads per edge) into the
-// 32-byte ::tour::TerrainVertex stream (world space, TerrainFullLayout — the
-// article's Terrain I..III full-float layout). Every block shares one
-// index buffer PER LOD (BuildBlockIndices); per-block vertex ranges ride
-// vertexBase like the old tile field.
+// CPU reference mesh and block bounds. The GPU gets the mask from the
+// finest grid plus one block record. Coarser index buffers address the
+// same samples including skirts. See terrain_grid.hlsli.
 //
 // Cracks: each block carries a skirt — the border ring duplicated and
 // dropped by at least 3 m, extended for LOD edge error. Triangles are wound to
@@ -18,7 +13,7 @@
 //
 // Color: S-tile RGBA channels are retained as terrain vertex attributes.
 // Alpha marks solid ground (0 = hole, 255 = solid). The pixel shader
-// discards masked fragments. Normals come from SampleNormal.
+// discards masked fragments. The vertex shader reconstructs normals.
 
 #include <cstdint>
 #include <span>
@@ -28,6 +23,14 @@
 
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
+
+namespace tour {
+// Scratch storage for just one block while computing bounds and skirts.
+struct TerrainGridSample {
+    glm::vec3 pos;
+    glm::u8vec4 color;
+};
+} // namespace tour
 
 namespace smvk::terrain {
 
@@ -43,13 +46,13 @@ struct MaskSet {
     uint32_t res = 256;         // texels per mask tile edge
 };
 
-[[nodiscard]] inline glm::vec4 SampleMaskRGBA(const MaskSet& m,
-                                              const TerrainMeta& meta,
-                                              float worldSize,
-                                              float x,
-                                              float z) noexcept {
+[[nodiscard]] inline glm::u8vec4 SampleMaskBytes(const MaskSet& m,
+                                                 const TerrainMeta& meta,
+                                                 float worldSize,
+                                                 float x,
+                                                 float z) noexcept {
     if (!m.tiles || m.tiles->empty())
-        return glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        return {0, 0, 0, 255};
     const float lx = std::clamp(x - meta.originX, 0.0f, worldSize - 1e-4f);
     const float lz = std::clamp(z - meta.originZ, 0.0f, worldSize - 1e-4f);
     const float tile = worldSize / float(m.tilesPerAxis);
@@ -62,7 +65,15 @@ struct MaskSet {
     ix = std::clamp(ix, int32_t(0), int32_t(m.res) - 1);
     iy = std::clamp(iy, int32_t(0), int32_t(m.res) - 1);
     const size_t offset = (size_t(iy) * size_t(m.res) + size_t(ix)) * 4;
-    return glm::vec4(px[offset], px[offset + 1], px[offset + 2], px[offset + 3]) * (1.0f / 255.0f);
+    return {px[offset], px[offset + 1], px[offset + 2], px[offset + 3]};
+}
+
+[[nodiscard]] inline glm::vec4 SampleMaskRGBA(const MaskSet& m,
+                                              const TerrainMeta& meta,
+                                              float worldSize,
+                                              float x,
+                                              float z) noexcept {
+    return glm::vec4(SampleMaskBytes(m, meta, worldSize, x, z)) * (1.0f / 255.0f);
 }
 
 // Legacy checker/channel accessor for callers that only need R.
@@ -75,7 +86,7 @@ struct MaskSet {
 }
 
 struct GBlockMesh {
-    std::vector<::tour::TerrainVertex> verts;
+    std::vector<::tour::TerrainGridSample> verts;
     glm::vec3 bmin{0.0f};
     glm::vec3 bmax{0.0f};
 
@@ -110,7 +121,7 @@ struct GBlockMesh {
     }
 };
 
-// Bakes one block (gx,gz in 0..15) at `quads` resolution. Appends nothing:
+// Bakes one block (gx,gz) at the requested resolution. Appends nothing:
 // out is fully rewritten (surface verts row-major + 4 skirt rings).
 inline void BakeGBlockVerts(const TerrainHField& hf,
                             const MaskSet& masks,
@@ -125,7 +136,6 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
     const float x0 = meta.originX + float(gx) * blockSize;
     const float z0 = meta.originZ + float(gz) * blockSize;
     const float step = blockSize / float(quads);
-    const float texel = meta.hTileSize / float(meta.hRes); // normal eps
     const uint32_t row = quads + 1;
 
     out.verts.clear();
@@ -136,24 +146,7 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
             const float x = x0 + float(i) * step;
             const float z = z0 + float(j) * step;
             const float y = SampleHeight(hf, x, z);
-            const glm::vec3 n = SampleNormal(hf, x, z);
-            // Tangent along +X (legacy convention), flip -1.
-            const float hx = SampleHeight(hf, x + texel, z) - SampleHeight(hf, x - texel, z);
-            glm::vec3 t(2.0f * texel, hx, 0.0f);
-            const float tl = glm::length(t);
-            t = tl > 0.0f ? t * (1.0f / tl) : glm::vec3(1, 0, 0);
-            // Preserve all four authored mask channels for terrain materials.
-            // A=0 requests a terrain hole, independent of RGB attributes.
-            const glm::vec4 attributes = SampleMaskRGBA(masks, meta, worldSize, x, z);
-            ::tour::TerrainVertexSrc src{};
-            src.pos = glm::vec3(x, y, z);
-            src.normal = n;
-            src.tangent = t;
-            src.tangentFlip = -1.0f;
-            src.color = attributes;
-            ::tour::TerrainVertex v{};
-            ::tour::PackTerrainVertex(src, v);
-            out.verts.push_back(v);
+            out.verts.push_back({{x, y, z}, SampleMaskBytes(masks, meta, worldSize, x, z)});
             if (y < minY)
                 minY = y;
             if (y > maxY)
@@ -163,7 +156,7 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
     // Skirt rings: bottom(j=0), top(j=quads), left(i=0), right(i=quads).
     // Winding is fixed in BuildBlockIndices; here only positions drop.
     auto dropRing = [&](uint32_t idx) {
-        ::tour::TerrainVertex v = out.verts[idx];
+        auto v = out.verts[idx];
         v.pos.y -= skirtDepth;
         out.verts.push_back(v);
     };
@@ -238,68 +231,25 @@ inline void BuildBlockIndices(uint32_t quads,
     }
 }
 
-// ---- Far-block bake: grid coords + full RGBA terrain attributes ---------
-// quads=16 fixed (kFarQuads); world XZ reconstructs in the VS from the
-// per-block push tail, height samples the R16 atlas.
-inline constexpr uint32_t kFarQuads = 16;
+inline constexpr uint32_t kGridRow = kBlockLods[0] + 1;
+inline constexpr uint32_t kGridVertices = kGridRow * (kGridRow + 4);
+static_assert(kGridRow == 65 && kGridVertices == 4485); // terrain_grid.hlsli
 
-inline void BakeFarBlockVerts(const TerrainHField& hf,
-                              const MaskSet& masks,
-                              uint32_t gx,
-                              uint32_t gz,
-                              std::vector<::tour::TerrainFarVertex>& out) {
-    const TerrainMeta& meta = hf.meta;
-    const float worldSize = meta.worldSize;
-    const float blockSize = meta.gBlock;
-    const float x0 = meta.originX + float(gx) * blockSize;
-    const float z0 = meta.originZ + float(gz) * blockSize;
-    const float step = blockSize / float(kFarQuads);
-    const uint32_t row = kFarQuads + 1;
-    out.clear();
-    out.reserve(size_t(row) * size_t(row) + size_t(4) * size_t(row));
-    for (uint32_t j = 0; j <= kFarQuads; ++j) {
-        for (uint32_t i = 0; i <= kFarQuads; ++i) {
-            const float x = x0 + float(i) * step;
-            const float z = z0 + float(j) * step;
-            const glm::vec4 attributes = SampleMaskRGBA(masks, meta, worldSize, x, z);
-            ::tour::TerrainFarVertex v{};
-            ::tour::PackTerrainFarVertex(float(i), float(j), attributes, false, v);
-            out.push_back(v);
-        }
-    }
-    for (uint32_t i = 0; i <= kFarQuads; ++i) {
-        ::tour::TerrainFarVertex v{};
-        const float x = x0 + float(i) * step; // bottom ring
-        ::tour::PackTerrainFarVertex(
-            float(i), 0.0f, SampleMaskRGBA(masks, meta, worldSize, x, z0), true, v);
-        out.push_back(v);
-    }
-    for (uint32_t i = 0; i <= kFarQuads; ++i) {
-        ::tour::TerrainFarVertex v{};
-        const float x = x0 + float(i) * step; // top ring
-        ::tour::PackTerrainFarVertex(float(i),
-                                     float(kFarQuads),
-                                     SampleMaskRGBA(masks, meta, worldSize, x, z0 + blockSize),
-                                     true,
-                                     v);
-        out.push_back(v);
-    }
-    for (uint32_t j = 0; j <= kFarQuads; ++j) {
-        ::tour::TerrainFarVertex v{};
-        const float z = z0 + float(j) * step; // left ring
-        ::tour::PackTerrainFarVertex(
-            0.0f, float(j), SampleMaskRGBA(masks, meta, worldSize, x0, z), true, v);
-        out.push_back(v);
-    }
-    for (uint32_t j = 0; j <= kFarQuads; ++j) {
-        ::tour::TerrainFarVertex v{};
-        const float z = z0 + float(j) * step; // right ring
-        ::tour::PackTerrainFarVertex(float(kFarQuads),
-                                     float(j),
-                                     SampleMaskRGBA(masks, meta, worldSize, x0 + blockSize, z),
-                                     true,
-                                     v);
-        out.push_back(v);
+// L0 contains all samples needed by the nested L1 and L2 grids. L3 uses
+// the L2 topology with cheaper height filtering. Map the four skirt rings
+// separately so each corner retains both of its downward-facing edges.
+inline void BuildSharedGridIndices(uint32_t lod, std::vector<uint32_t>& out) {
+    const uint32_t quads = kBlockLods[lod];
+    const uint32_t step = kBlockLods[0] / quads;
+    const uint32_t row = quads + 1;
+    BuildBlockIndices(quads, out);
+    if (lod == 0)
+        return;
+    for (auto& i : out) {
+        const uint32_t x = i % row;
+        const uint32_t z = i / row;
+        const uint32_t sharedRow = z < row ? z * step : kGridRow + (z - row);
+        i = sharedRow * kGridRow + x * step;
     }
 }
 

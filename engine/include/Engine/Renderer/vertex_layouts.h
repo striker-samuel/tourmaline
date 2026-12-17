@@ -7,10 +7,10 @@
 // Engine-owned vertex input layouts. The RHI accepts any VertexLayoutDesc;
 // these are merely the layouts used by Tourmaline's packed geometry streams.
 namespace tour {
-using smvk::VertexLayoutDesc;
-using smvk::VertexInputRate;
-using smvk::VertexSemantic;
 using smvk::Format;
+using smvk::VertexInputRate;
+using smvk::VertexLayoutDesc;
+using smvk::VertexSemantic;
 
 inline const VertexLayoutDesc Empty{};
 
@@ -174,7 +174,7 @@ inline const VertexLayoutDesc Skinned{
                                   .offset = offsetof(PackedSkinInfluences, weights)}}}}};
 
 // Terrain FULL-detail format: ONE interleaved binding, 32-byte
-// stride, four attributes (near tiles; the shading path reads the
+// stride, four attributes (probe and preview meshes use the
 // normal + tangent + bitangent flip). Shader VSIn locations are
 // EXPLICIT: 0=Position, 1=Normal, 2=TangentBFlip, 3=Color.
 inline const VertexLayoutDesc TerrainFull{
@@ -220,20 +220,21 @@ inline const VertexLayoutDesc TerrainReduced{
                                   .format = Format::RGBA8_UNorm,
                                   .offset = offsetof(TerrainVertex, color)}}}}};
 
-// Terrain FAR format: ONE interleaved binding, 8-byte stride, one
-// RGBA16_FLOAT attribute (grid ix/iz/shade/skirt packed half4).
-// VSIn location 0 = PackedGrid (the far terrain VS declares only this).
-inline const VertexLayoutDesc TerrainFarGrid{
+// The index addresses a mask in the finest grid. firstInstance picks
+// the matching block record for both near and far draws.
+inline const VertexLayoutDesc TerrainGrid{
     .bindings = {{.binding = 0,
-                  .stride = sizeof(TerrainFarVertex),
+                  .stride = sizeof(TerrainGridMask),
                   .inputRate = VertexInputRate::Vertex,
-                  .attributes = {{.semantic = VertexSemantic::Position,
+                  .attributes = {{.semantic = VertexSemantic::Color,
                                   .location = 0,
-                                  .format = Format::RGBA16_Float,
-                                  .offset = offsetof(TerrainFarVertex, p)},
-                                 {.semantic = VertexSemantic::Color,
-                                  .location = 1,
                                   .format = Format::RGBA8_UNorm,
-                                  .offset = offsetof(TerrainFarVertex, color)}}}}};
-
+                                  .offset = 0}}},
+                 {.binding = 1,
+                  .stride = sizeof(TerrainGridBlock),
+                  .inputRate = VertexInputRate::Instance,
+                  .attributes = {{.semantic = VertexSemantic::Position,
+                                  .location = 1,
+                                  .format = Format::RGBA32_Float,
+                                  .offset = 0}}}}};
 } // namespace tour

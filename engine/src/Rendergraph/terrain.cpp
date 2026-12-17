@@ -187,64 +187,44 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     masks.tilesPerAxis = blocksPerAxis;
     masks.res = kMaskTileRes;
 
-    // ---- per-LOD shared topologies ------------------------------------
-    // Winding references: real baked positions (L0 block (0,0) for the
-    // near pattern; a 16-grid height sample for the far pattern — same
-    // ring layout, resolution-independent check).
-    std::vector<std::vector<uint32_t>> lodIndices(3);
-    // Shared edge-specific topology, independent of sampled block heights.
-    for (int l = 0; l < 3; ++l)
-        BuildBlockIndices(kBlockLods[l], lodIndices[size_t(l)]);
-    for (int l = 0; l < 3; ++l)
-        indicesPerLod[size_t(l)] = uint32_t(lodIndices[size_t(l)].size());
+    std::array<std::vector<uint32_t>, 3> lodIndices;
+    for (uint32_t l = 0; l < 3; ++l) {
+        BuildSharedGridIndices(l, lodIndices[l]);
+        indicesPerLod[l] = uint32_t(lodIndices[l].size());
+    }
 
-    // ---- per-block verts (L0 AABB first, then all LOD ranges) ----------
-    std::vector<::tour::TerrainVertex> verts;
-    verts.reserve(size_t(1600000));
-    std::vector<::tour::TerrainFarVertex> farVerts;
-    farVerts.reserve(size_t(100000));
+    // Only the finest grid is needed for conservative culling, the shared
+    // masks and skirt fitting. Heights and normals come from the atlas.
+    std::vector<::tour::TerrainGridMask> verts;
+    verts.reserve(blocks.size() * kGridVertices);
+    std::vector<::tour::TerrainGridBlock> instances;
+    instances.reserve(blocks.size());
     float globalMinY = 1e30f;
     float globalMaxY = -1e30f;
     GBlockMesh scratch;
-    std::vector<::tour::TerrainFarVertex> farScratch;
     for (uint32_t gz = 0; gz < blocksPerAxis; ++gz) {
         for (uint32_t gx = 0; gx < blocksPerAxis; ++gx) {
             TerrainBlockInfo& info = blocks[size_t(gz) * size_t(blocksPerAxis) + gx];
-            float skirtDepth = kSkirtDepth;
-            for (int l = 0; l < 3; ++l) {
-                BakeGBlockVerts(hf, masks, gx, gz, kBlockLods[l], skirtDepth, scratch);
-                if (l == 0)
-                    skirtDepth = scratch.FitLodSkirts();
-                info.vertexBase[size_t(l)] = int32_t(verts.size());
-                verts.insert(verts.end(), scratch.verts.begin(), scratch.verts.end());
-                if (l == 0) {
-                    info.min = scratch.bmin;
-                    info.max = scratch.bmax;
-                    globalMinY = std::min(globalMinY, scratch.bmin.y);
-                    globalMaxY = std::max(globalMaxY, scratch.bmax.y);
-                }
-            }
-            BakeFarBlockVerts(hf, masks, gx, gz, farScratch);
-            const uint16_t packedDepth = glm::packHalf1x16(skirtDepth);
-            for (auto& vertex : farScratch)
-                vertex.p[2] = packedDepth;
-            info.farVertexBase = int32_t(farVerts.size());
-            farVerts.insert(farVerts.end(), farScratch.begin(), farScratch.end());
+            BakeGBlockVerts(hf, masks, gx, gz, kBlockLods[0], kSkirtDepth, scratch);
+            const float skirtDepth = scratch.FitLodSkirts();
+            info.min = scratch.bmin;
+            info.max = scratch.bmax;
+            globalMinY = std::min(globalMinY, info.min.y);
+            globalMaxY = std::max(globalMaxY, info.max.y);
+            instances.push_back(
+                {info.min.x, info.min.z, skirtDepth, hf.meta.hTileSize / float(hf.meta.hRes)});
+            for (const auto& v : scratch.verts)
+                verts.push_back({{v.color[0], v.color[1], v.color[2], v.color[3]}});
         }
     }
     vertexCount = uint32_t(verts.size());
-    farVertexCount = uint32_t(farVerts.size());
-    // Shared far topology, wound from real 16-grid positions.
-    std::vector<uint32_t> farIndices;
-    BuildBlockIndices(kFarQuads, farIndices);
-    farIndexCount = uint32_t(farIndices.size());
     boundsMin = glm::vec3(hf.meta.originX, globalMinY, hf.meta.originZ);
     boundsMax = glm::vec3(
         hf.meta.originX + hf.meta.worldSize, globalMaxY, hf.meta.originZ + hf.meta.worldSize);
 
     // ---- GPU upload ----------------------------------------------------
     vertexBuffer = ctx.CreateBuffer(
-        sizeof(::tour::TerrainVertex) * verts.size(), BufferType_Vertex, "terrain blocks vertices");
+        sizeof(::tour::TerrainGridMask) * verts.size(), BufferType_Vertex, "terrain grid masks");
     if (vertexBuffer.empty()) {
         smvk::OnResourceExhaustion("terrain/blocks vertices");
         Destroy();
@@ -260,18 +240,11 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
             return false;
         }
     }
-    farVertexBuffer = ctx.CreateBuffer(sizeof(::tour::TerrainFarVertex) * farVerts.size(),
-                                       BufferType_Vertex,
-                                       "terrain far vertices");
-    if (farVertexBuffer.empty()) {
-        smvk::OnResourceExhaustion("terrain/far vertices");
-        Destroy();
-        return false;
-    }
-    farIndexBuffer = ctx.CreateBuffer(
-        sizeof(uint32_t) * farIndices.size(), BufferType_Index, "terrain far indices");
-    if (farIndexBuffer.empty()) {
-        smvk::OnResourceExhaustion("terrain/far indices");
+    gridBlocks = ctx.CreateBuffer(sizeof(::tour::TerrainGridBlock) * instances.size(),
+                                  BufferType_Vertex,
+                                  "terrain grid blocks");
+    if (gridBlocks.empty()) {
+        smvk::OnResourceExhaustion("terrain/grid blocks");
         Destroy();
         return false;
     }
@@ -361,7 +334,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     }
     ctx.UploadDataToBuffer(vertexBuffer,
                            verts.data(),
-                           sizeof(::tour::TerrainVertex) * verts.size(),
+                           sizeof(::tour::TerrainGridMask) * verts.size(),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
                            0,
@@ -375,18 +348,11 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                                0,
                                0);
     }
-    ctx.UploadDataToBuffer(farVertexBuffer,
-                           farVerts.data(),
-                           sizeof(::tour::TerrainFarVertex) * farVerts.size(),
+    ctx.UploadDataToBuffer(gridBlocks,
+                           instances.data(),
+                           sizeof(::tour::TerrainGridBlock) * instances.size(),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::VertexAttributeRead,
-                           0,
-                           0);
-    ctx.UploadDataToBuffer(farIndexBuffer,
-                           farIndices.data(),
-                           sizeof(uint32_t) * farIndices.size(),
-                           PipelineStageBit_AllGraphics,
-                           AccessFlags::IndexRead,
                            0,
                            0);
     valid = true;
@@ -398,15 +364,13 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     }
     std::fprintf(stderr,
                  "[terrain] built: %u blocks x 4 LODs "
-                 "(%u near verts, %u far verts, idx %u/%u/%u/%u, atlas slot %u) "
+                 "(%u shared mask vertices, idx %u/%u/%u, atlas slot %u) "
                  "heights [%.1f, %.1f]\n",
                  blocksPerAxis * blocksPerAxis,
                  vertexCount,
-                 farVertexCount,
                  indicesPerLod[0],
                  indicesPerLod[1],
                  indicesPerLod[2],
-                 farIndexCount,
                  atlasSlot,
                  globalMinY,
                  globalMaxY);
@@ -417,8 +381,7 @@ void TerrainField::Destroy() {
     vertexBuffer = {};
     for (auto& ib : indexBuffers)
         ib = {};
-    farVertexBuffer = {};
-    farIndexBuffer = {};
+    gridBlocks = {};
     heightAtlas = {};
     shadowHeightAtlas = {};
     shadowHeightSlot = 0xFFFFFFFFu;
@@ -431,9 +394,7 @@ void TerrainField::Destroy() {
     blocksPerAxis = kDefaultBlocksPerAxis;
     atlasRes = 4096;
     indicesPerLod = {0, 0, 0};
-    farIndexCount = 0;
     vertexCount = 0;
-    farVertexCount = 0;
     boundsMin = glm::vec3(0.0f);
     boundsMax = glm::vec3(0.0f);
 }
@@ -550,7 +511,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     ShaderProgram* reflectionNear,
                                     ShaderProgram* reflectionFar,
                                     uint32_t waterReflection) {
-    if (!valid || blocks.empty() || vertexBuffer.empty())
+    if (!valid || blocks.empty() || vertexBuffer.empty() || gridBlocks.empty())
         return 0;
     const bool reflection = pass == tour::TerrainPass::Reflection;
     ShaderProgram* nearShader = &program;
@@ -617,15 +578,19 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(tour::IRenderer::PushConstants), &push, ShaderStage::All);
         cmd.PushConstants(kTerrainPushOffset, sizeof(TerrainBlockPush), &tail, ShaderStage::All);
     };
-    // Near phases: baked verts, one tail push per LOD (world-uniform).
+    // VertexIndex includes the block mask offset and firstInstance
+    // selects the matching block on the instance-rate binding.
     cmd.BindVertexBuffer(vertexBuffer, 0, 0);
-    for (int l = 0; l < 3; ++l) {
-        if (lodBlocks[l].empty() || indexBuffers[l].empty())
+    cmd.BindVertexBuffer(gridBlocks, 1, 0);
+    for (uint32_t l = 0; l < 4; ++l) {
+        const uint32_t topology = std::min(l, 2u);
+        auto& shader = l == 3 ? *farShader : *nearShader;
+        if (lodBlocks[l].empty() || indexBuffers[topology].empty() || shader.shaderCount != 2)
             continue;
-        cmd.BindIndexBuffer(indexBuffers[l], 0);
+        cmd.BindIndexBuffer(indexBuffers[topology], 0);
         cmd.BindRenderPipeline(
-            *nearShader,
-            ::tour::TerrainFull,
+            shader,
+            ::tour::TerrainGrid,
             depth,
             stencil,
             blend,
@@ -633,26 +598,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
         pushPcTail();
         for (uint32_t bi : lodBlocks[l]) {
-            cmd.DrawIndexed(indicesPerLod[size_t(l)], 1, 0, blocks[bi].vertexBase[size_t(l)], 0);
-            ++drawn;
-        }
-    }
-    // Far phase shares the same shadow mode. Only firstInstance changes.
-    if (!lodBlocks[3].empty() && !farVertexBuffer.empty() && !farIndexBuffer.empty() &&
-        farShader->shaderCount == 2) {
-        cmd.BindVertexBuffer(farVertexBuffer, 0, 0);
-        cmd.BindIndexBuffer(farIndexBuffer, 0);
-        cmd.BindRenderPipeline(
-            *farShader,
-            ::tour::TerrainFarGrid,
-            depth,
-            stencil,
-            blend,
-            msaa,
-            RasterSettings{.cullMode = reflection ? CullMode::Front : CullMode::Back});
-        pushPcTail();
-        for (uint32_t bi : lodBlocks[3]) {
-            cmd.DrawIndexed(farIndexCount, 1, 0, blocks[bi].farVertexBase, bi);
+            cmd.DrawIndexed(indicesPerLod[topology], 1, 0, int32_t(bi * kGridVertices), bi);
             ++drawn;
         }
     }
