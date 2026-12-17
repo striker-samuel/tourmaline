@@ -34,6 +34,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -73,7 +74,9 @@ struct TerrainDesc {
     float lodNearFull = 400.0f;
     float lodMid = 900.0f;
     float lodFar = 2000.0f;
-    float maxDrawDistance = 10000.0f;
+    // Resident roots and water run to the view's clip planes. Only an
+    // explicit distance budget adds a spherical cutoff inside the frustum.
+    float maxDrawDistance = std::numeric_limits<float>::infinity();
 };
 
 // Per-block baked constants (16 x 16 grid, row-major: idx = gz * 16 + gx).

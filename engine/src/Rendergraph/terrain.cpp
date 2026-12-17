@@ -652,14 +652,14 @@ inline void ExtractFrustumPlanes(const glm::mat4& m, glm::vec4 out[6]) {
     const glm::vec4 r1(m[0][1], m[1][1], m[2][1], m[3][1]);
     const glm::vec4 r2(m[0][2], m[1][2], m[2][2], m[3][2]);
     const glm::vec4 r3(m[0][3], m[1][3], m[2][3], m[3][3]);
-    // left, right, bottom, top (w + the respective row); reversed-Z:
-    // near/far flip to r3-r2 / r3+r2, which still bound the same volume.
+    // Vulkan clip depth is 0 <= z <= w. Reversed Z puts the far
+    // plane at z = 0 (r2), including for orthographic views.
     out[0] = r3 + r0;
     out[1] = r3 - r0;
     out[2] = r3 + r1;
     out[3] = r3 - r1;
     out[4] = r3 - r2;
-    out[5] = r3 + r2;
+    out[5] = r2;
     for (int i = 0; i < 6; ++i) {
         const float l = glm::length(glm::vec3(out[i]));
         if (l > 1e-12f)
@@ -1172,11 +1172,19 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
         if (cells)
             cmd.BindIndexBuffer(indexBuffer, 0);
-        for (uint32_t bi : wetBlocks) {
+        // SelectBlocks visits roots in row-major order. Instance IDs are
+        // root indices in both water shaders, so contiguous wet blocks
+        // share a draw without a remap buffer or drawing the dry gaps.
+        for (size_t first = 0; first < wetBlocks.size();) {
+            size_t end = first + 1;
+            while (end < wetBlocks.size() && wetBlocks[end] == wetBlocks[end - 1] + 1)
+                ++end;
+            const uint32_t count = uint32_t(end - first);
             if (cells)
-                cmd.DrawIndexed(6 * cells * cells, 1, detail->waterFirst, 0, bi);
+                cmd.DrawIndexed(6 * cells * cells, count, detail->waterFirst, 0, wetBlocks[first]);
             else
-                cmd.Draw(6, 1, 0, bi);
+                cmd.Draw(6, count, 0, wetBlocks[first]);
+            first = end;
         }
     }
     return drawn;

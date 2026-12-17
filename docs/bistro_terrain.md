@@ -32,9 +32,9 @@ of the ground below the surface.
 
 ### Patch selection and residency
 
-The camera selects roots within 10 km by default. Each root covers a 1 km
-block. The renderer requests detail for visible roots within 2 km, nearest
-first. A pending cinematic texture warmup can use remaining slots for roots
+Terrain and water extend to the camera's far plane or the edge of the
+authored world. Each 1 km block has a resident coarse root. The renderer
+requests detail for visible roots within 2 km, nearest first. A pending cinematic texture warmup can use remaining slots for roots
 inside the supplied frustum. Terrain work has its own four-page batch limit
 and runs independently of the texture fetch time budget.
 

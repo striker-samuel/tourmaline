@@ -212,6 +212,31 @@ int main() {
         Check(!mainView.HasGround() && mainView.wetBlocks.empty(), "blocks.no-stale-geometry");
     }
 
+    // Keep distant roots and water even in a frustum corner outside
+    // the far-plane radius. Cull only blocks wholly beyond Vulkan z = 0.
+    {
+        TerrainField field;
+        field.waterLevel = 0.0f;
+        for (float z : {-12000.f, -19500.f, -22000.f})
+            field.blocks.push_back({{11500.f, -50.f, z}, {12500.f, 30.f, z + 1000.f}});
+        // A fourth block crosses the far plane and still needs raster clipping.
+        field.blocks.push_back({{0.f, -50.f, -20500.f}, {1000.f, 30.f, -19500.f}});
+        glm::mat4 vp(1.f);
+        vp[0][0] = 1.f / 15000.f;
+        vp[1][1] = 1.f / 1000.f;
+        vp[2][2] = 1.f / 20000.f;
+        vp[3][2] = 1.f;
+        tour::TerrainGeometry view;
+        field.SelectBlocks(view, vp, {}, true);
+        const std::vector<uint32_t> visible{0, 1, 3};
+        Check(view.lodBlocks[3] == visible && view.wetBlocks == visible,
+              "blocks.coarse-and-water-through-far-plane");
+        Check(view.lodBlocks[0].empty() && view.lodBlocks[1].empty() && view.lodBlocks[2].empty(),
+              "blocks.distant-roots-never-demand-detail");
+        field.SelectBlocks(view, vp, {}, true, -1, 10000.f);
+        Check(!view.HasGround() && view.wetBlocks.empty(), "blocks.explicit-distance-budget");
+    }
+
     // A tall L1 peak that L2 misses must also cover the L0 trough next
     // to it. Verify the adjusted lower bound and all four skirt rings.
     {
