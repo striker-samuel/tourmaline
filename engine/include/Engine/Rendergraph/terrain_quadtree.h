@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace tour::terrain_lod {
+
+// A root covers one authored G-block. Each refinement halves the sample
+// spacing. The same 16x16 index buffer covers every node including skirts.
+inline constexpr unsigned Quads = 16, Depth = 3, Cells = 1u << Depth;
+inline constexpr unsigned Side = Quads * Cells + 1;
+inline constexpr unsigned PageCount = 64;
+inline constexpr unsigned PatchIndices = 6 * Quads * (Quads + 4);
+struct Sample {
+    float height;
+    uint32_t mask;
+};
+static_assert(sizeof(Sample) == 8);
+
+struct Node {
+    float lo = 0, hi = 0, error = 0;
+};
+constexpr unsigned Index(unsigned x, unsigned z, unsigned span) {
+    unsigned width = Cells / span;
+    return (width * width - 1) / 3 + (z / span) * width + x / span;
+}
+using Metrics = std::array<Node, Index(Cells - 1, Cells - 1, 1) + 1>;
+
+// Compare against the actual triangle diagonal of BuildBlockIndices.
+// Measuring only an immediate child would miss peaks at finer resolutions.
+inline Metrics Measure(std::span<const Sample, Side * Side> samples) {
+    Metrics result{};
+    for (unsigned span = Cells; span; span /= 2)
+        for (unsigned z = 0; z < Cells; z += span)
+            for (unsigned x = 0; x < Cells; x += span) {
+                auto& node = result[Index(x, z, span)];
+                const auto* base = samples.data() + (z * Side + x) * Quads;
+                node.lo = node.hi = base->height;
+                for (unsigned j = 0; j <= Quads * span; ++j)
+                    for (unsigned i = 0; i <= Quads * span; ++i) {
+                        const auto& sample = base[j * Side + i];
+                        node.lo = std::min(node.lo, sample.height);
+                        node.hi = std::max(node.hi, sample.height);
+                        if (span == 1)
+                            continue;
+                        const unsigned u = std::min(i / span, Quads - 1) * span;
+                        const unsigned v = std::min(j / span, Quads - 1) * span;
+                        const float fx = float(i - u) / span, fz = float(j - v) / span;
+                        const auto* p = base + v * Side + u;
+                        const float a = p->height, b = p[span].height, c = p[Side * span].height,
+                                    d = p[(Side + 1) * span].height;
+                        const float h = fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz
+                                                     : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+                        node.error = std::max(node.error, std::abs(sample.height - h));
+                        // Keep authored holes eligible for refinement on flat ground.
+                        if (((sample.mask ^ p->mask) & 0x80000000u) != 0)
+                            node.error = std::max(node.error, 1.0f);
+                    }
+            }
+    return result;
+}
+
+struct Tree {
+    uint32_t block = 0;
+    std::array<uint8_t, Cells * Cells> sizes{};
+    std::array<float, Metrics{}.size()> morph{};
+
+    void Leaf(unsigned x, unsigned z, unsigned span, float blend = 0) {
+        for (unsigned j = z; j < z + span; ++j)
+            std::fill_n(sizes.begin() + j * Cells + x, span, uint8_t(span));
+        morph[Index(x, z, span)] = blend;
+    }
+
+    // projected() returns the error of this node in output pixels.
+    template <class Project>
+    void Select(Project&& projected,
+                unsigned x = 0,
+                unsigned z = 0,
+                unsigned span = Cells,
+                float blend = 0) {
+        const float px = span == 1 ? 0.0f : projected(x, z, span);
+        constexpr float threshold = 4;
+        if (px <= threshold) {
+            Leaf(x, z, span, blend);
+            return;
+        }
+        const float parentMix = std::clamp(2.0f - px / threshold, 0.0f, 1.0f);
+        const unsigned half = span / 2;
+        for (unsigned i = 0; i < 4; ++i)
+            Select(projected, x + (i % 2) * half, z + (i / 2) * half, half, parentMix);
+    }
+    template <class Visit> void Leaves(Visit&& visit) const {
+        for (unsigned z = 0; z < Cells; ++z)
+            for (unsigned x = 0; x < Cells;) {
+                unsigned span = sizes[z * Cells + x];
+                if (z % span == 0)
+                    visit(x, z, span);
+                x += span;
+            }
+    }
+};
+
+// Nonresident and unselected neighbours are roots. Coarsening aligned
+// siblings only ever removes splits, so balancing cannot cycle or request
+// a missing page. Check all edge cells, including across root boundaries.
+struct Forest {
+    uint32_t width;
+    std::span<Tree> trees;
+    std::span<const int> lookup;
+    unsigned At(const Tree& tree, int x, int z) const {
+        const int wx = int(tree.block % width) * int(Cells) + x;
+        const int wz = int(tree.block / width) * int(Cells) + z;
+        if (wx < 0 || wz < 0 || wx >= int(width * Cells) || wz >= int(width * Cells))
+            return 0;
+        const int i = lookup[(wz / Cells) * width + wx / Cells];
+        return i < 0 ? Cells : trees[i].sizes[(wz % Cells) * Cells + wx % Cells];
+    }
+    unsigned Edges(const Tree& t, int x, int z, int span) const {
+        const unsigned s = unsigned(span);
+        return (At(t, x - 1, z) > s ? 1u : 0u) | (At(t, x + span, z) > s ? 2u : 0u) |
+               (At(t, x, z - 1) > s ? 4u : 0u) | (At(t, x, z + span) > s ? 8u : 0u);
+    }
+    void Balance() {
+        bool changed;
+        do {
+            changed = false;
+            for (auto& tree : trees)
+                for (int z = 0; z < int(Cells); ++z)
+                    for (int x = 0; x < int(Cells); ++x) {
+                        unsigned s = tree.sizes[z * Cells + x];
+                        if (s >= Cells / 2)
+                            continue;
+                        unsigned adjacent = std::max({At(tree, x - 1, z),
+                                                      At(tree, x + 1, z),
+                                                      At(tree, x, z - 1),
+                                                      At(tree, x, z + 1)});
+                        if (adjacent > 2 * s) {
+                            s *= 2;
+                            tree.Leaf((x / s) * s, (z / s) * s, s);
+                            changed = true;
+                        }
+                    }
+        } while (changed);
+    }
+};
+} // namespace tour::terrain_lod

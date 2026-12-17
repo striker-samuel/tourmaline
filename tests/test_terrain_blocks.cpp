@@ -12,6 +12,7 @@
 #include <Engine/Rendergraph/terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
+#include <Engine/Rendergraph/terrain_quadtree.h>
 
 namespace {
 
@@ -149,6 +150,42 @@ int main() {
                       SampleMaskBytes(streamed, hf.meta, 4096, x, 0),
                   "pages.mask-border");
         }
+    }
+
+    {
+        using namespace tour::terrain_lod;
+        std::vector<Sample> samples(Side * Side);
+        for (unsigned j = 0; j < Side; ++j)
+            for (unsigned i = 0; i < Side; ++i)
+                samples[j * Side + i].height = float(i + 2 * j);
+        auto measure = [&] { return Measure(std::span<const Sample, Side * Side>{samples}); };
+        Check(measure()[0].error == 0, "lod.planar");
+        samples[Side + 1].height += 30;
+        const auto m = measure();
+        Check(m[0].error == 30 && m[Index(0, 0, 2)].error == 30 && m[Index(4, 4, 4)].error == 0,
+              "lod.fine-peak");
+        Tree trees[2]{};
+        trees[1].block = 1;
+        trees[0].Select([](auto, auto, auto) { return 12.f; });
+        trees[1].Select([](auto, auto, auto) { return 0.f; });
+        int lookup[4]{0, 1, -1, -1};
+        Forest forest{2, trees, lookup};
+        forest.Balance();
+        bool balanced = true;
+        unsigned area = 0, stitches = 0;
+        trees[0].Leaves([&](unsigned x, unsigned z, unsigned s) {
+            area += s * s;
+            stitches |= forest.Edges(trees[0], x, z, s);
+            for (unsigned i = 0; i < s; ++i)
+                balanced &= forest.At(trees[0], int(x) - 1, z + i) <= 2 * s &&
+                            forest.At(trees[0], x + s, z + i) <= 2 * s &&
+                            forest.At(trees[0], x + i, int(z) - 1) <= 2 * s &&
+                            forest.At(trees[0], x + i, z + s) <= 2 * s;
+        });
+        Check(balanced && area == 64 && (stitches & 10) == 10 && trees[0].sizes[0] == 1,
+              "lod.balanced-missing-and-resident");
+        trees[0].Select([](auto, auto, unsigned span) { return span == Cells ? 6.f : 0.f; });
+        Check(trees[0].sizes[0] == 4 && Near(trees[0].morph[1], 0.5f), "lod.morph");
     }
 
     // A single main view drives Main, depth and Hi-Z. A submerged block
