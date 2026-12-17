@@ -153,6 +153,12 @@ void TestAdmission() {
     const auto extra = TextureStreamer::EstimateResidentBytes(1024, 512, 1, 2, 6);
     Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, extra) == 1, "partial upgrade fits");
     Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, extra - 1) == 2, "one byte short");
+    // 265 Bistro textures in a 128 MiB pool. The initial allocation has no
+    // existing tail, so charge all levels before admitting the next job.
+    const uint64_t share = (112ull << 20) / 265;
+    const auto tail = TextureStreamer::AffordableBase(1024, 1024, 1, 11, 0, share);
+    Check(tail == 1 && TextureStreamer::EstimateResidentBytes(1024, 1024, tail, 11 - tail) <= share,
+          "parallel startup leaves room for all incoming tails");
     Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, 0) == 3, "full pool");
     Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 2, extra) == 2, "stop at demand");
 }

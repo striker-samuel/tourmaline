@@ -186,7 +186,8 @@ ceiling of one third of the aggregate budget. The page streamer leaves
 
 The texture streamer targets 7/8 of its pool for mip data (896 MiB by
 default). Replacement images, deferred frees, alignment and fragmentation
-share the physical pool. Normal demand and camera warmup both select a
+share the physical pool. Initial uploads divide available space across
+the incoming batch. Normal demand and camera warmup both select a
 partial mip upgrade when needed. A pool too small for minimum tails can
 cause a texture load failure. The streaming switch set to off bypasses
 this budget. A single streamed image must fit a pool block (512 MiB at

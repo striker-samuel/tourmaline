@@ -284,6 +284,16 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
     ParallelTextureStats stats{};
     stats.requested = jobs.size();
 
+    // Give each incoming texture a share before launching workers. An
+    // early large tail must not consume the space for the rest of the
+    // batch. Unused shares become available to demand upgrades next frame.
+    uint64_t tailShare = 0;
+    if (streamer) {
+        const auto limit = streamer->GetConfig().budgetBytes;
+        const auto used = streamer->GetStats().residentBytes;
+        tailShare = (limit - std::min(limit, used)) / jobs.size();
+    }
+
     // Payload memory must outlive the workers; every path below joins
     // before returning, so borrowing job pointers is safe. The payload
     // bytes themselves stay borrowed after return — the caller pins the
@@ -323,6 +333,15 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
             const auto floor = streamer ? tour::TextureStreamer::MaxResidentBase(
                                               fullMips, streamer->GetConfig().minResidentMips)
                                         : firstMip;
+            const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
+            const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
+            const uint32_t layers =
+                std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
+            if (streamer && firstMip < floor) {
+                const auto fit = tour::TextureStreamer::AffordableBase(
+                    baseW, baseH, layers, fullMips, firstMip, tailShare);
+                firstMip = std::min(fit, floor);
+            }
             for (;;) {
                 try {
                     holder = ctx.CreateStreamingTexture(
@@ -336,10 +355,6 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
                 }
             }
             if (holder.valid() && streamer) {
-                const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
-                const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
-                const uint32_t layers =
-                    std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
                 streamer->RegisterExisting(holder,
                                            job.data,
                                            job.dataSize,
