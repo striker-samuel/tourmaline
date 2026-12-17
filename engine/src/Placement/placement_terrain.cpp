@@ -450,7 +450,7 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
         for (int32_t ix = ix0; ix <= ix1; ++ix) {
             const uint32_t tx = uint32_t(ix) / meta.hRes;
             const uint32_t pxx = uint32_t(ix) % meta.hRes;
-            const auto& tile = field.tiles[size_t(tz) * size_t(n) + size_t(tx)];
+            const auto& tile = field.Tile(size_t(tz) * n + tx);
             const size_t o = (size_t(py) * size_t(meta.hRes) + size_t(pxx)) * 4;
             // Use the field's OWN meta mapping (baseY/range), never the
             // terrain_pack.h constants (kTerrainBaseY/kTerrainRange) — those
@@ -494,7 +494,7 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
         for (int32_t ix = ix0; ix <= ix1; ++ix) {
             const uint32_t tx = uint32_t(ix) / masks.tileRes;
             const uint32_t pxx = uint32_t(ix) % masks.tileRes;
-            const auto& tile = (*masks.tiles)[size_t(tz) * size_t(masks.tilesPerAxis) + size_t(tx)];
+            const auto& tile = masks.Tile(size_t(tz) * masks.tilesPerAxis + tx);
             const size_t o = (size_t(py) * size_t(masks.tileRes) + size_t(pxx)) * 4;
             for (uint32_t c = 0; c < 4; ++c)
                 out.weights[((size_t)c * h + size_t(iz - iz0)) * w + size_t(ix - ix0)] =

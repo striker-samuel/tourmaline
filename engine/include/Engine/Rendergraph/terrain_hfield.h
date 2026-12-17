@@ -22,6 +22,7 @@
 
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_pack.h>
+#include <Engine/Rendergraph/terrain_pages.h>
 
 namespace smvk::terrain {
 
@@ -29,6 +30,12 @@ struct TerrainHField {
     TerrainMeta meta{};
     // 16 tiles, row-major (tz * 4 + tx), each hRes*hRes RGBA8.
     std::vector<std::vector<uint8_t>> tiles{};
+
+    // Paged sources keep empty per-tile vectors for the grid dimensions.
+    std::shared_ptr<const ::tour::TerrainTileCache> pages{};
+    [[nodiscard]] const std::vector<uint8_t>& Tile(size_t i) const {
+        return pages ? pages->Sample<0>(i) : tiles[i];
+    }
 
     [[nodiscard]] uint32_t tilesPerAxis() const noexcept {
         return static_cast<uint32_t>(meta.worldSize / meta.hTileSize + 0.5f);
@@ -38,6 +45,8 @@ struct TerrainHField {
         if (tiles.size() != size_t(n) * size_t(n))
             return false;
         const size_t want = size_t(meta.hRes) * size_t(meta.hRes) * 4;
+        if (pages)
+            return pages->Matches(tiles.size(), want);
         for (const auto& t : tiles) {
             if (t.size() != want)
                 return false;
@@ -60,21 +69,21 @@ struct TerrainHField {
 // Height at a GLOBAL integer texel. Unlike tile-local sampling, this reads
 // the neighbour across an H-tile boundary (matching the contiguous R16
 // GPU atlas and the placement heightfield harvest).
-[[nodiscard]] inline float GlobalH01At(const TerrainHField& f, int32_t ix, int32_t iz) noexcept {
+[[nodiscard]] inline float GlobalH01At(const TerrainHField& f, int32_t ix, int32_t iz) {
     const int32_t n = int32_t(f.tilesPerAxis());
     const int32_t res = int32_t(f.meta.hRes);
     const int32_t end = n * res - 1;
     ix = std::clamp(ix, 0, end);
     iz = std::clamp(iz, 0, end);
     const int32_t tx = ix / res, tz = iz / res;
-    const auto& px = f.tiles[size_t(tz) * size_t(n) + size_t(tx)];
+    const auto& px = f.Tile(size_t(tz) * size_t(n) + size_t(tx));
     return TileH01At(px, f.meta.hRes, ix % res, iz % res);
 }
 
 // Normalized height at world XZ: GLOBAL bilinear over texel centers,
 // world-edge clamped. Sampling across tile boundaries is continuous and
 // agrees with the GPU atlas and the placement-world harvest.
-[[nodiscard]] inline float SampleH01(const TerrainHField& f, float x, float z) noexcept {
+[[nodiscard]] inline float SampleH01(const TerrainHField& f, float x, float z) {
     const float texel = f.meta.hTileSize / float(f.meta.hRes);
     // Float tile coords; clamp the sample point into the world first.
     float lx = std::clamp(x - f.meta.originX, 0.0f, f.meta.worldSize - 1e-4f);
@@ -95,11 +104,11 @@ struct TerrainHField {
     return hx0 + (hx1 - hx0) * fz;
 }
 
-[[nodiscard]] inline float SampleHeight(const TerrainHField& f, float x, float z) noexcept {
+[[nodiscard]] inline float SampleHeight(const TerrainHField& f, float x, float z) {
     return f.meta.baseY + SampleH01(f, x, z) * f.meta.range;
 }
 
-[[nodiscard]] inline glm::vec3 SampleNormal(const TerrainHField& f, float x, float z) noexcept {
+[[nodiscard]] inline glm::vec3 SampleNormal(const TerrainHField& f, float x, float z) {
     const float texel = f.meta.hTileSize / float(f.meta.hRes);
     const float hL = SampleHeight(f, x - texel, z);
     const float hR = SampleHeight(f, x + texel, z);

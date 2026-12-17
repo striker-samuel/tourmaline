@@ -199,11 +199,17 @@ struct WorldMaskGrid {
     const std::vector<std::vector<uint8_t>>* tiles = nullptr; // [tz*nS+tx]
     uint32_t tilesPerAxis = 0;
     uint32_t tileRes = 0;
+    std::shared_ptr<const TerrainTileCache> pages{};
+    const std::vector<uint8_t>& Tile(size_t i) const {
+        return pages ? pages->Sample<1>(i) : (*tiles)[i];
+    }
     [[nodiscard]] bool Valid() const {
         if (!tiles || tilesPerAxis == 0 || tileRes == 0)
             return false;
         const size_t count = size_t(tilesPerAxis) * size_t(tilesPerAxis);
         const size_t bytes = size_t(tileRes) * size_t(tileRes) * 4;
+        if (pages)
+            return pages->Matches(count, bytes);
         if (tiles->size() < count)
             return false;
         for (size_t i = 0; i < count; ++i)

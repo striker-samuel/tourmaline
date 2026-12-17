@@ -44,13 +44,14 @@ struct MaskSet {
     const std::vector<std::vector<uint8_t>>* tiles = nullptr;
     uint32_t tilesPerAxis = 16; // 4096/256
     uint32_t res = 256;         // texels per mask tile edge
+    std::shared_ptr<const ::tour::TerrainTileCache> pages{};
 };
 
 [[nodiscard]] inline glm::u8vec4 SampleMaskBytes(const MaskSet& m,
                                                  const TerrainMeta& meta,
                                                  float worldSize,
                                                  float x,
-                                                 float z) noexcept {
+                                                 float z) {
     if (!m.tiles || m.tiles->empty())
         return {0, 0, 0, 255};
     const float lx = std::clamp(x - meta.originX, 0.0f, worldSize - 1e-4f);
@@ -58,7 +59,8 @@ struct MaskSet {
     const float tile = worldSize / float(m.tilesPerAxis);
     const uint32_t tx = std::min(uint32_t(lx / tile), m.tilesPerAxis - 1);
     const uint32_t tz = std::min(uint32_t(lz / tile), m.tilesPerAxis - 1);
-    const auto& px = (*m.tiles)[size_t(tz) * size_t(m.tilesPerAxis) + size_t(tx)];
+    const size_t index = size_t(tz) * m.tilesPerAxis + tx;
+    const auto& px = m.pages ? m.pages->Sample<1>(index) : (*m.tiles)[index];
     const float texel = tile / float(m.res);
     int32_t ix = int32_t((lx - float(tx) * tile) / texel);
     int32_t iy = int32_t((lz - float(tz) * tile) / texel);
@@ -72,7 +74,7 @@ struct MaskSet {
                                               const TerrainMeta& meta,
                                               float worldSize,
                                               float x,
-                                              float z) noexcept {
+                                              float z) {
     return glm::vec4(SampleMaskBytes(m, meta, worldSize, x, z)) * (1.0f / 255.0f);
 }
 
@@ -81,7 +83,7 @@ struct MaskSet {
                                        const TerrainMeta& meta,
                                        float worldSize,
                                        float x,
-                                       float z) noexcept {
+                                       float z) {
     return SampleMaskRGBA(m, meta, worldSize, x, z).r;
 }
 

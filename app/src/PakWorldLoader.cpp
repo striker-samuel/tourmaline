@@ -9,9 +9,9 @@
 
 #include "ProjectRuntime.h" // the content session (LoadProjectWorld's resolver lane)
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/scene_page_streamer.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/appmanifest.h>        // kCatalogKind* (the resolver's kind byte)
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (scene discovery)
 #include <Engine/Asset/pak.h>
@@ -108,8 +108,7 @@ void AttachClips(tour::WorldPage& c, const std::string& stem, app::ProjectRuntim
             continue;
         tour::AnimDoc doc;
         std::string aerr;
-        if (!tour::LoadTourAnimText(
-                std::string(bytes->begin(), bytes->end()), doc, aerr)) {
+        if (!tour::LoadTourAnimText(std::string(bytes->begin(), bytes->end()), doc, aerr)) {
             std::cerr << "[App] anim load failed: " << aerr << " (bind-pose palette)\n";
             return;
         }
@@ -278,12 +277,12 @@ void ApplyCookedStaticFlags(tour::World& world, const std::string& pakName) {
 }
 
 tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
-                                               int sceneIndex,
-                                               smvk::ResourceManager& ctx,
-                                               smvk::OverlayVfs& contentVfs,
-                                               tour::TextureStreamer* sceneStreamer,
-                                               app::ProjectRuntime& session,
-                                               size_t nodeBudget) {
+                                          int sceneIndex,
+                                          smvk::ResourceManager& ctx,
+                                          smvk::OverlayVfs& contentVfs,
+                                          tour::TextureStreamer* sceneStreamer,
+                                          app::ProjectRuntime& session,
+                                          size_t nodeBudget) {
     // Optick: the synchronous scene-load path (startup / scene-switch
     // latency, not steady frame cost) — stage scopes below.
     SMVK_PROFILE_IO("PakWorld_Load");
@@ -312,7 +311,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
             auto world = tour::MakeProcess<tour::World>();
             world->ConfigureSceneNodeBudget(nodeBudget);
             std::string terrErr;
-            if (!world->LoadTerrainFromPak(reader, terrErr)) {
+            if (!world->LoadTerrainFromPak(reader, terrErr, pre.image)) {
                 std::cerr << "[App] terrain harvest failed: " << terrErr << "\n";
                 return nullptr;
             }
@@ -347,8 +346,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     std::string wmErr;
     const std::optional<tour::WorldManifestView> manifestOpt =
         tour::ReadWorldManifest(reader, &wmErr);
-    const tour::WorldManifestView manifest =
-        manifestOpt.value_or(tour::WorldManifestView{});
+    const tour::WorldManifestView manifest = manifestOpt.value_or(tour::WorldManifestView{});
     std::cerr << "[App] world manifest: " << manifest.sceneCount << " scene(s)"
               << (wmErr.empty() ? "" : " (" + wmErr + ")") << "\n";
     {
@@ -421,13 +419,13 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
 }
 
 tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
-                                                   size_t entryPakIndex,
-                                                   const std::string& entrySceneName,
-                                                   smvk::ResourceManager& ctx,
-                                                   smvk::OverlayVfs& contentVfs,
-                                                   tour::TextureStreamer* sceneStreamer,
-                                                   app::ProjectRuntime* session,
-                                                   size_t nodeBudget) {
+                                              size_t entryPakIndex,
+                                              const std::string& entrySceneName,
+                                              smvk::ResourceManager& ctx,
+                                              smvk::OverlayVfs& contentVfs,
+                                              tour::TextureStreamer* sceneStreamer,
+                                              app::ProjectRuntime* session,
+                                              size_t nodeBudget) {
     SMVK_PROFILE_IO("ProjectWorld_Load");
     // EVERY listed pak must have preloaded clean — one missing or
     // corrupt archive fails the launch, NAMED, before anything loads
@@ -533,8 +531,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     std::string wmErr;
     const std::optional<tour::WorldManifestView> manifestOpt =
         tour::ReadWorldManifest(reader, &wmErr);
-    const tour::WorldManifestView manifest =
-        manifestOpt.value_or(tour::WorldManifestView{});
+    const tour::WorldManifestView manifest = manifestOpt.value_or(tour::WorldManifestView{});
     std::cerr << "[App] project: world manifest: " << manifest.sceneCount << " scene(s)"
               << (wmErr.empty() ? "" : " (" + wmErr + ")") << "\n";
     {
@@ -565,7 +562,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
             if (r.BlobsOfKind(tour::PakAssetKind::Terrain).empty())
                 continue;
             std::string terrErr;
-            if (!world->LoadTerrainFromPak(r, terrErr)) {
+            if (!world->LoadTerrainFromPak(r, terrErr, p.image)) {
                 std::cerr << "[App] terrain harvest failed: " << terrErr << "\n";
             } else {
                 std::cerr << "[App] terrain harvested from '" << p.scenePak << "'\n";

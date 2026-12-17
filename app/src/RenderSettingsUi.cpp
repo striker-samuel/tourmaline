@@ -2532,7 +2532,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         const auto n = paint->tilesPerAxis, res = paint->tileRes;
         const auto uv = glm::clamp((p - bounds.lo) / (bounds.hi - bounds.lo), 0.f, 1.f);
         const auto ij = glm::min(glm::uvec2(uv * float(n * res)), glm::uvec2(n * res - 1));
-        const auto& tile = (*paint->tiles)[(ij.y / res) * n + ij.x / res];
+        const auto& tile = paint->Tile((ij.y / res) * n + ij.x / res);
         const size_t i = ((ij.y % res) * res + ij.x % res) * 4;
         return glm::vec3(tile[i], tile[i + 1], tile[i + 2]) / 255.f;
     };

@@ -166,12 +166,12 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         static_cast<double>(hf.meta.worldSize) / static_cast<double>(hf.meta.hTileSize)));
     if (blocksPerAxis < 1 || blocksPerAxis > tour::limits::MaxTerrainBlocksPerAxis ||
         tilesPerAxis < 1 || src.masks.size() != size_t(blocksPerAxis) * size_t(blocksPerAxis) ||
-        !std::all_of(
-            src.masks.begin(),
-            src.masks.end(),
-            [](const auto& tile) {
-                return tile.size() == size_t(kMaskTileRes) * kMaskTileRes * 4;
-            })) {
+        (!src.maskPages && !std::all_of(
+                               src.masks.begin(),
+                               src.masks.end(),
+                               [](const auto& tile) {
+                                   return tile.size() == size_t(kMaskTileRes) * kMaskTileRes * 4;
+                               }))) {
         std::fprintf(stderr, "[terrain] no valid terrain source (empty or broken harvest)\n");
         return false;
     }
@@ -184,6 +184,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 
     MaskSet masks;
     masks.tiles = &src.masks;
+    masks.pages = src.maskPages;
     masks.tilesPerAxis = blocksPerAxis;
     masks.res = kMaskTileRes;
 
@@ -259,9 +260,10 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     this->atlasRes = atlasRes;
     std::vector<uint16_t> atlasPixels;
     atlasPixels.resize(size_t(atlasRes) * size_t(atlasRes));
-    const auto copyTiles = [&](const auto& tiles) {
-        for (size_t i = 0; i < tiles.size(); ++i) {
-            const auto& px = tiles[i];
+    const auto copyTiles = [&](const auto& tiles, const auto& pages) {
+        for (size_t i = 0; i < hf.tiles.size(); ++i) {
+            const auto lease = pages ? pages->Read(i) : tour::TerrainTileCache::Lease{};
+            const auto& px = lease ? *lease : tiles[i];
             if (px.empty())
                 continue;
             if (px.size() != size_t(hRes) * hRes * 4)
@@ -278,7 +280,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         }
         return true;
     };
-    if (!copyTiles(hf.tiles))
+    if (!copyTiles(hf.tiles, hf.pages))
         return false;
     {
         ImageCreateInfo ci;
@@ -295,8 +297,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         }
         atlasSlot = ctx.GetTextureBindlessIndex(heightAtlas);
         shadowHeightSlot = atlasSlot;
-        if (!src.occlusionTiles.empty()) {
-            if (!copyTiles(src.occlusionTiles)) {
+        if (src.shadowPages || !src.occlusionTiles.empty()) {
+            if (!copyTiles(src.occlusionTiles, src.shadowPages)) {
                 Destroy();
                 return false;
             }

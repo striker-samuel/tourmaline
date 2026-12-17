@@ -109,6 +109,48 @@ int main() {
     }
     using namespace smvk::terrain;
 
+    {
+        using Cache = tour::TerrainTileCache;
+        int loads = 0;
+        Cache cache(3, 4, 8, [&](size_t i) {
+            ++loads;
+            return Cache::Bytes(4, uint8_t(i));
+        });
+        auto held = cache.Read(0);
+        cache.Read(1);
+        cache.Read(0);
+        cache.Read(2);
+        auto hit = cache.Read(0);
+        Check(cache.Capacity() == 2 && loads == 3 && held == hit, "pages.lru-hot");
+        cache.Read(1);
+        cache.Read(2);
+        Check(held != cache.Read(0) && held->at(0) == 0, "pages.evicted-reader-pinned");
+        bool rejected = false;
+        try {
+            Cache(1, 4, 4, [](size_t) { return Cache::Bytes(3); }).Read(0);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected, "pages.bad-length");
+        auto hf = FlatField(8, 0.3f);
+        hf.tiles[1][0] = 235;
+        auto paged = hf;
+        paged.tiles.assign(16, {});
+        paged.pages = std::make_shared<Cache>(16, 256, 256, [hf](size_t i) { return hf.tiles[i]; });
+        auto masks = CheckerMasks();
+        const auto* tiles = masks.tiles;
+        auto streamed = masks;
+        streamed.pages =
+            std::make_shared<Cache>(256, 256, 256, [tiles](size_t i) { return tiles->at(i); });
+        for (float x : {-2048.f, -1024.1f, -1024.f, -1023.9f, 2048.f}) {
+            Check(Near(SampleHeight(hf, x, -1984), SampleHeight(paged, x, -1984)),
+                  "pages.height-border");
+            Check(SampleMaskBytes(masks, hf.meta, 4096, x, 0) ==
+                      SampleMaskBytes(streamed, hf.meta, 4096, x, 0),
+                  "pages.mask-border");
+        }
+    }
+
     // A single main view drives Main, depth and Hi-Z. A submerged block
     // outside the frustum can still contribute its independently tested water.
     {

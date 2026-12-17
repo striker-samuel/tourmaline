@@ -75,7 +75,7 @@ WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
                                       &err,
                                       sceneIndex,
                                       streamer,
-                                      std::move(imagePin),
+                                      imagePin,
                                       externalTexture,
                                       m_hierarchy.nodeSlotBudget);
     if (!cluster)
@@ -85,7 +85,7 @@ WorldPage& World::LoadPageFromPak(ResourceManager& ctx,
     // Terrain rides the pak independent of scenes: harvest non-fatally
     // (a broken height tile must never fail the scene load).
     std::string terrErr;
-    if (!LoadTerrainFromPak(reader, terrErr))
+    if (!terrainSource.hasTerrain && !LoadTerrainFromPak(reader, terrErr, std::move(imagePin)))
         std::cerr << "[World] terrain harvest skipped: " << terrErr << "\n";
     return ref;
 }
@@ -122,7 +122,9 @@ void World::LoadBakedPlacements(const PakReader& reader) {
     }
 }
 
-bool World::LoadTerrainFromPak(const PakReader& reader, std::string& err) {
+bool World::LoadTerrainFromPak(const PakReader& reader,
+                               std::string& err,
+                               std::shared_ptr<const PakImage> imagePin) {
     terrainSource = TerrainSource{};
     auto blobs = reader.BlobsOfKind(PakAssetKind::Terrain);
     if (blobs.empty())
@@ -170,6 +172,61 @@ bool World::LoadTerrainFromPak(const PakReader& reader, std::string& err) {
     terrain::TerrainHField hf;
     hf.meta = meta;
     hf.tiles.resize(size_t(nH) * size_t(nH));
+    constexpr size_t MiB = 1024 * 1024;
+    const size_t heightBytes = size_t(meta.hRes) * meta.hRes * 4;
+    constexpr size_t maskBytes = size_t(terrain::kMaskTileRes) * terrain::kMaskTileRes * 4;
+    // The host has already mapped this exact image. Use the same positional
+    // uncached page reader as the pak pager without reopening a mutable path.
+    if (imagePin && imagePin->data() == reader.ImageData() && heightBytes <= 16 * MiB) {
+        auto opened = PakReader::Open({imagePin->data(), imagePin->size()}, err);
+        if (!opened)
+            return false;
+        auto source = std::make_shared<PakReader>(std::move(*opened));
+        auto pages = [&](uint32_t n, size_t bytes, size_t budget, auto name) {
+            return std::make_shared<TerrainTileCache>(
+                size_t(n) * n, bytes, budget, [source, imagePin, n, name](size_t i) {
+                    const auto path = name(uint32_t(i % n), uint32_t(i / n));
+                    const auto* e = source->Find(PakAssetKind::Terrain, path);
+                    if (!e)
+                        throw std::runtime_error("missing " + path);
+                    return source->PayloadCopyUncached(*e);
+                });
+        };
+        hf.pages = pages(nH, heightBytes, 32 * MiB, terrain::HTileBlobPath);
+        auto masks = pages(nS, maskBytes, 16 * MiB, terrain::STileBlobPath);
+        if (hasOcclusion)
+            terrainSource.shadowPages =
+                pages(nH, heightBytes, 16 * MiB, [](uint32_t x, uint32_t z) {
+                    return "terrain/occlusion/" + terrain::HTileName(x, z);
+                });
+        // Preserve the loader's malformed-page rejection. Never retain all
+        // decompressed pages just to check the contract.
+        try {
+            bool distinctShadow = false;
+            for (size_t i = 0; i < hf.tiles.size(); ++i) {
+                const auto ground = hf.pages->Read(i);
+                if (hasOcclusion && *terrainSource.shadowPages->Read(i) != *ground)
+                    distinctShadow = true;
+            }
+            if (!distinctShadow)
+                terrainSource.shadowPages.reset();
+            for (size_t i = 0; i < size_t(nS) * nS; ++i)
+                masks->Read(i);
+        } catch (const std::exception& e) {
+            err = e.what();
+            return false;
+        }
+        terrainSource.hfield = std::move(hf);
+        terrainSource.masks.resize(size_t(nS) * nS);
+        terrainSource.maskPages = std::move(masks);
+        terrainSource.hasTerrain = true;
+        std::fprintf(stderr,
+                     "[World] paged terrain: %u heights, %u masks, cache limits 32/16/16 MiB "
+                     "(height/mask/shadow)\n",
+                     nH * nH,
+                     nS * nS);
+        return true;
+    }
     for (uint32_t tz = 0; tz < nH; ++tz) {
         for (uint32_t tx = 0; tx < nH; ++tx) {
             const PakTocEntry* found =

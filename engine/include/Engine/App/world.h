@@ -37,16 +37,13 @@ namespace tour {
 
 class TextureStreamer;
 
-// Tiled-terrain source payload (CPU side): harvested from a pak's
-// Terrain blobs by LoadTerrainFromPak. The renderer bakes G-blocks
-// from hfield (+ mask R into vertex color) at terrain build; masks
-// are NOT kept resident past the bake in v1 (GPU mask textures land
-// with the atlas in phase 4). Empty (hasTerrain=false) = no terrain.
+// Mapped worlds page verified terrain tiles. Memory-only readers without
+// a lifetime pin retain the standalone, owning vectors.
 struct TerrainSource {
     smvk::terrain::TerrainHField hfield{};
-    // 256 S-tiles of 256x256 RGBA8, row-major (tz*16+tx) test masks.
-    // Present only between harvest and the terrain bake.
     std::vector<std::vector<uint8_t>> masks{};
+    std::shared_ptr<const TerrainTileCache> maskPages{};
+    std::shared_ptr<const TerrainTileCache> shadowPages{};
     // Optional packed conservative max-Y pyramid from the cook.
     std::vector<uint8_t> occlusionPyramid{};
     // Sparse overrides for the shadow ray's full-resolution height samples.
@@ -740,7 +737,9 @@ struct World {
     // into terrainSource (byte copies; the reader may die after). Also
     // called by LoadPageFromPak (non-fatal: scene loads even when
     // terrain is broken). False with err set on malformed terrain.
-    bool LoadTerrainFromPak(const tour::PakReader& reader, std::string& err);
+    bool LoadTerrainFromPak(const tour::PakReader& reader,
+                            std::string& err,
+                            std::shared_ptr<const tour::PakImage> imagePin = {});
     // The world's DYNAMIC cluster (see WorldPage::isDynamic): the
     // dedicated home for runtime-created entities (editor-created
     // lights/cameras, app demo content, later decals/particles).
