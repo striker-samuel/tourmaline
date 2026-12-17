@@ -82,6 +82,32 @@ void TestTopoSortSelfEdges() {
                 return false;
         return true;
     };
+    // All combinations of skipped HDR stages. Each emitted stage must
+    // read the previous writer, even across a separate planar composite.
+    {
+        using View = smvk::LogicalImageViewHandle;
+        const View views[]{View::Mint(1), View::Mint(2), View::Mint(3), View::Mint(4)};
+        bool distinct = true, ordered = true;
+        for (unsigned mask = 0; mask < 512; ++mask) {
+            std::vector<PassUsage> chain;
+            unsigned src = 2; // Main
+            for (unsigned stage = 0; stage < 9; ++stage) {
+                if (!(mask & (1u << stage)))
+                    continue;
+                unsigned dst = stage == 4 ? 3 : tour::PostHdrPair::Next(views[src], views[0]);
+                distinct &= dst != src && (stage == 4 || dst < 2);
+                auto& pass = chain.emplace_back();
+                pass.images.emplace_back(smvk::ImageHandle::Mint(src + 1), imgRead);
+                pass.images.emplace_back(smvk::ImageHandle::Mint(dst + 1), imgWrite);
+                src = dst;
+            }
+            smvk::TopoSortScratch scratch;
+            const auto& order = smvk::TopologicalSortUsages(chain, scratch);
+            ordered &= !scratch.hadCycle && order.size() == chain.size() && orderIsIdentity(order);
+        }
+        Check(distinct, "post-hdr.never-overwrite-input");
+        Check(ordered, "post-hdr.read-before-reuse");
+    }
     // (a) the reviewer's exact scenario: buffer read + write of ONE
     // physical through two logical handles in a single pass, plus a
     // later reader (the pass-0 write must order before the pass-1

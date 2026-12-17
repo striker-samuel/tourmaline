@@ -28,6 +28,7 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
@@ -254,11 +255,7 @@ struct VolumetricFog {
     // The FULL-resolution composite output (the same 1:1 HDR target the
     // old combined pass wrote - exposure/DLSS/tonemap downstream are
     // untouched, the whole point of the split).
-    Holder<ImageHandle> image;
-    Holder<ImageViewHandle> view;
-    Holder<BindlessImageHandle> bindless;
-    uint32_t bindlessIndex = UINT32_MAX;
-    LogicalImageViewHandle logicalView{};
+    ::tour::PostHdrOutput postHdr;
     Extent2D extent{0, 0};       // output extent (== renderExtent, divisor is 1)
     Extent2D renderExtent{0, 0}; // full-res reference (drift detection)
     Format format = Format::RGBA16_Float;
@@ -299,7 +296,7 @@ struct VolumetricFog {
     }
 
     [[nodiscard]] bool TargetValid() const {
-        return !image.empty() && !logicalView.empty() && !fogImage.empty() && !fogLogical.empty() &&
+        return postHdr.Valid() && !fogImage.empty() && !fogLogical.empty() &&
                !fogDepthImage.empty() && !fogDepthLogical.empty();
     }
     [[nodiscard]] bool ShadersValid() const {
@@ -311,10 +308,10 @@ struct VolumetricFog {
     }
 
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return logicalView;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     static Extent2D OutputExtentFor(Extent2D render, uint32_t divisor) {
@@ -500,58 +497,10 @@ struct VolumetricFog {
             fogDepthLogical = newDepthLogical;
         }
 
-        // ---- The full-resolution composite output (the SAME 1:1 target
-        // the old combined pass wrote - downstream untouched). ----
-        ImageCreateInfo ci{};
-        ci.extent = {out.width, out.height, 1};
-        ci.format = d.format;
-        // TransferSrc: debug stage dumps (TOURMALINE_SSR_DUMP) — armed dumps
-        // only (DownloadDataFromImage needs it on the source image).
-        ci.usage = ImageUsage::ColorAttachment | ImageUsage::Sampled;
-        if (DebugImageDumpArmed())
-            ci.usage |= ImageUsage::TransferSrc;
-        ci.mipLevels = 1;
-        ci.arrayLayers = 1;
-        ci.name = d.name;
-
-        Holder<ImageHandle> newImage = ctx.CreateImage(ci, nullptr);
-        if (newImage.empty()) {
+        if (!postHdr.Ensure(ctx, rg, out, {d.format, d.name, d.viewName, d.logicalName})) {
             DestroyFogTargets(rg);
             return false;
         }
-
-        ImageViewCreateInfo vci{};
-        vci.viewType = ImageViewType::View2D;
-        vci.format = Format::Undefined; // inherit
-        vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
-        vci.name = d.viewName;
-
-        Holder<ImageViewHandle> newView = ctx.CreateImageView(newImage, vci);
-        if (newView.empty()) {
-            DestroyFogTargets(rg);
-            return false;
-        }
-
-        Holder<BindlessImageHandle> newBindless =
-            ctx.CreateBindlessImage(newView, ImageLayout::ShaderReadOnlyOptimal);
-        if (newBindless.empty()) {
-            DestroyFogTargets(rg);
-            return false;
-        }
-        const uint32_t newBindlessIndex = ctx.GetBindlessIndex(newBindless);
-
-        LogicalImageViewHandle newLogical =
-            rg.AddExternalImageView(newView, d.format, d.logicalName);
-        if (newLogical.empty()) {
-            DestroyFogTargets(rg);
-            return false;
-        }
-
-        image = std::move(newImage);
-        view = std::move(newView);
-        bindless = std::move(newBindless);
-        bindlessIndex = newBindlessIndex;
-        logicalView = newLogical;
         extent = out;
         halfExtent = half;
         renderExtent = renderExtentIn;
@@ -585,13 +534,7 @@ struct VolumetricFog {
     }
 
     void DestroyTarget(RenderGraph& rg) {
-        if (!logicalView.empty())
-            rg.FreeImageView(logicalView);
-        logicalView = {};
-        bindlessIndex = UINT32_MAX;
-        bindless = {};
-        view = {};
-        image = {};
+        postHdr.Destroy(rg);
         extent = {0, 0};
         renderExtent = {0, 0};
         DestroyFogTargets(rg);
@@ -729,6 +672,7 @@ struct VolumetricFog {
                                   float terrainRange = 0) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
         assert(extent.width != 0 && extent.height != 0);
@@ -870,7 +814,9 @@ struct VolumetricFog {
             cpass.SetOffset(0, 0)
                 .SetExtent(extent)
                 .SetInputImages({hdrView, depthView, fogLogical, fogDepthLogical})
-                .SetColor({logicalView}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+                .SetColor({postHdr.Current().logicalView},
+                          AttachmentLoadOp::DontCare,
+                          AttachmentStoreOp::Store);
             Frame<VolumetricCompositePush>& frame =
                 rg.PassFrameData<Frame<VolumetricCompositePush>>(cpass);
             frame.program = const_cast<ShaderProgram*>(&compositeProgram);

@@ -116,6 +116,7 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
@@ -585,14 +586,8 @@ struct ScreenSpaceReflections {
     CBuf indirectArgs;
     CBuf radiance;
     CBuf receiverData;
-    // Full-res composite output (base HDR + upsampled reflection). These
-    // keep the historic field names so downstream code (DLSS color input,
-    // status UI) is untouched.
-    Holder<ImageHandle> image;
-    Holder<ImageViewHandle> view;
-    Holder<BindlessImageHandle> bindless;
-    uint32_t bindlessIndex = UINT32_MAX;
-    LogicalImageViewHandle logicalView{};
+    // Full-res composite (base HDR + upsampled reflection).
+    ::tour::PostHdrOutput postHdr;
     Extent2D extent{0, 0};     // full-res composite extent (= depth/HDR extent)
     Extent2D halfExtent{0, 0}; // max(1, full / 2) per axis
     Format format = Format::RGBA16_Float;
@@ -718,7 +713,7 @@ struct ScreenSpaceReflections {
         return raw.Valid() && blurred.Valid() && blurTemp.Valid() && gbuffer.Valid() &&
                gbuffer2.Valid() && history[0].Valid() && history[1].Valid() && prevDepth.Valid() &&
                rayList.Valid() && rayCounter.Valid() && indirectArgs.Valid() && radiance.Valid() &&
-               receiverData.Valid() && !image.empty() && !logicalView.empty();
+               receiverData.Valid() && postHdr.Valid();
     }
     [[nodiscard]] bool ShadersValid() const {
         return classifyProgram.shaderCount != 0 && indirectProgram.shaderCount != 0 &&
@@ -739,10 +734,10 @@ struct ScreenSpaceReflections {
     }
 
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return logicalView;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     // Half extent, the CEIL form (n+1)/2 (the odd-extent column/row fix
@@ -1034,48 +1029,8 @@ struct ScreenSpaceReflections {
             return false;
         DestroyTarget(rg);
 
-        ImageCreateInfo ci{};
-        ci.extent = {targetExtent.width, targetExtent.height, 1};
-        ci.format = d.format;
-        // TransferSrc: debug stage dumps (TOURMALINE_SSR_DUMP) — armed dumps
-        // only (DownloadDataFromImage needs it on the source image).
-        ci.usage = ImageUsage::ColorAttachment | ImageUsage::Sampled;
-        if (DebugImageDumpArmed())
-            ci.usage |= ImageUsage::TransferSrc;
-        ci.mipLevels = 1;
-        ci.arrayLayers = 1;
-        ci.name = d.name;
-
-        Holder<ImageHandle> newImage = ctx.CreateImage(ci, nullptr);
-        if (newImage.empty())
+        if (!postHdr.Ensure(ctx, rg, targetExtent, {d.format, d.name, d.viewName, d.logicalName}))
             return false;
-
-        ImageViewCreateInfo vci{};
-        vci.viewType = ImageViewType::View2D;
-        vci.format = Format::Undefined; // inherit
-        vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
-        vci.name = d.viewName;
-
-        Holder<ImageViewHandle> newView = ctx.CreateImageView(newImage, vci);
-        if (newView.empty())
-            return false;
-
-        Holder<BindlessImageHandle> newBindless =
-            ctx.CreateBindlessImage(newView, ImageLayout::ShaderReadOnlyOptimal);
-        if (newBindless.empty())
-            return false;
-        const uint32_t newBindlessIndex = ctx.GetBindlessIndex(newBindless);
-
-        LogicalImageViewHandle newLogical =
-            rg.AddExternalImageView(newView, d.format, d.logicalName);
-        if (newLogical.empty())
-            return false;
-
-        image = std::move(newImage);
-        view = std::move(newView);
-        bindless = std::move(newBindless);
-        bindlessIndex = newBindlessIndex;
-        logicalView = newLogical;
         extent = targetExtent;
         format = d.format;
         ctx.GetOrCreateSampler(SamplerCreateInfo{});
@@ -1083,13 +1038,7 @@ struct ScreenSpaceReflections {
     }
 
     void DestroyTarget(RenderGraph& rg) {
-        if (!logicalView.empty())
-            rg.FreeImageView(logicalView);
-        logicalView = {};
-        bindlessIndex = UINT32_MAX;
-        bindless = {};
-        view = {};
-        image = {};
+        postHdr.Destroy(rg);
         extent = {0, 0};
     }
 
@@ -1613,6 +1562,7 @@ struct ScreenSpaceReflections {
                       uint32_t frameIndex = 0) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
         assert(extent.width != 0 && extent.height != 0);
@@ -1866,8 +1816,9 @@ struct ScreenSpaceReflections {
                 .SetExtent(extent)
                 .SetInputImages(composeInputs)
                 .SetColor(contribDbgOn
-                              ? std::vector<LogicalImageViewHandle>{logicalView, contrib.logical}
-                              : std::vector<LogicalImageViewHandle>{logicalView},
+                              ? std::vector<LogicalImageViewHandle>{postHdr.Current().logicalView,
+                                                                    contrib.logical}
+                              : std::vector<LogicalImageViewHandle>{postHdr.Current().logicalView},
                           AttachmentLoadOp::DontCare,
                           AttachmentStoreOp::Store);
             {
@@ -1949,6 +1900,7 @@ struct ScreenSpaceReflections {
                               uint32_t frameIndex = 0) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(!motionView.empty() && motionBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
@@ -2265,8 +2217,9 @@ struct ScreenSpaceReflections {
                 .SetExtent(extent)
                 .SetInputImages(composeInputs)
                 .SetColor(contribDbgOn
-                              ? std::vector<LogicalImageViewHandle>{logicalView, contrib.logical}
-                              : std::vector<LogicalImageViewHandle>{logicalView},
+                              ? std::vector<LogicalImageViewHandle>{postHdr.Current().logicalView,
+                                                                    contrib.logical}
+                              : std::vector<LogicalImageViewHandle>{postHdr.Current().logicalView},
                           AttachmentLoadOp::DontCare,
                           AttachmentStoreOp::Store);
             {

@@ -46,8 +46,9 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gfx_types.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -496,7 +497,7 @@ struct Ssgi {
     Target aoTerm;     // FULL-res RGBA16F: Main's MRT export (pre-AO ambient)
     Target aoTermMsaa; // FULL-res 2x RGBA16F: Main's MSAA twin (resolve -> aoTerm). LAZY (see
                        // EnsureMsaaTerm).
-    Target composed;   // FULL-res RGBA16F: the AO-applied scene HDR (compose output)
+    ::tour::PostHdrOutput postHdr; // FULL-res RGBA16F: the AO-applied scene HDR (compose output)
     // Env-spec export family (the SSR replacement contract, see the desc
     // names above + ssao_compose.frag.hlsl): Main's THIRD MRT (the
     // env-specular slice as it sits in aoTerm) + the compose's aoEff-
@@ -597,8 +598,7 @@ struct Ssgi {
         cmd.PushConstants(0, sizeof(push), &push, ShaderStage::Compute);
         cmd.Dispatch(f.groupX, f.groupY, 1);
     }
-    template <typename Push>
-    struct RenderFrame {
+    template <typename Push> struct RenderFrame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -623,7 +623,7 @@ struct Ssgi {
         // WorldRenderer's useMsaa + MsaaTermValid). Requiring it here
         // would kill the whole SSGI chain in every non-MSAA mode once
         // the twin went lazy.
-        return raw.Valid() && blurred.Valid() && aoTerm.Valid() && composed.Valid();
+        return raw.Valid() && blurred.Valid() && aoTerm.Valid() && postHdr.Valid();
     }
     [[nodiscard]] bool ShadersValid() const {
         return ssaoRawProgram.shaderCount != 0 && saoRawProgram.shaderCount != 0 &&
@@ -638,10 +638,10 @@ struct Ssgi {
     // Consumer output: the AO-applied FULL-res HDR (safe to sample from any
     // later pass; the scene HDR chain pointer moves here when the AO chain ran).
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return composed.logical;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return composed.bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     // Half extent, the CEIL form (n+1)/2: floor division dropped the
@@ -858,7 +858,7 @@ struct Ssgi {
             return false;
         DestroyTargets(rg);
         const Extent2D half = HalfExtentFor(full);
-        Target newRaw, newBlur, newTerm, newComposed;
+        Target newRaw, newBlur, newTerm;
         Target newEnvSpec, newEnvSpecComposed;
         if (!CreateTarget(ctx, rg, half, d.aoFormat, d.aoRawName, newRaw))
             return false;
@@ -874,7 +874,8 @@ struct Ssgi {
         // aoTermMsaa is NOT created here: it is the LAZY twin (see
         // EnsureMsaaTerm) — the WorldRenderer lifecycle owns it, so
         // non-MSAA modes never carry its ~34 MiB.
-        if (!CreateTarget(ctx, rg, full, d.hdrFormat, d.composedName, newComposed)) {
+        if (!postHdr.Ensure(
+                ctx, rg, full, {d.hdrFormat, d.composedName, d.composedName, d.composedName})) {
             DestroyTarget(rg, newRaw);
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newTerm);
@@ -888,14 +889,14 @@ struct Ssgi {
             DestroyTarget(rg, newRaw);
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newTerm);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             return false;
         }
         if (!CreateTarget(ctx, rg, full, d.hdrFormat, d.envSpecComposedName, newEnvSpecComposed)) {
             DestroyTarget(rg, newRaw);
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newTerm);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             DestroyTarget(rg, newEnvSpec);
             return false;
         }
@@ -906,7 +907,7 @@ struct Ssgi {
             DestroyTarget(rg, newRaw);
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newTerm);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             DestroyTarget(rg, newEnvSpec);
             DestroyTarget(rg, newEnvSpecComposed);
             return false;
@@ -914,7 +915,6 @@ struct Ssgi {
         raw = std::move(newRaw);
         blurred = std::move(newBlur);
         aoTerm = std::move(newTerm);
-        composed = std::move(newComposed);
         envSpec = std::move(newEnvSpec);
         envSpecComposed = std::move(newEnvSpecComposed);
         diffuseAmbient = std::move(newDiffuseAmbient);
@@ -931,7 +931,7 @@ struct Ssgi {
         DestroyTarget(rg, blurred);
         DestroyTarget(rg, aoTerm);
         DestroyMsaaTerm(rg);
-        DestroyTarget(rg, composed);
+        postHdr.Destroy(rg);
         DestroyTarget(rg, envSpec);
         DestroyMsaaEnvSpec(rg);
         DestroyTarget(rg, envSpecComposed);
@@ -1054,6 +1054,7 @@ struct Ssgi {
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(hzb.Valid());
         assert(hzb.Mip1Stride() != 0);
 
@@ -1188,7 +1189,7 @@ struct Ssgi {
                 // the unwritten outputs undefined, exactly the envSpec
                 // pattern).
                 std::vector<LogicalImageViewHandle> composeColors;
-                composeColors.push_back(composed.logical);
+                composeColors.push_back(postHdr.Current().logicalView);
                 if (envSpecOn)
                     composeColors.push_back(envSpecOutView.empty() ? envSpecComposed.logical
                                                                    : envSpecOutView);

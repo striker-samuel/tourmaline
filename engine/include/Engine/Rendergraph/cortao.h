@@ -14,6 +14,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/CORTAOParameters.h>
 #include <Engine/Rendergraph/cortao_occluder_lut.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Utils/shader_library.h>
@@ -154,11 +155,7 @@ struct Cortao {
 
     // Composed HDR (the compose output): full-res RGBA16F, ping-pong with the
     // scene HDR.
-    Holder<ImageHandle> composedImage;
-    Holder<ImageViewHandle> composedView;
-    Holder<BindlessImageHandle> composedBindless;
-    uint32_t composedIndex = UINT32_MAX;
-    LogicalImageViewHandle composedLogical{};
+    ::tour::PostHdrOutput postHdr;
 
     uint32_t nearestBorderSampler = 0;
     uint32_t nearestClampSampler = 0;
@@ -230,12 +227,7 @@ struct Cortao {
         occlusionFilteredView.reset();
         occlusionFilteredBindless.reset();
         occlusionFilteredIndex = UINT32_MAX;
-        if (!composedLogical.empty())
-            rg.FreeImageView(composedLogical);
-        composedLogical = {};
-        composedView.reset();
-        composedBindless.reset();
-        composedIndex = UINT32_MAX;
+        postHdr.Destroy(rg);
     }
 
     bool EnsurePackedData(ResourceManager& ctx, RenderGraph& rg, const CortaoDesc& d) {
@@ -359,13 +351,11 @@ struct Cortao {
             return true;
         try {
             if (prepassModule.empty())
-                prepassModule =
-                    ctx.CreateShaderModule(tour::Read(kPrepassCsPath), "cortaoPrepass");
+                prepassModule = ctx.CreateShaderModule(tour::Read(kPrepassCsPath), "cortaoPrepass");
             if (mainModule.empty())
                 mainModule = ctx.CreateShaderModule(tour::Read(kMainCsPath), "cortaoMain");
             if (filterModule.empty())
-                filterModule =
-                    ctx.CreateShaderModule(tour::Read(kFilterCsPath), "cortaoFilter");
+                filterModule = ctx.CreateShaderModule(tour::Read(kFilterCsPath), "cortaoFilter");
         } catch (...) {
             return false;
         }
@@ -395,32 +385,13 @@ struct Cortao {
     }
 
     bool EnsureComposed(ResourceManager& ctx, RenderGraph& rg) {
-        if (!composedImage.empty() && composedIndex != UINT32_MAX)
-            return true;
-        ImageCreateInfo ci{};
-        ci.extent = {extent.width, extent.height, 1};
-        ci.format = Format::RGBA16_Float;
-        ci.usage = ImageUsage::Sampled | ImageUsage::ColorAttachment;
-        ci.mipLevels = 1;
-        ci.arrayLayers = 1;
-        ci.name = "cortaoComposed";
-        composedImage = ctx.CreateImage(ci, nullptr);
-        if (composedImage.empty())
-            return false;
-        ImageViewCreateInfo vci{};
-        vci.viewType = ImageViewType::View2D;
-        vci.format = Format::Undefined;
-        vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
-        vci.name = "cortaoComposedView";
-        composedView = ctx.CreateImageView(composedImage, vci);
-        composedBindless =
-            ctx.CreateBindlessImage(composedView, ImageLayout::ShaderReadOnlyOptimal);
-        if (composedBindless.empty())
-            return false;
-        composedIndex = ctx.GetBindlessIndex(composedBindless);
-        composedLogical =
-            rg.AddExternalImageView(composedView, Format::RGBA16_Float, "cortaoComposedLogical");
-        return true;
+        return postHdr.Ensure(ctx,
+                              rg,
+                              extent,
+                              {Format::RGBA16_Float,
+                               "cortaoComposed",
+                               "cortaoComposedView",
+                               "cortaoComposedLogical"});
     }
 
     bool EnsureComposeShader(ResourceManager& ctx) {
@@ -428,11 +399,11 @@ struct Cortao {
             return true;
         try {
             if (composeVsModule.empty())
-                composeVsModule = ctx.CreateShaderModule(tour::Read(kComposeVsPath),
-                                                         "cortaoComposeVert");
+                composeVsModule =
+                    ctx.CreateShaderModule(tour::Read(kComposeVsPath), "cortaoComposeVert");
             if (composePsModule.empty())
-                composePsModule = ctx.CreateShaderModule(tour::Read(kComposePsPath),
-                                                         "cortaoComposeFrag");
+                composePsModule =
+                    ctx.CreateShaderModule(tour::Read(kComposePsPath), "cortaoComposeFrag");
         } catch (...) {
             return false;
         }
@@ -603,9 +574,10 @@ struct Cortao {
                         LogicalImageViewHandle aoTermView,
                         uint32_t aoTermBindless,
                         float intensity) {
-        if (composeProgram.shaderCount == 0 || composedLogical.empty() || hdrView.empty() ||
+        if (composeProgram.shaderCount == 0 || !postHdr.Valid() || hdrView.empty() ||
             occlusionFilteredIndex == UINT32_MAX)
             return false;
+        postHdr.Select(hdrView);
         RenderPass& pass = rg.AddPass("CortaoCompose");
         // The filtered occlusion is a STORAGE image read in GENERAL layout
         // (the filter wrote it through the storage binding); hint it BEFORE
@@ -619,7 +591,8 @@ struct Cortao {
         if (!aoTermView.empty())
             inputs.push_back(aoTermView);
         pass.SetOffset(0, 0).SetExtent(extent).SetInputImages(inputs);
-        pass.SetColor({composedLogical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+        pass.SetColor(
+            {postHdr.Current().logicalView}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
         CortaoComposePush push{};
         push.occlusionIndex = occlusionFilteredIndex;
         push.aoTermIndex = aoTermBindless;
@@ -633,18 +606,17 @@ struct Cortao {
     }
 
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return composedLogical;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return composedIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     [[nodiscard]] bool Valid() const {
         return packedIndex != UINT32_MAX && occluderLutIndex != UINT32_MAX &&
                occlusionRawIndex != UINT32_MAX && occlusionFilteredIndex != UINT32_MAX &&
                prepassProgram.shaderCount != 0 && mainProgram.shaderCount != 0 &&
-               filterProgram.shaderCount != 0 && composeProgram.shaderCount != 0 &&
-               !composedLogical.empty();
+               filterProgram.shaderCount != 0 && composeProgram.shaderCount != 0 && postHdr.Valid();
     }
 };
 

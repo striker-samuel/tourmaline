@@ -43,8 +43,9 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -130,11 +131,7 @@ inline constexpr const char* kMotionBlurTileDilateCsPath =
 
 struct MotionBlur {
     // Blurred HDR output (same extent/format as the HDR target).
-    Holder<ImageHandle> image;
-    Holder<ImageViewHandle> view;
-    Holder<BindlessImageHandle> bindless;
-    uint32_t bindlessIndex = UINT32_MAX;
-    LogicalImageViewHandle logicalView{};
+    ::tour::PostHdrOutput postHdr;
     Extent2D extent{0, 0};
     Format format = Format::RGBA16_Float;
 
@@ -208,7 +205,7 @@ struct MotionBlur {
     }
 
     [[nodiscard]] bool TargetValid() const {
-        return !image.empty() && !logicalView.empty();
+        return postHdr.Valid();
     }
     [[nodiscard]] bool TileTargetsValid() const {
         return !tileMaxImage.empty() && !tileMaxLogical.empty() && !tileVelImage.empty() &&
@@ -229,10 +226,10 @@ struct MotionBlur {
     }
 
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return logicalView;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     bool EnsureShaders(ResourceManager& ctx,
@@ -392,39 +389,8 @@ struct MotionBlur {
             return false;
         DestroyTarget(rg);
 
-        ImageCreateInfo ci{};
-        ci.extent = {targetExtent.width, targetExtent.height, 1};
-        ci.format = d.format;
-        ci.usage = ImageUsage::ColorAttachment | ImageUsage::Sampled;
-        ci.mipLevels = 1;
-        ci.arrayLayers = 1;
-        ci.name = d.name;
-
-        Holder<ImageHandle> newImage = ctx.CreateImage(ci, nullptr);
-        if (newImage.empty())
+        if (!postHdr.Ensure(ctx, rg, targetExtent, {d.format, d.name, d.viewName, d.logicalName}))
             return false;
-
-        ImageViewCreateInfo vci{};
-        vci.viewType = ImageViewType::View2D;
-        vci.format = Format::Undefined; // inherit
-        vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
-        vci.name = d.viewName;
-
-        Holder<ImageViewHandle> newView = ctx.CreateImageView(newImage, vci);
-        if (newView.empty())
-            return false;
-
-        Holder<BindlessImageHandle> newBindless =
-            ctx.CreateBindlessImage(newView, ImageLayout::ShaderReadOnlyOptimal);
-        if (newBindless.empty())
-            return false;
-        const uint32_t newBindlessIndex = ctx.GetBindlessIndex(newBindless);
-
-        LogicalImageViewHandle newLogical =
-            rg.AddExternalImageView(newView, d.format, d.logicalName);
-        if (newLogical.empty())
-            return false;
-
         // Tile-dilation maps (RGBA32F storage, one texel per 16px tile;
         // guaranteed storage support, same choice as the EVSM atlas).
         Extent2D newTileCount{
@@ -449,14 +415,10 @@ struct MotionBlur {
                               newTileVel)) {
             DestroyTileTarget(rg, newTileMax);
             DestroyTileTarget(rg, newTileVel);
+            postHdr.Destroy(rg);
             return false;
         }
 
-        image = std::move(newImage);
-        view = std::move(newView);
-        bindless = std::move(newBindless);
-        bindlessIndex = newBindlessIndex;
-        logicalView = newLogical;
         extent = targetExtent;
         format = d.format;
         tileMaxImage = std::move(newTileMax.image);
@@ -475,13 +437,7 @@ struct MotionBlur {
     }
 
     void DestroyTarget(RenderGraph& rg) {
-        if (!logicalView.empty())
-            rg.FreeImageView(logicalView);
-        logicalView = {};
-        bindlessIndex = UINT32_MAX;
-        bindless = {};
-        view = {};
-        image = {};
+        postHdr.Destroy(rg);
         extent = {0, 0};
         if (!tileMaxLogical.empty())
             rg.FreeImageView(tileMaxLogical);
@@ -630,6 +586,7 @@ struct MotionBlur {
                                   const char* name = nullptr) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!motionView.empty() && motionBindlessIndex != UINT32_MAX);
         assert(passExtent.width != 0 && passExtent.height != 0);
 
@@ -666,7 +623,9 @@ struct MotionBlur {
             .SetInputImages(
                 tilesOn ? std::vector<LogicalImageViewHandle>{hdrView, motionView, tileVelLogical}
                         : std::vector<LogicalImageViewHandle>{hdrView, motionView})
-            .SetColor({logicalView}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+            .SetColor({postHdr.Current().logicalView},
+                      AttachmentLoadOp::DontCare,
+                      AttachmentStoreOp::Store);
         Frame& frame = rg.PassFrameData<Frame>(pass);
         frame.program = const_cast<ShaderProgram*>(&program);
         frame.push = push;

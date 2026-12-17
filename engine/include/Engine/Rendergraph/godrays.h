@@ -42,8 +42,9 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -150,10 +151,10 @@ struct ScreenSpaceGodRays {
         }
     };
 
-    Target mask;         // QUARTER res RGBA16F: the sun occlusion mask
-    Target rays;         // 1/16 res RGBA16F: the raw radial gather
-    Target raysFiltered; // 1/16 res RGBA16F: the smoothed fog shadows
-    Target composed;     // FULL res RGBA16F: the ray-composited HDR (the output)
+    Target mask;                   // QUARTER res RGBA16F: the sun occlusion mask
+    Target rays;                   // 1/16 res RGBA16F: the raw radial gather
+    Target raysFiltered;           // 1/16 res RGBA16F: the smoothed fog shadows
+    ::tour::PostHdrOutput postHdr; // FULL res RGBA16F: the ray-composited HDR (the output)
 
     Extent2D extent{0, 0};          // full-res extent (= depth/HDR extent)
     Extent2D quarterExtent{0, 0};   // max(1, full / 4) per axis
@@ -171,8 +172,7 @@ struct ScreenSpaceGodRays {
     ShaderProgram compositeProgram{};
     GodraysDesc desc{};
 
-    template <typename Push>
-    struct Frame {
+    template <typename Push> struct Frame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -191,7 +191,7 @@ struct ScreenSpaceGodRays {
     }
 
     [[nodiscard]] bool TargetsValid() const {
-        return mask.Valid() && rays.Valid() && raysFiltered.Valid() && composed.Valid();
+        return mask.Valid() && rays.Valid() && raysFiltered.Valid() && postHdr.Valid();
     }
     [[nodiscard]] bool ShadersValid() const {
         return maskProgram.shaderCount != 0 && radialProgram.shaderCount != 0 &&
@@ -206,10 +206,10 @@ struct ScreenSpaceGodRays {
     // Consumer output: the ray-composited FULL-res HDR (the scene HDR
     // chain pointer moves here when the chain ran).
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return composed.logical;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return composed.bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     static Extent2D QuarterExtentFor(Extent2D full) {
@@ -362,7 +362,7 @@ struct ScreenSpaceGodRays {
         const Extent2D quarter = QuarterExtentFor(full);
         const Extent2D sixteenth = SixteenthExtentFor(full);
 
-        Target newMask, newRays, newRaysFiltered, newComposed;
+        Target newMask, newRays, newRaysFiltered;
         if (!CreateTarget(ctx, rg, quarter, d.format, "godraysMask", newMask))
             return false;
         if (!CreateTarget(ctx, rg, sixteenth, d.format, "godraysRays", newRays)) {
@@ -374,7 +374,10 @@ struct ScreenSpaceGodRays {
             DestroyTarget(rg, newRays);
             return false;
         }
-        if (!CreateTarget(ctx, rg, full, d.format, "godraysComposed", newComposed)) {
+        if (!postHdr.Ensure(ctx,
+                            rg,
+                            full,
+                            {d.format, "godraysComposed", "godraysComposed", "godraysComposed"})) {
             DestroyTarget(rg, newMask);
             DestroyTarget(rg, newRays);
             DestroyTarget(rg, newRaysFiltered);
@@ -383,7 +386,6 @@ struct ScreenSpaceGodRays {
         mask = std::move(newMask);
         rays = std::move(newRays);
         raysFiltered = std::move(newRaysFiltered);
-        composed = std::move(newComposed);
         extent = full;
         quarterExtent = quarter;
         sixteenthExtent = sixteenth;
@@ -405,7 +407,7 @@ struct ScreenSpaceGodRays {
         DestroyTarget(rg, mask);
         DestroyTarget(rg, rays);
         DestroyTarget(rg, raysFiltered);
-        DestroyTarget(rg, composed);
+        postHdr.Destroy(rg);
         extent = {0, 0};
         quarterExtent = {0, 0};
         sixteenthExtent = {0, 0};
@@ -461,6 +463,7 @@ struct ScreenSpaceGodRays {
                    const char* composeName = "GodraysComposite") const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
         assert(extent.width != 0 && extent.height != 0);
@@ -556,7 +559,9 @@ struct ScreenSpaceGodRays {
                 .SetExtent(extent)
                 .SetInputImages(
                     {hdrView, depthView, mask.logical, rays.logical, raysFiltered.logical})
-                .SetColor({composed.logical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+                .SetColor({postHdr.Current().logicalView},
+                          AttachmentLoadOp::DontCare,
+                          AttachmentStoreOp::Store);
             Frame<GodraysCompositePush>& frame =
                 rg.PassFrameData<Frame<GodraysCompositePush>>(pass);
             frame.program = const_cast<ShaderProgram*>(&compositeProgram);

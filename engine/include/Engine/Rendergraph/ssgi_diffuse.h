@@ -63,8 +63,9 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -308,11 +309,11 @@ struct ScreenSpaceDiffuseGi {
         }
     };
 
-    Target raw;        // half-res RGBA16F: (raw radiance, confidence)
-    Target blurred;    // half-res RGBA16F: the spatial blur of raw
-    Target history[2]; // half-res RGBA16F: temporal ping-pong (this chain's OWN
-                       // history — never shared with SSR's)
-    Target composed;   // FULL-res RGBA16F: the GI-replaced scene HDR (the output)
+    Target raw;                    // half-res RGBA16F: (raw radiance, confidence)
+    Target blurred;                // half-res RGBA16F: the spatial blur of raw
+    Target history[2];             // half-res RGBA16F: temporal ping-pong (this chain's OWN
+                                   // history — never shared with SSR's)
+    ::tour::PostHdrOutput postHdr; // FULL-res RGBA16F: the GI-replaced scene HDR (the output)
     // The temporal disocclusion test's history mirrors (written by the
     // SsgiDiffuseHistory pass at the end of every TEMPORAL record —
     // depth AND normal, the diffuse rejection's strengthening):
@@ -354,8 +355,7 @@ struct ScreenSpaceDiffuseGi {
         cmd.PushConstants(0, sizeof(SsgiDiffuseTracePush), &f.push, ShaderStage::Compute);
         cmd.Dispatch(f.gx, f.gy, 1);
     }
-    template <typename Push>
-    struct RenderFrame {
+    template <typename Push> struct RenderFrame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -376,7 +376,7 @@ struct ScreenSpaceDiffuseGi {
 
     [[nodiscard]] bool TargetsValid() const {
         return raw.Valid() && blurred.Valid() && history[0].Valid() && history[1].Valid() &&
-               composed.Valid() && prevDepth.Valid() && prevNormal.Valid() && radiance.Valid() &&
+               postHdr.Valid() && prevDepth.Valid() && prevNormal.Valid() && radiance.Valid() &&
                receiverData.Valid();
     }
     [[nodiscard]] bool ShadersValid() const {
@@ -394,10 +394,10 @@ struct ScreenSpaceDiffuseGi {
     // Consumer output: the GI-replaced FULL-res HDR (the scene HDR
     // chain pointer moves here when the chain ran).
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return composed.logical;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return composed.bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     // Half extent, the CEIL form (n+1)/2 (the odd-extent column/row fix
@@ -613,7 +613,7 @@ struct ScreenSpaceDiffuseGi {
         const Extent2D half = HalfExtentFor(full);
         const size_t pixels = (size_t)std::max(1u, half.width) * (size_t)std::max(1u, half.height);
 
-        Target newRaw, newBlur, newHist0, newHist1, newComposed;
+        Target newRaw, newBlur, newHist0, newHist1;
         Target newPrevDepth, newPrevNormal;
         if (!CreateTarget(ctx, rg, half, d.format, "ssgiDiffuseRaw", newRaw))
             return false;
@@ -632,7 +632,11 @@ struct ScreenSpaceDiffuseGi {
             DestroyTarget(rg, newHist0);
             return false;
         }
-        if (!CreateTarget(ctx, rg, full, d.format, "ssgiDiffuseComposed", newComposed)) {
+        if (!postHdr.Ensure(
+                ctx,
+                rg,
+                full,
+                {d.format, "ssgiDiffuseComposed", "ssgiDiffuseComposed", "ssgiDiffuseComposed"})) {
             DestroyTarget(rg, newRaw);
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newHist0);
@@ -646,7 +650,7 @@ struct ScreenSpaceDiffuseGi {
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newHist0);
             DestroyTarget(rg, newHist1);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             return false;
         }
         if (!CreateTarget(
@@ -655,7 +659,7 @@ struct ScreenSpaceDiffuseGi {
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newHist0);
             DestroyTarget(rg, newHist1);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             DestroyTarget(rg, newPrevDepth);
             return false;
         }
@@ -669,7 +673,7 @@ struct ScreenSpaceDiffuseGi {
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newHist0);
             DestroyTarget(rg, newHist1);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             DestroyTarget(rg, newPrevDepth);
             DestroyTarget(rg, newPrevNormal);
             return false;
@@ -680,7 +684,7 @@ struct ScreenSpaceDiffuseGi {
             DestroyTarget(rg, newBlur);
             DestroyTarget(rg, newHist0);
             DestroyTarget(rg, newHist1);
-            DestroyTarget(rg, newComposed);
+            postHdr.Destroy(rg);
             DestroyTarget(rg, newPrevDepth);
             DestroyTarget(rg, newPrevNormal);
             DestroyBuffer(rg, newRadiance);
@@ -690,7 +694,6 @@ struct ScreenSpaceDiffuseGi {
         blurred = std::move(newBlur);
         history[0] = std::move(newHist0);
         history[1] = std::move(newHist1);
-        composed = std::move(newComposed);
         prevDepth = std::move(newPrevDepth);
         prevNormal = std::move(newPrevNormal);
         radiance = std::move(newRadiance);
@@ -714,7 +717,7 @@ struct ScreenSpaceDiffuseGi {
         DestroyTarget(rg, blurred);
         DestroyTarget(rg, history[0]);
         DestroyTarget(rg, history[1]);
-        DestroyTarget(rg, composed);
+        postHdr.Destroy(rg);
         DestroyTarget(rg, prevDepth);
         DestroyTarget(rg, prevNormal);
         extent = {0, 0};
@@ -809,6 +812,7 @@ struct ScreenSpaceDiffuseGi {
                    const char* composeName = "SsgiDiffuseCompose") const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(!gbufferView.empty() && gbufferBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
@@ -1037,7 +1041,9 @@ struct ScreenSpaceDiffuseGi {
             pass.SetOffset(0, 0)
                 .SetExtent(extent)
                 .SetInputImages(composeInputs)
-                .SetColor({composed.logical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+                .SetColor({postHdr.Current().logicalView},
+                          AttachmentLoadOp::DontCare,
+                          AttachmentStoreOp::Store);
             {
                 BufferSyncRequest hzbRead{};
                 hzbRead.barrierMasks.accessMask = AccessFlags::ShaderRead;

@@ -1670,6 +1670,22 @@ struct AppResources {
 };
 
 struct ViewportResources {
+    ::tour::PostHdrPair postHdr;
+    ViewportResources() {
+        // Stage readbacks happen after the whole frame. Keep the requested
+        // intermediates alive until the debug downloader has consumed them.
+        if (!smvk::DebugImageDumpArmed()) {
+            ssgi.postHdr.Share(postHdr);
+            cortao.postHdr.Share(postHdr);
+            ssgiDiffuse.postHdr.Share(postHdr);
+            ssr.postHdr.Share(postHdr);
+            motionBlur.postHdr.Share(postHdr);
+            dof.postHdr.Share(postHdr);
+            volumetric.postHdr.Share(postHdr);
+            godrays.postHdr.Share(postHdr);
+        }
+    }
+
     smvk::CascadedShadowAtlas directionalShadows; // atlas + default shadow program + Ensure
     smvk::SpotShadowAtlas spotShadows;            // perspective atlas for shadowed spots + Ensure
     smvk::EvsmAtlas evsmDir;  // EVSM moments + blurred output (directional CSM tiles)

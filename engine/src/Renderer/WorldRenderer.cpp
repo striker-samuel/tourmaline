@@ -3585,6 +3585,9 @@ void WorldRenderer::onDetach() {
     m_viewportResources.ssgiDiffuse.Destroy(*m_rendergraph);
     m_viewportResources.volumetric.Destroy(*m_rendergraph);
     m_viewportResources.godrays.Destroy(*m_rendergraph);
+    m_viewportResources.ssgi.Destroy(*m_rendergraph);
+    m_viewportResources.cortao.Destroy(*m_rendergraph);
+    m_viewportResources.postHdr.Destroy(*m_rendergraph);
     m_viewportResources.contactShadows.Destroy(*m_rendergraph);
     // RT shadow BLAS/TLAS may reference the static heap. This renderer
     // has already waited for device idle at the top of onDetach.
@@ -24155,22 +24158,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // foreground objects that previously covered them.
     // ---------------------------------------------------------------------
 
-    // Scene HDR for downstream passes:
-    //
-    // Uses the AO-applied HDR target when SSGI compose has run, since
-    // the compose pass writes HDR into its own ping-pong target.
-    //
-    // Otherwise, the original sharp HDR target is used.
-    //
-    // SSR (below), MotionBlur and DOF may further update this target.
-    // No additional copy is performed when these effects are disabled.
-    smvk::LogicalImageViewHandle sceneHdrView =
-        ssgiAoEmitted   ? m_viewportResources.ssgi.OutputView()
-        : cortaoEmitted ? m_viewportResources.cortao.OutputView()
-                        : m_viewportResources.hdr.logicalView;
-    uint32_t sceneHdrBindless = ssgiAoEmitted   ? m_viewportResources.ssgi.OutputBindless()
-                                : cortaoEmitted ? m_viewportResources.cortao.OutputBindless()
-                                                : m_viewportResources.hdr.bindlessIndex;
+    // Keep the physical and logical input together. Disabled stages do
+    // not advance the pair. DLSS needs the physical handles of precisely
+    // the same last writer that bloom and exposure sampled.
+    const smvk::HdrTarget* sceneHdr = &m_viewportResources.hdr;
+    smvk::LogicalImageViewHandle sceneHdrView = sceneHdr->logicalView;
+    uint32_t sceneHdrBindless = sceneHdr->bindlessIndex;
+    const auto useHdr = [&](const smvk::HdrTarget& target) {
+        sceneHdr = &target;
+        sceneHdrView = target.logicalView;
+        sceneHdrBindless = target.bindlessIndex;
+    };
+    if (ssgiAoEmitted)
+        useHdr(m_viewportResources.ssgi.postHdr.Current());
+    else if (cortaoEmitted)
+        useHdr(m_viewportResources.cortao.postHdr.Current());
     // The env-specular export's chain twin (the SSR replacement-composite
     // contract): the compose-scaled export when the AO compose ran (the
     // export then sits at the exact aoEff depth the base's env-spec
@@ -24317,8 +24319,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // The scene HDR pointer moves: downstream (SSR,
             // MotionBlur, DOF, volumetrics, exposure) consumes the
             // GI-replaced HDR.
-            sceneHdrView = dgi.OutputView();
-            sceneHdrBindless = dgi.OutputBindless();
+            useHdr(dgi.postHdr.Current());
             ssgiDiffuseEmitted = true;
         } else {
             // Chain off this record: freeze + invalidate the TAA
@@ -24378,7 +24379,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // a fresh temporal history instead of blending stale reflection
     // data from before the debug view.
     // ---------------------------------------------------------------------
-    bool ssrEmitted = false;
     {
         SMVK_PROFILE_CATEGORY("SSR", Optick::Category::Rendering);
         smvk::SsrDesc ssrDesc = MakeSsrDesc(m_debugSsr);
@@ -24428,10 +24428,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const smvk::LogicalBufferHandle ssrHzbLogical = ssgiHzbLogical;
             const uint32_t ssrHzbMip1Offset = m_viewportResources.ssgi.hzb.Mip1Offset();
             const uint32_t ssrHzbMip1Stride = m_viewportResources.ssgi.hzb.Mip1Stride();
-            if (ssrHzbAddr == 0 || ssrHzbMips == 0 || ssrHzbLogical.empty() ||
-                ssrHzbMip1Stride == 0) {
-                ssrEmitted = false;
-            } else {
+            if (ssrHzbAddr != 0 && ssrHzbMips != 0 && !ssrHzbLogical.empty() &&
+                ssrHzbMip1Stride != 0) {
                 // Temporal path needs the motion-vector target (reprojection
                 // source); without it the record takes the spatial-only path
                 // and the TAA history invalidates at the end of the frame.
@@ -24581,9 +24579,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         "SSRComposite");
                     m_ssrFrameRanTemporal = false;
                 }
-                sceneHdrView = m_viewportResources.ssr.OutputView();
-                sceneHdrBindless = m_viewportResources.ssr.OutputBindless();
-                ssrEmitted = true;
+                useHdr(m_viewportResources.ssr.postHdr.Current());
 
                 // Ground-truth depth view (TOURMALINE_SSR_DUMP armed): sample the
                 // depth through the trace's exact bindless path and write it to
@@ -24793,8 +24789,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     frameUniformsAddress,
                                     linearSampler,
                                     *activePlanarCapture)) {
-            sceneHdrView = planar.OutputView();
-            sceneHdrBindless = planar.OutputBindless();
+            useHdr(planar.output);
         }
     }
 
@@ -24828,8 +24823,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_jitterDeltaUV.x,
                 m_jitterDeltaUV.y,
                 "MotionBlur");
-            sceneHdrView = m_viewportResources.motionBlur.OutputView();
-            sceneHdrBindless = m_viewportResources.motionBlur.OutputBindless();
+            useHdr(m_viewportResources.motionBlur.postHdr.Current());
         }
     }
 
@@ -24840,7 +24834,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // HQ = full-res signed-CoC prepass + 48-tap hexagonal bokeh gather
     // with depth-aware foreground weights + highlight boost.
     // ---------------------------------------------------------------------
-    bool dofEmitted = false;
     {
         SMVK_PROFILE_CATEGORY("DOF", Optick::Category::Rendering);
         smvk::DofDesc dofDesc = MakeDofDesc();
@@ -24868,9 +24861,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                  linearSampler,
                                                  renderExtent,
                                                  dofDesc);
-            sceneHdrView = m_viewportResources.dof.OutputView();
-            sceneHdrBindless = m_viewportResources.dof.OutputBindless();
-            dofEmitted = true;
+            useHdr(m_viewportResources.dof.postHdr.Current());
         }
     }
 
@@ -25049,8 +25040,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     m_viewportResources.forwardPlus.fogTileCountsLogical,
                     m_viewportResources.forwardPlus.fogTileIndicesLogical);
             }
-            sceneHdrView = m_viewportResources.volumetric.OutputView();
-            sceneHdrBindless = m_viewportResources.volumetric.OutputBindless();
+            useHdr(m_viewportResources.volumetric.postHdr.Current());
             volumetricEmitted = true;
         }
     }
@@ -25118,8 +25108,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // The scene HDR pointer moves: the HDR tail (probe balls,
             // exposure, bloom, tonemap) consumes the ray-composited
             // HDR.
-            sceneHdrView = gr.OutputView();
-            sceneHdrBindless = gr.OutputBindless();
+            useHdr(gr.postHdr.Current());
         }
     }
 
@@ -25556,41 +25545,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                m_dlssLastSwapExtent.width != outExtent.width ||
                                m_dlssLastSwapExtent.height != outExtent.height;
 
-        // Color in = the (possibly SSR'd, motion-blurred, DOF'd,
-        // volumetric-fogged) HDR
-        // the bloom chain just sampled: same target sceneHdrView tracks.
-        // Physical handles follow the same chain, in the NEW pass
-        // order (Volumetric > DOF > blur > SSR > HDR): the SSR
-        // composite ran BEFORE MotionBlur/DOF since the pass-order
-        // fix, so it is the LAST writer only when blur and DOF are
-        // both off.
-        smvk::ImageHandle dlssColorImage =
-            static_cast<smvk::ImageHandle>(m_viewportResources.hdr.image);
-        smvk::ImageViewHandle dlssColorView =
-            static_cast<smvk::ImageViewHandle>(m_viewportResources.hdr.view);
-        // Mirrors the main blurOn gate (incl. the debug-view
-        // discipline) so DLSS's color input tracks the pass that
-        // actually ran: a stale blur output would feed it.
-        const bool dlssBlurOn =
-            m_passes.motionBlur && m_motionBlurEnabled && m_viewportResources.motionBlur.Valid() &&
-            m_viewportResources.motionVectors.Valid() && !DebugVisualizationActive();
-        if (volumetricEmitted) {
-            dlssColorImage = static_cast<smvk::ImageHandle>(m_viewportResources.volumetric.image);
-            dlssColorView = static_cast<smvk::ImageViewHandle>(m_viewportResources.volumetric.view);
-        } else if (dofEmitted) {
-            dlssColorImage = static_cast<smvk::ImageHandle>(m_viewportResources.dof.output.image);
-            dlssColorView = static_cast<smvk::ImageViewHandle>(m_viewportResources.dof.output.view);
-        } else if (dlssBlurOn) {
-            dlssColorImage = static_cast<smvk::ImageHandle>(m_viewportResources.motionBlur.image);
-            dlssColorView = static_cast<smvk::ImageViewHandle>(m_viewportResources.motionBlur.view);
-        } else if (ssrEmitted) {
-            dlssColorImage = static_cast<smvk::ImageHandle>(m_viewportResources.ssr.image);
-            dlssColorView = static_cast<smvk::ImageViewHandle>(m_viewportResources.ssr.view);
-        }
-
         smvk::DlssFrameInputs dlssIn{};
-        dlssIn.colorInImage = dlssColorImage;
-        dlssIn.colorInView = dlssColorView;
+        dlssIn.colorInImage = sceneHdr->image;
+        dlssIn.colorInView = sceneHdr->view;
         dlssIn.colorInLogical = sceneHdrView;
         dlssIn.colorOutImage = m_viewportResources.dlss.output.image;
         dlssIn.colorOutView = m_viewportResources.dlss.output.view;
@@ -27023,12 +26980,12 @@ void WorldRenderer::DumpSsrStages(uint32_t frameIndex) {
         {"ssr_gbuffer2", &ssr.gbuffer2.image, fw, fh, false, true},
         {"ssr_hist0", &ssr.history[0].image, hw, hh, false, false},
         {"ssr_hist1", &ssr.history[1].image, hw, hh, false, false},
-        {"ssr_comp", &ssr.image, fw, fh, false, false},
+        {"ssr_comp", &ssr.postHdr.Current().image, fw, fh, false, false},
         // Contribution debug attachment (TOURMALINE_SSR_DEBUG): the
         // composite's exact ADD term; target exists only while the flag
         // is on (the stage skips as "target invalid" unarmed).
         {"ssr_contrib", &ssr.contrib.image, fw, fh, false, false},
-        {"volumetric", &vol.image, fw, fh, false, false},
+        {"volumetric", &vol.postHdr.Current().image, fw, fh, false, false},
         {"depth", &depthRes.image, fw, fh, true, false},
     };
     for (const Stage& st : stages) {

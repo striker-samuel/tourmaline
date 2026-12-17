@@ -42,8 +42,9 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -139,8 +140,8 @@ struct DepthOfField {
         }
     };
 
-    Target output; // HDR DOF result (same extent/format as HDR)
-    Target coc;    // full-res packed signed CoC (HQ only, R8)
+    ::tour::PostHdrOutput postHdr; // HDR DOF result (same extent/format as HDR)
+    Target coc;                    // full-res packed signed CoC (HQ only, R8)
     Extent2D extent{0, 0};
     Format format = Format::RGBA16_Float;
     Format cocFormat = Format::R8_UNorm;
@@ -154,8 +155,7 @@ struct DepthOfField {
     ShaderProgram bokehProgram{};
     DofDesc desc{};
 
-    template <typename Push>
-    struct Frame {
+    template <typename Push> struct Frame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -175,7 +175,7 @@ struct DepthOfField {
 
     [[nodiscard]] bool TargetsValid() const {
         // CoC is HQ-only: low mode needs just the HDR output.
-        return output.Valid() && (desc.hqBokeh ? coc.Valid() : true);
+        return postHdr.Valid() && (desc.hqBokeh ? coc.Valid() : true);
     }
     [[nodiscard]] bool ShadersValid() const {
         if (vsModule.empty())
@@ -190,10 +190,10 @@ struct DepthOfField {
     }
 
     [[nodiscard]] LogicalImageViewHandle OutputView() const {
-        return output.logical;
+        return postHdr.Current().logicalView;
     }
     [[nodiscard]] uint32_t OutputBindless() const {
-        return output.bindlessIndex;
+        return postHdr.Current().bindlessIndex;
     }
 
     bool EnsureShaders(ResourceManager& ctx,
@@ -345,16 +345,15 @@ struct DepthOfField {
         DestroyTargets(rg);
         desc = d;
         DestroyShaders(); // mode switch (low <-> HQ) needs the other program set
-        Target newOut, newCoc;
-        if (!CreateTarget(ctx, rg, full, d.format, d.name, newOut))
+        Target newCoc;
+        if (!postHdr.Ensure(ctx, rg, full, {d.format, d.name, d.name, d.name}))
             return false;
         if (d.hqBokeh) {
             if (!CreateTarget(ctx, rg, full, d.cocFormat, d.cocName, newCoc)) {
-                DestroyTarget(rg, newOut);
+                postHdr.Destroy(rg);
                 return false;
             }
         }
-        output = std::move(newOut);
         coc = std::move(newCoc);
         extent = full;
         format = d.format;
@@ -363,7 +362,7 @@ struct DepthOfField {
     }
 
     void DestroyTargets(RenderGraph& rg) {
-        DestroyTarget(rg, output);
+        postHdr.Destroy(rg);
         DestroyTarget(rg, coc);
         extent = {0, 0};
     }
@@ -406,6 +405,7 @@ struct DepthOfField {
                       const char* bokehName = "DofBokeh") const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        postHdr.Select(hdrView);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         assert(frameUniformsAddr != 0);
 
@@ -431,7 +431,9 @@ struct DepthOfField {
             pass.SetOffset(0, 0)
                 .SetExtent(passExtent)
                 .SetInputImages({hdrView, depthView})
-                .SetColor({output.logical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+                .SetColor({postHdr.Current().logicalView},
+                          AttachmentLoadOp::DontCare,
+                          AttachmentStoreOp::Store);
             Frame<DofLowPush>& frame = rg.PassFrameData<Frame<DofLowPush>>(pass);
             frame.program = const_cast<ShaderProgram*>(&lowProgram);
             frame.push = push;
@@ -483,7 +485,9 @@ struct DepthOfField {
             pass.SetOffset(0, 0)
                 .SetExtent(passExtent)
                 .SetInputImages({hdrView, coc.logical, depthView})
-                .SetColor({output.logical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+                .SetColor({postHdr.Current().logicalView},
+                          AttachmentLoadOp::DontCare,
+                          AttachmentStoreOp::Store);
             Frame<DofBokehPush>& frame = rg.PassFrameData<Frame<DofBokehPush>>(pass);
             frame.program = const_cast<ShaderProgram*>(&bokehProgram);
             frame.push = push;
