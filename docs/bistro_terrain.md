@@ -188,6 +188,9 @@ per block. Spatial palettes use the coarse terrain grid to interpolate the
 painted colours. The terrain depth buffer cuts the shoreline at the current
 LOD. Water receives sun and heightfield shadows and writes opaque depth.
 Waves change shading only and emit no motion vectors.
+With MSAA, centroid interpolation keeps the water palette within the
+triangle's range even when a narrow triangle misses the pixel centre.
+This prevents negative absorption and bright streaks at grazing angles.
 
 All three surfaces use dielectric Fresnel for air and water (index 1.333)
 and a GGX sun reflection with Smith masking. Unresolved ripples broaden the
@@ -213,6 +216,14 @@ own frustum and shares the shadow buffers in a separate range. The automatic
 water mirror can draw coarse terrain beyond the mesh distance limit within
 its root budget. It uses up to 16 heightfield shadow steps in full mode. A host
 planar receiver takes priority, in which case the water reflects the sky.
+
+At a shallow viewing angle, the clipped mirror can miss a narrow strip
+of land at the waterline. For lakes and oceans, the shader compares water
+depth with the horizontal span of a screen pixel. Where depth is less
+than twice that span inside the terrain bounds, it samples 1.5 mirror
+texels farther into the reflection. The sample's coverage controls how
+much of the original reflection it replaces. This closes bright gaps along
+the shore without changing wave normals or the direct sun highlight.
 
 ### Sloping rivers and rapids
 

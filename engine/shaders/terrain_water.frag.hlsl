@@ -15,8 +15,12 @@ struct WaterIn {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
     [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
-    [[vk::location(2)]] float4 deep : TEXCOORD2;
-    [[vk::location(3)]] float4 shallows : TEXCOORD3;
+    // At grazing angles a thin triangle may cover only one MSAA sample.
+    // Keep the palette inside that triangle so extinction cannot extrapolate
+    // below zero and amplify light exponentially. Leave position and its
+    // derivatives at pixel centres for wave filtering.
+    [[vk::location(2)]] centroid float4 deep : TEXCOORD2;
+    [[vk::location(3)]] centroid float4 shallows : TEXCOORD3;
     [[vk::location(4)]] float4 river : TEXCOORD4;
     [[vk::location(5)]] float4 flow : TEXCOORD5;
 };
@@ -191,13 +195,32 @@ float4 mainPS(WaterIn input) : SV_Target0
         float2 screen = input.pos.xy * frame.invViewportSize;
         float3 delta = R - float3(-V.x, V.y, -V.z);
         float3 viewDelta = mul((float3x3)frame.view, delta * float3(1,-1,1));
-        float2 offset = viewDelta.xy * float2(frame.proj[0][0], frame.proj[1][1])
-                      + (screen * 2.0f - 1.0f) * viewDelta.z;
+        float2 focal = float2(frame.proj[0][0], frame.proj[1][1]);
+        float2 ndc = screen * 2.0f - 1.0f;
+        float2 offset = viewDelta.xy * focal + ndc * viewDelta.z;
         float2 tap = screen + offset * (0.18f * saturate(depth * 0.8f));
         float2 edge = min(tap, 1 - tap);
         float weight = smoothstep(0, 0.025f, min(edge.x, edge.y));
         float4 mirror = textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
             samplers[2], saturate(tap), 0);
+        // The clipped half-resolution mirror can miss the first strip of
+        // shore, exposing sky or a more distant hillside. At grazing angles
+        // a single water pixel spans many metres, so use its footprint.
+        [branch]
+        if (onMap && depth < 2.0f * footprint)
+        {
+            // Step 1.5 mirror texels into the reflection along projected
+            // world down. Normalize in pixels to handle aspect and roll.
+            float3 down = mul((float3x3)frame.view, float3(0, -1, 0));
+            float2 dir = (down.xy * focal + ndc * down.z) * frame.viewportSize;
+            float2 stepUV = frame.invViewportSize * dir * rsqrt(max(dot(dir, dir), 1e-8f));
+            float4 shore = textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
+                samplers[2], saturate(tap + 3.0f * stepUV), 0);
+            // Premultiplied "over" preserves the original tap wherever
+            // the extra sample finds no geometry.
+            float contact = 1.0f - smoothstep(0.5f * footprint, 2.0f * footprint, depth);
+            mirror += contact * (shore - saturate(shore.a) * mirror);
+        }
         // Transparent black in uncovered texels. Linear filtering returns premultiplied RGB.
         reflected = reflected * (1 - weight * saturate(mirror.a)) + weight * mirror.rgb;
     }
