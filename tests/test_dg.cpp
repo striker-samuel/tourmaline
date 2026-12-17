@@ -253,7 +253,28 @@ void TestSerialization() {
     Check(!placement::ParseNode("n nope.nope v=1", bad), "pl.named-unknown-type");
 }
 
+void TestKnobSchemas() {
+    using namespace placement;
+    for (auto kind : {NodeKind::Grid, NodeKind::Density, NodeKind::Noise}) {
+        const auto* type = PlacementType(kind);
+        std::unordered_set<std::string> components;
+        for (const auto& knob : type->knobs) {
+            Check(type->findKnob(knob.name) == &knob, "knob.unique-name");
+            for (size_t i = 0; i < knob.width(); ++i) {
+                const auto* a = type->findAttr(knob.components[i]);
+                Check(a && a->type == dg::AttrType::Double && a->is(dg::kAttrStorable) &&
+                          components.insert(a->longName).second,
+                      "knob.unique-stored-component");
+            }
+        }
+        for (const auto& a : type->attrs)
+            if (a.is(dg::kAttrKeyable))
+                Check(components.count(a.longName) == 1, "knob.covers-keyable-attribute");
+    }
+}
+
 int main() {
+    TestKnobSchemas();
     TestRegistry();
     TestConnections();
     TestDirty();
