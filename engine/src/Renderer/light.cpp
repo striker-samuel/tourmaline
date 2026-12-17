@@ -131,18 +131,18 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
 
     lightDir = glm::normalize(lightDir);
 
-    // Build the world-space corners of the camera frustum slice.
-    const auto corners = GetFrustumCornersWorldSpace_Rays_ReverseZInfFarFriendly(
-        invCameraProj, invCameraView, shadowNear, shadowFar);
-
-    // Find center of the frustum slice.
-    glm::vec3 center(0.0f);
-
-    for (const glm::vec3& corner : corners) {
-        center += corner;
+    // Fit the radius before applying world translation. Rounding the corners
+    // at kilometre-scale coordinates changes the texel pitch on every frame.
+    const auto viewCorners = GetFrustumCornersWorldSpace_Rays_ReverseZInfFarFriendly(
+        invCameraProj, glm::mat4(1.0f), shadowNear, shadowFar);
+    glm::vec3 viewCenter(0.0f);
+    auto corners = viewCorners;
+    for (auto& corner : corners) {
+        viewCenter += corner;
+        corner = glm::vec3(invCameraView * glm::vec4(corner, 1.0f));
     }
-
-    center /= static_cast<float>(corners.size());
+    viewCenter /= static_cast<float>(corners.size());
+    const auto center = glm::vec3(invCameraView * glm::vec4(viewCenter, 1.0f));
 
     // Construct light orientation.
     const glm::vec3 up = ChooseSafeUpForLookAt(lightDir);
@@ -197,7 +197,9 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
 
     glm::vec3 lightPosition = center - lightDir * lightBackoff;
 
-    outView = glm::lookAt(lightPosition, center, ChooseSafeUpForLookAt(lightDir));
+    // Build the basis from the sun direction directly. Subtracting two
+    // distant world positions in lookAt rotates the grid as the camera moves.
+    outView = glm::translate(glm::lookAt(glm::vec3(0.0f), lightDir, up), -lightPosition);
 
     // Transform the actual frustum slice into light space and find its bounds.
     glm::vec3 minBounds(FLT_MAX);
@@ -247,63 +249,21 @@ void smvk::GetDirectionalLightOrthoVP(const glm::vec3 lightDirInput,
     float minY = minBounds.y;
     float maxY = maxBounds.y;
 
-    //
-    // Optional texel snapping.
-    //
-    // This is not the old hardcoded coverage radius.
-    // It only expands the calculated frustum bounds slightly so tiny numerical
-    // errors don't clip shadows exactly at the edge.
-    //
-    if (enableTexelSnap && shadowMapRes > 0) {
-        // Rotation-invariant texel size. The frustum slice's bounding-sphere
-        // radius depends only on the slice's depth range + FOV — not the
-        // camera's yaw/pitch — so a grid derived from it stays fixed while
-        // the camera rotates. The old per-axis texel (maxX-minX)/res shrank
-        // and grew as the slice rotated through the light-space XY plane,
-        // which made the snap grid itself rotate and the shadow "swim" on
-        // camera rotation. One shared stable texel keeps the shadow stable.
-        float sphereRadius = 0.0f;
-        for (const glm::vec3& corner : corners) {
-            sphereRadius = std::max(sphereRadius, glm::length(corner - center));
-        }
-        const float stableTexel =
-            std::max(sphereRadius * 2.0f / static_cast<float>(shadowMapRes), 1e-6f);
+    if (enableTexelSnap && shadowMapRes > 1) {
+        float radius = 0.0f;
+        for (const auto& corner : viewCorners)
+            radius = std::max(radius, glm::length(corner - viewCenter));
 
-        // Snap the light-space WINDOW to the stable-texel grid so the shadow
-        // map's texel boundaries are world-aligned. Size the window to the
-        // bounding sphere's diameter (res whole stable texels, which also
-        // covers the slice plus the quantized view's one-texel off-center
-        // slack) and snap its center to the grid. The receiver's shadow texel
-        // then moves in WHOLE texels as the camera translates — the view snap
-        // alone moved in stableTexel, which is not the ortho texel unless the
-        // window is res whole stable texels — while the texel size stays
-        // rotation-invariant (no swimming on rotation).
-        const float halfX = std::ceil(sphereRadius / stableTexel) * stableTexel;
-        const float halfY = std::ceil(sphereRadius / stableTexel) * stableTexel;
-        const float centerX = 0.5f * (minX + maxX);
-        const float centerY = 0.5f * (minY + maxY);
-        minX = std::round(centerX / stableTexel) * stableTexel - halfX;
-        maxX = minX + 2.0f * halfX;
-        minY = std::round(centerY / stableTexel) * stableTexel - halfY;
-        maxY = minY + 2.0f * halfY;
-
-        const float snappedX = std::floor(outView[3][0] / stableTexel) * stableTexel;
-        const float snappedY = std::floor(outView[3][1] / stableTexel) * stableTexel;
-
-        const float dx = snappedX - outView[3][0];
-        const float dy = snappedY - outView[3][1];
-
-        // Move the light-space coordinate system itself. Z is untouched
-        // (delta.z = 0), so the depth fit below is unaffected.
-        outView = glm::translate(glm::mat4(1.0f), glm::vec3(dx, dy, 0.0f)) * outView;
+        // Reserve half a texel on either side for rounding the origin. A
+        // symmetric projection keeps that snap in world space at any yaw.
+        const float texel = std::max(2.0f * radius / float(shadowMapRes - 1), 1e-6f);
+        const float halfExtent = 0.5f * float(shadowMapRes) * texel;
+        minX = minY = -halfExtent;
+        maxX = maxY = halfExtent;
+        outView[3][0] = std::round(outView[3][0] / texel) * texel;
+        outView[3][1] = std::round(outView[3][1] / texel) * texel;
     }
 
-    //
-    // glm::lookAt produces RH view space looking down -Z.
-    //
-    // glm::orthoRH_ZO expects positive near/far distances, so convert the
-    // light-space Z coordinates.
-    //
     const float zNear = std::max(0.001f, -maxBounds.z);
 
     const float zFar = std::max(zNear + 0.001f, -minBounds.z);

@@ -21,6 +21,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 
 #include <glm/glm.hpp>
@@ -198,6 +199,34 @@ void TestDirectionalTexelSnap() {
     Check(snappedWholeTexels, "light.texelsnap.whole-texel-steps");
     Check(unsnappedDrifts, "light.texelsnap.unsnapped-still-drifts");
     Check(sliceCovered, "light.texelsnap.slice-still-covered");
+}
+
+// A translating camera several kilometres from the origin must keep a
+// stationary receiver at the same fractional shadow texel in a fixed split.
+void TestIslandShadowWalk() {
+    constexpr int res = 1024;
+    const auto invProj =
+        glm::inverse(MakeReverseZProj(glm::radians(60.0f), 16.0f / 9.0f, 0.01f, 40000.0f));
+    const auto forward = glm::normalize(glm::vec3(-0.265f, -0.621f, 0.738f));
+    const glm::vec3 eye(-2625.68f, 85.08f, 6015.70f);
+    const auto receiver = eye + forward * 50.0f;
+    const auto light = glm::normalize(glm::vec3(-0.932f, -0.199f, 0.303f));
+    auto invView = glm::inverse(glm::lookAt(glm::vec3(0), forward, glm::vec3(0, 1, 0)));
+    glm::vec2 initial{};
+    float worst = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        invView[3] = glm::vec4(eye + forward * (0.2f * i), 1.0f);
+        glm::mat4 view, proj;
+        smvk::GetDirectionalLightOrthoVP(
+            light, invView, invProj, 0.01f, 60.0f, view, proj, 25.0f, true, res);
+        const auto texel = ShadowTexel(proj * view, receiver, float(res));
+        if (i == 0)
+            initial = texel;
+        const auto drift = glm::abs((texel - initial) - glm::round(texel - initial));
+        worst = std::max(worst, std::max(drift.x, drift.y));
+    }
+    std::printf("Island walk peak shadow grid drift %.5f texels\n", worst);
+    Check(worst < 0.02f, "light.texelsnap.island-walk");
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +634,7 @@ void TestPointShadowFaces() {
 
 int main() {
     TestDirectionalTexelSnap();
+    TestIslandShadowWalk();
     TestCascadePaddingLargeSceneLowSun();
     TestCasterFitEndToEnd();
     TestPointShadowFaces();
