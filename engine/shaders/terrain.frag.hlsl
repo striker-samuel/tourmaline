@@ -46,7 +46,8 @@ float4 mainPS(VSOut IN) : SV_Target0
     float shadow = 1.0f;
     if (pcT.hfShadow >= 1)
     {
-        shadow = TerrainSunVisibility(IN.worldPos, N, L, IN.pos.xy);
+        // Bias follows the geometric surface, independent of parallax.
+        shadow = TerrainSunVisibility(IN.worldPos, ground.shadowNormal, L, IN.pos.xy);
         // Heightfield raymarch: min() keeps the darkest occluder without
         // double-darkening where both agree.
         if (pcT.hfShadow >= 2 && NdotL > 0.0f && shadow > 0.0f)

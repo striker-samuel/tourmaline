@@ -748,6 +748,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrainHfSteps = run.terrainHfShadowSteps.value_or(32);
     m_terrain.waterLevel = run.terrainWaterLevel;
     m_settings.Water() = run.water;
+    m_terrain.reliefMode = uint32_t(run.terrainRelief);
     m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
     // Point the FPS camera at the curated default spawn (Camera keeps

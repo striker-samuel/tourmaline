@@ -14,7 +14,7 @@ struct VSOut {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
     [[vk::location(1)]] float3 normal : TEXCOORD1;
-    [[vk::location(2)]] float4 tangentBFlip : TEXCOORD2;
+    [[vk::location(2)]] float2 reliefSlope : TEXCOORD2;
     [[vk::location(3)]] float4 color : COLOR1;
 };
 float4 mainPS(VSOut IN) : SV_Target0 {

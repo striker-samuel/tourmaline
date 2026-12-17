@@ -166,6 +166,7 @@ struct TerrainField {
     std::optional<float> waterLevel;
     float perimeterHigh = 0;
     bool basalt = false;
+    uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water

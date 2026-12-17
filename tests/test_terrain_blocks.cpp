@@ -13,6 +13,7 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
+#include <Engine/Rendergraph/terrain_relief.h>
 #include <Engine/Rendergraph/volumetric.h>
 
 namespace {
@@ -90,6 +91,93 @@ smvk::terrain::MaskSet CheckerMasks() {
 } // namespace
 
 int main() {
+    {
+        namespace tr = tour::terrain_relief;
+        static_assert(tr::Count == 4 && tr::Size == 512 && tr::Levels == 10);
+        for (unsigned k = 0; k < tr::Count; ++k) {
+            const auto kind = tr::Material(k);
+            const auto pixels = tr::Bake(kind);
+            Check(pixels.size() == (4 * tr::Size * tr::Size - 1) / 3, "relief.complete-mips");
+            if (pixels.size() < tr::Size * tr::Size)
+                continue;
+            const auto sample = [&](int x, int y) {
+                return tr::Evaluate(kind, (x + .5f) / tr::Size, (y + .5f) / tr::Size);
+            };
+            bool tiled = true, normals = true;
+            const float scale = 0.5f * tr::Size * tr::Relief[k] / tr::Period[k];
+            for (int i = 0; i < int(tr::Size); ++i) {
+                // Both sides of the wrap. Derivatives must use the opposite
+                // border texel, including at the four corners.
+                for (int j : {0, int(tr::Size) - 1}) {
+                    for (int swap = 0; swap < 2; ++swap) {
+                        const int x = swap ? i : j, y = swap ? j : i;
+                        const auto a = sample(x, y);
+                        const auto b = sample(x + int(tr::Size), y - int(tr::Size));
+                        tiled &=
+                            Near(a.height, b.height, .0005f) && Near(a.pigment, b.pigment, .0005f);
+                        const float dx =
+                            (sample(x - 1, y).height - sample(x + 1, y).height) * scale;
+                        const float dy =
+                            (sample(x, y - 1).height - sample(x, y + 1).height) * scale;
+                        const float inv = 0.5f / std::sqrt(1.f + dx * dx + dy * dy);
+                        auto p = pixels[y * tr::Size + x];
+                        normals &= std::abs(int(p.x) - tr::Byte(.5f + inv * dx)) <= 1 &&
+                                   std::abs(int(p.y) - tr::Byte(.5f + inv * dy)) <= 1;
+                    }
+                }
+            }
+            Check(tiled, "relief.periodic-height-pigment");
+            Check(normals, "relief.wrapped-normal");
+            const auto [low, high] =
+                std::minmax_element(pixels.begin(),
+                                    pixels.begin() + tr::Size * tr::Size,
+                                    [](tr::Texel a, tr::Texel b) { return a.height < b.height; });
+            Check(high->height - low->height > 90, "relief.height-range");
+            Check(std::abs(int(pixels.back().x) - 128) < 8 &&
+                      std::abs(int(pixels.back().y) - 128) < 8,
+                  "relief.coarsest-normal");
+        }
+    }
+    {
+        using namespace tour::terrain_lod;
+        const float width = 1000.f / Cells;
+        Check(Near(width / (Quads * Quads), 0.48828125f), "relief.near-spacing");
+        Check(RefinementRadius(width) == 42.f && RefinementRadius(2.f) < 1.f,
+              "relief.bounded-subdivision");
+        constexpr unsigned parent = 129u | (1u << 8u) | (15u << 16u);
+        bool valid = true;
+        for (unsigned j = 0; j < Quads; ++j)
+            for (unsigned i = 0; i < Quads; ++i) {
+                const auto grid = RefinedGrid(parent, i, j);
+                valid &= (grid & 0xfffffu) == parent && (grid & Refined) != 0 &&
+                         ((grid >> 20) & 15u) == i && ((grid >> 24) & 15u) == j;
+            }
+        Check(valid, "relief.parent-grid-and-stitches");
+
+        // A camera at a quadrant edge with a culled neighbour. The coarse
+        // heightfield alone has zero projected error. Balance must preserve
+        // the local split, even where an adjacent slope is far away in Y.
+        Tree tree{};
+        tree.block = 4;
+        int lookup[9];
+        std::fill_n(lookup, 9, Forest::Culled);
+        lookup[4] = 0;
+        Forest forest{3, std::span<Tree>(&tree, 1), lookup};
+        const auto select = [&](unsigned x, unsigned z, unsigned span) {
+            float dx = std::clamp(552.f, x * width, (x + span) * width) - 552.f;
+            float dz = std::clamp(270.f, z * width, (z + span) * width) - 270.f;
+            float horizontal = std::sqrt(dx * dx + dz * dz);
+            return RefinementPixels(
+                width, span, RefinementRadius(width), x < 4 ? 800.f : horizontal, horizontal);
+        };
+        tree.Select(select);
+        forest.Balance();
+        Check(tree.sizes[2 * Cells + 4] == 1, "relief.culled-neighbour");
+        lookup[5] = -1;
+        forest.Balance();
+        Check(tree.sizes[2 * Cells + 4] == 4, "relief.visible-neighbour-waits-for-upload");
+        Check(RefinementPixels(width, 2, 0.f, 1.f, 1.f) == 0.f, "relief.disabled");
+    }
     {
         using tour::FogUsesSunAndSkyOnly;
         using tour::LightReachesFog;

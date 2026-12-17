@@ -177,6 +177,7 @@ RunConfig RunConfig::Parse() {
         c.terrainPinned = true;
         c.terrain = std::atoi(v) != 0;
     }
+    c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 3), 0, 3);
     c.terrainGrass = ToInt(Get("TOURMALINE_TERRAIN_GRASS"), 1) != 0;
     if ((v = Get("TOURMALINE_TERRAIN_WATER")) != nullptr) {
         const std::string raw = Trimmed(v);
@@ -874,6 +875,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=%s", bistroTerrainZones.c_str());
     if (!bistroTerrainZones.empty())
         std::fprintf(stderr, " TERRAIN_GRASS=%d", int(terrainGrass));
+    if (bistroTerrain || terrainRelief != 3)
+        std::fprintf(stderr, " TERRAIN_RELIEF=%d", terrainRelief);
     if (water.plane != WaterPlane::Auto)
         std::fprintf(
             stderr, " WATER_MODEL=%s", water.plane == WaterPlane::Ocean ? "ocean" : "lake");
@@ -974,6 +977,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TEXSTREAM_MIP_BIAS",
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
+        "TOURMALINE_TERRAIN_RELIEF",
         "TOURMALINE_TERRAIN_GRASS",
         "TOURMALINE_TERRAIN_WATER",
         "TOURMALINE_WATER_MODEL",

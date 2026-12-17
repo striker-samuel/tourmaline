@@ -78,7 +78,7 @@ Hi-Z pass stays depth-only. MSAA uses the existing depth-only fallback.
 
 - The first layer stores the octahedral world normal, roughness and metallic.
   Main and the prepass share the height gradient, interpolated normal blend
-  and soil grain. Ground is dielectric. Roughness blends from 0.90 on dry
+  and soil grain. Ground is dielectric. Base roughness blends from 0.90 on dry
   ground to 0.70 in wetland paint and 0.55 along damp banks.
 - The second layer stores the unlit ground albedo and material index 255,
   the unindexed fallback for procedural surfaces. The placement mask stays
@@ -94,6 +94,67 @@ Use `TOURMALINE_HIZ=0` to compare against frustum and distance culling.
 `TOURMALINE_PLACEMENT_DIAG=1` samples the camera bins every 60 frames
 and prints `visible` and `hizRejected` when the flight slot is reused.
 Leave it off for timings because the readback can stall the renderer.
+
+### Close terrain detail
+
+Set `TOURMALINE_TERRAIN_RELIEF` before loading a terrain world. Each mode
+includes the preceding one.
+
+| Mode | Additional work |
+| --- | --- |
+| 0 | Existing heightfield, palette and soil grain only. Skips texture generation. |
+| 1 | World-anchored normal, pigment and roughness detail in Main and the G-buffer. |
+| 2 | Parallax occlusion mapping (POM) with up to eight height steps and an interpolated crossing. |
+| 3 (default) | Local geometric displacement on the finest resident patches. |
+
+Four periodic 512 × 512 materials share the ground paint weights. Each
+uses one linear RGBA8 texture with a complete mip chain. The four textures
+use 5.33 MiB of texel data per terrain field. The generator runs once when
+the field loads. Missing textures disable the entire detail layer.
+
+| Surface | Selection | Repeat | Height scale |
+| --- | --- | ---: | ---: |
+| Moss | Meadow | 2.8 m | 36 mm |
+| Scoria | Heath | 3.2 m | 75 mm |
+| Mud | Wetland | 2.4 m | 47 mm |
+| Basalt | Exposed rock | 5.6 m | 160 mm |
+
+RG stores tangent normal XY from wrapped height differences. B stores
+height with white at the top. A modulates world palette colour and
+roughness. Rock blends three planar projections on cliffs. POM fades
+from 6 to 18 m, with earlier cutoffs at grazing angles and coarse mips.
+Surface detail fades from 48 to 120 m. The mirrored view uses the base
+material. Shadow bias follows the underlying surface.
+
+A resident 1 km root can supply a 125 m leaf. Near the eye, each cell of
+that leaf can reuse the 16 × 16 grid, giving 1000 / (8 × 16 × 16) =
+0.488 m vertex spacing. A 42 m radius, capped at 40% of a leaf width,
+bounds the additional subdivision to four leaves. The renderer frustum
+culls subcells before the existing GPU visibility pass. The shutdown log
+reports the peak number of selected refined patches before GPU culling.
+
+Two bands of static world-space noise displace the triangulated ground
+by at most 13.5 cm, fading to zero at stitched edges, the waterline and
+the outer radius. The depth, Hi-Z and main passes share these vertices.
+Grass follows the same displaced triangles. POM affects shading only.
+Source height spacing, collision, navigation, heightfield shadows and
+placement data retain their authored resolution. This feature adds no
+persistent footprint or snow deformation data.
+
+To export the test maps, run these commands from the repository root in
+a Developer PowerShell with the stb headers available.
+
+```powershell
+cl /nologo /std:c++20 /O2 /EHsc /Iengine/include /Iexternal/stb /Foout/terrain_relief.obj /Feout/terrain_relief.exe tools/terrain_relief.cpp
+out/terrain_relief.exe out/terrain-materials
+```
+
+Each directory contains `packed.png`, `normal.png`, `height.png`, a
+reference sRGB `albedo.png` and linear `roughness.png`. Use repeat
+addressing. Green in the normal map points along increasing V. The
+reference colours help preview the maps independently of the world
+palette. The runtime generates its packed textures directly and does
+not need these PNGs in a level or pak.
 
 ## Build the pak
 

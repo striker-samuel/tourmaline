@@ -204,6 +204,7 @@ int main() {
                               "TOURMALINE_CAM_YAW",
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
+                              "TOURMALINE_TERRAIN_RELIEF",
                               "TOURMALINE_TERRAIN_GRASS",
                               "TOURMALINE_TERRAIN_WATER",
                               "TOURMALINE_WATER_MODEL",
@@ -220,6 +221,16 @@ int main() {
         Check(!c.terrainWaterLevel, "terrain.water-default-dry");
         Check(c.terrainHfShadow == -1 && !c.terrainHfShadowSteps, "terrain.shadow-unpinned");
     }
+    Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-default");
+    SetVar("TOURMALINE_TERRAIN_RELIEF", "-1");
+    Check(tour::RunConfig::Parse().terrainRelief == 0, "terrain.relief-off");
+    SetVar("TOURMALINE_TERRAIN_RELIEF", "1");
+    Check(tour::RunConfig::Parse().terrainRelief == 1, "terrain.relief-normals");
+    SetVar("TOURMALINE_TERRAIN_RELIEF", "2");
+    Check(tour::RunConfig::Parse().terrainRelief == 2, "terrain.relief-pom");
+    SetVar("TOURMALINE_TERRAIN_RELIEF", "99");
+    Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-max");
+    UnsetVar("TOURMALINE_TERRAIN_RELIEF");
     Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");

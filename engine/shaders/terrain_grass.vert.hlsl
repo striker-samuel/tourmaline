@@ -33,12 +33,30 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float2 jitter = float2(Random01(batch.w), Random01(batch.w + 1u));
     float2 uv = frac(jitter + float(ordinal) * float2(0.754877666f, 0.569840296f)
                      + 0.013f * float2(Random01(seed), Random01(seed + 1u)));
+    bool refined = (leaf.grid & TERRAIN_REFINED) != 0u;
+    uint2 sub = 0;
+    if (refined)
+    {
+        sub = min(uint2(uv * 16.0f), 15u);
+        uv = uv * 16.0f - sub;
+    }
     bool upper = uv.x + uv.y > 1.0f;
     if (upper)
         uv = 1.0f - uv;
-    TerrainPoint a = PatchPoint(leaf, cell + (upper ? 1u : 0u));
-    TerrainPoint b = PatchPoint(leaf, cell + uint2(!upper, upper));
-    TerrainPoint c = PatchPoint(leaf, cell + uint2(upper, !upper));
+    TerrainPoint a, b, c;
+    [branch] if (refined)
+    {
+        float2 unused;
+        a = SubcellPoint(leaf, cell, sub + (upper ? 1u : 0u), unused);
+        b = SubcellPoint(leaf, cell, sub + uint2(!upper, upper), unused);
+        c = SubcellPoint(leaf, cell, sub + uint2(upper, !upper), unused);
+    }
+    else
+    {
+        a = PatchPoint(leaf, cell + (upper ? 1u : 0u));
+        b = PatchPoint(leaf, cell + uint2(!upper, upper));
+        c = PatchPoint(leaf, cell + uint2(upper, !upper));
+    }
     float3 ab = b.world - a.world;
     float3 ac = c.world - a.world;
     float3 root = a.world + ab * uv.x + ac * uv.y;
@@ -91,6 +109,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     tint *= (0.75f + 0.39f * Random01(k + 5u) + 0.12f * variation);
     o.color = float4(tint * (tip ? 1.32f : 0.31f), 1.0f);
     o.normal = normalize(normal + float3(lateral.x, 0, lateral.y) * 0.52f);
-    o.tangentBFlip = float4(tangent.x, 0, tangent.y, 1);
+    o.reliefSlope = 0;
     return o;
 }

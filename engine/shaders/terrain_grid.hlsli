@@ -6,13 +6,14 @@
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
+#include "terrain_grain.hlsli"
 
 struct VSOut
 {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
     [[vk::location(1)]] float3 normal : TEXCOORD1;
-    [[vk::location(2)]] float4 tangentBFlip : TEXCOORD2;
+    [[vk::location(2)]] float2 reliefSlope : TEXCOORD2;
     [[vk::location(3)]] float4 color : COLOR1;
 };
 
@@ -60,6 +61,49 @@ TerrainPoint PatchPoint(TerrainPatch leaf, uint2 grid)
     return p;
 }
 
+static const uint TERRAIN_REFINED = 1u << 28u;
+
+// The same two bands used in the soil material provide centimetre-scale
+// displacement. The gradient here is in metres per metre. Zero displacement
+// at the waterline and stitched edges preserves shoreline and LOD coverage.
+float3 TerrainDisplacement(TerrainPatch leaf, float3 world)
+{
+    float radius = min(42.0f, leaf.region.z * 0.4f);
+    float dist = length(world - pcT.frameUniforms.Get().cameraPos.xyz);
+    float fade = 1.0f - smoothstep(radius * 0.55f, radius, dist);
+    fade *= smoothstep(0.15f, 1.3f, world.y - pcT.waterLevel);
+    uint edges = leaf.grid >> 16u;
+    float2 g = (world.xz - leaf.region.xy) * (16.0f / leaf.region.z);
+    if (edges & 1u) fade *= saturate(g.x);
+    if (edges & 2u) fade *= saturate(16.0f - g.x);
+    if (edges & 4u) fade *= saturate(g.y);
+    if (edges & 8u) fade *= saturate(16.0f - g.y);
+    [branch] if (fade <= 0.0f)
+        return 0;
+    float3 a = TerrainGrain(world.xz, 0, 7.1f, float2(0.96f, -0.28f));
+    float3 b = TerrainGrain(world.xz, 0, 2.3f, float2(0.28f, 0.96f));
+    return fade * (0.17f * float3(a.x, a.yz / 7.1f) + 0.10f * float3(b.x, b.yz / 2.3f));
+}
+
+// Subdivide the exact original triangle, including its stitched vertices,
+// paint and morph. The shared diagonal is (0,1)-(1,0) at both scales.
+TerrainPoint SubcellPoint(TerrainPatch leaf, uint2 cell, uint2 sub, out float2 extraSlope)
+{
+    bool upper = sub.x + sub.y > 16u;
+    float2 uv = float2(upper ? 16u - sub : sub) * (1.0f / 16.0f);
+    TerrainPoint a = PatchPoint(leaf, cell + (upper ? 1u : 0u));
+    TerrainPoint b = PatchPoint(leaf, cell + uint2(!upper, upper));
+    TerrainPoint c = PatchPoint(leaf, cell + uint2(upper, !upper));
+    TerrainPoint p;
+    precise float3 world = a.world * (1.0f - uv.x - uv.y) + b.world * uv.x + c.world * uv.y;
+    p.paint = a.paint * (1.0f - uv.x - uv.y) + b.paint * uv.x + c.paint * uv.y;
+    float3 relief = TerrainDisplacement(leaf, world);
+    world.y += relief.x;
+    extraSlope = relief.yz;
+    p.world = world;
+    return p;
+}
+
 #ifndef TERRAIN_GRASS
 // BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
 uint2 GridPoint(uint vertex, out bool skirt)
@@ -79,7 +123,21 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         id = pcT.draws.Get().words[pcT.firstVisible + instance];
     TerrainPatch leaf = pcT.patches.Get().items[id];
     bool skirt;
-    TerrainPoint p = PatchPoint(leaf, GridPoint(vertex, skirt));
+    uint2 grid = GridPoint(vertex, skirt);
+    float2 extraSlope = 0;
+    TerrainPoint p;
+    [branch] if (leaf.grid & TERRAIN_REFINED)
+    {
+        uint2 cell = (leaf.grid >> uint2(20u, 24u)) & 15u;
+        p = SubcellPoint(leaf, cell, grid, extraSlope);
+        // Keep only the outer skirt of the parent. Internal walls would
+        // otherwise write depth below every cell boundary.
+        uint ring = vertex / 17u;
+        skirt = skirt && ((ring == 17u && cell.y == 0u) || (ring == 18u && cell.y == 15u)
+                       || (ring == 19u && cell.x == 0u) || (ring == 20u && cell.x == 15u));
+    }
+    else
+        p = PatchPoint(leaf, grid);
     float2 uv = (p.world.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
     float2 dx = float2(pcT.invAtlasRes, 0.0f);
     float2 slope = float2(
@@ -96,12 +154,13 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     VSOut OUT;
     OUT.pos = mul(viewProj, float4(world, 1.0f));
     OUT.worldPos = world;
+    slope += extraSlope;
     OUT.normal = normalize(float3(-slope.x, 1.0f, -slope.y));
 #ifndef TERRAIN_FAR
     // Keep the original half-precision normal used by the near material.
     OUT.normal = f16tof32(f32tof16(OUT.normal));
 #endif
-    OUT.tangentBFlip = float4(normalize(float3(1.0f, slope.x, 0.0f)), -1.0f);
+    OUT.reliefSlope = extraSlope;
     OUT.color = p.paint;
     return OUT;
 }

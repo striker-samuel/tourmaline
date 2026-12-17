@@ -7,6 +7,7 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
+#include <Engine/Rendergraph/terrain_relief.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <bit>
 #include <condition_variable>
@@ -26,7 +27,7 @@ struct Patch {
     glm::vec4 region; // world x,z, size, parent morph weight
     uint64_t address;
     uint32_t first;
-    uint32_t grid; // stride | step << 8 | stitched edges << 16
+    uint32_t grid; // stride | step << 8 | edges << 16 | subcell << 20 | refined << 28
     glm::vec4 sphere;
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
@@ -49,6 +50,10 @@ struct Flight {
     size_t capacity = 0, riverCapacity = 0;
 };
 struct Runtime {
+    std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
+    std::array<uint32_t, terrain_relief::Count> reliefSlots{};
+    bool reliefReady = false;
+    uint32_t peakSubcells = 0;
     std::array<Slot, PageCount> slots{};
     Flight flights[smvk::limits::MaxFramesInFlight]{};
     Holder<BufferHandle> roots, samples;
@@ -600,6 +605,25 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                            indices.size() * sizeof(uint32_t),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::IndexRead);
+    if (reliefMode) {
+        namespace tr = tour::terrain_relief;
+        ImageCreateInfo ci;
+        ci.type = ImageType::Image2D;
+        ci.extent = Extent3D{tr::Size, tr::Size, 1};
+        ci.format = Format::RGBA8_UNorm;
+        ci.mipLevels = tr::Levels;
+        for (unsigned i = 0; i < tr::Count; ++i) {
+            ci.name = tr::Names[i];
+            const auto pixels = tr::Bake(tr::Material(i));
+            rt.reliefMaps[i] = ctx.CreateTexture(ci, pixels.data());
+            if (rt.reliefMaps[i].empty()) {
+                std::fprintf(stderr, "[terrain] material upload failed, disabling relief\n");
+                break;
+            }
+            rt.reliefSlots[i] = ctx.GetTextureBindlessIndex(rt.reliefMaps[i]);
+            rt.reliefReady = i + 1 == tr::Count;
+        }
+    }
     rt.worker = std::jthread([ptr = &rt](std::stop_token stop) { ptr->Work(stop); });
     valid = true;
 
@@ -623,9 +647,10 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 void TerrainField::Destroy() {
     if (detail && valid)
         std::fprintf(stderr,
-                     "[terrain] detail uploads %llu, replacements %llu\n",
+                     "[terrain] detail uploads %llu, replacements %llu, peak refined patches %u\n",
                      static_cast<unsigned long long>(detail->uploads),
-                     static_cast<unsigned long long>(detail->replacements));
+                     static_cast<unsigned long long>(detail->replacements),
+                     detail->peakSubcells);
     detail.reset();
     indexBuffer = {};
     heightAtlas = {};
@@ -781,7 +806,8 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
         // its water surface is visible. Test the plane independently.
         if (water && VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes))
             wetBlocks.push_back(bi);
-        if (!AabbInFrustum(b.min, b.max, planes))
+        const glm::vec3 pad(0, reliefMode >= 3 ? tour::terrain_lod::ReliefBound : 0.f, 0);
+        if (!AabbInFrustum(b.min - pad, b.max + pad, planes))
             continue;
         const glm::vec3 d = glm::clamp(eye, b.min, b.max) - eye;
         const float d2 = glm::dot(d, d);
@@ -909,13 +935,15 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     rt.Update(ctx, flight, wanted);
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
+    const float radius = reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f;
     glm::vec4 planes[6];
     ExtractFrustumPlanes(vp, planes);
     std::vector<lod::Tree> trees;
     std::vector<lod::Slot*> resident;
     std::vector<lod::Patch> patches;
     std::vector<GrassBatch> grassBatches;
-    std::fill(rt.lookup.begin(), rt.lookup.end(), -1);
+    uint32_t subcells = 0;
+    std::fill(rt.lookup.begin(), rt.lookup.end(), radius > 0.f ? lod::Forest::Culled : -1);
     for (const auto& group : geometry.lodBlocks) {
         for (uint32_t bi : group) {
             auto it = std::find_if(rt.slots.begin(), rt.slots.end(), [&](auto& s) {
@@ -925,6 +953,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             // working set, even if it is still visible in the distance.
             if (it == rt.slots.end() ||
                 std::find(wanted.begin(), wanted.end(), bi) == wanted.end()) {
+                rt.lookup[bi] = -1;
                 patches.push_back(rt.coarse[bi]);
                 continue;
             }
@@ -942,10 +971,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 // flatter ground. Cap tessellation beyond useful texel pitch.
                 const float step = unit * span / lod::Quads;
                 const float pitch = hfield.meta.hTileSize / hfield.meta.hRes;
-                if (step <= pitch)
-                    return 0.f;
                 const float error = std::max(std::min(node.error, step * 0.16f), step * 0.025f);
-                return focal * error / distance;
+                const float pixels = step <= pitch ? 0.f : focal * error / distance;
+                // Keep the finest parent stable before local relief fades in.
+                // This feeds the usual morph and 2:1 balancing, even on flat ground.
+                const auto offset = glm::clamp(eye, lo, hi) - eye;
+                const float horizontal = glm::length(glm::vec2(offset.x, offset.z));
+                return std::max(pixels,
+                                lod::RefinementPixels(unit, span, radius, distance, horizontal));
             });
         }
     }
@@ -963,22 +996,48 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             const bool atlasEdge =
                 blocksPerAxis > 64 &&
                 (x == 0 || z == 0 || x + span == lod::Cells || z + span == lod::Cells);
+            const float pad = radius > 0.f && span == 1 ? lod::ReliefBound : 0.f;
             const glm::vec3 lo(b.min.x + x * unit,
-                               atlasEdge ? b.min.y : node.lo - kSkirtDepth,
+                               (atlasEdge ? b.min.y : node.lo - kSkirtDepth) - pad,
                                b.min.z + z * unit);
-            const glm::vec3 hi(lo.x + size, atlasEdge ? b.max.y : node.hi, lo.z + size);
+            const glm::vec3 hi(lo.x + size, (atlasEdge ? b.max.y : node.hi) + pad, lo.z + size);
             if (!AabbInFrustum(lo, hi, planes))
                 return;
-            if (grass && ecotopes && !grassVs.empty() && (!waterLevel || hi.y > *waterLevel))
-                AppendGrass(grassBatches, uint32_t(patches.size()), lo, hi, eye, planes);
             const unsigned edges = forest.Edges(t, x, z, span);
-            patches.push_back({{lo.x, lo.z, size, t.morph[index]},
-                               address,
-                               (z * lod::Side + x) * lod::Quads,
-                               lod::Side | (span << 8) | (edges << 16),
-                               glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f)});
+            const lod::Patch leaf{{lo.x, lo.z, size, t.morph[index]},
+                                  address,
+                                  (z * lod::Side + x) * lod::Quads,
+                                  lod::Side | (span << 8) | (edges << 16),
+                                  glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f)};
+            const auto first = uint32_t(patches.size());
+            const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
+            if (span == 1 && glm::dot(delta, delta) < radius * radius) {
+                const float step = size / lod::Quads;
+                for (unsigned j = 0; j < lod::Quads; ++j) {
+                    for (unsigned i = 0; i < lod::Quads; ++i) {
+                        // A collapsed odd boundary vertex can move one cell.
+                        const float apron = edges ? step : 0.f;
+                        const glm::vec3 a(lo.x + i * step - apron, lo.y, lo.z + j * step - apron);
+                        const glm::vec3 bnd(lo.x + (i + 1) * step, hi.y, lo.z + (j + 1) * step);
+                        if (!AabbInFrustum(a, bnd, planes))
+                            continue;
+                        ++subcells;
+                        auto& child = patches.emplace_back(leaf);
+                        child.grid = lod::RefinedGrid(leaf.grid, i, j);
+                        child.sphere = glm::vec4((a + bnd) * 0.5f, glm::length(bnd - a) * 0.5f);
+                    }
+                }
+            } else {
+                patches.push_back(leaf);
+            }
+            // Grass addresses the original leaf, even when the first visible
+            // subcell is not (0,0). Never multiply blade batches by subdivision.
+            if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
+                (!waterLevel || hi.y > *waterLevel))
+                AppendGrass(grassBatches, first, lo, hi, eye, planes);
         });
     }
+    rt.peakSubcells = std::max(rt.peakSubcells, subcells);
     const auto rivers = water.riversEnabled && waterProgram.shaderCount == 2
                             ? water.Rivers()
                             : std::span<const tour::RiverSegment>{};
@@ -1213,10 +1272,19 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             uint64_t patches, draws;
             uint32_t firstVisible, grassPass;
             uint64_t batches;
+            std::array<uint32_t, 4> reliefSlots{};
+            uint32_t reliefMode = 0;
+            uint32_t padding[3]{};
         };
-        static_assert(sizeof(Header) == 32 && offsetof(Header, batches) == 24);
-        const Header header{
-            address, indirect ? geometry.drawAddress : 0, indirect ? 5u * groups : 0u, 0, 0};
+        static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
+                      offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48);
+        const Header header{address,
+                            indirect ? geometry.drawAddress : 0,
+                            indirect ? 5u * groups : 0u,
+                            0,
+                            0,
+                            detail->reliefSlots,
+                            detail->reliefReady ? reliefMode : 0u};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)

@@ -318,6 +318,7 @@ struct RunConfig {
     int terrainHfShadow = -1;
     // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
+    int terrainRelief = 3;    // 0 off, 1 normals, 2 parallax, 3 local displacement
     bool terrainGrass = true; // ecotope-painted terrain only
     WaterSettings water{};
     std::optional<float> terrainWaterLevel; // horizontal water plane, world Y in metres

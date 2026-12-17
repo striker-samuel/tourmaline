@@ -18,6 +18,33 @@ inline constexpr unsigned Quads = 16, Depth = 3, Cells = 1u << Depth;
 inline constexpr unsigned Side = Quads * Cells + 1;
 inline constexpr unsigned PageCount = 64;
 inline constexpr unsigned PatchIndices = 6 * Quads * (Quads + 4);
+// One extra 16x16 grid per cell, only within a fraction of a leaf width.
+// Diameter < one leaf bounds the extra draws to four leaves per camera.
+// Keep the bit packing in sync with terrain_grid.hlsli.
+inline constexpr unsigned Refined = 1u << 28;
+inline constexpr float ReliefBound = 0.14f;
+constexpr float RefinementRadius(float leafWidth) {
+    return std::min(42.0f, leafWidth * 0.4f);
+}
+// A finest leaf touching the camera radius needs a ring of neighbours
+// at span <= 2, which in turn needs span <= 4. Reserve these rings in XZ
+// before balancing. An adjacent steep slope may be far away in Y.
+inline float RefinementPixels(float unit,
+                              unsigned span,
+                              float radius,
+                              float distance,
+                              float horizontal) {
+    if (radius <= 0.f)
+        return 0.f;
+    if (span == 2)
+        return (8.f * radius + 1.f) / std::max(0.1f, distance);
+    const float ring = span == 4 ? unit : 3.f * unit;
+    return 8.f * (radius + ring) / std::max(0.1f, horizontal);
+}
+constexpr unsigned RefinedGrid(unsigned grid, unsigned x, unsigned z) {
+    return grid | Refined | (x << 20u) | (z << 24u);
+}
+static_assert(Quads == 16);
 struct Sample {
     float height;
     uint32_t mask;
@@ -107,10 +134,13 @@ struct Tree {
     }
 };
 
-// Nonresident and unselected neighbours are roots. Coarsening aligned
+// A visible nonresident neighbour is a coarse root. Coarsening aligned
 // siblings only ever removes splits, so balancing cannot cycle or request
 // a missing page. Check all edge cells, including across root boundaries.
 struct Forest {
+    // A frustum-culled root emits no edge. Treating it as a drawn coarse
+    // neighbour can collapse a whole quadrant next to the camera.
+    static constexpr int Culled = -2;
     uint32_t width;
     std::span<Tree> trees;
     std::span<const int> lookup;
@@ -120,6 +150,8 @@ struct Forest {
         if (wx < 0 || wz < 0 || wx >= int(width * Cells) || wz >= int(width * Cells))
             return 0;
         const int i = lookup[(wz / Cells) * width + wx / Cells];
+        if (i == Culled)
+            return 0;
         return i < 0 ? Cells : trees[i].sizes[(wz % Cells) * Cells + wx % Cells];
     }
     unsigned Edges(const Tree& t, int x, int z, int span) const {

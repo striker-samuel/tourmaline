@@ -3,6 +3,11 @@
 
 #include "world_palette.hlsli"
 
+float TerrainVolcanicRock(float up, float elevation)
+{
+    return max(1.0 - smoothstep(0.55, 0.96, up), smoothstep(240.0, 1440.0, elevation));
+}
+
 // Main and mirrored views read the same interpolated mask at every LOD.
 // In the ecotope layout G is reserved for placement and A for coverage.
 float4 TerrainGroundMaterial(float3 paint, float up, uint ecotopes, float elevation)
@@ -24,8 +29,7 @@ float4 TerrainGroundMaterial(float3 paint, float up, uint ecotopes, float elevat
     // Retain the volcanic rock overlay above painted soil.
     if (ecotopes == 2u)
     {
-        float cliff = 1.0 - smoothstep(0.55, 0.96, up);
-        float bare = max(cliff, smoothstep(240.0, 1440.0, elevation));
+        float bare = TerrainVolcanicRock(up, elevation);
         float3 rock = lerp(float3(0.043, 0.037, 0.045), float3(0.18, 0.069, 0.032),
                            smoothstep(0.55, 0.975, up));
         material.rgb = lerp(material.rgb * 0.58, rock, bare);
