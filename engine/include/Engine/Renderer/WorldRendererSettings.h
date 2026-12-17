@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/Renderer/texture_warmup.h>
 #include <cmath>
 
 namespace tour {
@@ -21,7 +22,30 @@ class WorldRendererSettings {
         return true;
     }
 
+    // Supply an unjittered world-to-clip matrix (Vulkan depth 0..w) before
+    // rendering. budgetMs limits extra CPU work per frame. A decode/upload
+    // already started can finish over budget. Normal streaming has priority.
+    bool WarmTextureStreaming(const glm::mat4& viewProjection,
+                              float budgetMs,
+                              uint32_t frames = 1) noexcept {
+        return warmup_.Start(viewProjection, budgetMs, frames);
+    }
+    bool WarmTextureStreaming(const glm::mat4& view,
+                              const glm::mat4& projection,
+                              float budgetMs,
+                              uint32_t frames = 1) noexcept {
+        return WarmTextureStreaming(projection * view, budgetMs, frames);
+    }
+    void CancelTextureWarmup() noexcept {
+        warmup_.framesLeft = 0;
+    }
+    [[nodiscard]] uint32_t TextureWarmupFramesLeft() const noexcept {
+        return warmup_.framesLeft;
+    }
+
   private:
+    friend class WorldRenderer;
+    TextureWarmup warmup_{};
     float detailRadius_ = 100.0f;
 };
 

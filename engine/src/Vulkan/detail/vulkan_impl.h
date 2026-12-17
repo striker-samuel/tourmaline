@@ -1165,6 +1165,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // storage table remains a single contiguous buffer-device-address
     // array; the VMA blocks are never exposed as shader pages.
     std::array<VmaPool, 3> m_gpuScenePools{};
+    // First streamed image selects a compatible device-local memory type.
+    // Parallel tail uploads all use this same fixed physical allocation.
+    std::once_flag m_streamImagePoolInit;
+    VmaPool m_streamImagePool = VK_NULL_HANDLE;
+    VmaPool StreamingImagePool(const VkImageCreateInfo& ci);
     std::array<uint32_t, 3> m_gpuScenePoolMemoryTypes{UINT32_MAX, UINT32_MAX, UINT32_MAX};
     Submitter* m_submitter = nullptr;
     Submitter* m_transferSubmitter = nullptr;
@@ -1757,7 +1762,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // extent-dependent resource is (re)built.
     void WaitForNonMinimizedExtent();
 
-    VulkanFrameBuffer AcquireFramebuffer();
+    VulkanFrameBuffer AcquireFramebuffer(FrameAcquireTimings* timings);
     void EndAndPresentFramebuffer(VulkanFrameBuffer& cb);
 };
 } // namespace vulkan

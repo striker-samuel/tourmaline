@@ -420,13 +420,8 @@ def main(argv=None):
             parser.error("Nsight GPU Trace supports a maximum of 15 frames")
         if args.frames < args.trace_frames + 2:
             parser.error("benchmark measured frames must exceed --trace-frames by at least 2 so capture can finish")
-    env = os.environ.copy()
-    # One scenario must not inherit hidden TOURMALINE_* pins from the shell.
-    # The full active environment is explicit and archived in result.json.
-    if scenario:
-        for key in list(env):
-            if key.startswith("TOURMALINE_"):
-                del env[key]
+    # All replay modes must run with exactly the pins in the result.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TOURMALINE_")}
     pins = dict(scenario["environment"]) if scenario else {}
     user_keys = set()
     for pair in args.env:
@@ -461,6 +456,8 @@ def main(argv=None):
             parser.error("cull mode requires --scenario (baselines are per saved camera)")
         if args.resolutions:
             parser.error("--resolutions applies to bench mode only")
+        if args.cull_frame < 2 or args.cull_frame >= args.frames:
+            parser.error("--cull-frame must be >= 2 and leave frames for fenced readback")
         # Arm the engine's verdict dump for the chosen frame. The pin rides
         # the environment so result.json records exactly what was armed.
         pins["TOURMALINE_CULL_DUMP"] = str(args.cull_frame)
@@ -774,7 +771,11 @@ def main(argv=None):
                     report["cull_error"] = f"unreadable dump {dump_path}: {exc}"
                 else:
                     report["cull_dump"] = dump
-                    baseline = args.baseline_dir / f"{args.scenario}.json"
+                    # Never compare instance identities to historical filter push-order IDs.
+                    folder = args.baseline_dir
+                    if dump.get("schema") == "gpu-scene-candidates-v1":
+                        folder = folder / "gpu-scene-candidates-v1"
+                    baseline = folder / f"{args.scenario}.json"
                     status, differs = cull_baseline_compare(dump, baseline, args.update)
                     report["cull_status"] = status
                     if differs:
@@ -782,8 +783,9 @@ def main(argv=None):
                     print(json.dumps({"cull": status, "scenario": args.scenario,
                                       "baseline": str(baseline),
                                       "frame": dump.get("frame"),
-                                      "draw_count": dump.get("draw_count"),
-                                      "visible_draws": len(dump.get("visible_draws", [])),
+                                      "path": dump.get("path", "legacy"),
+                                      "candidates": dump.get("candidate_count", dump.get("draw_count")),
+                                      "visible": dump.get("visible_count", len(dump.get("visible_draws", []))),
                                       "differs": differs}, indent=2), flush=True)
                     if status == "mismatch":
                         cull_mismatch = True

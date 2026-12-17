@@ -42,7 +42,7 @@ struct RasterMotionVsPush {
     uint workSlots;
     GPU_PTR_READ(PrevTransformBuffer) prevTransforms;
     GPU_PTR_READ(RasterViewData) prevView;
-    uint prevValid;
+    uint prevValid; // bit 0: persistent transforms, bit 1: static expansion
     uint prevSlots;
 };
 GPU_PUSH(RasterMotionVsPush, pcMV);
@@ -101,7 +101,15 @@ VSOut mainVS(VSIn IN) {
     // bounded by prevSlots (the snapshot's instance count): streaming can
     // grow the current instance set beyond it, and reading a newly-streamed
     // slot past the prev buffer's end would fault the GPU.
-    if (pcMV.prevValid != 0u && slot < pcMV.prevSlots) {
+    if ((pcMV.prevValid & 2u) != 0u && slot >= pcMV.prevSlots) {
+        // Expanded slots are transient. The placement is static across a
+        // stable topology, so reproject this vertex with the previous eye.
+        const float3 prevRelative = DoubleFloatRelative(
+            inst.worldPosition, pcMV.prevView.Get().origin) +
+            a * IN.position.x + b * IN.position.y + c * IN.position.z;
+        OUT.prevClip = mul(pcMV.prevView.Get().relativeViewProjection,
+                           float4(prevRelative, 1.0f));
+    } else if ((pcMV.prevValid & 1u) != 0u && slot < pcMV.prevSlots) {
         const GpuScenePrevTransform prev = pcMV.prevTransforms.Get().rows[slot];
         if (prev.generation.x == generation) {
             const float3 pa = prev.basisX.xyz;

@@ -221,22 +221,18 @@ pass list; `AddPass` reuses the pass at the declaration cursor, and the
 - [ ] **Particle/placement feature tail (#137/#141/#199; legacy PR07).**
   Soft-depth dust fading, terrain-following emission and dense-alpha ordering;
   particle typed-graph/editor workflow, material-aware PBR mesh-particle draw
-  and prototype UI; placement shadow-view policy, optional HZB/LOD and
-  placement perf/golden acceptance. Treat these as separate scoped workstreams.
+  and prototype UI. Bistro terrain already submits directional placement
+  shadows. Generalize the shadow policy across placement layers, evaluate
+  optional HZB/LOD and verify performance and golden images.
 
 ### P2 — hardware validation and deferred quality
 
 - [ ] **Fine-grained per-triangle backface culling in the GPU-scene mesh
-  shader (proposal only; not implemented).** Per-primitive `SV_CullPrimitive`
-  (`CullPrimitiveEXT`) rejection of back-facing triangles *inside*
-  mixed-orientation meshlets — where the meshlet cone test cannot reject
-  them — by reusing the already-transformed clip-space `xyw` per workgroup.
-  Default **off** behind `TOURMALINE_GPU_SCENE_TRIANGLE_BACKFACE`; fail open
-  on near-plane / non-finite / degenerate triangles; never cull two-sided
-  raster classes. Technique reference: Arseny Kapoulkine, *Fine-grained
-  backface culling* (2023),
-  <https://zeux.io/2023/04/28/triangle-backface-culling/>. Full rollout and
-  parity/perf matrix: `docs/gpu_scene_triangle_backface_proposal.md`.
+  shader (compile-time prototype landed).** The `.bf` shader variant
+  implements `SV_CullPrimitive`. The renderer loads the base shader.
+  Verify winding, mirrored instances, two-sided materials, near-plane
+  cases and motion parity before adding runtime selection. Keep the
+  experiment off by default. See the [proposal and validation matrix](docs/gpu_scene_triangle_backface_proposal.md).
 - [ ] **Nice to have / long-term — masked layered materials.** Keep layered
   materials **opaque-only** for the current GPU-scene migration. In a future
   feature pass, consider masked (and optionally A2C) layered materials with a

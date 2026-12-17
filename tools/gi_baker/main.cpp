@@ -223,6 +223,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v, i))
                 return false;
             out.giVolumeCaptureSpacing = std::stof(v);
+            std::cerr << "GiBaker: --gi-volume-capture-spacing is ignored by per-probe bakes.\n";
         } else if (a == "--lm-probe") {
             if (!needU(out.lmProbe, i))
                 return false;
@@ -275,8 +276,7 @@ void Usage() {
                 << "         [--gi-volume-dirs 1536]: bake STACKED CONVEX GI volumes\n"
                 << "         (probes-only pivot; a DIRECT per-probe path trace per\n"
                 << "         dense grid node — the BO3 capture/reprojection era\n"
-                << "         is retired; --gi-volume-capture-spacing overrides the\n"
-                << "         capture-spacing config, although the auto lattice is hashed).\n"
+                << "         is retired). --gi-volume-capture-spacing is accepted but ignored.\n"
                 << "         Spec file, one `volume <name>` block each:\n"
                 << "           volume bar\n"
                 << "             box 9.4,-1,0.6 28.4,5.5,18.6 [0.1,0.1]\n"
@@ -1018,8 +1018,12 @@ int Run(Args& args) {
             return true;
         std::string serr;
         std::vector<std::string> superseded;
-        if (!tour::StampGiAssets(
-                tour, cluster->m_hierarchy, createdGiVolumes, &serr, &superseded, &createdTransforms)) {
+        if (!tour::StampGiAssets(tour,
+                                 cluster->m_hierarchy,
+                                 createdGiVolumes,
+                                 &serr,
+                                 &superseded,
+                                 &createdTransforms)) {
             tool::err() << "Tour giAsset stamp failed: " << serr << std::endl;
             return false;
         }
@@ -1120,8 +1124,7 @@ int Run(Args& args) {
             const std::vector<uint8_t>* src = cluster->GetTextureSource(uri);
             if (!src || src->empty())
                 continue;
-            std::optional<glm::vec3> avg =
-                tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+            std::optional<glm::vec3> avg = tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -1131,7 +1134,7 @@ int Run(Args& args) {
             // in white-world .sggi bakes (uniformAlbedo overrides it),
             // live for the textured path + the GI-volume bakes.
             if (auto data = tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
-                                                           tour::kGiBakeTexelMaxDim)) {
+                                                       tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -1429,10 +1432,9 @@ int Run(Args& args) {
         rcfg.clampRatio = clampRatio;
         tour::SgRegularVolume rvol;
         tour::SgRegularBakeStats rstats;
-        if (!tour::BakeSgRegularVolume(
-                traceScene, obb, rcfg, rvol, rstats, [](const char* line) {
-                    tool::out() << line;
-                })) {
+        if (!tour::BakeSgRegularVolume(traceScene, obb, rcfg, rvol, rstats, [](const char* line) {
+                tool::out() << line;
+            })) {
             tool::err() << "Regular bake failed\n";
             return 1;
         }
@@ -1534,13 +1536,24 @@ int Run(Args& args) {
             cfg.captureDirs = std::max(args.giVolumeDirs, 64u);
             cfg.maxBounces = args.bounces;
             cfg.clampRatio = clampRatio;
-            cfg.captureSpacing = args.giVolumeCaptureSpacing > 0.0f ? args.giVolumeCaptureSpacing
-                                                                    : spec.captureSpacing;
+            if (spec.captureSpacing > 0.f)
+                std::cerr << "GiBaker: capture-spacing is ignored for " << spec.def.name << "\n";
             cfg.smoothingPasses = args.giVolumeSmoothing;
             cfg.threadCount = args.threads;
             cfg.diagProbeDir = args.diagProbes;
             cfg.diagClassVolume = args.classVolume;
             cfg.dilationBrightnessPower = args.dilationBrightness;
+            // Lookup and publication must use the exact same effective inputs.
+            auto hc = tour::CanonicalGiVolumeCfgHash(maskTransmission);
+            hc.captureDirs = cfg.captureDirs;
+            hc.maxBounces = cfg.maxBounces;
+            hc.smoothingPasses = cfg.smoothingPasses;
+            hc.clampRatio = cfg.clampRatio;
+            hc.albedoUniform = buildOpts.uniformAlbedo;
+            hc.albedoValue = buildOpts.uniformAlbedoValue;
+            hc.includeEmissive = buildOpts.includeEmissive;
+            hc.dilationBrightnessPower = cfg.dilationBrightnessPower;
+
             // The per-volume FRESHNESS CHECK (the invalidation model):
             // when the recorded bake-input hash matches the freshly
             // computed one, the re-trace is SKIPPED — the bound artifact
@@ -1551,24 +1564,12 @@ int Run(Args& args) {
                 auto cvIt = FindGiVolume(cluster->m_hierarchy, spec.node);
                 if (cvIt && !cvIt->volume.bakeSource.empty() &&
                     spec.node < cluster->m_hierarchy.globalTransform.size()) {
-                    tour::GiVolumeBakeConfigHashInputs hc{};
-                    hc.captureDirs = cfg.captureDirs;
-                    hc.maxBounces = cfg.maxBounces;
-                    hc.captureSpacing = 0.0f; // the auto lattice (inert CLI)
-                    hc.smoothingPasses = cfg.smoothingPasses;
-                    hc.maskTransmission = maskTransmission;
-                    // The clamp ratio + the trace-scene albedo mode (the
-                    // review-found gaps: a --clamp/--uniform-albedo
-                    // change must refuse stale volumes).
-                    hc.clampRatio = cfg.clampRatio;
-                    hc.albedoUniform = buildOpts.uniformAlbedo;
-                    hc.albedoValue = buildOpts.uniformAlbedoValue;
                     const std::string fresh =
                         tour::GiVolumeBakeUnitHash(bakeGrid,
-                                                       *cluster,
-                                                       cvIt->volume,
-                                                       cluster->m_hierarchy.globalTransform[spec.node],
-                                                       hc);
+                                                   *cluster,
+                                                   cvIt->volume,
+                                                   cluster->m_hierarchy.globalTransform[spec.node],
+                                                   hc);
                     // The skip requires the bound ARTIFACT to exist (a fresh
                     // project checkout/relocation carries the tour but not
                     // the gi/ bakes — a hash match with a missing file must
@@ -1580,12 +1581,9 @@ int Run(Args& args) {
                                                  std::filesystem::path(args.contentDir) /
                                                      std::filesystem::path(cvIt->volume.bakeSource),
                                                  skipEc);
-                    // --class-volume is a DIAGNOSTIC: it demands a fresh
-                    // bake so the classification sidecar can be derived
-                    // from this run's provenance — bypass the freshness
-                    // skip even though the inputs are unchanged.
+                    // Both diagnostic outputs require this run's intermediate samples.
                     if (fresh == cvIt->volume.bakeInputHash && boundExists &&
-                        args.classVolume.empty()) {
+                        cfg.diagClassVolume.empty() && cfg.diagProbeDir.empty()) {
                         tool::out() << "  [GIV] volume '" << spec.def.name
                                     << "': inputs unchanged — SKIPPED (the bound "
                                        "bake stands)\n";
@@ -1702,21 +1700,12 @@ int Run(Args& args) {
                 // The bake-input hash AT BAKE TIME (the pak gate's
                 // freshness check + the next run's skip).
                 if (spec.node < cluster->m_hierarchy.globalTransform.size()) {
-                    tour::GiVolumeBakeConfigHashInputs hc{};
-                    hc.captureDirs = cfg.captureDirs;
-                    hc.maxBounces = cfg.maxBounces;
-                    hc.captureSpacing = 0.0f;
-                    hc.smoothingPasses = cfg.smoothingPasses;
-                    hc.maskTransmission = maskTransmission;
-                    hc.clampRatio = cfg.clampRatio;
-                    hc.albedoUniform = buildOpts.uniformAlbedo;
-                    hc.albedoValue = buildOpts.uniformAlbedoValue;
                     cvIt->volume.bakeInputHash =
                         tour::GiVolumeBakeUnitHash(bakeGrid,
-                                                       *cluster,
-                                                       cvIt->volume,
-                                                       cluster->m_hierarchy.globalTransform[spec.node],
-                                                       hc);
+                                                   *cluster,
+                                                   cvIt->volume,
+                                                   cluster->m_hierarchy.globalTransform[spec.node],
+                                                   hc);
                 } else
                     cvIt->volume.bakeInputHash.clear();
             } else {
@@ -1826,7 +1815,8 @@ int Run(Args& args) {
         // big->small into disjoint placements before Append. An
         // InternalError here is a packer bug: report it as such
         // instead of a generic overflow.
-        if (::tour::RepackXatlasLevel(lvl, 4096, 4096, xerr) == ::tour::RepackStatus::InternalError) {
+        if (::tour::RepackXatlasLevel(lvl, 4096, 4096, xerr) ==
+            ::tour::RepackStatus::InternalError) {
             tool::out() << "  [lm-probe] repack INTERNAL ERROR (packer "
                            "bug, please report): "
                         << xerr << "\n";
@@ -1879,11 +1869,11 @@ int Run(Args& args) {
                 if (b.payload)
                     live.push_back(b);
             if (!::tour::BakeSgLightmapChunks(traceScene,
-                                      12u,
-                                      std::span<const ::tour::SgLightmapChunkBatch>(live),
-                                      lcfg,
-                                      ls,
-                                      nullptr)) {
+                                              12u,
+                                              std::span<const ::tour::SgLightmapChunkBatch>(live),
+                                              lcfg,
+                                              ls,
+                                              nullptr)) {
                 tool::out() << "  [lm-probe] bake failed\n";
                 return 1;
             }

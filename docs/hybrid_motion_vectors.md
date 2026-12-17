@@ -1,6 +1,13 @@
 # Hybrid depth-reconstructed motion vectors
 
-**Status:** draft prototype; no production path changed. The new fullscreen shader is not wired to the render graph. Do not enable by default before parity and profiling.
+The renderer supports an opt-in static camera pass. Set
+`TOURMALINE_MOTION_DEPTH_STATIC=1` for a known static scene.
+Terrain views use the same fullscreen camera pass by default when the
+ground has primed the depth prepass. The pass reads the 1x depth of the
+ground, opaque procedural placements and scene meshes. Geometry replay
+loads that result and overwrites visible mesh pixels with object motion.
+Only the opt-in static shortcut can skip the replay. A smaller replay
+limited to dynamic overrides remains a proposal.
 
 ## Goal
 
@@ -27,7 +34,20 @@ Define C = current jittered relative VP, P = previous jittered relative VP, O = 
 
 Use the exact relative projection/origin used to rasterize the depth, reconstruct the origin difference in double or via the high/low splits before rounding, compose the matrix in double, cast final matrix to float. Matrix upload convention must match mul(matrix, vector), not transposed. Host push ABI: mat4 at byte 0; uint depthTextureIndex, width, height, historyValid at bytes 64, 68, 72, 76. Verify DXC reflection and layout. Use existing fullscreen VS, shader loading/hot-reload/retirement conventions; ensure the shader is compiled and packaged. Never read depth and bind it as a writable attachment in the same pass. Seed declares sampled depth and RG16F color write in the render graph.
 
-First integrate a debug opt-in (proposed TOURMALINE_MOTION_DEPTH_STATIC=1) only when the renderer can positively prove all contributing depth receivers have unchanged geometry and valid ownership/history. If admission fails, use the existing whole-view motion path, not partial or incorrect velocity. Do not classify via an O(total instances) scan each frame; use maintained scene metadata/dirty state. The benchmark may opt in for a known immutable scene only with an explicit assertion or validated eligibility. History invalid, clear depth, previous clip behind camera, invalid depth or nonfinite projection => zero. If motion-vector target or shader unavailable, retain reference path. Use normal history reset gates on resize, camera cut, render scale changes and mode changes. Treat invalid previous generation / new geometry as needing a zero override, not static merely because it is stationary now.
+The current gate requires a previous GPU scene view, stable topology, no camera
+cut, no reconciled instance changes and no active skin deformation buffer.
+Hierarchical instances also need a previous frame using the hierarchy.
+Missing shaders or a missing depth binding leave geometry replay active.
+These checks do not prove that every custom depth producer is stationary.
+Keep the switch off for unverified animation and procedural paths.
+
+The indexed geometry reference stores previous transforms only for persistent
+slots. A hierarchy expansion appends transient rows in visibility order.
+Reusing a previous slot for those rows can point at a different placement.
+For an unchanged hierarchy with a stable persistent prefix, the vertex shader
+reprojects the current world transform relative to the previous eye. Camera
+cuts and topology changes invalidate this history. A persistent row still
+requires a matching generation and a slot within the previous buffer.
 
 ## P1 — dynamic overrides
 
@@ -46,9 +66,21 @@ Publish a bounded persistent GPU dynamic-instance/work stream from dirty transfo
 - Vulkan validation, shader reflection, multiple flights, resource/descriptor lifetime, no extra full-resolution allocation, bounded scratch overflow test.
 - Default remains legacy until reference parity, build/validation and performance gates pass.
 
-## Prototype verification
+## Static hierarchy verification
 
-The homogeneous matrix formulation has been reviewed algebraically only. No shader compilation, SPIR-V reflection, engine build, real scene parity test or performance measurement has been run for this draft. No production integration has been attempted.
+On 17 December 2026 the Release build compiled the camera shader and
+the indexed geometry reference. SPIR-V validation and push offsets matched
+the C++ layout. On the mixed Sponza hierarchy, two 1920 x 1080 captures
+with AA off used 26 measured frames at 12 m/s and 3 degrees/s.
+Both passes produced the same set of pixels above 0.1 pixel of motion
+at the end of each run. Across all pixels the maximum Euclidean difference
+was below 0.011 pixel wide and 0.073 pixel close. These checks cover
+two poses. They leave jitter, disocclusion, large coordinates, mixed
+animation and downstream temporal history acceptance open.
+
+The end-of-frame depth dump had fewer populated pixels than the motion
+pass in these captures. Use the complete RG16F images for comparisons
+and collect a pass-local depth mask before claiming depth coverage parity.
 
 ## Additional baseline supplied by the maintainer
 

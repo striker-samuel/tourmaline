@@ -1793,6 +1793,18 @@ bool LoadTourFromString(const std::string& text,
                         r.instance = true;
                     } else if (tok == "-resident") {
                         r.resident = true;
+                    } else if (tok == "-s") {
+                        for (int axis = 0; axis < 3; ++axis) {
+                            std::string v;
+                            double scale;
+                            if (!next(v) || !ParseDouble(v, scale) || !std::isfinite(scale) ||
+                                std::abs(scale) > std::numeric_limits<float>::max()) {
+                                err = "line " + std::to_string(lineNo) + ": bad source scale";
+                                return false;
+                            }
+                            r.scale[axis] = float(scale);
+                        }
+                        r.hasScale = true;
                     } else if (tok == "-t") {
                         double x = 0, y = 0, z = 0;
                         std::string v;

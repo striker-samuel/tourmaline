@@ -109,8 +109,8 @@ struct TerrainPlacement {
             InstallValley(scene, zoneMap);
         scene.environment = env;
         scene.envAuthored = true;
-        // Both the terrain and placement draw after the depth prepass.
-        // Screen-space AO has no receiver data here. RunConfig pins still win.
+        // Keep the original valley benchmark lighting. The prepass now
+        // supplies terrain and opaque shell depth for explicit AO runs.
         scene.renderSettings.aoMode = 0;
         auto& model = scene.localTransform[item.node];
         model = glm::mat4(1.0f);

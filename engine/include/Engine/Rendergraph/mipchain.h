@@ -233,26 +233,4 @@ struct MipBuilder {
 
 enum struct MipFilter { Average, Linear, None };
 
-// TODO:: Compelte implementation. but needs compute support
-// void BuildMipChain(
-//	RenderGraph* rg, // this can lead to bugs if called with a differnet rg from the one the
-// mipchain was created of hmmm 	const LogicalMipChain& mipChain, 	MipFilter filter =
-// MipFilter::Average ) { 	Extent2D size = mipChain.extent_; 	for (size_t mipIndex = 1;
-// mipIndex < mipChain.MipCount(); mipIndex++)
-//	{
-//		size.width /= 2;
-//		size.height /= 2;
-//		auto src = mipChain.mipViews[mipIndex - 1];
-//		auto dst = mipChain.mipViews[mipIndex];
-//		rg->AddComputePass()
-//			.SetColor({ dst }, AttachmentLoadOp::DontCare)
-//			.SetExtent(size)
-//			.SetRecordingFunc(
-//				[](CommandBuffer& cmd) {
-//			//BindCompute and pushConstatns for filter values
-//			//Run
-//		});
-//	}
-//}
-
 }; // namespace smvk

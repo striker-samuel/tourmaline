@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
-// GPU Scene task + mesh stage interface. Experimental, not yet submitted by
-// WorldRenderer. The producer must prove topology and stream residency first.
+// WorldRenderer submits task and mesh work for compatible programs
+// on supported devices once topology and stream residency are ready.
 #include "gpu_platform.hlsli"
+#include "gpu_scene_geometry_limits.hlsli"
 #include "gpu_scene.hlsli"
 #include "hzb.hlsli"
 
@@ -15,12 +16,9 @@
 #define GS_MAX_WORK 1048576u
 #define GS_MAX_INSTANCES 4194304u
 #define GS_MAX_CLUSTERS 4194304u
-#define GS_MAX_GEO 524288u
 #define GS_MAX_VERTICES 44739242u
-// The static index monoblock is 2048 MiB (mem::config::Runtime().staticIndexHeap,
-// default; raised from 512 MiB) = 2^29 uint32 index words. The old 512 MiB cap
-// rejected large scenes (the caldera island's cluster index range is ~136M
-// words) even though the heap holds them; size the HLSL bound to the actual heap.
+// Shader addressing ceiling. The launch budget can be smaller and
+// the push carries the actual available index word count.
 #define GS_MAX_INDEX_WORDS (2048u * 1024u * 1024u / 4u)
 
 struct GsTaskGroup {

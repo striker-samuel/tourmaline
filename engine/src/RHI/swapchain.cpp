@@ -99,8 +99,10 @@ int Swapchain::GetWindowHeight() const {
     return impl_->vulkan->windowHeight;
 }
 
-Framebuffer Swapchain::AcquireFramebuffer() {
-    VulkanFrameBuffer vfb = impl_->vulkan->AcquireFramebuffer();
+Framebuffer Swapchain::AcquireFramebuffer(FrameAcquireTimings* timings) {
+    if (timings)
+        *timings = {};
+    VulkanFrameBuffer vfb = impl_->vulkan->AcquireFramebuffer(timings);
     Framebuffer fb;
     fb.frameIndex = vfb.frameIndex;
     fb.imageIndex = vfb.imageIndex;

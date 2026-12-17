@@ -56,9 +56,9 @@ taskReady = g_taskMeshOn && g_rasterMode && g_workReady && g_geoIds
 
 | Buffer | Contents | Cap |
 |---|---|---|
-| `m_staticVertexPosBuffer` | positions, 3 words/vertex | 44.7M verts |
-| `m_staticVertexShadingBuffer` | color / uv / normal / tangent, 4 words/vertex | 44.7M verts |
-| `m_staticIndexBlock` / `m_staticIndexBuffer` | uint32 indices | 2048 MiB (2^29 words) |
+| `m_staticVertexPosBuffer` | positions, 3 words/vertex | 33.55M verts by default, shader limit 44.7M |
+| `m_staticVertexShadingBuffer` | color / uv / normal / tangent, 4 words/vertex | 33.55M verts by default, shader limit 44.7M |
+| `m_staticIndexBlock` / `m_staticIndexBuffer` | uint32 indices | 512 MiB by default, shader limit 2048 MiB |
 
 ### Static geometry (`tour::gfx::State : StaticGeometry`)
 

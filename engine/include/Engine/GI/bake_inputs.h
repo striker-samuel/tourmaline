@@ -166,7 +166,7 @@ std::string BakeRegionHash(const BakeCellGrid& grid, const glm::vec3& mn, const 
 struct GiVolumeBakeConfigHashInputs {
     uint32_t captureDirs = 0;    // 0 = the engine default (GiVolumeBakeConfig{})
     uint32_t maxBounces = 0;     // 0 = default
-    float captureSpacing = 0.0f; // 0 = auto (spec-derived)
+    float captureSpacing = 0.0f; // reserved, always zero for per-probe bakes
     uint32_t smoothingPasses = 0;
     bool maskTransmission = false;
     // The firefly clamp ratio (GiVolumeBakeConfig::clampRatio — MUST
@@ -181,6 +181,8 @@ struct GiVolumeBakeConfigHashInputs {
     // un-flagged GiBaker run (Args.uniformAlbedo = "0.7").
     bool albedoUniform = true;
     glm::vec3 albedoValue{0.7f};
+    bool includeEmissive = true;
+    float dilationBrightnessPower = 0.f;
 };
 std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
                                  const WorldPage& cluster,

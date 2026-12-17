@@ -250,18 +250,6 @@ void EditorApp::DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint) {
         ImGui::SetTooltip("%s", pv.status.c_str());
 }
 
-static const char* AlphaModeName(tour::AlphaMode m) {
-    switch (m) {
-    case tour::AlphaMode::Opaque:
-        return "Opaque";
-    case tour::AlphaMode::Mask:
-        return "Mask (cutout)";
-    case tour::AlphaMode::Blend:
-        return "Blend";
-    }
-    return "?";
-}
-
 // ---- material editor page (inspector travel) -------------------------
 // m_materialFocus switches the Inspector to a material editor: full
 // attribute set + layer slots + preview, with a back-trail to the node

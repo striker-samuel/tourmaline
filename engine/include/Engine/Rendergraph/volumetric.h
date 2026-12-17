@@ -28,8 +28,9 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -125,26 +126,10 @@ inline void ApplyVolumetricQuality(VolumetricDesc& d, VolumetricQuality q) {
     d.resolutionDivisor = 1;
 }
 
-// Must match volumetric.frag.hlsl VolumetricPush (132 B of members +
-// 4 B tail alignment). The three repurposed slots were DEAD fields the
-// shader never read (the plan's no-enlargement rule):
-//   - texelX/texelY (24): the output texel — the shader derives its
-//     sizes from depthTexelSize; the outputs are 1:1 anyway (divisor
-//     pinned to 1) -> the CSM cascade-buffer BDA (8-aligned, mid-
-//     struct like the fogTile* BDAs below).
-//   - useGi (64): the octree probes toggle, retired with .sggi (the
-//     HLSL side already carried it as pad0) -> the raw CSM depth
-//     atlas bindless index. VolumetricDesc::useGi STAYS (the desc
-//     field other code reads); only the push slot is repurposed.
-//   - time (88): the march dither is deliberately static (see the
-//     shader's jitter note) -> the cascade count (0 = no CSM fog
-//     shadowing: the unshadowed sun leg, the original behavior).
+// Mirror of volumetric_integrate.frag.hlsl. The composite has its own HDR binding.
 struct VolumetricPush {
     uint64_t frameUniforms = 0; // BDA of the FrameUniforms slice
-    // DEAD in the integrate shader (the HDR read moved to the
-    // composite pass; kept for the layout's stability - the field
-    // ordering is the HLSL mirror contract).
-    uint32_t hdrTextureIndex = UINT32_MAX;
+    uint32_t terrainShadowIndex = UINT32_MAX;
     uint32_t depthTextureIndex = UINT32_MAX;
     uint32_t samplerIndex = 0;
     uint32_t steps = 16;
@@ -195,20 +180,23 @@ struct VolumetricPush {
                                  //     (the CSM taps), 4 = the coarse-tile
                                  //     raw depth view, 5 = the coarse-tile
                                  //     fog-shadow visibility view
-    // The perf-plan cadence knobs (the two TAIL additions - the block
-    // grows 136 -> 144, the old C++ tail pad consumed):
+    // Lighting and density refresh intervals along the fog ray.
     float giRefreshDist = 1.5f; // the baked-GI base refresh interval (m;
                                 //     was the hardcoded 0.75 - ambient
                                 //     radiance, coarser is optically safe)
     float fieldCadence = 1.0f;  // the world-field DENSITY sampling interval
                                 //     (m; two cached samples, lerped per
                                 //     segment - extinction-grade accuracy)
+    float terrainStartX = 0, terrainStartZ = 0;
+    float terrainInvSpan = 0;
+    float terrainBaseY = 0;
+    float terrainRange = 0;
+    float terrainSoftness = 0;
 };
-// 140 B of members + 4 B tail alignment (the uint64_t BDAs): the HLSL
-// push block reads through 140; the padded C++ tail is dead bytes.
-static_assert(sizeof(VolumetricPush) == 144);
-// The repurposed slots (the no-enlargement contract): the cascade BDA
-// lands on the old texelSize float2, the atlas index on the retired
+static_assert(offsetof(VolumetricPush, terrainStartX) == 140);
+static_assert(offsetof(VolumetricPush, terrainSoftness) == 160);
+static_assert(sizeof(VolumetricPush) == 168);
+// The cascade BDA lands on the old texelSize float2, the atlas index on the retired
 // useGi, the count on the dead time — all three 8/4-aligned exactly as
 // the HLSL mirror packs them (see the struct's header note).
 static_assert(offsetof(VolumetricPush, cascadeBuffer) == 24,
@@ -282,8 +270,17 @@ struct VolumetricFog {
     ShaderProgram compositeProgram{};
     VolumetricDesc desc{};
 
-    template <typename Push>
-    struct Frame {
+    // The terrain height/caster atlas is immutable. Its derived shadow
+    // ceiling is written and sampled through the graph on the same frame.
+    Holder<ImageHandle> terrainImage;
+    Holder<ImageViewHandle> terrainView;
+    Holder<BindlessImageHandle> terrainBindless;
+    LogicalImageViewHandle terrainLogical{};
+    Holder<ShaderModuleHandle> terrainModule;
+    ShaderProgram terrainProgram{};
+    static constexpr const char* terrainPath = "content/shaders/terrain_fog_shadow.frag.hlsl.spv";
+
+    template <typename Push> struct Frame {
         ShaderProgram* program = nullptr;
         Push push{};
     };
@@ -370,6 +367,8 @@ struct VolumetricFog {
     }
 
     void DestroyShaders() {
+        terrainProgram = {};
+        terrainModule = {};
         integrateProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         vsModule = {};
@@ -396,8 +395,11 @@ struct VolumetricFog {
                                 "volumetricCompositeFrag",
                                 compositeFragModule,
                                 retired);
+        if (!terrainModule.empty())
+            any |= SwapShaderModule(ctx, terrainPath, "terrainFogShadow", terrainModule, retired);
         if (!any)
             return false;
+        terrainProgram = {};
         integrateProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         EnsureShaders(ctx);
@@ -559,6 +561,12 @@ struct VolumetricFog {
     }
 
     void DestroyFogTargets(RenderGraph& rg) {
+        if (!terrainLogical.empty())
+            rg.FreeImageView(terrainLogical);
+        terrainLogical = {};
+        terrainBindless = {};
+        terrainView = {};
+        terrainImage = {};
         if (!fogLogical.empty())
             rg.FreeImageView(fogLogical);
         fogLogical = {};
@@ -618,6 +626,58 @@ struct VolumetricFog {
         DestroyShaders();
     }
 
+    bool AddTerrainShadow(RenderGraph& rg, ResourceManager& ctx, const tour::TerrainFogPush& p) {
+        if (p.heightSlot == UINT32_MAX || vsModule.empty())
+            return false;
+        constexpr uint32_t size = tour::TerrainFogSize;
+        if (!terrainProgram.shaderCount) {
+            if (terrainModule.empty())
+                terrainModule = ctx.CreateShaderModule(readFile(terrainPath), "terrainFogShadow");
+            if (terrainModule.empty())
+                return false;
+            Shader vs{.module = vsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+            Shader ps{
+                .module = terrainModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
+            terrainProgram = {.shaders = {vs, ps}, .shaderCount = 2};
+        }
+        if (terrainLogical.empty()) {
+            ImageCreateInfo ci{};
+            ci.extent = {size, size, 1};
+            ci.format = Format::R16_Float;
+            ci.usage = ImageUsage::ColorAttachment | ImageUsage::Sampled;
+            ci.mipLevels = ci.arrayLayers = 1;
+            ci.name = "terrainFogShadow";
+            auto target = ctx.CreateImage(ci, nullptr);
+            if (target.empty())
+                return false;
+            ImageViewCreateInfo vci{};
+            vci.viewType = ImageViewType::View2D;
+            vci.format = Format::Undefined;
+            vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
+            vci.name = "terrainFogShadowView";
+            auto targetView = ctx.CreateImageView(target, vci);
+            if (targetView.empty())
+                return false;
+            auto sample = ctx.CreateBindlessImage(targetView, ImageLayout::ShaderReadOnlyOptimal);
+            if (sample.empty())
+                return false;
+            terrainLogical = rg.AddExternalImageView(targetView, ci.format, "terrainFogShadow");
+            if (terrainLogical.empty())
+                return false;
+            terrainImage = std::move(target);
+            terrainView = std::move(targetView);
+            terrainBindless = std::move(sample);
+        }
+        auto& pass = rg.AddPass("TerrainFogShadow");
+        pass.SetOffset(0, 0).SetExtent({size, size});
+        pass.SetColor({terrainLogical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+        auto& f = rg.PassFrameData<Frame<tour::TerrainFogPush>>(pass);
+        f.program = &terrainProgram;
+        f.push = p;
+        pass.SetRecordFn(&Record<tour::TerrainFogPush>);
+        return true;
+    }
+
     // Emits the HDR -> HDR volumetric composite. Captures only copyable
     // handles/indices, so the pass is safe once this call returns.
     // depthExtent = full-res depth size (for .Load mapping when divisor > 1).
@@ -662,7 +722,11 @@ struct VolumetricFog {
                                   uint64_t cascadeBufferAddr = 0,
                                   uint32_t numCascadesIn = 0,
                                   LogicalImageViewHandle shadowDepthView = LogicalImageViewHandle{},
-                                  uint32_t shadowDepthBindlessIndex = UINT32_MAX) const {
+                                  uint32_t shadowDepthBindlessIndex = UINT32_MAX,
+                                  uint32_t terrainIndex = UINT32_MAX,
+                                  const tour::TerrainFogPush& terrain = {},
+                                  float terrainBase = 0,
+                                  float terrainRange = 0) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
@@ -672,7 +736,17 @@ struct VolumetricFog {
 
         VolumetricPush push{};
         push.frameUniforms = frameUniformsAddr;
-        push.hdrTextureIndex = hdrBindlessIndex;
+        const bool terrainBound = terrainIndex != UINT32_MAX && !terrainLogical.empty() &&
+                                  terrain.heightSlot != UINT32_MAX && terrain.cellSize > 0;
+        if (terrainBound) {
+            push.terrainShadowIndex = terrainIndex;
+            push.terrainStartX = terrain.startX;
+            push.terrainStartZ = terrain.startZ;
+            push.terrainInvSpan = 1.0f / (terrain.cellSize * tour::TerrainFogSize);
+            push.terrainBaseY = terrainBase;
+            push.terrainRange = terrainRange;
+            push.terrainSoftness = std::max(0.5f, terrain.cellSize * 0.5f);
+        }
         push.depthTextureIndex = depthBindlessIndex;
         push.samplerIndex = linearSamplerIndex;
         push.steps = std::clamp(overrideDesc.steps, 4u, 128u);
@@ -755,7 +829,11 @@ struct VolumetricFog {
         // the feed is bound (the graph owns the last-shadow-write ->
         // this-read ordering through the logical view; the Main pass
         // binds the same view for its surface shadows).
-        if (shadowFeedBound)
+        if (terrainBound && shadowFeedBound)
+            pass.SetInputImages({depthView, shadowDepthView, terrainLogical});
+        else if (terrainBound)
+            pass.SetInputImages({depthView, terrainLogical});
+        else if (shadowFeedBound)
             pass.SetInputImages({depthView, shadowDepthView});
         else
             pass.SetInputImages({depthView});

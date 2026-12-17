@@ -31,8 +31,8 @@ constexpr uint32_t kMaxMaterials = tour::renderer::limits::MaxMaterials;
 } // namespace
 
 void EditorApp::EnsureLightmapExportTarget(smvk::Extent2D extent) {
-    if (!m_lmExportImage.empty() && m_lmExportExtent.width == extent.width &&
-        m_lmExportExtent.height == extent.height)
+    if (!m_lmExportLogical.empty() && !m_lmExportDepthLogical.empty() &&
+        m_lmExportExtent.width == extent.width && m_lmExportExtent.height == extent.height)
         return;
     if (!m_lmExportLogical.empty()) {
         m_rendergraph->FreeImageView(m_lmExportLogical);
@@ -106,8 +106,7 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
     // as content (UV-coordinate QA mode).
     smvk::ShaderProgram& prog =
         self->m_lmExportUv ? self->FlatUvCoordProgram() : self->FlatUvProgram(ViewMode::FlatUv1);
-    const smvk::VertexLayoutDesc& fmt =
-        self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
+    const smvk::VertexLayoutDesc& fmt = self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     cmd.BindRenderPipeline(prog,
@@ -162,18 +161,18 @@ void EditorApp::RecordLmExport(smvk::CommandBuffer& cmd,
     cmd.Draw(self->m_lmExportLinesCount, 1, 0, 0);
 }
 
-void EditorApp::RecordLightmapExportPass(uint32_t flight) {
+bool EditorApp::RecordLightmapExportPass(uint32_t flight) {
     // The export draws through the flat lightmap program — baked content,
     // or the UV-coordinate QA program (same VS, uv-as-color FS). The
     // content FS samples frame.lmLayers[0], so any viewport frame slice
     // works (they all carry the atlas layers). Wireframe rides the line
     // program through an identity viewProj (wires are in NDC space).
-    if (m_lmExportLogical.empty() || !m_lmGpu || !m_world)
-        return;
+    if (m_lmExportLogical.empty() || m_lmExportDepthLogical.empty() || !m_lmGpu || !m_world)
+        return false;
     smvk::ShaderProgram& prog =
         m_lmExportUv ? FlatUvCoordProgram() : FlatUvProgram(ViewMode::FlatUv1);
-    if (prog.shaderCount != 2)
-        return;
+    if (prog.shaderCount != 2 || !m_viewports[m_activeVp].frameAddr)
+        return false;
     const smvk::Extent2D extent = m_lmExportExtent;
 
     const uint64_t frameAddr = m_viewports[m_activeVp].frameAddr;
@@ -244,6 +243,7 @@ void EditorApp::RecordLightmapExportPass(uint32_t flight) {
     frame.pc = pc;
     frame.drawWires = drawWires;
     pass.SetRecordFn(&EditorApp::RecordLmExport, this);
+    return true;
 }
 
 void EditorApp::ExportLightmapPng() {

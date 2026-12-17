@@ -46,7 +46,7 @@
 //     host preloaded or the scene lane opened) serves through that
 //     backend — one copy of the bytes, whatever opened it first;
 //   * a pak provider with no backend serves through the ASYNC PAGER
-//     (the SMP8 light mount + ONE positional page read — no whole-
+//     (the SMPA light mount + ONE positional page read — no whole-
 //     image preload EVER happens on the asset-read path);
 //   * a loose/memory provider serves through its IVfsBackend.
 //
@@ -175,7 +175,7 @@ class ContentRegistry {
     // Discovers a pak's OWN identity metadata (the "#ids" registry
     // blob — kPakAssetIdsPath) and merges it: the pak becomes a BASE
     // provider + its rows become records. NO whole-image load, NO
-    // manifest — the light SMP8 mount + ONE page read for the blob
+    // manifest — the light SMPA mount + ONE page read for the blob
     // (the pager stays cached on the provider: later byte reads ride
     // it until a backend is adopted). A pak without the blob refuses
     // loudly when `requireIdentityBlob` (recook — discovery never

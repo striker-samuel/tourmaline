@@ -481,9 +481,7 @@ struct GiSceneBuildOptions {
     // material color); it never bounces and never gets lightmap charts.
     // Bake-side only — the runtime pays nothing.
     bool transmissivePassthrough = true;
-    bool includeEmissive = true; // DEPRECATED (no-op): emissive is not
-                                 // baked; kept so existing callers
-                                 // still compile.
+    bool includeEmissive = true; // include material emission in traced lighting
     // White-world override (single known albedo everywhere): debug/
     // analytic-transport mode; the production bake uses REAL materials.
     bool uniformAlbedo = false;

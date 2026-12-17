@@ -14,15 +14,13 @@ namespace tour {
 
 class GeometryBackendRegistry {
   public:
-    // Capability check for the CURRENT device. False when the backend cannot
-    // run: GpuSceneTaskMesh needs mesh-shader support (and a separate adapter
-    // instance), ComputeFilter's retired shaders are not yet ported.
-    // CpuIndirect and GpuSceneIndexed are always constructible (their
-    // shader/pipeline availability is validated at Initialize, not here).
+    // Whether the backend has an integrated host path. Task/mesh still
+    // needs an adapter. ComputeFilter has shaders but lacks dispatch.
+    // Initialize checks the device-specific resources.
     static bool IsAvailable(GeometryBackendKind kind) noexcept;
 
-    // Constructs a backend instance for the requested kind, or null when
-    // unavailable/not-yet-implemented. The caller owns the returned pointer.
+    // Returns a caller-owned adapter where one exists. ComputeFilter is
+    // constructible for inspection even though Initialize returns false.
     static std::unique_ptr<IGeometryBackend> Create(GeometryBackendKind kind);
 };
 

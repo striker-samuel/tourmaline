@@ -5,6 +5,7 @@
 #include <Engine/App/app.h>
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
+#include <Engine/ImGui/world_map_zones.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/RendererLimits.h>
 #include <Engine/Renderer/WorldRenderer.h>
@@ -2498,237 +2499,144 @@ void WorldRenderer::DrawHudOverlay() {
     ImGui::End();
 }
 
-// World Map viewer (C): floating top-down orthographic canvas.
-// Background = the baked terrain's CPU heightfield downsampled to a
-// 256px preview (built once per terrain), else an empty grid over
-// the scene bounds (or +/-2048 m with no world). Overlays read live
-// scene state every frame (cheap: markers only, capped counts).
-// LATER layers slot in as one bool + one draw block each (shadow
-// cascade boxes, terrain LOD heat, env zone weights).
-void WorldRenderer::BuildWorldMapHeight() {
-    DropWorldMapHeight();
-    if (!m_terrain.valid || m_terrain.hfield.tiles.empty())
-        return;
-    const smvk::terrain::TerrainHField& hf = m_terrain.hfield;
-    constexpr int N = 256;
-    const float minX = m_terrain.boundsMin.x;
-    const float minZ = m_terrain.boundsMin.z;
-    const float sizeX = m_terrain.boundsMax.x - minX;
-    const float sizeZ = m_terrain.boundsMax.z - minZ;
-    if (!(sizeX > 0.0f) || !(sizeZ > 0.0f))
-        return;
-    std::vector<uint8_t> px(size_t(N) * size_t(N) * 4);
-    for (int j = 0; j < N; ++j) {
-        for (int i = 0; i < N; ++i) {
-            const float x = minX + (float(i) + 0.5f) / float(N) * sizeX;
-            const float z = minZ + (float(j) + 0.5f) / float(N) * sizeZ;
-            const float t = std::clamp(smvk::terrain::SampleH01(hf, x, z), 0.0f, 1.0f);
-            // Hypsometric ramp (low green -> brown -> gray -> snow).
-            glm::vec3 c;
-            if (t < 0.4f)
-                c = glm::mix(
-                    glm::vec3(0.09f, 0.18f, 0.12f), glm::vec3(0.35f, 0.43f, 0.24f), t / 0.4f);
-            else if (t < 0.7f)
-                c = glm::mix(glm::vec3(0.35f, 0.43f, 0.24f),
-                             glm::vec3(0.55f, 0.47f, 0.35f),
-                             (t - 0.4f) / 0.3f);
-            else
-                c = glm::mix(glm::vec3(0.55f, 0.47f, 0.35f),
-                             glm::vec3(0.92f, 0.92f, 0.94f),
-                             (t - 0.7f) / 0.3f);
-            uint8_t* o = px.data() + (size_t(j) * size_t(N) + size_t(i)) * 4;
-            o[0] = uint8_t(c.r * 255.0f);
-            o[1] = uint8_t(c.g * 255.0f);
-            o[2] = uint8_t(c.b * 255.0f);
-            o[3] = 255;
-        }
-    }
-    smvk::ImageCreateInfo ci;
-    ci.type = smvk::ImageType::Image2D;
-    ci.extent = smvk::Extent3D{uint32_t(N), uint32_t(N), 1};
-    ci.format = smvk::Format::RGBA8_UNorm;
-    ci.mipLevels = 1;
-    ci.name = "worldmap/height";
-    m_worldMapHeightTex = m_context->CreateTexture(ci, px.data());
-    if (m_worldMapHeightTex.empty()) {
-        smvk::OnResourceExhaustion("worldmap/height");
-        return;
-    }
-    if (m_worldMapSampler == UINT32_MAX) {
-        smvk::SamplerCreateInfo sci{};
-        sci.magFilter = smvk::Filter::Linear;
-        sci.minFilter = smvk::Filter::Linear;
-        sci.mipmapMode = smvk::MipmapMode::Nearest;
-        sci.addressU = smvk::AddressMode::ClampToEdge;
-        sci.addressV = smvk::AddressMode::ClampToEdge;
-        sci.addressW = smvk::AddressMode::ClampToEdge;
-        m_worldMapSampler = m_context->GetOrCreateSampler(sci);
-    }
-    m_worldMapHeightId = m_uiTextureService.addTexture
-                             ? m_uiTextureService.addTexture(m_worldMapHeightTex, m_worldMapSampler)
-                             : 0;
-}
-
-void WorldRenderer::DropWorldMapHeight() {
-    if (m_worldMapHeightId != 0) {
-        // Deferred retire (see the overlay contract): the binding's
-        // descriptor set is referenced by the draw data of the frame
-        // that last drew the map background (+ in-flight submissions) —
-        // the immediate free bound a freed set (device lost).
-        if (m_uiTextureService.retire)
-            m_uiTextureService.retire(m_worldMapHeightId);
-        m_worldMapHeightId = 0;
-    }
-    m_worldMapHeightTex = {};
-}
-
+// Floating runtime map. Reuse the CPU heightfield and the placement paint
+// source. All samples are bounded by the current visible terrain rectangle.
 void WorldRenderer::DrawWorldMapWindow() {
-    ImGui::SetNextWindowSize(ImVec2(640.0f, 580.0f), ImGuiCond_Appearing);
-    if (!ImGui::Begin("World Map (C)", &m_worldMapWindow)) {
+    namespace wm = worldmap;
+    ImGui::SetNextWindowSize(ImVec2(780, 665), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("World Map (C)", &m_worldMapWindow, ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::End();
         return;
     }
-    ImGui::Checkbox("Env volumes", &m_worldMapEnvVolumes);
-    ImGui::SameLine();
-    ImGui::Checkbox("GI volumes", &m_worldMapGiVolumes);
-    ImGui::SameLine();
-    ImGui::Checkbox("Probes", &m_worldMapProbes);
-    ImGui::SameLine();
-    ImGui::Checkbox("Lights", &m_worldMapLights);
-    ImGui::SameLine();
-    ImGui::Checkbox("Camera", &m_worldMapCamera);
-    ImGui::SameLine();
-    if (ImGui::Button("Fit"))
-        m_worldMapScale = 0.0f; // fit on next draw below
-    ImGui::SameLine();
-    if (ImGui::Button("Teleport Center") && m_world) {
-        // Jump the camera to the world's horizontal center, a couple of
-        // hundred meters above the terrain, looking down at the middle.
-        const ::tour::Aabb b = m_world->ComputeSceneBounds();
-        const glm::vec3 center = (b.mn + b.mx) * 0.5f;
-        const float height = std::clamp((b.mx.y - b.mn.y) * 0.5f + 120.0f, 120.0f, 600.0f);
-        const glm::vec3 eye(center.x, b.mx.y + height, center.z);
-        m_cameraPositioner.lookAt(eye, center, glm::vec3(0.0f, 1.0f, 0.0f));
+    const bool hasH = m_terrain.valid && !m_terrain.hfield.tiles.empty();
+    wm::Bounds bounds{glm::vec2(-2048.f), glm::vec2(2048.f)};
+    if (hasH)
+        bounds = {wm::xz(m_terrain.boundsMin), wm::xz(m_terrain.boundsMax)};
+    else if (m_world) {
+        const auto b = m_world->ComputeSceneBounds();
+        const glm::vec2 span = wm::xz(b.mx) - wm::xz(b.mn);
+        if (span.x >= 0 && span.y >= 0 && (span.x > 0 || span.y > 0))
+            bounds = {wm::xz(b.mn), wm::xz(b.mn) + glm::max(span, glm::vec2(1.f))};
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset world") && m_world && m_world->PageStreamer()) {
-        // Force a restream: abort every in-flight district deserialize,
-        // unload all non-entry pages, and re-stream the pages around the
-        // current camera position (deferred to the next frame's streaming
-        // update — safe, not mid-frame).
-        m_world->PageStreamer()->RequestReset();
+    auto height = [&](glm::vec2 p) -> std::optional<float> {
+        if (!hasH || !bounds.contains(p))
+            return {};
+        return smvk::terrain::SampleHeight(m_terrain.hfield, p.x, p.y);
+    };
+    const auto* rt = m_gpuPlacementRuntime;
+    const auto* paint = hasH && m_terrain.ecotopes && rt ? rt->masks : nullptr;
+    if (paint && !paint->Valid())
+        paint = nullptr;
+    // Sample the painted S texel. R = heath, B = wetland, G = placement.
+    const auto maskAt = [&](glm::vec2 p) {
+        const auto n = paint->tilesPerAxis, res = paint->tileRes;
+        const auto uv = glm::clamp((p - bounds.lo) / (bounds.hi - bounds.lo), 0.f, 1.f);
+        const auto ij = glm::min(glm::uvec2(uv * float(n * res)), glm::uvec2(n * res - 1));
+        const auto& tile = (*paint->tiles)[(ij.y / res) * n + ij.x / res];
+        const size_t i = ((ij.y % res) * res + ij.x % res) * 4;
+        return glm::vec3(tile[i], tile[i + 1], tile[i + 2]) / 255.f;
+    };
+    const auto visible = [](NodeId) { return true; };
+    wm::toolbar(
+        m_map,
+        bounds,
+        wm::xz(m_cameraPositioner.getPosition()),
+        hasH,
+        false,
+        [&] {
+            if (hasH && m_terrain.waterLevel)
+                ImGui::Checkbox("Water", &m_map.water);
+            if (paint) {
+                ImGui::Checkbox("Ecotopes", &m_map.ecotopes);
+                wm::hint("Heath in ochre, wetland in teal, meadow in green");
+            }
+            if (rt)
+                ImGui::Checkbox("Published placement tiles", &m_map.tiles);
+            ImGui::SeparatorText("Lighting");
+            ImGui::Checkbox("GI volumes", &m_worldMapGiVolumes);
+            ImGui::Checkbox("Probes", &m_worldMapProbes);
+            ImGui::Checkbox("Lights and decals", &m_worldMapLights);
+            ImGui::SeparatorText("Streaming");
+            ImGui::Checkbox("Fields", &m_worldMapFields);
+            ImGui::Checkbox("Fog heat (procedural reference)", &m_worldMapFogHeat);
+            ImGui::Checkbox("Cells", &m_worldMapCells);
+            ImGui::Checkbox("Scene tiles", &m_worldMapSceneTiles);
+            if (m_world && m_world->PageStreamer() && ImGui::Button("Reset world"))
+                m_world->PageStreamer()->RequestReset();
+        },
+        [&] {
+            if (!m_world)
+                return;
+            wm::zoneLocations(m_map, m_world->m_hierarchy, visible);
+            if (ImGui::MenuItem("Teleport camera above center")) {
+                const auto c = bounds.center();
+                const auto b = m_world->ComputeSceneBounds();
+                const float y = hasH ? m_terrain.boundsMax.y : (b.mx.y >= b.mn.y ? b.mx.y : 0.f);
+                const glm::vec3 center(c.x, y, c.y);
+                m_cameraPositioner.lookAt(
+                    center + glm::vec3(0, 200, 0), center, glm::vec3(0, 0, -1));
+            }
+        });
+    wm::next("Stats");
+    if (ImGui::Button("Stats"))
+        ImGui::OpenPopup("##map_stats");
+    if (!m_uiModeHint) {
+        wm::next("I for cursor");
+        ImGui::TextDisabled("I for cursor");
     }
-    // Streaming layers (the WorldFields + WorldPartition debug — see
-    // the draw blocks below): field residency, the fog density
-    // reference heat, the partition interest cells.
-    ImGui::Checkbox("Fields", &m_worldMapFields);
-    ImGui::SameLine();
-    ImGui::Checkbox("Fog heat (proc. ref)", &m_worldMapFogHeat);
-    ImGui::SameLine();
-    ImGui::Checkbox("Cells", &m_worldMapCells);
-    ImGui::SameLine();
-    ImGui::Checkbox("Scene tiles", &m_worldMapSceneTiles);
-    // World extent: terrain bounds, else scene bounds, else default.
-    float minX = -2048.0f, minZ = -2048.0f;
-    float sizeX = 4096.0f, sizeZ = 4096.0f;
-    const bool hasH = m_terrain.valid;
+    wm::Canvas canvas{m_map};
+    if (!canvas.begin(bounds, wm::xz(m_cameraPositioner.getPosition()))) {
+        ImGui::End();
+        return;
+    }
+    if (canvas.click && m_uiModeHint) {
+        auto eye = m_cameraPositioner.getPosition();
+        const auto target = canvas.cursor;
+        if (auto h = height(target))
+            eye.y = std::max(eye.y, std::max(*h, m_terrain.waterLevel.value_or(*h)) + 2.f);
+        m_cameraPositioner.setPosition({target.x, eye.y, target.y});
+    }
+    float interval = 0;
     if (hasH) {
-        minX = m_terrain.boundsMin.x;
-        minZ = m_terrain.boundsMin.z;
-        sizeX = m_terrain.boundsMax.x - minX;
-        sizeZ = m_terrain.boundsMax.z - minZ;
-    } else if (m_world) {
-        const ::tour::Aabb b = m_world->ComputeSceneBounds();
-        if (b.mx.x >= b.mn.x && b.mx.y >= b.mn.y && b.mx.z >= b.mn.z &&
-            (b.mx.x > b.mn.x || b.mx.z > b.mn.z)) {
-            minX = b.mn.x;
-            minZ = b.mn.z;
-            sizeX = std::max(b.mx.x - b.mn.x, 1.0f);
-            sizeZ = std::max(b.mx.z - b.mn.z, 1.0f);
+        interval = wm::relief(
+            canvas,
+            bounds,
+            m_terrain.boundsMin.y,
+            m_terrain.boundsMax.y,
+            m_terrain.waterLevel,
+            [&](glm::vec2 p) { return smvk::terrain::SampleHeight(m_terrain.hfield, p.x, p.y); },
+            [&](glm::vec2 p, glm::vec3 color) {
+                if (!paint)
+                    return color;
+                const auto w = maskAt(p);
+                return glm::vec3(197, 134, 74) * w.r + glm::vec3(40, 125, 124) * w.b +
+                       glm::vec3(133, 167, 84) * std::max(0.f, 1.f - w.r - w.b);
+            });
+    }
+    canvas.grid();
+    auto* dl = canvas.dl;
+    const ImVec2 o = wm::pixel(canvas.pos);
+    const float cw = canvas.size.x, ch = canvas.size.y, s = m_map.view.scale;
+    const auto view = canvas.visible();
+    const float vx0 = view.lo.x, vz0 = view.lo.y;
+    uint32_t published = 0;
+    if (rt) {
+        for (const auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            ++published;
+            if (!m_map.tiles || rt->tileSize * s < 3)
+                continue;
+            const auto key = tile.key.tile;
+            const glm::vec2 p = glm::vec2(key.x, key.z) * rt->tileSize;
+            dl->AddRect(
+                canvas.project(p), canvas.project(p + rt->tileSize), IM_COL32(105, 231, 251, 185));
+            if (rt->tileSize * s > 88) {
+                char label[56];
+                std::snprintf(label, sizeof(label), "%d, %d", int(key.x), int(key.z));
+                canvas.tag(canvas.screen(p) + 3.f, label);
+            }
         }
-    }
-    // Preview lifecycle: build once per terrain, drop without one.
-    if (hasH && m_worldMapHeightId == 0)
-        BuildWorldMapHeight();
-    if (!hasH && m_worldMapHeightId != 0)
-        DropWorldMapHeight();
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float cw = std::max(avail.x, 50.0f);
-    // Three footer lines: layer counts, probe visibility/controls,
-    // and streaming stats.
-    const float footer = 3.0f * ImGui::GetTextLineHeightWithSpacing();
-    const float ch = std::max(avail.y - footer, 50.0f);
-    if (m_worldMapScale <= 0.0f) {
-        m_worldMapScale = std::min(cw, ch) / std::max(sizeX, sizeZ);
-        m_worldMapCenter = glm::vec2(minX + sizeX * 0.5f, minZ + sizeZ * 0.5f);
-    }
-    m_worldMapScale = std::clamp(m_worldMapScale, 0.004f, 50.0f);
-    const float s = m_worldMapScale;
-    const float vx0 = m_worldMapCenter.x - cw / (2.0f * s);
-    const float vz0 = m_worldMapCenter.y - ch / (2.0f * s);
-    // Background: heightfield image (UV = view rect) or empty grid.
-    ImVec2 c0 = ImGui::GetCursorScreenPos();
-    if (hasH && m_worldMapHeightId != 0) {
-        const ImVec2 uv0((vx0 - minX) / sizeX, (vz0 - minZ) / sizeZ);
-        const ImVec2 uv1((vx0 + cw / s - minX) / sizeX, (vz0 + ch / s - minZ) / sizeZ);
-        ImGui::Image(m_worldMapHeightId, ImVec2(cw, ch), uv0, uv1);
-    } else {
-        ImDrawList* bg = ImGui::GetWindowDrawList();
-        bg->AddRectFilled(c0, ImVec2(c0.x + cw, c0.y + ch), IM_COL32(12, 14, 18, 255));
-    }
-    ImGui::SetCursorScreenPos(c0);
-    ImGui::InvisibleButton("##worldmap_canvas", ImVec2(cw, ch));
-    const ImVec2 o = ImGui::GetItemRectMin();
-    // Navigate: drag pans (grab-world), wheel zooms cursor-anchored.
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-        const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-        m_worldMapCenter.x -= d.x / s;
-        m_worldMapCenter.y -= d.y / s;
-        ImGui::ResetMouseDragDelta(ImGuiMouseButton_Left);
-    }
-    if (ImGui::IsItemHovered()) {
-        const float wh = ImGui::GetIO().MouseWheel;
-        if (wh != 0.0f) {
-            const ImVec2 m = ImGui::GetIO().MousePos;
-            const float ns = std::clamp(s * std::pow(1.1f, wh), 0.004f, 50.0f);
-            // Keep the world point under the cursor fixed.
-            const float wx = vx0 + (m.x - o.x) / s;
-            const float wz = vz0 + (m.y - o.y) / s;
-            m_worldMapCenter.x = wx - (m.x - o.x - cw * 0.5f) / ns;
-            m_worldMapCenter.y = wz - (m.y - o.y - ch * 0.5f) / ns;
-            m_worldMapScale = ns;
-        }
-    }
-    // Click (not drag): teleport the camera to the clicked world position,
-    // keeping the current altitude and look direction. StreamPages picks up
-    // the new position on the next frame and loads the pages around it.
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-        const ImVec2 m = ImGui::GetIO().MousePos;
-        const float wx = vx0 + (m.x - o.x) / s;
-        const float wz = vz0 + (m.y - o.y) / s;
-        const glm::vec3 cp = m_cameraPositioner.getPosition();
-        m_cameraPositioner.setPosition(glm::vec3(wx, cp.y, wz));
-    }
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->PushClipRect(o, ImVec2(o.x + cw, o.y + ch), true);
-    if (!hasH || m_worldMapHeightId == 0) {
-        // Empty grid: 100 m lines world-aligned + origin axes.
-        for (float gx = std::ceil(vx0 / 100.0f) * 100.0f; gx < vx0 + cw / s; gx += 100.0f) {
-            const float mx = o.x + (gx - vx0) * s;
-            const bool axis = std::abs(gx) < 1e-3f;
-            dl->AddLine(ImVec2(mx, o.y),
-                        ImVec2(mx, o.y + ch),
-                        axis ? IM_COL32(120, 140, 160, 255) : IM_COL32(40, 46, 56, 255));
-        }
-        for (float gz = std::ceil(vz0 / 100.0f) * 100.0f; gz < vz0 + ch / s; gz += 100.0f) {
-            const float mz = o.y + (gz - vz0) * s;
-            const bool axis = std::abs(gz) < 1e-3f;
-            dl->AddLine(ImVec2(o.x, mz),
-                        ImVec2(o.x + cw, mz),
-                        axis ? IM_COL32(120, 140, 160, 255) : IM_COL32(40, 46, 56, 255));
-        }
-        dl->AddText(
-            ImVec2(o.x + 6.0f, o.y + 4.0f), IM_COL32(140, 150, 165, 255), "grid (no terrain)");
     }
     const auto WX = [&](float x) { return o.x + (x - vx0) * s; };
     const auto WZ = [&](float z) { return o.y + (z - vz0) * s; };
@@ -2763,8 +2671,14 @@ void WorldRenderer::DrawWorldMapWindow() {
             const float worldCell = std::max(24.0f / s, 1.0f);
             const float x1 = vx0 + cw / s;
             const float z1 = vz0 + ch / s;
-            for (float gz = std::floor(vz0 / worldCell) * worldCell; gz < z1; gz += worldCell)
-                for (float gx = std::floor(vx0 / worldCell) * worldCell; gx < x1; gx += worldCell) {
+            // Index the grid in double precision. A large origin can make
+            // adding a single cell to a float a no-op at close zoom.
+            const double x0 = std::floor(double(vx0) / worldCell) * worldCell;
+            const double z0 = std::floor(double(vz0) / worldCell) * worldCell;
+            for (int j = 0; j < int(ch / 24) + 2 && z0 + j * double(worldCell) < z1; ++j)
+                for (int i = 0; i < int(cw / 24) + 2 && x0 + i * double(worldCell) < x1; ++i) {
+                    const float gx = float(x0 + i * double(worldCell));
+                    const float gz = float(z0 + j * double(worldCell));
                     const float d =
                         WorldRenderer::ProceduralFogDensity01(glm::vec3(gx, mapEye.y, gz));
                     if (d <= 0.02f)
@@ -2972,84 +2886,8 @@ void WorldRenderer::DrawWorldMapWindow() {
                         1.0f);
         }
     }
-    uint32_t nZones = 0, nZonesOff = 0, nGiVolumes = 0, nProbes = 0, nLights = 0, nDecals = 0;
-    // ---- Env volumes: OBB XZ footprints + inf-face arrows ---------
-    if (m_worldMapEnvVolumes && m_world) {
-        const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-        for (const ::tour::EnvRow& envRow : scene.tables.envs) {
-            const ::tour::NodeId node = envRow.node;
-            const tour::SceneEnv& env = envRow.environment;
-            if (node >= scene.globalTransform.size())
-                continue;
-            ++nZones;
-            const glm::mat4& g = scene.globalTransform[node];
-            const glm::vec2 c(g[3].x, g[3].z);
-            const glm::vec2 ax(g[0].x, g[0].z);
-            const glm::vec2 az(g[2].x, g[2].z);
-            uint32_t infMask = 0u;
-            bool volDisabled = false;
-            if (const ::tour::EnvVolumeRow* vit = FindEnvVolume(scene, node)) {
-                infMask = vit->volume.infMask;
-                volDisabled = !vit->volume.enabled;
-            }
-            if (volDisabled)
-                ++nZonesOff;
-            const float pri = ::tour::ZonePriority(scene, node, env);
-            ImU32 col = pri < 1.0f    ? IM_COL32(110, 190, 110, 230)
-                        : pri < 10.0f ? IM_COL32(230, 210, 90, 230)
-                                      : IM_COL32(235, 130, 60, 230);
-            if (volDisabled)
-                col = IM_COL32(110, 110, 110, 140);
-            const bool isActive = scene.activeEnvironment == node;
-            if (isActive)
-                col = IM_COL32(255, 255, 255, 255);
-            const ImVec2 p[4] = {
-                ImVec2(WX(c.x - ax.x - az.x), WZ(c.y - ax.y - az.y)),
-                ImVec2(WX(c.x + ax.x - az.x), WZ(c.y + ax.y - az.y)),
-                ImVec2(WX(c.x + ax.x + az.x), WZ(c.y + ax.y + az.y)),
-                ImVec2(WX(c.x - ax.x + az.x), WZ(c.y - ax.y + az.y)),
-            };
-            dl->AddQuad(p[0], p[1], p[2], p[3], col, isActive ? 3.0f : 1.5f);
-            // Infinite X/Z faces: arrows from the edge midpoint
-            // outward (Y-only infinities show as a Y tag below).
-            const uint32_t faceBits[4] = {
-                ::tour::kEnvInfNegX, ::tour::kEnvInfPosX, ::tour::kEnvInfNegZ, ::tour::kEnvInfPosZ};
-            const glm::vec2 edgeMid[4] = {c - ax, c + ax, c - az, c + az};
-            const glm::vec2 edgeDir[4] = {-ax, ax, -az, az};
-            for (int f = 0; f < 4; ++f) {
-                if ((infMask & faceBits[f]) == 0)
-                    continue;
-                glm::vec2 d = edgeDir[f];
-                const float l = glm::length(d);
-                if (!(l > 1e-6f))
-                    continue;
-                d /= l;
-                const ImVec2 m(WX(edgeMid[f].x), WZ(edgeMid[f].y));
-                const ImVec2 tip(m.x + d.x * 30.0f, m.y + d.y * 30.0f);
-                dl->AddLine(m, tip, col, 2.0f);
-                dl->AddLine(
-                    tip,
-                    ImVec2(tip.x - d.x * 8.0f - d.y * 5.0f, tip.y - d.y * 8.0f + d.x * 5.0f),
-                    col,
-                    2.0f);
-                dl->AddLine(
-                    tip,
-                    ImVec2(tip.x - d.x * 8.0f + d.y * 5.0f, tip.y - d.y * 8.0f - d.x * 5.0f),
-                    col,
-                    2.0f);
-            }
-            if (s > 0.8f) {
-                char label[24];
-                std::snprintf(label,
-                              sizeof(label),
-                              "%u%s",
-                              node,
-                              (infMask & (::tour::kEnvInfNegY | ::tour::kEnvInfPosY)) != 0 ? " Yinf"
-                                                                                           : "");
-                dl->AddText(ImVec2(WX(c.x) + 4.0f, WZ(c.y) - 8.0f), col, label);
-            }
-        }
-    }
+    uint32_t nGiVolumes = 0, nProbes = 0, nLights = 0, nDecals = 0;
+    const auto zones = m_world ? wm::zones(canvas, m_world->m_hierarchy, visible) : wm::Zones{};
     // ---- GI volumes -----------------------------------------------
     if (m_worldMapGiVolumes && m_world) {
         const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -3265,78 +3103,84 @@ void WorldRenderer::DrawWorldMapWindow() {
             }
         }
     }
-    // ---- Camera wedge ---------------------------------------------
-    if (m_worldMapCamera) {
-        const glm::vec3 cp = m_cameraPositioner.getPosition();
-        glm::vec3 fw = m_cameraPositioner.getForward();
-        glm::vec2 f2(fw.x, fw.z);
-        if (!(glm::length(f2) > 1e-6f))
-            f2 = glm::vec2(0.0f, -1.0f);
-        f2 = glm::normalize(f2);
-        const ImVec2 pp(WX(cp.x), WZ(cp.z));
-        const float len = 60.0f, spread = 0.35f;
-        const float cs = std::cos(spread), sn = std::sin(spread);
-        const glm::vec2 d1(f2.x * cs - f2.y * sn, f2.x * sn + f2.y * cs);
-        const glm::vec2 d2(f2.x * cs + f2.y * sn, -f2.x * sn + f2.y * cs);
-        dl->AddLine(
-            pp, ImVec2(pp.x + d1.x * len, pp.y + d1.y * len), IM_COL32(255, 255, 255, 230), 2.0f);
-        dl->AddLine(
-            pp, ImVec2(pp.x + d2.x * len, pp.y + d2.y * len), IM_COL32(255, 255, 255, 230), 2.0f);
-        dl->AddCircleFilled(pp, 4.0f, IM_COL32(255, 255, 255, 255));
+    canvas.camera(wm::xz(mapEye), wm::xz(m_cameraPositioner.getForward()));
+    char info[168]{};
+    const auto sample = canvas.hovered ? canvas.cursor : wm::xz(mapEye);
+    if (paint && m_map.ecotopes && bounds.contains(sample)) {
+        const auto w = maskAt(sample);
+        std::snprintf(info,
+                      sizeof(info),
+                      "Heath %.0f%%   Wetland %.0f%%   Meadow %.0f%%   Site %.0f%%",
+                      w.r * 100,
+                      w.b * 100,
+                      std::max(0.f, 1.f - w.r - w.b) * 100,
+                      w.g * 100);
+    } else if (auto h = height(sample)) {
+        if (m_terrain.waterLevel && *h < *m_terrain.waterLevel)
+            std::snprintf(info, sizeof(info), "Water depth %.1f m", *m_terrain.waterLevel - *h);
+        else if (interval > 0)
+            std::snprintf(info, sizeof(info), "Contours %g m", interval);
     }
-    dl->PopClipRect();
-    ImGui::TextDisabled("zones %u (%u off)  gi volumes %u  lights %u  decals %u",
-                        nZones,
-                        nZonesOff,
-                        nGiVolumes,
-                        nLights,
-                        nDecals);
-    ImGui::TextDisabled("GI lattice %u sites (convex %u + regular %u loaded)  "
-                        "XZ cols in view %u  map dots %u  1px = %.1fm  drag / wheel",
-                        nProbes,
-                        uint32_t(m_giVolumes.size()),
-                        uint32_t(m_regVolumes.size()),
-                        giOnScreen,
-                        giMapMarkers,
-                        1.0f / s);
-    // Streaming footer (the WorldFields + partition line): residents,
-    // in-flight, pool pressure, atlas bytes, the per-frame churn. Dark
-    // when the system is off.
-    {
-        const worldfields::WorldFieldStats st = m_worldFields.Stats();
-        const worldfields::WorldFieldGpuBinding bind = m_worldFields.GpuBinding();
-        char line[192];
-        if (bind.Valid()) {
-            std::snprintf(line,
-                          sizeof(line),
-                          "fields: %u live  %u bricks (win %u / inflight %u)"
-                          "  pool %u free  %.1f MiB atlas  uploads %u/frame"
-                          "  evict %u  skipped %u",
-                          bind.fieldCount,
-                          st.residentBricks,
-                          nFieldWindows,
-                          st.inFlightBricks,
-                          st.freeSlots,
-                          st.atlasBytes / (1024.0 * 1024.0),
-                          st.pendingUploads,
-                          st.evictions,
-                          st.requestsSkipped);
-        } else {
-            std::snprintf(line, sizeof(line), "fields: off (TOURMALINE_WORLD_FIELDS=1)");
+    canvas.finish(wm::xz(mapEye), height, info);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(200, 100), ImVec2(510, 600));
+    if (ImGui::BeginPopup("##map_stats")) {
+        ImGui::TextWrapped("Zones %u (%u off)   GI volumes %u   Lights %u   Decals %u",
+                           zones.count,
+                           zones.disabled,
+                           nGiVolumes,
+                           nLights,
+                           nDecals);
+        if (rt)
+            ImGui::Text(
+                "Placement %u / %u tiles    %.0f m each", published, rt->slotBudget, rt->tileSize);
+        ImGui::TextWrapped("GI lattice %u sites (convex %u + regular %u loaded)  "
+                           "XZ cols in view %u  map dots %u  1px = %.1fm  drag / wheel",
+                           nProbes,
+                           uint32_t(m_giVolumes.size()),
+                           uint32_t(m_regVolumes.size()),
+                           giOnScreen,
+                           giMapMarkers,
+                           1.0f / s);
+        // Streaming footer (the WorldFields + partition line): residents,
+        // in-flight, pool pressure, atlas bytes, the per-frame churn. Dark
+        // when the system is off.
+        {
+            const worldfields::WorldFieldStats st = m_worldFields.Stats();
+            const worldfields::WorldFieldGpuBinding bind = m_worldFields.GpuBinding();
+            char line[192];
+            if (bind.Valid()) {
+                std::snprintf(line,
+                              sizeof(line),
+                              "fields: %u live  %u bricks (win %u / inflight %u)"
+                              "  pool %u free  %.1f MiB atlas  uploads %u/frame"
+                              "  evict %u  skipped %u",
+                              bind.fieldCount,
+                              st.residentBricks,
+                              nFieldWindows,
+                              st.inFlightBricks,
+                              st.freeSlots,
+                              st.atlasBytes / (1024.0 * 1024.0),
+                              st.pendingUploads,
+                              st.evictions,
+                              st.requestsSkipped);
+            } else {
+                std::snprintf(line, sizeof(line), "fields: off (TOURMALINE_WORLD_FIELDS=1)");
+            }
+            ImGui::TextWrapped("%s", line);
         }
-        ImGui::TextDisabled("%s", line);
-    }
-    // Scene-tile streaming summary (the ScenePageStreamer districts):
-    // resident vs in-flight vs available, plus the total district count.
-    if (m_worldMapSceneTiles && m_world && m_world->PageStreamer()) {
-        const tour::ScenePageStreamer* ps = m_world->PageStreamer();
-        ImGui::TextDisabled("scene tiles: %u loaded  %u in-flight  %u available  "
-                            "(%u total, entry %u pinned)",
-                            nSceneTilesLoaded,
-                            nSceneTilesInFlight,
-                            nSceneTilesAvailable,
-                            ps->SceneCount(),
-                            ps->EntryScene());
+        // Scene-tile streaming summary (the ScenePageStreamer districts):
+        // resident vs in-flight vs available, plus the total district count.
+        if (m_worldMapSceneTiles && m_world && m_world->PageStreamer()) {
+            const tour::ScenePageStreamer* ps = m_world->PageStreamer();
+            ImGui::TextWrapped("scene tiles: %u loaded  %u in-flight  %u available  "
+                               "(%u total, entry %u pinned)",
+                               nSceneTilesLoaded,
+                               nSceneTilesInFlight,
+                               nSceneTilesAvailable,
+                               ps->SceneCount(),
+                               ps->EntryScene());
+        }
+        ImGui::EndPopup();
     }
     ImGui::End();
 }

@@ -1,0 +1,145 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+// Exercise both hosts' real ImGui item lifecycle without SDL or a GPU.
+#include <Engine/ImGui/world_map_canvas.h>
+#include <cstdio>
+
+namespace {
+namespace wm = tour::worldmap;
+int failures = 0;
+void check(bool pass, const char* message) {
+    if (!pass) {
+        ++failures;
+        std::fprintf(stderr, "FAIL %s\n", message);
+    }
+}
+
+void navigation() {
+    wm::View v;
+    const wm::Bounds valley{{-20000, -20000}, {20000, 20000}};
+    v.fit(valley, {180, 650});
+    check(v.offset(valley.hi).x < 90 && v.offset(valley.hi).x > 80, "fit across narrow docks");
+    const glm::vec2 mouse(-47, 126);
+    const auto anchor = v.world(mouse);
+    v.zoom(6, mouse);
+    check(glm::distance(v.world(mouse), anchor) < .01f, "wheel keeps cursor fixed");
+    v.follow = true;
+    const auto center = v.center;
+    v.zoom(2, mouse);
+    check(v.center == center, "follow zoom stays on camera");
+    v.pan({12, -15});
+    check(!v.follow && glm::distance(v.offset(center), glm::vec2(12, -15)) < .01f,
+          "pan breaks follow");
+    check(wm::division(1890) == 1000 && wm::division(.26f) == .2f, "metric bar");
+    check(!valley.contains({0, -20001}) && valley.contains({-20000, 20000}), "height domain");
+}
+
+void gestures() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {920, 720};
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    wm::State state;
+    const wm::Bounds bounds{{-200, -200}, {200, 200}};
+    int clicks = 0, stamps = 0;
+    const auto frame = [&](float x, float y, int button = -1, bool down = false) {
+        io.AddMousePosEvent(x, y);
+        if (button >= 0)
+            io.AddMouseButtonEvent(button, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({800, 640});
+        ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoDecoration);
+        wm::toolbar(state, bounds, {0, 0}, true, true, [] {}, [] {});
+        wm::Canvas canvas{state};
+        if (canvas.begin(bounds, {0, 0})) {
+            clicks += canvas.click;
+            stamps += canvas.painting;
+            int samples = 0;
+            const auto spacing = wm::relief(
+                canvas,
+                bounds,
+                -40,
+                40,
+                0.f,
+                [&](glm::vec2 p) {
+                    ++samples;
+                    return p.x * .2f;
+                },
+                [](glm::vec2, glm::vec3 color) { return color; });
+            check(samples > 0 && samples <= 161 * 161 && spacing > 0,
+                  "bounded terrain and contours");
+            canvas.grid();
+            canvas.camera({0, 0}, {0, -1});
+            canvas.finish({0, 0}, [](glm::vec2 p) { return std::optional<float>(p.x * .2f); });
+        }
+        ImGui::End();
+        ImGui::Render();
+        const auto* draw = ImGui::GetDrawData();
+        check(draw && draw->TotalVtxCount > 0, "submitted map geometry");
+    };
+    frame(300, 300);
+    frame(300, 300, 0, true);
+    check(!clicks, "no teleport at mouse down");
+    frame(360, 300);
+    frame(360, 300, 0, false);
+    check(!clicks && state.view.center.x < 0, "drag pans without teleport");
+    frame(360, 300, 0, true);
+    frame(360, 300, 0, false);
+    check(clicks == 1, "one navigation per release");
+    frame(360, 300, 0, true);
+    frame(880, 300, 0, false);
+    check(clicks == 1, "release outside ignored");
+    frame(300, 300);
+    state.tool = wm::Tool::Pin;
+    frame(300, 300, 0, true);
+    frame(300, 300, 0, false);
+    check(state.pin.has_value(), "click places pin");
+    state.tool = wm::Tool::Ruler;
+    frame(300, 300, 0, true);
+    frame(300, 300, 0, false);
+    frame(400, 300);
+    frame(400, 300, 0, true);
+    frame(400, 300, 0, false);
+    check(state.start && state.end &&
+              std::abs(glm::distance(*state.start, *state.end) * state.view.scale - 100.f) < .01f,
+          "ruler uses world distance");
+    state.tool = wm::Tool::Sculpt;
+    frame(400, 300, 1, true);
+    frame(440, 300);
+    frame(440, 300, 1, false);
+    check(stamps == 0 && clicks == 1, "right pan and measuring never stamp or teleport");
+    frame(440, 300, 0, true);
+    frame(440, 300, 0, false);
+    check(stamps == 1 && clicks == 1, "sculpt segregated from navigation");
+    // A compact dock without terrain should wrap the toolbar, retain
+    // usable space below it and leave an old brush mode safely.
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize({228, 480});
+    ImGui::Begin("Narrow dock", nullptr, ImGuiWindowFlags_NoDecoration);
+    wm::toolbar(state, bounds, {0, 0}, false, true, [] {}, [] {});
+    wm::Canvas dock{state};
+    check(state.tool == wm::Tool::Navigate && dock.size.y > 260 && dock.size.x > 180,
+          "terrain-free narrow dock");
+    if (dock.begin(bounds, {0, 0})) {
+        dock.grid(1, 64);
+        dock.finish({0, 0}, [](glm::vec2) { return std::optional<float>{}; });
+    } else {
+        check(false, "compact dock has a canvas");
+    }
+    ImGui::End();
+    ImGui::Render();
+    ImGui::DestroyContext();
+}
+} // namespace
+
+int main() {
+    navigation();
+    gestures();
+    return failures ? 1 : 0;
+}

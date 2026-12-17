@@ -132,16 +132,19 @@ struct WorldPage {
     // DISTINCT from the PLACEMENT instancer (Engine/Placement). A `-instance`
     // reference is one PLACEMENT of a shared CONTIGUOUS RANGE of the node
     // hierarchy, not a full inline. The record names the range + placement;
-    // the renderer emits one HierarchyInstance per record. During the
-    // transition the subtree is STILL inlined (hierarchyStart anchors it), so
-    // the flat-instance path keeps rendering until the GPU composes
-    // world = placement * local.
+    // the renderer emits one HierarchyInstance per record. Each source
+    // contributes one prototype subtree. Later placements reuse its range.
     struct HierarchyInstanceRecord {
         uint32_t hierarchyStart = 0; // first node of the shared sub-hierarchy
         uint32_t hierarchyCount = 0; // node count (filled after the subtree lands)
         glm::vec3 translate{0.0f};   // placement translation
         glm::vec3 rotate{0.0f};      // placement rotation (Euler degrees)
         glm::vec3 scale{1.0f};       // placement per-axis scale
+        // The preceding node is the reference anchor used to recover local transforms.
+        [[nodiscard]] bool Fits(size_t nodes) const {
+            return hierarchyStart && hierarchyCount && hierarchyStart < nodes &&
+                   hierarchyCount <= nodes - hierarchyStart;
+        }
     };
     std::vector<HierarchyInstanceRecord> hierarchyInstances;
 

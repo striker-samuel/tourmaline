@@ -21,6 +21,7 @@
 #include <iostream>
 
 #include <Engine/Renderer/texture_streamer.h>
+#include <Engine/Renderer/texture_warmup.h>
 
 namespace {
 
@@ -64,6 +65,32 @@ void TestResidentBytes() {
     // firstMip past the 1x1 level still counts the 1x1 block.
     Check(TextureStreamer::EstimateResidentBytes(1024, 1024, 10, 1) == 16u,
           "resident: 1x1 tail mip is one block");
+}
+
+void TestFutureView() {
+    tour::TextureWarmup shot;
+    glm::mat4 view(1);
+    view[3].x = -4;
+    Check(shot.Start(view, 1.0f, 3), "warm.view");
+    glm::mat4 model(1);
+    const auto coverage = [&] {
+        return shot.Coverage(model, {-0.25f, -0.5f, 0.25f}, {0.25f, 0.5f, 0.75f}, 1600, 900);
+    };
+    Check(coverage() == 0, "warm.outside-future-shot");
+    model[3].x = 4;
+    Check(coverage() == 450, "warm.transformed-coverage");
+    model[0].x = 2;
+    Check(coverage() == 800, "warm.nonuniform-scale");
+    model[3].z = -1;
+    Check(coverage() == 0, "warm.behind-depth-range");
+    model[3].z = 1;
+    Check(coverage() == 0, "warm.beyond-depth-range");
+    model[3].z = 0;
+    view[2].w = 1;
+    view[3].w = -0.25f;
+    view[2].z = 0;
+    view[3].z = 0.125f;
+    Check(shot.Start(view, 1.0f, 1) && coverage() == 1600, "warm.eye-crossing");
 }
 
 void TestWantedMipCoverage() {
@@ -121,6 +148,15 @@ void TestWantedMipDistance() {
     Check(big < small, "wanted: larger world size asks sharper");
 }
 
+void TestAdmission() {
+    using tour::TextureStreamer;
+    const auto extra = TextureStreamer::EstimateResidentBytes(1024, 512, 1, 2, 6);
+    Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, extra) == 1, "partial upgrade fits");
+    Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, extra - 1) == 2, "one byte short");
+    Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 0, 0) == 3, "full pool");
+    Check(TextureStreamer::AffordableBase(1024, 512, 6, 3, 2, extra) == 2, "stop at demand");
+}
+
 void TestResolveFullMip() {
     using tour::TextureStreamer;
     // Resident level r == full-chain mip residentBase + r.
@@ -140,6 +176,8 @@ void TestResolveFullMip() {
 
 int main() {
     TestResidentBytes();
+    TestAdmission();
+    TestFutureView();
     TestWantedMipCoverage();
     TestWantedMipDistance();
     TestResolveFullMip();

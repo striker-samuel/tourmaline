@@ -2876,7 +2876,7 @@ bool ParseSceneBlob(
                 rec.scale.x = c.f32();
                 rec.scale.y = c.f32();
                 rec.scale.z = c.f32();
-                if (!c.ok || rec.hierarchyCount > nodeCount - rec.hierarchyStart ||
+                if (!c.ok || !rec.Fits(nodeCount) ||
                     !(std::isfinite(rec.translate.x) && std::isfinite(rec.translate.y) &&
                       std::isfinite(rec.translate.z) && std::isfinite(rec.rotate.x) &&
                       std::isfinite(rec.rotate.y) && std::isfinite(rec.rotate.z) &&

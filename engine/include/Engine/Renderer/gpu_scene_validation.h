@@ -190,14 +190,16 @@ struct WorkSelectPush {
     uint64_t choices = 0, counts = 0;
     uint64_t demand = 0; // streaming-demand readback (mesh | drawn/desired LOD)
     alignas(16) glm::uvec4 limits{0u};
-    glm::uvec4 limits2{0u};
+    glm::uvec2 limits2{0u};
+    float minDetailPixels = 0.0f; // Main view diameter, zero disables
+    uint32_t reserved = 0;
     glm::vec4 lodEyeBudget{0.0f};
     glm::vec4 lodProjection{0.0f}; // w = orthographic texels/world, 0 = perspective
     // Optional per-dispatch statistics sink (benchmark): the work-select
     // atomically histograms the selected LOD. statsEnabled==0 skips it.
     uint64_t stats = 0;
     uint32_t statsEnabled = 0;
-    uint32_t statsPad = 0;
+    float minCasterRadius = 0.0f; // world units, directional shadows only
 };
 struct WorkPrefixPush {
     uint64_t counts = 0, offsets = 0;
@@ -211,8 +213,10 @@ struct WorkScatterPush {
 static_assert(sizeof(WorkSelectPush) == 160);
 static_assert(offsetof(WorkSelectPush, demand) == 64);
 static_assert(offsetof(WorkSelectPush, limits) == 80);
+static_assert(offsetof(WorkSelectPush, minDetailPixels) == 104);
 static_assert(offsetof(WorkSelectPush, lodEyeBudget) == 112);
 static_assert(offsetof(WorkSelectPush, stats) == 144);
+static_assert(offsetof(WorkSelectPush, minCasterRadius) == 156);
 static_assert(sizeof(WorkPrefixPush) == 24);
 static_assert(sizeof(WorkScatterPush) == 64);
 static_assert(offsetof(WorkScatterPush, limits) == 32);
@@ -815,7 +819,7 @@ class CandidateValidator {
         select.counts = counts;
         select.demand = demand;
         select.limits = glm::uvec4(candidateCount, f.groupCount, instanceSlots, db.meshes.Size());
-        select.limits2 = glm::uvec4(db.lods.Size(), db.submeshes.Size(), 0u, 0u);
+        select.limits2 = glm::uvec2(db.lods.Size(), db.submeshes.Size());
         prefix = {counts, offsets, candidateCount, 0u};
         scatter = {};
         scatter.choices = choices;
@@ -928,7 +932,8 @@ class CandidateValidator {
                                              uint64_t aliasAddress,
                                              uint32_t aliasCount,
                                              RasterWorkDrawBuildPush& push,
-                                             smvk::BufferHandle& commands) {
+                                             smvk::BufferHandle& commands,
+                                             bool directionalShadow = false) {
         if (flight >= Flights || !geometryAddress || geometryCount == 0 ||
             geometryCount > kMaxRasterDrawGroups || !aliasAddress || aliasCount == 0 ||
             aliasCount > kMaxRasterDrawGroups)
@@ -938,10 +943,10 @@ class CandidateValidator {
             f.workCandidates > (f.validate ? 32768u : 1048576u))
             return false;
         const uint64_t workCapacity = uint64_t(f.workCandidates) * (f.validate ? 16u : 1u);
-        // Four fixed pipeline-class ranges (opaque/masked x back/two-sided).
-        // Each class preserves work[i] as firstInstance so temporal
-        // history/Hi-Z consumers retain persistent instance identity.
-        const uint64_t maxCommands = uint64_t(kRasterPipelineClassCount) * workCapacity;
+        // Keep the original work slot as firstInstance in both layouts.
+        const uint32_t bins =
+            directionalShadow ? kShadowPipelineClassCount : kRasterPipelineClassCount;
+        const uint64_t maxCommands = uint64_t(bins) * workCapacity;
         if (workCapacity > 1048576u || maxCommands > UINT32_MAX)
             return false;
         if (!Ensure(ctx,
@@ -966,6 +971,7 @@ class CandidateValidator {
                 aliasAddress,
                 aliasCount,
                 0u};
+        push.directionalShadow = directionalShadow ? 1u : 0u;
         commands = f.rasterCommands;
         return true;
     }

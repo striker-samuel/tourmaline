@@ -6,9 +6,9 @@
 // private shared-memory count; a workgroup barrier publishes block totals.
 // This shader is not used by the active renderer yet.
 #include "gpu_platform.hlsli"
+#include "gpu_scene_geometry_limits.hlsli"
 
 #define PSO_MAX_WORK 1048576u
-#define PSO_MAX_GEO 65535u
 #define PSO_MAX_CANDIDATES 1048576u
 #define PSO_MAX_BLOCKS 4096u
 #define PSO_CLASSES 4u
@@ -19,8 +19,8 @@ struct Work { uint4 identity; uint4 detail; };
 struct WorkRows { Work rows[PSO_MAX_WORK]; };
 struct WorkOffsets { uint values[PSO_MAX_CANDIDATES + 1u]; };
 struct IndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GeometryRows { IndexedGeometry rows[PSO_MAX_GEO]; };
-struct Aliases { uint slots[PSO_MAX_GEO]; };
+struct GeometryRows { IndexedGeometry rows[GS_MAX_GEO]; };
+struct Aliases { uint slots[GS_MAX_GEO]; };
 struct BlockCounts { uint values[PSO_MAX_BLOCKS * PSO_CLASSES]; };
 struct Push {
     GPU_PTR_READ(WorkRows) work;
@@ -54,12 +54,12 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 
     const uint transientId = work.identity.z;
     const bool hasAlias = inRange && transientId < pc.aliasCount &&
-                          transientId < PSO_MAX_GEO;
+                          transientId < GS_MAX_GEO;
     uint geometryId = PSO_INVALID;
     if (hasAlias)
         geometryId = pc.aliases.Get().slots[transientId];
     const bool hasGeometry = hasAlias && geometryId < pc.geometryCount &&
-                             geometryId < PSO_MAX_GEO;
+                             geometryId < GS_MAX_GEO;
     uint indexCount = 0u;
     if (hasGeometry)
         indexCount = pc.geometry.Get().rows[geometryId].indexCount;

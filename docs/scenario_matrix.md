@@ -8,7 +8,12 @@ Edit benchmarks/scenario_matrix.example.json to select scenarios and specify exe
 
     python tools/scenario_matrix.py --matrix benchmarks/scenario_matrix.example.json --machine gpu-01
 
-The default cull mode validates GPU culling against the existing committed benchmarks/cull_baselines/<scenario>.json. Exit 0 means a match, 2 a semantic mismatch; other errors fail closed. Use --baseline-dir for a separately reviewed set of cull baselines. Changing scene or culling-related pins may require separate baselines: do not silently update them. Use perf_harness.py cull --update and review any intentional baseline changes.
+Cull mode checks the Main candidate verdicts against a reviewed
+`benchmarks/cull_baselines/gpu-scene-candidates-v1/<scenario>.json`.
+Use `--baseline-dir` for a separate set. Exit 0 means a match and
+2 indicates a mismatch. A missing baseline fails the check. See
+[the harness guide](perf_harness.md#cull-baselines-cull-mode--gpu-driven-renderer-correctness)
+for recording and reviewing new baselines.
 
 Snapshot mode only checks successful capture and reconstruction of the expected sequence. It does NOT verify pixel correctness. For visual equivalence use toursnapshot.py compare-sequence or pixel_compare.py against curated references. Bench mode measures performance, NOT correctness.
 

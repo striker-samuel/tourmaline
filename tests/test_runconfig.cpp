@@ -57,6 +57,20 @@ int main() {
         Check(!settings.SetDetailRadius(-1) && !settings.SetDetailRadius(NAN) &&
                   !settings.SetDetailRadius(INFINITY) && settings.DetailRadius() == 85.5f,
               "settings.detail-radius-rejects-invalid");
+        glm::mat4 shot(1.0f);
+        Check(settings.WarmTextureStreaming(shot, shot, 1.0f, 20) &&
+                  settings.TextureWarmupFramesLeft() == 20,
+              "settings.warm-shot-window");
+        Check(!settings.WarmTextureStreaming(shot, -1.0f) &&
+                  !settings.WarmTextureStreaming(shot, NAN) &&
+                  !settings.WarmTextureStreaming(shot, 0.5f, 0) &&
+                  !settings.WarmTextureStreaming(glm::mat4(0), 0.5f) &&
+                  settings.TextureWarmupFramesLeft() == 20,
+              "settings.warm-shot-invalid-preserves-previous");
+        shot[0][2] = INFINITY;
+        Check(!settings.WarmTextureStreaming(shot, 1.0f), "settings.warm-shot-invalid-matrix");
+        settings.CancelTextureWarmup();
+        Check(settings.TextureWarmupFramesLeft() == 0, "settings.warm-shot-cancel");
         SetVar("TOURMALINE_BISTRO_LIVE_DETAIL", "1");
         UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_VOLUMETRIC");
@@ -77,6 +91,10 @@ int main() {
         const auto run = tour::RunConfig::Parse();
         Check(run.bistroLiveDetail && run.detailRadius == 80.5f, "settings.detail-startup");
         Check(run.bistroTerrain, "settings.bistro-terrain");
+        SetVar("TOURMALINE_PLACEMENT_DIAG", "1");
+        Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
+        UnsetVar("TOURMALINE_PLACEMENT_DIAG");
+        Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
         Check(run.bistroTerrainShadows, "settings.bistro-casters-default");
         SetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS", "0");
         Check(!tour::RunConfig::Parse().bistroTerrainShadows, "settings.bistro-casters-off");
@@ -245,6 +263,40 @@ int main() {
     Check(tour::RunConfig::Parse().shadowCpuCascadeLeaves == tour::OnOffPin::Off,
           "runconfig.shadow-legacy-shared");
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
+
+    UnsetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
+    Check(tour::RunConfig::Parse().shadowMinCasterTexels == 0.0f, "runconfig.caster-default");
+    UnsetVar("TOURMALINE_SHADOW_RECEIVER_CULL");
+    UnsetVar("TOURMALINE_SHADOW_FAR_LOD_SCALE");
+    Check(tour::RunConfig::Parse().shadowReceiverCull &&
+              tour::RunConfig::Parse().shadowFarLodScale == 1.0f,
+          "runconfig.receiver-default");
+    SetVar("TOURMALINE_SHADOW_RECEIVER_CULL", "0");
+    SetVar("TOURMALINE_SHADOW_FAR_LOD_SCALE", " 4 ");
+    Check(!tour::RunConfig::Parse().shadowReceiverCull &&
+              tour::RunConfig::Parse().shadowFarLodScale == 4.0f,
+          "runconfig.receiver-pins");
+    for (const char* invalid : {"0", "-2", "0.5", "nan", "inf", "2px"}) {
+        SetVar("TOURMALINE_SHADOW_FAR_LOD_SCALE", invalid);
+        Check(tour::RunConfig::Parse().shadowFarLodScale == 1.0f, "runconfig.far-lod-invalid");
+    }
+    UnsetVar("TOURMALINE_SHADOW_RECEIVER_CULL");
+    UnsetVar("TOURMALINE_SHADOW_FAR_LOD_SCALE");
+    SetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS", " 2.5 ");
+    Check(tour::RunConfig::Parse().shadowMinCasterTexels == 2.5f, "runconfig.caster-diameter");
+    for (const char* invalid : {"-1", "nan", "inf", "2px"}) {
+        SetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS", invalid);
+        Check(tour::RunConfig::Parse().shadowMinCasterTexels == 0.0f, "runconfig.caster-invalid");
+    }
+    UnsetVar("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
+
+    UnsetVar("TOURMALINE_GPU_SCENE_MIN_PIXELS");
+    Check(tour::RunConfig::Parse().gpuSceneMinPixels == 0.0f, "runconfig.detail-default");
+    SetVar("TOURMALINE_GPU_SCENE_MIN_PIXELS", "4");
+    const auto detail = tour::RunConfig::Parse();
+    Check(detail.gpuSceneMinPixels == 4.0f && detail.shadowMinCasterTexels == 0.0f,
+          "runconfig.detail-independent");
+    UnsetVar("TOURMALINE_GPU_SCENE_MIN_PIXELS");
 
     // Local contact shadows are independent of the sun and opt-in.
     UnsetVar("TOURMALINE_LOCAL_CONTACT_SHADOWS");
@@ -469,6 +521,16 @@ int main() {
         Check(c.texstreamMipBias == 0.0f, "runconfig.invalid-texstream-mip-bias-falls-back");
     }
     UnsetVar("TOURMALINE_TEXSTREAM_MIP_BIAS");
+
+    for (int mask = 0; mask < 4; ++mask) {
+        SetVar("TOURMALINE_GPU_SCENE_VISIBILITY", mask & 1 ? "1" : "0");
+        SetVar("TOURMALINE_GPU_SCENE_VISIBILITY_PROD", mask & 2 ? "1" : "0");
+        const auto cfg = tour::RunConfig::Parse();
+        Check(cfg.gpuSceneVisibility == (mask != 0), "visibility.prod-implies-classification");
+        Check(cfg.gpuSceneVisibilityProd == bool(mask & 2), "visibility.prod-opt-in");
+    }
+    UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY");
+    UnsetVar("TOURMALINE_GPU_SCENE_VISIBILITY_PROD");
 
     // (6) GPU-cull baseline dump frame (TOURMALINE_CULL_DUMP): default
     // off (-1), a valid frame parses, and a frame below 2 warns and

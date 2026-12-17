@@ -21,6 +21,13 @@ struct GpuPassTiming {
     bool valid = false;
 };
 
+// Optional host wall times for the acquire path. Includes retried acquires.
+struct FrameAcquireTimings {
+    double fenceMs = 0.0;
+    double readbackMs = 0.0;
+    double imageMs = 0.0;
+};
+
 struct Framebuffer {
     uint32_t frameIndex = 0;
     uint32_t imageIndex = 0;
@@ -68,7 +75,7 @@ class Swapchain {
     uint32_t GetCurrentFrameIndex() const;
 
     // Frame acquisition
-    Framebuffer AcquireFramebuffer();
+    Framebuffer AcquireFramebuffer(FrameAcquireTimings* timings = nullptr);
     void EndAndPresentFramebuffer(Framebuffer& fb);
 
     // VSync / presentation-mode control (takes effect on next Recreate).

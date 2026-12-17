@@ -214,9 +214,18 @@ struct RunConfig {
     // ---- geometry / culling ----
     // Unset retries individual shadow frusta only when the shared selection overflows.
     std::optional<OnOffPin> shadowCpuCascadeLeaves;
+    // GPU Scene directional shadows only. Zero keeps every caster.
+    float shadowMinCasterTexels = 0.0f;
+    // Hierarchy PCF receiver sweep. Disable for comparisons with tile-only culling.
+    bool shadowReceiverCull = true;
+    // Multiplier on the directional shadow error budget at the last cascade.
+    float shadowFarLodScale = 1.0f;
+    // Main view, estimated diameter using the GPU Scene LOD metric.
+    float gpuSceneMinPixels = 0.0f;
     bool hizKilled = false;
     std::optional<float> detailRadius; // metres, camera-centered detail provider
     bool bistroLiveDetail = false;     // host's opt-in packed Bistro adapter
+    bool placementDiag = false;        // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;        // GPU scatter over the 40 km test scene
     bool bistroTerrainShadows = true;  // directional shadows from placed shells
     std::string bistroTerrainZones;    // optional valley map for the ecotope terrain pak
@@ -284,12 +293,9 @@ struct RunConfig {
 
     // ---- GPU-driven cull baseline dump (the SSR_DUMP diagnostic family;
     // see docs/perf_harness.md "Cull baselines") ----
-    // 1-based app frame at which GfxRenderer writes
-    // exports/cull_dump_<n>.json: the main view's per-draw visible/culled
-    // verdicts + the filter's aggregate stats for the pinned camera. The
-    // perf harness's "cull" mode records/compares these as tracked
-    // baselines — the correctness gate for changes to the GPU-driven
-    // renderer (the gfx cull chain, HZB, the GPU-scene stack). -1 = off.
+    // 1-based GPU Scene Main candidate frame, read after that flight's fence.
+    bool gpuSceneVisibility = false;
+    bool gpuSceneVisibilityProd = false;
     int cullDump = -1;
 
     // ---- editor ----

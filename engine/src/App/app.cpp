@@ -296,15 +296,16 @@ void tour::App::DrawFrame() {
                 element->onResize(ext);
         m_swapchain->ClearFramebufferResized();
     }
+    const bool trace = m_hitchLogMs > 0;
+    smvk::FrameAcquireTimings timings{};
     const auto acquireStart = std::chrono::steady_clock::now();
-    auto fb = m_swapchain->AcquireFramebuffer();
+    auto fb = m_swapchain->AcquireFramebuffer(trace ? &timings : nullptr);
     const auto acquired = std::chrono::steady_clock::now();
     m_lastAcquireWaitMs =
         std::chrono::duration<double, std::milli>(acquired - acquireStart).count();
     if (m_resourceFreeQueue.size() != m_swapchain->framesInFlight())
         ResetFreeQueue(m_swapchain->framesInFlight());
     DrainFreeQueue(fb.frameIndex);
-    const bool trace = m_hitchLogMs > 0;
     const auto drained = trace ? std::chrono::steady_clock::now() : acquired;
     m_freeQueueRingCurrent = fb.frameIndex % uint32_t(m_resourceFreeQueue.size());
     const auto ext = m_swapchain->GetExtent();
@@ -324,13 +325,17 @@ void tour::App::DrawFrame() {
         if (total > m_hitchLogMs)
             std::fprintf(
                 stderr,
-                "[HostHitch] f%llu %.2fms acquire %.2f drain %.2f elements %.2f present %.2f\n",
+                "[HostHitch] f%llu %.2fms acquire %.2f drain %.2f elements %.2f present %.2f "
+                "fence %.2f readback %.2f image %.2f\n",
                 (unsigned long long)(m_inputTapeFrame + 1),
                 total,
                 m_lastAcquireWaitMs,
                 ms(drained - acquired).count(),
                 ms(rendered - drained).count(),
-                ms(presented - rendered).count());
+                ms(presented - rendered).count(),
+                timings.fenceMs,
+                timings.readbackMs,
+                timings.imageMs);
     }
     // Nsight Graphics SDK: procedural capture/trace trigger, polled once per
     // frame (1-based). Frame-boundary marking is opt-in via

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "common.hlsli"
-#include "vertex_pack.hlsli"
+#include "gbuffer_output.hlsli"
 #include "material_coverage.hlsli"
 
 // Thin G-buffer writer, MASK (cutout) variant — the gbuffer.frag.hlsl
@@ -40,28 +40,8 @@ struct PSIn
 #endif
 };
 
-struct PSOut
+GbufferOutput mainPS(float4 pos : SV_Position, PSIn IN)
 {
-    float4 gbuffer : SV_Target0; // RGBA8: (oct.xy, roughness, metal)
-    // Layer 2 (the F0-chroma layer — see gbuffer.frag.hlsl's header):
-    // the metal F0 tint + the material id. The masked twin writes it
-    // AFTER the discard gates (holes keep the pass's clear/loaded
-    // value exactly like the G-buffer leg above).
-    float4 gbuffer2 : SV_Target1;
-};
-
-float2 OctEncodeNormal(float3 n)
-{
-    n /= (abs(n.x) + abs(n.y) + abs(n.z));
-    float2 e = (n.z >= 0.0f) ? n.xy
-        : float2((1.0f - abs(n.y)) * OctSignH(n.x),
-                 (1.0f - abs(n.x)) * OctSignH(n.y));
-    return e * 0.5f + 0.5f;
-}
-
-PSOut mainPS(float4 pos : SV_Position, PSIn IN)
-{
-    PSOut OUT;
 
     // Dither-on-closeup (TransformHierarchy::ditherCloseup; see common.hlsli Closeup-
     // DitherKeep): the G-buffer screen-doors in step with the depth and
@@ -118,12 +98,9 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
         roughness *= mrSample.g;
         metallic *= mrSample.b;
     }
-    const float metalValue = saturate(metallic);
     float3 n = normalize(IN.normal);
     if (!IN.isFrontFace)
         n = -n; // the lit family's back-face flip (see PSIn)
-    OUT.gbuffer = float4(OctEncodeNormal(n),
-        clamp(roughness, 0.04f, 1.0f), metalValue);
     // Layer 2 (the F0 chroma — see gbuffer.frag.hlsl): baseColorFactor x
     // the baseColor texel (a fresh tap — the alpha fetch above is scoped
     // to the discard gate), A = materialId/255.
@@ -136,7 +113,5 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
         float3 baseTexel2 = baseTex2.Sample(samplers[0], IN.uv).rgb;
         f0Chroma = saturate(f0Chroma * baseTexel2);
     }
-    OUT.gbuffer2 = float4(f0Chroma,
-        saturate(float(materialId) / 255.0f));
-    return OUT;
+    return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);
 }

@@ -8,6 +8,7 @@
 
 #include <Engine/App/world.h>
 #include <Engine/Memory/arena.h>
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_leaf.h>
 #include <Engine/Renderer/gpu_scene_scene_prototype.h>
 #include <Engine/Renderer/gpu_scene_upload.h>
@@ -44,16 +45,6 @@ struct SourceKeyHash {
         h ^= h >> 27;
         return size_t(h ^ (h >> 31));
     }
-};
-// Per-node renderable identity captured from the drawItems so the hierarchy
-// expansion can synthesize an Instance row (mesh/material/bounds/flags) without
-// a flat Instance row being emitted for the inlined cell. The mesh table slot
-// is resolved later (FindMesh) — only the source identity is captured here.
-struct HierarchyNodeMeta {
-    SourceKey mesh{};
-    uint32_t material = InvalidIndex;
-    uint32_t flags = 0;
-    glm::vec4 localSphere{0.0f};
 };
 struct SourceRecord {
     SourceKey instance{};
@@ -531,35 +522,23 @@ class WorldSynchronizer {
                                 ? static_cast<SourceRecord*>(smvk::FrameArena().Allocate(
                                       maxRecords * sizeof(SourceRecord), alignof(SourceRecord)))
                                 : nullptr;
-            // Hierarchical-instancing "don't inline" (always on): mark the merged
-            // nodes of `-instance` cells and capture each renderable node's
-            // identity so the hierarchy emission below can build HierarchyTransform
-            // rows without a flat Instance row. The GPU expansion composes the
-            // cells from the shared range + placement instead.
-            uint8_t* isCellNode = nullptr;
-            HierarchyNodeMeta* hierarchyMeta = nullptr;
-            {
-                isCellNode = static_cast<uint8_t*>(
-                    smvk::FrameArena().Allocate(nodeCount * sizeof(uint8_t), alignof(uint8_t)));
-                std::fill_n(isCellNode, nodeCount, uint8_t(0));
-                hierarchyMeta = static_cast<HierarchyNodeMeta*>(smvk::FrameArena().Allocate(
-                    nodeCount * sizeof(HierarchyNodeMeta), alignof(HierarchyNodeMeta)));
-                std::uninitialized_value_construct_n(hierarchyMeta, nodeCount);
-                for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size();
-                     ++i) {
-                    const WorldPage* c = world.pages[i].get();
-                    if (!c || c->hierarchyInstances.empty())
+            // Register the original prototype meshes once. The expansion shader
+            // skips those flat rows when emitting the placed copies.
+            std::vector<uint8_t> isCellNode;
+            for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size(); ++i) {
+                const auto* page = world.pages[i].get();
+                if (!page || page->hierarchyInstances.empty())
+                    continue;
+                if (isCellNode.empty())
+                    isCellNode.resize(nodeCount);
+                const auto& nodes = world.pageMergedNodes[i];
+                std::unordered_set<uint64_t> marked;
+                for (const auto& rec : page->hierarchyInstances) {
+                    const uint64_t key = (uint64_t(rec.hierarchyStart) << 32) | rec.hierarchyCount;
+                    if (!marked.insert(key).second || !ValidPrototype(nodes, rec, nodeCount))
                         continue;
-                    const auto& nodes = world.pageMergedNodes[i];
-                    for (const auto& rec : c->hierarchyInstances) {
-                        if (rec.hierarchyStart >= nodes.size())
-                            continue;
-                        const uint32_t merged = nodes[rec.hierarchyStart];
-                        if (merged == InvalidIndex)
-                            continue;
-                        for (uint32_t k = 0; k < rec.hierarchyCount && merged + k < nodeCount; ++k)
-                            isCellNode[merged + k] = 1;
-                    }
+                    for (uint32_t k = 0; k < rec.hierarchyCount; ++k)
+                        isCellNode[nodes[rec.hierarchyStart + k]] = 1;
                 }
             }
             auto* scratchMeshes =
@@ -670,12 +649,8 @@ class WorldSynchronizer {
                         record.localSphere = glm::vec4(center, radius);
                     }
                 }
-                if (hierarchyMeta) {
-                    hierarchyMeta[item.node] = HierarchyNodeMeta{
-                        record.mesh, record.material, record.flags, record.localSphere};
-                    if (isCellNode[item.node])
-                        continue; // the hierarchy expansion composes this cell node
-                }
+                if (!isCellNode.empty() && isCellNode[item.node])
+                    record.flags |= InstanceFlagHierarchyPrototype;
                 new (records + recordCount++) SourceRecord(record);
             }
             if (s_diag)
@@ -727,10 +702,8 @@ class WorldSynchronizer {
                              nonRoot,
                              db.instances.LiveCount());
             }
-            // Publish the source-authored hierarchy placements (shared node
-            // range + placement) to the DB; the flat Instance path keeps
-            // rendering the inlined cells until the GPU composes placement*local.
-            EmitHierarchyInstances(world, db, hierarchyMeta);
+            EmitHierarchyInstances(world, db);
+            hierarchyIndex_.Rebuild(db.hierarchyInstances.Rows());
             // Retain a sorted, de-duplicated mesh source map in AppArena.
             // Geometry-only revisions must never rebuild it from drawItems.
             auto meshLess = [](const MeshSourceEntry& a, const MeshSourceEntry& b) {
@@ -828,8 +801,14 @@ class WorldSynchronizer {
         stats.leafPublicationOk = SyncLeaves(db, meshPublicationChanged);
         return stats;
     }
+    [[nodiscard]] const HierarchySpatialIndex& HierarchyIndex() const {
+        return hierarchyIndex_;
+    }
     void Reset(RenderDatabase& db) {
+        hierarchyIndex_.Rebuild({});
         blockNodes_.clear();
+        db.hierarchyInstances = {};
+        db.hierarchyTransforms = {};
         leafRegistry_.Clear(db);
         registry_.Clear(db);
         (void)registry_.TakeDeltas();
@@ -900,92 +879,94 @@ class WorldSynchronizer {
         }
         return tour::gpu_scene::hierarchy::DetectGrid(nodes);
     }
-    // Emit HierarchyInstance + HierarchyTransform rows from the clusters'
-    // `reference -instance` records (the source-authored cells). The FIRST
-    // record is the prototype: its cell-root-relative transforms are computed
-    // once (from the baked globals) and published to hierarchyTransforms; every
-    // cell (identical by construction) shares that range via transformStart.
-    // world = placement * local is then composable on the GPU.
-    void EmitHierarchyInstances(World& world,
-                                RenderDatabase& db,
-                                const HierarchyNodeMeta* hierarchyMeta) {
-        if (world.m_hierarchy.globalTransform.size() != world.m_hierarchy.hierarchy.size())
-            return;
-        uint32_t sharedTransformStart = 0;
-        bool published = false;
+
+  private:
+    // The local node preceding a shared range is the reference anchor. Resolve
+    // every local id through the page map, including the anchor itself.
+    static bool ValidPrototype(const auto& nodes,
+                               const WorldPage::HierarchyInstanceRecord& rec,
+                               size_t nodeCount) {
+        const auto first = rec.hierarchyStart;
+        if (!rec.Fits(nodes.size()) || nodes[first - 1] >= nodeCount)
+            return false;
+        for (uint32_t k = 0; k < rec.hierarchyCount; ++k)
+            if (nodes[first + k] >= nodeCount)
+                return false;
+        return true;
+    }
+
+    void EmitHierarchyInstances(const World& world, RenderDatabase& db) {
+        // Both dense tables are topology snapshots. Rebuild them together so
+        // repeated syncs and page retirement cannot leave stale placements.
+        db.hierarchyInstances = {};
+        db.hierarchyTransforms = {};
+        const auto& globals = world.m_hierarchy.globalTransform;
+        struct Prototype {
+            uint32_t start = 0;
+            glm::vec3 lo{std::numeric_limits<float>::max()};
+            glm::vec3 hi{std::numeric_limits<float>::lowest()};
+        };
         for (size_t i = 0; i < world.pages.size() && i < world.pageMergedNodes.size(); ++i) {
-            const WorldPage* c = world.pages[i].get();
-            if (!c || c->hierarchyInstances.empty())
+            const auto* page = world.pages[i].get();
+            if (!page || page->hierarchyInstances.empty())
                 continue;
             const auto& nodes = world.pageMergedNodes[i];
-            for (const auto& rec : c->hierarchyInstances) {
-                if (rec.hierarchyStart >= nodes.size())
-                    continue;
-                const uint32_t merged = nodes[rec.hierarchyStart];
-                if (merged == 0 || merged == InvalidIndex ||
-                    merged >= world.m_hierarchy.hierarchy.size())
-                    continue;
-                const uint32_t cellRoot = merged - 1u; // the placeholder anchors the range
-                const glm::mat4 invCellRoot =
-                    glm::inverse(world.m_hierarchy.globalTransform[cellRoot]);
-                glm::vec3 aggMin(std::numeric_limits<float>::max());
-                glm::vec3 aggMax(std::numeric_limits<float>::lowest());
-                if (!published) {
-                    sharedTransformStart = static_cast<uint32_t>(db.hierarchyTransforms.Size());
+            std::unordered_map<uint64_t, Prototype> prototypes;
+            for (const auto& rec : page->hierarchyInstances) {
+                const uint32_t first = rec.hierarchyStart;
+                const uint64_t key = (uint64_t(first) << 32) | rec.hierarchyCount;
+                auto it = prototypes.find(key);
+                if (it == prototypes.end()) {
+                    if (!ValidPrototype(nodes, rec, globals.size()))
+                        continue;
+                    it = prototypes.try_emplace(key).first;
+                    auto& proto = it->second;
+                    proto.start = db.hierarchyTransforms.Size();
+                    const auto inverseRoot = glm::inverse(globals[nodes[first - 1]]);
                     for (uint32_t k = 0; k < rec.hierarchyCount; ++k) {
-                        const uint32_t node = merged + k;
-                        if (node >= world.m_hierarchy.globalTransform.size())
-                            break;
+                        const auto node = nodes[first + k];
                         HierarchyTransform t{};
-                        t.local = invCellRoot * world.m_hierarchy.globalTransform[node];
-                        // Carry the node's renderable identity (mesh/material/
-                        // bounds/flags). When the hierarchy render path is on
-                        // (flat rows for cell nodes are skipped), the identity
-                        // comes from the captured drawItem meta; otherwise from
-                        // the flat Instance row.
-                        if (hierarchyMeta) {
-                            const HierarchyNodeMeta& meta = hierarchyMeta[node];
-                            const Handle<Mesh> mesh = FindMesh(meta.mesh);
-                            t.refs =
-                                glm::uvec4(mesh.slot, mesh.generation, meta.material, meta.flags);
-                            t.localSphere = meta.localSphere;
-                        } else {
-                            const SceneRegistry::InstanceId id = Find(SourceForNode(node));
-                            if (const Instance* inst = id ? db.instances.Get(id) : nullptr) {
+                        t.local = inverseRoot * globals[node];
+                        if (const auto id = Find(SourceForNode(node))) {
+                            if (const Instance* inst = db.instances.Get(id)) {
                                 t.refs = inst->refs;
+                                t.refs.w &= ~InstanceFlagHierarchyPrototype;
                                 t.localSphere = inst->localSphere;
                             }
                         }
                         (void)db.hierarchyTransforms.Insert(t);
-                        // Conservative cell-root-relative AABB: the node's mesh
-                        // sphere under `local` (rotation/scale uniformized by the
-                        // max basis length).
-                        const glm::vec3 center =
+                        const auto center =
                             glm::vec3(t.local * glm::vec4(glm::vec3(t.localSphere), 1.0f));
-                        const float radius = t.localSphere.w *
-                                             std::max(glm::length(glm::vec3(t.local[0])),
-                                                      std::max(glm::length(glm::vec3(t.local[1])),
-                                                               glm::length(glm::vec3(t.local[2]))));
-                        aggMin = glm::min(aggMin, center - glm::vec3(radius));
-                        aggMax = glm::max(aggMax, center + glm::vec3(radius));
+                        // Frobenius norm also bounds a sheared basis.
+                        const auto x = glm::vec3(t.local[0]), y = glm::vec3(t.local[1]);
+                        const auto z = glm::vec3(t.local[2]);
+                        const float radius =
+                            t.localSphere.w *
+                            std::sqrt(glm::dot(x, x) + glm::dot(y, y) + glm::dot(z, z));
+                        if (!std::isfinite(radius) || radius < 0.f || !std::isfinite(center.x) ||
+                            !std::isfinite(center.y) || !std::isfinite(center.z)) {
+                            proto.hi = glm::vec3(std::numeric_limits<float>::infinity());
+                            continue;
+                        }
+                        proto.lo = glm::min(proto.lo, center - glm::vec3(radius));
+                        proto.hi = glm::max(proto.hi, center + glm::vec3(radius));
                     }
-                    published = true;
                 }
+                const auto& proto = it->second;
                 HierarchyInstance row{};
-                row.hierarchyStart = merged;
+                row.hierarchyStart = nodes[first];
                 row.hierarchyCount = rec.hierarchyCount;
-                row.transformStart = sharedTransformStart;
+                row.transformStart = proto.start;
                 row.translate = glm::vec4(rec.translate, 0.0f);
                 row.rotate = glm::vec4(rec.rotate, 0.0f);
                 row.scale = glm::vec4(rec.scale, 0.0f);
-                row.boundsMin = glm::vec4(aggMin, 0.0f);
-                row.boundsMax = glm::vec4(aggMax, 0.0f);
+                row.boundsMin = glm::vec4(proto.lo, 0.0f);
+                row.boundsMax = glm::vec4(proto.hi, 0.0f);
                 (void)db.hierarchyInstances.Insert(row);
             }
         }
     }
 
-  private:
     [[nodiscard]] bool PublishGeometry(World& world,
                                        RenderDatabase& db,
                                        const GeometryLookup& geometryLookup,
@@ -1076,6 +1057,7 @@ class WorldSynchronizer {
     }
 
     LeafRegistry leafRegistry_;
+    HierarchySpatialIndex hierarchyIndex_;
     struct BlockNode {
         Handle<Instance> id{};
         uint32_t chunk = 0, order = InvalidIndex;

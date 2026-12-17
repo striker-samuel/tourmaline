@@ -81,6 +81,8 @@
 // - an in-flight frame drawing an evicted sibling's ranges finishes
 // before the range returns to the free list.
 
+#include <Core/Memory/alloc_config.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -296,10 +298,13 @@ struct GeometryStreamer {
 [[nodiscard]] inline const GeometryStreamingConfig& GeometryStreamingRuntimeConfig() {
     static const GeometryStreamingConfig cfg = [] {
         GeometryStreamingConfig c{};
+        // Promotions share the static buffers with pinned bases and page
+        // uploads. Keep the legacy eviction stress pin as a lower ceiling.
+        c.gpuBudgetBytes = tour::config::Runtime().GeometryBytes() / 3;
         if (const char* e = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
             const long mb = std::atol(e);
-            if (mb > 0)
-                c.gpuBudgetBytes = uint64_t(mb) << 20;
+            if (mb > 0 && mb <= 4096)
+                c.gpuBudgetBytes = std::min(c.gpuBudgetBytes, uint64_t(mb) << 20);
         }
         if (const char* e = std::getenv("TOURMALINE_GEOMETRY_EVICT_IDLE")) {
             const long f = std::atol(e);

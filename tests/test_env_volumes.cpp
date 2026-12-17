@@ -313,6 +313,25 @@ int main() {
             return 0xFFFFFFFFu;
         };
 
+        {
+            tour::TransformHierarchy scene;
+            WorldEnvTiles tiles;
+            auto bake = [&] { return tiles.Build(scene, glm::vec2(-128), 4, 4, 0.0f, 60.0f); };
+            for (int i = 0; i < 8; ++i)
+                makeTileZone(scene,
+                             glm::vec3(300, 10, 300),
+                             glm::vec3(i, 0, 0),
+                             glm::vec3(0.5f),
+                             float(i + 1));
+            Check(bake() && tiles.CanCullFogZonesPerRay(), "envtile.ray-eight-plus-base");
+            makeTileZone(scene, glm::vec3(300, 10, 300), glm::vec3(0), glm::vec3(0.2f), 1.0f);
+            Check(bake() && !tiles.CanCullFogZonesPerRay(), "envtile.ray-overflow-fallback");
+            tour::TransformHierarchy small;
+            makeTileZone(small, glm::vec3(5), glm::vec3(0), glm::vec3(0.2f), 1.0f);
+            Check(tiles.Build(small, glm::vec2(-128), 4, 4, 0.0f, 60.0f) &&
+                      !tiles.CanCullFogZonesPerRay(),
+                  "envtile.ray-local-only-fallback");
+        }
         // Runtime fog settings live in the RESOLVED environment; the
         // base tile record is an unbounded +/- XYZ zone at weight 1,
         // even outside the grid. The source default can differ after

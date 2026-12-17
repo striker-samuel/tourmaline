@@ -6,6 +6,7 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_material.hlsli"
+#include "terrain_coverage.hlsli"
 
 struct VSOut {
     float4 pos : SV_Position;
@@ -15,7 +16,7 @@ struct VSOut {
     [[vk::location(3)]] float4 color : COLOR1;
 };
 float4 mainPS(VSOut IN) : SV_Target0 {
-    clip(IN.color.a - 0.5f);
+    ClipTerrain(IN.color);
     FrameUniforms frame = pcT.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
     float3 N = normalize(IN.normal);

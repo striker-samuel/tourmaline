@@ -83,40 +83,67 @@ namespace tour::gpu_scene {
 // with no cooked meshlet registration. A collision tombstones the slot so
 // no later indirect work can address ambiguous physical allocations.
 //
-// A native-suffix id does NOT disable the task/mesh path (mixed-path
-// refactor): the task/mesh shaders already skip ids >= the meshlet mesh
-// count, and the indexed-raster draw-build skips ids < that count when the
-// task/mesh path owns them. `hasNativeSuffix` is reported so the frame can
-// submit the indexed-raster prepass alongside the task/mesh prepass only
-// when such geometry actually exists.
-[[nodiscard]] inline uint32_t RegisterNativeIndexedRange(std::vector<tour::IndexedRange>& rows,
-                                                         std::span<uint8_t> conflicting,
-                                                         const tour::IndexedRange& physical,
-                                                         uint32_t gfxId,
-                                                         bool& hasNativeSuffix) {
-    if (!physical.indexCount)
-        return InvalidIndex;
-    if (gfxId < conflicting.size()) {
-        if (gfxId >= rows.size() || conflicting[gfxId])
-            return InvalidIndex;
-        auto& prior = rows[gfxId];
-        if (prior.indexCount != 0u &&
-            (prior.firstIndex != physical.firstIndex || prior.indexCount != physical.indexCount ||
-             prior.vertexOffset != physical.vertexOffset)) {
-            prior = {};
-            conflicting[gfxId] = 1u;
-            return InvalidIndex;
-        }
-        prior = physical;
-        return gfxId;
+// Only identical native ranges share an alias. Prefix IDs stay distinct even
+// for the same bytes: the task/mesh and indexed paths split at that boundary.
+// The cache lives for one rebuild, so a streamed allocation cannot accidentally
+// reuse an alias from an earlier revision.
+class NativeIndexedRangeBuilder {
+  public:
+    explicit NativeIndexedRangeBuilder(std::vector<tour::IndexedRange>& rows, size_t gfxCount)
+        : rows_(rows), conflicting_(gfxCount, 0u) {
+        rows_.assign(gfxCount, {});
     }
-    if (rows.size() >= kMaxRasterDrawGroups)
-        return InvalidIndex;
-    hasNativeSuffix = true;
-    const uint32_t id = uint32_t(rows.size());
-    rows.push_back(physical);
-    return id;
-}
+
+    [[nodiscard]] bool HasNativeSuffix() const {
+        return rows_.size() > conflicting_.size();
+    }
+
+    [[nodiscard]] uint32_t Register(const tour::IndexedRange& physical, uint32_t gfxId) {
+        if (!physical.indexCount)
+            return InvalidIndex;
+        if (gfxId < conflicting_.size()) {
+            if (conflicting_[gfxId])
+                return InvalidIndex;
+            auto& prior = rows_[gfxId];
+            if (prior.indexCount && !Equal{}(prior, physical)) {
+                prior = {};
+                conflicting_[gfxId] = 1u;
+                return InvalidIndex;
+            }
+            prior = physical;
+            return gfxId;
+        }
+        // Repeated static placements still resolve when the table is full.
+        if (const auto it = suffix_.find(physical); it != suffix_.end())
+            return it->second;
+        if (rows_.size() >= kMaxRasterDrawGroups)
+            return InvalidIndex;
+        const uint32_t id = uint32_t(rows_.size());
+        suffix_.emplace(physical, id);
+        rows_.push_back(physical);
+        return id;
+    }
+
+  private:
+    struct Hash {
+        size_t operator()(const tour::IndexedRange& r) const noexcept {
+            uint64_t x = uint64_t(r.firstIndex) | (uint64_t(r.indexCount) << 32);
+            x ^= uint64_t(uint32_t(r.vertexOffset)) * 0x9e3779b97f4a7c15ull;
+            x ^= x >> 33;
+            x *= 0xff51afd7ed558ccdull;
+            return size_t(x ^ (x >> 33));
+        }
+    };
+    struct Equal {
+        bool operator()(const tour::IndexedRange& a, const tour::IndexedRange& b) const noexcept {
+            return a.firstIndex == b.firstIndex && a.indexCount == b.indexCount &&
+                   a.vertexOffset == b.vertexOffset;
+        }
+    };
+    std::vector<tour::IndexedRange>& rows_;
+    std::vector<uint8_t> conflicting_;
+    std::unordered_map<tour::IndexedRange, uint32_t, Hash, Equal> suffix_;
+};
 
 // The static GfxFilter geometry tables this publisher reads: a narrow
 // pointer+count VIEW, never the whole tour::State. Engine-facing headers do not

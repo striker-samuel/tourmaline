@@ -44,8 +44,8 @@ struct AppFrameContext : public smvk::FrameContext {
     // cull + Main passes like fpLights).
     smvk::LogicalBufferHandle decals{};
     uint32_t decalCount = 0;
-    // T3: the GfxRenderer seeded depth this frame (prepass must Load the
-    // seed instead of Clearing). Set by main after gfx AppendPasses.
+    // Terrain or a geometry seed already wrote the 1x depth. Load depth
+    // without assuming that either G-buffer attachment has been initialized.
     bool seedDepthPrimed = false;
     // Canonical GPU raster owner for Main and prepass only. Empty when the
     // opt-in GPU raster did not prepare this flight. A skinned source remains
@@ -54,6 +54,14 @@ struct AppFrameContext : public smvk::FrameContext {
     // GPU raster depth (and optional thin G-buffer) has already been
     // appended and cleared the targets; complementary legacy prepass Loads.
     bool gpuSceneDepthPrimed = false;
+    // The terrain pair can be live before the first mesh draw. This must
+    // never claim GPU Scene depth ownership or suppress its mesh prepass.
+    bool terrainGbufferPrimed = false;
+    [[nodiscard]] bool GbufferPrimed() const {
+        return terrainGbufferPrimed || gpuSceneDepthPrimed;
+    }
+    // Optional per-flight producer of synthetic instance rows for the depth pass.
+    smvk::LogicalBufferHandle gpuSceneExpandedInstances{};
     // Error-driven LOD (see Engine/Asset/mesh_optimizer.h): selection
     // inputs shared by every consumer this frame (prepass, main, gfx
     // filter). World::LodIndexForNode keys its halfrate parity cache on

@@ -29,6 +29,70 @@ initialized once from `TOURMALINE_GPU_SCENE_RASTER` (only `=0` disables it)
 and flippable at runtime via the `GPU_SCENE_TOGGLE` keybind — so a scene can
 A/B GPU-scene vs direct without a relaunch.
 
+### Repeated static geometry
+
+The diagram above starts at a persistent spatial leaf. With `source -instance`,
+the renderer traverses a separate spatial index of placements for Main and
+the active directional cascades. It expands their union once on the GPU using
+shared prototype transforms. Each view tests just its candidate ranges and
+selects LODs independently. See [hierarchical instancing](gpu_scene_scene_prototype.md)
+for the range layout. Expanded slots are transient, so the indexed
+hierarchy path skips persistent-slot temporal occlusion. Keep this distinction
+in mind when comparing the hierarchy with flat task/mesh rendering.
+
+Flattening transforms into persistent instances preserves leaf and mesh
+tests. It costs a resident instance per copy of each mesh. Identical native
+index ranges share a revision-local geometry ID, keyed by first index, index
+count and vertex offset. The task/mesh prefix retains its own IDs. Each
+instance keeps its own transform, material, flags and bounds. Combining the
+triangles into one mesh would instead give the combined geometry a single
+visibility test. The shader table bound in `gpu_scene_geometry_limits.hlsli`
+mirrors `kMaxRasterDrawGroups` separately from dispatch dimensions.
+
+### Directional shadow commands
+
+The directional cascade builder maps the eight Main classes into the
+three pipelines bound by `RecordGpuCascade`. Opaque classes 0, 1, 4 and 5
+share the front-cull pipeline. Masked classes 2 and 6 use back culling.
+Masked classes 3 and 7 disable culling. Each command retains its original
+work slot in `firstInstance`. This reduces the reserved commands per
+cascade from eight to three per work slot, including interleaved batches.
+With `TOURMALINE_SHADOW_CASTERS_DIAG=1`, the hierarchy log reports emitted
+commands and submitted triangles after detail selection. In the hierarchy
+path, PCF tiles also use [receiver coverage](gpu_scene_scene_prototype.md#directional-shadow-receivers).
+Set `TOURMALINE_SHADOW_RECEIVER_CULL=0` to disable that test.
+
+Directional shadow LOD selection measures error in shadow texels. A positive
+finite orthographic density permits shadow-only levels even below one texel
+per world unit. Main always excludes them.
+`TOURMALINE_SHADOW_FAR_LOD_SCALE` scales the allowed error from the base
+budget in cascade zero to the requested multiplier in the last cascade.
+The interpolation weight is the squared normalized cascade index. The
+default is 1. Values below 1 or invalid values leave the budget unchanged.
+A larger budget only helps when a coarser resident level is available.
+Benchmark exports preserve the receiver switch and the scale.
+
+### Optional detail thresholds
+
+Both settings default to zero and accept finite nonnegative numbers. They
+operate during GPU work selection after individual mesh culling, on both
+expanded and persistent instances. They do not reduce the expansion budget
+or require new assets. Benchmark exports preserve positive values.
+
+| Environment variable | Effect |
+|---|---|
+| `TOURMALINE_GPU_SCENE_MIN_PIXELS` | With LOD enabled, skip Main work below an estimated sphere diameter in render pixels. Uses the existing LOD distance to the sphere surface and vertical FOV. |
+| `TOURMALINE_SHADOW_MIN_CASTER_TEXELS` | Skip directional shadow work below a sphere diameter in that cascade's texels. The radius threshold uses an upper bound on the light projection scale. Main visibility stays independent. |
+
+These are quality controls. The Main estimate can differ from actual screen
+coverage near the edges. Small details can disappear abruptly during motion,
+and omitted casters can lighten interiors or cause changes at cascade splits.
+Test a moving camera and interior views before choosing thresholds. Skinned,
+forced-direct, forced-LOD0 and highlighted instances bypass these filters.
+For a matched indexed comparison, set `TOURMALINE_GPU_SCENE_TASK_MESH=0`,
+`TOURMALINE_GPU_SCENE_MESHLETS=0` and `TOURMALINE_GPU_SCENE_TEMPORAL=0` on
+both layouts, then test the normal backend separately.
+
 ## 2. The shared cull chain
 
 `RecordGpuSceneCullChain` (`WorldRenderer.cpp`) is the common prefix for every

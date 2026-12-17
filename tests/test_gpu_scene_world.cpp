@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // Headless contracts for the GPUIR World -> GPU scene bridge.
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_instancing.h>
 #include <Engine/Renderer/gpu_scene_pages.h>
 #include <Engine/Renderer/gpu_scene_raster.h>
@@ -11,6 +12,7 @@
 #include <Engine/Scene/scene.h>
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <span>
 #include <vector>
 // House test convention (AGENTS.md): the CHECK macro ALWAYS evaluates its
@@ -243,34 +245,34 @@ int main() {
     // World-only resident surfaces through a suffix. One conflicting Gfx
     // alias tombstones its descriptor instead of drawing wrong geometry.
     {
-        std::vector<tour::IndexedRange> native(2);
-        std::vector<uint8_t> conflicts(2, 0u);
-        // `hasNativeSuffix` reports whether a World-only surface (no Gfx
-        // meshlet id) was admitted to the suffix — the "native-only" tail the
-        // frame submits alongside the task/mesh prepass. It is NOT the inverse
-        // of task/mesh compatibility (a native-suffix id does NOT disable the
-        // task/mesh path), so keep the polarity on the native-suffix fact.
-        bool hasNativeSuffix = false;
+        std::vector<tour::IndexedRange> native;
+        NativeIndexedRangeBuilder ranges(native, 2u);
         const tour::IndexedRange first{40u, 9u, 64};
         const tour::IndexedRange different{80u, 6u, 96};
-        CHECK(RegisterNativeIndexedRange(native, conflicts, first, 0u, hasNativeSuffix) == 0u);
-        CHECK(RegisterNativeIndexedRange(native, conflicts, first, 0u, hasNativeSuffix) == 0u);
-        CHECK(!hasNativeSuffix);
-        CHECK(RegisterNativeIndexedRange(native, conflicts, different, 0u, hasNativeSuffix) ==
-              InvalidIndex);
-        CHECK(native[0].indexCount == 0u && conflicts[0] != 0u);
-        CHECK(RegisterNativeIndexedRange(native, conflicts, first, 0u, hasNativeSuffix) ==
-              InvalidIndex);
-        const uint32_t nativeOnly =
-            RegisterNativeIndexedRange(native, conflicts, first, InvalidIndex, hasNativeSuffix);
-        CHECK(nativeOnly == 2u && native.size() == 3u && hasNativeSuffix);
-        CHECK(native[nativeOnly].vertexOffset == 64);
-        CHECK(RegisterNativeIndexedRange(
-                  native, conflicts, tour::IndexedRange{}, InvalidIndex, hasNativeSuffix) ==
-              InvalidIndex);
+        CHECK(ranges.Register(first, 0u) == 0u);
+        CHECK(ranges.Register(first, 0u) == 0u);
+        CHECK(!ranges.HasNativeSuffix());
+        CHECK(ranges.Register(different, 0u) == InvalidIndex);
+        CHECK(native[0].indexCount == 0u);
+        CHECK(ranges.Register(first, 0u) == InvalidIndex);
+        CHECK(ranges.Register(first, 1u) == 1u);
+        CHECK(ranges.Register(first, InvalidIndex) == 2u);
+        CHECK(native.size() == 3u && ranges.HasNativeSuffix());
+        CHECK(native[2].vertexOffset == 64);
+        CHECK(ranges.Register({}, InvalidIndex) == InvalidIndex);
+        // Static repeats share only the native ID. Changing any component
+        // changes the draw and must produce a separate alias.
+        for (uint32_t i = 0; i < 100000u; ++i)
+            CHECK(ranges.Register(first, InvalidIndex) == 2u);
+        CHECK(ranges.Register({41u, 9u, 64}, InvalidIndex) == 3u);
+        CHECK(ranges.Register({40u, 6u, 64}, InvalidIndex) == 4u);
+        CHECK(ranges.Register({40u, 9u, -1}, InvalidIndex) == 5u);
         native.resize(kMaxRasterDrawGroups);
-        CHECK(RegisterNativeIndexedRange(native, conflicts, first, InvalidIndex, hasNativeSuffix) ==
-              InvalidIndex);
+        CHECK(ranges.Register(first, InvalidIndex) == 2u);
+        CHECK(ranges.Register(different, InvalidIndex) == InvalidIndex);
+        NativeIndexedRangeBuilder next(native, 0u);
+        CHECK(!next.HasNativeSuffix());
+        CHECK(next.Register(first, InvalidIndex) == 0u && native.size() == 1u);
     }
     // Indexed geometry is keyed by persistent mesh slot + generation + LOD,
     // not by a transient filter mesh number. Re-registration must not
@@ -476,6 +478,310 @@ int main() {
             CHECK(!registry.PublishMesh(source.mesh, std::span(&evicted, 1), true, db));
         }
     }
+    // Camera looks along +Z with 90 degree FOV. A light travelling down
+    // must keep a roof above the view, while a building below cannot shadow it.
+    {
+        RelativeFrustum camera;
+        camera.originWorld = {30000, -20000, 10000};
+        camera.planes = {glm::dvec4(1, 0, 1, 0),
+                         glm::dvec4(-1, 0, 1, 0),
+                         glm::dvec4(0, 1, 1, 0),
+                         glm::dvec4(0, -1, 1, 0),
+                         glm::dvec4(0, 0, 1, 0),
+                         glm::dvec4(0, 0, 0, 1)};
+        const glm::dvec4 depth{0, 0, 1, 0};
+        const glm::dvec3 down{0, -1, 0};
+        const auto make = [&](glm::dvec3 d, bool last = false, double guard = 0.0) {
+            return MakeHierarchyReceiverHull(camera, d, depth, 10.0, last, guard);
+        };
+        const auto hull = make(down);
+        CHECK(hull.count && hull.MayCast({0, 80, 5}, 1));
+        CHECK(!hull.MayCast({0, -80, 5}, 1));
+        CHECK(!hull.MayCast({0, 0, 12}, 1));
+        CHECK(make(down, true).MayCast({0, 0, 12}, 1));
+        CHECK(make(down, false, 1.5).MayCast({0, 0, 12}, 1));
+        CHECK(make(glm::dvec3(0)).count == 0);
+        CHECK(make({NAN, 1, 1}).count == 0);
+        CHECK(make(down, false, NAN).count == 0);
+        // A ray may hit each plane separately without ever entering the
+        // volume. +X and +Y impose conflicting bounds on t here.
+        CHECK(!make({1, 1, 0}).MayCast({-20, 4, 5}, 0.1));
+        CHECK(make({1, 1, 0}).MayCast({-20, -20, 5}, 0.1));
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                for (int z = -1; z <= 1; ++z) {
+                    const glm::dvec3 dir(x, y, z);
+                    const auto h = make(dir);
+                    CHECK(h.count <= h.planes.size());
+                    for (double d : {0.01, 5.0, 10.0})
+                        for (double u : {-d, 0.0, d})
+                            for (double v : {-d, 0.0, d})
+                                for (double t : {0.0, 1.0, 10000.0})
+                                    CHECK(h.MayCast(glm::dvec3(u, v, d) - t * dir, 0.0));
+                }
+
+        // Test a camera-only, a shadow-only and a rejected placement.
+        std::array<Row<HierarchyInstance>, 3> cells{};
+        const glm::dvec3 offsets[] = {{0, 0, 12}, {0, 80, 5}, {0, -80, 5}};
+        for (size_t i = 0; i < cells.size(); ++i) {
+            cells[i].identity.y = 1;
+            cells[i].value.hierarchyCount = 2;
+            cells[i].value.translate = glm::vec4(glm::vec3(camera.originWorld + offsets[i]), 0);
+            cells[i].value.boundsMin = cells[i].value.boundsMax = glm::vec4(0);
+        }
+        auto light = camera;
+        for (auto& plane : light.planes)
+            plane = {0, 0, 0, 1};
+        auto tile = light;
+        tile.planes[0] = {-1, 0, 0, 10};
+        CHECK(HierarchyTileCoversSlice(camera, tile, depth, 0, 9, 0.5));
+        CHECK(!HierarchyTileCoversSlice(camera, tile, depth, 0, 9, 1.5));
+        CHECK(!HierarchyTileCoversSlice(camera, tile, depth, 0, 10, 0));
+        tile.planes[1] = {0, 0, 1, -3};
+        CHECK(!HierarchyTileCoversSlice(camera, tile, depth, 0, 9, 0.5));
+        CHECK(HierarchyTileCoversSlice(camera, tile, depth, 4, 9, 0.5));
+        tile.originWorld.x += 1;
+        CHECK(!HierarchyTileCoversSlice(camera, tile, depth, 4, 9, 0.5));
+        const auto band = MakeHierarchyReceiverHull(camera, down, depth, 20, false, 0, 9);
+        CHECK(!band.MayCast({0, 80, 5}, 1));
+        CHECK(band.MayCast({0, 80, 9.5}, 0.1));
+        CHECK(band.MayCast({0, 80, 8.5}, 1));
+        // A caster nearer to the camera can still reach this band if the
+        // sun points away. Rejecting on caster depth alone would drop it.
+        const auto away = MakeHierarchyReceiverHull(camera, {0, -1, 1}, depth, 20, false, 0, 9);
+        CHECK(away.MayCast({0, 10, 5}, 0.1));
+        const std::array views{camera, light};
+        const std::array receivers{HierarchyReceiverHull{}, hull};
+        HierarchySpatialIndex index;
+        index.Rebuild(cells);
+        HierarchySelection selected;
+        CHECK(selected.Select(cells, views, 0, 4, &index, receivers));
+        CHECK(selected.totalRows == 4 && selected.overflow == 0);
+        CHECK(selected.View(0).candidates == 2 && selected.View(1).candidates == 2);
+        CHECK(selected.View(1).rangeCount == 1 && selected.viewRanges.front().slot == 2);
+        camera.planes[1].w = NAN;
+        CHECK(make(down).count == 0);
+    }
+    // Placement count is independent of the per-view work limit. Only complete
+    // ranges contributing to Main or a shadow view consume synthetic slots.
+    {
+        HierarchySelection selected;
+        std::vector<Row<HierarchyInstance>> cells(1025);
+        for (auto& row : cells) {
+            row.identity.y = 1;
+            row.value.hierarchyCount = 1;
+        }
+        for (const uint32_t rows : {1u, 63u, 64u, 65u, 1025u}) {
+            CHECK(selected.Select(std::span(cells).first(rows), {}, 0));
+            CHECK(selected.totalRows == rows && selected.uniformStride == 1);
+            CHECK(selected.ranges.size() == rows && selected.ranges.back().start == rows - 1);
+        }
+        for (auto& row : cells)
+            row.value.hierarchyCount = 4096;
+        CHECK(selected.Select(std::span(cells).first(256), {}, 0));
+        CHECK(selected.totalRows == MaxPassedInstanceCandidates && !selected.overflow);
+        CHECK(RasterCommandGroups(kRasterPipelineClassCount * selected.totalRows) == 32768);
+        CHECK(selected.Select(std::span(cells).first(256), {}, 1));
+        CHECK(selected.overflow == 1 && selected.totalRows == 255 * 4096 + 1);
+        CHECK(!selected.Select(cells, {}, UINT32_MAX));
+        CHECK(!selected.totalRows && selected.ranges.empty());
+
+        // The huge off-camera range would overflow a padded placement product.
+        // Cell 1 is shadow-only. Cell 2 has a mirrored, enlarged bound.
+        cells.resize(4);
+        std::array<RelativeFrustum, 2> views{};
+        for (auto& view : views) {
+            for (auto& plane : view.planes)
+                plane = {0, 0, 0, 1};
+            view.planes[0] = {1, 0, 0, 5};
+            view.planes[1] = {-1, 0, 0, 5};
+        }
+        views[1].originWorld.x = 20;
+        cells[0].value.translate.x = 100;
+        cells[0].value.hierarchyCount = UINT32_MAX;
+        cells[1].value.translate.x = 20;
+        cells[1].value.hierarchyCount = 4;
+        cells[2].value.translate.x = 7;
+        cells[2].value.hierarchyCount = 2;
+        cells[2].value.boundsMax.x = 1;
+        cells[2].value.scale.x = -3;
+        cells[2].value.rotate.z = 180;
+        cells[3].value.hierarchyCount = 1;
+        CHECK(selected.Select(cells, views, 3, 10));
+        CHECK(selected.totalRows == 10 && !selected.overflow && !selected.uniformStride);
+        CHECK(selected.ranges.size() == 3 && selected.ranges[0].slot == 1 &&
+              selected.ranges[1].start == 4 && selected.ranges[2].start == 6);
+        // Keep persistent rows in both views. The camera skips the first
+        // four synthetic rows. The light sees only that contiguous prefix.
+        const auto camera = selected.View(0);
+        const auto light = selected.View(1);
+        CHECK(camera.candidates == 6 && camera.rangeCount == 2);
+        CHECK(light.candidates == 7 && light.rangeCount == 0);
+        if (camera.rangeCount == 2) {
+            const auto& run = selected.viewRanges[camera.first + 1];
+            CHECK(run.slot == 7 && run.start == 3);
+        }
+        const auto pc = MakeHierarchyCullPush(1, 2, 3, 1024, selected, camera, false);
+        CHECK(pc.ranges == 1024 + 3 * sizeof(HierarchyRange));
+        CHECK(pc.counts[0] == 10 && pc.counts[1] == 6 && pc.counts[2] == 0 && pc.counts[3] == 2);
+        const auto shadow = MakeHierarchyCullPush(1, 2, 3, 1024, selected, light, true);
+        CHECK(!shadow.ranges && shadow.counts[1] == 7 && shadow.counts[2] == 1);
+        // With no persistent instances, a view may start at a nonzero
+        // expanded slot even when all its candidates are contiguous.
+        CHECK(selected.Select(cells, views, 0, 7));
+        const auto suffix = selected.View(0);
+        CHECK(suffix.candidates == 3 && suffix.rangeCount == 1);
+        CHECK(suffix.first < selected.viewRanges.size() &&
+              selected.viewRanges[suffix.first].slot == 4);
+        CHECK(selected.Select(cells, views, 3, 6));
+        CHECK(selected.totalRows == 6 && selected.overflow == 1);
+        CHECK(selected.ranges.size() == 2 && selected.ranges[0].slot == 3 &&
+              selected.ranges[1].slot == 2 && selected.ranges[1].start == 1);
+        CHECK(selected.Select(cells, {}, 3, 10));
+        CHECK(selected.overflow == 1 && selected.totalRows == 10);
+        CHECK(selected.Select({}, views, 3));
+        CHECK(selected.totalRows == 3 && selected.ranges.empty() && !selected.overflow);
+    }
+    // Spatial traversal must agree with the slot-order scan even when a
+    // mixed prototype is visible only to a light or the work budget fills.
+    {
+        HierarchySpatialIndex index;
+        HierarchySelection scan, spatial;
+        std::vector<Row<HierarchyInstance>> cells(1024);
+        for (size_t i = 0; i < cells.size(); ++i) {
+            auto& row = cells[i];
+            row.identity.y = i % 23 != 0;
+            row.value.hierarchyCount = 1u + uint32_t(i % 7);
+            row.value.translate.x = float(int((i * 389) % 1024) - 512) * 10.f;
+            row.value.boundsMin = glm::vec4(-1);
+            row.value.boundsMax = glm::vec4(1);
+            row.value.scale.x = -2.f;
+        }
+        cells[1].value.boundsMax.x = std::numeric_limits<float>::infinity();
+        cells[2].value.hierarchyCount = 0;
+        index.Rebuild(cells);
+        std::array<RelativeFrustum, 3> views{};
+        for (auto& view : views) {
+            for (auto& p : view.planes)
+                p = {0, 0, 0, 1};
+            view.planes[0] = {1, 0, 0, 80};
+            view.planes[1] = {-1, 0, 0, 80};
+        }
+        views[1].originWorld.x = -2200;
+        views[2].originWorld.x = 3170;
+        for (uint32_t limit : {5000u, 57u}) {
+            for (int step = 0; step < 6; ++step) {
+                views[0].originWorld.x = step * 31;
+                CHECK(scan.Select(cells, views, 3, limit));
+                CHECK(spatial.Select(cells, views, 3, limit, &index));
+                CHECK(spatial.testedPlacements < 256);
+                CHECK(spatial.totalRows == scan.totalRows && spatial.overflow == scan.overflow);
+                CHECK(spatial.ranges.size() == scan.ranges.size());
+                for (size_t i = 0; i < std::min(spatial.ranges.size(), scan.ranges.size()); ++i) {
+                    CHECK(spatial.ranges[i].slot == scan.ranges[i].slot &&
+                          spatial.ranges[i].start == scan.ranges[i].start);
+                }
+                for (size_t v = 0; v < views.size(); ++v) {
+                    const auto window = spatial.View(v);
+                    std::vector<uint32_t> expected{0, 1, 2};
+                    for (auto range : scan.ranges) {
+                        const auto& p = cells[range.slot].value;
+                        if (HierarchyMayContribute(p, std::span(&views[v], 1)))
+                            for (uint32_t j = 0; j < p.hierarchyCount; ++j)
+                                expected.push_back(3u + range.start + j);
+                    }
+                    CHECK(expected.size() == window.candidates);
+                    // Decode runs independently, including the dense-prefix shortcut.
+                    std::vector<uint32_t> actual;
+                    for (uint32_t i = 0; i < window.candidates; ++i) {
+                        uint32_t slot = i;
+                        for (const auto& run :
+                             std::span(spatial.viewRanges).subspan(window.first, window.rangeCount))
+                            if (run.start <= i)
+                                slot = run.slot + i - run.start;
+                        actual.push_back(slot);
+                    }
+                    CHECK(actual == expected);
+                }
+            }
+        }
+        // Replacing a page can change every placement without changing size.
+        for (auto& row : cells)
+            row.value.translate.x = 50000.f;
+        index.Rebuild(cells);
+        CHECK(spatial.Select(cells, views, 0, 5000, &index));
+        CHECK(spatial.ranges.size() == 1 && spatial.ranges.front().slot == 1);
+        views[0].planes[0] = glm::dvec4(0);
+        CHECK(spatial.Select(cells, views, 0, 5000, &index));
+        CHECK(spatial.ranges.size() > 900 && spatial.View(0).candidates == spatial.totalRows);
+        index.Rebuild({});
+        CHECK(index.SnapshotSize() == 0);
+    }
+    // Hierarchy placements share ranges within one page only. Reconcile
+    // the same layout twice, then retire it without leaving dense rows.
+    {
+        tour::World world{};
+        for (int page = 0; page < 2; ++page) {
+            auto owned = std::make_unique<tour::WorldPage>(nullptr);
+            owned->SetOfflineMode(true);
+            auto& h = owned->m_hierarchy;
+            const int root = addNode(h, -1, 0);
+            const int a = addNode(h, root, 1);
+            const int aChild = addNode(h, a, 2);
+            const int b = addNode(h, root, 1);
+            const int bChild = addNode(h, b, 2);
+            addNode(h, b, 2);
+            const auto one = owned->staticMeshes.create(tour::StaticMesh{});
+            const auto two = owned->staticMeshes.create(tour::StaticMesh{});
+            CHECK(SetMesh(h, uint32_t(aChild), one.index()));
+            CHECK(SetMesh(h, uint32_t(bChild), two.index()));
+            h.localTransform[aChild][3].x = 2.f;
+            h.localTransform[bChild][3].x = 7.f;
+            tour::recalculateGlobalTransforms(h);
+            owned->hierarchyInstances.push_back({uint32_t(aChild), 1});
+            owned->hierarchyInstances.push_back({uint32_t(bChild), 2});
+            owned->hierarchyInstances.push_back({uint32_t(aChild), 1, {10, 0, 0}});
+            world.RegisterPage(std::move(owned));
+        }
+        world.ResolveAndFixup_pages();
+        RenderDatabase db{};
+        WorldSynchronizer sync{};
+        for (int pass = 0; pass < 2; ++pass) {
+            ++world.gpuSceneTopologyRevision;
+            CHECK(sync.Synchronize(world, db).topologyReconciled);
+            const auto& placements = db.hierarchyInstances.Rows();
+            const auto& transforms = db.hierarchyTransforms.Rows();
+            CHECK(placements.size() == 6 && transforms.size() == 6);
+            CHECK(sync.HierarchyIndex().SnapshotSize() == placements.size());
+            if (placements.size() != 6 || transforms.size() != 6)
+                break;
+            for (size_t base : {0u, 3u}) {
+                const auto& first = placements[base].value;
+                const auto& other = placements[base + 1].value;
+                const auto& copy = placements[base + 2].value;
+                CHECK(first.transformStart == base && other.transformStart == base + 1);
+                CHECK(copy.transformStart == first.transformStart);
+                CHECK(first.boundsMin == copy.boundsMin && first.boundsMax == copy.boundsMax);
+                CHECK(first.boundsMin.x <= first.boundsMax.x);
+                CHECK(transforms[base].value.refs.x != InvalidIndex);
+                CHECK(transforms[base + 1].value.refs.x != InvalidIndex);
+                CHECK(transforms[base].value.refs.x != transforms[base + 1].value.refs.x);
+                CHECK(!(transforms[base].value.refs.w & InstanceFlagHierarchyPrototype));
+                CHECK(transforms[base + 2].value.refs.x == InvalidIndex);
+            }
+            CHECK(db.instances.LiveCount() == 4);
+            for (const auto& row : db.instances.Rows())
+                CHECK(row.value.refs.w & InstanceFlagHierarchyPrototype);
+        }
+        for (auto& page : world.pages)
+            page->hierarchyInstances.clear();
+        ++world.gpuSceneTopologyRevision;
+        CHECK(sync.Synchronize(world, db).topologyReconciled);
+        CHECK(db.hierarchyInstances.Size() == 0 && db.hierarchyTransforms.Size() == 0);
+        CHECK(sync.HierarchyIndex().SnapshotSize() == 0);
+        for (const auto& row : db.instances.Rows())
+            CHECK(!(row.value.refs.w & InstanceFlagHierarchyPrototype));
+    }
     // Geometry-only revisions must not revisit CPU drawItems or reconcile
     // the complete instance registry. The empty World tests the control
     // path without requiring Vulkan or a cooked cluster.
@@ -594,6 +900,19 @@ int main() {
     // not by work slot, draw order or last frame's geometry ID.
     {
         std::array<uint32_t, 5> previous{{0u, 10u, 22u, 0u, 31u}};
+        // Synthetic slots can be re-ordered by culling. Only use static
+        // reprojection with an unchanged prefix and a valid previous view.
+        CHECK(RasterMotionHistorySlots(5, 3) == 3);
+        CHECK(RasterMotionHistorySlots(3, 5) == 3);
+        CHECK(RasterMotionHistorySlots(3, 0) == 0);
+        CHECK(RasterMotionHistoryFlags(true, true, 3, 0, false) == 0);
+        CHECK(RasterMotionHistoryFlags(false, true, 3, 3, true) == 0);
+        CHECK(RasterMotionHistoryFlags(true, true, 3, 3, false) == 1);
+        CHECK(RasterMotionHistoryFlags(true, true, 3, 5, true) == 1);
+        CHECK(RasterMotionHistoryFlags(true, true, 3, 3, true) == 3);
+        CHECK(RasterMotionHistoryFlags(true, false, 0, 0, true) == 2);
+        CHECK(RasterMotionHistoryFlags(true, false, 3, 3, true) == 2);
+        CHECK(RasterMotionHistoryFlags(true, false, 3, 4, true) == 0);
         CHECK(RasterTemporalSeedMember(previous, {1u, 10u}));
         CHECK(RasterTemporalSeedMember(previous, {2u, 22u}));
         CHECK(!RasterTemporalSeedMember(previous, {2u, 23u}));

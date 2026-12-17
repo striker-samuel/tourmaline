@@ -141,7 +141,7 @@ void ProjectRuntime::AdoptPakBackend(const std::string& pakFile,
 std::shared_ptr<smvk::PakPager> ProjectRuntime::OpenPakPager(const std::string& pakFile,
                                                              std::string& err) {
     err.clear();
-    // The registry's provider pager (the light SMP8 mount, cached on
+    // The registry's provider pager (the light SMPA mount, cached on
     // the provider until a backend is adopted).
     std::shared_ptr<smvk::PakPager> pager = m_registry.PagerFor(pakFile, err);
     if (!pager && err.empty())
@@ -263,7 +263,7 @@ std::optional<std::vector<uint8_t>> ProjectRuntime::ReadAsset(uint64_t id, std::
     // provider serving the path wins for the compiled game exactly as
     // it does for the serialized-content path form. The kind gates
     // (scene/mesh load by identity; texture/sound/shader/gi serve
-    // bytes) + both byte lanes (adopted image, else the SMP8 pager)
+    // bytes) + both byte lanes (adopted image, else the SMPA pager)
     // live in the registry.
     return m_registry.Read(id, err);
 }

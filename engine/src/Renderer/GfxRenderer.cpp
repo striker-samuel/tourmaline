@@ -7,7 +7,6 @@
 #include <Engine/Rendergraph/FrameContext.h>
 
 #include <Engine/Profile/profile.h>
-#include <Engine/Renderer/gfx_dynamic_capacity.h> // the declared draw bound (DumpCullBaseline)
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/debug_log.h>
@@ -18,7 +17,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
 #include <map>
 #include <string>
@@ -48,27 +46,42 @@ struct GfxHizFrame {
     bool shadow = false; // SPD verify twin
 };
 
-void RecordGfxHizSpd(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
+void RecordGfxHizSpd(smvk::CommandBuffer& cmd,
+                     const smvk::FrameContext& fc,
+                     const smvk::PassData& pd) {
     auto* self = const_cast<GfxRenderer*>(static_cast<const GfxRenderer*>(pd.config));
     const GfxHizFrame& f = fc.rg->FrameData().Get<GfxHizFrame>(pd.frameSlot);
-    ::tour::profiler::GpuPassScope scope(f.shadow ? "GfxHizSpdVerify" : "GfxHizSpd",
-                                         __FILE__,
-                                         __LINE__);
+    ::tour::profiler::GpuPassScope scope(
+        f.shadow ? "GfxHizSpdVerify" : "GfxHizSpd", __FILE__, __LINE__);
     SMVK_PROFILE_TAG("spd", 1);
     tour::PushAndDispatchHizSpd(self->gfx, cmd, *f.ctx, f.slot, f.depthBindlessIndex, f.shadow);
 }
 
-void RecordGfxHizMip(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
+void RecordGfxHizMip(smvk::CommandBuffer& cmd,
+                     const smvk::FrameContext& fc,
+                     const smvk::PassData& pd) {
     auto* self = const_cast<GfxRenderer*>(static_cast<const GfxRenderer*>(pd.config));
     const GfxHizFrame& f = fc.rg->FrameData().Get<GfxHizFrame>(pd.frameSlot);
     // Per-mip GPU scope (the pass-level scope uses the shared "GfxHiz" name).
     // Static literals: Optick stores the name pointer, so run-time names must
     // have static storage.
     static const char* const kHizMipGpuNames[16] = {
-        "GfxHizMip0",  "GfxHizMip1",  "GfxHizMip2",  "GfxHizMip3",
-        "GfxHizMip4",  "GfxHizMip5",  "GfxHizMip6",  "GfxHizMip7",
-        "GfxHizMip8",  "GfxHizMip9",  "GfxHizMip10", "GfxHizMip11",
-        "GfxHizMip12", "GfxHizMip13", "GfxHizMip14", "GfxHizMip15",
+        "GfxHizMip0",
+        "GfxHizMip1",
+        "GfxHizMip2",
+        "GfxHizMip3",
+        "GfxHizMip4",
+        "GfxHizMip5",
+        "GfxHizMip6",
+        "GfxHizMip7",
+        "GfxHizMip8",
+        "GfxHizMip9",
+        "GfxHizMip10",
+        "GfxHizMip11",
+        "GfxHizMip12",
+        "GfxHizMip13",
+        "GfxHizMip14",
+        "GfxHizMip15",
     };
     ::tour::profiler::GpuPassScope scope(kHizMipGpuNames[f.m < 16 ? f.m : 15], __FILE__, __LINE__);
     SMVK_PROFILE_TAG("mip", f.m);
@@ -161,8 +174,7 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
     if (filteredProgram.shaderCount == 0 || filteredVsModule.empty()) {
         try {
             if (filteredVsModule.empty())
-                filteredVsModule =
-                    ctx.CreateShaderModule(tour::Read(vsPath), "gfxFilteredVS");
+                filteredVsModule = ctx.CreateShaderModule(tour::Read(vsPath), "gfxFilteredVS");
         } catch (...) {
             return false;
         }
@@ -326,11 +338,9 @@ bool GfxRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
                 meshDebugFragModule =
                     ctx.CreateShaderModule(tour::Read(kMeshDebugFragPath), "meshDebugFS");
             if (lineVsModule.empty())
-                lineVsModule =
-                    ctx.CreateShaderModule(tour::Read(kLineVsPath), "debugLineVS");
+                lineVsModule = ctx.CreateShaderModule(tour::Read(kLineVsPath), "debugLineVS");
             if (lineFragModule.empty())
-                lineFragModule =
-                    ctx.CreateShaderModule(tour::Read(kLineFragPath), "debugLineFS");
+                lineFragModule = ctx.CreateShaderModule(tour::Read(kLineFragPath), "debugLineFS");
         } catch (...) {
             return true; // filter works; debug views stay off
         }
@@ -376,8 +386,8 @@ smvk::ShaderProgram GfxRenderer::FilteredProgramWith(
     // the caller falls back.
     if (filteredVsModule.empty()) {
         try {
-            filteredVsModule = ctx.CreateShaderModule(
-                tour::Read(tour::kGfxFilteredVsPath), "gfxFilteredVS");
+            filteredVsModule =
+                ctx.CreateShaderModule(tour::Read(tour::kGfxFilteredVsPath), "gfxFilteredVS");
         } catch (...) {
             return p;
         }
@@ -438,8 +448,8 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
         // caller's name (GfxHiz / GfxHizRefresh) so the two build
         // sites stay distinguishable — the NODE COUNT (1 vs ~12) is
         // the A/B signal in framegraph timings.
-        smvk::RenderPass& spdPass = tour::AddHizSpdPass(
-            gfx, *fc.rg, slot, depthLogical, passName ? passName : "GfxHiz");
+        smvk::RenderPass& spdPass =
+            tour::AddHizSpdPass(gfx, *fc.rg, slot, depthLogical, passName ? passName : "GfxHiz");
         GfxHizFrame& spdFrame = fc.rg->PassFrameData<GfxHizFrame>(spdPass);
         spdFrame.ctx = ctx;
         spdFrame.slot = slot;
@@ -451,11 +461,11 @@ void GfxRenderer::AppendHizPasses(smvk::FrameContext& base,
             const bool fromDepth = (m == 0);
             smvk::RenderPass& hizPass =
                 tour::AddHizPass(gfx,
-                                      *fc.rg,
-                                      slot,
-                                      m,
-                                      fromDepth ? depthLogical : smvk::LogicalImageViewHandle{},
-                                      passName ? passName : "GfxHiz");
+                                 *fc.rg,
+                                 slot,
+                                 m,
+                                 fromDepth ? depthLogical : smvk::LogicalImageViewHandle{},
+                                 passName ? passName : "GfxHiz");
             GfxHizFrame& mipFrame = fc.rg->PassFrameData<GfxHizFrame>(hizPass);
             mipFrame.ctx = ctx;
             mipFrame.slot = slot;
@@ -493,8 +503,7 @@ bool GfxRenderer::PrepareGpuSceneHiz(smvk::ResourceManager& ctx,
                                      uint32_t height) {
     lastSlot_ = UINT32_MAX;
     tour::BeginFrame(gfx);
-    const uint32_t slot =
-        tour::BeginView(gfx, ctx, rg, view, eye, config.cullFlags, width, height);
+    const uint32_t slot = tour::BeginView(gfx, ctx, rg, view, eye, config.cullFlags, width, height);
     if (slot == UINT32_MAX)
         return false;
     // BeginView has no flight argument; FinalizeView normally stamps it
@@ -510,68 +519,6 @@ void GfxRenderer::VerifyHizSpd(smvk::ResourceManager& ctx) {
     if (lastSlot_ == UINT32_MAX || lastSlot_ >= tour::ViewCount(gfx))
         return;
     tour::VerifyHizSpd(gfx, ctx, lastSlot_);
-}
-
-static void DumpCullBaseline(tour::State& s,
-                             uint32_t view,
-                             uint32_t frameIndex,
-                             smvk::ResourceManager& ctx,
-                             uint64_t appFrame) {
-    tour::View& v = s.views[view];
-    const uint32_t drawCount = v.stats.draws;
-    // Runtime cull-state word count (the dynamic cutover — the slice is
-    // drawCapacity + 5 words: verdicts + the counter/diag suffix).
-    const size_t wordCount = tour::CullStateWords(s, view, frameIndex);
-    std::vector<uint32_t> words(wordCount, 0u);
-    if (drawCount == 0 || drawCount > tour::kDeclaredMaxDraws ||
-        v.cullStateBuffers[frameIndex].empty() ||
-        !ctx.DownloadDataFromBuffer(
-            v.cullStateBuffers[frameIndex], words.data(), wordCount * sizeof(uint32_t))) {
-        std::fprintf(stderr,
-                     "[CullDump] FAILED: verdict readback unavailable "
-                     "(drawCount=%u)\n",
-                     drawCount);
-        return;
-    }
-    std::error_code ec;
-    std::filesystem::create_directories("exports", ec);
-    char name[64];
-    std::snprintf(name, sizeof(name), "exports/cull_dump_%llu.json", (unsigned long long)appFrame);
-    FILE* f = std::fopen(name, "wb");
-    if (!f) {
-        std::fprintf(stderr, "[CullDump] FAILED: cannot open %s\n", name);
-        return;
-    }
-    uint32_t visible = 0;
-    std::fprintf(f,
-                 "{\"schema_version\":1,\"frame\":%llu,\"view\":%u,"
-                 "\"draw_count\":%u,\"visible_draws\":[",
-                 (unsigned long long)appFrame,
-                 (unsigned)view,
-                 drawCount);
-    for (uint32_t i = 0; i < drawCount; ++i)
-        if (words[i] != 0u) {
-            std::fprintf(f, "%s%u", visible ? "," : "", i);
-            ++visible;
-        }
-    std::fprintf(f, "],\"culled_draws\":[");
-    bool first = true;
-    for (uint32_t i = 0; i < drawCount; ++i)
-        if (words[i] == 0u) {
-            std::fprintf(f, "%s%u", first ? "" : ",", i);
-            first = false;
-        }
-    std::fprintf(f,
-                 "],\"stats\":{\"draws\":%u,\"commands\":%u,"
-                 "\"triangles_processed\":%u,\"clusters_processed\":%u,"
-                 "\"clusters_culled\":%u}}\n",
-                 v.stats.draws,
-                 v.stats.commands,
-                 v.stats.trianglesProcessed,
-                 v.stats.clustersProcessed,
-                 v.stats.clustersCulled);
-    std::fclose(f);
-    std::fprintf(stderr, "[CullDump] wrote %s (%u draws, %u visible)\n", name, drawCount, visible);
 }
 
 void GfxRenderer::DumpHzb(smvk::ResourceManager& ctx, uint32_t slot) {

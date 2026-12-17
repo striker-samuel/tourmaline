@@ -372,7 +372,10 @@ std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
     mx += glm::vec3(m);
 
     Hasher hs;
-    hs.feed("givolume");
+    // Only the volume hash changes. Existing cubemap records remain valid.
+    hs.feed("givolume-v2");
+    hs.feedPod(cfg.includeEmissive);
+    hs.feedPod(cfg.dilationBrightnessPower);
     // The bake algorithm revision (see bake_inputs.h): behavior changes
     // must invalidate every pre-change record.
     hs.feedPod(kBakeAlgorithmRevision);

@@ -4129,6 +4129,8 @@ smvk::VulkanResourceManager::~VulkanResourceManager() {
     for (VmaPool pool : m_gpuScenePools)
         if (pool != VK_NULL_HANDLE)
             vmaDestroyPool(m_allocator, pool);
+    if (m_streamImagePool)
+        vmaDestroyPool(m_allocator, m_streamImagePool);
     vmaDestroyAllocator(m_allocator);
 };
 
@@ -8413,6 +8415,22 @@ KtxStreamPlan PrepareKtxStreamPlan(ktxTexture2& texture, uint32_t firstMip, uint
         }
     }
 
+    // A KTX2 mip tail normally occupies a small prefix of the decoded
+    // payload. Stage only the bytes the 2D copies can read, preserving
+    // absolute offsets (including any level alignment padding). Keep the
+    // complete span for volume textures with multiple slices per image.
+    if (!plan.is3D && firstMip > 0) {
+        ktx_size_t end = 0;
+        for (const auto& region : plan.regions) {
+            const auto offset = static_cast<ktx_size_t>(region.bufferOffset);
+            const auto bytes =
+                ktxTexture_GetImageSize(base, firstMip + region.imageSubresource.mipLevel);
+            if (!bytes || offset > plan.dataSize || bytes > plan.dataSize - offset)
+                throw std::runtime_error("KTX mip outside decoded payload.");
+            end = std::max(end, offset + bytes);
+        }
+        plan.dataSize = end;
+    }
     return plan;
 }
 
@@ -8454,6 +8472,34 @@ smvk::ImageType KtxStreamRhiType(const KtxStreamPlan& plan) {
 
 } // namespace
 
+VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo& ci) {
+    std::call_once(m_streamImagePoolInit, [&] {
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        aci.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        VmaPoolCreateInfo pool{};
+        if (vmaFindMemoryTypeIndexForImageInfo(m_allocator, &ci, &aci, &pool.memoryTypeIndex) !=
+            VK_SUCCESS)
+            throw std::runtime_error("No compatible device-local memory for streamed images");
+        // Precommit once. Equal min/max counts and NEVER_ALLOCATE keep live
+        // images and in-flight replacements inside the same physical limit.
+        const auto bytes = tour::config::Runtime().textureHeap;
+        size_t blocks = 1;
+        while (bytes / blocks > 512 * tour::config::kMiB && bytes % (2 * blocks) == 0)
+            blocks *= 2;
+        pool.blockSize = bytes / blocks;
+        pool.minBlockCount = pool.maxBlockCount = blocks;
+        if (vmaCreatePool(m_allocator, &pool, &m_streamImagePool) != VK_SUCCESS)
+            throw std::runtime_error(
+                "Cannot preallocate streamed texture pool, lower --texture-budget-mb");
+        std::fprintf(stderr,
+                     "[Memory] preallocated streamed texture pool %zu MiB in %zu blocks\n",
+                     bytes / tour::config::kMiB,
+                     blocks);
+    });
+    return m_streamImagePool;
+}
+
 [[nodiscard]] smvk::Holder<smvk::TextureHandle> smvk::VulkanResourceManager::CreateStreamingTexture(
     ktxTexture2& texture,
     uint32_t firstMip,
@@ -8469,8 +8515,8 @@ smvk::ImageType KtxStreamRhiType(const KtxStreamPlan& plan) {
     VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer);
 
     VmaAllocationCreateInfo allocCI{};
-    allocCI.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    allocCI.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    allocCI.pool = StreamingImagePool(imageCI);
+    allocCI.flags = VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT;
 
     VkImage vkImage = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;
@@ -8478,7 +8524,11 @@ smvk::ImageType KtxStreamRhiType(const KtxStreamPlan& plan) {
     // Allocation ledger: capture the exact committed bytes (the out-info
     // vmaCreateImage already writes).
     VmaAllocationInfo ledgerInfo{};
-    VK_CHECK(vmaCreateImage(m_allocator, &imageCI, &allocCI, &vkImage, &allocation, &ledgerInfo));
+    const VkResult allocated =
+        vmaCreateImage(m_allocator, &imageCI, &allocCI, &vkImage, &allocation, &ledgerInfo);
+    if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+        throw std::bad_alloc{}; // caller can retain the old mip range or retry a smaller tail
+    VK_CHECK(allocated);
 
     Image image{};
     image.vkImage = vkImage;
@@ -8597,8 +8647,8 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     VkImageCreateInfo imageCI = KtxStreamVkImageCI(plan, hostTransfer);
 
     VmaAllocationCreateInfo allocCI{};
-    allocCI.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    allocCI.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    allocCI.pool = StreamingImagePool(imageCI);
+    allocCI.flags = VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT;
 
     VkImage newImage = VK_NULL_HANDLE;
     VmaAllocation newAlloc = VK_NULL_HANDLE;
@@ -8608,8 +8658,22 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     // Allocation ledger: the retarget swaps the backing - capture the NEW
     // allocation's exact bytes for the entry update below.
     VmaAllocationInfo ledgerInfo{};
-    VK_CHECK(vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo));
+    const VkResult allocated =
+        vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo);
+    if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+        throw std::bad_alloc{}; // caller can retain the old mip range or retry a smaller tail
+    VK_CHECK(allocated);
     const auto texT1 = std::chrono::steady_clock::now();
+
+    // The render-thread retarget runs after upload producers have joined.
+    // Publish queued copies before retiring the old view. Otherwise
+    // DeferDestroy has to drain both queues for unrelated pending uploads.
+    // The next graphics submit waits on this transfer timeline point and
+    // the retirement margin covers it. During bootstrap there is no such
+    // point yet, so leave the synchronous drain in place.
+    if (m_lastGraphicsSemaphore != VK_NULL_HANDLE && m_lastGraphicsValue != 0 &&
+        m_streamer->hasAnyPending())
+        m_streamer->flush();
 
     // Retire the old backing lazily: in-flight frames may still sample
     // it, so destruction waits for the latest graphics submit to retire.
@@ -11729,8 +11793,12 @@ void DumpDeviceFaultInfo() {
     }
 }
 } // namespace
-smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffer() {
+smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffer(
+    FrameAcquireTimings* timings) {
     SMVK_PROFILE_SCOPE_COLOR("AcquireFramebuffer", Optick::Color::SteelBlue);
+    using Clock = std::chrono::steady_clock;
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    auto start = timings ? Clock::now() : Clock::time_point{};
     // Frame-boundary host sync: FENCE wait, not a timeline-semaphore host
     // wait. History: this used vkWaitSemaphores on timelineSemaphore_ with
     // frameTimelineValues_[currentFrame_] (the previous frame's retirement
@@ -11779,6 +11847,11 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         // resets only once the acquire actually succeeded.
     }
 
+    if (timings) {
+        const auto retired = Clock::now();
+        timings->fenceMs += Milliseconds(retired - start).count();
+        start = retired;
+    }
     // Frame retired => its start/end timestamps are ready. Pull the GPU
     // time for the CPU/GPU split overlay (non-blocking; the timeline wait
     // above already guarantees completion, first frames just have no data).
@@ -11891,6 +11964,11 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     uint32_t imageIndex;
     VkResult acquireResult = VK_SUCCESS;
     {
+        if (timings) {
+            const auto ready = Clock::now();
+            timings->readbackMs += Milliseconds(ready - start).count();
+            start = ready;
+        }
         acquireResult = vkAcquireNextImageKHR(device_,
                                               vk_swapchain_,
                                               UINT64_MAX,
@@ -11898,9 +11976,11 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
                                               VK_NULL_HANDLE,
                                               &imageIndex);
 
+        if (timings)
+            timings->imageMs += Milliseconds(Clock::now() - start).count();
         if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
             Recreate();
-            return AcquireFramebuffer();
+            return AcquireFramebuffer(timings);
         } else if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
             throw std::runtime_error("failed to acquire swap chain image!");
         }

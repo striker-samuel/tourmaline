@@ -13,10 +13,9 @@
 // draws. The per-row group count and every group record must match the retired
 // count + scatter EXACTLY (the parity gate).
 #include "gpu_scene_task_mesh.hlsli"
-#define GS_MAX_MESHES 65535u
 struct GsSceneOffsets { uint values[GS_MAX_WORK + 1u]; };
 struct GsMeshRange { uint first; uint count; };
-struct GsMeshes { GsMeshRange rows[GS_MAX_MESHES]; };
+struct GsMeshes { GsMeshRange rows[GS_MAX_GEO]; };
 struct Push {
     GPU_PTR_READ(GsWork) work;
     GPU_PTR_READ(GsSceneOffsets) sceneOffsets;
@@ -50,9 +49,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             // The count shader's exact predicate (n must match it bit-for-bit).
             if (work.identity.y != 0u && rasterClass < 4u &&
                 meshId < pc.meshCount && meshId < pc.aliasCount &&
-                meshId < GS_MAX_MESHES) {
+                meshId < GS_MAX_GEO) {
                 const uint geo = pc.aliases.Get().slots[meshId];
-                if (geo < pc.geometryCount && geo < GS_MAX_MESHES &&
+                if (geo < pc.geometryCount && geo < GS_MAX_GEO &&
                     pc.geometry.Get().rows[geo].indexCount != 0u) {
                     const GsMeshRange m = pc.meshes.Get().rows[meshId];
                     meshFirst = m.first;

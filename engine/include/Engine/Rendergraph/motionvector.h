@@ -210,7 +210,7 @@ struct MotionVectors {
         DestroyShaders();
     }
 
-    // Emits the motion pass: RG16F color (clear 0) + 1x depth loaded
+    // RG16F color clears to zero or loads the current camera seed. 1x depth loads
     // read-only (prepass filled it) and STORED (Main, SSAO, the tile
     // cull and deferred shadows all consume it downstream — DontCare
     // here discards it out from under them: fullscreen corruption with
@@ -220,7 +220,8 @@ struct MotionVectors {
                                     LogicalImageViewHandle depthView,
                                     LogicalImageViewHandle motionView,
                                     Extent2D passExtent,
-                                    const char* name = nullptr) const {
+                                    const char* name = nullptr,
+                                    bool loadCameraMotion = false) const {
         assert(ShadersValid());
         assert(!depthView.empty());
         assert(!motionView.empty());
@@ -230,8 +231,10 @@ struct MotionVectors {
         colors.push_back(motionView);
         pass.SetOffset(0, 0)
             .SetExtent(passExtent)
-            .SetColor(
-                colors, AttachmentLoadOp::Clear, AttachmentStoreOp::Store, ClearColor(0, 0, 0, 0))
+            .SetColor(colors,
+                      loadCameraMotion ? AttachmentLoadOp::Load : AttachmentLoadOp::Clear,
+                      AttachmentStoreOp::Store,
+                      ClearColor(0, 0, 0, 0))
             .SetDepth(depthView,
                       AttachmentLoadOp::Load,
                       AttachmentStoreOp::Store,

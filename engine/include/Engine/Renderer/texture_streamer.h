@@ -32,10 +32,12 @@
 // Threading: render thread only. Update() must run between frames, followed
 // by ResourceManager::FlushUploads() to kick the re-uploads.
 
+#include <Core/Memory/alloc_config.h>
 #include <Engine/Memory/linear_vector.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/smvk.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -57,7 +59,7 @@ class ResourceManager; // the RHI upload context (fwd-decl: RHI-owned)
 namespace tour {
 
 struct TextureStreamerConfig {
-    uint64_t budgetBytes = 256ull * 1024 * 1024; // VRAM budget for streamed textures
+    uint64_t budgetBytes = config::RuntimeConfig{}.TextureWorkingSet(); // logical mip budget
     uint32_t minResidentMips = 2; // floor: always keep >= N tail mips (tiny textures stay full)
     uint32_t initialResidentDimCap = 512; // initial upload: coarsest base with long side <= cap
     uint32_t maxUpgradesPerFrame = 2;     // realloc pacing (each costs a decode+transcode+upload)
@@ -123,6 +125,13 @@ class TextureStreamer {
                                         uint32_t minResidentMips,
                                         uint32_t dimCap);
     static uint32_t MaxResidentBase(uint32_t fullMips, uint32_t minResidentMips);
+    // The existing tail stays resident. Charge only the missing levels.
+    static uint32_t AffordableBase(uint32_t width,
+                                   uint32_t height,
+                                   uint32_t layers,
+                                   uint32_t current,
+                                   uint32_t wanted,
+                                   uint64_t spare);
 
     // Decode + transcode + upload ONLY the initial tail of a KTX2 payload
     // and register it for streaming. The payload bytes must outlive the
@@ -249,6 +258,14 @@ class TextureStreamer {
     // Caller must FlushUploads() afterwards.
     void Update(uint32_t frameIndex);
 
+    // Opportunistic work after Update. Never publishes an unfulfilled request
+    // into normal demand, so a cut or cancellation cannot leak unbudgeted work.
+    uint32_t WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
+                             uint32_t frameIndex,
+                             uint64_t residentBytes,
+                             std::chrono::steady_clock::time_point start,
+                             float budgetMs);
+
     void SetConfig(const TextureStreamerConfig& config) {
         config_ = config;
     }
@@ -282,6 +299,8 @@ class TextureStreamer {
         uint32_t lastRequestFrame = 0;
         uint32_t lastChangeFrame = 0;
         bool everRequested = false;
+        uint32_t allocationFailureFrame = 0;
+        bool allocationBlocked = false;
         // Sticky error flag: this entry's payload was refused at a
         // retarget (a Basis-family payload in a streaming pak — the v4
         // cook contract violation) and its backing image was swapped to
@@ -298,6 +317,7 @@ class TextureStreamer {
     uint32_t initialBaseFor(uint32_t fullMips, uint32_t baseLongSide) const;
     uint32_t maxBaseFor(uint32_t fullMips) const; // coarsest base allowed by minResidentMips
     bool retarget(Entry& e, uint32_t newBase, uint32_t frameIndex);
+    bool upgrade(Entry& e, uint32_t target, uint32_t frame, uint64_t& total);
 
     smvk::ResourceManager& ctx_;
     TextureStreamerConfig config_;

@@ -91,6 +91,35 @@ struct GpuSceneRenderView {
     return result > 0.0f ? std::nextafter(result, std::numeric_limits<float>::infinity()) : 0.0f;
 }
 
+// Keep the near cascade at its authored budget. Bias toward the far bands
+// so a large last-cascade multiplier has little effect near the camera.
+[[nodiscard]] inline float ShadowLodBudget(float base,
+                                           float farScale,
+                                           uint32_t cascade,
+                                           uint32_t count) {
+    if (count < 2 || !cascade || cascade >= count || !(farScale > 1.0f) || !std::isfinite(farScale))
+        return base;
+    const float t = float(cascade) / float(count - 1);
+    const float budget = base * (1.0f + (farScale - 1.0f) * t * t);
+    return std::isfinite(budget) ? budget : base;
+}
+
+// Convert the opt-in projected DIAMETER to a per-cascade world radius.
+// Use the actual light projection independent of the chosen LOD metric.
+// Invalid or perspective views cannot prove a caster small enough to drop.
+[[nodiscard]] inline float ShadowMinCasterRadius(const glm::mat4& vp,
+                                                 uint32_t width,
+                                                 uint32_t height,
+                                                 float diameterTexels) {
+    if (!(diameterTexels > 0.0f) || !std::isfinite(diameterTexels))
+        return 0.0f;
+    const float density = OrthographicTexelsPerWorldUnit(vp, width, height);
+    if (!(density > 0.0f))
+        return 0.0f;
+    const float radius = 0.5f * diameterTexels / density;
+    return std::isfinite(radius) ? radius : 0.0f;
+}
+
 // Upload-ready, index-preserving snapshot of ALL allocated RenderViews.
 // Main/CSM/spot/point/custom views share one ABI, while culling and indirect
 // work output remain independent per view. Reject invalid views rather than

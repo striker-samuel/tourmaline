@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// GPUIR GPU instance frustum test — opt-in, not dispatched by WorldRenderer.
+// Main and shadow instance frustum test for CPU-selected leaf ranges.
 // CPU produces a small, sorted sequence of PassedInstanceRange records
 // after COARSE leaf selection. One thread owns one candidate output slot;
 // it binary-searches the range prefix, validates generational references,

@@ -399,7 +399,8 @@ struct PlacementBinsGpu {
     uint32_t offsets[kPlacementMaxProtos] = {}; // prefix's exclusive sums (bin base in visible[])
     uint32_t appendNext[kPlacementMaxProtos] = {}; // scatter's per-bin append cursors (re-zeroed)
     uint32_t total = 0;                            // sum of counts
-    uint32_t pad[7] = {};
+    uint32_t hizRejected = 0;                      // only for sampled diagnostic frames
+    uint32_t pad[6] = {};
 };
 
 // Per-proto metadata (a BDA buffer, replacing the push-carried arrays): the
@@ -436,6 +437,7 @@ inline constexpr uint32_t kPlacementMaxTileInstances = 65536;
 inline constexpr uint32_t kPlacementCullFrustum = 1;
 inline constexpr uint32_t kPlacementCullAlive = 2;
 inline constexpr uint32_t kPlacementCullDistance = 4;
+inline constexpr uint32_t kPlacementCullDiagnostic = 8;
 
 // Must match placement_cull.hlsli PlacementCullPush (96 bytes, dx-layout).
 // The kernels SELF-BOUND the live count from the count buffer
@@ -454,11 +456,18 @@ struct PlacementCullPush {
     uint32_t renderViewIndex = 0;
     uint32_t cullFlags = kPlacementCullFrustum | kPlacementCullAlive;
     uint32_t protoCount = 1;
-    uint32_t padD = 0;             // (was liveCount — self-bounded on device)
-    uint32_t padE[2] = {};         // align camPos to 16 (the HLSL dx-layout float3)
+    uint32_t hizInfo = 0;          // 14-bit width, 14-bit height, 4-bit mip count
+    uint64_t hiz = 0;              // current-view MIN pyramid, zero disables
     glm::vec3 camPos{0.0f};        // species-distance origin (per-view CPU data)
     float maxInstanceScale = 1.0f; // radius scaling bound (config.maxScale)
 };
+// Fail open if a view cannot be represented in the existing push layout.
+constexpr uint32_t PlacementHizInfo(uint32_t width, uint32_t height, uint32_t mips) {
+    if (!width || !height || !mips || width > 0x3fffu || height > 0x3fffu || mips > 15u)
+        return 0;
+    return width | (height << 14u) | (mips << 28u);
+}
+static_assert(offsetof(PlacementCullPush, hizInfo) == 68 && offsetof(PlacementCullPush, hiz) == 72);
 static_assert(sizeof(PlacementCullPush) == 96,
               "PlacementCullPush moved — update placement_cull.hlsli");
 

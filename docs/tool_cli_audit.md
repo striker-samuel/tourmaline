@@ -42,11 +42,11 @@ Preserve compatibility for documented automation until callers are verified.
 
 - **Compatibility:** `GiBaker --out` is intentionally parsed and *rejected*
   with a retirement diagnostic. Do not remove without checking callers.
-  `--emissive` sets `buildOpts.includeEmissive`, and
-  `--gi-volume-capture-spacing` sets `cfg.captureSpacing`; however, the
-  GI freshness hash hardcodes `captureSpacing = 0` for the auto lattice.
-  Trace/build effects need runtime verification before either flag can be
-  called inert or removed.
+  `--emissive` changes trace-scene material emission. GI volume freshness
+  includes it and `--dilation-brightness`. Rebuild previously stamped volumes
+  once. A `--diag-probes` or `--class-volume` request forces a fresh trace.
+  The per-probe baker accepts `--gi-volume-capture-spacing` for compatibility
+  and warns that it is ignored. Probe spacing still controls the fitted grid.
 - **Aliases with possible consumers:** `tourinfo --format` alongside
   `--json`/`--jsonl`/`--paths`; `asset_reverse_search --mesh`;
   `Project --output`/`--out-pak`; per-tool `--exe` and `--app`.

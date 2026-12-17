@@ -34,7 +34,7 @@
 // (terrain_shadow.hlsli) by minimum visibility. Mode/steps ride the frag
 // push tail from the RunConfig snapshot (TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
 //
-// Draw recording (RecordBlocks): CPU frustum-cull per block (AABB vs the 6
+// Geometry production (SelectBlocks): CPU frustum-cull per block (AABB vs the 6
 // viewProj planes) + distance LOD, then grouped binds (3x near full-format
 // + 1x far) with one DrawIndexed per visible block. The terrain rides the
 // SAME scene push constants as the Main pass; per-draw tails (shade/far)
@@ -54,6 +54,23 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
+
+namespace tour {
+
+// Produced once per view. Depth, occlusion and shading consume identical
+// block IDs, index ranges, skirts and far-grid instance IDs.
+struct TerrainGeometry {
+    std::array<std::vector<uint32_t>, 4> lodBlocks;
+    std::vector<uint32_t> wetBlocks;
+    [[nodiscard]] bool HasGround() const {
+        return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
+               !lodBlocks[3].empty();
+    }
+};
+
+enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
+
+} // namespace tour
 
 namespace smvk::terrain {
 
@@ -154,12 +171,23 @@ struct TerrainField {
     ShaderProgram program{};
     Holder<ShaderModuleHandle> farVsModule;
     ShaderProgram farProgram{}; // far VS + the SAME terrain frag
+    Holder<ShaderModuleHandle> depthPsModule;
+    ShaderProgram depthProgram{}, farDepthProgram{};
+    Holder<ShaderModuleHandle> gbufferPsModule;
+    ShaderProgram gbufferProgram{}, farGbufferProgram{};
     std::optional<float> waterLevel;
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);
-    [[nodiscard]] bool WaterInView(const glm::mat4& viewProj, const glm::vec3& eye) const;
+    [[nodiscard]] bool GbufferReady() const {
+        return DepthReady() && gbufferProgram.shaderCount == 2 &&
+               farGbufferProgram.shaderCount == 2;
+    }
+    [[nodiscard]] bool DepthReady() const {
+        return valid && ShadersValid() && FarShadersValid() && depthProgram.shaderCount == 2 &&
+               farDepthProgram.shaderCount == 2;
+    }
 
     [[nodiscard]] bool ShadersValid() const {
         return program.shaderCount == 2 && !vsModule.empty() && !psModule.empty();
@@ -189,13 +217,17 @@ struct TerrainField {
                          const TerrainDesc& d = TerrainDesc{});
     void Destroy();
 
-    // Frustum-culls + LOD-selects the blocks and records the draws (see
-    // the header contract). hfShadow/hfSteps ride the frag tail from the
-    // RunConfig snapshot (WorldRenderer::Configure). Returns the drawn
-    // block count.
+    void SelectBlocks(tour::TerrainGeometry& geometry,
+                      const glm::mat4& viewProj,
+                      const glm::vec3& eye,
+                      bool includeWater,
+                      int fixedLod = -1,
+                      float maxDistance = -1.0f,
+                      uint32_t maxBlocks = UINT32_MAX) const;
+
     uint32_t RecordBlocks(CommandBuffer& cmd,
-                          const glm::mat4& viewProj,
-                          const glm::vec3& eye,
+                          const tour::TerrainGeometry& geometry,
+                          tour::TerrainPass pass,
                           const tour::IRenderer::PushConstants& push,
                           const DepthSettings& depth,
                           const StencilSettings& stencil,
@@ -203,9 +235,6 @@ struct TerrainField {
                           const MSAASettings& msaa,
                           int hfShadow = 2,
                           int hfSteps = 32,
-                          bool reflection = false,
-                          float reflectionDistance = 0,
-                          uint32_t maxBlocks = UINT32_MAX,
                           ShaderProgram* reflectionNear = nullptr,
                           ShaderProgram* reflectionFar = nullptr,
                           uint32_t waterReflection = UINT32_MAX);

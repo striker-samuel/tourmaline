@@ -67,17 +67,14 @@ inline constexpr size_t kFlightReserve = 64 * kMiB;
 inline constexpr size_t kTransientReserve = 1 * kGiB;
 
 // -- Static geometry heaps (GPU, Renderer/mesh.cpp) --------------------------
-// The eternal device-local monoblocks: the position + shading vertex
-// heaps, the OPTIONAL lightmap vertex stream, and the index monoblock.
-// Allocated once in WorldRenderer::onAttach before any scene upload; the
-// pak loader carves them via VmaVirtualBlock. Sized for the full Caldera
-// island's resident LOD0 set (a single merged district + its terrain is
-// ~67M vertices, ~1.1 GiB of the shading stream) with headroom for the
-// camera streamer's growth. The two vertex heaps + indices are 6 GiB of
-// VRAM by default; the lightmap heap is deliberately retired to 0
-// (lightmaps are deprecated — the stream is usually empty).
-inline constexpr size_t kStaticVertexHeap = 2048 * kMiB;
-inline constexpr size_t kStaticIndexHeap = 2048 * kMiB;
+// Vulkan 1.3, 8 GiB VRAM target. Reserve 1.5 GiB for the three static
+// buffers and 1 GiB for streamed images. Leave 4 GiB for the remaining
+// renderer, driver and transient allocations and 1.5 GiB for other clients.
+inline constexpr size_t kStaticVertexHeap = 512 * kMiB; // per stream
+inline constexpr size_t kStaticIndexHeap = 512 * kMiB;
+inline constexpr size_t kTextureHeap = 1024 * kMiB;
+inline constexpr size_t kMaxGeometryMb = 6144; // three 2 GiB monoblocks
+inline constexpr size_t kMaxTextureMb = 65536;
 // Lightmaps are no longer rendered (loading is a no-op — the cook keeps
 // producing chart data, the runtime never carves/upload/samples it). The
 // heap is retired to 0: the immutable descriptor layout still needs a live
@@ -174,6 +171,8 @@ inline constexpr size_t kDefaultAlign = 16;
 //   TOURMALINE_MEM_READBACK_MIN_KB      readbackStagingMin (GPU readback)
 //   TOURMALINE_MEM_READBACK_MAX_MB      readbackStagingMax (GPU readback)
 //   TOURMALINE_MEM_THREAD_SLOTS         threadPoolQueueSlots
+//   TOURMALINE_MEM_GEOMETRY_MB          total for two vertex buffers + indices
+//   TOURMALINE_MEM_TEXTURE_MB           streamed image pool including retirement
 //   TOURMALINE_MEM_STATIC_VERTEX_MB     staticVertexHeap (GPU, each of 2)
 //   TOURMALINE_MEM_STATIC_INDEX_MB      staticIndexHeap (GPU)
 //   TOURMALINE_MEM_STATIC_LIGHTMAP_MB   staticLightmapHeap (GPU, optional)
@@ -200,6 +199,24 @@ struct RuntimeConfig {
 
     size_t staticVertexHeap = kStaticVertexHeap;
     size_t staticIndexHeap = kStaticIndexHeap;
+    size_t textureHeap = kTextureHeap;
+
+    constexpr size_t GeometryBytes() const {
+        return staticVertexHeap * 2 + staticIndexHeap;
+    }
+    constexpr void SetGeometryMb(size_t mb) {
+        // Keep equal vertex stream sizes for the existing heap ABI. Give
+        // the index buffer the remainder, always aligned to a uint32 word.
+        const size_t total = mb * kMiB;
+        staticVertexHeap = (total / 3) & ~size_t(15);
+        staticIndexHeap = total - 2 * staticVertexHeap;
+    }
+    // A replacement overlaps the retiring image for several submissions.
+    // The physical pool also absorbs driver alignment and fragmentation.
+    constexpr size_t TextureWorkingSet() const {
+        return textureHeap - textureHeap / 8;
+    }
+
     // Retired: lightmaps are no longer rendered (loading is a no-op). 0 = no
     // heap — the RHI binds a 16-byte stub buffer for the immutable descriptor
     // layout. Keep the field (and the TOURMALINE_MEM_STATIC_LIGHTMAP_MB
@@ -230,6 +247,8 @@ struct MemCliOverrides {
     size_t processReserveMb = 0;
     size_t frameReserveMb = 0;
     size_t transientReserveMb = 0;
+    size_t geometryBudgetMb = 0;
+    size_t textureBudgetMb = 0;
 };
 void ApplyMemCliOverrides(const MemCliOverrides& o);
 

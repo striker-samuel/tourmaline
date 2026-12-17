@@ -696,11 +696,14 @@ struct PlacementGpuTiles {
 // fragments bind unchanged. See placement_draw.h's recording contract.
 // ---------------------------------------------------------------------------
 struct PlacementDrawPrograms {
-    smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule;
+    static constexpr const char* kGbufferPs = "content/shaders/placement_gbuffer.frag.hlsl.spv";
+    static constexpr const char* kSurfacePs = "content/shaders/placement_surface.frag.hlsl.spv";
+    smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule, gbufferModule;
     smvk::ShaderProgram program{};
     smvk::ShaderProgram depthOnly{};
+    smvk::ShaderProgram gbuffer{};
 
-    // Opaque indirect placement draws skip the depth prepass. Each visible
+    // Opaque placements can also draw without a prepass. Each visible
     // fragment must occlude later geometry, even with single-sample depth.
     static constexpr smvk::DepthSettings OpaqueDepth() {
         return {.depthFunc = smvk::CompareOp::GreaterEqual,
@@ -735,11 +738,28 @@ struct PlacementDrawPrograms {
         program = {.shaders = {vs, ps}, .shaderCount = 2};
         // Same instance transforms in the camera and light views.
         depthOnly = {.shaders = {vs}, .shaderCount = 1};
+        // Camera placements must cover any terrain receiver behind them.
+        // Keep depth-only available when the optional fragment is absent.
+        if (gbufferModule.empty()) {
+            try {
+                gbufferModule = ctx.CreateShaderModule(readFile(kGbufferPs), "placementGbuffer");
+            } catch (...) {
+                return true;
+            }
+        }
+        if (!gbufferModule.empty()) {
+            smvk::Shader receiver{.module = gbufferModule,
+                                  .entryPoint = "mainPS",
+                                  .stage = smvk::ShaderStage::Fragment};
+            gbuffer = {.shaders = {vs, receiver}, .shaderCount = 2};
+        }
         return true;
     }
     void Destroy() {
         program = smvk::ShaderProgram();
         depthOnly = smvk::ShaderProgram();
+        gbuffer = smvk::ShaderProgram();
+        gbufferModule = {};
         vsModule = {};
         psModule = {};
     }
@@ -749,16 +769,19 @@ struct PlacementDrawPrograms {
     // program, re-Ensure. Returns true when anything moved; the released
     // old handles ride `retired` for the caller's retirement pass.
     [[nodiscard]] bool ReloadShaders(smvk::ResourceManager& ctx,
-                                     std::vector<smvk::ShaderModuleHandle>& retired) {
+                                     std::vector<smvk::ShaderModuleHandle>& retired,
+                                     const char* psPath = kPlacementUnlitPsPath) {
         bool any = false;
         any |= SwapShaderModule(
             ctx, kPlacementInstancedVsPath, "placementInstancedVS", vsModule, retired);
-        any |= SwapShaderModule(ctx, kPlacementUnlitPsPath, "placementUnlitPS", psModule, retired);
+        any |= SwapShaderModule(ctx, psPath, "placementPS", psModule, retired);
+        any |= SwapShaderModule(ctx, kGbufferPs, "placementGbuffer", gbufferModule, retired);
         if (!any)
             return false;
         program = smvk::ShaderProgram();
         depthOnly = smvk::ShaderProgram();
-        Ensure(ctx);
+        gbuffer = smvk::ShaderProgram();
+        Ensure(ctx, kPlacementInstancedVsPath, psPath);
         return true;
     }
 };
@@ -790,6 +813,7 @@ struct PlacementVisibleSet {
         indirect; // PlacementIndirectCmd[kPlacementMaxProtos] (smvk::BufferType_Indirect)
     smvk::LogicalBufferHandle maskL{}, binsL{}, visibleL{}, indirectL{};
     uint32_t maxInstances = 0;
+    uint64_t diagnosticFrame = 0;
 
     [[nodiscard]] bool Valid() const {
         return !mask.empty() && !bins.empty() && !visible.empty() && !indirect.empty() &&
@@ -808,6 +832,7 @@ struct PlacementVisibleSet {
         visible = {};
         indirect = {};
         maxInstances = 0;
+        diagnosticFrame = 0;
     }
     bool Create(smvk::ResourceManager& ctx, smvk::RenderGraph& rg, uint32_t maxInst) {
         Destroy(rg);
@@ -2994,7 +3019,11 @@ struct PlacementWorldRuntime {
                          uint64_t renderViewsBDA,
                          uint32_t renderViewIndex,
                          const glm::vec3& camPos,
-                         uint32_t cullFlags) {
+                         uint32_t cullFlags,
+                         smvk::LogicalBufferHandle hizLogical = {},
+                         uint64_t hizAddress = 0,
+                         uint32_t hizInfo = 0,
+                         uint64_t diagnosticFrame = 0) {
         if (!created || view >= viewBudget)
             return;
         // The cull + draw-build both read the prototype table's BDA (bounds/
@@ -3008,11 +3037,37 @@ struct PlacementWorldRuntime {
                          "than binding a null BDA\n");
             return;
         }
+        // This flight's fence has signaled. Read only the sets marked at
+        // submission, including slots which have since left the active window.
+        if (diagnosticFrame) {
+            uint64_t frame = 0, visible = 0, rejected = 0;
+            bool complete = true;
+            for (size_t i = view; i < vis.size(); i += viewBudget) {
+                auto& vs = vis[i];
+                if (!vs.diagnosticFrame)
+                    continue;
+                PlacementBinsGpu bins{};
+                complete &= ctx.DownloadDataFromBuffer(vs.bins, &bins, sizeof(bins));
+                visible += bins.total;
+                rejected += bins.hizRejected;
+                frame = vs.diagnosticFrame;
+                vs.diagnosticFrame = 0;
+            }
+            if (frame && complete)
+                std::fprintf(stderr,
+                             "[PlacementCull] frame=%llu visible=%llu hizRejected=%llu\n",
+                             (unsigned long long)frame,
+                             (unsigned long long)visible,
+                             (unsigned long long)rejected);
+            if (diagnosticFrame % 60u == 0)
+                cullFlags |= kPlacementCullDiagnostic;
+        }
         for (size_t s = 0; s < active.size(); ++s) {
             const ActiveTile& at = active[s];
             if (!at.published || at.slot < 0)
                 continue;
             PlacementVisibleSet& vs = vis[s * size_t(viewBudget) + size_t(view)];
+            vs.diagnosticFrame = (cullFlags & kPlacementCullDiagnostic) ? diagnosticFrame : 0u;
             vs.ClearFrame(ctx); // the mask + bin atomics (per-frame zero)
             PlacementCullPush cullPush;
             // The ALIVE filter: the per-tile kill verdicts (flag2.y) when
@@ -3049,6 +3104,14 @@ struct PlacementWorldRuntime {
 
             smvk::RenderPass& cull = PlacementCullPrograms::AddCullPass(
                 rg, pass, uint32_t(s), vs, at.aliveL, renderViewsLogical);
+            if (hizInfo && hizAddress && !hizLogical.empty()) {
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                cull.AddBufferHint(hizLogical, read);
+                cullPush.hiz = hizAddress;
+                cullPush.hizInfo = hizInfo;
+            }
             CullFrame& cullFrame = rg.PassFrameData<CullFrame>(cull);
             cullFrame.program = &cullPrograms.cullProgram;
             cullFrame.push = cullPush;

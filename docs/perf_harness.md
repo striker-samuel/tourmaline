@@ -86,19 +86,34 @@ Two defaults make the study **measure pixels, not asset work**:
 
 ## Cull baselines (`cull` mode) — GPU-driven renderer correctness
 
-Performance numbers cannot catch a cull chain that silently **drops visible geometry** or stops rejecting. The `cull` mode records, for a saved scenario camera, exactly which draws the GPU cull chain kept:
+The cull mode checks the Main GPU Scene candidate verdicts of a saved
+scenario. Pin a static camera and keep the cook, backend and startup
+settings fixed. To record a private baseline and compare it again, run
 
 ```powershell
-# Record once (commit the baseline like scenarios.json):
-python tools/perf_harness.py cull --scenario sponza-atrium --exe out/build/x64-Release/Benchmark.exe --update
-
-# Verify after any gfx cull chain / HZB / GPU-scene change:
-python tools/perf_harness.py cull --scenario sponza-atrium --exe out/build/x64-Release/Benchmark.exe
+python tools/perf_harness.py cull --scenario sponza-atrium --exe out/build/x64-Release/Benchmark.exe --baseline-dir out/perf/cull-check --update
+python tools/perf_harness.py cull --scenario sponza-atrium --exe out/build/x64-Release/Benchmark.exe --baseline-dir out/perf/cull-check
 ```
 
-The mode arms the engine's `TOURMALINE_CULL_DUMP=<frame>` pin (default frame 12; ≥ 2 — the verdict readback accepts one flight of staleness, and the pinned bench camera is static so the verdicts are identical). At that frame `GfxRenderer` reads the main view's draw-cull verdict buffer back (word *i* = 1 visible / 0 culled, per `gfxdrawcull.cs.hlsl`) and writes `exports/cull_dump_<n>.json`: the per-draw `visible_draws`/`culled_draws` index lists plus the filter's aggregate stats. The harness compares that dump against the tracked baseline (`benchmarks/cull_baselines/<scenario>.json`, one per saved camera) — **exit 0** match, **exit 2** mismatch (with the differing keys reported), **exit 1** failure/missing baseline. `--update` records a new baseline; review and commit the diff like any renderer change.
+The renderer records frame 12 by default (`--cull-frame`, minimum 2).
+Allow at least one full flight rotation after that frame. When its fence
+signals, the renderer reads that flight's verdicts before reusing storage.
+A missing dispatch, unwritten verdicts or absent readback fails the run.
 
-Baseline semantics: draw indices are the CPU push order (deterministic for a pinned scene + camera), verdicts are geometry/camera deterministic, and the aggregate stats pin the filter's exact work (surviving commands, triangles, cluster rejection). A deliberate cull-behavior change (a new rejection stage, a widened guard band) shows up as an explicit, reviewable baseline diff — update it **with the reasoning in the commit message**, never silently.
+The `gpu-scene-candidates-v1` schema records the path, frame, candidate
+count, visible count and ordered `[slot, generation, visible]` triples.
+Rejected dense entries can carry the invalid-slot sentinel. The path is
+`leaf-ranges`, `fused` or `hierarchy`. The scope ends before meshlet and
+temporal Hi-Z rejection. Use pixel checks for final image correctness.
+
+The default location is
+`benchmarks/cull_baselines/gpu-scene-candidates-v1/<scenario>.json`.
+The parent directory retains historical filter push-order baselines.
+Review any `--update` diff before committing it. Exit codes are 0 for
+match or update, 2 for mismatch and 1 for missing data or failed runs.
+
+Direct `--pak` and `--project` runs also scrub inherited `TOURMALINE_*`
+variables. Use explicit `--env NAME=value` pins or saved scenario settings.
 
 ## Nsight GPU Trace
 

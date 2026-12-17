@@ -13,6 +13,7 @@
 
 #include "editor_app.h"
 #include <Engine/Asset/content_registry.h>
+#include <Engine/Memory/alloc_config.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -691,6 +692,8 @@ void EditorApp::CloseScene() {
     m_placement.showOverlay = true;
     m_placement.showRejected = true;
     m_terrainGroups.clear();
+    m_map = {};
+    m_worldMapGroup = UINT32_MAX;
     m_deletedNodes.clear();
     m_images.clear();
     m_nextImageId = 1;
@@ -755,7 +758,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_bindlessBySlot.clear();
     if (m_textureStreamingEnabled && m_texMode != TexMode::Full) {
         tour::TextureStreamerConfig streamCfg;
-        streamCfg.budgetBytes = 256ull * 1024 * 1024;
+        streamCfg.budgetBytes = tour::config::Runtime().TextureWorkingSet();
         // Coarsest-only mode pins the floor to the single coarsest mip
         // with no demand and no hysteresis (one Update() decays all).
         streamCfg.minResidentMips = (m_texMode == TexMode::Coarse) ? 1 : 2;
@@ -990,8 +993,10 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_selected = UINT32_MAX;
     ClearHistory();
     m_terrainGroups.clear(); // fresh world: stale group grids die with it
-    m_deletedNodes.clear();  // fresh world: deletes die with it
-    m_images.clear();        // fresh world: image defs die with it
+    m_map = {};
+    m_worldMapGroup = UINT32_MAX;
+    m_deletedNodes.clear(); // fresh world: deletes die with it
+    m_images.clear();       // fresh world: image defs die with it
     m_nextImageId = 1;
     // (m_refIssues/m_refResolved are NOT cleared here: the reference
     // bind above just filled them for THIS world — clearing would wipe

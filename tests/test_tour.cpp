@@ -1006,7 +1006,11 @@ void TestRootReference() {
     }
     // A standalone asset normally becomes a separate streamable page.
     // A resident skyline must stay in the entry page at every altitude.
-    for (bool resident : {false, true}) {
+    // A shared prototype must also remain with its page-local anchor
+    // when the source has never been used by a root reference.
+    for (int mode = 0; mode < 3; ++mode) {
+        const bool resident = mode == 1;
+        const bool instanced = mode == 2;
         auto entry = std::make_unique<tour::WorldPage>(nullptr);
         entry->SetOfflineMode(true);
         addNode(entry->m_hierarchy, -1, 0);
@@ -1014,7 +1018,14 @@ void TestRootReference() {
         auto asset = other;
         asset.source = "scene.geometry";
         asset.resident = resident;
+        asset.instance = instanced;
         placed.references.push_back(asset);
+        if (instanced) {
+            asset.name = "second";
+            asset.hasTranslate = true;
+            asset.translate.x = 50;
+            placed.references.push_back(asset);
+        }
         std::vector<std::unique_ptr<tour::WorldPage>> pages;
         std::vector<std::string> issues;
         const auto count = ApplySceneReferences(*entry,
@@ -1036,8 +1047,18 @@ void TestRootReference() {
                                                 nullptr,
                                                 {},
                                                 &pages);
-        Check(count == 1 && issues.empty() && pages.size() == (resident ? 0u : 1u),
-              resident ? "rootref resident stays in entry" : "rootref ordinary asset streams");
+        if (instanced) {
+            const auto& ranges = entry->hierarchyInstances;
+            Check(count == 2 && issues.empty() && pages.empty() && ranges.size() == 2 &&
+                      ranges[0].Fits(entry->m_hierarchy.hierarchy.size()) &&
+                      ranges[1].hierarchyStart == ranges[0].hierarchyStart &&
+                      ranges[1].hierarchyCount == ranges[0].hierarchyCount &&
+                      ranges[1].translate.x == 50,
+                  "rootref shared prototype stays with both placements");
+        } else {
+            Check(count == 1 && issues.empty() && pages.size() == (resident ? 0u : 1u),
+                  resident ? "rootref resident stays in entry" : "rootref ordinary asset streams");
+        }
     }
     // Bind parity A: definition build (empty root + root reference).
     auto defCluster = std::make_unique<tour::WorldPage>(nullptr);
@@ -4850,6 +4871,10 @@ void TestSourceInstanceRoundTrip() {
     r.instance = true;
     r.translate = glm::vec3(-620.0f, 0.0f, -620.0f);
     r.hasTranslate = true;
+    r.rotate = glm::vec3(0.f, 90.f, 0.f);
+    r.hasRotate = true;
+    r.scale = glm::vec3(-2.f, 3.f, 1.5f);
+    r.hasScale = true;
     doc.references.push_back(r);
 
     const std::string path = (dir / "grid.tour").string();
@@ -4864,7 +4889,12 @@ void TestSourceInstanceRoundTrip() {
         Check(rb.asset && rb.instance, "srcinst asset+instance preserved");
         Check(rb.source == "models/cell.geometry", "srcinst source");
         Check(rb.hasTranslate && rb.translate.x == -620.0f, "srcinst translate");
+        Check(rb.hasRotate && rb.rotate == r.rotate, "srcinst rotate");
+        Check(rb.hasScale && rb.scale == r.scale, "srcinst mirrored scale");
     }
+    Check(!tour::LoadTourFromString(
+              "source -instance -n 0 -p \"cell.geometry\" -name \"cell\" -s 1 2;\n", back, err),
+          "srcinst reject truncated scale");
     fs::remove_all(dir, ec);
 }
 

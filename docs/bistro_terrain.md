@@ -5,8 +5,55 @@
 The camera starts at (0, 125, 300) and reaches (0, 125, −2700) after 600
 measured frames. The benchmark enables automatic exposure and disables AA.
 The low sun (72° azimuth, 14° elevation) lights the valley across its width.
-This scene turns off screen-space AO because neither the terrain nor the
-indirect shells populate the depth prepass. Explicit run pins still win.
+Screen-space AO stays off by default to preserve the original benchmark
+lighting. Explicit AO settings can now use depth from hills and buildings.
+
+## Ground depth and motion
+
+The renderer selects visible terrain blocks once for the main camera.
+The depth prepass, GPU Scene occluder pass and Main share the same LODs,
+skirts, far-grid height samples and interpolated hole mask. The reflected
+view uses its own selection. Water remains a separate Main draw. It writes
+opaque depth there. Ripples animate the shading of a fixed surface, so
+the renderer intentionally omits wave motion vectors.
+
+With the Forward+ prepass enabled, the solid ground primes the 1x reversed-Z
+depth buffer. Before binning the procedural camera draws, the renderer builds
+a current-frame MIN depth pyramid from this ground. A building is rejected
+only if its entire projected prototype sphere is behind terrain. Visible
+buildings then write their own depth. Shadow and reflection lists use their
+own views. When GPU Scene uses temporal occlusion, the renderer also adds
+ground to the separate seed depth before building that pyramid.
+
+The motion pass reconstructs camera velocity from the completed prepass.
+Scene meshes still replay their own velocities over this base. First frames
+and camera cuts have no camera history. Water pixels can carry the motion
+of the ground below the surface.
+
+### Terrain normals and materials
+
+When SSR, AO or diffuse SSGI requests the single-sample G-buffer, near and
+far ground write both RGBA8 layers during the depth prepass. The dedicated
+Hi-Z pass stays depth-only. MSAA uses the existing depth-only fallback.
+
+- The first layer stores the octahedral world normal, roughness and metallic.
+  Main and the prepass share the height gradient, interpolated normal blend
+  and soil grain. Ground is dielectric. Roughness blends from 0.90 on dry
+  ground to 0.70 in wetland paint and 0.55 along damp banks.
+- The second layer stores the unlit ground albedo and material index 255,
+  the unindexed fallback for procedural surfaces. The placement mask stays
+  independent of roughness. Opaque Bistro draws replace both layers with
+  their own normal and material where they pass depth.
+
+For a diagnostic run, enable SSR and set `TOURMALINE_SSR_DUMP` to a frame
+number. The `exports/ssrdump_ssr_gbuffer*_f*.rgba8` files contain the
+original four channels in row-major order at render resolution. The PNG
+previews omit metallic and material index.
+
+Use `TOURMALINE_HIZ=0` to compare against frustum and distance culling.
+`TOURMALINE_PLACEMENT_DIAG=1` samples the camera bins every 60 frames
+and prints `visible` and `hizRejected` when the flight slot is reused.
+Leave it off for timings because the readback can stall the renderer.
 
 ## Build the pak
 
@@ -169,6 +216,35 @@ The depth pass uses the same opaque shell, rotation and scale as Main.
 Ground and walls receive shadows on their direct sunlight. Outside the
 cascade range only the terrain heightfield can cast distant shadows.
 
+### Fog zone traversal
+
+For live maps where the far list covers every record and contains at most
+eight finite boxes plus the base, the integration shader intersects each
+camera ray with the feather-expanded boxes once. It keeps matching IDs in
+priority order, stopping at the all-covering base. Every march segment
+still evaluates the box falloff at its midpoint. Local-only zones, larger
+sets, infinite faces and cooked tile tables keep the paged lookup.
+
+### Terrain shadows in fog
+
+With `TOURMALINE_TERRAIN_HFSHADOW=full`, the fog pass also tests sunlight
+against the terrain. `TerrainFogShadow` marches the caster heightfield toward
+the sun and stores the highest shadowed altitude at each world position.
+For a sample at horizontal distance d, this is its height minus d times the
+sun slope. The maximum over the ray gives the shadow ceiling. The 512 × 512
+R16F grid follows the camera in whole cells and covers the fog distance.
+It uses at most 32 terrain samples per cell, independent of screen size.
+The pass skips missing terrain, disabled sun, vertical or below-horizon sun,
+and cameras outside the footprint of the map plus the fog range.
+
+Each fog segment compares its height to the interpolated ceiling, with a
+soft edge half a grid cell wide. The lower of terrain and shadow-map
+visibility attenuates only direct sunlight. Ambient light, local lights
+and extinction stay independent. The approximation can miss narrow ridges,
+and dynamic meshes still rely on the shadow maps. `near` and `off` bypass
+the terrain fog pass. The separate `TOURMALINE_VOLUMETRIC_STEPS` control
+changes how often the fog samples density and lighting along the camera ray.
+
 ## Inspect terrain self-shadowing
 
 For a clear view of overlapping ridges use `TOURMALINE_CAM_POS=3870,912,1770`
@@ -214,7 +290,8 @@ from the heightfield shadow calculation. Planar reflections omit the march.
   A 1 km camera radius requires at most nine 1 km placement tiles. The GPU
   evaluates 320 candidates per tile from a fixed graph seed. It filters by
   paint and a 75 m spacing rule, varies yaw and scale, culls by frustum
-  and distance (900 m), then compacts visible indices for indirect draws.
+  and distance (900 m), tests terrain occlusion, then compacts visible
+  indices for indirect draws.
   Constraint generation admits one new tile per frame. The runtime can
   retain previous tiles until the slot budget needs them.
 - There are 512,000 possible candidates over the map, up to 2,880 in the
@@ -223,8 +300,8 @@ from the heightfield shadow calculation. Planar reflections omit the march.
   separate task/mesh triangle counter excludes placement indirect draws.
 - The app shares one exterior HLOD and an opaque base-colour atlas.
   The placement fragment shader uses direct sun, sky irradiance and fog.
-  These draws skip the depth prepass and write reversed-Z depth in Main,
-  including with MSAA off. They have no motion vectors, physics or navigation
-  representation and do not cast into spot or point lights. Spacing is local to
+  The static shells contribute camera motion and reversed-Z depth, including
+  with MSAA off. They have no physics or navigation representation and do
+  not cast into spot or point lights. Spacing is local to
   each tile. Buildings can overlap at seams or intersect sloped ground.
   This scene leaves foliage, impostors and grass for later assets.

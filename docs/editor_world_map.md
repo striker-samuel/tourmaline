@@ -1,54 +1,83 @@
-# World Map (independent grid with terrain overlay)
+# World Map in the viewer and editor
 
-The **World Map** is a dockable, CPU-rendered orthographic top view of
-world X/Z. Its world grid is drawn even when no terrain group exists. It does not move or replace the primary
-Vulkan scene viewport. Find it beside Viewport in a reset workspace, or
-reopen it via **View > Panels > World Map**.
+Press **C** in the viewer to toggle the map. Press **I** to release the
+mouse for UI interaction. In the editor, **C** opens or hides the dock in
+Layout, Lighting and Profile modes. In Test mode **C** still cooks a pak.
+Use **View > Panels > World Map** or the command palette in any mode.
 
-## Controls
+The map looks down on world XZ. East is +X and north is −Z. The position
+readout follows the pointer inside the map and the active camera outside
+it. **H** is ground elevation in metres and appears only inside a heightfield.
+The camera marker shows heading. The wedge is a direction guide, not the
+actual frustum. The scale bar switches between metres and kilometres.
 
-- **Fit** centers the selected terrain group, or the world grid at the origin
-  when no terrain exists. The grid uses the viewport debug grid's cell size,
-  half-extent, five-cell major lines, and emphasized axes. It always appears
-  regardless of the viewport Ground grid toggle.
-- Select a terrain group in the combo (or select one of its nodes in the
-  outliner to follow it) when terrain is present.
-- Mouse wheel zooms around the cursor. Middle- or right-drag pans.
-- The optional grey shading visualizes sampled global heights; gold lines are
-  per-tile boundaries derived from shared grid samples, including uneven
-  sample splits.
-- When terrain exists, toggle **Sculpt** to stamp Raise / Lower / Flatten / Smooth with left-drag.
-  Radius and strength are shared with the existing 3D terrain brush.
-  Every stamp uses the regular `TerrainPaint` EditCmd, preserving
-  deterministic .tour persistence and undo/redo.
-- The map uses X right, +Z down, and displays absolute world X/Z/Y at
-  the cursor. Drawing uses a bounded coarse sample grid (at most 96x96)
-  and does not allocate extra GPU terrain resources.
+## Navigate and measure
 
-## Scope and limitations
+- **Fit** frames the terrain. Without terrain the viewer fits the scene
+  and the editor fits the origin grid. **Local** shows up to 2 km around
+  the active camera. **Follow** keeps the camera centered as it moves.
+- Drag to pan and stop following. Zoom with the wheel around the cursor
+  or, while following, around the camera. Middle and right drag also work
+  while sculpting.
+- **Go to** centers the map on coordinates, the camera, a pin, or a named
+  environment zone. Pick a zone to frame its footprint. Hover its center
+  for priority, fog density and feather distance. Arrows mark unbounded
+  horizontal faces. Small footprints show their names as you zoom in.
+- **Pin** places one marker and shows horizontal distance from the camera.
+  **Go to > Copy XZ** copies its coordinates.
+- **Ruler** measures straight-line XZ distance between two clicks. With
+  both points on terrain, **dY** shows end height minus start height.
+  The next click starts a new measurement. **Clear** removes both tools'
+  marks. These are local annotations and do not modify scene data.
+- **Layers** controls grid, relief, contours, zones and camera. The map
+  resamples the visible terrain using at most 161 × 161 shared vertices.
+  Contours adapt to the sampled height range. This is an overview, so
+  fine features may disappear at a distance. Zoom in for a closer look.
 
-The independent world grid needs no terrain resources. Sculpting edits the
-editor's procedural **TerrainGroupData** only.
-The separate streamed-world H/S atlas and WorldPartition providers are
-not yet editable here. This is a top-down heightmap overview rather
-than an independent Vulkan scene render target: it can be docked or
-floated as an ImGui tool window, including with native multi-viewports
-when that system is available. Material splat painting, biome masks,
-tile selection, and cross-world streaming are follow-ups.
+## Viewer
 
-## Manual validation
+In **Navigate**, click to relocate the camera without changing heading.
+Altitude stays fixed unless the destination needs more clearance above
+terrain or water. A drag never requests a teleport. **Go to > Teleport
+camera above center** places the camera over the middle of the map.
 
-1. Open World Map in a scene without terrain; confirm the grid is visible,
-   zooms and pans, and Fit centers the origin. Check both grid settings and
-   the viewport Ground grid toggle do not disable the map grid.
-2. Create terrain with uneven grid/tile divisions; confirm tile outlines
-   meet at shared vertices, and zoom/pan remain stable.
-3. Sculpt near an edge between two tiles; confirm both tile meshes update,
-   then undo and redo and reload the .tour file.
-4. Select two different terrain groups and verify that Fit and outliner
-   follow work. Hide and reopen World Map, then reset the dock layout.
-5. Test pane resizing, native detached windows if enabled, and regular
-   3D viewport input routing. Verify no sculpting occurs with Sculpt off.
+For the [Bistro valley](bistro_terrain.md), use **Local** or **Go to >
+Environment zones**. Water uses the configured plane height and the
+terrain underneath it. **Layers > Ecotopes** reads the placement paint
+on supported terrain. Ochre is heath, teal is wetland and green is meadow.
+The site weight is the green paint channel used for procedural placement.
+Cyan rectangles mark published placement tiles, independently of scene
+page residency. They do not imply a building at every candidate site.
 
-Source review only; no native editor build or GPU smoke testing was
-available during authoring.
+**Layers** also contains the GI, light, WorldFields, partition and
+scene streaming overlays. Fog heat shows the procedural reference only.
+**Stats** reports diagnostic counts and residency. **Layers > Reset world**
+requests a restream when the scene page streamer is present.
+
+## Editor
+
+In **Navigate**, click a light, camera, cubemap or zone center to select
+its node. The selected node has a gold ring. Use **Go to > Selection** to
+find it. Click open space to move the active viewport's orbit target.
+A viewport looking through a scene camera or spotlight stays locked.
+
+Selecting a terrain in the outliner follows its group. The terrain combo
+also selects the group. Gold tile borders use the actual shared height
+samples. The close grid uses the editor grid settings independently of
+the viewport ground-grid toggle. The regional grid uses metric divisions.
+
+**Sculpt** appears with editable terrain. Left-drag to raise, lower,
+flatten or smooth. Radius, strength and pen pressure settings are shared
+with the 3D terrain brush. Each stamp uses the regular `TerrainPaint`
+command for undo, redo and `.tour` persistence. Sculpting is limited to
+the selected procedural terrain group. Streamed atlas and placement data
+remain read-only.
+
+## Validation
+
+Run `ctest --test-dir out/build/x64-Release -R world_map --output-on-failure`
+after building `WorldMapTests` and `WorldMapCanvasTests`. The latter drives
+ImGui frames without a window or GPU. For interactive acceptance, check
+docking and scaling, navigate with a bound camera, then paint across an
+uneven tile boundary and verify undo, redo and scene reload. The normal
+scene screenshot export excludes UI overlays.

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Prototype: camera-only motion from the current 1x reversed-Z depth.
-// No production caller yet. Only valid for depth receivers with unchanged
-// geometry and valid temporal history; dynamic/unknown receivers must
-// subsequently be overwritten by their authoritative geometry velocity.
+// Camera motion from current 1x reversed-Z depth. Terrain views load
+// this base before mesh replay. Only a verified static view may skip replay.
 #define SSR_PASS
 #include "common.hlsli"
 #include "gpu_platform.hlsli"
 
-// Host ABI (80 bytes, verify with SPIR-V reflection before wiring):
+// Host ABI (MotionCameraPush, 80 bytes):
 // clipToPrevClip = previousRelativeVP * translate(currentOrigin-previousOrigin)
 //                  * inverse(currentRelativeVP).
 // Both VP matrices contain their respective frame's jitter and Y flip.

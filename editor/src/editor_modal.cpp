@@ -300,6 +300,12 @@ void EditorApp::UpdateModalInput() {
          &EditorApp::ModalSunIntensityPos,
          "sun intensity *1.25",
          "."},
+        {::tour::TOUR_KEY_C,
+         0,
+         kScopeLayout | kScopeLighting | kScopeProfile,
+         &EditorApp::ModalWorldMap,
+         "show / hide world map",
+         "C"},
         // TEST: verify (old kTest table).
         {::tour::TOUR_KEY_C, 0, kScopeTest, &EditorApp::ModalCook, "cook to .pak", "C"},
         {::tour::TOUR_KEY_T,
@@ -519,6 +525,16 @@ void EditorApp::ModalVpLayoutToggle() {
     if (m_vpLayout == 0)
         m_activeVp = 0;
 }
+void EditorApp::ModalWorldMap() {
+    if (!m_uiMode)
+        ModalUiToggle();
+    else if (m_showWorldMapPanel && m_worldMapVisible) {
+        m_showWorldMapPanel = false;
+        return;
+    }
+    m_focusWorldMap = m_showWorldMapPanel = true;
+}
+
 void EditorApp::ModalUiToggle() {
     m_uiMode = !m_uiMode;
     // When restoring the workspace, recapture the viewport dock content

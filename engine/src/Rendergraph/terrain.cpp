@@ -21,6 +21,10 @@
 
 namespace smvk::terrain {
 
+static constexpr const char* kTerrainDepthPs = "content/shaders/terrain_depth.frag.hlsl.spv";
+
+static constexpr const char* kTerrainGbufferPs = "content/shaders/terrain_gbuffer.frag.hlsl.spv";
+
 bool TerrainField::EnsureShaders(ResourceManager& ctx,
                                  const char* vsPath,
                                  const char* psPath,
@@ -53,6 +57,29 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
         Shader ps{.module = psModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         farProgram = {.shaders = {vs, ps}, .shaderCount = 2};
     }
+    // A missing optional variant leaves the lit programs available.
+    const auto ensurePair = [&](const char* path,
+                                const char* name,
+                                Holder<ShaderModuleHandle>& module,
+                                ShaderProgram& nearVariant,
+                                ShaderProgram& farVariant) {
+        if (!ok || nearVariant.shaderCount != 0)
+            return;
+        try {
+            if (module.empty())
+                module = ctx.CreateShaderModule(tour::Read(path), name);
+        } catch (...) {
+            return;
+        }
+        if (!module.empty()) {
+            Shader ps{.module = module, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
+            nearVariant = {.shaders = {program.shaders[0], ps}, .shaderCount = 2};
+            farVariant = {.shaders = {farProgram.shaders[0], ps}, .shaderCount = 2};
+        }
+    };
+    ensurePair(kTerrainDepthPs, "terrainDepth", depthPsModule, depthProgram, farDepthProgram);
+    ensurePair(
+        kTerrainGbufferPs, "terrainGbuffer", gbufferPsModule, gbufferProgram, farGbufferProgram);
     return ok;
 }
 
@@ -82,9 +109,15 @@ void TerrainField::DestroyShaders() {
     waterPsModule = {};
     program = ShaderProgram();
     farProgram = ShaderProgram();
+    depthProgram = ShaderProgram();
+    farDepthProgram = ShaderProgram();
+    gbufferProgram = ShaderProgram();
+    farGbufferProgram = ShaderProgram();
     vsModule = {};
     psModule = {};
     farVsModule = {};
+    depthPsModule = {};
+    gbufferPsModule = {};
 }
 
 bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleHandle>& retired) {
@@ -92,6 +125,8 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     any |= SwapShaderModule(ctx, kTerrainVsPath, "terrainVert", vsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainPsPath, "terrainFrag", psModule, retired);
     any |= SwapShaderModule(ctx, kTerrainFarVsPath, "terrainFarVert", farVsModule, retired);
+    any |= SwapShaderModule(ctx, kTerrainDepthPs, "terrainDepth", depthPsModule, retired);
+    any |= SwapShaderModule(ctx, kTerrainGbufferPs, "terrainGbuffer", gbufferPsModule, retired);
     if (waterLevel) {
         bool changed = SwapShaderModule(ctx, kWaterVs, "terrainWaterVert", waterVsModule, retired);
         changed |= SwapShaderModule(ctx, kWaterPs, "terrainWaterFrag", waterPsModule, retired);
@@ -102,6 +137,10 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
         return false;
     program = ShaderProgram();
     farProgram = ShaderProgram();
+    depthProgram = ShaderProgram();
+    farDepthProgram = ShaderProgram();
+    gbufferProgram = ShaderProgram();
+    farGbufferProgram = ShaderProgram();
     EnsureShaders(ctx);
     return true;
 }
@@ -453,53 +492,28 @@ bool VisibleWaterBlock(const TerrainBlockInfo& b,
 
 } // namespace
 
-bool TerrainField::WaterInView(const glm::mat4& viewProj, const glm::vec3& eye) const {
-    if (!waterLevel || waterProgram.shaderCount != 2)
-        return false;
-    glm::vec4 planes[6];
-    ExtractFrustumPlanes(viewProj, planes);
-    const float maxD2 = desc.maxDrawDistance * desc.maxDrawDistance;
-    return std::any_of(blocks.begin(), blocks.end(), [&](const auto& b) {
-        return VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes);
-    });
-}
-
-uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
-                                    const glm::mat4& viewProj,
-                                    const glm::vec3& eye,
-                                    const tour::IRenderer::PushConstants& push,
-                                    const DepthSettings& depth,
-                                    const StencilSettings& stencil,
-                                    const BlendSettings& blend,
-                                    const MSAASettings& msaa,
-                                    int hfShadow,
-                                    int hfSteps,
-                                    bool reflection,
-                                    float reflectionDistance,
-                                    uint32_t maxBlocks,
-                                    ShaderProgram* reflectionNear,
-                                    ShaderProgram* reflectionFar,
-                                    uint32_t waterReflection) {
-    if (!valid || blocks.empty() || vertexBuffer.empty())
-        return 0;
-    if (reflection ? (!reflectionNear || !reflectionFar) : !ShadersValid())
-        return 0; // built but shaders missing: nothing to draw
-
+void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
+                                const glm::mat4& viewProj,
+                                const glm::vec3& eye,
+                                bool includeWater,
+                                int fixedLod,
+                                float maxDistance,
+                                uint32_t maxBlocks) const {
+    auto& [lodBlocks, wetBlocks] = geometry;
+    for (auto& lod : lodBlocks)
+        lod.clear();
+    wetBlocks.clear();
     glm::vec4 planes[6];
     ExtractFrustumPlanes(viewProj, planes);
 
     // Cull + LOD split per block. Distance = closest approach from the
     // eye to the block AABB (squared, vs the desc splits).
-    std::vector<uint32_t> lodBlocks[4];
-    std::vector<uint32_t> wetBlocks;
-    const bool water = !reflection && waterLevel && waterProgram.shaderCount == 2;
+    const bool water = includeWater && waterLevel;
     const float near2 = desc.lodNearFull * desc.lodNearFull;
     const float mid2 = desc.lodMid * desc.lodMid;
     const float far2 = desc.lodFar * desc.lodFar;
-    const float maxD = reflection ? reflectionDistance : desc.maxDrawDistance;
+    const float maxD = maxDistance >= 0.0f ? maxDistance : desc.maxDrawDistance;
     const float maxD2 = maxD * maxD;
-    const bool useFarReflection = reflection && !farVertexBuffer.empty() &&
-                                  !farIndexBuffer.empty() && reflectionFar->shaderCount == 2;
     uint32_t accepted = 0;
     for (uint32_t bi = 0; bi < blocks.size(); ++bi) {
         const TerrainBlockInfo& b = blocks[bi];
@@ -515,13 +529,63 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             continue;
         if (accepted >= maxBlocks)
             break;
-        const int lod = reflection ? (useFarReflection ? 3 : 2)
-                                   : (d2 > far2 ? 3 : (d2 > mid2 ? 2 : (d2 > near2 ? 1 : 0)));
+        const int lod = fixedLod >= 0 && fixedLod <= 3
+                            ? fixedLod
+                            : (d2 > far2 ? 3 : (d2 > mid2 ? 2 : (d2 > near2 ? 1 : 0)));
         lodBlocks[lod].push_back(bi);
         ++accepted;
     }
-    if (lodBlocks[0].empty() && lodBlocks[1].empty() && lodBlocks[2].empty() &&
-        lodBlocks[3].empty() && wetBlocks.empty())
+}
+
+uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
+                                    const tour::TerrainGeometry& geometry,
+                                    tour::TerrainPass pass,
+                                    const tour::IRenderer::PushConstants& push,
+                                    const DepthSettings& depth,
+                                    const StencilSettings& stencil,
+                                    const BlendSettings& blend,
+                                    const MSAASettings& msaa,
+                                    int hfShadow,
+                                    int hfSteps,
+                                    ShaderProgram* reflectionNear,
+                                    ShaderProgram* reflectionFar,
+                                    uint32_t waterReflection) {
+    if (!valid || blocks.empty() || vertexBuffer.empty())
+        return 0;
+    const bool reflection = pass == tour::TerrainPass::Reflection;
+    ShaderProgram* nearShader = &program;
+    ShaderProgram* farShader = &farProgram;
+    switch (pass) {
+    case tour::TerrainPass::Main:
+        if (!ShadersValid())
+            return 0;
+        break;
+    case tour::TerrainPass::Depth:
+        if (!DepthReady())
+            return 0;
+        nearShader = &depthProgram;
+        farShader = &farDepthProgram;
+        break;
+    case tour::TerrainPass::Gbuffer:
+        if (!GbufferReady())
+            return 0;
+        nearShader = &gbufferProgram;
+        farShader = &farGbufferProgram;
+        break;
+    case tour::TerrainPass::Reflection:
+        if (!reflectionNear || !reflectionFar)
+            return 0;
+        nearShader = reflectionNear;
+        farShader = reflectionFar;
+        break;
+    }
+
+    const auto& [lodBlocks, wetBlocks] = geometry;
+    // The damp band uses the same waterline in Main and the G-buffer.
+    // Only Main draws the water plane.
+    const bool shoreline = waterLevel && waterProgram.shaderCount == 2 && !wetBlocks.empty();
+    const bool water = pass == tour::TerrainPass::Main && shoreline;
+    if (!geometry.HasGround() && !water)
         return 0;
 
     // Shared tail words (atlas + world mapping + shadow mode).
@@ -540,7 +604,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
-    if (water) {
+    if (shoreline) {
         tail.waterLevel = *waterLevel;
         tail.waterReflection = waterReflection;
     }
@@ -560,7 +624,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             continue;
         cmd.BindIndexBuffer(indexBuffers[l], 0);
         cmd.BindRenderPipeline(
-            reflection ? *reflectionNear : program,
+            *nearShader,
             ::tour::TerrainFull,
             depth,
             stencil,
@@ -575,11 +639,11 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     }
     // Far phase shares the same shadow mode. Only firstInstance changes.
     if (!lodBlocks[3].empty() && !farVertexBuffer.empty() && !farIndexBuffer.empty() &&
-        (reflection ? useFarReflection : FarShadersValid())) {
+        farShader->shaderCount == 2) {
         cmd.BindVertexBuffer(farVertexBuffer, 0, 0);
         cmd.BindIndexBuffer(farIndexBuffer, 0);
         cmd.BindRenderPipeline(
-            reflection ? *reflectionFar : farProgram,
+            *farShader,
             ::tour::TerrainFarGrid,
             depth,
             stencil,
@@ -594,7 +658,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     }
     // Reversed-Z depth against the actual selected terrain LOD cuts the
     // shoreline. Write water depth so later opaque draws occlude correctly.
-    if (!wetBlocks.empty()) {
+    if (water) {
         cmd.BindRenderPipeline(waterProgram,
                                ::tour::Empty,
                                depth,

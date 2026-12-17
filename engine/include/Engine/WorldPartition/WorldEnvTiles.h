@@ -8,6 +8,7 @@
 #include <Engine/Core/Limits.h>
 #include <Engine/Rendergraph/envzones.h>
 #include <Engine/Scene/scene.h>
+#include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
@@ -133,6 +134,24 @@ class WorldEnvTiles {
     }
     uint32_t FarCandidateCount() const {
         return uint32_t(farCandidates_.size());
+    }
+    // A live bake with all records on the far list can use one ordered
+    // list for the entire fog ray. The packed shader path holds eight
+    // finite boxes plus the base. Paged/cooked tables keep the tile path.
+    bool CanCullFogZonesPerRay() const {
+        if (candidates_.empty() || recordCount_ > 9 || farCandidates_.size() != recordCount_)
+            return false;
+        for (uint32_t i = 1; i < recordCount_; ++i) {
+            const auto& shape = shapes_[i];
+            if (shape.halfAndMask.w)
+                return false;
+            for (int axis = 0; axis < 3; ++axis) {
+                const float halfExtent = glm::uintBitsToFloat(shape.halfAndMask[axis]);
+                if (!(halfExtent > 0.0f) || !std::isfinite(halfExtent))
+                    return false;
+            }
+        }
+        return true;
     }
     bool SetCookedFarCandidates(const uint32_t* ids, uint32_t count) {
         if (count > kEnvTileMaxRecords - 1 || (count && !ids))

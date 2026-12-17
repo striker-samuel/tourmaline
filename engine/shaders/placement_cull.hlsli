@@ -12,6 +12,7 @@
 #include "placement_common.hlsli"
 #include "placement_constraint.hlsli"
 #include "renderview.hlsli"
+#include "hzb.hlsli"
 #include "gpu_platform.hlsli"
 
 // Must match C++ kPlacementMaxProtos.
@@ -21,6 +22,7 @@
 #define PLACEMENT_CULL_FRUSTUM  1
 #define PLACEMENT_CULL_ALIVE    2
 #define PLACEMENT_CULL_DISTANCE 4
+#define PLACEMENT_CULL_DIAGNOSTIC 8
 
 // The bitpacked cull verdict: one bit per instance slot. Cull sets bits
 // with InterlockedOr; scatter reads whole words.
@@ -33,12 +35,13 @@ struct PlacementMaskBuffer {
 // STRUCT-ARRAY members through vk::BufferPointer (ICE: "Trying to
 // generate a type that we cannot generate"), so the HLSL side is a FLAT
 // word view with named word offsets — layout-identical to the C++ struct
-// (counts, offsets, appendNext, total, pad[7]).
+// (counts, offsets, appendNext, total, hizRejected, pad[6]).
 #define PLACEMENT_BINS_WORDS (3 * PLACEMENT_MAX_PROTOS + 8)
 #define PLACEMENT_BINS_COUNT_BASE 0                     // counts[]
 #define PLACEMENT_BINS_OFFSET_BASE PLACEMENT_MAX_PROTOS // offsets[]
 #define PLACEMENT_BINS_APPEND_BASE (2 * PLACEMENT_MAX_PROTOS) // appendNext[]
-#define PLACEMENT_BINS_TOTAL (3 * PLACEMENT_MAX_PROTOS) // total (+ pad[7])
+#define PLACEMENT_BINS_TOTAL (3 * PLACEMENT_MAX_PROTOS) // total
+#define PLACEMENT_BINS_HIZ_REJECTED (PLACEMENT_BINS_TOTAL + 1)
 struct PlacementBinsBuffer { uint v[PLACEMENT_BINS_WORDS]; };
 
 // The per-(slot, view) visible-index list: source instance slots,
@@ -85,9 +88,8 @@ struct PlacementCullPush
     uint renderViewIndex;  // 56
     uint cullFlags;         // 60
     uint protoCount;        // 64
-    uint padD;              // 68 (was liveCount — the kernels self-bound
-                            //      from the count buffer: min(count, capacity))
-    uint2 padE;             // 72 (align camPos to 16 in the dx-layout)
+    uint hizInfo;           // 68 width:14, height:14, mip count:4, zero disables
+    GPU_PTR_READ(HzbBuffer) hiz; // 72 current camera, reversed-Z MIN
     float3 camPos;          // 80 species-distance origin (per-view CPU data)
     float maxInstanceScale; // 92 radius scaling bound (config.maxScale)
 };

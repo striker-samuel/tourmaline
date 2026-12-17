@@ -15,6 +15,8 @@ struct WaterIn {
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
 };
 
+// Ripples animate shading on a fixed plane. By design they emit no
+// wave motion vectors. Temporal passes retain the opaque prepass velocity.
 // Advect different bands along the wind. Stretch the crests across
 // the flow and rotate each lattice to break up parallel wave trains.
 float2 Ripple(float2 p, float footprint, float2 wind, float spacing, float speed, float time)

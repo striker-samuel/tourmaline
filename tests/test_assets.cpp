@@ -25,9 +25,9 @@
 #include <crtdbg.h>
 #endif
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/cluster_serializer.h>
@@ -557,8 +557,7 @@ void TestWorldManifestBlob() {
         b.meshes = 2000;
         rows.push_back(b);
     }
-    const std::vector<uint8_t> blob =
-        ::tour::WriteWorldManifestBlob(rows.data(), rows.size());
+    const std::vector<uint8_t> blob = ::tour::WriteWorldManifestBlob(rows.data(), rows.size());
     std::string err;
     // 12-byte header + two 40-byte rows, end-exact.
     Check(blob.size() == 12 + 2 * ::tour::WorldManifestView::kRowBytes, "worldman.size");
@@ -1697,7 +1696,8 @@ void TestNodeSchemas() {
             std::memcpy(values.data() + f.offset,
                         f.defaultValue.data(),
                         std::min(f.defaultValue.size(), values.size() - f.offset));
-        Check(SetSchemaAssoc(c->m_hierarchy, ::tour::NodeId(child), 3001, values), "schema.set-assoc");
+        Check(SetSchemaAssoc(c->m_hierarchy, ::tour::NodeId(child), 3001, values),
+              "schema.set-assoc");
         tour::PakWriter w;
         std::string serr;
         smvk::WorldPageSerializeStats stats;
@@ -3067,7 +3067,8 @@ void TestClusterSerializeCook() {
     Check(cluster->FindMaterialByUri("models/q.gltf#mat.0") == math, "cook.mat.find");
     {
         const ::tour::Material* m = cluster->materials.get(math);
-        Check(m && m->values.textures[0] == 0 && m->doubleSided && m->alphaMode == ::tour::AlphaMode::Mask,
+        Check(m && m->values.textures[0] == 0 && m->doubleSided &&
+                  m->alphaMode == ::tour::AlphaMode::Mask,
               "cook.mat.values");
     }
 
@@ -3286,7 +3287,8 @@ void TestClusterSerializeCook() {
                       std::abs(outer - glm::radians(30.0f)) < 1e-6f,
                   "cook.pak.light.cones");
             Check(name == "STATIC_LampA", "cook.pak.light.name");
-            Check(flags == ::tour::SceneLight::kSceneLightFlag_Static, "cook.pak.light.flags.static");
+            Check(flags == ::tour::SceneLight::kSceneLightFlag_Static,
+                  "cook.pak.light.flags.static");
             // v6 gobo/function section (the test light carries no cookie:
             // empty URI + the function defaults).
             const std::string cookie = str();
@@ -3392,7 +3394,8 @@ void TestStaticSubtrees() {
     ::tour::MarkSubtreeStatic(scene, a);
     Check(::tour::IsStaticSubtreeRoot(scene, a), "static.root");
     Check(::tour::IsStaticNode(scene, a) && ::tour::IsStaticNode(scene, b), "static.cache.desc");
-    Check(!::tour::IsStaticNode(scene, root) && !::tour::IsStaticNode(scene, c), "static.cache.sibling");
+    Check(!::tour::IsStaticNode(scene, root) && !::tour::IsStaticNode(scene, c),
+          "static.cache.sibling");
     // Dynamic dirty path skips frozen nodes.
     ::tour::markAsChangedDynamic(scene, root);
     bool sawStatic = false;
@@ -3524,7 +3527,8 @@ void TestVertexPack() {
     // at 8/tangent at 12; the lightmapped layout's binding 2 fetches chartUv as RG16_UNorm and
     // chart as R32_UInt from its own stream).
     Check(sizeof(::tour::PackedVertexShading) == 16, "vpack.sizeof");
-    Check(offsetof(::tour::PackedVertexShading, color) == 0 && offsetof(::tour::PackedVertexShading, uv) == 4 &&
+    Check(offsetof(::tour::PackedVertexShading, color) == 0 &&
+              offsetof(::tour::PackedVertexShading, uv) == 4 &&
               offsetof(::tour::PackedVertexShading, normal) == 8 &&
               offsetof(::tour::PackedVertexShading, tangent) == 12,
           "vpack.offsets");
@@ -3798,7 +3802,8 @@ void TestStaticCollapse() {
             }
             Check(minAll == 0.0f && maxAll == 2.0f, "collapse.baked.transform");
         }
-        Check(::tour::IsStaticNode(cluster->m_hierarchy, mr.blocks[0].node), "collapse.block.static");
+        Check(::tour::IsStaticNode(cluster->m_hierarchy, mr.blocks[0].node),
+              "collapse.block.static");
     }
 }
 
@@ -3858,7 +3863,8 @@ void TestMultiSceneSerialize() {
     // Engine/Asset/bake_asset.h): the manifest kinds resolve the guided
     // runtime manifests, the payload names stay opaque strings here.
     a->RegisterGiBinding(::tour::GiBinding::Kind::RegManifest, "0123456789abcdef0123456789abcdef");
-    b->RegisterGiBinding(::tour::GiBinding::Kind::GiVolumeManifest, "fedcba9876543210fedcba9876543210");
+    b->RegisterGiBinding(::tour::GiBinding::Kind::GiVolumeManifest,
+                         "fedcba9876543210fedcba9876543210");
     a->RegisterGiBinding(::tour::GiBinding::Kind::Cubemap, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     ::tour::MarkDitherCloseup(a->m_hierarchy, 1);
     ::tour::PakWriter writerGi;
@@ -3879,7 +3885,8 @@ void TestMultiSceneSerialize() {
             if (bindings.size() == 5) {
                 // Union order: cluster a's bindings (registration order)
                 // first, then cluster b's.
-                Check(bindings[0].kind == ::tour::GiBinding::Kind::Lightmap && bindings[0].name == "town",
+                Check(bindings[0].kind == ::tour::GiBinding::Kind::Lightmap &&
+                          bindings[0].name == "town",
                       "multiscene.gi.lm");
                 Check(bindings[1].kind == ::tour::GiBinding::Kind::RegManifest &&
                           bindings[1].name == "0123456789abcdef0123456789abcdef",
@@ -4155,10 +4162,8 @@ void TestAudioRoomSection() {
                 std::string nameOut, perr;
                 Check(ParseSceneBlob(p, scene, nameOut, nullptr, perr) && perr.empty(),
                       "room.parse.round-trips");
-                const ::tour::AudioRoomRow* r1 =
-                    ::tour::FindAudioRoom(scene, ::tour::NodeId(1));
-                const ::tour::AudioRoomRow* r0 =
-                    ::tour::FindAudioRoom(scene, ::tour::NodeId(0));
+                const ::tour::AudioRoomRow* r1 = ::tour::FindAudioRoom(scene, ::tour::NodeId(1));
+                const ::tour::AudioRoomRow* r0 = ::tour::FindAudioRoom(scene, ::tour::NodeId(0));
                 Check(r1 && r1->room.enabled && r1->room.priority == 3 &&
                           r1->room.insideFade == 0.5f && r1->room.outsideFade == 1.0f &&
                           r1->room.wet == 0.4f && r1->room.rt60 == 2.5f &&
@@ -4208,14 +4213,15 @@ void TestStaticBvhSection() {
         ::tour::recalculateGlobalTransforms(c->m_hierarchy);
         return c;
     };
-    auto cook = [](::tour::WorldPage& c, std::vector<uint8_t>& img, WorldPageSerializeStats& stats) {
-        ::tour::PakWriter w;
-        std::string err;
-        const bool ok =
-            SerializeClusters({&c}, {"Bvh"}, w, &stats, &err, nullptr, 0, nullptr, nullptr, 0);
-        Check(ok && err.empty(), "bvh.serialize.ok");
-        img = w.Finalize();
-    };
+    auto cook =
+        [](::tour::WorldPage& c, std::vector<uint8_t>& img, WorldPageSerializeStats& stats) {
+            ::tour::PakWriter w;
+            std::string err;
+            const bool ok =
+                SerializeClusters({&c}, {"Bvh"}, w, &stats, &err, nullptr, 0, nullptr, nullptr, 0);
+            Check(ok && err.empty(), "bvh.serialize.ok");
+            img = w.Finalize();
+        };
     auto parse = [](const std::vector<uint8_t>& img,
                     ::tour::TransformHierarchy& scene,
                     CookedStaticBvhOut& out,
@@ -4511,6 +4517,14 @@ void TestHierarchyInstanceSection() {
                       out[0].scale == glm::vec3(2.0f, 3.0f, 4.0f),
                   "hier.pak.trs");
         }
+    }
+    for (uint32_t start : {0u, 2u, UINT32_MAX}) {
+        auto c = mkCluster();
+        c->hierarchyInstances.push_back({start, start == 2 ? 0u : 1u});
+        std::vector<uint8_t> img;
+        cook(*c, img);
+        std::vector<::tour::WorldPage::HierarchyInstanceRecord> out;
+        Check(!parse(img, out), "hier.pak.reject-invalid-range");
     }
     // (b) Absent (pre-v23 shape): a non-instanced scene writes NO section,
     // so the blob parses cleanly with an empty out — pinning the append-only

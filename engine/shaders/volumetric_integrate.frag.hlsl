@@ -59,15 +59,11 @@ struct PSOut
     float4 outDepth : SV_Target1; // R32F: the representative view distance
 };
 
-// Must match Engine/Rendergraph/volumetric.h VolumetricPush (140 bytes
-// of members; the C++ side pads the tail to 144). Repurposed/added
-// slots: hdrTextureIndex is DEAD in the integrate shader (the HDR read
-// moved to the composite; the field stays for layout stability), and
-// the two tail floats are NEW (giRefreshDist + fieldCadence).
+// Mirrors VolumetricPush in Engine/Rendergraph/volumetric.h.
 struct VolumetricPush
 {
     GPU_PTR_READ(FrameUniforms) frameUniforms;
-    uint hdrTextureIndex;    // DEAD (the composite owns the HDR read)
+    uint terrainShadowIndex;
     uint depthTextureIndex;
     uint samplerIndex;
     uint steps;
@@ -111,6 +107,12 @@ struct VolumetricPush
     float fieldCadence;     // the world-field DENSITY sampling interval
                             //     (m; two cached samples, lerped per
                             //     segment - extinction-grade accuracy)
+    float terrainStartX;
+    float terrainStartZ;
+    float terrainInvSpan;
+    float terrainBaseY;
+    float terrainRange;
+    float terrainSoftness;
 };
 
 GPU_PUSH(VolumetricPush, vp);
@@ -353,6 +355,79 @@ float SampleVolumetricShadow(float3 wpos, FrameUniforms frame)
     return saturate(delta / soft + 0.5);
 }
 
+// When the far list contains every authored OBB, every detailed cell
+// is a conservative subset in exactly that priority order. Intersect the
+// complete list once per ray and pack up to eight 4-bit non-base ids.
+// Only reject definite misses. Every segment still evaluates exact OBB
+// falloff at its midpoint, including overlapping zones.
+uint FogRayCandidates(FrameUniforms frame, float3 origin, float3 delta)
+{
+    uint packed = 0u;
+    uint shift = 0u;
+    [loop]
+    for (uint i = 0; i < frame.envTileFarCount; ++i)
+    {
+        const uint id = GPU_PTR(uint)(
+            frame.envTileFarIndices + uint64_t(i) * 4u).Get();
+        if (id == 0u) break; // all-infinite base wins over all following zones
+        if (id >= frame.envZoneCount) continue;
+        const EnvZoneShape s = GPU_PTR(EnvZoneShape)(
+            frame.envTileShapes + uint64_t(id) * 144u).Get();
+        if (!(s.shape.y > 0.0)) continue;
+        const float3 extent = asfloat(s.halfAndMask.xyz);
+        float lo = 0.0;
+        float hi = 1.0;
+        [unroll]
+        for (uint a = 0; a < 3; ++a)
+        {
+            const float o = dot(s.worldToLocal[a], float4(origin, 1));
+            const float d = dot(s.worldToLocal[a].xyz, delta);
+            // The expanded box encloses the rounded feathered boundary.
+            // Keep near-parallel axes conservative, including signed zero.
+            const float radius = 1.0001 + max(s.shape.z, 0.0) / extent[a];
+            if (abs(d) > 1e-6)
+            {
+                const float2 t = (float2(-radius, radius) - o) / d;
+                lo = max(lo, min(t.x, t.y));
+                hi = min(hi, max(t.x, t.y));
+            }
+        }
+        if (lo > hi) continue;
+        packed |= id << shift;
+        shift += 4u;
+    }
+    return packed;
+}
+
+float2 FogRayLook(FrameUniforms frame, uint packed, float3 p, float2 base, out float weight)
+{
+    weight = 1.0;
+    [loop]
+    while (packed != 0u)
+    {
+        const uint id = packed & 15u;
+        packed >>= 4;
+        const EnvZoneShape s = GPU_PTR(EnvZoneShape)(
+            frame.envTileShapes + uint64_t(id) * 144u).Get();
+        const float4 p4 = float4(p, 1.0);
+        const float3 local = float3(dot(s.worldToLocal[0], p4),
+                                    dot(s.worldToLocal[1], p4),
+                                    dot(s.worldToLocal[2], p4));
+        const float3 outside = max(abs(local) - 1.0, 0.0) * asfloat(s.halfAndMask.xyz);
+        const float d2 = dot(outside, outside);
+        const float radius = max(s.shape.z, 0.0);
+        const float f = saturate(sqrt(d2) / max(radius, 1e-20));
+        const float fade = d2 == 0.0 ? 1.0 : (radius > 0.0 ? 1.0 - f*f*(3.0 - 2.0*f) : 0.0);
+        const float w = saturate(s.shape.y) * fade;
+        if (w > 0.0)
+        {
+            weight = w;
+            return s.vol.xy;
+        }
+    }
+    return base;
+}
+
 PSOut mainPS(PSIn IN)
 {
     PSOut OUT;
@@ -495,10 +570,20 @@ PSOut mainPS(PSIn IN)
     if (volumeGiOn)
         volMask = SgGiVolumeTileMask(vp.frameUniforms, fullPxU);
 
-    // ---- Analytic env zones, PER SEGMENT (cache candidate ranges only).
+    // ---- Analytic env zones. Cull complete lists per ray, otherwise use the tile cache.
     const bool zonesLive = frame.envZoneCount > 0u
         && (frame.envZoneFlags & 1u) != 0u;
     EnvZoneMarchCache zoneCache = (EnvZoneMarchCache)0;
+
+    const bool completeList = zonesLive && (frame.envZoneFlags & 4u) != 0u
+        && frame.envZoneCount <= 9u;
+    uint rayCandidates = 0u;
+    float2 baseZone = float2(1.0, density);
+    if (completeList)
+    {
+        rayCandidates = FogRayCandidates(frame, camPos, rayDir * rayLen);
+        baseZone = GPU_PTR(EnvTileRecord)(frame.envZones).Get().vol.xy;
+    }
 
     // GI refresh cadence: CONFIGURABLE (the push's giRefreshDist - was
     // the hardcoded 0.75; the baked world-field/sky GI base is
@@ -565,6 +650,10 @@ PSOut mainPS(PSIn IN)
 
     float3 ambient = skyMean * giStrength;
 
+    // Affine lookup along the ray. The 2D ceiling is shared across all
+    // fog segments, including samples beyond the last shadow cascade.
+    float2 terrainUv = (camPos.xz - float2(vp.terrainStartX, vp.terrainStartZ)) * vp.terrainInvSpan;
+    float2 terrainUvStep = rayDir.xz * vp.terrainInvSpan;
     float throughput = 1.0;
     float3 scatter = float3(0.0, 0.0, 0.0);
     // The god-ray leg's visibility accumulators (fogGiDebug==3 the CSM
@@ -587,7 +676,7 @@ PSOut mainPS(PSIn IN)
         float t = s0 + jitter * segW;
         float3 wpos = camPos + rayDir * t;
 
-        // ---- Zone volumetrics, PER SEGMENT through the tile cache.
+        // ---- Zone volumetrics, exact midpoint falloff on both paths.
         float segIntensity = intensity;
         float segDensity = density;
         float fogRatio = 1.0;
@@ -596,7 +685,14 @@ PSOut mainPS(PSIn IN)
             float3 segMid = camPos + rayDir * ((s0 + s1) * 0.5);
             float zoneW = 0.0;
             EnvZoneLook zLook;
-            if (EnvZoneSegment(segMid, frame, zoneCache, zoneW, zLook))
+            if (completeList)
+            {
+                const float2 look = FogRayLook(frame, rayCandidates, segMid, baseZone, zoneW);
+                fogRatio = lerp(1.0, max(look.x, 0.0), saturate(zoneW));
+                segIntensity = intensity * fogRatio;
+                segDensity = lerp(density, max(look.y, 0.0), saturate(zoneW));
+            }
+            else if (EnvZoneSegment(segMid, frame, zoneCache, zoneW, zLook))
             {
                 EnvZoneVolumetrics(zLook, zoneW, intensity, density,
                     segIntensity, segDensity);
@@ -708,6 +804,16 @@ PSOut mainPS(PSIn IN)
                     visSum += visibility;
                     visCount += 1u;
                 }
+            }
+            if (vp.terrainShadowIndex != 0xffffffffu)
+            {
+                float ceiling = textures[vp.terrainShadowIndex].SampleLevel(
+                    samplers[vp.samplerIndex], terrainUv + t * terrainUvStep, 0).r;
+                float clearance = wpos.y - (vp.terrainBaseY + ceiling * vp.terrainRange);
+                // Combine overlapping blockers once. Extinction, ambient
+                // lighting and local lights are independent of sun visibility.
+                visibility = min(visibility, smoothstep(-vp.terrainSoftness,
+                                                       vp.terrainSoftness, clearance));
             }
             source += sunHdr * (phase * max(vp.sunScale, 0.0f)) * visibility;
         }

@@ -182,7 +182,7 @@ class ProjectRuntime {
     // ProjectScenes' constructor) if you want the reads overlapped.
     [[nodiscard]] std::shared_ptr<tour::PakBackend> OpenPak(const std::string& pakFile,
                                                             std::string& err);
-    // The pak's PAGER (the SELECTIVE lane, SMP8): the header/footer/
+    // The pak's PAGER (the SELECTIVE lane, SMPA): the header/footer/
     // TOC-only mount + page-granular reads through the async pager —
     // NO whole-image preload, ever. The registry's byte lanes use this
     // whenever a pak provider carries no adopted backend (a
@@ -197,7 +197,7 @@ class ProjectRuntime {
     // ---- THE COMPILED-PLANS GATE (fail-closed) -----------------------
     // Validates the DEPLOYED paks against the generated
     // project_plans.h constants (PlansPakCount + PlansLayoutHash):
-    // opens every manifest pak through the light SMP8 mount, folds
+    // opens every manifest pak through the light SMPA mount, folds
     // each pak's LAYOUT (the slot table + the mesh-plan join — the
     // shared engine fold; content bytes excluded), and compares. A
     // count or fold mismatch is a LOUD failure — redeploy the content
@@ -234,7 +234,7 @@ class ProjectRuntime {
     // single resolution authority this façade fronts — the record
     // table (discovered from each pak's "#ids" blob at Load), the
     // provider set (base manifest paks + the host's overrides) and
-    // BOTH byte lanes (the adopted-backend image lane + the SMP8
+    // BOTH byte lanes (the adopted-backend image lane + the SMPA
     // pager lane).
     // The per-pak backend/pager caches the façade used to own live
     // HERE now (one image + one pager per archive, on the provider).

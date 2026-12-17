@@ -640,18 +640,13 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
 
     tour::World* world = fc.world;
     const smvk::LogicalImageViewHandle depthView = fc.depthView;
-    // SSSR-style thin G-buffer (see gbuffer.frag.hlsl): on when wanted AND
-    // the programs loaded. On temporal-split frames (fallbackOnly) the
-    // G-buffer Loads last frame's values — the seed pass draws the
-    // filterable majority without a G-buffer FS, and static normals never
-    // change (dynamic surfaces read one frame stale, invisible under the
-    // temporal SSR blend); on full-prepass frames it Clears (fresh
-    // coverage: the prepass draws every visible opaque surface).
+    // A terrain or GPU Scene prepass may already own the current frame's
+    // receiver data. Load both layers so only nearer mesh fragments replace it.
     const bool gbufferOn = fc.ssrGbufferWanted && gbufferProgram.shaderCount == 2 &&
                            gbufferMaskedProgram.shaderCount == 2 && !fc.gbufferView.empty();
     const smvk::LogicalImageViewHandle gbufferView =
         gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{};
-    const smvk::AttachmentLoadOp gbufferLoad = (fallbackOnly || fc.gpuSceneDepthPrimed)
+    const smvk::AttachmentLoadOp gbufferLoad = (fallbackOnly || fc.GbufferPrimed())
                                                    ? smvk::AttachmentLoadOp::Load
                                                    : smvk::AttachmentLoadOp::Clear;
 
@@ -756,9 +751,9 @@ bool ForwardPlusRenderer::AppendGpuScenePrepass(smvk::FrameContext& base,
             : ((fc.seedDepthPrimed || fc.gpuSceneDepthPrimed) ? smvk::AttachmentLoadOp::Load
                                                               : smvk::AttachmentLoadOp::Clear),
         gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{},
-        fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
+        fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
         gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
-        fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear);
+        fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear);
     if (commandCount > 0) {
         smvk::BufferSyncRequest indirectRead{};
         indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
@@ -767,6 +762,8 @@ bool ForwardPlusRenderer::AppendGpuScenePrepass(smvk::FrameContext& base,
         smvk::BufferSyncRequest workRead{};
         workRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         workRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+        if (!fc.gpuSceneExpandedInstances.empty())
+            pass.AddBufferHint(fc.gpuSceneExpandedInstances, workRead);
         pass.AddBufferHint(workLogical, workRead);
     }
     const IRenderer::PushConstants scenePush = fc.pc;
@@ -833,13 +830,14 @@ bool ForwardPlusRenderer::AppendGpuSceneCompactPrepass(
         hizOccluder ? fc.hizDepthView : fc.depthView,
         {fc.extent.width, fc.extent.height},
         hizOccluder ? "GpuSceneMeshletHizSeed" : "GpuSceneDepth",
-        hizOccluder ? smvk::AttachmentLoadOp::Clear
-                    : (fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load
-                                              : smvk::AttachmentLoadOp::Clear),
+        hizOccluder
+            ? smvk::AttachmentLoadOp::Clear
+            : ((fc.seedDepthPrimed || fc.gpuSceneDepthPrimed) ? smvk::AttachmentLoadOp::Load
+                                                              : smvk::AttachmentLoadOp::Clear),
         gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{},
-        fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
+        fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
         gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
-        fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear);
+        fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear);
     {
         smvk::BufferSyncRequest indirectRead{};
         indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
@@ -914,14 +912,17 @@ bool ForwardPlusRenderer::AppendGpuSceneTaskPrepass(smvk::FrameContext& base,
     if (!fp->Valid())
         return false;
     const auto depthTarget = hizOccluder ? fc.hizDepthView : fc.depthView;
-    const auto load = !hizOccluder && fc.gpuSceneDepthPrimed ? smvk::AttachmentLoadOp::Load
-                                                             : smvk::AttachmentLoadOp::Clear;
+    const auto depthLoad = !hizOccluder && (fc.seedDepthPrimed || fc.gpuSceneDepthPrimed)
+                               ? smvk::AttachmentLoadOp::Load
+                               : smvk::AttachmentLoadOp::Clear;
+    const auto load = !hizOccluder && fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load
+                                                         : smvk::AttachmentLoadOp::Clear;
     auto& pass =
         fp->AddDepthPrepass(rg,
                             depthTarget,
                             {fc.extent.width, fc.extent.height},
                             hizOccluder ? "GpuSceneTaskTemporalSeed" : "GpuSceneTaskMeshDepth",
-                            load,
+                            depthLoad,
                             gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{},
                             load,
                             gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},

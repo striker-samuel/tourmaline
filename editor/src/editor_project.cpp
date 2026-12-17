@@ -251,7 +251,7 @@ bool EditorApp::OpenProject(const std::string& dir) {
     UpdateWindowTitle();
     ArmProjectWatcher();
     Log("Project open: '" + m_projectName + "' (" + m_projectRoot +
-        ") — artifact\ cache\ and\ cooks\ live\ here\ now.");
+        ") — artifact cache and cooked assets are stored here.");
     return true;
 }
 

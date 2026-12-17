@@ -160,13 +160,15 @@ RunConfig RunConfig::Parse() {
             c.texstreamMipBias = 0.0f;
         }
     }
+    c.gpuSceneVisibilityProd = ToInt(Get("TOURMALINE_GPU_SCENE_VISIBILITY_PROD"), 0) == 1;
+    c.gpuSceneVisibility =
+        c.gpuSceneVisibilityProd || ToInt(Get("TOURMALINE_GPU_SCENE_VISIBILITY"), 0) == 1;
     if ((v = Get("TOURMALINE_CULL_DUMP")) != nullptr) {
         c.cullDump = ToInt(v, -1);
         if (c.cullDump < 2) {
             std::fprintf(stderr,
                          "[RunConfig] bad TOURMALINE_CULL_DUMP "
-                         "(want a frame >= 2; the verdict readback accepts one "
-                         "flight of staleness): %s\n",
+                         "(want a frame >= 2): %s\n",
                          v);
             c.cullDump = -1;
         }
@@ -617,6 +619,29 @@ RunConfig RunConfig::Parse() {
         c.iblKilled = std::atoi(v) == 0;
 
     // Geometry / culling (WorldRenderer.cpp:800..848, :909; gfx_types.cpp).
+    const auto nonnegative = [](const char* key) {
+        const char* text = Get(key);
+        if (!text)
+            return 0.0f;
+        const auto raw = Trimmed(text);
+        float value = 0.0f;
+        const auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), value);
+        if (error == std::errc{} && end == raw.data() + raw.size() && std::isfinite(value) &&
+            value >= 0.0f)
+            return value;
+        std::fprintf(stderr, "[RunConfig] bad %s: %s\n", key, text);
+        return 0.0f;
+    };
+    c.shadowMinCasterTexels = nonnegative("TOURMALINE_SHADOW_MIN_CASTER_TEXELS");
+    c.gpuSceneMinPixels = nonnegative("TOURMALINE_GPU_SCENE_MIN_PIXELS");
+    if ((v = Get("TOURMALINE_SHADOW_RECEIVER_CULL")) != nullptr) {
+        bool on = false;
+        if (IsOnOff(Trimmed(v), on))
+            c.shadowReceiverCull = on;
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SHADOW_RECEIVER_CULL: %s\n", v);
+    }
+    c.shadowFarLodScale = std::max(1.0f, nonnegative("TOURMALINE_SHADOW_FAR_LOD_SCALE"));
     if ((v = Get("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES")) != nullptr) {
         bool on = false;
         if (IsOnOff(Trimmed(v), on))
@@ -637,6 +662,7 @@ RunConfig RunConfig::Parse() {
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DETAIL_RADIUS (metres): %s\n", v);
     }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
+    c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
     if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
@@ -795,6 +821,14 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " LIGHTMAP=%s", onOffStr(*lightmap));
     if (probePremix)
         std::fprintf(stderr, " PROBE_PREMIX=%s", onOffStr(*probePremix));
+    if (gpuSceneMinPixels > 0.0f)
+        std::fprintf(stderr, " GPU_SCENE_MIN_PIXELS=%g", gpuSceneMinPixels);
+    if (!shadowReceiverCull)
+        std::fprintf(stderr, " SHADOW_RECEIVER_CULL=0");
+    if (shadowFarLodScale > 1.0f)
+        std::fprintf(stderr, " SHADOW_FAR_LOD_SCALE=%g", shadowFarLodScale);
+    if (shadowMinCasterTexels > 0.0f)
+        std::fprintf(stderr, " SHADOW_MIN_CASTER_TEXELS=%g", shadowMinCasterTexels);
     if (shadowCpuCascadeLeaves)
         std::fprintf(stderr, " SHADOW_CPU_CASCADE_LEAVES=%s", onOffStr(*shadowCpuCascadeLeaves));
     if (contactShadows)
@@ -907,9 +941,16 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CUBEMAP",
         "TOURMALINE_HIZ",
         "TOURMALINE_SHADOW_CPU_CASCADE_LEAVES",
+        "TOURMALINE_MOTION_DEPTH_STATIC",
+        "TOURMALINE_SHADOW_CASTERS_DIAG",
+        "TOURMALINE_SHADOW_RECEIVER_CULL",
+        "TOURMALINE_SHADOW_FAR_LOD_SCALE",
+        "TOURMALINE_SHADOW_MIN_CASTER_TEXELS",
+        "TOURMALINE_GPU_SCENE_MIN_PIXELS",
         "TOURMALINE_LOD",
         "TOURMALINE_DETAIL_RADIUS",
         "TOURMALINE_BISTRO_LIVE_DETAIL",
+        "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
         "TOURMALINE_BISTRO_TERRAIN_ZONES",
@@ -1037,6 +1078,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_MEM_THREAD_SLOTS",
         "TOURMALINE_BENCH_CPU_LIMIT",
         "TOURMALINE_BENCH_VRAM_MB",
+        "TOURMALINE_MEM_GEOMETRY_MB",
+        "TOURMALINE_MEM_TEXTURE_MB",
         "TOURMALINE_MEM_STATIC_VERTEX_MB",
         "TOURMALINE_MEM_STATIC_INDEX_MB",
         "TOURMALINE_MEM_STATIC_LIGHTMAP_MB",
@@ -1058,6 +1101,13 @@ void RunConfig::WarnUnknown() {
         // heap dump) - one-shot static latches read directly at their
         // sites, documented diagnostic knobs rather than RunConfig state.
         "TOURMALINE_GPU_SCENE_RASTER",
+        "TOURMALINE_GPU_SCENE_VISIBILITY",
+        "TOURMALINE_GPU_SCENE_VISIBILITY_PROD",
+        "TOURMALINE_GRID_DIAG",
+        "TOURMALINE_DOF",
+        "TOURMALINE_CASCADE_MAX_DISTANCE",
+        "TOURMALINE_CUBEMAP_BUDGET",
+        "TOURMALINE_CAM_TOUR",
         "TOURMALINE_GPU_SCENE_TEMPORAL",
         "TOURMALINE_GPU_SCENE_VALIDATE",
         "TOURMALINE_TASK_NO_CONE",

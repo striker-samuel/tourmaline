@@ -125,6 +125,25 @@ void TestCliParse() {
           "cli.pak.required-value");
     Check(ParseOk({"App", "--pak=y.pak", "--scene-index=3"}, opts) && opts.sceneIndex == 3,
           "cli.scene-index.equals-form");
+    Check(ParseOk(
+              {"App", "--pak", "x.pak", "--geometry-budget-mb", "3072", "--texture-budget-mb=2048"},
+              opts) &&
+              opts.geometryBudgetMb == 3072 && opts.textureBudgetMb == 2048,
+          "cli.gpu-budgets");
+    Check(ParseOk(
+              {"App", "--pak", "x.pak", "--geometry-budget-mb=6144", "--texture-budget-mb", "512"},
+              opts) &&
+              opts.geometryBudgetMb == 6144 && opts.textureBudgetMb == 512,
+          "cli.gpu-budgets-equals");
+    for (const char* bad : {"--geometry-budget-mb=0",
+                            "--geometry-budget-mb=6145",
+                            "--texture-budget-mb=512oops",
+                            "--texture-budget-mb=-1",
+                            "--texture-budget-mb=65537",
+                            "--texture-budget-mb"}) {
+        int ec = 0;
+        Check(ParseFails({"App", "--pak", "x.pak", bad}, ec) && ec != 0, "cli.bad-gpu-budget");
+    }
     // The required-flag gate: no --pak, no run.
     {
         int ec = 0;

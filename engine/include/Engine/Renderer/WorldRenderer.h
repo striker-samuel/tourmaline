@@ -36,6 +36,7 @@
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_map_view.h>
 #include <Engine/Camera/camera.h>
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bc6h.h>
@@ -1094,7 +1095,7 @@ struct FrameUniforms {
     // above stays put when this grows. ----
     uint64_t envZones = 0;          // 1672 EnvTileRecord array BDA (raw)
     uint32_t envZoneCount = 0;      // 1680 live records (incl. base)
-    uint32_t envZoneFlags = 0;      // 1684 bit0 = tiles live, bit1 = zone fog authored
+    uint32_t envZoneFlags = 0;      // 1684 bit0 tiles, bit1 fog, bit2 complete finite fog list
     float envTileMinX = 0.0f;       // 1688 tile-grid min corner X (m)
     float envTileMinZ = 0.0f;       // 1692 min corner Z
     uint32_t envTileDimX = 0;       // 1696 tiles per axis (64 m each)
@@ -1769,10 +1770,7 @@ class WorldRenderer : public IRenderer {
     // overlay is destroyed. Descriptor IDs cannot survive an attach cycle.
     void ReleaseUiPreviewBindings() {
         DropTexDebugSelection();
-        if (m_worldMapHeightId != 0 && m_uiTextureService.retire)
-            m_uiTextureService.retire(m_worldMapHeightId);
-        m_worldMapHeightId = 0;
-        m_worldMapHeightTex = {};
+        m_map = {};
     }
     // Called by the host UI service between NewFrame and AddPass.
     void DrawSettingsUi(const DebugUiFrame& frame) {
@@ -2641,10 +2639,7 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::ShaderProgram, 4> m_gpuSceneMeshletPrograms{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuScenePsoScanModule{};
     smvk::ShaderProgram m_gpuScenePsoScanProgram{};
-    // P1 flat GPU multi-view leaf visibility (classify -> compact -> fused).
-    // Validation-only until the safe-overflow policy and downstream
-    // fused-verdict consumption are wired; the CPU coarse selector stays
-    // authoritative for production draws.
+    // Flat multi-view visibility supports both validation and production.
     tour::gpu_scene::GpuVisibilityRuntime m_gpuVisibilityRuntime;
     std::array<smvk::Holder<smvk::ShaderModuleHandle>, 3> m_gpuVisibilityModules{};
     std::array<smvk::ShaderProgram, 3> m_gpuVisibilityPrograms{};
@@ -2652,33 +2647,20 @@ class WorldRenderer : public IRenderer {
     // verdicts, feeding the existing compact/work/raster chain (production).
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuVisibilityExpandModule{};
     smvk::ShaderProgram m_gpuVisibilityExpandProgram{};
-    // Hierarchical (sub-hierarchy) instancing chain: placement cull -> prefix
-    // scan -> expansion -> direct instance cull, materializing the shared
-    // range's synthetic instances for the work/raster stages.
-    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyCullModule{};
-    smvk::ShaderProgram m_hierarchyCullProgram{};
-    smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyPrefixModule{};
-    smvk::ShaderProgram m_hierarchyPrefixProgram{};
+    // CPU placement selection is reused after upload. GPU scratch is per flight.
+    tour::gpu_scene::HierarchySelection m_hierarchySelection{};
+    bool m_hierarchyOverflowWarned = false;
+    bool m_hierarchyFallbackWarned = false;
     smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyExpandModule{};
     smvk::ShaderProgram m_hierarchyExpandProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_hierarchyInstanceCullModule{};
     smvk::ShaderProgram m_hierarchyInstanceCullProgram{};
-    // Transient buffers for the hierarchy expansion (placement counts, prefix
-    // offsets, and the expanded synthetic instances), lazily allocated per
-    // frame and grown to the current placement/stride counts.
-    smvk::Holder<smvk::BufferHandle> m_hierarchyCountsBuffer{};
-    uint32_t m_hierarchyCountsCapacity = 0;
-    smvk::Holder<smvk::BufferHandle> m_hierarchyOffsetsBuffer{};
-    uint32_t m_hierarchyOffsetsCapacity = 0;
-    smvk::Holder<smvk::BufferHandle> m_hierarchyExpandedBuffer{};
-    uint32_t m_hierarchyExpandedCapacity = 0;
-    smvk::Holder<smvk::BufferHandle> m_hierarchyVerdictBuffer{};
-    uint32_t m_hierarchyVerdictCapacity = 0;
-    uint32_t m_hierarchyPlacementCount = 0;
-    uint32_t m_hierarchyMaxStride = 0;
-    uint32_t m_hierarchyFlatCount = 0;    // placementCount * maxStride (synthetic rows)
-    uint32_t m_hierarchyNonCellCount = 0; // flat non-cell rows copied into the expanded buffer
-    smvk::Holder<smvk::BufferHandle> m_hierarchyViewBuffer{};
+    struct HierarchyScratch {
+        smvk::Holder<smvk::BufferHandle> ranges, expanded, view;
+        smvk::LogicalBufferHandle expandedLogical{}, rangesLogical{};
+        size_t rangesCapacity = 0, expandedCapacity = 0;
+    };
+    std::array<HierarchyScratch, smvk::limits::MaxFramesInFlight> m_hierarchyScratch{};
     uint64_t m_hierarchyExpandedBda = 0;   // per-frame BDA of the expanded instance buffer
     uint32_t m_hierarchyExpandedCount = 0; // per-frame row count of the expanded buffer
     bool m_hierarchyRenderActive = false;  // this frame runs the hierarchy production path
@@ -2855,17 +2837,16 @@ class WorldRenderer : public IRenderer {
     uint32_t m_prevGpuSceneTransformCount = 0;
     tour::gpu_scene::RasterViewData m_prevGpuSceneViewData{};
     bool m_prevGpuSceneViewValid = false;
-    // P0 depth-reconstructed camera-motion seed (docs/hybrid_motion_vectors.md):
-    // a fullscreen motion_camera.frag.hlsl pass replaces the geometry-replay
-    // RecordMotion when the scene is provably static. Opt-in (debug) until
-    // parity gates pass; the legacy motion path stays the fallback.
+    // Terrain seeds camera motion from opaque depth before mesh replay.
+    // Only the opt-in static shortcut can replace replay altogether.
+    // See docs/hybrid_motion_vectors.md.
     smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraVsModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_motionCameraPsModule{};
     smvk::ShaderProgram m_motionCameraProgram{};
     uint64_t m_prevGpuSceneTopologyRevision = ~uint64_t(0);
     // True when the GPU-scene sync reconciled any instance this frame (a
     // transform/material/userdata change). Gates the depth-reconstructed
-    // motion seed: any instance change forces the geometry-replay fallback.
+    // static shortcut. Changed instances still require geometry replay.
     bool m_gpuSceneAnyInstanceChanged = false;
     // The validation-only verdict target is a BDA write. Register its
     // per-flight physical buffer with the rendergraph so compute writes are
@@ -4280,6 +4261,7 @@ class WorldRenderer : public IRenderer {
         tour::gpu_scene::RasterVsPush vs{};
         uint32_t capacity = 0;
         smvk::LogicalBufferHandle indirectLogical{}, workLogical{}, viewLogical{};
+        smvk::LogicalBufferHandle expandedLogical{};
     };
     void RecordGpuCascade(smvk::CommandBuffer& cmd,
                           const IRenderer::PushConstants& scenePC,
@@ -4315,6 +4297,7 @@ class WorldRenderer : public IRenderer {
                                    const smvk::FrameContext&,
                                    const smvk::PassData&);
     struct MotionFrame {
+        bool cameraSeeded = false;
         IRenderer::PushConstants motionPC{};
         bool gpuSceneMotionActive = false;
         tour::gpu_scene::TaskMeshGpuPush taskMeshPush{};
@@ -4726,6 +4709,11 @@ class WorldRenderer : public IRenderer {
     // Headless A/B helpers: auto-capture at a fixed frame (env
     // TOURMALINE_CAPTURE=<n>; -1 = off) keyed on the render-frame counter.
     int m_captureAtFrame = -1;
+    struct CullDumpRequest {
+        uint32_t flight = UINT32_MAX;
+        uint32_t count = 0;
+        const char* path = nullptr;
+    } m_cullDump;
     uint64_t m_frameCounter = 0;
     // ---- Debug culling freeze: hold the filter's (view, eye) + HZB while
     // the render camera moves freely, so culling decisions stay put and
@@ -6031,13 +6019,13 @@ class WorldRenderer : public IRenderer {
     // m_passes.skydome stays the pipeline-shape switch.
     bool m_skyEnabled = true;
     smvk::Skydome m_skydome{};
-    // Tiled terrain heightfield (baked G-blocks from the world's TerrainSource;
-    // see Rendergraph/terrain.h): 256 m blocks x 4 LODs rendered in the
-    // Main pass right after the sky. m_passes.terrain is the pipeline
-    // shape switch; m_terrainEnabled is the debug visibility toggle (like
-    // the skydome's K). OFF by default (m_passes.terrain=false).
+    // Camera selection is shared by the 1x prepass, GPU Scene occluders
+    // and Main. The mirrored camera selects its own terrain geometry.
+    // m_passes.terrain controls pipeline shape and m_terrainEnabled
+    // controls debug visibility.
     bool m_terrainEnabled = true;
     smvk::terrain::TerrainField m_terrain{};
+    tour::TerrainGeometry m_terrainGeometry{};
     // Heightfield shadow mode/steps for the terrain frag tail (RunConfig
     // snapshot at Configure: TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
     int m_terrainHfShadow = 2;
@@ -6096,20 +6084,12 @@ class WorldRenderer : public IRenderer {
     // RefreshGpuMemoryStats / GpuMemoryHeap). No owned GPU state; pure
     // read of m_gpuMemHeaps.
     bool m_vramWindow = false; // Ctrl+M opens/closes
-    // World Map window (C): floating top-down orthographic canvas over
-    // the world XZ extent (north = -Z up). Background = the terrain
-    // heightfield downsampled to a 256px preview when a terrain field
-    // is loaded, else an empty grid. Overlays (each toggleable):
-    // env-volume OBB footprints (+/-inf face arrows, priority colors),
-    // GI volumes, GI + cubemap probes, lights/decals, camera wedge.
-    // LATER layers slot in as one bool + one draw block each (shadow
-    // cascade boxes, terrain LOD heat, env zone weights).
-    bool m_worldMapWindow = false; // C opens/closes
-    bool m_worldMapEnvVolumes = true;
+    // Shared XZ canvas plus the runtime-only diagnostic layers.
+    worldmap::State m_map;
+    bool m_worldMapWindow = false;
     bool m_worldMapGiVolumes = true;
     bool m_worldMapProbes = true;
     bool m_worldMapLights = true;
-    bool m_worldMapCamera = true;
     // WorldFields layer (Engine/WorldFields): the fog field's clipmap
     // windows + resident/in-flight brick footprints per LOD, and a fog
     // DENSITY heat overlay sampled from the procedural reference at the
@@ -6127,16 +6107,7 @@ class WorldRenderer : public IRenderer {
     bool m_worldMapSceneTiles = false;
     // Per-draw collection scratch (the WorldFields debug API, reused).
     std::vector<worldfields::WorldFieldSystem::WorldFieldDebugBrick> m_worldMapBrickScratch;
-    glm::vec2 m_worldMapCenter{0.0f, 0.0f}; // world XZ, canvas center
-    float m_worldMapScale = 0.0f;           // px per meter; <= 0 = fit on next draw
-    // Heightmap preview (built lazily from the baked terrain's CPU
-    // heightfield; destroyed when the terrain goes away).
-    smvk::Holder<smvk::TextureHandle> m_worldMapHeightTex{};
-    uint64_t m_worldMapHeightId = 0;
-    uint32_t m_worldMapSampler = UINT32_MAX; // preview sampler (clamp/linear, created once)
     void DrawWorldMapWindow();
-    void BuildWorldMapHeight();
-    void DropWorldMapHeight();
     smvk::TextureHandle m_texDebugSelected{}; // empty = none selected
     uint64_t m_texDebugPreview = 0;           // 2D: the overlay's user-texture binding (0 = none)
     // Cubemap selection: 6 per-face 2D views (Holder = auto-destroy on
@@ -6198,6 +6169,8 @@ class WorldRenderer : public IRenderer {
     bool m_geometryStreamingActive = false;
     tour::GeometryStreamer m_geometryStreamer{};
     tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
+    size_t m_textureWarmCursor = 0;
+    uint32_t WarmViewTextures(smvk::Extent2D extent, uint64_t residentBytes, uint32_t streamFrame);
     // ---- Async readback ticket (exposure histogram + deferred-shadow
     // counters) ----
     // Submit + non-blocking poll each tick: the render thread NEVER waits

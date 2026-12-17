@@ -307,6 +307,20 @@ void CheckRasterPsoBins() {
         }
         CHECK(admitted == 1u);
     }
+    constexpr uint32_t shadowBins[] = {0, 0, 1, 2, 0, 0, 1, 2};
+    static_assert(kShadowPipelineClassCount == 3u);
+    for (uint32_t cls = 0; cls < kRasterPipelineClassCount; ++cls) {
+        for (uint32_t bin = 0; bin < kShadowPipelineClassCount; ++bin) {
+            const auto cmd = MakeRasterBinnedCommand(geometry, slots[cls], cls, bin, true);
+            if (bin == shadowBins[cls]) {
+                CHECK(cmd.instanceCount == 1u && cmd.firstInstance == slots[cls]);
+                CHECK(cmd.indexCount == 36u && cmd.firstIndex == 72u && cmd.vertexOffset == -5);
+            } else {
+                CHECK(cmd.instanceCount == 0u && cmd.indexCount == 0u);
+            }
+        }
+    }
+    CHECK(MakeRasterBinnedCommand(geometry, 15u, 8u, 0u, true).instanceCount == 0u);
     // An out-of-range raster class (>= 8) yields an empty command.
     CHECK(MakeRasterBinnedCommand(geometry, 15u, 8u, 0u).instanceCount == 0u);
     CHECK(MakeRasterBinnedCommand(IndexedGeometry{}, 12u, 2u, 2u).instanceCount == 0u);
@@ -410,16 +424,28 @@ void CheckLegacyRebasing() {
     CHECK(verdict.value.x == InvalidIndex && verdict.value.z == 0);
 }
 void CheckOrthographicShadowTexelScale() {
+    CHECK(ShadowLodBudget(4, 1, 3, 4) == 4);
+    CHECK(ShadowLodBudget(4, 4, 0, 4) == 4);
+    CHECK(ShadowLodBudget(4, 4, 1, 4) > 4 && ShadowLodBudget(4, 4, 1, 4) < 8);
+    CHECK(ShadowLodBudget(4, 4, 3, 4) == 16);
+    CHECK(ShadowLodBudget(4, 4, 0, 1) == 4);
+    CHECK(ShadowLodBudget(4, NAN, 2, 4) == 4);
     glm::mat4 vp(1.0f);
     vp[0][0] = 0.02f;  // 100 world units across
     vp[1][1] = -0.01f; // 200 world units vertically, flipped Y
     const float scale = OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u);
     CHECK(std::abs(scale - 20.48f) < 0.001f);
+    CHECK(ShadowMinCasterRadius(vp, 2048u, 2048u, 0.0f) == 0.0f);
+    CHECK(ShadowMinCasterRadius(vp, 0u, 2048u, 4.0f) == 0.0f);
+    CHECK(std::abs(ShadowMinCasterRadius(vp, 2048u, 2048u, 4.0f) - 2.0f / scale) < 1e-6f);
+    CHECK(std::abs(ShadowMinCasterRadius(vp, 1024u, 1024u, 4.0f) - 4.0f / scale) < 1e-6f);
     CHECK(std::abs(OrthographicTexelsPerWorldUnit(vp, 1024u, 2048u) - 10.24f) < 0.001f);
     CHECK(OrthographicTexelsPerWorldUnit(vp, 0u, 2048u) == 0.0f);
     vp[1][0] = 0.01f; // shear: conservative bound must exceed row norm
     CHECK(OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u) > scale);
+    CHECK(ShadowMinCasterRadius(vp, 2048u, 2048u, 4.0f) < 2.0f / scale);
     vp[2][3] = 1.0f; // perspective is deliberately unsupported
+    CHECK(ShadowMinCasterRadius(vp, 2048u, 2048u, 4.0f) == 0.0f);
     CHECK(OrthographicTexelsPerWorldUnit(vp, 2048u, 2048u) == 0.0f);
     vp[2][3] = 0.0f;
     vp[0][0] = std::numeric_limits<float>::quiet_NaN();

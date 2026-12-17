@@ -1,4 +1,4 @@
-"""Guard the indexed temporal shaders against PSO-bin ABI drift."""
+"""Guard GPU Scene geometry and indexed temporal PSO-bin capacities."""
 import pathlib
 import re
 import unittest
@@ -7,11 +7,55 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IndexedTemporalBinContract(unittest.TestCase):
+    def test_geometry_capacity_matches_host_across_draw_paths(self):
+        raster = (ROOT / "engine/include/Engine/Renderer/gpu_scene_raster.h").read_text(
+            encoding="utf-8"
+        )
+        capacity = int(re.search(r"kMaxRasterDrawGroups\s*=\s*(\d+)", raster).group(1))
+        shaders = ROOT / "engine/shaders"
+        limits = (shaders / "gpu_scene_geometry_limits.hlsli").read_text(encoding="utf-8")
+        self.assertEqual(int(re.search(r"#define GS_MAX_GEO (\d+)u", limits).group(1)), capacity)
+        # A transient alias and its persistent slot can independently exceed
+        # 16 bits. Count, scatter and command generation must agree.
+        for suffix in (
+            "raster_drawbuild.cs.hlsl",
+            "raster_work_drawbuild.cs.hlsl",
+            "meshlet_candidate_count.cs.hlsl",
+            "meshlet_candidate_scatter.cs.hlsl",
+            "pso_prefix_count.cs.hlsl",
+            "pso_prefix_scatter.cs.hlsl",
+            "task_group_count.cs.hlsl",
+            "task_group_append.cs.hlsl",
+            "task_group_scatter.cs.hlsl",
+            "task_mesh.hlsli",
+        ):
+            with self.subTest(shader=suffix):
+                source = (shaders / f"gpu_scene_{suffix}").read_text(encoding="utf-8")
+                self.assertIn("[GS_MAX_GEO]", source)
+                self.assertNotRegex(source, r"#define\s+GS_MAX_GEO\b")
+
+    def test_directional_shadow_bins_match_host(self):
+        raster = (ROOT / "engine/include/Engine/Renderer/gpu_scene_raster.h").read_text(
+            encoding="utf-8"
+        )
+        shader = (ROOT / "engine/shaders/gpu_scene_raster_work_drawbuild.cs.hlsl").read_text(
+            encoding="utf-8"
+        )
+        classes = [
+            int(re.search(rf"k{path}PipelineClassCount\s*=\s*(\d+)", raster).group(1))
+            for path in ("Shadow", "Raster")
+        ]
+        bins = re.search(r"bins\s*=\s*shadow\s*\?\s*(\d+)u\s*:\s*(\d+)u", shader)
+        self.assertIsNotNone(bins)
+        self.assertEqual(list(map(int, bins.groups())), classes)
+
     def test_command_capacity_matches_raster_classes(self):
         raster = (ROOT / "engine/include/Engine/Renderer/gpu_scene_raster.h").read_text(
             encoding="utf-8"
         )
         count = int(re.search(r"kRasterPipelineClassCount\s*=\s*(\d+)", raster).group(1))
+        threads = int(re.search(r"kRasterCommandThreads\s*=\s*(\d+)", raster).group(1))
+        self.assertLessEqual((count * 1048576 + threads - 1) // threads, 65535)
         for name in (
             "gpu_scene_raster_work_drawbuild.cs.hlsl",
             "gpu_scene_raster_seed.cs.hlsl",
@@ -26,3 +70,8 @@ class IndexedTemporalBinContract(unittest.TestCase):
                 )
                 self.assertIsNotNone(match)
                 self.assertEqual(int(match.group(1)), count)
+                self.assertIn(f"[numthreads({threads}, 1, 1)]", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -31,18 +31,6 @@ namespace tour {
 // fully qualified instead.
 using namespace ::smvk;
 
-// 2D dispatch flattened in the corresponding HLSL entrypoints.
-static void DispatchDrawGroups(CommandBuffer& cmd, uint32_t groups) {
-    DispatchGrid grid{};
-    if (!PlanDispatchGrid(groups, grid)) {
-        std::fprintf(
-            stderr, "[GfxFilter] FATAL: dispatch requires too many workgroups (%u)\n", groups);
-        std::abort();
-    }
-    if (grid.x != 0)
-        cmd.Dispatch(grid.x, grid.y, 1);
-}
-
 // TMP-PROBE: list-mechanism breakdown for the traversal investigation.
 // Accumulates per-scope ms, prints averages every 240 BeginViews.
 // Remove once the optimization lands.
@@ -330,8 +318,8 @@ bool EnsureShaders(State& s, ResourceManager& ctx, const char* csPath) {
         return true;
     try {
         if (s.filterModule.empty())
-            s.filterModule = ctx.CreateShaderModule(
-                tour::Read(csPath ? csPath : kGfxFilterCsPath), "gfxFilterCS");
+            s.filterModule = ctx.CreateShaderModule(tour::Read(csPath ? csPath : kGfxFilterCsPath),
+                                                    "gfxFilterCS");
     } catch (...) {
         return false;
     }
@@ -370,8 +358,8 @@ bool EnsureSkinBounds(State& s, ResourceManager& ctx, RenderGraph& rg) {
     if (s.skinBoundsProgram.shaderCount == 0 || s.skinBoundsModule.empty()) {
         try {
             if (s.skinBoundsModule.empty())
-                s.skinBoundsModule = ctx.CreateShaderModule(
-                    tour::Read(kGfxSkinBoundsCsPath), "gfxSkinBoundsCS");
+                s.skinBoundsModule =
+                    ctx.CreateShaderModule(tour::Read(kGfxSkinBoundsCsPath), "gfxSkinBoundsCS");
         } catch (...) {
             return false;
         }
@@ -422,8 +410,8 @@ bool EnsureHizShaders(State& s, ResourceManager& ctx, const char* csPath) {
         return true;
     try {
         if (s.hizModule.empty())
-            s.hizModule = ctx.CreateShaderModule(tour::Read(csPath ? csPath : kHizCsPath),
-                                                 "hizBuildCS");
+            s.hizModule =
+                ctx.CreateShaderModule(tour::Read(csPath ? csPath : kHizCsPath), "hizBuildCS");
     } catch (...) {
         return false;
     }
@@ -444,8 +432,8 @@ bool EnsureHizSpdShaders(State& s, ResourceManager& ctx, const char* csPath) {
         return true;
     try {
         if (s.hizSpdModule.empty())
-            s.hizSpdModule = ctx.CreateShaderModule(
-                tour::Read(csPath ? csPath : kHizSpdCsPath), "hizSpdBuildCS");
+            s.hizSpdModule = ctx.CreateShaderModule(tour::Read(csPath ? csPath : kHizSpdCsPath),
+                                                    "hizSpdBuildCS");
     } catch (...) {
         return false;
     }
@@ -697,8 +685,8 @@ RenderPass& AddHizPass(State& s,
     SMVK_PROFILE_TAG("mip", dstMip);
     SMVK_PROFILE_TAG("mipCount", hz.mipCount);
 
-    RenderPass& pass = tour::AddHizMipPass(
-        rg, hz, dstMip, depthLogical, passName ? passName : "GfxHiz");
+    RenderPass& pass =
+        tour::AddHizMipPass(rg, hz, dstMip, depthLogical, passName ? passName : "GfxHiz");
 
     // DEBUG: Log HZB pass creation
     static uint64_t s_hizPassCount = 0;

@@ -20,11 +20,6 @@ float TerrainSunVisibility(float3 P, float3 N, float3 L, float2 pixel)
         pcT.numCascades, pcT.frameUniforms.Get().view, pcT.cascadeBuffer);
 }
 
-float TerrainHeight01(uint slot, float2 uv)
-{
-    return textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], uv, 0).r;
-}
-
 // Conservative upper bound over a segment, including the neighbours used
 // by bilinear filtering. Select the smallest packed level for which the
 // segment spans at most two cells on either axis. Offsets mirror

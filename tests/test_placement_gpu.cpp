@@ -1441,6 +1441,58 @@ int main() {
         // Nonzero firstInstance occurs for later bins (the VS contract
         // walks them via SV_InstanceID).
         Check(binsOut.offsets[1] > 0 || binsOut.offsets[2] > 0, "gpu.vis-nonzero-first-instance");
+
+        // Test the production placement shader against a one-texel pyramid.
+        // Project the whole tile strictly inside the view and away from the
+        // near plane. Sky keeps every source, a nearer ridge rejects all.
+        smvk::RenderView ortho{};
+        ortho.m_viewProjectionMatrix = glm::mat4(1.0f / 256.0f);
+        ortho.m_viewProjectionMatrix[3] = glm::vec4(0, 0, 0.5f, 1);
+        auto camera = rm.CreateBuffer(sizeof(ortho), smvk::BufferType_Storage, "hiz test camera");
+        auto depth = rm.CreateBuffer(sizeof(float), smvk::BufferType_Storage, "hiz test ridge");
+        const auto cameraL = rg.AddExternalBuffer(camera, "hiz test camera");
+        const auto depthL = rg.AddExternalBuffer(depth, "hiz test ridge");
+        rm.UploadDataToBuffer(camera,
+                              &ortho,
+                              sizeof(ortho),
+                              smvk::PipelineStageBit_Compute,
+                              smvk::AccessFlags::ShaderRead);
+        cullPush.renderViews = rm.GetBufferDeviceAddress(camera);
+        cullPush.camPos = glm::vec3(0, 100, 0);
+        cullPush.cullFlags = ::tour::kPlacementCullDiagnostic;
+        cullPush.hiz = rm.GetBufferDeviceAddress(depth);
+        cullPush.hizInfo = ::tour::PlacementHizInfo(1, 1, 1);
+        for (float z : {0.0f, 0.95f}) {
+            vis.ClearFrame(rm);
+            rm.UploadDataToBuffer(depth,
+                                  &z,
+                                  sizeof(z),
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                auto& pass =
+                    ::tour::PlacementCullPrograms::AddCullPass(g, pass2, 0, vis, {}, cameraL);
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                pass.AddBufferHint(depthL, read);
+                auto& frame = g.PassFrameData<CullFrame>(pass);
+                frame.program = &cullProgs.cullProgram;
+                frame.push = cullPush;
+                frame.groups = 4096;
+                pass.SetRecordFn(&RecordCull);
+            });
+            ::tour::PlacementBinsGpu result{};
+            Check(rm.DownloadDataFromBuffer(vis.bins, &result, sizeof(result)),
+                  "gpu.vis-hiz-readback");
+            uint32_t count = 0;
+            for (int p = 0; p < 4; ++p)
+                count += result.counts[p];
+            Check(count == (z == 0 ? n : 0) && count + result.hizRejected == n,
+                  z == 0 ? "gpu.vis-hiz-sky" : "gpu.vis-hiz-ridge");
+        }
+        rg.FreeBuffer(depthL);
+        rg.FreeBuffer(cameraL);
     }
 
     // =====================================================================

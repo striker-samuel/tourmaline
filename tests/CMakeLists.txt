@@ -650,6 +650,13 @@ set_target_properties(WorldMapTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_map_tests COMMAND WorldMapTests)
 
+# Shared runtime/editor world map. ImGui core only, no window or GPU.
+add_executable(WorldMapCanvasTests test_world_map_canvas.cpp)
+target_link_libraries(WorldMapCanvasTests PRIVATE engine)
+set_target_properties(WorldMapCanvasTests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME world_map_canvas_tests COMMAND WorldMapCanvasTests)
+
 # Level authoring page address contract: standalone, no Vulkan/engine link.
 add_executable(LevelPageAddressTests test_level_page_address.cpp)
 target_include_directories(LevelPageAddressTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/include")
@@ -1497,6 +1504,10 @@ if(Python3_FOUND)
         COMMAND ${Python3_EXECUTABLE} tools/tests/test_shader_variant_manifest.py)
     set_tests_properties(shader_variant_manifest_tests PROPERTIES
         WORKING_DIRECTORY "${TOURMALINE_SOURCE_DIR}")
+    foreach(contract IN ITEMS ddgi_contract gpu_scene_temporal_bins editor_ui_structure)
+        add_test(NAME ${contract}_tests
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/test_${contract}.py")
+    endforeach()
     add_test(NAME perf_harness_tests
         COMMAND ${Python3_EXECUTABLE} -m unittest discover
             -s ${CMAKE_SOURCE_DIR}/tools/tests

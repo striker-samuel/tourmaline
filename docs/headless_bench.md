@@ -11,6 +11,11 @@ declared, parsed, and covered by `WarnUnknown` in `engine/include/Engine/App/Run
 For spike diagnosis pass `--env TOURMALINE_HITCH_LOG=10` to the performance
 harness. Frames exceeding 10 ms inside the host draw emit `[HostHitch]`
 with acquisition, deferred frees, element work and presentation times.
+The final three values break down acquisition in milliseconds. The in-flight
+fence wait is `fence`, retired GPU query collection is `readback`, and waiting
+for the next swapchain image is `image`. Acquisition also includes resetting
+pools and beginning command recording. A long fence wait can reflect earlier
+GPU work or scheduling delays. It does not identify a particular pass.
 `[Hitch]` breaks down the renderer separately, including partition work
 and environment page publication. Both counters include warmup. The
 benchmark loop percentiles include input and game updates and exclude the

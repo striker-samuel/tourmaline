@@ -54,12 +54,14 @@ struct Push {
     // match the C++ 16-byte-aligned layout.
     uint2 _pad;
     uint4 limits; // candidates, groups, instance slots, mesh slots
-    uint4 limits2; // lod slots, submesh slots, reserved, reserved
+    uint2 limits2; // lod slots, submesh slots
+    float minDetailPixels; // Main view only, zero keeps all sizes
+    uint reserved;
     float4 lodEyeBudget; // absolute float camera xyz, pixel budget w
     float4 lodProjection; // viewport height, vertical FOV radians, enabled, orthographic texels/world (0 = perspective)
     GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
     uint statsEnabled;                  // 0 = skip the atomics
-    uint statsPad;
+    float minCasterRadius; // directional shadows only, zero keeps all sizes
 };
 GPU_PUSH(Push, pcW);
 
@@ -123,6 +125,14 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         bx * inst.value.localSphere.x + by * inst.value.localSphere.y +
         bz * inst.value.localSphere.z;
     const float radius = inst.value.localSphere.w * scale;
+    // Each cascade can reject individual small static casters after expansion
+    // or leaf selection. Unknown bounds always keep their geometry.
+    const uint forceKeep = GPU_SCENE_INSTANCE_SKINNED | GPU_SCENE_INSTANCE_FORCED_DIRECT |
+                           GPU_SCENE_INSTANCE_FORCE_LOD0 | GPU_SCENE_INSTANCE_HIGHLIGHT;
+    if (orthographic && pcW.minCasterRadius > 0.0f &&
+        (inst.value.refs.w & forceKeep) == 0u &&
+        radius > 0.0f && isfinite(radius) && radius < pcW.minCasterRadius)
+        return;
     const float distance = max(length(center) - radius, 0.0f);
     const bool useError = pcW.lodProjection.z != 0.0f &&
         pcW.lodEyeBudget.w >= 0.0f && isfinite(pcW.lodEyeBudget.w) &&
@@ -136,6 +146,13 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const float pixelsPerWorldUnit = useError ?
         (orthographic ? pcW.lodProjection.w :
          pcW.lodProjection.x / (2.0f * tan(pcW.lodProjection.y * 0.5f) * distance)) : 0.0f;
+    // Optional distance-based detail policy. Reuse the Main LOD estimate
+    // (sphere-surface distance). This is an approximation near screen edges.
+    // Shadows have an independent threshold so off-camera casters survive.
+    if (!orthographic && pcW.minDetailPixels > 0.0f && useError &&
+        (inst.value.refs.w & forceKeep) == 0u && radius > 0.0f &&
+        pixelsPerWorldUnit > 0.0f && 2.0f * radius * pixelsPerWorldUnit < pcW.minDetailPixels)
+        return;
     WorkChoice selected = choice;
     uint selectedWork = 0u;
     bool found = false;
@@ -150,8 +167,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             lod.value.submeshCount > GS_MAX_SUBMESHES ||
             lod.value.firstSubmesh >= subSlots ||
             lod.value.submeshCount > subSlots - lod.value.firstSubmesh ||
-            ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u &&
-             pcW.lodProjection.w <= 0.5f))
+            ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u && !orthographic))
             continue;
         uint workCount = 0u;
         for (uint j = 0u; j < lod.value.submeshCount; ++j) {
@@ -189,8 +205,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             if (lod.identity.y != 1u || !isfinite(lod.value.simplifyError) ||
                 lod.value.simplifyError < 0.0f ||
                 lod.value.simplifyError * scale * pixelsPerWorldUnit > pcW.lodEyeBudget.w ||
-                ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u &&
-                 pcW.lodProjection.w <= 0.5f))
+                ((lod.value.flags & GPU_SCENE_LOD_SHADOW_ONLY) != 0u && !orthographic))
                 continue;
             desiredLod = lodIndex;
             break; // finest in-budget

@@ -91,6 +91,7 @@ class Context {
         return m_renderer;
     }
     // Per-view live controls, usable without the full renderer header.
+    // For camera cuts see WarmTextureStreaming and docs/texture_warmup.md.
     [[nodiscard]] tour::WorldRendererSettings& renderSettings();
 
     // The SCENE SERVICE (ProjectScenes over the session — scene

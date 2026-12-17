@@ -61,3 +61,8 @@ struct TerrainPushBlock
 };
 
 GPU_PUSH(TerrainPushBlock, pcT);
+
+float TerrainHeight01(uint slot, float2 uv)
+{
+    return textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], uv, 0).r;
+}

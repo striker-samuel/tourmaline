@@ -89,6 +89,10 @@ inline constexpr uint32_t InstanceFlagForcedDirect = 1u << 16; // cull omits -> 
 inline constexpr uint32_t InstanceFlagForceLod0 = 1u << 17;    // LOD select clamps to finest
 inline constexpr uint32_t InstanceFlagHighlight = 1u << 18;    // debug: rasterClass override
 
+// A source prototype stays in the persistent table for mesh registration and
+// fallback. Only hierarchical expansion suppresses this copy (see its HLSL).
+inline constexpr uint32_t InstanceFlagHierarchyPrototype = 1u << 19;
+
 // Combined override mask (the "is any override set" query).
 inline constexpr uint32_t kInstanceOverrideMask =
     InstanceFlagForcedDirect | InstanceFlagForceLod0 | InstanceFlagHighlight;
@@ -170,9 +174,9 @@ struct alignas(16) HierarchyInstance {
     glm::vec4 rotate{0.0f};    // xyz Euler degrees, w reserved
     glm::vec4 scale{1.0f};     // xyz per-axis scale, w reserved
     // Conservative aggregate AABB of the shared range, in CELL-ROOT space
-    // (the space HierarchyTransform.local lives in). The placement cull
-    // transforms these 8 corners by translate/rotate/scale to get the world
-    // AABB and frustum-tests it before expanding the range.
+    // (the space HierarchyTransform.local lives in). The placement index
+    // bounds the scaled box with a sphere about the placement origin so
+    // any rotation is safe. Each leaf encloses its member spheres.
     glm::vec4 boundsMin{0.0f};
     glm::vec4 boundsMax{0.0f};
 };

@@ -171,9 +171,9 @@ void CheckBlocks(uint32_t iter, const char* op) {
     if (vs.allocationCount != wantVertexCount || vs.allocationBytes != wantVertexBytes) {
         std::snprintf(detail,
                       sizeof detail,
-                      "vertex block allocs %u (want %u), used %llu (want %llu): "
+                      "vertex block allocs %llu (want %u), used %llu (want %llu): "
                       "premature free (stats below model) or leak (above)",
-                      vs.allocationCount,
+                      static_cast<unsigned long long>(vs.allocationCount),
                       wantVertexCount,
                       (unsigned long long)vs.allocationBytes,
                       (unsigned long long)wantVertexBytes);
@@ -182,8 +182,8 @@ void CheckBlocks(uint32_t iter, const char* op) {
     if (is.allocationCount != wantIndexCount || is.allocationBytes != wantIndexBytes) {
         std::snprintf(detail,
                       sizeof detail,
-                      "index block allocs %u (want %u), used %llu (want %llu)",
-                      is.allocationCount,
+                      "index block allocs %llu (want %u), used %llu (want %llu)",
+                      static_cast<unsigned long long>(is.allocationCount),
                       wantIndexCount,
                       (unsigned long long)is.allocationBytes,
                       (unsigned long long)wantIndexBytes);
@@ -529,10 +529,7 @@ int main() {
             // for heap-exhaustion, not for empty primitives (see the
             // degenerate handling in geometry_upload.cpp, 4aed2052).
             if (hs.size() != n)
-                Fail("uploadDirect batch size",
-                     iter,
-                     op,
-                     "batch returned a short handle list");
+                Fail("uploadDirect batch size", iter, op, "batch returned a short handle list");
             for (size_t i = 0; i < n; ++i) {
                 if (srcs[i].vertexCount == 0)
                     continue; // degenerate empty mesh: valid handle, no surface
@@ -617,10 +614,10 @@ int main() {
         char d[160];
         std::snprintf(d,
                       sizeof d,
-                      "vertex %u/%llu, index %u/%llu remain after full drain",
-                      vs.allocationCount,
+                      "vertex %llu/%llu, index %llu/%llu remain after full drain",
+                      static_cast<unsigned long long>(vs.allocationCount),
                       (unsigned long long)vs.allocationBytes,
-                      is.allocationCount,
+                      static_cast<unsigned long long>(is.allocationCount),
                       (unsigned long long)is.allocationBytes);
         Fail("full reclaim", iters, op, d);
     }

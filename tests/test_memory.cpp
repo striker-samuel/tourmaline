@@ -87,6 +87,19 @@ void TestConfig() {
               ::tour::config::kReadbackStagingMin <= ::tour::config::kReadbackStagingMax,
           "memory.config.readback-range-sane");
     Check(::tour::config::kDefaultAlign >= alignof(void*), "memory.config.align-sane");
+    {
+        using namespace tour::config;
+        RuntimeConfig sizes{};
+        Check(sizes.GeometryBytes() == 1536 * kMiB && sizes.textureHeap == 1024 * kMiB &&
+                  sizes.TextureWorkingSet() == 896 * kMiB,
+              "memory.config.8gib-graphics");
+        for (size_t mb : {3u, 1537u, 3072u, 6144u}) {
+            sizes.SetGeometryMb(mb);
+            Check(sizes.GeometryBytes() == mb * kMiB && sizes.staticVertexHeap % 16 == 0 &&
+                      sizes.staticIndexHeap % 4 == 0 && sizes.staticIndexHeap <= 2 * kGiB,
+                  "memory.config.aligned-geometry-split");
+        }
+    }
     // ::tour::config::Runtime sizes (program-entry TOURMALINE_MEM_* overrides): always sane,
     // whatever the ambient environment says.
     const ::tour::config::RuntimeConfig& rt = ::tour::config::Runtime();

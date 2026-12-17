@@ -11,11 +11,11 @@
 #include "common.hlsli"
 #include "gfxfilter.hlsli"
 #include "gpu_platform.hlsli"
+#include "gpu_scene_geometry_limits.hlsli"
 #include "gpu_scene.hlsli"
 
 #define MAX_WORK 1048576u
 #define MAX_CANDIDATES 1048576u
-#define MAX_GEO 65535u
 #define MAX_CLUSTERS 4194304u
 #define INVALID 0xffffffffu
 
@@ -38,10 +38,10 @@ struct Work { WorkRow rows[MAX_WORK]; };
 struct Offset { uint values[MAX_WORK+1u]; };
 struct SceneOffsets { uint values[MAX_WORK+1u]; };
 struct Mesh { uint first; uint count; };
-struct Meshes { Mesh rows[MAX_GEO]; };
+struct Meshes { Mesh rows[GS_MAX_GEO]; };
 struct Indexed { uint count; uint first; int vertexOffset; uint flags; };
-struct Geometry { Indexed rows[MAX_GEO]; };
-struct Aliases { uint slots[MAX_GEO]; };
+struct Geometry { Indexed rows[GS_MAX_GEO]; };
+struct Aliases { uint slots[GS_MAX_GEO]; };
 struct Cluster { uint4 a; float4 b; float4 c; float4 d; uint4 e; };
 struct Clusters { Cluster rows[MAX_CLUSTERS]; };
 struct Instances { GpuSceneInstanceRow rows[MAX_CLUSTERS]; };
@@ -177,10 +177,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const WorkRow w=pc.work.Get().rows[slot];
     const uint id=w.identity.z;
     if (w.identity.y==0u || w.identity.x>=min(pc.instanceCount,MAX_CLUSTERS) ||
-        w.detail.z>=4u || id>=min(pc.meshCount,MAX_GEO) ||
+        w.detail.z>=4u || id>=min(pc.meshCount,GS_MAX_GEO) ||
         id>=pc.aliasCount) return;
     const uint geo=pc.aliases.Get().slots[id];
-    if (geo>=min(pc.geometryCount,MAX_GEO)) return;
+    if (geo>=min(pc.geometryCount,GS_MAX_GEO)) return;
     const Indexed g=pc.geometry.Get().rows[geo];
     if (g.count==0u) return;
     const GpuSceneInstanceRow row=pc.instances.Get().rows[w.identity.x];

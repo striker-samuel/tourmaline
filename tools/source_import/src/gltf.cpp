@@ -4312,7 +4312,11 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                 const bool reuse = builtMeshCache.find(resolved) != builtMeshCache.end();
                 // A shared exterior may span the whole map and must remain
                 // visible outside the scene streamer's admission radius.
-                const bool spillToOwnPage = outPartPages && !reuse && !isRoot && !r.resident;
+                // An instance range is local to the page holding its reference
+                // anchor. Spilling its first occurrence would leave an empty
+                // prototype in that page and invalidate every later copy.
+                const bool spillToOwnPage =
+                    outPartPages && !reuse && !isRoot && !r.resident && !r.instance;
                 if (spillToOwnPage) {
                     // Build this UNSplit reference into its OWN bounded cluster
                     // and register it beside the main cluster (the authoring

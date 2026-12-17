@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 // TerrainBlocksTests: G-block bake (counts, winding, skirts, AABB, color).
-// GPU-less, header-only (terrain_blocks.h).
+// CPU block baking and per-view render selection.
 
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <vector>
 
+#include <Engine/Rendergraph/terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
+#include <Engine/Rendergraph/terrain_fog_shadow.h>
 
 namespace {
 
@@ -86,7 +88,50 @@ smvk::terrain::MaskSet CheckerMasks() {
 } // namespace
 
 int main() {
+    {
+        const auto make = [](float x, float y, float z, float eye, int steps = 64) {
+            return tour::MakeTerrainFogPush(
+                5, 2, steps, -20000, -20000, 40000, 800, 4096, eye, 0, 2050, x, y, z);
+        };
+        const auto p = make(3, 5, 4, 0);
+        Check(p.heightSlot == 5 && p.steps == 32 && Near(p.reach, 800.0f) && Near(p.dirX, 0.6f) &&
+                  Near(p.dirZ, 0.8f) && Near(p.risePerMetre * 800, 1),
+              "fog.normalized-sun-ray");
+        Check(Near(make(3, 5, 4, 1).startX, p.startX) && p.startX < -2050 &&
+                  p.startX + tour::TerrainFogSize * p.cellSize > 2050,
+              "fog.stable-footprint");
+        Check(make(0, 1, 0, 0).heightSlot == UINT32_MAX &&
+                  make(1, -1, 0, 0).heightSlot == UINT32_MAX &&
+                  make(1, 1, 0, 0, 0).heightSlot == UINT32_MAX &&
+                  make(1, 1, 0, 25000).heightSlot == UINT32_MAX,
+              "fog.inactive");
+        Check(make(1, 0.01f, 0, 0).reach == 4096, "fog.low-sun-reach-cap");
+    }
     using namespace smvk::terrain;
+
+    // A single main view drives Main, depth and Hi-Z. A submerged block
+    // outside the frustum can still contribute its independently tested water.
+    {
+        TerrainField field;
+        field.waterLevel = 0.0f;
+        field.desc = {1.0f, 2.0f, 3.0f, 4.0f};
+        for (float x : {0.5f, 1.5f, 2.5f, 3.5f, 4.5f})
+            field.blocks.push_back({{x, 0.1f, 0.0f}, {x + 0.1f, 0.2f, 0.1f}});
+        field.blocks.push_back({{0.0f, -5.0f, 0.0f}, {0.1f, -4.0f, 0.1f}});
+        glm::mat4 vp(1.0f);
+        vp[0][0] = 0.1f;
+        tour::TerrainGeometry mainView, mirror;
+        field.SelectBlocks(mainView, vp, {}, true);
+        for (uint32_t lod = 0; lod < 4; ++lod)
+            Check(mainView.lodBlocks[lod] == std::vector<uint32_t>{lod}, "blocks.camera-lod");
+        Check(mainView.wetBlocks == std::vector<uint32_t>{5}, "blocks.water-separate");
+        field.SelectBlocks(mirror, vp, {}, false, 3, 5.0f, 2);
+        Check(mirror.wetBlocks.empty() && mirror.lodBlocks[3] == std::vector<uint32_t>{0, 1} &&
+                  mainView.lodBlocks[3] == std::vector<uint32_t>{3},
+              "blocks.mirror-independent-budget");
+        field.SelectBlocks(mainView, vp, glm::vec3(100.0f), true);
+        Check(!mainView.HasGround() && mainView.wetBlocks.empty(), "blocks.no-stale-geometry");
+    }
 
     // A tall L1 peak that L2 misses must also cover the L0 trough next
     // to it. Verify the adjusted lower bound and all four skirt rings.
@@ -219,31 +264,31 @@ int main() {
     {
         TerrainHField f = FlatField(8, 0.5f);
         MaskSet chk = CheckerMasks();
-        std::vector<tour::TerrainFarVertex> far;
-        BakeFarBlockVerts(f, chk, 3, 5, far);
+        std::vector<tour::TerrainFarVertex> farVertices;
+        BakeFarBlockVerts(f, chk, 3, 5, farVertices);
         const size_t surf = size_t(kFarQuads + 1) * size_t(kFarQuads + 1);
-        Check(far.size() == surf + 4 * (kFarQuads + 1), "blocks.far-counts");
+        Check(farVertices.size() == surf + 4 * (kFarQuads + 1), "blocks.far-counts");
         // Grid coords exact in half (integers to 2048); skirt flags set
         // only on the rings.
         bool gridOk = true;
         for (uint32_t j = 0; j <= kFarQuads; ++j)
             for (uint32_t i = 0; i <= kFarQuads; ++i) {
-                const auto& v = far[j * (kFarQuads + 1) + i];
+                const auto& v = farVertices[j * (kFarQuads + 1) + i];
                 const float ix = glm::unpackHalf1x16(v.p[0]);
                 const float iz = glm::unpackHalf1x16(v.p[1]);
                 const float fl = glm::unpackHalf1x16(v.p[3]);
                 if (ix != float(i) || iz != float(j) || fl != 0.0f)
                     gridOk = false;
             }
-        for (size_t k = surf; k < far.size(); ++k) {
-            if (glm::unpackHalf1x16(far[k].p[3]) != 1.0f)
+        for (size_t k = surf; k < farVertices.size(); ++k) {
+            if (glm::unpackHalf1x16(farVertices[k].p[3]) != 1.0f)
                 gridOk = false;
         }
         Check(gridOk, "blocks.far-grid-skirt-flags");
         // Shade varies with the checker, stays in [0,1].
         float mnS = 1e30f, mxS = -1e30f;
         for (size_t k = 0; k < surf; ++k) {
-            const float s = far[k].color[0] / 255.0f;
+            const float s = farVertices[k].color[0] / 255.0f;
             mnS = std::min(mnS, s);
             mxS = std::max(mxS, s);
             if (!(s >= 0.0f && s <= 1.0f))

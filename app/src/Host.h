@@ -88,6 +88,8 @@ struct ViewerOptions {
     size_t memFrameMb = 0;
     size_t memProcessMb = 0;
     size_t memTransientMb = 0;
+    size_t geometryBudgetMb = 0; // aggregate static position + shading + index
+    size_t textureBudgetMb = 0;  // physical streamed-image pool
     // Optional host-API node slot cap (0 = unbudgeted: node storage rides
     // the PROCESS linear allocator, so the BYTE budget (--mem-process-mb /
     // TOURMALINE_MEM_PROCESS_MB) owns capacity and its [OOM] fail-fast is

@@ -140,6 +140,12 @@ The fastest way to see Tourmaline render a scene is to **build the `App` viewer 
 | Additional required dependency | KTX-Software **4.4.2** and prebuilt Embree **4.4.1** (recommended) | KTX-Software **4.4.2**; Embree is built from the fetched source |
 | Runtime | Vulkan 1.3-capable GPU and updated driver | Vulkan 1.3-capable GPU, driver and graphical desktop/session |
 
+The runtime target is **Vulkan 1.3 shaders, 8 GiB of VRAM and 8 GiB of system RAM**.
+The default [graphics budgets](docs/gpu_scene_update_system.md#6-configurable-memory-limits)
+reserve 1,536 MiB for static geometry and 1,024 MiB for streamed textures.
+Larger scenes can raise both at launch with `--geometry-budget-mb 3072 --texture-budget-mb 2048`.
+Content creation, offline baking and stress scenes can need more memory.
+
 The repository's `install_dependencies.ps1` and `install_dependencies.sh` fetch the pinned dependencies into `external/`, but **do not install KTX-Software or the Windows Vulkan SDK**. On Windows, prefer prebuilt Embree: the vendored source has triggered MSVC internal compiler errors. Full platform details are also documented in [CI](.github/workflows/ci.yml) and [AGENTS.md](AGENTS.md).
 
 **Optional — OpenUSD source import.** Importing `.usd` / `.usda` / `.usdc` /

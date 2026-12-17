@@ -86,6 +86,16 @@ config::RuntimeConfig ParseRuntimeConfig() {
         c.threadPoolQueueSlots = kThreadPoolQueueSlots;
     }
     c.commitQuantum = EnvSize("TOURMALINE_MEM_COMMIT_MB", kMiB, c.commitQuantum);
+    const size_t geometry = EnvSize("TOURMALINE_MEM_GEOMETRY_MB", kMiB, c.GeometryBytes()) / kMiB;
+    if (geometry >= 3 && geometry <= kMaxGeometryMb)
+        c.SetGeometryMb(geometry);
+    else
+        std::fprintf(stderr, "[Memory] invalid geometry budget, keeping defaults\n");
+    const size_t texture = EnvSize("TOURMALINE_MEM_TEXTURE_MB", kMiB, c.textureHeap) / kMiB;
+    if (texture <= kMaxTextureMb)
+        c.textureHeap = texture * kMiB;
+    else
+        std::fprintf(stderr, "[Memory] invalid texture budget, keeping default\n");
     c.staticVertexHeap = EnvSize("TOURMALINE_MEM_STATIC_VERTEX_MB", kMiB, c.staticVertexHeap);
     c.staticIndexHeap = EnvSize("TOURMALINE_MEM_STATIC_INDEX_MB", kMiB, c.staticIndexHeap);
     c.staticLightmapHeap = EnvSize("TOURMALINE_MEM_STATIC_LIGHTMAP_MB", kMiB, c.staticLightmapHeap);
@@ -141,6 +151,19 @@ config::RuntimeConfig ParseRuntimeConfig() {
                      g_memCliOverrides.transientReserveMb,
                      c.transientReserve);
     }
+    if (g_memCliOverrides.geometryBudgetMb >= 3 &&
+        g_memCliOverrides.geometryBudgetMb <= kMaxGeometryMb)
+        c.SetGeometryMb(g_memCliOverrides.geometryBudgetMb);
+    if (g_memCliOverrides.textureBudgetMb && g_memCliOverrides.textureBudgetMb <= kMaxTextureMb)
+        c.textureHeap = g_memCliOverrides.textureBudgetMb * kMiB;
+    std::fprintf(stderr,
+                 "[Memory] geometry=%zu MiB (vertex pair %.1f + index %.1f), "
+                 "streamed images=%zu MiB (working set %.1f)\n",
+                 c.GeometryBytes() / kMiB,
+                 2.0 * c.staticVertexHeap / kMiB,
+                 double(c.staticIndexHeap) / kMiB,
+                 c.textureHeap / kMiB,
+                 double(c.TextureWorkingSet()) / kMiB);
     return c;
 }
 

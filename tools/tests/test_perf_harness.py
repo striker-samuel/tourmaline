@@ -152,6 +152,31 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 mod.main(["compare", "--baseline", str(a), "--candidate", str(b)])
 
+    def test_direct_runs_use_only_recorded_pins(self):
+        import subprocess
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict("os.environ", {"TOURMALINE_TERRAIN_WATER": "29"}), \
+             patch.object(mod, "sample_environment", return_value={"status": "clean"}):
+            root = Path(tmp)
+            exe = root / "Benchmark.exe"
+            exe.touch()
+            for source, file, pins in [("--pak", "a.pak", []),
+                                       ("--project", "b.tapp", ["--env", "TOURMALINE_TERRAIN_WATER=off"])]:
+                (root / file).touch()
+                out = root / (file + "-run")
+                def run(cmd, **kwargs):
+                    effective = {k: v for k, v in kwargs["env"].items() if k.startswith("TOURMALINE_")}
+                    self.assertEqual(effective, {"TOURMALINE_TERRAIN_WATER": "off"} if pins else {})
+                    frames = cmd[cmd.index("--bench") + 1]
+                    return subprocess.CompletedProcess(cmd, 0, stdout=f"[perf] avg frame 5 ms over {frames} frames\n")
+                with patch.object(mod.subprocess, "run", side_effect=run) as child:
+                    self.assertEqual(mod.main(["bench", "--exe", str(exe), source, str(root / file),
+                                               "--repeat", "1", "--output", str(out), *pins]), 0)
+                    self.assertTrue(child.called)
+                    result = json.loads((out / "result.json").read_text())
+                    self.assertEqual(result["environment"], {"TOURMALINE_TERRAIN_WATER": "off"} if pins else {})
+
     def test_cull_baseline_compare(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

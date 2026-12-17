@@ -7,8 +7,8 @@
 // The caller must validate group and geometry buffer capacities before dispatch,
 // and barrier compute storage writes before DrawIndexedIndirect command reads.
 #include "gpu_platform.hlsli"
+#include "gpu_scene_geometry_limits.hlsli"
 
-#define GPU_SCENE_RASTER_MAX_GROUPS 65535
 struct RasterIndexedGeometry {
     uint indexCount;
     uint firstIndex;
@@ -28,9 +28,9 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
-struct RasterGeometryBuffer { RasterIndexedGeometry items[GPU_SCENE_RASTER_MAX_GROUPS]; };
-struct RasterGroupBuffer { RasterDrawGroup items[GPU_SCENE_RASTER_MAX_GROUPS]; };
-struct RasterCommandBuffer { RasterIndirectCmd items[GPU_SCENE_RASTER_MAX_GROUPS]; };
+struct RasterGeometryBuffer { RasterIndexedGeometry items[GS_MAX_GEO]; };
+struct RasterGroupBuffer { RasterDrawGroup items[GS_MAX_GEO]; };
+struct RasterCommandBuffer { RasterIndirectCmd items[GS_MAX_GEO]; };
 
 struct RasterDrawBuildPush {
     GPU_PTR_READ(RasterGeometryBuffer) indexedGeometry;

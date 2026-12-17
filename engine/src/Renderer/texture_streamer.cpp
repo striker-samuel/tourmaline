@@ -59,6 +59,34 @@ uint64_t TextureStreamer::EstimateResidentBytes(uint32_t baseWidth,
     return bytes * std::max(1u, arrayLayers);
 }
 
+uint32_t TextureStreamer::AffordableBase(uint32_t width,
+                                         uint32_t height,
+                                         uint32_t layers,
+                                         uint32_t current,
+                                         uint32_t wanted,
+                                         uint64_t spare) {
+    while (current > wanted) {
+        const auto cost = EstimateResidentBytes(width, height, current - 1, 1, layers);
+        if (cost > spare)
+            break;
+        spare -= cost;
+        --current;
+    }
+    return current;
+}
+
+bool TextureStreamer::upgrade(Entry& e, uint32_t target, uint32_t frame, uint64_t& total) {
+    if (total >= config_.budgetBytes)
+        return false;
+    const auto old = e.residentBase;
+    const auto base = AffordableBase(
+        e.baseWidth, e.baseHeight, e.arrayLayers, old, target, config_.budgetBytes - total);
+    if (base == old || !retarget(e, base, frame))
+        return false;
+    total += EstimateResidentBytes(e.baseWidth, e.baseHeight, base, old - base, e.arrayLayers);
+    return true;
+}
+
 uint32_t TextureStreamer::InitialResidentBase(uint32_t fullMips,
                                               uint32_t baseLongSide,
                                               uint32_t minResidentMips,
@@ -122,13 +150,23 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
     const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
     const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
     const uint32_t layers = std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
-    const uint32_t base = initialBaseFor(fullMips, std::max(baseW, baseH));
+    uint32_t base = initialBaseFor(fullMips, std::max(baseW, baseH));
 
     try {
         smvk::ImageCreateInfo ci = imageCI;
         ci.hostTransfer = true;
-        smvk::Holder<smvk::TextureHandle> holder =
-            ctx_.CreateStreamingTexture(*ktxTex, base, fullMips - base, debugName.c_str(), ci);
+        smvk::Holder<smvk::TextureHandle> holder;
+        for (;;) {
+            try {
+                holder = ctx_.CreateStreamingTexture(
+                    *ktxTex, base, fullMips - base, debugName.c_str(), ci);
+                break;
+            } catch (const std::bad_alloc&) {
+                if (base >= maxBaseFor(fullMips))
+                    throw std::runtime_error("streaming pool exhausted at minimum texture tail");
+                ++base;
+            }
+        }
         if (!holder.valid())
             return {};
 
@@ -402,6 +440,11 @@ uint32_t TextureStreamer::WantedMipForDistance(uint32_t fullMips,
 bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) {
     if (newBase == e.residentBase)
         return true;
+    // The physical pool includes pending frees and alignment. Don't repeat
+    // expensive decodes every frame while waiting for old views to retire.
+    if (e.allocationBlocked && frameIndex - e.allocationFailureFrame < 8u)
+        return false;
+    e.allocationBlocked = false;
 
     SMVK_PROFILE_STREAM("TexStreamer_Retarget");
     SMVK_PROFILE_TAG("payloadKB", e.payloadSize / 1024);
@@ -488,6 +531,10 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
         SMVK_PROFILE_STREAM("TexStreamer_RetargetUpload");
         ctx_.RetargetStreamingTexture(
             e.handle, *ktxTex, newBase, e.fullMips - newBase, e.name.c_str());
+    } catch (const std::bad_alloc&) {
+        e.allocationBlocked = true;
+        e.allocationFailureFrame = frameIndex;
+        return false;
     } catch (const std::exception& ex) {
         std::cerr << "TextureStreamer: retarget failed for " << e.name << " (base "
                   << e.residentBase << " -> " << newBase << ") : " << ex.what() << std::endl;
@@ -574,82 +621,130 @@ void TextureStreamer::Update(uint32_t frameIndex) {
         return aBytes < bBytes;
     });
 
-    uint32_t upgradesDone = 0;
-    {
-        SMVK_PROFILE_STREAM("TexStreamer_Upgrades");
-        SMVK_PROFILE_TAG("candidates", upgrades.size());
-        for (Candidate& c : upgrades) {
-            if (upgradesDone >= config_.maxUpgradesPerFrame)
-                break;
-            // Demand may have moved while iterating; re-check.
-            if (c.e->desiredBase >= c.e->residentBase)
-                continue;
-            if (retarget(*c.e, c.e->desiredBase, frameIndex))
-                ++upgradesDone;
-        }
-    }
-
-    // 3. Downgrades: over budget, or idle-decayed demand coarser than
-    //    residency. Largest residents first. Never below live demand
-    //    (desiredBase is the floor here by construction).
-    auto residentTotal = [&]() {
-        uint64_t total = 0;
-        for (const auto& [key, e] : entries_) {
-            (void)key;
-            total += EstimateResidentBytes(e.baseWidth,
-                                           e.baseHeight,
-                                           e.residentBase,
-                                           e.fullMips - e.residentBase,
-                                           e.arrayLayers);
-        }
-        return total;
+    // Make room before promoting. With strict admission a policy that
+    // waits for oversubscription would never release stale mips at capacity.
+    const auto bytes = [](const Entry& e, uint32_t base) {
+        return EstimateResidentBytes(
+            e.baseWidth, e.baseHeight, base, e.fullMips - base, e.arrayLayers);
     };
-
+    uint64_t total = 0;
+    for (const auto& pair : entries_)
+        total += bytes(pair.second, pair.second.residentBase);
+    uint64_t reserve = 0;
+    for (size_t i = 0; i < std::min<size_t>(upgrades.size(), config_.maxUpgradesPerFrame); ++i) {
+        const Entry& e = *upgrades[i].e;
+        const auto extra = bytes(e, e.desiredBase) - bytes(e, e.residentBase);
+        reserve += std::min(extra, config_.budgetBytes - reserve);
+    }
     uint32_t downgradesDone = 0;
-    uint64_t total = residentTotal();
-    if (total > config_.budgetBytes) {
+    if (total > config_.budgetBytes - reserve) {
         SMVK_PROFILE_STREAM("TexStreamer_Downgrades");
         tour::FrameVector<Entry*> cands{tour::LinearAllocatorSTL<Entry*>{&tour::FrameAllocator()}};
-        for (auto& [key, e] : entries_) {
-            (void)key;
-            if (e.errorPinned)
-                continue; // pink error entry: never retargeted again
-            if (e.residentBase < maxBaseFor(e.fullMips) && e.desiredBase > e.residentBase)
+        for (auto& pair : entries_) {
+            auto& e = pair.second;
+            if (!e.errorPinned && e.residentBase < maxBaseFor(e.fullMips) &&
+                e.desiredBase > e.residentBase)
                 cands.push_back(&e);
         }
         std::sort(cands.begin(), cands.end(), [&](Entry* a, Entry* b) {
-            return EstimateResidentBytes(a->baseWidth,
-                                         a->baseHeight,
-                                         a->residentBase,
-                                         a->fullMips - a->residentBase,
-                                         a->arrayLayers) >
-                   EstimateResidentBytes(b->baseWidth,
-                                         b->baseHeight,
-                                         b->residentBase,
-                                         b->fullMips - b->residentBase,
-                                         b->arrayLayers);
+            return bytes(*a, a->residentBase) > bytes(*b, b->residentBase);
         });
+        uint32_t attempts = 0;
         for (Entry* e : cands) {
-            if (total <= config_.budgetBytes || downgradesDone >= config_.maxDowngradesPerFrame)
+            if (total <= config_.budgetBytes - reserve ||
+                attempts++ >= config_.maxDowngradesPerFrame)
                 break;
-            // Jump straight to the demand floor: one realloc, not N.
-            const uint32_t target = std::min(e->desiredBase, maxBaseFor(e->fullMips));
-            if (target <= e->residentBase)
-                continue;
+            const auto target = std::min(e->desiredBase, maxBaseFor(e->fullMips));
+            const auto reclaimed = bytes(*e, e->residentBase) - bytes(*e, target);
             if (retarget(*e, target, frameIndex)) {
                 ++downgradesDone;
-                total = residentTotal();
+                total -= reclaimed;
             }
         }
     }
 
-    // 4. Reset per-frame demand. Next frame's RequestMip() calls rebuild it;
-    //    textures nobody requests decay via the staleness check above.
-    //    (desiredBase is intentionally NOT reset here – the decay in step 1
-    //    handles it on a cooldown, giving hysteresis for free.)
-    (void)frameIndex;
+    uint32_t upgradesDone = 0;
+    {
+        SMVK_PROFILE_STREAM("TexStreamer_Upgrades");
+        SMVK_PROFILE_TAG("candidates", upgrades.size());
+        uint32_t attempts = 0;
+        for (Candidate& c : upgrades) {
+            if (total >= config_.budgetBytes || attempts >= config_.maxUpgradesPerFrame)
+                break;
+            if (upgrade(*c.e, c.e->desiredBase, frameIndex, total)) {
+                ++upgradesDone;
+                ++attempts;
+            } else if (c.e->allocationBlocked && c.e->allocationFailureFrame == frameIndex) {
+                ++attempts;
+            }
+        }
+    }
+
+    // Retain demand until the cooldown expires to avoid oscillating on
+    // feedback that arrives less frequently than the frame tick.
     statsUpgrades_ = upgradesDone;
     statsDowngrades_ = downgradesDone;
+}
+
+uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
+                                          uint32_t frameIndex,
+                                          uint64_t residentBytes,
+                                          std::chrono::steady_clock::time_point start,
+                                          float budgetMs) {
+    using namespace std::chrono;
+    const auto expired = [&] {
+        return duration<double, std::milli>(steady_clock::now() - start).count() >= budgetMs;
+    };
+    if (coveragePx.empty() || !(budgetMs > 0) || !std::isfinite(budgetMs) || expired())
+        return 0;
+    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+    if (!lock || statsUpgrades_ >= config_.maxUpgradesPerFrame ||
+        residentBytes >= config_.budgetBytes)
+        return 0;
+
+    struct Candidate {
+        Entry* entry;
+        uint32_t target;
+        float pixels;
+    };
+    tour::FrameVector<Candidate> pending{
+        tour::LinearAllocatorSTL<Candidate>{&tour::FrameAllocator()}};
+    uint32_t scanned = 0;
+    for (auto& [key, e] : entries_) {
+        (void)key;
+        if ((++scanned & 63u) == 0 && expired())
+            return 0;
+        if (e.errorPinned || !e.residentBase)
+            continue;
+        const auto it = coveragePx.find(ctx_.GetTextureBindlessIndex(e.handle));
+        if (it == coveragePx.end())
+            continue;
+        const uint32_t want =
+            WantedMipForScreenCoverage(e.fullMips, std::max(e.baseWidth, e.baseHeight), it->second);
+        if (want < e.residentBase)
+            pending.push_back({&e, want, it->second});
+    }
+    // Build once in linear time. Usually only one or two candidates fit
+    // before the deadline, so avoid sorting every visible texture.
+    const auto smaller = [](const Candidate& a, const Candidate& b) { return a.pixels < b.pixels; };
+    std::make_heap(pending.begin(), pending.end(), smaller);
+
+    uint32_t done = 0;
+    while (!pending.empty() && statsUpgrades_ < config_.maxUpgradesPerFrame && !expired()) {
+        std::pop_heap(pending.begin(), pending.end(), smaller);
+        const Candidate c = pending.back();
+        pending.pop_back();
+        auto& e = *c.entry;
+        if (!upgrade(e, c.target, frameIndex, residentBytes))
+            continue;
+        const auto target = e.residentBase;
+        ++statsUpgrades_;
+        ++done;
+        e.desiredBase = e.everRequested ? std::min(e.desiredBase, target) : target;
+        e.everRequested = true;
+        e.lastRequestFrame = frameIndex;
+    }
+    return done;
 }
 
 TextureStreamingStats TextureStreamer::GetStats() const {

@@ -22,8 +22,8 @@
 
 #include <glm/glm.hpp>
 
-#include <Engine/App/world_page.h>       // WorldPage (static-bake-light harvest test)
 #include <Engine/App/world.h>         // World (live-world trace-scene test)
+#include <Engine/App/world_page.h>    // WorldPage (static-bake-light harvest test)
 #include <Engine/Asset/compression.h> // Lz4Compress (payload fixtures)
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bake_inputs.h> // RecordCaptureReach (the reach sweep)
@@ -83,7 +83,8 @@ void TestSgBasis() {
         const glm::vec3 d = UniformDir(rng);
         float best = -1.0f;
         for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
-            const glm::vec3 axis(::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
+            const glm::vec3 axis(
+                ::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
             best = std::max(best, glm::dot(axis, d));
         }
         worstDot = std::min(worstDot, best);
@@ -94,7 +95,8 @@ void TestSgBasis() {
     // Basis axes are unit length.
     bool unit = true;
     for (uint32_t l = 0; l < ::tour::kSgLobeCount; ++l) {
-        const glm::vec3 axis(::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
+        const glm::vec3 axis(
+            ::tour::kSgBasis[l][0], ::tour::kSgBasis[l][1], ::tour::kSgBasis[l][2]);
         if (std::abs(glm::length(axis) - 1.0f) > 1e-5f)
             unit = false;
     }
@@ -279,10 +281,10 @@ void TestSgFitHighContrast() {
 namespace {
 
 ::tour::GiTraceScene MakeUniformScene(float albedo,
-                              const glm::vec3& sunDir,
-                              float sunIntensity,
-                              const std::vector<glm::vec3>& positions,
-                              const std::vector<uint32_t>& indices) {
+                                      const glm::vec3& sunDir,
+                                      float sunIntensity,
+                                      const std::vector<glm::vec3>& positions,
+                                      const std::vector<uint32_t>& indices) {
     ::tour::GiTraceScene scene;
     scene.positions = positions;
     scene.indices = indices;
@@ -350,7 +352,8 @@ void TestGiPrimarySunIncluded() {
         {10, -10, 0},
         {0, 10, 0},
     };
-    ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 0, 1), 10000.0f, pos, {0, 1, 2});
+    ::tour::GiTraceScene scene =
+        MakeUniformScene(0.7f, glm::vec3(0, 0, 1), 10000.0f, pos, {0, 1, 2});
     ::tour::Pcg32 rng(5);
     const glm::vec3 L = scene.TraceIncoming(glm::vec3(0, 0, 1), glm::vec3(0, 0, -1), rng, 0);
     const glm::vec3 expect =
@@ -932,7 +935,8 @@ void TestGiVolume() {
 
         const std::vector<::tour::GiVolumePlane> id =
             ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(1.0f));
-        const std::vector<::tour::GiVolumePlane> aa = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
+        const std::vector<::tour::GiVolumePlane> aa =
+            ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f), glm::vec3(1.0f));
         bool same = id.size() == 6 && aa.size() == 6;
         if (same) {
             for (size_t i = 0; i < 6; ++i)
@@ -1269,7 +1273,8 @@ void TestGiVolume() {
         scene.skyIntensity = 0.0f; // geometry-only: deterministic
         scene.Finalize();
         ::tour::GiVolumeDef def;
-        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
+        def.planes =
+            ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
         ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 64;
         cfg.maxBounces = 0;
@@ -1372,7 +1377,8 @@ void TestGiVolume() {
         scene.skyIntensity = 0.0f;
         scene.Finalize();
         ::tour::GiVolumeDef def;
-        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
+        def.planes =
+            ::tour::GiVolumeBoxPlanes(glm::vec3(-2.5f, 0.0f, -1.5f), glm::vec3(2.5f, 3.0f, 1.5f));
         ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 64;
         cfg.maxBounces = 0;
@@ -1431,7 +1437,8 @@ void TestGiVolume() {
         scene.Finalize();
         ::tour::GiVolumeDef def;
         // Volume above the floor: y in [0.05, 2], x/z in [-1, 1].
-        def.planes = ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.05f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+        def.planes =
+            ::tour::GiVolumeBoxPlanes(glm::vec3(-1.0f, 0.05f, -1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
         ::tour::GiVolumeBakeConfig cfg{};
         cfg.captureDirs = 256;
         cfg.maxBounces = 1;
@@ -1574,8 +1581,10 @@ void TestLightmapCurvatureScale() {
                 const uint32_t a = y * 3 + x, b = a + 1, c = a + 3, d = a + 4;
                 flat.indices.insert(flat.indices.end(), {a, b, c, b, d, c});
             }
-        CheckNear(
-            ::tour::LightmapCurvatureScale(flat, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.flat.noop");
+        CheckNear(::tour::LightmapCurvatureScale(flat, 4.0f, 7.0f, 2.5f),
+                  1.0f,
+                  1e-4f,
+                  "lm.curve.flat.noop");
     }
     // Crease-only mesh (90 deg folds): authored edges do not count.
     {
@@ -1615,8 +1624,10 @@ void TestLightmapCurvatureScale() {
         CheckNear(
             ::tour::LightmapCurvatureScale(empty, 4.0f, 7.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.empty");
         auto wall = bentWall(1.0f, 15.0f, 12);
-        CheckNear(
-            ::tour::LightmapCurvatureScale(wall, 4.0f, 0.0f, 2.5f), 1.0f, 1e-4f, "lm.curve.disabled");
+        CheckNear(::tour::LightmapCurvatureScale(wall, 4.0f, 0.0f, 2.5f),
+                  1.0f,
+                  1e-4f,
+                  "lm.curve.disabled");
     }
 }
 
@@ -2033,7 +2044,7 @@ void TestLmSeamStitch() {
     ::tour::SgLightmapAtlas::ChunkPayload payD =
         makeChunk(0.41f, glm::vec3(0.0f), glm::vec3(0, -1, 0), texD);
     std::vector<::tour::SgLightmapChunkBatch> batches2 = {{&payC, &texC, 2, nullptr},
-                                                      {&payD, &texD, 2, nullptr}};
+                                                          {&payD, &texD, 2, nullptr}};
     blended = 0;
     Check(::tour::StitchSgLightmapSeams(batches2, 0.5f, &blended, err), "lm.stitch.flip.ok");
     Check(blended == 0, "lm.stitch.flip.none");
@@ -2734,7 +2745,8 @@ void TestCaptureReachTraversal() {
     // y = 1, z = 0 fixed). The OLD code died after one cell here.
     {
         ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
-        const std::vector<::tour::CellId> cells = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
+        const std::vector<::tour::CellId> cells =
+            ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
         bool corridor = cells.size() > 1000;
         for (const ::tour::CellId& c : cells)
             if (c[1] != 1 || c[2] != 0 || c[0] < 0)
@@ -2748,7 +2760,8 @@ void TestCaptureReachTraversal() {
     // the crossing at t = 0 must advance, not wedge the walk.
     {
         ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, {}, {});
-        const std::vector<::tour::CellId> cells = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
+        const std::vector<::tour::CellId> cells =
+            ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 1);
         bool hasStart = false, hasNeighbor = false;
         for (const ::tour::CellId& c : cells) {
             if (c == CellIdArr{0, 1, 0})
@@ -2784,8 +2797,10 @@ void TestCaptureReachTraversal() {
         quad({-5, 0, -5}, {5, 0, -5}, {5, 3, -5}, {-5, 3, -5});
         quad({-5, 0, 5}, {-5, 3, 5}, {5, 3, 5}, {5, 0, 5});
         ::tour::GiTraceScene scene = MakeUniformScene(0.7f, glm::vec3(0, 1, 0), 10000.0f, pos, idx);
-        const std::vector<::tour::CellId> a = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
-        const std::vector<::tour::CellId> b = ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
+        const std::vector<::tour::CellId> a =
+            ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
+        const std::vector<::tour::CellId> b =
+            ::tour::RecordCaptureReach(scene, glm::vec3(0.0f, 1.0f, 0.0f), 64);
         Check(a == b, "gi.reach.deterministic");
         bool sortedUnique =
             std::is_sorted(a.begin(), a.end()) && std::adjacent_find(a.begin(), a.end()) == a.end();
@@ -3114,8 +3129,8 @@ void TestTraceSceneFromWorld() {
     snap.Finalize();
     Check(snap.Bvh().TriangleCount() == 12, "trace.world.extract-bvh");
     ::tour::GiVolumeDef def;
-    def.planes =
-        ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f, 1.0f, 0.0f), glm::mat3(1.0f), glm::vec3(2.5f));
+    def.planes = ::tour::GiVolumeBoxPlanesRotated(
+        glm::vec3(0.0f, 1.0f, 0.0f), glm::mat3(1.0f), glm::vec3(2.5f));
     ::tour::GiGridLayoutResult r;
     std::string errS;
     ::tour::GiGridLayoutOptions gopts{};
@@ -3171,10 +3186,12 @@ void TestGiOctahedralPack() {
         for (uint32_t ox = 0; ox < kGiOctRes && texelsMatch; ++ox) {
             const glm::vec2 oct01((float(ox) + 0.5f) / float(kGiOctRes),
                                   (float(oy) + 0.5f) / float(kGiOctRes));
-            const glm::vec3 expected = ::tour::SgDiffuseIrradiance(&vol.coeffs[0], octDecode(oct01));
+            const glm::vec3 expected =
+                ::tour::SgDiffuseIrradiance(&vol.coeffs[0], octDecode(oct01));
             const size_t o = (size_t(oy) * kGiOctRes + ox) * 4;
-            const glm::vec3 got(
-                ::tour::UnpackHalf(atlas[o + 0]), ::tour::UnpackHalf(atlas[o + 1]), ::tour::UnpackHalf(atlas[o + 2]));
+            const glm::vec3 got(::tour::UnpackHalf(atlas[o + 0]),
+                                ::tour::UnpackHalf(atlas[o + 1]),
+                                ::tour::UnpackHalf(atlas[o + 2]));
             if (glm::length(got - expected) > 1e-2f)
                 texelsMatch = false;
         }
@@ -3232,8 +3249,9 @@ void TestGiOctahedralSpecularPack() {
                     ::tour::SgSpecular(&vol.coeffs[0], octDecode(oct01), kGiSpecRoughness[s]);
                 const size_t py = (size_t(s) * sliceH + oy);
                 const size_t o = (py * kGiOctRes + ox) * 4;
-                const glm::vec3 got(
-                    ::tour::UnpackHalf(atlas[o + 0]), ::tour::UnpackHalf(atlas[o + 1]), ::tour::UnpackHalf(atlas[o + 2]));
+                const glm::vec3 got(::tour::UnpackHalf(atlas[o + 0]),
+                                    ::tour::UnpackHalf(atlas[o + 1]),
+                                    ::tour::UnpackHalf(atlas[o + 2]));
                 if (glm::length(got - expected) > 1e-2f)
                     texelsMatch = false;
             }
@@ -3270,7 +3288,8 @@ void TestGiOctahedralSpecularPack() {
 void TestGiVolumeBc6hRoundTrip() {
     using namespace tour;
     ::tour::GiVolume vol;
-    vol.def.planes = ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.0f));
+    vol.def.planes =
+        ::tour::GiVolumeBoxPlanesRotated(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.0f));
     vol.gridMin = glm::vec3(-2.0f);
     vol.spacing = 0.8f;
     vol.dims[0] = 5;
@@ -3437,6 +3456,13 @@ void TestBakeInputHashFolds() {
     };
     tour::GiVolumeBakeConfigHashInputs b = a;
     Check(volHash(a) == volHash(b), "bakehash volume identical stable");
+    Check(volHash(a) == volHash(tour::CanonicalGiVolumeCfgHash(false)),
+          "bakehash unflagged volume matches cook gate");
+    b.includeEmissive = false;
+    Check(volHash(a) != volHash(b), "bakehash emissive change invalidates a warm cache");
+    b = a;
+    b.dilationBrightnessPower = 2.f;
+    Check(volHash(a) != volHash(b), "bakehash dilation weights invalidate a warm cache");
     b = a;
     b.clampRatio = 0.0f;
     Check(volHash(a) != volHash(b), "bakehash clamp ratio folds");
@@ -3463,15 +3489,15 @@ void TestBakeInputHashFolds() {
     ca.maxBounces = 5;
     const auto capHash = [&](const tour::CubemapBakeConfigHashInputs& c) {
         return tour::CubemapBakeUnitHash(grid,
-                                             *cluster,
-                                             glm::vec3(0.0f),
-                                             4.0f,
-                                             8.0f,
-                                             glm::vec3(-1.0f),
-                                             glm::vec3(1.0f),
-                                             false,
-                                             c,
-                                             {});
+                                         *cluster,
+                                         glm::vec3(0.0f),
+                                         4.0f,
+                                         8.0f,
+                                         glm::vec3(-1.0f),
+                                         glm::vec3(1.0f),
+                                         false,
+                                         c,
+                                         {});
     };
     tour::CubemapBakeConfigHashInputs cb = ca;
     Check(capHash(ca) == capHash(cb), "bakehash capture identical stable");
@@ -3516,8 +3542,7 @@ void TestBakeInputHashFolds() {
     // The authored twin: same light, its own uri -> folds (an authored
     // directional is scene CONTENT and must invalidate the bakes).
     addLightNode(synth, "sun/authored");
-    Check(tour::BakeLightsHash(*cluster) != lightsBefore,
-          "bakehash authored directional folds");
+    Check(tour::BakeLightsHash(*cluster) != lightsBefore, "bakehash authored directional folds");
 }
 
 int main() {

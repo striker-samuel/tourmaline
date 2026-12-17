@@ -280,6 +280,37 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pin("TOURMALINE_EVSM", m_evsmEnabled);
     pin("TOURMALINE_SDSM", m_sdsmEnabled);
     pin("TOURMALINE_TERRAIN", m_passes.terrain && m_terrainEnabled);
+    // Scenario replay scrubs the shell, so preserve the host's scene setup
+    // as well as the renderer switches. An unset zone path stays absent.
+    if (m_headlessPins.gpuSceneMinPixels > 0.0f)
+        s.environment["TOURMALINE_GPU_SCENE_MIN_PIXELS"] = scalar(m_headlessPins.gpuSceneMinPixels);
+    if (!m_headlessPins.shadowReceiverCull)
+        pin("TOURMALINE_SHADOW_RECEIVER_CULL", false);
+    if (m_headlessPins.shadowFarLodScale > 1.0f)
+        s.environment["TOURMALINE_SHADOW_FAR_LOD_SCALE"] = scalar(m_headlessPins.shadowFarLodScale);
+    if (m_headlessPins.shadowMinCasterTexels > 0.0f)
+        s.environment["TOURMALINE_SHADOW_MIN_CASTER_TEXELS"] =
+            scalar(m_headlessPins.shadowMinCasterTexels);
+    if (m_headlessPins.bistroLiveDetail)
+        pin("TOURMALINE_BISTRO_LIVE_DETAIL", true);
+    if (m_headlessPins.bistroLiveDetail || m_headlessPins.detailRadius)
+        s.environment["TOURMALINE_DETAIL_RADIUS"] = scalar(m_settings.DetailRadius());
+    if (m_headlessPins.bistroTerrain) {
+        pin("TOURMALINE_BISTRO_TERRAIN", true);
+        pin("TOURMALINE_BISTRO_TERRAIN_SHADOWS", m_headlessPins.bistroTerrainShadows);
+        if (!m_headlessPins.bistroTerrainZones.empty())
+            s.environment["TOURMALINE_BISTRO_TERRAIN_ZONES"] = m_headlessPins.bistroTerrainZones;
+    }
+    if (m_terrainEnabled || m_headlessPins.bistroTerrain) {
+        s.environment["TOURMALINE_TERRAIN_HFSHADOW"] = std::to_string(m_terrainHfShadow);
+        s.environment["TOURMALINE_TERRAIN_HFSHADOW_STEPS"] = std::to_string(m_terrainHfSteps);
+        if (m_terrain.waterLevel)
+            s.environment["TOURMALINE_TERRAIN_WATER"] = scalar(*m_terrain.waterLevel);
+    }
+    if (m_headlessPins.gpuSceneVisibility)
+        pin("TOURMALINE_GPU_SCENE_VISIBILITY", true);
+    if (m_headlessPins.gpuSceneVisibilityProd)
+        pin("TOURMALINE_GPU_SCENE_VISIBILITY_PROD", true);
     pin("TOURMALINE_CUBEMAP", m_cubemapEnabled);
     pin("TOURMALINE_LIGHTMAP", m_lmEnabled);
     pin("TOURMALINE_CONTACT_SHADOWS", m_contactShadowsEnabled);

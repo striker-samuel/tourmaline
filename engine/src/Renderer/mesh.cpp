@@ -103,8 +103,8 @@ void AllocateStaticVertexFmt(smvk::ResourceManager& ctx) {
     // only for meshes with chart data — lightmaps are deprecated, so
     // this heap is usually empty.
     const uint64_t lightmapHeapBytes = tour::config::Runtime().staticLightmapHeap;
-    // With the 16-byte shading stream the position stream (12 B) is the
-    // binding constraint (the old 24-byte shading stream was).
+    // Equal-sized streams share one vertex base. The 16-byte shading
+    // stream fills before the 12-byte position stream.
     const uint64_t maxVertices = std::min(vertexHeapBytes / sizeof(tour::PackedVertexPosition),
                                           vertexHeapBytes / sizeof(tour::PackedVertexShading));
     staticVertexFmtHeap.m_staticVertexPosBuffer =

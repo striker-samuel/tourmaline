@@ -27,7 +27,7 @@ namespace tour::gpu_scene {
 // highest-indexed meshes get InvalidIndex -> lod-not-filterable -> held
 // (holes). The per-flight publisher buffers double to the ACTUAL geometry
 // count, so this is an admission ceiling, not a reservation.
-// HLSL mirror: GS_MAX_GEO (gpu_scene_task_mesh.hlsli).
+// HLSL mirror: GS_MAX_GEO (gpu_scene_geometry_limits.hlsli).
 inline constexpr uint32_t kMaxRasterDrawGroups = 524288;
 // Eight fixed PSO classes: bit 0 = double-sided, bit 1 = alpha-mask,
 // bit 2 = material shader family (ProjectLit). Classes 0-3 are StandardLit,
@@ -38,6 +38,15 @@ inline constexpr uint32_t kMaxRasterDrawGroups = 524288;
 // (ProjectLit hooks are color-only), so those passes draw the family bit as
 // an extra bin with the SAME program.
 inline constexpr uint32_t kRasterPipelineClassCount = 8;
+// Directional cascades bind one opaque pipeline (front cull), then masked
+// with back cull and masked with no cull. Neither shader uses the lit family.
+inline constexpr uint32_t kShadowPipelineClassCount = 3;
+// Eight bins at full work capacity would take 65,536 groups at 128 lanes.
+// Keep each raster command pass inside the portable 65,535 X-group limit.
+inline constexpr uint32_t kRasterCommandThreads = 256;
+[[nodiscard]] constexpr uint32_t RasterCommandGroups(uint32_t count) {
+    return (count + kRasterCommandThreads - 1u) / kRasterCommandThreads;
+}
 inline constexpr uint32_t kRasterPipelineDoubleSided = 1;
 inline constexpr uint32_t kRasterPipelineMasked = 2;
 inline constexpr uint32_t kRasterPipelineMaskedDoubleSided = 3;
@@ -125,7 +134,7 @@ struct RasterWorkDrawBuildPush {
     // and reads it back after. statsEnabled==0 skips the atomics entirely.
     uint64_t stats = 0;
     uint32_t statsEnabled = 0;
-    uint32_t statsPad = 0;
+    uint32_t directionalShadow = 0; // three shadow bins instead of eight lit bins
 };
 
 // GPU-side shadow-caster statistics (atomic-accumulated; caller-cleared).
@@ -210,14 +219,30 @@ struct RasterMotionVsPush {
     uint32_t workSlots = 0;
     uint64_t prevTransforms = 0; // GpuScenePrevTransform[] by slot
     uint64_t prevView = 0;       // RasterViewData (previous origin + relative VP)
-    uint32_t prevValid = 0;      // 1 = previous history is usable
-    // Number of entries the prevTransforms buffer actually holds (the previous
-    // frame's instance count). Streaming can grow the instance set between the
-    // snapshot and this frame, so the VS must bound the prev read by THIS, not
-    // the (larger) current instanceSlots — an out-of-bounds read faults the GPU.
+    uint32_t prevValid = 0;      // bit 0: persistent transforms, bit 1: static expansion
+    // Length of the shared persistent prefix. Never read past the previous
+    // allocation or interpret a newly expanded row as an old persistent slot.
     uint32_t prevSlots = 0;
 };
 static_assert(sizeof(RasterMotionVsPush) == 56);
+
+// Synthetic rows after the persistent prefix can change slot on every
+// selection. Their world transforms are immutable for a topology revision.
+// Only a matching prefix may use prevSlots as the start of this suffix.
+[[nodiscard]] constexpr uint32_t RasterMotionHistoryFlags(bool viewReady,
+                                                          bool transformsReady,
+                                                          uint32_t prevSlots,
+                                                          uint32_t persistent,
+                                                          bool stableHierarchy) {
+    if (!viewReady)
+        return 0u;
+    return (prevSlots && persistent && transformsReady ? 1u : 0u) |
+           (stableHierarchy && prevSlots == persistent ? 2u : 0u);
+}
+
+[[nodiscard]] constexpr uint32_t RasterMotionHistorySlots(uint32_t prevSlots, uint32_t persistent) {
+    return std::min(prevSlots, persistent);
+}
 
 // CPU reference for the GPU seed shader. A work-slot index is NOT a
 // visibility identity; only the persistent instance (slot,generation)
@@ -298,6 +323,7 @@ static_assert(sizeof(RasterIndirectCommand) == 20);
 static_assert(sizeof(InstanceReference) == 8);
 static_assert(sizeof(RasterDrawBuildPush) == 32);
 static_assert(sizeof(RasterWorkDrawBuildPush) == 80);
+static_assert(offsetof(RasterWorkDrawBuildPush, directionalShadow) == 76);
 static_assert(offsetof(RasterIndirectCommand, firstInstance) == 16);
 static_assert(std::is_trivially_copyable_v<RasterIndirectCommand>);
 
@@ -313,14 +339,22 @@ static_assert(std::is_trivially_copyable_v<RasterIndirectCommand>);
     return command;
 }
 
-// CPU oracle for the fixed eight-bin GPU indirect builder. A command slot
+// CPU oracle for the lit and directional shadow builders. A command slot
 // belongs to exactly one bin; firstInstance always denotes the ORIGINAL
 // work index, not the PSO-sorted command index.
-[[nodiscard]] inline RasterIndirectCommand MakeRasterBinnedCommand(const IndexedGeometry& geometry,
-                                                                   uint32_t workIndex,
-                                                                   uint32_t rasterClass,
-                                                                   uint32_t bin) noexcept {
-    if (rasterClass >= kRasterPipelineClassCount || rasterClass != bin || geometry.indexCount == 0u)
+[[nodiscard]] inline RasterIndirectCommand MakeRasterBinnedCommand(
+    const IndexedGeometry& geometry,
+    uint32_t workIndex,
+    uint32_t rasterClass,
+    uint32_t bin,
+    bool directionalShadow = false) noexcept {
+    if (rasterClass >= kRasterPipelineClassCount || geometry.indexCount == 0u)
+        return EmptyRasterIndirectCommand();
+    if (directionalShadow)
+        rasterClass = (rasterClass & kRasterPipelineMasked)
+                          ? 1u + (rasterClass & kRasterPipelineDoubleSided)
+                          : 0u;
+    if (rasterClass != bin)
         return EmptyRasterIndirectCommand();
     return RasterIndirectCommand{
         geometry.indexCount, 1u, geometry.firstIndex, geometry.vertexOffset, workIndex};

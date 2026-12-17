@@ -35,6 +35,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
+#include <Engine/ImGui/world_map_zones.h>
 #include <Engine/Profile/profile.h>
 
 #include <Engine/Asset/spriteset.h>
@@ -587,7 +588,7 @@ void EditorApp::FinishDrag() {
 }
 
 // Editor world-map top view: world X is right, +Z is down. The base grid
-// mirrors the 3D runtime/debug ground grid and never depends on terrain.
+// uses the viewport grid at close range and metric divisions at world scale.
 void EditorApp::DrawWorldMapPanel() {
     std::vector<uint32_t> ids;
     if (m_world) {
@@ -601,11 +602,11 @@ void EditorApp::DrawWorldMapPanel() {
     if (selected != UINT32_MAX && selected != m_worldMapGroup &&
         std::binary_search(ids.begin(), ids.end(), selected)) {
         m_worldMapGroup = selected;
-        m_worldMapScale = 0.0f;
+        m_map.view.scale = 0.f;
     }
     if (!ids.empty() && !std::binary_search(ids.begin(), ids.end(), m_worldMapGroup)) {
         m_worldMapGroup = ids.front();
-        m_worldMapScale = 0.0f;
+        m_map.view.scale = 0.f;
     }
     const bool hasTerrain = !ids.empty();
     uint32_t group = hasTerrain ? m_worldMapGroup : UINT32_MAX;
@@ -618,158 +619,168 @@ void EditorApp::DrawWorldMapPanel() {
         }
         if (group != m_worldMapGroup) {
             m_worldMapGroup = group;
-            m_worldMapScale = 0.0f;
+            m_map.view.scale = 0.f;
+            SetSelection(group);
         }
-    } else {
-        ImGui::TextDisabled("No editable terrain (world grid remains available).");
+    } else if (m_worldMapGroup != UINT32_MAX) {
+        m_worldMapGroup = UINT32_MAX;
+        m_map.view.scale = 0.f;
     }
 
-    // Terrain is an optional overlay; the map and its navigation exist without it.
     const auto* data = hasTerrain ? &m_terrainGroups.at(group).data : nullptr;
     const auto* p = data ? &data->params : nullptr;
     const float cell = std::max(m_gridSize, 0.05f);
     const int extent = int(std::clamp<uint32_t>(m_gridExtent, 2, 512));
     const float gridRadius = float(extent) * cell;
-    ImGui::SameLine();
-    if (ImGui::Button("Fit"))
-        m_worldMapScale = 0.0f;
-    if (hasTerrain) {
-        ImGui::SameLine();
-        ImGui::Checkbox("Sculpt", &m_worldMapSculpt);
-        if (m_worldMapSculpt) {
-            const char* names[] = {"Raise", "Lower", "Flatten", "Smooth"};
-            ImGui::Combo("Brush", &m_paintOp, names, 4);
-            ImGui::DragFloat("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
-            ImGui::DragFloat("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
-        }
-    }
-    const ImVec2 pos = ImGui::GetCursorScreenPos(), dim = ImGui::GetContentRegionAvail();
-    if (dim.x < 32 || dim.y < 32)
-        return;
-    ImGui::InvisibleButton("##topMap",
-                           dim,
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle |
-                               ImGuiButtonFlags_MouseButtonRight);
-    const bool hovered = ImGui::IsItemHovered();
-    const auto& pen = m_input.pen();
-    const bool penOnMap = pen.inProximity && pen.x >= pos.x && pen.y >= pos.y &&
-                          pen.x < pos.x + dim.x && pen.y < pos.y + dim.y;
-    const float mapPressure = penOnMap ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
-    const float mapRadiusScale =
-        penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
-    const float mapStrengthScale =
-        penOnMap && m_penPressureToStrength ? 0.05f + 0.95f * mapPressure : 1.0f;
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const ImVec2 mid(pos.x + dim.x * 0.5f, pos.y + dim.y * 0.5f);
-    if (m_worldMapScale <= 0.0f) {
-        const float worldSpan = p ? p->size : gridRadius * 2.0f;
-        m_worldMapScale = worldSpan * 1.1f / std::max(1.f, std::min(dim.x, dim.y));
-        m_worldMapCenter = p ? p->origin + glm::vec2(p->size * 0.5f) : glm::vec2(0.0f);
-    }
-    auto toWorld = [&](ImVec2 v) {
-        return m_worldMapCenter + glm::vec2(v.x - mid.x, v.y - mid.y) * m_worldMapScale;
+    namespace wm = tour::worldmap;
+    const wm::Bounds bounds = p ? wm::Bounds{p->origin, p->origin + p->size}
+                                : wm::Bounds{glm::vec2(-gridRadius), glm::vec2(gridRadius)};
+    const auto height = [&](glm::vec2 at) -> std::optional<float> {
+        if (data && bounds.contains(at))
+            return data->heights.sampleHeight(at.x, at.y);
+        return {};
     };
-    auto toPixel = [&](glm::vec2 v) {
-        return ImVec2(mid.x + (v.x - m_worldMapCenter.x) / m_worldMapScale,
-                      mid.y + (v.y - m_worldMapCenter.y) / m_worldMapScale);
+    BoundCameraPose pose{};
+    const bool bound = BoundCameraPoseFor(m_activeVp, pose);
+    auto& camera = ActiveCam();
+    const auto eye = wm::xz(bound ? pose.eye : EditorCamEye(camera));
+    const auto forward = bound ? wm::xz(pose.fwd) : wm::xz(camera.target) - eye;
+    const auto* scene = m_world ? &m_world->m_hierarchy : nullptr;
+    const auto visible = [&](uint32_t node) {
+        return scene && node < scene->globalTransform.size() && !m_deletedNodes.contains(node) &&
+               tour::IsVisibleNode(*scene, int(node));
     };
-    if (hovered && ImGui::GetIO().MouseWheel != 0.0f) {
-        const glm::vec2 anchor = toWorld(mouse);
-        const float span = p ? p->size : gridRadius * 2.0f;
-        m_worldMapScale = std::clamp(m_worldMapScale * std::pow(1.15f, -ImGui::GetIO().MouseWheel),
-                                     span / 16384.f,
-                                     span * 16.f);
-        m_worldMapCenter += anchor - toWorld(mouse);
-    }
-    if (ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
-                                  ImGui::IsMouseDragging(ImGuiMouseButton_Right))) {
-        const auto d = ImGui::GetIO().MouseDelta;
-        m_worldMapCenter -= glm::vec2(d.x, d.y) * m_worldMapScale;
-    }
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImVec2 end(pos.x + dim.x, pos.y + dim.y);
-    draw->AddRectFilled(pos, end, IM_COL32(24, 28, 33, 255));
-    draw->PushClipRect(pos, end, true);
-    if (data) {
-        // Bounded CPU height preview; the terrain owns only this shading layer.
-        const int nx = std::clamp(int(dim.x / 7), 1, 96);
-        const int nz = std::clamp(int(dim.y / 7), 1, 96);
-        const float dx = dim.x / nx, dz = dim.y / nz;
-        for (int z = 0; z < nz; ++z)
-            for (int x = 0; x < nx; ++x) {
-                const glm::vec2 w = toWorld(ImVec2(pos.x + (x + .5f) * dx, pos.y + (z + .5f) * dz));
-                if (w.x < p->origin.x || w.y < p->origin.y || w.x > p->origin.x + p->size ||
-                    w.y > p->origin.y + p->size)
-                    continue;
-                const float level = std::clamp(
-                    data->heights.sampleHeight(w.x, w.y) / std::max(1.f, p->height), 0.f, 1.f);
-                const int v = int(55 + level * 165);
-                draw->AddRectFilled(ImVec2(pos.x + x * dx, pos.y + z * dz),
-                                    ImVec2(pos.x + (x + 1) * dx + .5f, pos.y + (z + 1) * dz + .5f),
-                                    IM_COL32(v, v, v, 255));
-            }
+    wm::toolbar(
+        m_map,
+        bounds,
+        eye,
+        hasTerrain,
+        true,
+        [&] {
+            if (data)
+                ImGui::Checkbox("Terrain tiles", &m_map.tiles);
+            ImGui::Checkbox("Scene markers", &m_map.markers);
+            wm::hint("Lights in gold, cameras in cyan, cubemaps in violet. Click to select.");
+        },
+        [&] {
+            if (visible(m_selected) && ImGui::MenuItem("Selection"))
+                m_map.view.focus(wm::xz(scene->globalTransform[m_selected][3]));
+            if (!bound && ImGui::MenuItem("Orbit target"))
+                m_map.view.focus(wm::xz(camera.target));
+            if (scene)
+                wm::zoneLocations(m_map, *scene, visible);
+        });
+    const bool sculpt = data && m_map.tool == wm::Tool::Sculpt;
+    if (sculpt) {
+        const char* names[] = {"Raise", "Lower", "Flatten", "Smooth"};
+        ImGui::Combo("Brush", &m_paintOp, names, 4);
+        ImGui::DragFloat("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
+        ImGui::DragFloat("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
     }
 
-    // Match the runtime debug grid's cell size, extent, major (every 5)
-    // and origin axes. Draw it after terrain so it remains visible above
-    // the height preview. Cull off-screen lines and avoid subpixel clutter.
-    const float gridMin = -gridRadius, gridMax = gridRadius;
-    const glm::vec2 viewMin = toWorld(pos), viewMax = toWorld(end);
-    const int skip = std::max(1, int(std::ceil(m_worldMapScale * 6.0f / cell)));
-    const int minorSkip = skip <= 5 ? 1 : ((skip + 4) / 5) * 5;
-    for (int i = -extent; i <= extent; ++i) {
-        if (i != 0 && i % 5 != 0 && i % minorSkip != 0)
-            continue;
-        if (i != 0 && i % 5 == 0 && minorSkip > 5 && i % minorSkip != 0)
-            continue;
-        const float v = float(i) * cell;
-        const bool axis = i == 0;
-        const ImU32 color =
-            axis ? IM_COL32(205, 120, 90, 230)
-                 : (i % 5 == 0 ? IM_COL32(133, 146, 161, 190) : IM_COL32(85, 96, 109, 125));
-        const float thickness = axis ? 1.8f : (i % 5 == 0 ? 1.3f : 1.0f);
-        if (v >= viewMin.x && v <= viewMax.x)
-            draw->AddLine(
-                toPixel(glm::vec2(v, gridMin)), toPixel(glm::vec2(v, gridMax)), color, thickness);
-        if (v >= viewMin.y && v <= viewMax.y)
-            draw->AddLine(
-                toPixel(glm::vec2(gridMin, v)), toPixel(glm::vec2(gridMax, v)), color, thickness);
-    }
+    wm::Canvas canvas{m_map};
+    if (!canvas.begin(bounds, eye))
+        return;
+    auto* draw = canvas.dl;
+    float interval = 0;
     if (data) {
-        // Tile outlines follow shared terrain samples, not grid cell divisions.
+        interval = wm::relief(
+            canvas,
+            bounds,
+            0.f,
+            p->height,
+            std::nullopt,
+            [&](glm::vec2 point) { return data->heights.sampleHeight(point.x, point.y); },
+            [](glm::vec2, glm::vec3 color) { return color; });
+    }
+    canvas.grid(cell, extent);
+    if (data && m_map.tiles) {
+        // Use the terrain's shared sample boundaries, including uneven splits.
         const float step = p->size / float(data->heights.width - 1);
         for (uint32_t tz = 0; tz < data->tilesZ; ++tz)
             for (uint32_t tx = 0; tx < data->tilesX; ++tx) {
                 uint32_t x0, x1, z0, z1;
                 tour::TerrainTileRange(*data, tx, tz, x0, x1, z0, z1);
-                draw->AddRect(toPixel(p->origin + glm::vec2(x0 * step, z0 * step)),
-                              toPixel(p->origin + glm::vec2(x1 * step, z1 * step)),
-                              IM_COL32(240, 203, 113, 220));
+                const auto a = p->origin + glm::vec2(x0, z0) * step;
+                const auto b = p->origin + glm::vec2(x1, z1) * step;
+                draw->AddRect(canvas.project(a), canvas.project(b), IM_COL32(240, 203, 113, 196));
             }
     }
-    const glm::vec2 cursor = toWorld(mouse);
-    const bool inside = data && cursor.x >= p->origin.x && cursor.y >= p->origin.y &&
-                        cursor.x <= p->origin.x + p->size && cursor.y <= p->origin.y + p->size;
-    if (hovered) {
-        if (inside && m_worldMapSculpt)
-            draw->AddCircle(mouse,
-                            m_paintRadius * mapRadiusScale / m_worldMapScale,
-                            IM_COL32(141, 239, 157, 255),
-                            48,
-                            1.5f);
-        if (data && inside)
-            ImGui::SetTooltip("X %.2f  Z %.2f  Y %.2f m",
-                              cursor.x,
-                              cursor.y,
-                              data->heights.sampleHeight(cursor.x, cursor.y));
-        else
-            ImGui::SetTooltip("X %.2f  Z %.2f m", cursor.x, cursor.y);
+    uint32_t hit = UINT32_MAX;
+    if (scene) {
+        hit = wm::zones(canvas, *scene, visible).pointed;
+        if (m_map.markers) {
+            const auto view = canvas.visible();
+            const auto markers = [&](const auto& rows, ImU32 color, const char* kind) {
+                unsigned count = 0;
+                for (const auto& row : rows) {
+                    if (count >= 512)
+                        break;
+                    if (!visible(row.node))
+                        continue;
+                    const auto point = wm::xz(scene->globalTransform[row.node][3]);
+                    if (!view.contains(point))
+                        continue;
+                    ++count;
+                    const auto center = canvas.screen(point);
+                    draw->AddCircleFilled(wm::pixel(center), 5, wm::ink);
+                    draw->AddCircleFilled(wm::pixel(center), 3.5f, color);
+                    if (canvas.hovered && glm::distance(center, canvas.mouse) < 7.f) {
+                        hit = row.node;
+                        ImGui::SetTooltip(
+                            "%s   %s  #%u", kind, wm::nodeName(*scene, hit).c_str(), hit);
+                    }
+                }
+            };
+            markers(scene->tables.lights, wm::gold, "Light");
+            markers(scene->tables.cameras, IM_COL32(93, 200, 255, 255), "Camera");
+            markers(scene->tables.cubemaps, IM_COL32(213, 142, 255, 255), "Cubemap");
+        }
+        if (visible(m_selected)) {
+            const auto where = wm::xz(scene->globalTransform[m_selected][3]);
+            draw->AddCircle(canvas.project(where), 10, wm::gold, 24, 2);
+            if (canvas.visible().contains(where))
+                canvas.tag(canvas.screen(where) + glm::vec2(12, 4),
+                           wm::nodeName(*scene, m_selected).c_str(),
+                           wm::gold);
+        }
     }
-    draw->PopClipRect();
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    const auto cursor = canvas.cursor;
+    const auto ground = height(cursor);
+    if (canvas.click) {
+        if (hit != UINT32_MAX)
+            SetSelection(hit);
+        else if (!bound)
+            camera.target = glm::vec3(cursor.x, ground.value_or(camera.target.y), cursor.y);
+    }
+    if (m_map.camera && !bound)
+        draw->AddCircle(canvas.project(wm::xz(camera.target)), 5, wm::mint, 16, 1.5f);
+    canvas.camera(eye, forward);
+
+    const auto& pen = m_input.pen();
+    const bool penOnMap = pen.inProximity && pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
+                          pen.x < canvas.pos.x + canvas.size.x &&
+                          pen.y < canvas.pos.y + canvas.size.y;
+    const float mapPressure = penOnMap ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
+    const float mapRadiusScale =
+        penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
+    const float mapStrengthScale =
+        penOnMap && m_penPressureToStrength ? 0.05f + 0.95f * mapPressure : 1.0f;
+    if (canvas.hovered && sculpt && ground)
+        draw->AddCircle(wm::pixel(canvas.mouse),
+                        m_paintRadius * mapRadiusScale * m_map.view.scale,
+                        IM_COL32(141, 239, 157, 255),
+                        48,
+                        1.5f);
+    char info[80]{};
+    if (bound)
+        std::snprintf(info, sizeof(info), "Locked scene camera");
+    else if (interval > 0)
+        std::snprintf(info, sizeof(info), "Contours %g m", interval);
+    canvas.finish(eye, height, info);
+    if (!canvas.painting)
         m_worldMapLastStamp = glm::vec2(-1e9f);
-    if (data && m_worldMapSculpt && inside && ImGui::IsItemActive() &&
-        ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+    if (data && ground && canvas.painting &&
         glm::distance(cursor, m_worldMapLastStamp) >=
             std::max(0.1f, m_paintRadius * m_paintStrokeSpacing * mapRadiusScale)) {
         static const char* ops[] = {"raise", "lower", "flatten", "smooth"};
@@ -1213,8 +1224,14 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         // with the viewport / another tool. The Embree reference
         // render rides the same pattern (dock it beside
         // Render/Material or tab it with them).
+        m_worldMapVisible = false;
         if (m_showWorldMapPanel) {
-            if (ImGui::Begin("World Map", &m_showWorldMapPanel))
+            if (m_focusWorldMap)
+                ImGui::SetNextWindowFocus();
+            m_focusWorldMap = false;
+            m_worldMapVisible =
+                ImGui::Begin("World Map", &m_showWorldMapPanel, ImGuiWindowFlags_NoScrollWithMouse);
+            if (m_worldMapVisible)
                 DrawWorldMapPanel();
             ImGui::End();
         }
@@ -1623,7 +1640,7 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         m_showViewportPanel = true;
         break;
     case PaletteAction::ShowWorldMap:
-        m_showWorldMapPanel = true;
+        m_focusWorldMap = m_showWorldMapPanel = true;
         break;
     case PaletteAction::ShowOutliner:
         m_showOutlinerPanel = true;
@@ -2195,7 +2212,8 @@ void EditorApp::DrawMenuBar() {
     if (ImGui::BeginMenu("Window")) {
         ImGui::MenuItem("Import Asset", nullptr, &m_showImportWindow);
         ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-        ImGui::MenuItem("World Map", nullptr, &m_showWorldMapPanel);
+        ImGui::MenuItem(
+            "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
         ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
         ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
         ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);
@@ -2336,7 +2354,8 @@ void EditorApp::DrawMenuBar() {
             ModalVpLayoutToggle();
         if (ImGui::BeginMenu("Panels")) {
             ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-            ImGui::MenuItem("World Map", nullptr, &m_showWorldMapPanel);
+            ImGui::MenuItem(
+                "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
             ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
             ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
             ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);

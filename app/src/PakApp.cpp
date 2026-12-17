@@ -197,8 +197,11 @@ int RunPakApp(PakAppConfig cfg) {
     // tour::config::Runtime() (a function-local static), so a late
     // apply would be silently ignored (alloc_config.h's contract). Unset
     // flags are 0: the TOURMALINE_MEM_* env / compile-time defaults stand.
-    tour::config::ApplyMemCliOverrides(
-        {cfg.cli.memProcessMb, cfg.cli.memFrameMb, cfg.cli.memTransientMb});
+    tour::config::ApplyMemCliOverrides({cfg.cli.memProcessMb,
+                                        cfg.cli.memFrameMb,
+                                        cfg.cli.memTransientMb,
+                                        cfg.cli.geometryBudgetMb,
+                                        cfg.cli.textureBudgetMb});
     // Reserve linear-allocator virtual address space FIRST, before worker
     // threads, Vulkan, or asset loading (see Engine/Memory/memory.h). An
     // unsatisfiable reservation fails fast here with the OOM diagnostic.

@@ -13,10 +13,10 @@
 // Indirect firstInstance = work slot. The raster VS must fetch work[i],
 // then validate the persistent Instance row's slot AND generation.
 #include "gpu_platform.hlsli"
+#include "gpu_scene_geometry_limits.hlsli"
 
 #define GS_RASTER_MAX_WORK     1048576u
 #define GS_RASTER_MAX_COMMANDS (8u * GS_RASTER_MAX_WORK)
-#define GS_RASTER_MAX_GEO      65535u
 #define GS_RASTER_MAX_CANDIDATES 1048576u
 #define GS_INVALID            0xffffffffu
 
@@ -43,9 +43,9 @@ struct GpuSceneShadowStats {
 };
 struct WorkBuffer { SceneSubmeshWork rows[GS_RASTER_MAX_WORK]; };
 struct OffsetBuffer { uint values[GS_RASTER_MAX_CANDIDATES + 1u]; };
-struct GeometryBuffer { RasterIndexedGeometry rows[GS_RASTER_MAX_GEO]; };
+struct GeometryBuffer { RasterIndexedGeometry rows[GS_MAX_GEO]; };
 struct IndirectBuffer { RasterIndirectCmd rows[GS_RASTER_MAX_COMMANDS]; };
-struct AliasBuffer { uint slots[GS_RASTER_MAX_GEO]; };
+struct AliasBuffer { uint slots[GS_MAX_GEO]; };
 
 struct RasterWorkDrawBuildPush {
     GPU_PTR_READ(WorkBuffer) work;
@@ -61,11 +61,11 @@ struct RasterWorkDrawBuildPush {
     uint meshletBoundary; // task/mesh owns ids < this boundary when non-zero
     GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
     uint statsEnabled;                  // 0 = skip the atomics
-    uint statsPad;
+    uint directionalShadow;
 };
 GPU_PUSH(RasterWorkDrawBuildPush, pc);
 
-[numthreads(128, 1, 1)]
+[numthreads(256, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint i = tid.x;
     if (i >= pc.commandCapacity || i >= GS_RASTER_MAX_COMMANDS)
@@ -88,8 +88,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // This offset is the GPU-computed total work count. Never trust a value
     // outside the reserved command range, including an overflowed prefix.
     const uint stride = pc.binStride;
+    const bool shadow = pc.directionalShadow != 0u;
+    const uint bins = shadow ? 3u : 8u;
     if (stride != 0u && stride <= GS_RASTER_MAX_WORK &&
-        pc.commandCapacity == 8u * stride &&
+        pc.commandCapacity == bins * stride &&
         pc.candidateCount <= GS_RASTER_MAX_CANDIDATES) {
         const uint bin = i / stride;
         const uint workIndex = i % stride;
@@ -97,12 +99,16 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         if (count <= stride && workIndex < count) {
             const SceneSubmeshWork work = pc.work.Get().rows[workIndex];
             const uint transientId = work.identity.z;
+            // Match RecordGpuCascade: opaque (front), masked (back),
+            // masked (two-sided). ProjectLit uses the same shadow shaders.
+            const uint rasterClass = work.detail.z;
+            const uint shadowBin = (rasterClass & 2u) ? 1u + (rasterClass & 1u) : 0u;
             if (work.identity.x != GS_INVALID && work.identity.y != 0u &&
-                work.detail.z == bin &&
+                rasterClass < 8u && (shadow ? shadowBin : rasterClass) == bin &&
                 transientId >= pc.meshletBoundary &&
-                transientId < pc.aliasCount && transientId < GS_RASTER_MAX_GEO) {
+                transientId < pc.aliasCount && transientId < GS_MAX_GEO) {
                 const uint geometry = pc.aliases.Get().slots[transientId];
-                if (geometry < pc.geometryCount && geometry < GS_RASTER_MAX_GEO) {
+                if (geometry < pc.geometryCount && geometry < GS_MAX_GEO) {
                     const RasterIndexedGeometry indexed =
                         pc.indexedGeometry.Get().rows[geometry];
                     if (indexed.indexCount != 0u) {

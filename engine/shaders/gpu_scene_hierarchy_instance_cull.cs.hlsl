@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// Direct per-instance frustum cull for the hierarchy-expanded synthetic
-// instances. Unlike the leaf-driven cull (gpu_scene_instance_cull), these
-// transient rows have no CPU leaf membership: one thread per expanded slot
-// frustum-tests the row's sphere and writes a dense cull verdict that the
-// existing compact -> work-select -> raster chain consumes.
+// Main and each shadow cascade receive dense candidate indices. A compact
+// list of runs maps them back to the shared expansion. Keep the expanded slot
+// in the verdict so work selection and raster still address the same row.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
@@ -24,13 +22,20 @@ struct GpuSceneCullVerdicts {
 struct GpuSceneHierarchyCullView {
     DoubleFloat3 origin;
     float4 inwardPlanes[6];
+    float4 receiverPlanes[12];
+    uint4 receiverInfo; // plane count, padding
+};
+
+struct GpuSceneHierarchyViewRanges {
+    uint2 values[GPU_SCENE_MAX_CANDIDATES]; // expanded slot, first candidate
 };
 
 struct GpuSceneHierarchyInstanceCullPush {
     GPU_PTR_READ(GpuSceneExpandedInstances) instances;
     GPU_PTR_WRITE(GpuSceneCullVerdicts) verdicts;
     GPU_PTR_READ(GpuSceneHierarchyCullView) view;
-    uint4 counts; // x start slot, y count, z/w reserved
+    GPU_PTR_READ(GpuSceneHierarchyViewRanges) ranges;
+    uint4 counts; // expanded slots, candidates, shadow filter, run count
 };
 GPU_PUSH(GpuSceneHierarchyInstanceCullPush, pcS);
 
@@ -57,14 +62,42 @@ bool HierarchySphereVisible(GpuSceneInstance instance, GpuSceneHierarchyCullView
         if (d < -(radius + slack))
             return false;
     }
+    // Additional PCF shadow planes are in the same camera-relative frame.
+    // The local sphere's exact affine support along n is r * |transpose(B) n|.
+    // This also bounds mirrored and sheared meshes without inflating by sqrt(3).
+    for (uint j = 0u; j < view.receiverInfo.x; ++j) {
+        const float4 p = view.receiverPlanes[j];
+        const float d = dot(p.xyz, center) + p.w;
+        const float3 axis = float3(dot(bx, p.xyz), dot(by, p.xyz), dot(bz, p.xyz));
+        const float reach = instance.localSphere.w * length(axis);
+        const float slack = 0.02f + 2e-6f * (abs(d) + reach + 1.0f);
+        if (isfinite(d) && isfinite(reach) && d < -(reach + slack))
+            return false;
+    }
     return true;
 }
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
-    const uint slot = pcS.counts.x + tid.x;
-    if (slot >= pcS.counts.x + pcS.counts.y)
+    if (tid.x >= pcS.counts.y)
         return;
+    uint slot = tid.x;
+    if (pcS.counts.w != 0u) {
+        uint first = 0u, end = pcS.counts.w;
+        while (first + 1u < end) {
+            const uint mid = (first + end) / 2u;
+            if (pcS.ranges.Get().values[mid].y <= tid.x)
+                first = mid;
+            else
+                end = mid;
+        }
+        const uint2 range = pcS.ranges.Get().values[first];
+        slot = range.x + (tid.x - range.y);
+    }
+    if (slot >= pcS.counts.x) {
+        pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+        return;
+    }
     const GpuSceneInstanceRow row = pcS.instances.Get().rows[slot];
     if (row.identity.y != 1u) {
         pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);

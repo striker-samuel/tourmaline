@@ -21,57 +21,20 @@
 // Must be defined after common.hlsli symbols.
 #include "shadows.hlsli"
 #include "terrain_push.hlsli"
-#include "terrain_material.hlsli"
+#include "terrain_surface.hlsli"
 #include "terrain_shadow.hlsli"
 
 static const float PI = 3.14159265359f;
 
-struct VSOut
-{
-    float4 pos : SV_Position;
-    [[vk::location(0)]] float3 worldPos : TEXCOORD0;
-    [[vk::location(1)]] float3 normal : TEXCOORD1;
-    [[vk::location(2)]] float4 tangentBFlip : TEXCOORD2;
-    [[vk::location(3)]] float4 color : COLOR1;
-};
-
-#include "terrain_grain.hlsli"
-
 float4 mainPS(VSOut IN) : SV_Target0
 {
-    float2 xz = IN.worldPos.xz;
-    float footprint = max(length(ddx(xz)), length(ddy(xz)));
-    // Vertex alpha carries hole coverage rather than material opacity.
-    // This is the SOLE hole-masking mechanism: interpolated alpha clips
-    // coastline triangles cleanly (the per-vertex NaN clip-coordinate
-    // cutout that used to live in the VS was removed because it exploded
-    // mixed land/water primitives).
-    clip(IN.color.a - 0.5f);
+    float2 uv = (IN.worldPos.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
+    TerrainSurface ground = TerrainGroundSurface(IN, uv);
+    float3 N = ground.normal;
+    float3 albedo = ground.albedo;
     FrameUniforms frame = pcT.frameUniforms.Get();
     EnvironmentFrameData env = frame.env;
-
     float viewDepth = length(IN.worldPos - frame.cameraPos.xyz);
-    float2 uv = (xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
-    float pitch = pcT.invAtlasRes / pcT.invWorldSize;
-    float2 dx = float2(pcT.invAtlasRes, 0.0f);
-    float2 slope = float2(
-        TerrainHeight01(pcT.atlasSlot, uv + dx) - TerrainHeight01(pcT.atlasSlot, uv - dx),
-        TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
-        * (0.5f * pcT.range / pitch);
-    float3 fieldN = normalize(float3(-slope.x, 1.0f, -slope.y));
-    float3 N = normalize(lerp(fieldN, IN.normal, smoothstep(0.7f, 2.0f, footprint / pitch)));
-    // Fine soil breakup stays fixed in world space across all block LODs.
-    float3 grain = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f))
-                 + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
-                 + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
-                 + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
-    N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
-    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes);
-    albedo *= 1.0f + 0.24f * grain.x;
-    // Narrow band of damp soil above the waterline, tied to the
-    // rasterized height so it follows every geometry LOD.
-    float dry = smoothstep(0.0f, 1.1f, IN.worldPos.y - pcT.waterLevel);
-    albedo = lerp(float3(0.16, 0.135, 0.09) * (1.0 + 0.26 * grain.x), albedo, dry);
 
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);

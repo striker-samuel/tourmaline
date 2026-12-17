@@ -10,6 +10,8 @@
 // instead of failing.
 
 #include "Host.h"
+#include <Core/Memory/alloc_config.h>
+#include <string_view>
 
 #include <cerrno>
 #include <cstdio>
@@ -32,6 +34,7 @@ void PrintUsage(const char* prog) {
         << "  [--bench <frames>] [--bench_move <m/s>] [--bench_turn <deg/s>] [--present "
            "<fifo|mailbox|immediate>] [--vsync on|off] [--vrr] [--max-fps N] [--disable_control] "
            "[--no-dlss]\n"
+        << "  [--geometry-budget-mb N] [--texture-budget-mb N]\n"
         << "  [--mem-frame-mb N] [--mem-process-mb N] [--mem-transient-mb N]\n"
         << "  [--capture] [--use_optick] [--use_optick_gpu] [--no-vfs]\n"
         << "  --pak runs cooked paks — REQUIRED (or --project), there is\n"
@@ -55,7 +58,9 @@ void PrintUsage(const char* prog) {
            "warmup; stacks with --bench_move\n"
         << "  --bench also pins fixed manual exposure (no auto-exposure)\n"
         << "  --bench also forces vsync off (uncapped immediate present; --present wins)\n"
-        << "  --mem-frame-mb N overrides the frame scratch reserve (default 256 MiB) - big\n"
+        << "  --geometry-budget-mb N sizes all three static mesh buffers (default 1536 MiB)\n"
+        << "  --texture-budget-mb N sizes the streamed texture pool (default 1024 MiB)\n"
+        << "  --mem-frame-mb N overrides the virtual frame scratch reserve - big\n"
         << "    scene cooks/loads can need more (the 100x100 grid needs ~1 GiB); beats the\n"
         << "    TOURMALINE_MEM_FRAME_MB env pin, which beats the default. Same shape for\n"
         << "    --mem-process-mb (default 4096) and --mem-transient-mb (default 1024)\n"
@@ -234,6 +239,20 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             if (!ParseInt(v, 1, 1000, n))
                 return RejectNumeric("--max-fps", v, "an FPS limit, 1..1000", exitCode);
             opts.maxFps = int(n);
+        } else if (std::string_view(a) == "--geometry-budget-mb" ||
+                   std::string_view(a).starts_with("--geometry-budget-mb=") ||
+                   std::string_view(a) == "--texture-budget-mb" ||
+                   std::string_view(a).starts_with("--texture-budget-mb=")) {
+            const bool geometry = std::string_view(a).starts_with("--geometry");
+            const char* flag = geometry ? "--geometry-budget-mb" : "--texture-budget-mb";
+            const char* eq = std::strchr(a, '=');
+            const char* v = eq ? eq + 1 : (i + 1 < argc ? argv[++i] : nullptr);
+            const auto upper =
+                geometry ? tour::config::kMaxGeometryMb : tour::config::kMaxTextureMb;
+            long long n = 0;
+            if (!v || !ParseInt(v, geometry ? 3 : 1, static_cast<long long>(upper), n))
+                return RejectNumeric(flag, v, geometry ? "3..6144 MiB" : "1..65536 MiB", exitCode);
+            (geometry ? opts.geometryBudgetMb : opts.textureBudgetMb) = size_t(n);
         }
         // --mem-frame-mb / --mem-process-mb / --mem-transient-mb: the CLI
         // memory-budget overrides (alloc_config.h's MemCliOverrides). Both

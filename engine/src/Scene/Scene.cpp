@@ -12,6 +12,7 @@
 #include <Engine/Memory/memory.h>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -34,8 +35,9 @@ namespace tour {
 
 void TransformHierarchy::ReserveNodeSlots(size_t slots) {
     if (!slots || slots >= ::tour::kNodeSlotCountMax)
-        CrashNodeBudget(
-            "invalid startup budget (packed node slot limit)", slots, ::tour::kNodeSlotCountMax - 1);
+        CrashNodeBudget("invalid startup budget (packed node slot limit)",
+                        slots,
+                        ::tour::kNodeSlotCountMax - 1);
     if (hierarchy.size() > slots)
         CrashNodeBudget("budget smaller than existing scene", hierarchy.size(), slots);
     nodeSlotBudget = slots;
@@ -214,7 +216,8 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName) {
     } else {
         // Append a fresh slot (the pre-6b dense path: a scene that never
         // deletes allocates 0,1,2,... — bit-identical ids).
-        assert(nodeCount < int(::tour::kNodeSlotCountMax - 1) && "node slot space exhausted (2^20)");
+        assert(nodeCount < int(::tour::kNodeSlotCountMax - 1) &&
+               "node slot space exhausted (2^20)");
         node = nodeCount;
         {
             // Resize the per-node aux arrays for the new slot.
@@ -376,11 +379,15 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
     scene.nodeFreeList.push_back(node);
 }
 
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::mat4& transform) {
+bool SetLocalTransform(TransformHierarchy& scene,
+                       ::tour::NodeHandle handle,
+                       const glm::mat4& transform) {
     return SetLocalTransform(scene, handle, glm::dmat4(transform));
 }
 
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::dmat4& transform) {
+bool SetLocalTransform(TransformHierarchy& scene,
+                       ::tour::NodeHandle handle,
+                       const glm::dmat4& transform) {
     if (!NodeHandleValid(scene, handle))
         return false;
     // Invalid transforms cannot be published safely to scene or GPU views.
@@ -672,39 +679,58 @@ bool recalculateGlobalTransformsDynamic(TransformHierarchy& scene) {
     return wasUpdated;
 }
 
-// Typed-table readers (the saveMeshRows/saveMaterialRows mirror):
-// u32 rowCount + pairs, routed through the table mutators (which
-// validate node range — a corrupt file's out-of-range rows drop
-// instead of materializing as garbage entries).
-void loadMeshRows(FILE* f, TransformHierarchy& scene) {
-    std::vector<uint32_t> ms;
-    uint32_t count = 0;
-    fread(&count, 1, sizeof(count), f);
-    ms.resize(size_t(count) * 2);
-    fread(ms.data(), sizeof(uint32_t), ms.size(), f);
-    for (size_t i = 0; i < count; ++i)
-        SetMesh(scene, ms[i * 2 + 0], ms[i * 2 + 1]);
+// Read the variable-size association sections before replacing the live
+// hierarchy. The old format stores a count followed by (node, value) pairs.
+using LegacyRows = std::vector<std::array<uint32_t, 2>>;
+static bool FitsLegacyFile(FILE* f, long end, uint64_t bytes) {
+    const long pos = ftell(f);
+    return pos >= 0 && pos <= end && bytes <= uint64_t(end - pos);
 }
 
-void loadMaterialRows(FILE* f, TransformHierarchy& scene) {
-    std::vector<uint32_t> ms;
+static bool LoadLegacyRows(FILE* f, long end, uint32_t nodes, LegacyRows& rows) {
     uint32_t count = 0;
-    fread(&count, 1, sizeof(count), f);
-    ms.resize(size_t(count) * 2);
-    fread(ms.data(), sizeof(uint32_t), ms.size(), f);
-    for (size_t i = 0; i < count; ++i)
-        SetMaterial(scene, ms[i * 2 + 0], ms[i * 2 + 1]);
+    if (fread(&count, sizeof(count), 1, f) != 1 || count > nodes ||
+        !FitsLegacyFile(f, end, uint64_t(count) * sizeof(LegacyRows::value_type)))
+        return false;
+    rows.resize(count);
+    return !count || fread(rows.data(), sizeof(rows[0]), count, f) == count;
 }
 
-// The saveNameRows mirror (out-of-range nodes drop via the mutators).
-void loadNameRows(FILE* f, TransformHierarchy& scene) {
-    std::vector<uint32_t> ms;
+static bool LoadLegacyNames(FILE* f, long end, std::vector<std::string>& names) {
     uint32_t count = 0;
-    fread(&count, 1, sizeof(count), f);
-    ms.resize(size_t(count) * 2);
-    fread(ms.data(), sizeof(uint32_t), ms.size(), f);
-    for (size_t i = 0; i < count; ++i)
-        SetNodeNameIndex(scene, ms[i * 2 + 0], ms[i * 2 + 1]);
+    if (fread(&count, sizeof(count), 1, f) != 1 ||
+        !FitsLegacyFile(f, end, uint64_t(count) * (sizeof(uint32_t) + 1)))
+        return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t size = 0;
+        if (fread(&size, sizeof(size), 1, f) != 1 || !FitsLegacyFile(f, end, uint64_t(size) + 1))
+            return false;
+        auto& name = names.emplace_back(size, '\0');
+        if (fread(name.data(), 1, size, f) != size || fgetc(f) != 0)
+            return false;
+    }
+    return true;
+}
+
+// Some old unnamed files went directly from mesh rows to per-node flags.
+// Require complete byte sections so a short name table cannot masquerade as one.
+static bool LegacyFlagsOnly(FILE* f, long end, long start, uint32_t nodes) {
+    if (start < 0 || fseek(f, start, SEEK_SET) != 0)
+        return false;
+    for (int section = 0; section < 4; ++section) {
+        uint32_t count = 0;
+        if (fread(&count, sizeof(count), 1, f) != 1 || count != nodes ||
+            !FitsLegacyFile(f, end, count))
+            return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            const int flag = fgetc(f);
+            if (flag != 0 && flag != 1)
+                return false;
+        }
+        if (ftell(f) == end)
+            return true;
+    }
+    return true;
 }
 
 // Authored-environment record I/O (see SceneEnv): ::tour::kSceneEnvFloatCount
@@ -900,8 +926,37 @@ void loadScene(const char* fileName, TransformHierarchy& scene) {
     const long payloadStart = ftell(f);
     const uint64_t matrixBytes = hasDoubles ? 16u * sizeof(double) : sizeof(glm::mat4);
     const uint64_t fixedBytes = uint64_t(sz) * (2u * matrixBytes + sizeof(NodeLinks));
-    if (payloadStart < 0 || fseek(f, 0, SEEK_END) != 0 || ftell(f) < 0 ||
-        uint64_t(ftell(f) - payloadStart) < fixedBytes || fseek(f, payloadStart, SEEK_SET) != 0) {
+    if (payloadStart < 0 || fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return;
+    }
+    const long end = ftell(f);
+    if (end < payloadStart || uint64_t(end - payloadStart) < fixedBytes ||
+        fseek(f, payloadStart + long(fixedBytes), SEEK_SET) != 0) {
+        fclose(f);
+        return;
+    }
+    LegacyRows materials, meshes, names;
+    std::vector<std::string> nodeNames, materialNames;
+    if (!LoadLegacyRows(f, end, sz, materials) || !LoadLegacyRows(f, end, sz, meshes)) {
+        fclose(f);
+        return;
+    }
+    long tail = ftell(f);
+    if (tail < end) {
+        if (LoadLegacyRows(f, end, sz, names) && LoadLegacyNames(f, end, nodeNames) &&
+            LoadLegacyNames(f, end, materialNames)) {
+            tail = ftell(f);
+        } else if (LegacyFlagsOnly(f, end, tail, sz)) {
+            names.clear();
+            nodeNames.clear();
+            materialNames.clear();
+        } else {
+            fclose(f);
+            return;
+        }
+    }
+    if (tail < 0 || fseek(f, payloadStart, SEEK_SET) != 0) {
         fclose(f);
         return;
     }
@@ -962,15 +1017,17 @@ void loadScene(const char* fileName, TransformHierarchy& scene) {
         return;
     }
 
-    // Mesh/material associations (the typed tables — row-native
-    // sections; material first like always).
-    loadMaterialRows(f, scene);
-    loadMeshRows(f, scene);
-
-    if (!feof(f)) {
-        loadNameRows(f, scene);
-        loadStringList(f, scene.nodeNames);
-        loadStringList(f, scene.materialNames);
+    for (const auto& [node, value] : materials)
+        SetMaterial(scene, node, value);
+    for (const auto& [node, value] : meshes)
+        SetMesh(scene, node, value);
+    scene.nodeNames = std::move(nodeNames);
+    scene.materialNames = std::move(materialNames);
+    for (const auto& [node, value] : names)
+        SetNodeNameIndex(scene, node, value);
+    if (fseek(f, tail, SEEK_SET) != 0) {
+        fclose(f);
+        return;
     }
 
     // Static-subtree section (new files only): u32 count + count bytes.
@@ -1241,17 +1298,10 @@ void saveScene(const char* fileName, const TransformHierarchy& scene) {
     saveMaterialRows(f, scene, slotToDense);
     saveMeshRows(f, scene, slotToDense);
 
-    const bool anyNamed =
-        !scene.nodeNames.empty() &&
-        scene.metadata.end() !=
-            std::find_if(scene.metadata.begin(), scene.metadata.end(), [](const NodeMetadata& m) {
-                return m.name != 0xFFFFFFFFu;
-            });
-    if (anyNamed) {
-        saveNameRows(f, scene, slotToDense);
-        saveStringList(f, scene.nodeNames);
-        saveStringList(f, scene.materialNames);
-    }
+    // Even an unnamed scene needs empty counts before its byte sections.
+    saveNameRows(f, scene, slotToDense);
+    saveStringList(f, scene.nodeNames);
+    saveStringList(f, scene.materialNames);
     // Per-node byte section writer (the flag tables): live slots only,
     // compacted through the map, zeros where the source table was short
     // (the "missing == default" contract unchanged).
@@ -1347,7 +1397,9 @@ void fprintfMat4(FILE* f, const glm::mat4& m) {
 
 // Zone half extents from the node's global transform columns (column
 // lengths). An INFINITE component = unbounded on that local axis.
-static inline void ZoneHalfExtents(const TransformHierarchy& scene, ::tour::NodeId zone, float out[3]) {
+static inline void ZoneHalfExtents(const TransformHierarchy& scene,
+                                   ::tour::NodeId zone,
+                                   float out[3]) {
     const glm::mat4& g = scene.globalTransform[zone];
     out[0] = glm::length(glm::vec3(g[0]));
     out[1] = glm::length(glm::vec3(g[1]));
@@ -1436,8 +1488,9 @@ float ZonePriority(const TransformHierarchy& scene, ::tour::NodeId zone, const S
         uint32_t infMask = 0u;
         if (const ::tour::EnvVolumeRow* volRow = FindEnvVolume(scene, node))
             infMask = volRow->volume.infMask;
-        const uint32_t faceBits[3] = {
-            ::tour::kEnvInfNegX | ::tour::kEnvInfPosX, ::tour::kEnvInfNegY | ::tour::kEnvInfPosY, ::tour::kEnvInfNegZ | ::tour::kEnvInfPosZ};
+        const uint32_t faceBits[3] = {::tour::kEnvInfNegX | ::tour::kEnvInfPosX,
+                                      ::tour::kEnvInfNegY | ::tour::kEnvInfPosY,
+                                      ::tour::kEnvInfNegZ | ::tour::kEnvInfPosZ};
         double volume = 1.0;
         bool unbounded = false;
         for (int a = 0; a < 3; ++a) {
@@ -1733,7 +1786,8 @@ void dumpSceneToDot(const char* fileName, const TransformHierarchy& scene, int* 
             continue; // retired slot (Epoch 6b): a hole, not a node
         std::string name = "";
         std::string extra = "";
-        if (const uint32_t strID = GetNodeNameIndex(scene, ::tour::NodeId(i)); strID != 0xFFFFFFFFu) {
+        if (const uint32_t strID = GetNodeNameIndex(scene, ::tour::NodeId(i));
+            strID != 0xFFFFFFFFu) {
             name = scene.nodeNames[strID];
         }
         if (visited) {

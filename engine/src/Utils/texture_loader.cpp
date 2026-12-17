@@ -318,9 +318,23 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
             // Clamp a stale digest split into range (renders the coarsest
             // mip rather than dropping the texture).
             const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
-            const uint32_t firstMip = std::min(job.tailFirstMip, fullMips - 1);
-            Holder<TextureHandle> holder = ctx.CreateStreamingTexture(
-                *ktxTex, firstMip, fullMips - firstMip, job.debugName.c_str(), ci);
+            uint32_t firstMip = std::min(job.tailFirstMip, fullMips - 1);
+            Holder<TextureHandle> holder;
+            const auto floor = streamer ? tour::TextureStreamer::MaxResidentBase(
+                                              fullMips, streamer->GetConfig().minResidentMips)
+                                        : firstMip;
+            for (;;) {
+                try {
+                    holder = ctx.CreateStreamingTexture(
+                        *ktxTex, firstMip, fullMips - firstMip, job.debugName.c_str(), ci);
+                    break;
+                } catch (const std::bad_alloc&) {
+                    if (firstMip >= floor)
+                        throw std::runtime_error(
+                            "streaming pool exhausted at minimum texture tail");
+                    ++firstMip;
+                }
+            }
             if (holder.valid() && streamer) {
                 const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
                 const uint32_t baseH = std::max(1u, ktxTex->baseHeight);

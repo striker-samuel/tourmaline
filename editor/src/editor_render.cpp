@@ -2544,15 +2544,15 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         }
         // One-shot lightmap PNG export: renders the offscreen target this
         // frame, then reads it back after the submit (button in Bake panel).
-        const bool lmExportThisFrame =
-            m_lmExportQueued && m_hasSglm && m_lmGpu && m_sglm.width > 0 && m_sglm.height > 0;
-        if (lmExportThisFrame) {
-            EnsureLightmapExportTarget(smvk::Extent2D{m_sglm.width, m_sglm.height});
-            if (!m_lmExportLogical.empty())
-                RecordLightmapExportPass(flight);
-            else
-                Log("Lightmap export: offscreen target creation failed.");
+        bool lmExportThisFrame = false;
+        if (m_lmExportQueued) {
             m_lmExportQueued = false;
+            if (m_hasSglm && m_lmGpu && m_sglm.width > 0 && m_sglm.height > 0) {
+                EnsureLightmapExportTarget(smvk::Extent2D{m_sglm.width, m_sglm.height});
+                lmExportThisFrame = RecordLightmapExportPass(flight);
+            }
+            if (!lmExportThisFrame)
+                Log("Lightmap export skipped. Check atlas, UV shaders and render targets.");
         }
         // One-shot MATERIAL BALL sidecar (the same export pattern): the
         // queued material's offscreen ball records into this frame's

@@ -23,9 +23,12 @@ The system has three layers:
    *memory-bounded* resident set of tiles; geometry residency is gated on the
    static vertex arena, not just a mesh count.
 
-The production draws (Main + shadow cascades) are owned by the fused path
-behind `TOURMALINE_GPU_SCENE_VISIBILITY_PROD=1`; the CPU path remains the
-fallback and the reference oracle for validation.
+Set `TOURMALINE_GPU_SCENE_VISIBILITY=1` to run the classifier alongside
+ordinary culling. `TOURMALINE_GPU_SCENE_VISIBILITY_PROD=1` enables the
+classifier automatically and requests fused Main and directional cascades.
+The renderer keeps ordinary culling available if preparation fails.
+[Hierarchical instances](gpu_scene_scene_prototype.md) use their own
+expansion and per-view culling path.
 
 ---
 
@@ -153,10 +156,50 @@ rather than failing the load.
 
 ## 6. Configurable memory limits
 
-Geometry residency is configurable through environment variables:
+App, Benchmark and games using the shared pak host accept startup flags in
+MiB. Both `--flag N` and `--flag=N` work. Set these before creating any
+renderer. For example, a larger GPU can use the following settings.
+
+```text
+App --pak world.pak --geometry-budget-mb 3072 --texture-budget-mb 2048
+```
+
+| Startup flag | Default MiB | Allocation |
+|---|---:|---|
+| `--geometry-budget-mb` | 1536 | Three static mesh buffers, 512 MiB each by default. Accepts 3–6144 MiB. |
+| `--texture-budget-mb` | 1024 | Fixed Vulkan pool for streamed images, allocated on first use. Accepts 1–65536 MiB within hardware capacity. |
+
+The 8 GiB VRAM target leaves 4 GiB for render targets, GPU scene data,
+non-streamed images, terrain, other renderer allocations and driver overhead.
+The remaining 1.5 GiB is planned headroom for the desktop and other applications.
+This is a sizing target. High resolutions, many views or optional features
+can exceed it. The system RAM target is independently 8 GiB. Virtual CPU
+arena reservations commit on demand. Pak images, streaming staging buffers
+and game data also use host memory.
+
+Static geometry uses equal-sized position and shading buffers and assigns
+the remaining third, including the alignment remainder, to indices. A
+scene's pinned meshes must fit each buffer. The legacy 6 GiB preset is
+`--geometry-budget-mb 6144`. Demand-loaded LOD promotions have a separate
+ceiling of one third of the aggregate budget. The page streamer leaves
+15% free by default for in-flight carves.
+
+The texture streamer targets 7/8 of its pool for mip data (896 MiB by
+default). Replacement images, deferred frees, alignment and fragmentation
+share the physical pool. Normal demand and camera warmup both select a
+partial mip upgrade when needed. A pool too small for minimum tails can
+cause a texture load failure. The streaming switch set to off bypasses
+this budget. A single streamed image must fit a pool block (512 MiB at
+the default setting).
+
+An explicit CLI budget wins over the environment. The two legacy
+per-buffer overrides take precedence over the aggregate environment
+setting. These environment settings also apply to the editor.
 
 | Variable | Unit | Meaning |
 |---|---|---|
+| `TOURMALINE_MEM_GEOMETRY_MB` | MiB | combined static geometry budget |
+| `TOURMALINE_MEM_TEXTURE_MB` | MiB | streamed image pool including pending frees |
 | `TOURMALINE_MEM_STATIC_VERTEX_MB` | MiB | static vertex arena allocation (pos + shading streams). Binding constraint: 16 B/vertex (shading). |
 | `TOURMALINE_MEM_STATIC_INDEX_MB` | MiB | static index arena allocation (4 B/index). |
 | `TOURMALINE_MEM_STATIC_LIGHTMAP_MB` | MiB | optional lightmap stream arena (deprecated; usually 0). |
@@ -165,7 +208,7 @@ Geometry residency is configurable through environment variables:
 | `TOURMALINE_COARSE_ONLY` | flag | load only the entry scene's coarse LOD; no fine pages stream in. |
 
 The memory arenas are read **at allocation time** from
-`mem::config::Runtime()` (`Core/Memory/alloc_config.h`), which the
+`tour::config::Runtime()` (`Core/Memory/alloc_config.h`), which the
 `TOURMALINE_MEM_*` overrides feed.
 
 ---

@@ -80,8 +80,8 @@ bool ProcessAlive(unsigned long long pid) {
 
 } // namespace
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/cluster_serializer.h>
@@ -459,92 +459,6 @@ bool RefreshPlanImports(const Project& project,
     if (reimportedFamilies)
         *reimportedFamilies = std::move(reimported);
     return true;
-}
-
-// Jacobi eigen-decomposition of a symmetric 3x3 matrix `a` (destroyed).
-// On return `a`'s diagonal holds the eigenvalues (descending) and `v`'s
-// COLUMNS are the corresponding unit eigenvectors.
-static void JacobiEigen3(double a[3][3], double v[3][3]) {
-    v[0][0] = v[1][1] = v[2][2] = 1.0;
-    v[0][1] = v[0][2] = v[1][0] = v[1][2] = v[2][0] = v[2][1] = 0.0;
-    for (int sweep = 0; sweep < 24; ++sweep) {
-        const double off = std::max({std::fabs(a[0][1]), std::fabs(a[0][2]), std::fabs(a[1][2])});
-        const double diag = std::fabs(a[0][0]) + std::fabs(a[1][1]) + std::fabs(a[2][2]) + 1e-30;
-        if (off <= 1e-10 * diag)
-            break;
-        int p = 0, q = 1;
-        if (std::fabs(a[0][2]) >= std::fabs(a[0][1]) && std::fabs(a[0][2]) >= std::fabs(a[1][2]))
-            p = 0, q = 2;
-        else if (std::fabs(a[1][2]) >= std::fabs(a[0][1]))
-            p = 1, q = 2;
-        const int r = 3 - p - q;
-        const double app = a[p][p], aqq = a[q][q], apq = a[p][q];
-        const double theta = 0.5 * std::atan2(2.0 * apq, aqq - app);
-        const double c = std::cos(theta), s = std::sin(theta);
-        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
-        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
-        a[p][q] = a[q][p] = 0.0;
-        const double apr = a[p][r], aqr = a[q][r];
-        a[p][r] = a[r][p] = c * apr - s * aqr;
-        a[q][r] = a[r][q] = s * apr + c * aqr;
-        for (int i = 0; i < 3; ++i) {
-            const double vip = v[i][p], viq = v[i][q];
-            v[i][p] = c * vip - s * viq;
-            v[i][q] = s * vip + c * viq;
-        }
-    }
-    for (int i = 0; i < 3; ++i) {
-        int m = i;
-        for (int j = i + 1; j < 3; ++j)
-            if (a[j][j] > a[m][m])
-                m = j;
-        if (m != i) {
-            std::swap(a[i][i], a[m][m]);
-            for (int k = 0; k < 3; ++k)
-                std::swap(v[k][i], v[k][m]);
-        }
-    }
-}
-
-// Oriented (PCA-fitted) bounding-box extents of a point cloud, ascending
-// (extents.x = thinnest axis). True min/max projection onto the covariance
-// eigenvectors — a non-axis-aligned wire still reads as thin, unlike its
-// axis-aligned AABB. Degenerate input returns all-zero.
-static glm::vec3 FittedBoxExtents(const std::vector<glm::vec3>& pts) {
-    if (pts.size() < 2)
-        return glm::vec3(0.0f);
-    glm::dvec3 mean(0.0);
-    for (const glm::vec3& p : pts)
-        mean += glm::dvec3(p);
-    mean /= double(pts.size());
-    double a[3][3] = {};
-    for (const glm::vec3& p : pts) {
-        const double x = p.x - mean.x, y = p.y - mean.y, z = p.z - mean.z;
-        a[0][0] += x * x;
-        a[0][1] += x * y;
-        a[0][2] += x * z;
-        a[1][1] += y * y;
-        a[1][2] += y * z;
-        a[2][2] += z * z;
-    }
-    a[1][0] = a[0][1];
-    a[2][0] = a[0][2];
-    a[2][1] = a[1][2];
-    double v[3][3];
-    JacobiEigen3(a, v);
-    glm::vec3 ext(0.0f);
-    for (int axis = 0; axis < 3; ++axis) {
-        double lo = 1e30, hi = -1e30;
-        for (const glm::vec3& p : pts) {
-            const glm::dvec3 d = glm::dvec3(p) - mean;
-            const double t = d.x * v[0][axis] + d.y * v[1][axis] + d.z * v[2][axis];
-            lo = std::min(lo, t);
-            hi = std::max(hi, t);
-        }
-        ext[axis] = float(hi - lo);
-    }
-    std::sort(&ext.x, &ext.x + 3);
-    return ext;
 }
 
 bool ExecuteBuildPlan(const Project& project,

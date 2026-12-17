@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <limits>
 
 #include <glm/glm.hpp>
@@ -71,7 +72,8 @@ int main() {
         const int child = addNode(s, root, 1);
         ::tour::setNodeName(s, child, "author-only");
         Check(s.nodeNames.empty(), "offline scene omits auto and explicit names");
-        Check(::tour::getNodeName(s, child).empty() && ::tour::findNodeByName(s, "author-only") == -1,
+        Check(::tour::getNodeName(s, child).empty() &&
+                  ::tour::findNodeByName(s, "author-only") == -1,
               "offline name lookup fails closed");
         s.localTransform[child] = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 2.0f, 1.0f));
         ::tour::markAsChanged(s, root);
@@ -155,6 +157,28 @@ int main() {
                   loaded.globalTransformDouble[1][3].x == floatComposed[3].x &&
                   loaded.globalTransformDouble[1][3].y == floatComposed[3].y,
               "scene v1: float-composed global hierarchy roundtrip");
+        std::remove(path);
+    }
+
+    {
+        const char* path = "scene_short_associations.bin";
+        auto source = MakeScene(2);
+        auto retained = MakeScene(1);
+        ::tour::setNodeName(retained, 0, "keep");
+        ::tour::SetMesh(source, 1, 5);
+        ::tour::saveScene(path, source);
+        const auto fixed =
+            3 * sizeof(uint32_t) + 2 * (2 * 16 * sizeof(double) + sizeof(::tour::NodeLinks));
+        // Empty material count, mesh count, then only half a mesh pair.
+        std::filesystem::resize_file(path, fixed + 3 * sizeof(uint32_t));
+        ::tour::loadScene(path, retained);
+        Check(retained.hierarchy.size() == 1 && ::tour::getNodeName(retained, 0) == "keep",
+              "scene v1: short mesh rows preserve the destination");
+        ::tour::saveScene(path, source);
+        // Ending immediately after the complete mesh row was legal before names.
+        std::filesystem::resize_file(path, fixed + 4 * sizeof(uint32_t));
+        ::tour::loadScene(path, retained);
+        Check(retained.hierarchy.size() == 2, "scene v1: missing optional tail is valid");
         std::remove(path);
     }
 
@@ -298,18 +322,15 @@ int main() {
         glm::mat4 moved0(1.0f), moved2(1.0f);
         moved0[3].x = 3.0f;
         moved2[3].x = 7.0f;
-        Check(tour::SetLocalTransform(s, root0, moved0),
-              "mutation: set root zero");
-        Check(tour::SetLocalTransform(s, root2, moved2),
-              "mutation: set other root");
+        Check(tour::SetLocalTransform(s, root0, moved0), "mutation: set root zero");
+        Check(tour::SetLocalTransform(s, root2, moved2), "mutation: set other root");
         Check(::tour::recalculateGlobalTransformsDynamic(s), "mutation: dynamic recalc");
         Check(Near(s.globalTransform[0][3].x, 3.0f) && Near(s.globalTransform[2][3].x, 7.0f),
               "mutation: both dynamic roots updated");
         Check(s.gpuSceneGlobalChanges.size() == 2, "mutation: GPU journal contains both roots");
         glm::mat4 invalid = moved0;
         invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
-        Check(!tour::SetLocalTransform(s, root0, invalid) &&
-                  Near(s.localTransform[0][3].x, 3.0f),
+        Check(!tour::SetLocalTransform(s, root0, invalid) && Near(s.localTransform[0][3].x, 3.0f),
               "mutation: nonfinite input fails without side effects");
         ::tour::RetireNodeSlot(s, 2);
         const int reused = addNode(s, -1, 0);
@@ -324,25 +345,20 @@ int main() {
         dynamic.mass = 12.5f;
         dynamic.radius = 0.35f;
         Check(tour::SetPhysicsBody(s, 1, dynamic), "physics: attach");
-        Check(tour::FindPhysicsBody(s, 1) &&
-                  tour::FindPhysicsBody(s, 1)->body.mass == 12.5f,
+        Check(tour::FindPhysicsBody(s, 1) && tour::FindPhysicsBody(s, 1)->body.mass == 12.5f,
               "physics: authored data stored");
         Check(tour::SetPhysicsBody(s, 2, {}), "physics: second body attaches");
         Check(tour::RemovePhysicsBody(s, 1), "physics: detach");
-        Check(tour::FindPhysicsBody(s, 2) &&
-                  tour::FindPhysicsBody(s, 2)->node == 2,
+        Check(tour::FindPhysicsBody(s, 2) && tour::FindPhysicsBody(s, 2)->node == 2,
               "physics: swap-and-pop fixes node lookup");
-        Check(tour::SetPhysicsBody(s, 2, dynamic) &&
-                  s.tables.physicsBodies.size() == 1,
+        Check(tour::SetPhysicsBody(s, 2, dynamic) && s.tables.physicsBodies.size() == 1,
               "physics: repeated attach replaces");
         RebuildNodeRows(s);
-        Check(tour::FindPhysicsBody(s, 2) &&
-                  Near(tour::FindPhysicsBody(s, 2)->body.radius, 0.35f),
+        Check(tour::FindPhysicsBody(s, 2) && Near(tour::FindPhysicsBody(s, 2)->body.radius, 0.35f),
               "physics: index rebuild preserves body");
         Check(RemoveNodeRows(s, 2) && !tour::FindPhysicsBody(s, 2),
               "physics: node deletion detaches body");
-        Check(!tour::SetPhysicsBody(s, 999, {}),
-              "physics: cannot attach to invalid node");
+        Check(!tour::SetPhysicsBody(s, 999, {}), "physics: cannot attach to invalid node");
     }
     {
         // ---- insertion + lookup ----
@@ -405,7 +421,8 @@ int main() {
         ::tour::SceneAudioSource audio;
         audio.volume = 0.8f;
         audio.minDistance = 2.0f;
-        audio.sounds.push_back(::tour::AudioSoundRef{"Bells", "content/audio/bells.wav", 0, 1.0f, true});
+        audio.sounds.push_back(
+            ::tour::AudioSoundRef{"Bells", "content/audio/bells.wav", 0, 1.0f, true});
         SetAudioSource(s, 2, audio);
         tour::SceneAudioRoom room;
         room.priority = 4;
@@ -413,14 +430,12 @@ int main() {
         room.rt60 = 2.5f;
         tour::SetAudioRoom(s, 2, room);
         Check(FindMesh(s, 2) && FindMaterial(s, 2) && FindDecal(s, 2) && FindCamera(s, 2) &&
-                  FindLight(s, 2) && FindAudioSource(s, 2) &&
-                  tour::FindAudioRoom(s, 2),
+                  FindLight(s, 2) && FindAudioSource(s, 2) && tour::FindAudioRoom(s, 2),
               "all kinds coexist on one node");
         Check(FindDecal(s, 2)->decal == 40 && FindCamera(s, 2)->camera == 50,
               "coexisting rows keep their own payloads");
         {
-            const tour::AudioRoomRow* rr =
-                tour::FindAudioRoom(s, 2);
+            const tour::AudioRoomRow* rr = tour::FindAudioRoom(s, 2);
             Check(rr && rr->room.priority == 4 && rr->room.wet == 0.4f && rr->room.rt60 == 2.5f,
                   "audio room row payload round-trips");
             // A GI-volume row on the SAME node coexists (one placement,
@@ -430,25 +445,21 @@ int main() {
                       tour::FindAudioRoom(s, 2),
                   "audio room + GI volume coexist on one node");
             RemoveGiVolume(s, 2);
-            Check(tour::FindAudioRoom(s, 2),
-                  "removing the GI row leaves the room intact");
+            Check(tour::FindAudioRoom(s, 2), "removing the GI row leaves the room intact");
             // Replacement in place (Set replaces).
             tour::SceneAudioRoom room2;
             room2.priority = 7;
-            Check(tour::SetAudioRoom(s, 2, room2) &&
-                      s.tables.audioRooms.size() == 1 &&
+            Check(tour::SetAudioRoom(s, 2, room2) && s.tables.audioRooms.size() == 1 &&
                       tour::FindAudioRoom(s, 2)->room.priority == 7,
                   "re-tour::SetAudioRoom replaces in place");
             // Swap-and-pop keeps the payload whole.
             tour::SceneAudioRoom room3;
             room3.wet = 0.9f;
             tour::SetAudioRoom(s, 3, room3);
-            Check(tour::RemoveAudioRoom(s, 2) &&
-                      tour::FindAudioRoom(s, 3) &&
+            Check(tour::RemoveAudioRoom(s, 2) && tour::FindAudioRoom(s, 3) &&
                       tour::FindAudioRoom(s, 3)->room.wet == 0.9f,
                   "audio room swap-and-pop keeps the payload");
-            Check(!tour::RemoveAudioRoom(s, 2),
-                  "audio room re-Remove returns false");
+            Check(!tour::RemoveAudioRoom(s, 2), "audio room re-Remove returns false");
             tour::RemoveAudioRoom(s, 3);
         }
         {
@@ -480,8 +491,7 @@ int main() {
         // ---- RemoveNodeRows drops every kind at once ----
         Check(RemoveNodeRows(s, 2), "RemoveNodeRows reports removal");
         Check(!FindMesh(s, 2) && !FindMaterial(s, 2) && !FindDecal(s, 2) && !FindCamera(s, 2) &&
-                  !FindLight(s, 2) && !FindAudioSource(s, 2) &&
-                  !tour::FindAudioRoom(s, 2),
+                  !FindLight(s, 2) && !FindAudioSource(s, 2) && !tour::FindAudioRoom(s, 2),
               "RemoveNodeRows cleared all kinds");
         Check(!RemoveNodeRows(s, 2), "RemoveNodeRows on a bare node is false");
 
@@ -571,7 +581,8 @@ int main() {
         Check(d == a, "the subtree root's slot returns next");
         Check(::tour::NodeHandleValid(s, ::tour::MakeNodeHandle(s, (uint32_t)d)),
               "the reused slot mints a fresh handle");
-        Check(!::tour::NodeHandleValid(s, ha), "the OLD handle stays invalid across reuse (ABA guard)");
+        Check(!::tour::NodeHandleValid(s, ha),
+              "the OLD handle stays invalid across reuse (ABA guard)");
         Check(FindMesh(s, (uint32_t)d) == nullptr, "reuse starts row-clean");
         Check(SetMesh(s, (uint32_t)d, 8) && FindMesh(s, (uint32_t)d)->mesh == 8,
               "the reused slot carries new rows");
@@ -601,18 +612,12 @@ int main() {
         // a catalog key. The concrete payload type is supplied by the
         // mutator signature (a generic template cannot deduce from {}).
         ::tour::TransformHierarchy s = MakeScene(1);
-        Check(tour::SetPhysicsBody(s, 0, {}),
-              "value component: default-braced physics body");
-        Check(tour::SetAudioRoom(s, 0, {}),
-              "value component: default-braced audio room");
-        Check(tour::SetTriggerVolume(s, 0, {}),
-              "value component: default-braced trigger volume");
-        const tour::PhysicsBodyRow* physics =
-            tour::FindPhysicsBody(s, 0);
-        const tour::AudioRoomRow* room =
-            tour::FindAudioRoom(s, 0);
-        const tour::TriggerVolumeRow* trigger =
-            tour::FindTriggerVolume(s, 0);
+        Check(tour::SetPhysicsBody(s, 0, {}), "value component: default-braced physics body");
+        Check(tour::SetAudioRoom(s, 0, {}), "value component: default-braced audio room");
+        Check(tour::SetTriggerVolume(s, 0, {}), "value component: default-braced trigger volume");
+        const tour::PhysicsBodyRow* physics = tour::FindPhysicsBody(s, 0);
+        const tour::AudioRoomRow* room = tour::FindAudioRoom(s, 0);
+        const tour::TriggerVolumeRow* trigger = tour::FindTriggerVolume(s, 0);
         Check(physics && physics->body.mass == 1.0f, "value component: physics defaults preserved");
         Check(room && room->room.enabled, "value component: audio room defaults preserved");
         Check(trigger && trigger->trigger.enabled, "value component: trigger defaults preserved");

@@ -128,8 +128,10 @@ void EditorApp::DrawLightmapPanel() {
         ImGui::SetItemTooltip("Render the atlas uv itself (checker + "
                               "gradient + stretch glow) instead of the baked content — "
                               "the QA view of the parameterization.");
-        if (!m_lmGpu)
-            ImGui::BeginDisabled();
+        const bool programReady =
+            (m_lmExportUv ? FlatUvCoordProgram() : FlatUvProgram(ViewMode::FlatUv1)).shaderCount ==
+            2;
+        ImGui::BeginDisabled(!m_lmGpu || !programReady);
         if (ImGui::Button(m_lmExportUv ? "Export UV coords PNG" : "Export lightmap PNG")) {
             m_lmExportQueued = true;
             Log("Lightmap export queued: whole scene unwrapped by atlas "
@@ -143,11 +145,11 @@ void EditorApp::DrawLightmapPanel() {
                                         "as color, saved at atlas resolution."
                                       : "Whole scene unwrapped by its atlas uv2 "
                                         "over the baked content, saved at atlas resolution.");
-        if (!m_lmGpu) {
-            ImGui::EndDisabled();
-            ImGui::TextDisabled("export needs the atlas GPU layers "
-                                "(open the baked pak)");
-        }
+        ImGui::EndDisabled();
+        if (!programReady)
+            ImGui::TextDisabled("Export unavailable. Flat UV shaders are disabled.");
+        else if (!m_lmGpu)
+            ImGui::TextDisabled("Open the baked pak to load the atlas layers.");
     }
     if (ImGui::InputText(
             "sglm path", m_sglmBuf, sizeof(m_sglmBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {

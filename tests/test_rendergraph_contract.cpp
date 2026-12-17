@@ -34,8 +34,9 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/WorldRenderer.h> // FrameUniforms + the §1.1 layer-table pack contract
 #include <Engine/Renderer/gpu_scene_static.h>
-#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/ray_tracing_tlas_policy.h>
+#include <Engine/Renderer/static_vertex_heap.h>
+#include <Engine/Rendergraph/FrameContext.h>
 #include <Engine/Rendergraph/rendergraph.h>
 
 namespace {
@@ -311,16 +312,26 @@ int main() {
     constexpr size_t kScratchStart = 192;
     constexpr size_t kScratchEnd = 256;
 
+    {
+        tour::AppFrameContext fc{};
+        fc.seedDepthPrimed = true;
+        Check(!fc.GbufferPrimed(), "contract.depth-only-seed-clears-receivers");
+        fc.terrainGbufferPrimed = true;
+        Check(fc.GbufferPrimed() && !fc.gpuSceneDepthPrimed,
+              "contract.terrain-loads-receivers-without-skipping-mesh-depth");
+        fc.gpuSceneDepthPrimed = true;
+        fc.terrainGbufferPrimed = false;
+        Check(fc.GbufferPrimed(), "contract.mesh-seed-preserves-receivers");
+    }
+
     // 1. Overlay-scratch discipline.
     Check(tour::kFilteredVsPushOffset == kScratchStart, "contract.filtered-offset-192");
     Check(sizeof(tour::FilteredVsPush) == 48, "contract.filtered-size-48");
     Check(tour::kFilteredVsPushOffset + sizeof(tour::FilteredVsPush) <= kScratchEnd,
           "contract.filtered-fits-scratch");
-    Check(tour::kPlacementVsPushOffset == kScratchStart,
-          "contract.placement-offset-192");
+    Check(tour::kPlacementVsPushOffset == kScratchStart, "contract.placement-offset-192");
     Check(sizeof(tour::PlacementVsPush) == 32, "contract.placement-size-32");
-    Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <=
-              kScratchEnd,
+    Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch
     // word (240..256 — vsPrevDeformed spans 240..248, which is why the
@@ -329,8 +340,7 @@ int main() {
     // pipeline's full-word overlay). Pin the claim (docs/
     // shader_library_design.md Phase A's scratch census).
     Check(tour::kFilteredMotionPrevTailOffset == 240, "contract.motionprev-offset-240");
-    Check(tour::kFilteredMotionPrevTailOffset + sizeof(tour::FilteredMotionPrevTail) ==
-              kScratchEnd,
+    Check(tour::kFilteredMotionPrevTailOffset + sizeof(tour::FilteredMotionPrevTail) == kScratchEnd,
           "contract.motionprev-ends-scratch");
     // The GPU draw-record ABI (C++ Draw == HLSL GfxDraw, 112B since the
     // userdata word + stride pads landed — the design's documented
@@ -347,8 +357,7 @@ int main() {
 
     // 2. Mesh eligibility truth table.
     Check(tour::MeshDrawEligible(tour::DrawSetBit_Opaque, 0), "contract.mesh-opaque");
-    Check(!tour::MeshDrawEligible(tour::DrawSetBit_Masked, 0),
-          "contract.mesh-masked-excluded");
+    Check(!tour::MeshDrawEligible(tour::DrawSetBit_Masked, 0), "contract.mesh-masked-excluded");
     Check(!tour::MeshDrawEligible(0, 0), "contract.mesh-empty-set-excluded");
 
     // 3. GPU-driven culling is the only path (no kill switch, no legacy
@@ -390,8 +399,7 @@ int main() {
               "contract.framepass-filteronly");
         auto modified = tour::WorldRendererConfig::Minimal();
         modified.bloom = true;
-        Check(!tour::WorldRendererConfig::Minimal().bloom &&
-                  tour::WorldRendererConfig::All().bloom,
+        Check(!tour::WorldRendererConfig::Minimal().bloom && tour::WorldRendererConfig::All().bloom,
               "contract.framepass-presets-independent");
     }
 
@@ -527,7 +535,7 @@ int main() {
         const auto recycled = arena.Allocate(32, 1, recycledOffset);
         snapshot = arena.SnapshotAllocations();
         Check(recycledOffset == offset && recycled != 0 && recycled != first &&
-              smvk::StaticHeapArena::FindAllocation(snapshot, offset, 32) == recycled,
+                  smvk::StaticHeapArena::FindAllocation(snapshot, offset, 32) == recycled,
               "contract.rt-alloc-recycled-offset");
         Check(smvk::StaticHeapArena::FindAllocation(snapshot, otherOffset, 16) == other,
               "contract.rt-alloc-unrelated-stable");
@@ -557,8 +565,7 @@ int main() {
         Check(state.Plan(before, after, true, false).reason == Reason::Invalidated,
               "contract.tlas-explicit-invalidation");
         state.Commit(plan);
-        Check(state.motionRefits == 1 && state.movedSinceBuild == 1,
-              "contract.tlas-commit-refit");
+        Check(state.motionRefits == 1 && state.movedSinceBuild == 1, "contract.tlas-commit-refit");
         auto materialOnly = state.Plan(after, after, true, true);
         state.Commit(materialOnly);
         Check(materialOnly.Refit() && materialOnly.moved == 0 && state.motionRefits == 1,
