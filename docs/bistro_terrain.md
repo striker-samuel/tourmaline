@@ -128,6 +128,16 @@ material, one texture and 1,634 terrain entries.
 python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/terrain-flight
 ```
 
+To trace a slow crossing, repeat the flight with
+`--env TOURMALINE_HITCH_LOG=17`. The threshold is in milliseconds.
+`HostHitch` separates the frame fence, swapchain image acquisition and
+presentation. `retiredGpu` is the duration of a previously completed GPU
+frame, or -1 if unavailable. It overlaps CPU work. The focus and occlusion
+flags describe the window at log time. Check the renderer's `partition`
+and `preA` timings for tile activation and visibility preparation stalls.
+Discard runs that report `buffer handle shard full` because those frames
+can omit geometry or fall back to coarse terrain.
+
 For an interactive view use a fresh PowerShell session from the repository root.
 
 ```powershell

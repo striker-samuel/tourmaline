@@ -322,11 +322,15 @@ void tour::App::DrawFrame() {
         using ms = std::chrono::duration<double, std::milli>;
         const auto presented = std::chrono::steady_clock::now();
         const double total = ms(presented - acquireStart).count();
-        if (total > m_hitchLogMs)
+        if (total > m_hitchLogMs) {
+            // The fence protects a reused flight. Its last completed GPU
+            // timing is older than the CPU frame we just submitted.
+            const auto flags = window ? SDL_GetWindowFlags(window) : 0;
+            const double retired = m_swapchain->HasGpuTiming() ? m_swapchain->GetGpuFrameMs() : -1;
             std::fprintf(
                 stderr,
                 "[HostHitch] f%llu %.2fms acquire %.2f drain %.2f elements %.2f present %.2f "
-                "fence %.2f readback %.2f image %.2f\n",
+                "fence %.2f readback %.2f image %.2f retiredGpu %.2f focused %d occluded %d\n",
                 (unsigned long long)(m_inputTapeFrame + 1),
                 total,
                 m_lastAcquireWaitMs,
@@ -335,7 +339,11 @@ void tour::App::DrawFrame() {
                 ms(presented - rendered).count(),
                 timings.fenceMs,
                 timings.readbackMs,
-                timings.imageMs);
+                timings.imageMs,
+                retired,
+                (flags & SDL_WINDOW_INPUT_FOCUS) != 0,
+                (flags & SDL_WINDOW_OCCLUDED) != 0);
+        }
     }
     // Nsight Graphics SDK: procedural capture/trace trigger, polled once per
     // frame (1-based). Frame-boundary marking is opt-in via
