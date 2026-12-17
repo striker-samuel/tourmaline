@@ -134,13 +134,14 @@ void TestEcotopeLighting() {
         },
         "zones":[]
     })");
-    // Disjoint boxes at known tile centres exercise the per-segment and tile lookups.
+    // Keep X disjoint and span more than 512 m along Z so every zone
+    // qualifies for the complete far list used by per-ray fog culling.
     for (const char* kind : {"wetland", "wetland", "meadow", "heath"}) {
         const int x = 32 + 256 * int(config["zones"].size());
         config["zones"].push_back({{"name", std::to_string(x)},
                                    {"ecotope", kind},
                                    {"center", {x, 32, 32}},
-                                   {"halfExtent", {48, 32, 48}},
+                                   {"halfExtent", {48, 32, 320}},
                                    {"yaw", 0},
                                    {"feather", 64},
                                    {"priority", 1}});
@@ -175,9 +176,9 @@ void TestEcotopeLighting() {
     const auto lake = sample({288, 32, 32});
     const auto field = sample({544, 32, 32});
     const auto heath = sample({800, 32, 32});
-    Check(grid.CanCullFogZonesPerRay() && inlet.vol.y > lake.vol.y && lake.vol.y > field.vol.y &&
-              field.vol.y > heath.vol.y,
-          "ecotope.ecotope-density-and-zone-override");
+    Check(grid.CanCullFogZonesPerRay(), "ecotope.complete-fog-list");
+    Check(inlet.vol.y > lake.vol.y && lake.vol.y > field.vol.y && field.vol.y > heath.vol.y,
+          "ecotope.density-and-zone-override");
     Check(inlet.sky == lake.sky && inlet.fog == lake.fog && inlet.sky.w < field.sky.w &&
               inlet.vol.x < field.vol.x && inlet.fog.y > inlet.fog.x && inlet.fog.y > inlet.fog.z,
           "ecotope.shared-marsh-sky-and-fog");
