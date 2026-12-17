@@ -353,6 +353,28 @@ bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value) {
     return true;
 }
 
+bool ValidateLoadedKnobs(PNode& node, std::string* repaired) {
+    const auto* type = PlacementType(node.kind);
+    if (!type)
+        return false;
+    for (const auto& knob : type->knobs) {
+        for (size_t i = 0; i < knob.width(); ++i) {
+            const auto* a = Component(*type, knob, i);
+            if (!a)
+                return false;
+            if (a->slot >= node.f.size() || ValidComponent(knob, node.f[a->slot]))
+                continue;
+            if (!repaired)
+                return false;
+            if (!repaired->empty())
+                *repaired += ", ";
+            *repaired += a->longName;
+            node.f[a->slot] = float(a->defDouble);
+        }
+    }
+    return true;
+}
+
 // ---- DataBlock access (the MDataHandle side over PNode's storage) ----------
 
 double GetAttr(const PNode& n, const char* name) {

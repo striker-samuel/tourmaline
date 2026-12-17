@@ -295,7 +295,26 @@ void TestTypedKnobs() {
     Check(!ReadKnob(n, "cells"), "knob.fractional-cell");
 }
 
+void TestKnobLoading() {
+    using namespace placement;
+    PNode n;
+    Check(!ParseNode("n placement.grid cellsX=4.5", n), "knob.reject-fractional");
+    Check(!ParseNode("0 7 0 0 0 64 64 0 8 0", n), "knob.reject-legacy-zero");
+    Check(!ParseNode("n placement.density value=0.5oops", n), "knob.reject-suffix");
+    Check(!ParseNode("n placement.noise offsetZ=nan", n), "knob.reject-nonfinite");
+    std::string repaired;
+    Check(ParseNode("n placement.grid cellsX=99 cellsZ=4 extentX=22", n, &repaired) &&
+              repaired == "cellsX" && ReadKnobAs<Int2>(n, "cells") == Int2{8, 4} &&
+              ReadKnobAs<Float2>(n, "extent") == Float2{22, 64},
+          "knob.repair-only-invalid-component");
+    PNode back;
+    Check(ParseNode("0 3 1 2 3 0", n) && ParseNode(SerializeNode(n), back) &&
+              ReadKnobAs<Int2>(back, "cells") == Int2{8, 8},
+          "knob.legacy-short-roundtrip");
+}
+
 int main() {
+    TestKnobLoading();
     TestTypedKnobs();
     TestKnobSchemas();
     TestRegistry();

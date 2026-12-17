@@ -217,7 +217,10 @@ void BuildDefaultGraph(GraphDoc& doc);
 
 // ---- serialization (one value per tour editorSetting; see header doc) --
 std::string SerializeNode(const PNode& n);
-bool ParseNode(const std::string& val, PNode& out); // out.id set by caller
+bool ValidateLoadedKnobs(PNode& node, std::string* repaired);
+// Strict by default. Scene import can collect repaired component names
+// to retain the node and its links while reporting damaged parameters.
+bool ParseNode(const std::string& val, PNode& out, std::string* repaired = nullptr);
 std::string SerializeLink(const PLink& l);
 bool ParseLink(const std::string& val, PLink& out);
 std::string SerializeGraph(const GraphDoc& doc); // multi-line (undo snapshots)

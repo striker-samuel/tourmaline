@@ -580,7 +580,10 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
             } else if (rest.rfind("node.", 0) == 0) {
                 uint32_t nid = (uint32_t)detail::StrU64(rest.substr(5), UINT32_MAX);
                 PNode n;
-                if (nid != UINT32_MAX && ParseNode(val, n)) {
+                std::string repaired;
+                if (nid != UINT32_MAX && ParseNode(val, n, &repaired)) {
+                    if (!repaired.empty())
+                        Log("tour: " + key + " restored defaults for " + repaired);
                     n.id = nid;
                     a.g.nodes[nid] = n;
                 }
