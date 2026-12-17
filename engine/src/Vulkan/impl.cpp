@@ -9101,7 +9101,7 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
         // VMA allocation. No holder owns the buffer on this path.
         std::fprintf(stderr,
                      "[Vulkan] buffer handle shard full (%u slots) for %s\n",
-                     smvk::kShardCapacity,
+                     decltype(buffers_)::kEntriesPerShard,
                      debugName ? debugName : "unnamed buffer");
         vmaDestroyBuffer(m_allocator, desc.vkBuffer, desc.vma_alloc);
         return {};
@@ -10047,7 +10047,7 @@ smvk::VulkanResourceManager::ImageGlobalSyncState smvk::VulkanResourceManager::G
     ImageHandle h) const {
     if (h.empty())
         return {};
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(images_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     auto it = imageSyncShards_[shard].find(SyncKey(h));
     if (it != imageSyncShards_[shard].end())
@@ -10058,7 +10058,7 @@ smvk::VulkanResourceManager::BufferGlobalSyncState smvk::VulkanResourceManager::
     BufferHandle h) const {
     if (h.empty())
         return {};
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(buffers_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     auto it = bufferSyncShards_[shard].find(SyncKey(h));
     if (it != bufferSyncShards_[shard].end())
@@ -10068,28 +10068,28 @@ smvk::VulkanResourceManager::BufferGlobalSyncState smvk::VulkanResourceManager::
 void smvk::VulkanResourceManager::SetImageSyncState(ImageHandle h, ImageGlobalSyncState state) {
     if (h.empty())
         return;
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(images_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     imageSyncShards_[shard][SyncKey(h)] = state;
 }
 void smvk::VulkanResourceManager::SetBufferSyncState(BufferHandle h, BufferGlobalSyncState state) {
     if (h.empty())
         return;
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(buffers_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     bufferSyncShards_[shard][SyncKey(h)] = state;
 }
 void smvk::VulkanResourceManager::RemoveImageSyncState(ImageHandle h) {
     if (h.empty())
         return;
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(images_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     imageSyncShards_[shard].erase(SyncKey(h));
 }
 void smvk::VulkanResourceManager::RemoveBufferSyncState(BufferHandle h) {
     if (h.empty())
         return;
-    uint32_t shard = SyncShard(h.index());
+    uint32_t shard = decltype(buffers_)::shardOf(h.index());
     assert(shard < ::tour::config::kNumPoolShards);
     bufferSyncShards_[shard].erase(SyncKey(h));
 }
@@ -10113,7 +10113,7 @@ void smvk::VulkanResourceManager::CommitImageSyncStates(
     const std::unordered_map<uint64_t, ImageGlobalSyncState>& states) {
     for (auto& kv : states) {
         uint32_t idx = static_cast<uint32_t>(kv.first & 0xffffffffull);
-        uint32_t shard = SyncShard(idx);
+        uint32_t shard = decltype(images_)::shardOf(idx);
         assert(shard < ::tour::config::kNumPoolShards);
         imageSyncShards_[shard][kv.first] = kv.second;
     }
@@ -10195,7 +10195,7 @@ void smvk::VulkanResourceManager::CommitBufferSyncStates(
     const std::unordered_map<uint64_t, BufferGlobalSyncState>& states) {
     for (auto& kv : states) {
         uint32_t idx = static_cast<uint32_t>(kv.first & 0xffffffffull);
-        uint32_t shard = SyncShard(idx);
+        uint32_t shard = decltype(buffers_)::shardOf(idx);
         assert(shard < ::tour::config::kNumPoolShards);
         bufferSyncShards_[shard][kv.first] = kv.second;
     }

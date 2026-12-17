@@ -53,7 +53,7 @@ template <typename ObjectType> class Handle final {
 
     template <typename ObjectType_, typename ImplObjectType> friend class Pool;
 
-    template <typename ObjectType_, typename ImplObjectType> friend class ShardedPool;
+    template <typename ObjectType_, typename ImplObjectType, uint32_t> friend class ShardedPool;
 
     uint32_t index_ = 0;
     uint32_t gen_ = 0;

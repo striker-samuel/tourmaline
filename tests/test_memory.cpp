@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <numeric>
 
 // Canonical Core headers and legacy forwarding headers must coexist.
@@ -394,6 +395,35 @@ void TestAllocatorStats() {
               "memory.stats.dump-names-lifetimes");
     }
 }
+void TestWideBufferShards() {
+    struct Tag {};
+    using Wide = smvk::ShardedPool<Tag, uint32_t, 1024>;
+    static_assert(smvk::ShardedPool<Tag, uint32_t>::kMaxSize == smvk::kShardedMaxSize);
+    static_assert(Wide::kMaxSize == 1024 * smvk::kNumPoolShards);
+    auto pool = std::make_unique<Wide>();
+    const uint32_t original = smvk::CurrentPoolShard();
+    smvk::SetCurrentPoolShard(0);
+    for (uint32_t i = 0; i < 512; ++i)
+        (void)pool->create(uint32_t(i));
+    const auto extra = pool->create(512u);
+    smvk::SetCurrentPoolShard(1);
+    const auto other = pool->create(700u);
+    smvk::SetCurrentPoolShard(0);
+    Check(extra.index() == 512 && Wide::shardOf(extra.index()) == 0 && other.index() == 1024 &&
+              Wide::shardOf(other.index()) == 1 && *pool->get(extra) == 512 &&
+              *pool->get(other) == 700,
+          "memory.pool.buffer-shard-routing");
+    pool->destroy(extra);
+    const auto next = pool->create(999u);
+    Check(next.index() == extra.index() && next.gen() != extra.gen() && *pool->get(next) == 999 &&
+              *pool->get(other) == 700,
+          "memory.pool.buffer-shard-generation");
+    uint32_t count = 0;
+    pool->forEachHandle([&](auto) { ++count; });
+    Check(count == 514 && count == pool->numObjects(), "memory.pool.buffer-shard-iteration");
+    smvk::SetCurrentPoolShard(original);
+}
+
 void TestThreadPool() {
     // Ring queue over transient memory: futures resolve, ring wraps (300
     // tasks through 2 workers), void tasks run, dtor joins cleanly.
@@ -666,6 +696,7 @@ int main() {
     TestThreadPoolResidency();
     TestAllocatorStats();
     TestLifetimeCounters();
+    TestWideBufferShards();
     TestThreadPool();
     TestThreadPoolShardLeases();
     TestFrameReset();

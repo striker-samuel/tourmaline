@@ -1260,7 +1260,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     StringViewT CopyResourceName(const char* name);
     ShardedPool<ImageTag, Image> images_;
     ShardedPool<TextureTag, Texture> textures_;
-    ShardedPool<BufferTag, Buffer> buffers_;
+    // Buffer indices are CPU handles. Shaders use device addresses. A moving
+    // terrain view can exceed 512 simultaneous buffers when scene scratch
+    // grows while old placement tiles still await retirement.
+    ShardedPool<BufferTag, Buffer, 1024> buffers_;
     ShardedPool<ImageViewTag, ImageView> imageViews_;
 
     ShardedPool<SamplerTag, VkSampler> samplers_;
@@ -1410,16 +1413,13 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     }
 
     // Per-thread sync shards – hot path is lock-free. Shard is decoded
-    // from the handle index (index / ::tour::config::kShardCapacity), matching the pool
+    // from the handle index using the appropriate pool stride, matching the pool
     // shard that owns the object. Writes only touch the owning thread's
     // shard; Snapshot/Commit iterate all shards when quiescent.
     std::unordered_map<uint64_t, ImageGlobalSyncState>
         imageSyncShards_[::tour::config::kNumPoolShards];
     std::unordered_map<uint64_t, BufferGlobalSyncState>
         bufferSyncShards_[::tour::config::kNumPoolShards];
-    static uint32_t SyncShard(uint32_t globalIndex) noexcept {
-        return globalIndex / ::tour::config::kShardCapacity;
-    }
 
     // Global sync accessors – thread-safe.
     ImageGlobalSyncState GetImageSyncState(ImageHandle h) const;

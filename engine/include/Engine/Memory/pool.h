@@ -336,14 +336,16 @@ template <typename ObjectType, typename ImplObjectType> class Pool {
 };
 
 // Lock-free sharded pool for resources shared across threads.
-// Global handle index = shard * kShardCapacity + localIndex, so every
+// Global handle index = shard * EntriesPerShard + localIndex, so every
 // handle is globally unique and routes to its owning shard without a
 // lookup. create() allocates in the CALLING thread's shard (see
 // RegisterPoolShard); get()/destroy() decode the shard from the handle.
 // No mutexes on any path. forEach/clear/numObjects/findObject iterate
 // all shards and must only run when no other thread is mutating
 // (teardown / render-thread update after worker join).
-template <typename ObjectType, typename ImplObjectType> class ShardedPool {
+template <typename ObjectType, typename ImplObjectType, uint32_t EntriesPerShard = kShardCapacity>
+class ShardedPool {
+    static_assert(EntriesPerShard > 0 && EntriesPerShard <= UINT32_MAX / kNumPoolShards);
     static constexpr uint32_t kListEndSentinel = 0xffffffff;
     struct ShardEntry {
         ImplObjectType obj_ = {};
@@ -352,25 +354,28 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
         bool occupied_ = false;
     };
     struct Shard {
-        ShardEntry objects_[kShardCapacity] = {};
+        ShardEntry objects_[EntriesPerShard] = {};
         uint32_t freeListHead_ = kListEndSentinel;
         uint32_t numObjects_ = 0;
         uint32_t nextIndex_ = 0;
     };
     Shard shards_[kNumPoolShards];
 
-    static uint32_t shardOf(uint32_t globalIndex) noexcept {
-        return globalIndex / kShardCapacity;
-    }
     static uint32_t localOf(uint32_t globalIndex) noexcept {
-        return globalIndex % kShardCapacity;
+        return globalIndex % EntriesPerShard;
     }
     static uint32_t globalOf(uint32_t shard, uint32_t local) noexcept {
-        return shard * kShardCapacity + local;
+        return shard * EntriesPerShard + local;
     }
 
   public:
-    static constexpr uint32_t kMaxSize = kShardedMaxSize;
+    static constexpr uint32_t kEntriesPerShard = EntriesPerShard;
+    static constexpr uint32_t kMaxSize = kNumPoolShards * EntriesPerShard;
+
+    // Sync tables must use the same stride as the handles they index.
+    static constexpr uint32_t shardOf(uint32_t globalIndex) noexcept {
+        return globalIndex / EntriesPerShard;
+    }
 
     Handle<ObjectType> create(ImplObjectType&& obj) {
         uint32_t shard = CurrentPoolShard();
@@ -384,9 +389,9 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
             s.freeListHead_ = s.objects_[local].nextFree_;
             s.objects_[local].obj_ = std::move(obj);
         } else {
-            assert(s.nextIndex_ < kShardCapacity && "Shard overflow – too many objects on one "
-                                                    "thread; rebalance or raise kShardCapacity");
-            if (s.nextIndex_ >= kShardCapacity)
+            assert(s.nextIndex_ < EntriesPerShard && "Shard overflow – too many objects on one "
+                                                     "thread; rebalance or raise EntriesPerShard");
+            if (s.nextIndex_ >= EntriesPerShard)
                 return {};
             local = s.nextIndex_++;
             s.objects_[local].obj_ = std::move(obj);
@@ -404,7 +409,7 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
         assert(global < kMaxSize);
         uint32_t shard = shardOf(global);
         uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < kShardCapacity);
+        assert(shard < kNumPoolShards && local < EntriesPerShard);
         Shard& s = shards_[shard];
         assert(s.numObjects_ > 0);
         assert(handle.gen() == s.objects_[local].gen_);
@@ -424,7 +429,7 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
         assert(global < kMaxSize);
         uint32_t shard = shardOf(global);
         uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < kShardCapacity);
+        assert(shard < kNumPoolShards && local < EntriesPerShard);
         const Shard& s = shards_[shard];
         assert(handle.gen() == s.objects_[local].gen_);
         return &s.objects_[local].obj_;
@@ -436,7 +441,7 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
         assert(global < kMaxSize);
         uint32_t shard = shardOf(global);
         uint32_t local = localOf(global);
-        assert(shard < kNumPoolShards && local < kShardCapacity);
+        assert(shard < kNumPoolShards && local < EntriesPerShard);
         Shard& s = shards_[shard];
         assert(handle.gen() == s.objects_[local].gen_);
         return &s.objects_[local].obj_;
@@ -485,7 +490,7 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
     template <typename Func> void forEach(Func&& func) {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
-            for (uint32_t i = 0; i < kShardCapacity; ++i) {
+            for (uint32_t i = 0; i < s.nextIndex_; ++i) {
                 if (s.objects_[i].occupied_)
                     func(s.objects_[i].obj_);
             }
@@ -494,7 +499,7 @@ template <typename ObjectType, typename ImplObjectType> class ShardedPool {
     template <typename Func> void forEachHandle(Func&& func) {
         for (uint32_t shard = 0; shard < kNumPoolShards; ++shard) {
             Shard& s = shards_[shard];
-            for (uint32_t i = 0; i < kShardCapacity; ++i) {
+            for (uint32_t i = 0; i < s.nextIndex_; ++i) {
                 if (s.objects_[i].occupied_) {
                     func(Handle<ObjectType>(globalOf(shard, i), s.objects_[i].gen_));
                 }
