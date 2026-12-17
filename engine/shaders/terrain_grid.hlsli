@@ -16,28 +16,17 @@ struct VSOut
     [[vk::location(3)]] float4 color : COLOR1;
 };
 
-// BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
-uint2 GridPoint(uint vertex, out bool skirt)
+struct TerrainPoint
 {
-    uint i = vertex % 17u;
-    uint j = vertex / 17u;
-    skirt = j >= 17u;
-    if (!skirt)
-        return uint2(i, j);
-    return j < 19u ? uint2(i, (j - 17u) * 16u) : uint2((j - 19u) * 16u, i);
-}
+    float3 world;
+    float4 paint;
+};
 
-VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+TerrainPoint PatchPoint(TerrainPatch leaf, uint2 grid)
 {
-    uint id = instance;
-    if (pcT.firstVisible != 0u)
-        id = pcT.draws.Get().words[pcT.firstVisible + instance];
-    TerrainPatch leaf = pcT.patches.Get().items[id];
     uint row = leaf.grid & 255u;
     uint step = (leaf.grid >> 8u) & 255u;
     uint edges = leaf.grid >> 16u;
-    bool skirt;
-    uint2 grid = GridPoint(vertex, skirt);
     // Collapse odd boundary vertices, including their skirts, onto the
     // shared even sample on a 2:1 interface. Parent morph is interior-only.
     if ((grid.x == 0 && (edges & 1u)) || (grid.x == 16 && (edges & 2u)))
@@ -65,12 +54,41 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         y = lerp(y, (a + b) * 0.5f, leaf.region.w);
     }
 #endif
+    TerrainPoint p;
+    p.world = float3(xz.x, y, xz.y);
+    p.paint = float4((data.y >> uint4(0, 8, 16, 24)) & 255u) * (1.0f / 255.0f);
+    return p;
+}
+
+#ifndef TERRAIN_GRASS
+// BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
+uint2 GridPoint(uint vertex, out bool skirt)
+{
+    uint i = vertex % 17u;
+    uint j = vertex / 17u;
+    skirt = j >= 17u;
+    if (!skirt)
+        return uint2(i, j);
+    return j < 19u ? uint2(i, (j - 17u) * 16u) : uint2((j - 19u) * 16u, i);
+}
+
+VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+{
+    uint id = instance;
+    if (pcT.firstVisible != 0u)
+        id = pcT.draws.Get().words[pcT.firstVisible + instance];
+    TerrainPatch leaf = pcT.patches.Get().items[id];
+    bool skirt;
+    TerrainPoint p = PatchPoint(leaf, GridPoint(vertex, skirt));
+    float2 uv = (p.world.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
     float2 dx = float2(pcT.invAtlasRes, 0.0f);
     float2 slope = float2(
         TerrainHeight01(pcT.atlasSlot, uv + dx) - TerrainHeight01(pcT.atlasSlot, uv - dx),
         TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
         * (0.5f * pcT.range * pcT.invWorldSize / pcT.invAtlasRes);
-    float3 world = float3(xz.x, skirt ? y - 3.0f : y, xz.y);
+    float3 world = p.world;
+    if (skirt)
+        world.y -= 3.0f;
     float4x4 viewProj = pcT.frameUniforms.Get().viewProj;
     if (pcT.mainRenderView < MAX_RENDER_VIEWS)
         viewProj = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
@@ -84,6 +102,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     OUT.normal = f16tof32(f32tof16(OUT.normal));
 #endif
     OUT.tangentBFlip = float4(normalize(float3(1.0f, slope.x, 0.0f)), -1.0f);
-    OUT.color = float4((data.y >> uint4(0, 8, 16, 24)) & 255u) * (1.0f / 255.0f);
+    OUT.color = p.paint;
     return OUT;
 }
+#endif

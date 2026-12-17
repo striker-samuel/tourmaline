@@ -24,6 +24,40 @@ scene placement) and `WorldPartition` (spatial demand and stream lifecycle).
 - `HeightfieldChannel` and `BiomeChannel`: demonstration of two independent
   formats and spatial resolutions using the same implementation.
 
+## CPU navigation
+
+The terrain preview can install a
+`tour::worldchannels::NavMeshChannel` in the optional `World::channels`
+registry. The channel name is `navigation.walkable` and its layer is
+`StreamLayer::Navigation`. It owns one CPU triangle mesh, built synchronously
+on request. Use it on the owning thread between updates.
+
+```cpp
+#include <Engine/WorldPartition/NavMeshChannel.h>
+
+using Nav = tour::worldchannels::NavMeshChannel;
+auto* nav = world.channels ? world.channels->Get<Nav>(Nav::Id) : nullptr;
+std::vector<tour::NavPoint> route;
+if (nav && nav->FindPath({-2470, 0, 6262}, {-2420, 0, 6304}, route)) {
+    // Both endpoints have been projected onto the local walk surface.
+}
+```
+
+`Build(centerX, centerZ, sampler)` replaces the 64 × 64 m patch on a
+1 m lattice. The sampler returns an optional `Nav::Column{floor, ceiling}`
+at the requested XZ point. Omit the ceiling for open sky and return
+`std::nullopt` for water, holes or missing terrain. The sampler is borrowed
+only during the build. An unsuccessful rebuild clears the old mesh.
+
+The upright agent needs 2 m of clear space above its feet and a 1 m
+diameter. The centre and eight rim samples must all find support within
+0.3 m below the highest contact. The test runs at each vertex and quad
+centre. This is a sampled approximation for single-layer ground. Thin
+features between samples can be missed. The existing navigation solver
+returns an unsmoothed corridor across shared triangle edges. Rebuild the
+patch explicitly when moving the search area or changing the terrain.
+Streaming, dynamic obstacle avoidance and multi-floor routing remain open.
+
 ## Lifetime and correctness
 
 `WorldPartition::AddProvider` borrows provider pointers. Hosts must detach
@@ -55,7 +89,7 @@ calculation or high-performance GPU path.
    `kCreateTerrainRefBase` meanings; migration requires separate fixtures.
 7. Add GPU, large-world, teleport, multi-world, seam and persistence tests.
 
-This is intentionally an incremental PR. Neither the application renderer nor
-the terrain editor is redirected to the new registry yet. See
+The application renderer and terrain editor still use their existing data
+sources. The navigation preview reads the same CPU terrain. See
 `docs/world_partition.md`, `docs/terrain_world_semantics.md` and
 `docs/terrain_legacy_migration_contract.md` for existing constraints.

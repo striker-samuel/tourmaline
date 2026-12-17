@@ -57,30 +57,10 @@ float4 mainPS(VSOut IN) : SV_Target0
     }
     sunE *= shadow;
 
-    // Sky ambient (hemisphere blend of zenith/horizon/ground). Analytic
-    // env zones override it per pixel: the covering OBB's tint +
-    // intensity blend with the plain look by blendWeight * falloff.
-    float3 skyE = EvaluateIrradiance(N, env);
-    float zoneWeight = 0.0;
-    EnvZoneLook zoneLook;
-    if (EnvZoneAt(IN.worldPos, frame, zoneWeight, zoneLook))
-        skyE = lerp(skyE, EnvZoneIrradiance(zoneLook, N, env), zoneWeight);
-
+    float3 fogHdr;
+    float fogDensity;
+    float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
     float3 color = albedo * (sunE / PI + skyE);
-
-    // Env fog (same factor/mode the scene pixels blend with). Zones own
-    // the fog color + density: the zone look lerps with the plain env by
-    // the same weight.
-    float3 fogHdr = env.fogColor.rgb * env.fogColor.w;
-    float fogDensity = env.fogDensityHeight.x;
-    if (zoneWeight > 0.0)
-    {
-        float3 zoneFogHdr;
-        float zoneFogDensity;
-        EnvZoneFog(zoneLook, frame, zoneFogHdr, zoneFogDensity);
-        fogHdr = lerp(fogHdr, zoneFogHdr, zoneWeight);
-        fogDensity = lerp(fogDensity, zoneFogDensity, zoneWeight);
-    }
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);
     color = lerp(color, fogHdr, fog);

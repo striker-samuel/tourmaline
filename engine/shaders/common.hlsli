@@ -661,7 +661,7 @@ struct EnvTileRecord
 {
     float4 sky;             // rgb skyTint, a ambientI
     float4 fog;             // rgb fogColor, a fogDensity
-    float4 vol;             // x volumetrics ratio, y volumetricDensity, zw reserved
+    float4 vol;             // scattering ratio, extinction, height base, falloff (0 inherits)
 };
 struct EnvTileRecordsBuffer
 {

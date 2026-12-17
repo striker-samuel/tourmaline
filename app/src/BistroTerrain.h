@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "BistroNavigation.h"
 #include "BistroValley.h"
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 
 namespace app::bistro {
 
-// The dedicated mixed terrain pak supplies one resident Bistro shell.
+// A mixed terrain pak can also contain ordinary, ray-traceable streets.
+// Only the origin prototype is hidden and handed to the scatter layer.
 // Placement owns the instances. WorldPartition streams the camera window
 // and keeps the prototype's static heap ranges shared across its tiles.
 struct TerrainPlacement {
@@ -26,9 +29,24 @@ struct TerrainPlacement {
         const auto& src = world.terrainSource;
         const auto& meta = src.hfield.meta;
         if (!src.hasTerrain || !src.hfield.valid() || meta.worldSize != 40000 ||
-            meta.gBlock != 1000 || world.drawItems.size() != 1)
-            throw std::runtime_error("Bistro terrain requires the 40 km terrain and one shell");
-        const auto& item = world.drawItems.front();
+            meta.gBlock != 1000 || world.drawItems.empty())
+            throw std::runtime_error("Bistro terrain requires the 40 km terrain and a shell");
+        auto& scene = world.m_hierarchy;
+        auto prototype = world.drawItems.begin();
+        if (world.drawItems.size() > 1) {
+            // Cooked static pages flatten the hierarchy and strip node names.
+            // The scene generator reserves the world origin for the shell.
+            const auto atOrigin = [&](const auto& draw) {
+                return glm::vec3(scene.globalTransform[draw.node][3]) == glm::vec3(0.0f);
+            };
+            prototype = std::find_if(prototype, world.drawItems.end(), atOrigin);
+            if (prototype == world.drawItems.end() ||
+                scene.hierarchy[prototype->node].firstChild >= 0 ||
+                std::find_if(prototype + 1, world.drawItems.end(), atOrigin) !=
+                    world.drawItems.end())
+                throw std::runtime_error("expected one origin shell leaf in mixed terrain");
+        }
+        const auto& item = *prototype;
         const auto* mesh = world.GetMesh(item.mesh);
         if (!mesh || mesh->skinned || mesh->geometry.surfaces.size() != 1)
             throw std::runtime_error("Bistro terrain requires a single-surface static prototype");
@@ -97,7 +115,6 @@ struct TerrainPlacement {
 
         // Keep the source resident for the indirect draws, with no extra
         // full-size building drawn at the authored origin.
-        auto& scene = world.m_hierarchy;
         // Raking light across the valley makes distant ridge shadows visible.
         // Scope this look to the dedicated stress scene.
         auto& env = scene.defaultEnvironment;
@@ -105,8 +122,12 @@ struct TerrainPlacement {
         env.sunElevation = 14.0f;
         env.fogQuality = 1;
         env.fogDensity = 0.000115f;
-        if (!zoneMap.empty())
-            InstallValley(scene, zoneMap);
+        if (!zoneMap.empty()) {
+            const auto map = InstallValley(scene, zoneMap);
+            world.terrainSource.basalt = map.basalt;
+            if (map.navigation)
+                InstallNavigation(world, renderer, *map.navigation, waterLevel);
+        }
         scene.environment = env;
         scene.envAuthored = true;
         // Keep the original valley benchmark lighting. The prepass now

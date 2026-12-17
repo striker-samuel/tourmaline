@@ -119,6 +119,87 @@ void TestBistroValley() {
     Check(bend.record && bend.weight > 0.999f, "valley.bend-rotation");
 }
 
+void TestEcotopeLighting() {
+    using namespace tour::worldpartition;
+    auto config = nlohmann::json::parse(R"({
+        "basalt": true,
+        "navigation": {"world":1,"start":[0,0],"goal":[1,1]},
+        "daylight": {"sunIntensity":32000,"sunAzimuth":90,"sunElevation":15,
+                     "sunColor":[1,0.8,0.5],"sunScattering":0.1,"anisotropy":0.5,"bloomIntensity":0.1},
+        "atmospheres": {
+            "wetland":{"fogColor":[0.2,0.6,0.3],"skyIntensity":300,"density":0.01,
+                       "scattering":0.4,"heightBase":38,"heightFalloff":0.05},
+            "meadow":{"density":0.001},
+            "heath":{"density":0.0001}
+        },
+        "zones":[]
+    })");
+    // Disjoint boxes at known tile centres exercise the per-segment and tile lookups.
+    for (const char* kind : {"wetland", "wetland", "meadow", "heath"}) {
+        const int x = 32 + 256 * int(config["zones"].size());
+        config["zones"].push_back({{"name", std::to_string(x)},
+                                   {"ecotope", kind},
+                                   {"center", {x, 32, 32}},
+                                   {"halfExtent", {48, 32, 48}},
+                                   {"yaw", 0},
+                                   {"feather", 64},
+                                   {"priority", 1}});
+    }
+    config["zones"][1]["density"] = 0.005;
+    tour::TransformHierarchy scene;
+    const auto map = app::bistro::InstallValleySettings(scene, config);
+    Check(map.basalt && map.navigation && map.navigation->world && !map.navigation->debug,
+          "ecotope.map-and-navigation");
+    const auto& sun = scene.defaultEnvironment;
+    Check(sun.sunIntensity == 32000 && sun.sunAzimuth == 90 && sun.sunElevation == 15 &&
+              sun.sunColor.r > sun.sunColor.b && sun.volumetricSun > 0 &&
+              sun.volumetricAnisotropy > 0.4f && scene.renderSettings.bloomIntensity < 0.15f,
+          "ecotope.low-sun-and-scattering");
+    scene.environment = scene.defaultEnvironment;
+    tour::recalculateGlobalTransforms(scene);
+    const auto e = ComputeEnvGridExtent(scene, {});
+    WorldEnvTiles grid;
+    if (!grid.Build(scene, e.gridMin, e.dimX, e.dimZ, e.yMin, e.yMax)) {
+        Check(false, "ecotope.build-zones");
+        return;
+    }
+    auto sample = [&](glm::vec3 p) {
+        const auto id = grid.At(p).record;
+        Check(id && grid.Records()[id].vol == grid.Shapes()[id].vol &&
+                  grid.Records()[id].fog == grid.Shapes()[id].fog &&
+                  grid.Records()[id].sky == grid.Shapes()[id].sky,
+              "ecotope.ray-and-cell-looks-match");
+        return grid.Records()[id];
+    };
+    const auto inlet = sample({32, 32, 32});
+    const auto lake = sample({288, 32, 32});
+    const auto field = sample({544, 32, 32});
+    const auto heath = sample({800, 32, 32});
+    Check(grid.CanCullFogZonesPerRay() && inlet.vol.y > lake.vol.y && lake.vol.y > field.vol.y &&
+              field.vol.y > heath.vol.y,
+          "ecotope.ecotope-density-and-zone-override");
+    Check(inlet.sky == lake.sky && inlet.fog == lake.fog && inlet.sky.w < field.sky.w &&
+              inlet.vol.x < field.vol.x && inlet.fog.y > inlet.fog.x && inlet.fog.y > inlet.fog.z,
+          "ecotope.shared-marsh-sky-and-fog");
+    Check(inlet.vol.z == 38 && inlet.vol.w > 0.04f && field.vol.w == 0 &&
+              grid.At({32, 144, 32}).record == 0 &&
+              std::abs(grid.At({32, 96, 32}).weight - 0.5f) < 1e-5f,
+          "ecotope.height-override-feather-and-escape");
+    for (const auto& bad : {R"({"density":-1})",
+                            R"({"scattering":5})",
+                            R"({"sunIntensity":1})",
+                            R"({"skyColor":[1,2,3]})",
+                            R"({"heightFallof":0.1})"}) {
+        bool threw = false;
+        try {
+            app::bistro::ApplyAtmosphere(scene.environment, nlohmann::json::parse(bad));
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        Check(threw, "ecotope.reject-bad-profile");
+    }
+}
+
 void TestCliParse() {
     app::ViewerOptions opts;
     Check(ParseOk({"App", "--pak", "x.pak"}, opts) && opts.pakPath == "x.pak",
@@ -2080,6 +2161,7 @@ int main() {
     TestParallelCrcFirstUse();
     TestCliParse();
     TestBistroValley();
+    TestEcotopeLighting();
     TestRuntime();
     TestPakPathResolution();
     TestPakCorruption();

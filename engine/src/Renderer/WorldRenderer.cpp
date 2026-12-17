@@ -741,6 +741,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrainHfShadow = run.terrainHfShadow >= 0 ? run.terrainHfShadow : 2;
     m_terrainHfSteps = run.terrainHfShadowSteps.value_or(32);
     m_terrain.waterLevel = run.terrainWaterLevel;
+    m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
     // Point the FPS camera at the curated default spawn (Camera keeps
     // a stable pointer to m_cameraPositioner, so lookAt is
@@ -15666,6 +15667,8 @@ void WorldRenderer::UpdateEnvTiles(uint32_t currentFrame) {
             mixU32(static_cast<uint32_t>(e.fogQuality));
             mixF(e.volumetrics);
             mixF(e.volumetricDensity);
+            mixF(e.volumetricHeightBase);
+            mixF(e.volumetricHeightFalloff);
             mixF(e.zonePriority);
         };
         mixEnv(scene.environment);

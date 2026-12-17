@@ -62,7 +62,9 @@ struct EnvZone {
     // density, blended at the ray midpoint).
     float volumetrics = 0.0f;
     float volumetricDensity = 0.015f;
-    float pad[2]{};
+    float heightBase = 0.0f;
+    // Zero inherits the live pass, negative disables height attenuation.
+    float heightFalloff = 0.0f;
 };
 
 // GPU zone record (BDA storage buffer, 144 B; HLSL mirror in
@@ -118,7 +120,6 @@ bool EnvZoneAt(const std::vector<EnvZoneGpu>& zones,
 // volumetric extinction are absolute, volumetrics is a RATIO over the
 // pass base intensity (1 = global, 0 = off). The DEFAULT block derives
 // against ITSELF (the neutral base record).
-EnvZone DeriveZoneLook(const ::tour::SceneEnv& env,
-                       const ::tour::SceneEnv& base);
+EnvZone DeriveZoneLook(const ::tour::SceneEnv& env, const ::tour::SceneEnv& base);
 
 } // namespace smvk::envzones

@@ -144,6 +144,7 @@ int main() {
                               "TOURMALINE_CAM_YAW",
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
+                              "TOURMALINE_TERRAIN_GRASS",
                               "TOURMALINE_TERRAIN_WATER",
                               "TOURMALINE_TERRAIN_HFSHADOW_STEPS"};
     for (const char* n : kTouched)
@@ -157,6 +158,10 @@ int main() {
         Check(!c.terrainWaterLevel, "terrain.water-default-dry");
         Check(c.terrainHfShadow == -1 && !c.terrainHfShadowSteps, "terrain.shadow-unpinned");
     }
+    Check(tour::RunConfig::Parse().terrainGrass, "terrain.grass-default");
+    SetVar("TOURMALINE_TERRAIN_GRASS", "0");
+    Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
+    UnsetVar("TOURMALINE_TERRAIN_GRASS");
     SetVar("TOURMALINE_TERRAIN_WATER", "0");
     Check(tour::RunConfig::Parse().terrainWaterLevel == 0.0f, "terrain.water-sea-level");
     SetVar("TOURMALINE_TERRAIN_WATER", " -12.75 ");

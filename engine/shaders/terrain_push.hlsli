@@ -15,12 +15,15 @@
 // Drift rule: any field added to PushConstants below byte 192 must be
 // mirrored here (like DefaultVsPush in default.vert.hlsl).
 
+struct TerrainGrassBatches { uint4 batches[1024]; };
+
 struct TerrainPushBlock
 {
     GPU_PTR_READ(TerrainPatches) patches;
     GPU_PTR_READ(TerrainDraws) draws;
     uint firstVisible;
-    uint3 reserved1;
+    uint grassPass;
+    GPU_PTR_READ(TerrainGrassBatches) grass;
     uint4 reserved2;
     uint4 reserved3;
     GPU_PTR_READ(FrameUniforms) frameUniforms;

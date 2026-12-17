@@ -216,6 +216,7 @@ void RecordCull(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const sm
 
 namespace smvk::terrain {
 
+static constexpr const char* kGrassVs = "content/shaders/terrain_grass.vert.hlsl.spv";
 static constexpr const char* kTerrainCull = "content/shaders/terrain_cull.cs.hlsl.spv";
 
 static constexpr const char* kTerrainDepthPs = "content/shaders/terrain_depth.frag.hlsl.spv";
@@ -264,6 +265,13 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[terrain] occlusion unavailable: %s\n", e.what());
     }
+    if (ecotopes && grass && grassVs.empty()) {
+        try {
+            grassVs = ctx.CreateShaderModule(tour::Read(kGrassVs), "terrainGrass");
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[terrain] grass unavailable: %s\n", e.what());
+        }
+    }
     // A missing optional variant leaves the lit programs available.
     const auto ensurePair = [&](const char* path,
                                 const char* name,
@@ -311,6 +319,7 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
+    grassVs = {};
     cullModule = {};
     cullProgram = ShaderProgram();
     waterProgram = smvk::ShaderProgram();
@@ -331,6 +340,8 @@ void TerrainField::DestroyShaders() {
 
 bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleHandle>& retired) {
     bool any = false;
+    if (ecotopes && grass)
+        any |= SwapShaderModule(ctx, kGrassVs, "terrainGrass", grassVs, retired);
     any |= SwapShaderModule(ctx, kTerrainCull, "terrainCull", cullModule, retired);
     any |= SwapShaderModule(ctx, kTerrainVsPath, "terrainVert", vsModule, retired);
     any |= SwapShaderModule(ctx, kTerrainPsPath, "terrainFrag", psModule, retired);
@@ -394,6 +405,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 
     Destroy();
     desc = d;
+    basalt = src.basalt;
     hfield = hf; // retained for queries (collision / T3 CPU)
     this->blocksPerAxis = blocksPerAxis;
     blocks.resize(size_t(blocksPerAxis) * size_t(blocksPerAxis));
@@ -660,6 +672,48 @@ inline bool AabbInFrustum(const glm::vec3& mn, const glm::vec3& mx, const glm::v
     return true;
 }
 
+// Each batch contributes a prefix of a repeatable point sequence on a
+// single terrain quad. The vertex shader reconstructs the exact triangle.
+// No persistent per-blade buffer or CPU copy of the detailed heights.
+struct GrassBatch {
+    uint32_t patch, cell, first, seed;
+};
+static_assert(sizeof(GrassBatch) == 16);
+constexpr size_t GrassCapacity = 1024;
+void AppendGrass(std::vector<GrassBatch>& out,
+                 uint32_t patch,
+                 const glm::vec3& lo,
+                 const glm::vec3& hi,
+                 const glm::vec3& eye,
+                 const glm::vec4 planes[6]) {
+    const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
+    constexpr float radius = 44.0f;
+    if (glm::dot(delta, delta) > radius * radius || lo.y >= 930.f)
+        return;
+    const float step = (hi.x - lo.x) / tour::terrain_lod::Quads;
+    const float dy = delta.y * delta.y;
+    for (unsigned z = 0; z < 16; ++z)
+        for (unsigned x = 0; x < 16; ++x) {
+            const glm::vec3 a(lo.x + step * x, lo.y, lo.z + step * z);
+            const glm::vec3 b(a.x + step, hi.y + 1.f, a.z + step);
+            const float dx = std::clamp(eye.x, a.x, b.x) - eye.x;
+            const float dz = std::clamp(eye.z, a.z, b.z) - eye.z;
+            const float d2 = dx * dx + dz * dz + dy;
+            if (d2 >= radius * radius ||
+                !AabbInFrustum(a - glm::vec3(.75f), b + glm::vec3(.75f), planes))
+                continue;
+            // The nearest cells get ~28 tufts/m². Reduce density across
+            // distance while preserving the original prefix of stable seeds.
+            const float density = 28.f / (1.f + d2 / 55.f);
+            const uint32_t batches =
+                uint32_t(std::clamp(std::ceil(step * step * density / 64.f), 1.f, 64.f));
+            const uint32_t seed = std::bit_cast<uint32_t>(a.x) * 0x9e3779b9u ^
+                                  std::bit_cast<uint32_t>(a.z) * 0x85ebca6bu;
+            for (uint32_t i = 0; i < batches && out.size() < GrassCapacity; ++i)
+                out.push_back({patch, z * 16 + x, i * 64, seed});
+        }
+}
+
 bool VisibleWaterBlock(const TerrainBlockInfo& b,
                        float level,
                        const glm::vec3& eye,
@@ -686,6 +740,8 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
     geometry.address = 0;
+    geometry.grassAddress = 0;
+    geometry.grassCount = 0;
     geometry.drawAddress = 0;
     geometry.input = {};
     geometry.output = {};
@@ -840,6 +896,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     std::vector<lod::Tree> trees;
     std::vector<lod::Slot*> resident;
     std::vector<lod::Patch> patches;
+    std::vector<GrassBatch> grassBatches;
     std::fill(rt.lookup.begin(), rt.lookup.end(), -1);
     for (const auto& group : geometry.lodBlocks) {
         for (uint32_t bi : group) {
@@ -894,6 +951,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             const glm::vec3 hi(lo.x + size, atlasEdge ? b.max.y : node.hi, lo.z + size);
             if (!AabbInFrustum(lo, hi, planes))
                 return;
+            if (grass && ecotopes && !grassVs.empty() && (!waterLevel || hi.y > *waterLevel))
+                AppendGrass(grassBatches, uint32_t(patches.size()), lo, hi, eye, planes);
             const unsigned edges = forest.Edges(t, x, z, span);
             patches.push_back({{lo.x, lo.z, size, t.morph[index]},
                                address,
@@ -910,8 +969,10 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     auto& dst = rt.flights[flight];
     if (dst.capacity < patches.size()) {
         size_t count = std::bit_ceil(std::max(size_t(512), patches.size()));
-        auto next = ctx.CreateBuffer(
-            count * sizeof(lod::Patch), BufferType_Uniform, "terrain selected patches");
+        auto next =
+            ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch),
+                             BufferType_Uniform,
+                             "terrain selected patches");
         if (next.empty())
             return;
         if (!dst.input.empty())
@@ -932,6 +993,18 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     geometry.input = dst.input;
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
+    if (!grassBatches.empty()) {
+        const size_t offset = dst.capacity * sizeof(lod::Patch);
+        ctx.UploadDataToBuffer(dst.patches,
+                               grassBatches.data(),
+                               grassBatches.size() * sizeof(GrassBatch),
+                               PipelineStageBit_Vertex,
+                               AccessFlags::ShaderRead,
+                               0,
+                               offset);
+        geometry.grassAddress = geometry.address + offset;
+        geometry.grassCount = uint32_t(grassBatches.size()) * 64;
+    }
 }
 
 uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
@@ -998,7 +1071,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.range = hfield.meta.range;
     tail.hfShadow = reflection ? 0 : hfShadow;
     tail.hfSteps = hfSteps;
-    tail.ecotopes = ecotopes ? 1u : 0u;
+    tail.ecotopes = ecotopes ? (basalt ? 2u : 1u) : 0u;
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
@@ -1032,10 +1105,12 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const uint32_t groups = (geometry.count + 63u) / 64u;
         struct Header {
             uint64_t patches, draws;
-            uint32_t firstVisible, pad;
+            uint32_t firstVisible, grassPass;
+            uint64_t batches;
         };
+        static_assert(sizeof(Header) == 32 && offsetof(Header, batches) == 24);
         const Header header{
-            address, indirect ? geometry.drawAddress : 0, indirect ? 5u * groups : 0u, 0};
+            address, indirect ? geometry.drawAddress : 0, indirect ? 5u * groups : 0u, 0, 0};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)
@@ -1049,6 +1124,22 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     cmd.DrawIndexed(tour::terrain_lod::PatchIndices, 1, 0, 0, bi);
                     ++drawn;
                 }
+        }
+        if (!reflection && geometry.grassCount && !grassVs.empty()) {
+            Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+            ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
+            cmd.BindRenderPipeline(blades,
+                                   ::tour::Empty,
+                                   depth,
+                                   stencil,
+                                   blend,
+                                   msaa,
+                                   RasterSettings{.cullMode = CullMode::None});
+            pushPcTail();
+            const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+            cmd.Draw(15, geometry.grassCount, 0, 0);
+            ++drawn;
         }
     }
     // Reversed-Z depth against the actual selected terrain LOD cuts the

@@ -3705,6 +3705,7 @@ void TestVertexLayoutShaderAbi() {
             {"content/shaders/default.vert.hlsl.spv", &::tour::Skinned},
             {"content/shaders/terrain.vert.hlsl.spv", &::tour::Empty},
             {"content/shaders/terrainfar.vert.hlsl.spv", &::tour::Empty},
+            {"content/shaders/terrain_grass.vert.hlsl.spv", &::tour::Empty},
             {"content/shaders/debugline.vert.hlsl.spv", &::tour::DebugLineLayout},
         };
         bool abiOk = true;

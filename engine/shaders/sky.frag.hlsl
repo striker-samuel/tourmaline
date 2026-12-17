@@ -10,6 +10,8 @@ struct PSIn
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
     float4 worldH : TEXCOORD1;
+    nointerpolation float3 skyScale : TEXCOORD2;
+    nointerpolation float3 fogColor : TEXCOORD3;
 };
 
 struct PSOut
@@ -33,7 +35,7 @@ PSOut mainPS(PSIn IN)
     float w = max(IN.worldH.w, 1e-6f);
     float3 dir = normalize(IN.worldH.xyz - pc.frameUniforms.Get().cameraPos * w);
 
-    float3 sky = EvaluateSkyColorFromFrame(dir, pc.frameUniforms);
+    float3 sky = EvaluateSkyColorFromFrame(dir, pc.frameUniforms, IN.skyScale);
 
     // Blend the horizon band toward fog so distant geometry fading to fog
     // meets the dome seamlessly. Uses horizon-band weight, not depth.
@@ -41,7 +43,7 @@ PSOut mainPS(PSIn IN)
     if (fogMode > 0.5f)
     {
         float4 fogColor = pc.frameUniforms.Get().env.fogColor;
-        float3 fogHdr = fogColor.rgb * max(fogColor.w, 0.0f);
+        float3 fogHdr = IN.fogColor * max(fogColor.w, 0.0f);
         float band = 1.0f - saturate(abs(dir.y) * 4.0f);
         sky = lerp(sky, fogHdr, band * 0.5f);
     }

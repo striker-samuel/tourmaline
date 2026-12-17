@@ -21,7 +21,7 @@ namespace tour::worldpartition {
 struct EnvTileRecord {
     glm::vec4 sky{}; // rgb skyTint, a ambientI
     glm::vec4 fog{}; // rgb fogColor, a fogDensity
-    glm::vec4 vol{}; // x volumetrics ratio, y volumetricDensity, zw reserved
+    glm::vec4 vol{}; // scattering ratio, extinction, height base, falloff (0 inherits)
 };
 static_assert(sizeof(EnvTileRecord) == 48, "EnvTileRecord: HLSL mirror");
 

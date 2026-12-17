@@ -298,18 +298,8 @@ bool WorldEnvTiles::Build(const ::tour::TransformHierarchy& scene,
             Candidate cand = nz.cand;
             cand.record = 1 + assigned; // records_[0] is the base
             candidates_.push_back(cand);
-            // Store the LOOK into the record.
-            smvk::envzones::EnvZone look;
-            look.skyTint = glm::vec3(cand.zone.sky);
-            look.ambientI = cand.zone.sky.w;
-            look.fogColor = glm::vec3(cand.zone.fog);
-            look.fogDensity = cand.zone.fog.w;
-            look.volumetrics = cand.zone.vol.x;
-            look.volumetricDensity = cand.zone.vol.y;
-            records_[cand.record].sky = glm::vec4(look.skyTint, look.ambientI);
-            records_[cand.record].fog = glm::vec4(look.fogColor, look.fogDensity);
-            records_[cand.record].vol =
-                glm::vec4(look.volumetrics, look.volumetricDensity, 0.0f, 0.0f);
+            // Keep the cell lookup and the short per-ray list identical.
+            records_[cand.record] = {cand.zone.sky, cand.zone.fog, cand.zone.vol};
             ++assigned;
         }
         recordCount_ = 1 + assigned;

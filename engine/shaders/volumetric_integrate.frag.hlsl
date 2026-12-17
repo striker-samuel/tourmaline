@@ -399,7 +399,7 @@ uint FogRayCandidates(FrameUniforms frame, float3 origin, float3 delta)
     return packed;
 }
 
-float2 FogRayLook(FrameUniforms frame, uint packed, float3 p, float2 base, out float weight)
+EnvZoneLook FogRayLook(FrameUniforms frame, uint packed, float3 p, EnvZoneLook base, out float weight)
 {
     weight = 1.0;
     [loop]
@@ -422,7 +422,10 @@ float2 FogRayLook(FrameUniforms frame, uint packed, float3 p, float2 base, out f
         if (w > 0.0)
         {
             weight = w;
-            return s.vol.xy;
+            EnvTileRecord record = {s.sky, s.fog, s.vol};
+            EnvZoneLook look;
+            EnvTileUnpack(record, look);
+            return look;
         }
     }
     return base;
@@ -578,11 +581,13 @@ PSOut mainPS(PSIn IN)
     const bool completeList = zonesLive && (frame.envZoneFlags & 4u) != 0u
         && frame.envZoneCount <= 9u;
     uint rayCandidates = 0u;
-    float2 baseZone = float2(1.0, density);
+    EnvZoneLook baseZone = (EnvZoneLook)0;
+    const float3 fogColor = frame.env.fogColor.rgb;
+    const float3 invFogColor = rcp(max(fogColor, 0.001));
     if (completeList)
     {
         rayCandidates = FogRayCandidates(frame, camPos, rayDir * rayLen);
-        baseZone = GPU_PTR(EnvTileRecord)(frame.envZones).Get().vol.xy;
+        EnvTileUnpack(GPU_PTR(EnvTileRecord)(frame.envZones).Get(), baseZone);
     }
 
     // GI refresh cadence: CONFIGURABLE (the push's giRefreshDist - was
@@ -678,32 +683,34 @@ PSOut mainPS(PSIn IN)
 
         // ---- Zone volumetrics, exact midpoint falloff on both paths.
         float segIntensity = intensity;
-        float segDensity = density;
         float fogRatio = 1.0;
+        float3 scatterTint = 1.0;
+        float globalHeight = vp.heightFalloff > 0.0
+            ? exp(-max(wpos.y - vp.heightBase, 0.0) * vp.heightFalloff) : 1.0;
+        float sigma = density * globalHeight;
         if (zonesLive)
         {
             float3 segMid = camPos + rayDir * ((s0 + s1) * 0.5);
-            float zoneW = 0.0;
-            EnvZoneLook zLook;
+            float zoneW;
+            EnvZoneLook look;
             if (completeList)
-            {
-                const float2 look = FogRayLook(frame, rayCandidates, segMid, baseZone, zoneW);
-                fogRatio = lerp(1.0, max(look.x, 0.0), saturate(zoneW));
-                segIntensity = intensity * fogRatio;
-                segDensity = lerp(density, max(look.y, 0.0), saturate(zoneW));
-            }
-            else if (EnvZoneSegment(segMid, frame, zoneCache, zoneW, zLook))
-            {
-                EnvZoneVolumetrics(zLook, zoneW, intensity, density,
-                    segIntensity, segDensity);
-                fogRatio = lerp(1.0, max(zLook.volumetrics, 0.0),
-                    saturate(zoneW));
-            }
+                look = FogRayLook(frame, rayCandidates, segMid, baseZone, zoneW);
+            else
+                EnvZoneSegment(segMid, frame, zoneCache, zoneW, look);
+
+            fogRatio = lerp(1.0, max(look.volumetrics, 0.0), zoneW);
+            segIntensity *= fogRatio;
+            // Blend extinction at the sampled height. Interpolating two
+            // reference altitudes would move the fog bank along its edge.
+            float localHeight = globalHeight;
+            if (look.heightProfile.y != 0.0)
+                localHeight = exp(-max(wpos.y - look.heightProfile.x, 0.0)
+                                  * max(look.heightProfile.y, 0.0));
+            sigma = lerp(sigma, max(look.volumetricDensity, 0.0) * localHeight, zoneW);
+            // Equal colors keep the existing GI/sun lighting exactly neutral.
+            scatterTint = clamp(1.0 + zoneW * (look.fogColor - fogColor) * invFogColor, 0.0, 2.0);
         }
 
-        float sigma = segDensity;
-        if (vp.heightFalloff > 0.0)
-            sigma *= exp(-max(wpos.y - vp.heightBase, 0.0) * vp.heightFalloff);
         // ---- World-field voxel fog ON THE CADENCE: advance the sample
         // bracket while the segment is past sample B, then lerp. The
         // first segment primes both samples at t and t+cadence.
@@ -817,7 +824,7 @@ PSOut mainPS(PSIn IN)
             }
             source += sunHdr * (phase * max(vp.sunScale, 0.0f)) * visibility;
         }
-        source = SanitizeHdr(source);
+        source = SanitizeHdr(source * scatterTint);
 
         // ---- Exact segment integration (unchanged) + the zone-off
         // pass-through skip.

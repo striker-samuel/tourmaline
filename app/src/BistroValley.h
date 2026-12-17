@@ -9,19 +9,87 @@
 #include <cstdio>
 #include <fstream>
 #include <glm/gtc/matrix_transform.hpp>
+#include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 namespace app::bistro {
 
+// All colors are linear. A habitat shares one look across its volumes.
+// Zone density can override it locally, including on density-only maps.
+// Only the global daylight profile can set the sun and post effects.
+inline void ApplyAtmosphere(tour::SceneEnv& look,
+                            const nlohmann::json& profile,
+                            tour::SceneRenderSettings* daylight = nullptr) {
+    if (!profile.is_object())
+        throw std::runtime_error("expected an atmosphere object");
+    for (const auto& [key, value] : profile.items()) {
+        auto number = [&](const nlohmann::json& v, float low, float high) {
+            if (v.is_number()) {
+                const float f = v.get<float>();
+                if (std::isfinite(f) && f >= low && f <= high)
+                    return f;
+            }
+            throw std::runtime_error("invalid atmosphere " + key);
+        };
+        auto rgb = [&]() {
+            if (!value.is_array() || value.size() != 3)
+                throw std::runtime_error("expected RGB atmosphere " + key);
+            return glm::vec3(
+                number(value[0], 0, 1), number(value[1], 0, 1), number(value[2], 0, 1));
+        };
+        if (daylight && key == "sunColor")
+            look.sunColor = rgb();
+        else if (daylight && key == "sunAzimuth")
+            look.sunAzimuth = number(value, 0, 360);
+        else if (daylight && key == "sunElevation")
+            look.sunElevation = number(value, -90, 90);
+        else if (daylight && key == "sunIntensity")
+            look.sunIntensity = number(value, 0, 1e6f);
+        else if (daylight && key == "sunScattering")
+            look.volumetricSun = number(value, 0, 4);
+        else if (daylight && key == "anisotropy")
+            look.volumetricAnisotropy = number(value, -0.9f, 0.9f);
+        else if (daylight && key == "bloomIntensity")
+            daylight->bloomIntensity = number(value, 0, 2);
+        else if (daylight && key == "manualExposure")
+            daylight->manualExposure = number(value, 0.00001f, 0.05f);
+        else if (key == "skyColor")
+            look.skyColor = rgb();
+        else if (key == "fogColor")
+            look.fogColor = rgb();
+        else if (key == "skyIntensity")
+            look.skyIntensity = number(value, 0, 1e6f);
+        else if (key == "fogDensity")
+            look.fogDensity = number(value, 0, 1);
+        else if (key == "density")
+            look.volumetricDensity = number(value, 0, 2);
+        else if (key == "scattering")
+            look.volumetrics = number(value, 0, 4);
+        else if (key == "heightBase")
+            look.volumetricHeightBase = number(value, -1e6f, 1e6f);
+        else if (key == "heightFalloff")
+            look.volumetricHeightFalloff = number(value, 0, 1e6f);
+        else
+            throw std::runtime_error("unknown atmosphere setting " + key);
+    }
+}
+
+struct ValleyMap {
+    struct Navigation {
+        uint64_t world;
+        glm::dvec2 start, goal;
+        bool debug;
+    };
+    bool basalt = false;
+    std::optional<Navigation> navigation;
+};
+
 // The same map paints the terrain masks in tools/bistro_terrain.py. The
 // runtime keeps the exact 3D volumes for the per-segment fog lookup.
-inline void InstallValley(tour::TransformHierarchy& scene, const std::string& path) {
-    std::ifstream input(path);
-    if (!input)
-        throw std::runtime_error("cannot open valley map " + path);
-    const auto map = nlohmann::json::parse(input);
+inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
     const auto& zones = map.at("zones");
     if (!zones.is_array() || zones.empty() ||
         zones.size() + scene.tables.envs.size() >= tour::worldpartition::kEnvTileMaxRecords)
@@ -37,6 +105,20 @@ inline void InstallValley(tour::TransformHierarchy& scene, const std::string& pa
     base.volumetricHeightFalloff = 0.012f;
     base.volumetricAnisotropy = 0.32f;
     base.volumetricJitter = 0.7f;
+    // Seed the shared light before copying the environment into each habitat.
+    if (map.contains("daylight"))
+        ApplyAtmosphere(base, map.at("daylight"), &scene.renderSettings);
+
+    const auto profiles = map.value("atmospheres", nlohmann::json::object());
+    if (!profiles.is_object())
+        throw std::runtime_error("invalid ecotope atmospheres");
+    std::map<std::string, tour::SceneEnv> atmospheres;
+    for (const auto& [name, profile] : profiles.items()) {
+        if (name != "wetland" && name != "meadow" && name != "heath")
+            throw std::runtime_error("unknown atmosphere ecotope " + name);
+        auto& look = atmospheres.emplace(name, base).first->second;
+        ApplyAtmosphere(look, profile);
+    }
 
     const auto vector3 = [](const nlohmann::json& v) {
         if (!v.is_array() || v.size() != 3)
@@ -55,14 +137,17 @@ inline void InstallValley(tour::TransformHierarchy& scene, const std::string& pa
         tour::EnvVolume volume{};
         volume.priority = z.at("priority").get<float>();
         volume.blendRadius = z.at("feather").get<float>();
-        auto look = base;
-        look.volumetricDensity = z.at("density").get<float>();
-        look.zonePriority = volume.priority;
         const auto habitat = z.at("ecotope").get<std::string>();
+        const auto profile = atmospheres.find(habitat);
+        auto look = profile == atmospheres.end() ? base : profile->second;
+        if (z.contains("density"))
+            ApplyAtmosphere(look, {{"density", z.at("density")}});
+        else if (profile == atmospheres.end() || !profiles.at(habitat).contains("density"))
+            throw std::runtime_error("missing atmosphere density for " + name);
+        look.zonePriority = volume.priority;
         if (name.empty() || !std::isfinite(yaw) ||
             !glm::all(glm::greaterThan(half, glm::vec3(0))) || !std::isfinite(volume.priority) ||
             volume.priority <= 0 || !std::isfinite(volume.blendRadius) || volume.blendRadius <= 0 ||
-            !std::isfinite(look.volumetricDensity) || look.volumetricDensity < 0 ||
             (habitat != "wetland" && habitat != "heath" && habitat != "meadow"))
             throw std::runtime_error("invalid valley zone " + name);
 
@@ -81,6 +166,30 @@ inline void InstallValley(tour::TransformHierarchy& scene, const std::string& pa
                      habitat.c_str(),
                      look.volumetricDensity);
     }
+    ValleyMap result;
+    result.basalt = map.value("basalt", false);
+    if (map.contains("navigation")) {
+        const auto& nav = map.at("navigation");
+        const auto xz = [](const nlohmann::json& p) {
+            if (!p.is_array() || p.size() != 2 || !p[0].is_number() || !p[1].is_number())
+                throw std::runtime_error("expected navigation XZ coordinates");
+            return glm::dvec2(p[0].get<double>(), p[1].get<double>());
+        };
+        if (!nav.at("world").is_number_unsigned() || !nav.at("world").get<uint64_t>())
+            throw std::runtime_error("invalid navigation world id");
+        result.navigation = ValleyMap::Navigation{nav.at("world").get<uint64_t>(),
+                                                  xz(nav.at("start")),
+                                                  xz(nav.at("goal")),
+                                                  nav.value("debug", false)};
+    }
+    return result;
+}
+
+inline ValleyMap InstallValley(tour::TransformHierarchy& scene, const std::string& path) {
+    std::ifstream input(path);
+    if (!input)
+        throw std::runtime_error("cannot open valley map " + path);
+    return InstallValleySettings(scene, nlohmann::json::parse(input));
 }
 
 } // namespace app::bistro

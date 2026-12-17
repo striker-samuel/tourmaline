@@ -52,12 +52,14 @@ float3 EvaluateSkyColor(float3 dir, EnvironmentFrameData env)
 // Keep the by-value gradient helpers above for material previews and the
 // existing analytic lighting/baking contract; the atmospheric march is
 // deliberately restricted to the visible sky.
-float3 EvaluateSkyColorFromFrame(float3 dir, GPU_PTR(FrameUniforms) framePtr)
+float3 EvaluateSkyColorFromFrame(float3 dir, GPU_PTR(FrameUniforms) framePtr, float3 skyScale)
 {
     if (framePtr.Get().env.fogEndAndFlags.y < 0.5f)
         return float3(0.0f, 0.0f, 0.0f);
-    return AtmosphereSky(dir, framePtr.Get().env.skyZenith,
-        framePtr.Get().env.ground.rgb, framePtr.Get().env.sunDirection,
+    float4 zenith = framePtr.Get().env.skyZenith;
+    zenith.rgb *= skyScale;
+    return AtmosphereSky(dir, zenith,
+        framePtr.Get().env.ground.rgb * skyScale, framePtr.Get().env.sunDirection,
         framePtr.Get().env.sunColor);
 }
 
@@ -534,24 +536,8 @@ float ComputeFogFactor(float viewDepth, float worldY, EnvironmentFrameData env)
 }
 
 // ---------------------------------------------------------------------------
-// World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the runtime
-// rework of the old OBB-volume zone system): the zone tables BAKE onto
-// the 64 m world-tile grid (a dirty-hash rebuild at load/edit — NOT a
-// per-frame pack) and this resolver walks a TILE ADDRESS instead of
-// intersecting OBBs per pixel:
-//   cell = floor((p.xz - gridMin) / 64) -> EnvTileCell
-//   -> (lower/mid/upper record — the mid band or the splitY half-spaces,
-//       weight) -> records[rec]
-// records[0] is ALWAYS the base (the default environment block — the old
-// zone-zero semantic: outside every zone, and out-of-grid, the base look
-// applies at weight 1). The sun stays global. All helpers fall back to
-// the plain env path when envZoneCount is 0. FIDELITY: the winner
-// selection + weights are the retired walk's math evaluated at the
-// tile's sample positions — fade bands quantize to 64 m tile granularity
-// (a zone coarser than a tile is faithful; sub-tile detail is not
-// representable by design).
-// ---------------------------------------------------------------------------
-
+// The 64 m cells index candidate boxes. Evaluate their actual 3D falloff
+// at the camera, surface or fog segment. Record zero is the base look.
 struct EnvZoneLook
 {
     float3 skyTint;
@@ -560,6 +546,7 @@ struct EnvZoneLook
     float fogDensity;
     float volumetrics;        // ratio over the pass base (0 = off, 1 = base)
     float volumetricDensity;  // absolute extinction (1/m)
+    float2 heightProfile;     // base Y and falloff, zero falloff inherits
 };
 
 // Unpacks one tile record into the blendable look (records[0] = base).
@@ -571,6 +558,7 @@ void EnvTileUnpack(EnvTileRecord r, out EnvZoneLook z)
     z.fogDensity = r.fog.a;
     z.volumetrics = r.vol.x;
     z.volumetricDensity = r.vol.y;
+    z.heightProfile = r.vol.zw;
 }
 
 // Exact authored OBB falloff: mirror of smvk::envzones::EnvZoneFalloff.
@@ -661,6 +649,7 @@ bool EnvZoneSegment(float3 p, FrameUniforms frame,
     z.fogDensity = 0;
     z.volumetrics = 1;
     z.volumetricDensity = 0;
+    z.heightProfile = 0;
     const uint n = frame.envZoneCount;
     if (n == 0u || (frame.envZoneFlags & 1u) == 0u)
         return false;
@@ -718,6 +707,21 @@ bool EnvZoneAt(float3 p, FrameUniforms frame, out float weight,
 {
     EnvZoneMarchCache cache = (EnvZoneMarchCache)0;
     return EnvZoneSegment(p, frame, cache, weight, z);
+}
+
+// Evaluate once per sky/water vertex, never per sky pixel. The sun
+// remains global. Surface lighting resolves its own position separately.
+float3 EnvCameraSky(FrameUniforms frame, out float3 fogColor)
+{
+    fogColor = frame.env.fogColor.rgb;
+    EnvZoneLook look;
+    float w;
+    if (frame.envZoneCount <= 1u || !EnvZoneAt(frame.cameraPos.xyz, frame, w, look))
+        return 1.0;
+    fogColor = lerp(fogColor, look.fogColor, w);
+    float base = frame.env.skyZenith.w;
+    float ratio = base > 0.0 ? max(look.ambientI, 0.0) / base : 1.0;
+    return lerp(1.0.xxx, look.skyTint * ratio, w);
 }
 
 // Zone-tinted + zone-intensity ambient irradiance for N (the
@@ -782,16 +786,26 @@ float ComputeFogFactorDensity(float viewDepth, float worldY,
     return saturate(f);
 }
 
-// Zone-blended volumetric params (scattering ratio + extinction density).
-// The zone's volumetrics is a RATIO over the pass base (1 = the global
-// intensity, 0 = off). The caller passes the base values and the zone
-// weight; output is already lerped toward the zone.
-void EnvZoneVolumetrics(EnvZoneLook z, float weight,
-    float baseIntensity, float baseDensity,
-    out float intensity, out float density)
+// Resolve the same ambient and analytic fallback for procedural ground,
+// its vegetation, placed shells and water. The volumetric tier leaves
+// fogMode off here and integrates along the ray once during composition.
+float3 EnvSurfaceLighting(float3 position, float3 normal, FrameUniforms frame,
+                          out float3 fogHdr, out float fogDensity)
 {
-    intensity = max(baseIntensity, 0.0)
-        * lerp(1.0, max(z.volumetrics, 0.0), saturate(weight));
-    density = lerp(max(baseDensity, 0.0), max(z.volumetricDensity, 0.0),
-        saturate(weight));
+    EnvironmentFrameData env = frame.env;
+    float3 sky = EvaluateIrradiance(normal, env);
+    fogHdr = env.fogColor.rgb * env.fogColor.w;
+    fogDensity = env.fogDensityHeight.x;
+    EnvZoneLook look;
+    float weight;
+    if (frame.envZoneCount > 1u && EnvZoneAt(position, frame, weight, look))
+    {
+        sky = lerp(sky, EnvZoneIrradiance(look, normal, env), weight);
+        float3 localFog;
+        float localDensity;
+        EnvZoneFog(look, frame, localFog, localDensity);
+        fogHdr = lerp(fogHdr, localFog, weight);
+        fogDensity = lerp(fogDensity, localDensity, weight);
+    }
+    return sky;
 }

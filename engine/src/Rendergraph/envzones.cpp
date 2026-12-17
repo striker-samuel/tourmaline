@@ -81,7 +81,8 @@ bool MakeEnvZoneGpu(const glm::mat4& transform,
         glm::vec4(priority, std::clamp(blendWeight, 0.0f, 1.0f), std::max(blendRadius, 0.0f), 0.0f);
     out.sky = glm::vec4(look.skyTint, look.ambientI);
     out.fog = glm::vec4(look.fogColor, look.fogDensity);
-    out.vol = glm::vec4(look.volumetrics, look.volumetricDensity, 0.0f, 0.0f);
+    out.vol =
+        glm::vec4(look.volumetrics, look.volumetricDensity, look.heightBase, look.heightFalloff);
     return true;
 }
 
@@ -142,13 +143,14 @@ bool EnvZoneAt(const std::vector<EnvZoneGpu>& zones,
         look.fogDensity = z.fog.w;
         look.volumetrics = z.vol.x;
         look.volumetricDensity = z.vol.y;
+        look.heightBase = z.vol.z;
+        look.heightFalloff = z.vol.w;
         return true;
     }
     return false;
 }
 
-EnvZone DeriveZoneLook(const ::tour::SceneEnv& e,
-                       const ::tour::SceneEnv& base) {
+EnvZone DeriveZoneLook(const ::tour::SceneEnv& e, const ::tour::SceneEnv& base) {
     EnvZone z{};
     for (int c = 0; c < 3; ++c) {
         const float d = base.skyColor[c];
@@ -163,6 +165,13 @@ EnvZone DeriveZoneLook(const ::tour::SceneEnv& e,
     z.volumetrics =
         base.volumetrics > 1e-5f ? std::max(e.volumetrics, 0.0f) / base.volumetrics : 1.0f;
     z.volumetricDensity = e.volumetricDensity;
+    // Equal profiles inherit any live pass override. Legacy cooked records
+    // have zero in both reserved words and therefore inherit as well.
+    if (e.volumetricHeightFalloff != base.volumetricHeightFalloff ||
+        (e.volumetricHeightFalloff > 0 && e.volumetricHeightBase != base.volumetricHeightBase)) {
+        z.heightBase = e.volumetricHeightBase;
+        z.heightFalloff = e.volumetricHeightFalloff > 0 ? e.volumetricHeightFalloff : -1.0f;
+    }
     return z;
 }
 

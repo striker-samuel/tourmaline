@@ -13,6 +13,7 @@
 struct WaterIn {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
+    [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
 };
 
 // Ripples animate shading on a fixed plane. By design they emit no
@@ -53,7 +54,7 @@ float4 mainPS(WaterIn input) : SV_Target0
 
     float NoV = saturate(dot(N, V));
     float fresnel = 0.0204f + 0.9796f * pow(1 - NoV, 5);
-    float3 reflected = EvaluateSkyGradient(float3(R.x, abs(R.y), R.z), env);
+    float3 reflected = EvaluateSkyGradient(float3(R.x, abs(R.y), R.z), env) * input.skyScale;
     if (pcT.waterReflection != 0xffffffffu) {
         // With an uncropped mirrored camera the flat plane is invariant
         // under reflection. Oblique clipping only changes clip-space Z.
@@ -73,7 +74,9 @@ float4 mainPS(WaterIn input) : SV_Target0
     if (pcT.hfShadow >= 2 && L.y > 0 && visibility > 0)
         visibility = min(visibility, TerrainRaymarchShadow(uv, pcT.waterLevel, L, distanceToEye));
     float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0) * visibility;
-    float3 indirect = EvaluateIrradiance(up, env);
+    float3 fogHdr;
+    float fogDensity;
+    float3 indirect = EnvSurfaceLighting(P, up, frame, fogHdr, fogDensity);
     // Approximate the bed and its optical path using the terrain atlas.
     // Avoid reading the Main color/depth attachments during their write.
     float path = depth / max(0.65f, sqrt(0.4375f + 0.5625f * NoV * NoV));
@@ -84,6 +87,6 @@ float4 mainPS(WaterIn input) : SV_Target0
                   (indirect + sun * (saturate(dot(L, N)) / 3.14159265f));
     float3 glint = sun * (1.1f * pow(saturate(dot(R, L)), 2350.0f) * saturate(8 * L.y));
     float3 color = lerp(body, reflected + glint, fresnel);
-    float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, env.fogDensityHeight.x);
-    return float4(SanitizeHdr(lerp(color, env.fogColor.rgb * env.fogColor.w, fog)), 1);
+    float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, fogDensity);
+    return float4(SanitizeHdr(lerp(color, fogHdr, fog)), 1);
 }

@@ -26,6 +26,7 @@
 #include <Engine/Scene/scene.h>
 #include <Engine/Scene/world_scene_instances.h>
 #include <Engine/Utils/bvh.h>
+#include <Engine/WorldPartition/WorldChannels.h>
 
 namespace app {
 class AssetManager;
@@ -50,6 +51,7 @@ struct TerrainSource {
     // Empty tiles share the unmodified ground used by collision and placement.
     std::vector<std::vector<uint8_t>> occlusionTiles{};
     bool hasTerrain = false;
+    bool basalt = false; // Optional volcanic rock palette for painted ecotopes.
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::
@@ -435,6 +437,8 @@ struct World {
     // Tiled-terrain source (see TerrainSource): empty unless a loaded
     // pak carried Terrain blobs.
     TerrainSource terrainSource;
+    // Optional, map-scoped CPU data. Destroy before the terrain it samples.
+    std::unique_ptr<worldchannels::WorldChannels> channels;
 
     // ---- Compact draw list (hot-path iterator) --------------------
     // Built once per ResolveAndFixup_pages() and kept in sync by

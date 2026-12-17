@@ -49,6 +49,8 @@ struct TerrainGeometry {
     std::vector<uint32_t> wetBlocks;
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
+    uint64_t grassAddress = 0;
+    uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
     uint64_t address = 0;
     uint32_t count = 0;
@@ -154,6 +156,9 @@ struct TerrainField {
     Holder<ShaderModuleHandle> gbufferPsModule;
     ShaderProgram gbufferProgram{}, farGbufferProgram{};
     std::optional<float> waterLevel;
+    bool basalt = false;
+    bool grass = true;
+    Holder<ShaderModuleHandle> grassVs;
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};

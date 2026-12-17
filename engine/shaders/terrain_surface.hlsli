@@ -27,6 +27,14 @@ struct TerrainSurface
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
+    if (pcT.grassPass != 0u)
+    {
+        TerrainSurface blade;
+        blade.normal = normalize(IN.normal);
+        blade.albedo = IN.color.rgb;
+        blade.roughness = 0.86f;
+        return blade;
+    }
     float2 xz = IN.worldPos.xz;
     float footprint = max(length(ddx(xz)), length(ddy(xz)));
     ClipTerrain(IN.color);
@@ -44,7 +52,8 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                  + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
                  + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
     N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
-    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes);
+    float3 albedo = TerrainGroundAlbedo(IN.color.rgb, N.y, pcT.ecotopes,
+                                        IN.worldPos.y + 55.0f * grain.x);
     albedo *= 1.0f + 0.24f * grain.x;
     // Narrow band of damp soil above the waterline, tied to the
     // rasterized height so it follows every geometry LOD.

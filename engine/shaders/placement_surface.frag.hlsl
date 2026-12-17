@@ -34,8 +34,11 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace) : SV_Target0 {
             sun *= visibility;
         }
     }
-    float3 color = albedo * (sun * 0.318309886f + EvaluateIrradiance(n, env));
+    float3 fogHdr;
+    float fogDensity;
+    float3 sky = EnvSurfaceLighting(input.worldPos, n, frame, fogHdr, fogDensity);
+    float3 color = albedo * (sun * 0.318309886f + sky);
     float depth = length(input.worldPos - frame.cameraPos.xyz);
-    float fog = ComputeFogFactorDensity(depth, input.worldPos.y, env, env.fogDensityHeight.x);
-    return float4(lerp(color, env.fogColor.rgb * env.fogColor.w, fog), 1.0f);
+    float fog = ComputeFogFactorDensity(depth, input.worldPos.y, env, fogDensity);
+    return float4(lerp(color, fogHdr, fog), 1.0f);
 }

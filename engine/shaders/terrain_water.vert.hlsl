@@ -3,11 +3,13 @@
 
 #define TERRAIN_NOPC
 #include "common.hlsli"
+#include "environment.hlsli"
 #include "terrain_push.hlsli"
 
 struct WaterOut {
     float4 pos : SV_Position;
     [[vk::location(0)]] float3 worldPos : TEXCOORD0;
+    [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
 };
 
 WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
@@ -18,6 +20,8 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     uint2 grid = uint2(block % pcT.blocksPerAxis, block / pcT.blocksPerAxis);
     float2 xz = float2(pcT.originX, pcT.originZ) + float2(grid + corners[vertex]) * pcT.blockSize;
     WaterOut o;
+    float3 unusedFog;
+    o.skyScale = EnvCameraSky(pcT.frameUniforms.Get(), unusedFog);
     o.worldPos = float3(xz.x, pcT.waterLevel, xz.y);
     float4x4 vp = pcT.frameUniforms.Get().viewProj;
     if (pcT.mainRenderView < MAX_RENDER_VIEWS)
