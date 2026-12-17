@@ -1,139 +1,275 @@
-# RFC: GPU-resident fields and texture-driven mesh deformation
+# RFC — GPU-resident surface fields and texture-driven mesh deformation
 
-> **PROPOSAL ONLY — DO NOT MERGE.**
->
-> This document is for architecture discussion. It adds **no runtime implementation**, does
-> not make the proposed APIs callable, and should remain a draft PR. No C++, HLSL, build
-> configuration, serialization, or shader ABI changes are part of this proposal.
+> **Draft discussion only. Do not merge.** This document proposes separate implementation PRs.
+> No renderer, shader, build, serialization or ABI changes are included.
 
-## Motivation
+## Decision requested
 
-Allow gameplay, GPU Placement/instancers, physics contact events, authored node graphs,
-and custom render-target captures to **record changes into a persistent GPU texture**,
-then use that texture to **deform the rendered mesh**. Deformable snow (footprints,
-wheel tracks, imprints from instanced rocks) is the first example, not a snow-only engine
-subsystem. Reuse the same mechanism later for sand, mud, bent vegetation, and local
-procedural deformation.
+Start with one local, persistent 2D compression field driven by CPU contact events.
+Render it on a dense opaque snow overlay. A footprint must survive the next frame,
+an off-camera interval and a camera cut. Two views must see the same footprint.
+A reset must restore the original surface without a velocity spike.
 
-## Master audit — 2026-11-24
+Keep the storage independent of snow. The field stores a scalar in declared units.
+The writer defines how it changes and the mesh binding defines how it affects geometry.
+Later writers can consume Placement streams or selected captures. The first demo
+needs neither a graph editor nor a physics integration.
 
-Audited tree: [6708a89b](https://github.com/striker-samuel/tourmaline/tree/6708a89b55205359b360efe431355757fe993875). The original proposal diverged from master at 0ca3600f; the branch comparison returned 462 master-only commits. This is a source audit, not a build or GPU validation.
+## Source audit — 2026-12-17
 
-### Existing seams and decisions
+Pinned [master `a924daa0`](https://github.com/striker-samuel/tourmaline/tree/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f).
+The November audit used `6708a89b`. The branch comparison at this review showed
+923 master-only commits, including 461 since that audit. These are source observations.
+The contracts below are proposals.
 
-- `Engine/WorldFields/WorldField.h`, `WorldFieldTypes.h`, `WorldFieldAtlas.h`, `WorldFieldGpu.h`, `WorldFieldProvider.h` and `world_field.hlsli`: reuse the world-space field vocabulary, decoded units/fallback, residency concepts and WorldPartition publication boundary. Existing storage is a persistent **3D** brick atlas (64 interior, 2 halo per side), designed for streamed cooked/procedural data. CpuUpdated and GpuGenerated modes are reserved; registration is append-only after first publication, unregister is pre-publication only. Do not treat these as mutable surface APIs or reuse the stable table in-place for concurrent GPU writes.
-- `Engine/Renderer/GeometryBackend.h`, `GeometryBackendTypes.h`, `gpu_scene_render_route.h`, and `docs/gfx_retirement.md`: target the modular geometry backend and canonical GPU Scene static ownership; the composer owns common depth/Hi-Z/targets. ComputeFilter recovery is shader-only per the November 21 record, not a working prerequisite. Do not revive GfxRenderer or obsolete lightmap layouts.
-- `Engine/Graph/graph.h`: typed document and consumer-defined semantics; reuse topology validation, not an arbitrary shader generator.
-- `Engine/Placement/placement_gpu.h`, `placement_ir.h`, `placement_pass.h`: reuse producer-native field math and instance streams through an explicit adapter. Do not assume historical record strides or a legacy procedural publication API; validate current producer count, layout, lifetime and GPU dependency at integration.
-- `Engine/Rendergraph/rendergraph.h`: external image/view/buffer registration is available. Import persistent field versions and declare actual sampled/storage accesses; do not hide field hazards behind bindless indices.
-- `Engine/Renderer/renderview.h`: AllocateCustomView remains a frame-local view, not target ownership. #337 is still a separate draft CPU-only selection contract. Offline geometry capture atlas is not a runtime capture facility.
-- `docs/shader_library_design.md`: ProjectLit surface hooks and userdata are not a vertex deformation contract. Do not overload material userdata or inherit historical ABI offsets without inspecting current layouts.
+| Existing code | Consequence for this design |
+| --- | --- |
+| [WorldField modes](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/WorldFields/WorldFieldTypes.h#L46-L49) and [registration](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/WorldFields/WorldField.h#L251) | CPU updates and GPU generation are reserved. Keep the published 3D brick atlas and its registration table unchanged. Share units, fallback and world-space conventions. |
+| [Geometry registry](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/src/Renderer/GeometryBackendRegistry.cpp#L10-L34) and [raster routing](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Renderer/gpu_scene_render_route.h) | CPU indirect and GPU Scene indexed have registry adapters. Task/mesh has a separate renderer path. ComputeFilter lacks host dispatch. Registry availability alone cannot decide admission. |
+| [RenderGraph imports](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Rendergraph/rendergraph.h#L957-L1045) | External images, views and buffers can enter the graph. Their owner still tracks cross-submission dependencies and retirement. |
+| [Hardware sun shadows](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/docs/hardware_raytraced_shadows.md#L3-L11) and [Vulkan triangle input](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/src/Vulkan/ray_tracing_world.inl#L278-L280) | Rays see static positions. Raster vertex displacement cannot update those triangles. |
+| [Hybrid motion design](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/docs/hybrid_motion_vectors.md#L30-L38) and [cooked leaves proposal](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/docs/gpu_scene_cooked_leaves.md#L133-L138) | Preserve dynamic geometry classification and independent binding identity if these optimizations are enabled. Both documents describe design work. |
+| [#337](https://github.com/striker-samuel/tourmaline/pull/337) and [selection API](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Renderer/render_target_selection.h) | The CPU selection contract has merged. Runtime offscreen capture remains separate work. |
 
-## Architecture: surface-field extension, not a parallel world system
+## Slice 0 — ownership and validation
 
-1. **Mutable surface field storage** (working name `SurfaceField`, under WorldFields): a renderer-owned 2D sampled/storage image, generation-checked identity, explicit XZ/UV mapping, units, fallback, version and reset. Keep this storage and mutable handle registry separate from the existing static 3D atlas and its fixed registration table. Share common semantics and later WorldPartition provider integration, not an incompatible storage ABI. A local non-streamed R16F compression field is the first candidate; query capabilities and use R32F fallback if needed.
-2. **GpuFieldGraph**: domain compiler over the existing typed document. Own texture writes and scheduling, with shared math utilities only where semantics match. MVP is a fixed stamp/accumulate graph; do not require editor or asset cooking for first rendering.
-3. **MeshDeformationBinding**: per-renderable opt-in binding (material may opt into a compatible shader family, but cannot own unique spatial state). Resolve via canonical source identity and generation into immutable flight-visible data. Use a common HLSL position/normal evaluator across admitted raster routes, leaving static geometry heaps unchanged.
+Put device-free descriptors, validation, version selection and CPU reference math
+under WorldFields. Give each renderer a SurfaceFieldRegistry that owns image and
+descriptor holders through ResourceManager. World nodes store only a binding.
+Resolve it against canonical renderable identity at frame publication. Never
+retain borrowed GeometryFrameInputs across frames.
 
-The first use case is a dense static snow overlay with bounded world-Y displacement; no collision mutation, general skinning or terrain LOD support in v1.
+| Proposed value | Required invariants |
+| --- | --- |
+| SurfaceFieldHandle | Renderer scope, slot and generation. Reject foreign, dead or recycled handles. Retire a slot on generation exhaustion. |
+| SurfaceFieldDesc | Positive integer extent, finite world XZ minimum, positive finite XZ size, positive representable maximum compression in metres, allocation budget. The exterior value is zero. |
+| ContactStamp | Target handle, reset epoch, finite world XZ centre, positive finite radius in metres and finite nonnegative depth in metres. Reject invalid data before enqueue. |
+| MeshDeformationBinding | Field handle, world-Y compression mode and conservative displacement limit. Require the limit to cover the field maximum after storage conversion. |
+| Published snapshot | Source identity and generation, binding revision, field identity, reset epoch, content version, image lease, mapping and format. Keep the previous rendered snapshot independently. |
 
-### Suggested graph node taxonomy (proposal)
+Use an immutable descriptor for the lifetime of a field. Resize or move the domain
+by creating a cleared replacement and swapping the binding at publication. If
+allocation fails, keep the old binding and report failure. Destroy invalidates
+the public handle immediately. Retain all submitted snapshots until retirement.
 
-| Node | Typed inputs | Output |
-|---|---|---|
-| InstanceSource | producer/batch selector + generation | instance stream |
-| ContactSource | contact-event buffer | stamp stream |
-| OptionalCapture | selected world nodes + camera | depth/mask image |
-| ShapeStamp | stamp stream + footprint shape/strength | stamp field |
-| TextureSample | image + UV mapping | scalar/vector field |
-| FieldMath | scalar fields; Add/Min/Max/Mul/Falloff/Noise | scalar field |
-| History | previous logically published field version (GPU dependency enforced) | image/field |
-| Accumulate | history + new stamps + policy | next field |
-| TextureOutput | evaluated field | persistent output field |
-
-A `History` node is **not a same-frame graph cycle**. Previous-frame read and
-current-frame write are distinct versioned resources. Keep the structural graph
-acyclic; model history as an explicit feedback resource edge across frames.
-
-### Proposed user-facing sketch (illustrative, NOT IMPLEMENTED)
+### Proposed application flow
 
 ```cpp
-auto field = renderer.CreateSurfaceField({
-    .format = SurfaceFieldFormat::R16F,
-    .extent = {1024, 1024},
-    .worldBounds = snowBounds,
-    .history = SurfaceFieldHistory::Persistent
-});
-auto graph = renderer.LoadGpuFieldGraph(project::graphs::SnowImprints);
-graph.BindInstanceSource("rocks", placementBatch);
-graph.BindContactSource("footsteps", footContacts);
-graph.BindOutput("heightDelta", field);
-world[snowNode].SetDeformation({
-    .field = field,
-    .mode = MeshDeformationMode::WorldYHeight,
-    .maxAbsDisplacement = 0.25f
-});
+// Illustrative pseudocode. Each operation reports failure to its caller.
+auto snow = fields.Create({ .extent = {1024, 1024},
+                            .minXZ = {0, 0}, .sizeXZ = {16, 16},
+                            .maxDepthMetres = 0.25f });
+world.BindWorldYCompression(snowNode, snow, 0.25f);
+fields.Enqueue(snow, { .centreXZ = footXZ, .radius = 0.12f, .depth = 0.04f });
+// The renderer drains accepted events once at publication for all views.
+fields.Reset(snow);   // At level restart, before accepting new footprints.
 ```
 
-Exact method names, type ownership, project asset representation and runtime graph
-cooking are open design questions. Prefer renderer/RHI resource interfaces to game
-code holding raw Vulkan objects, bindless indices or device addresses.
+A reset advances the epoch, discards pending earlier-epoch events and schedules
+a clear before any new-epoch contacts. Serialize enqueue, reset and the frame
+cutoff in one owner-defined order. Events after cutoff belong to the next frame.
+Use a bounded queue. Reject excess events explicitly and count them. Never
+silently overwrite accepted contacts.
 
-## Execution and lifetime contract
+## Slice 1 — fixed writer and sampling oracle
 
-- Compile on graph revision; validate source types, output ownership, finite inputs, extent/format and bounded work. Structural DAG remains acyclic; history is an explicit inter-frame dependency.
-- At the frame publication boundary resolve live source identities, field generations, mapping, reset epoch, and conservative bounds; freeze bindings before visibility/recording. Publish changes once per simulation/render frame, not once per view.
-- Import persistent images as RenderGraph external resources. Explicitly declare previous sampled image, stamp scratch and next storage image, followed by shader reads at every consumer stage. Handle cross-frame queue ordering, layouts and transfer/graphics/compute synchronization; external registration alone is not a barrier.
-- Logical previous means the version used by the preceding rendered frame, not whichever fence completed most recently. Track physical version last-reader/writer retirement across flights. Two images are sufficient only if reuse is proven safe by dependencies; otherwise use a bounded retirement-aware pool or explicit serialization. Keep current/previous mappings and reset epochs with the snapshot. On reset initialize history coherently and invalidate motion/temporal history as appropriate.
-- Start with bounded CPU contact events and one writer per texel (gather or tiled gather). Compression in metres: next = clamp(max(previous, stamp), 0, maxDepth); geometry moves downward. Specify pixel-center mapping, zero outside domain, overlap determinism, finite/clamped values and explicit clear. No assumed floating-point atomic support. No production readback.
-- Placement comes later: consume producer-native buffers and GPU counts only once producer work and publication are valid. Never reinterpret placement data as GPU Scene rows, use a view-culled list as the authoritative stamp source, or promote instances to World nodes. Track generation/epoch and retirement; reject stale inputs, and define repeated stamp/event semantics.
-- Stamp source capture is optional; reject same-frame capture/deformation feedback unless explicitly versioned. No per-view duplicate updates.
-- Use ResourceManager holders and deferred destruction; defer image, descriptor and binding reuse until all consumers retire. Failed allocation or missing variant must choose a coherent fallback before admission, never a partly deformed object.
+Use a single compute dispatch with one writer per texel and a bounded gather
+over the accepted contacts. Use the same queue as graphics initially.
+For texel index `i`, extent `N` and world size `S`, compute in field-local metres.
+Subtract the domain origin at high precision before converting to float.
+Both axes increase with world X and Z respectively.
 
-## Geometry integration
+```text
+p = (i + 0.5) * S / N
+d = 0 on clear, otherwise previous[i]
+for each contact with local centre c:
+    w = clamp(1 - dot(p - c, p - c) / (radius * radius), 0, 1)
+    d = max(d, min(depth, maxDepth) * w)
+next[i] = encode(clamp(d, 0, maxDepth))
+```
 
-Introduce an engine-owned shared position evaluator (proposed, not implemented), independent of ProjectLit fragment hooks. Start with world-aligned static overlays; use stable world coordinates consistent with GPU Scene position reconstruction, and test large coordinates.
+Bound accepted local coordinates and radii so squared distance and squared radius
+remain finite and the denominator stays positive in shader precision. Cull disjoint
+stamps before upload. Store positive compression. Clamp the decoded sample to
+the field maximum before subtracting it from world Y. Duplicate or reordered
+stamps in one dispatch produce the same maximum. No atomics or per-view writes.
 
-Inventory active route capability at the pinned master before modifying ABIs: GPU Scene indexed and task/mesh, direct indexed, depth/thin G-buffer, directional/spot/point shadows, motion, reflection/custom views where enabled. Relevant entry points include gpu_scene_raster.vert.hlsl, gpu_scene_meshlet.mesh.hlsl, gpu_scene_meshlet_motion.mesh.hlsl, gpu_scene_motion.vert.hlsl, gpu_scene_shadow.vert.hlsl and default.vert.hlsl. Verify actual pipeline registration and shader sharing rather than relying on filenames alone. ComputeFilter is a future capability check, not an MVP dependency.
+For a vertex use `uv = localXZ / S`. Return zero outside the half-open unit square.
+Inside, bilinearly sample mip zero at `uv * N - 0.5` in texel coordinates with
+clamped edge taps. Use explicit four-tap loads if linear filtering is unavailable.
+Use identical mapping for normal reconstruction. For a horizontal overlay the
+upward normal is the normalized vector `(dD/dX, 1, dD/dZ)` for compression D.
+Use central differences with spacing `S / N`, one-sided differences at edges
+and zero slope on single-texel axes. Provide an undeformed border where a mesh
+extends beyond the field to avoid a step at the boundary.
 
-The composer should select one coherent deformation capability per renderable across all required passes, using existing canonical ownership. If an enabled route lacks support, use a fully compatible direct route where available or disable deformation consistently; never mix displaced color with undeformed depth/shadow. Keep common Hi-Z and pass ownership intact. Preserve material/pipeline identity unless a variant genuinely requires a different pipeline. Any new CPU/HLSL layout requires pinned offsets, sizes and shader compilation checks.
+Prefer R16F when sampled and storage usage and the shader variant are supported.
+Otherwise try R32F, then reject creation. Validate extent and checked byte products
+before allocation. Budget worst-case texel visits times accepted stamps. Reject
+configurations exceeding the configured work cap. Never truncate a dispatch.
 
-Expand conservative bounds **before** instance/LOD and meshlet culling; account for displacement in shadow caster selection, occlusion and normal-cone tests (disable unsupported fine culling for deformed objects). Use the same current displacement for all current-position passes and the previous rendered version plus previous transform/mapping for motion. Reconstruct normals from field derivatives with correct world texel spacing. Reset/teleport/first-frame handling must avoid false velocity. No static geometry heap rewrites or mesh registration duplication.
+### Publication and retirement
 
-Scope v1 to dense snow overlay geometry. Coarse terrain cannot reproduce footprints by texture sampling alone; near/far terrain, skinned meshes, collision and arbitrary displacement remain future explicit integrations.
+1. Freeze the event prefix and resolve all bindings before culling. On a clean
+   frame alias the last published image and keep its content version. A fresh
+   field still needs initialization, even with no events.
+2. On change, reserve an image distinct from the history input. Import each
+   physical image once. Declare contact upload to compute read, history sampled
+   read when used, output storage write and subsequent sampled reads in every
+   consuming shader stage. A reset can initialize from zero in the writer.
+3. Order the write after all earlier users of the destination. Wait for the
+   history producer before reading it. Preserve layouts across submissions.
+   If a later implementation splits queues, add semaphore dependencies and
+   ownership transfers where required.
+4. Commit version, event consumption and rendered history only on successful
+   submission. If recording is abandoned, release unsubmitted reservations,
+   retain the accepted prefix unless reset superseded it and leave history intact.
+   A reset after cutoff applies to the next frame. Committing an older prefix
+   must never consume events from the new epoch.
+   A submitted write remains fenced even if presentation fails. Invalidate view
+   motion history when continuity is lost.
+5. Track last writer and every reader, including previous-position reads.
+   Recycle only after dependencies retire and no snapshot still needs the image.
+   Bound the pool. On exhaustion wait for the oldest eligible retirement before
+   recording, never overwrite a live version. Reject a pool that cannot hold
+   distinct input and output.
 
-## Optional render-target input
+For example, frame 10 writes A. Frame 11 reads A and writes B. Frame 12 has no
+events and uses B for both positions. Even if frame 10 has completed, A remains
+busy until frame 11 finishes reading it. A later update can use C or wait for A.
+At 1024², three R16F images cost 6 MiB before allocator overhead, descriptors
+and event storage. R32F doubles the image cost.
 
-Keep #337 independent. Custom views are frame-local allocations, not persistent images or selection APIs. Once runtime capture exists, import depth/mask outputs through RenderGraph and validate generation-aware selection; keep render selection separate from light linking. The offline geometry capture atlas is unrelated. Contact-stamp MVP must not depend on #337.
+## Slice 2 — coherent geometry admission
 
-## Implementation sequence (separate PRs; this RFC remains draft)
+Start with a dense horizontal opaque overlay and GPU Scene indexed raster.
+Use an engine-owned HLSL evaluator before projection, independent of ProjectLit
+fragment hooks. Preserve the existing static vertex and index heaps. Use a
+flight-local side table keyed by canonical instance slot with a generation check.
+Resolve image descriptors and field-local origins once per snapshot. Bind a
+separate previous record for motion. Pin C++ and HLSL offsets and sizes in tests
+before accepting an ABI change.
 
-| Slice | Deliverable | Gate |
-|---|---|---|
-| 0 | Headless surface descriptor, generation/version/retirement model and route capability contract; document ownership under WorldFields | Architecture tests; stale handles, bounds, reset, invalid mapping, simulated multi-flight reuse |
-| 1 | Persistent local 2D field, external graph registration, fixed CPU stamps, deterministic GPU accumulation and explicit reset | CPU oracle vs GPU readback (tests only), format capability/failure, overlapping stamps, no-op frames, Vulkan validation |
-| 2 | Dense static overlay and shared deformation evaluator with coherent supported direct/GPU Scene route admission | Main/depth/G-buffer/shadow/motion parity, normals, expanded bounds, first frame/reset; unsupported routes fail coherently |
-| 3 | Placement-native GPU source adapter and bounded tiled stamp processing | Producer retirement/reuse, GPU count bounds, off-camera source behavior, deterministic overlap, no readback; compare CPU/GPU cost |
-| 4 | Typed graph compiler, cooking and authoring for proven operations | Headless graph validation, history feedback rules, revision caching, invalid source rejection |
-| 5 | Optional WorldPartition surface tiling, streaming and capture | Seam/halo tests, tile eviction and reload policy, capture selection and graph dependencies; no implicit persistence promise |
+The composer computes one decision per renderable across all requested views
+and passes before visibility. Keep canonical draw ownership. If any required
+path lacks support, render the original geometry everywhere for that frame and
+record the reason. Keep field updates independent of visibility. A change of
+admission invalidates previous shape history.
 
-### Acceptance and performance
+| Route or condition | Proposed first implementation |
+| --- | --- |
+| Indexed main, depth and thin G-buffer | Require the same displaced current position and matching coverage. Reconstruct the shading normal from the same field. |
+| Directional, spot and point raster shadows | Require displaced casters for every enabled variant. Invalidate affected cached shadows on field change, or decline admission if refresh is unavailable. |
+| Motion | Evaluate current and previous geometry separately. Require valid source generation, binding continuity and view history. |
+| Task/mesh and direct draws | Defer until each has equivalent coverage. Use indexed only if the existing owner can select it for every required pass. Never emit a second draw to repair missing coverage. |
+| Ray-query geometry | Veto deformation for an instance represented by undeformed acceleration geometry. If membership is unknown while rays are active, veto conservatively. Changing the raster route cannot resolve this. |
+| Reflections, stereo and custom views | Share one update. Require matching geometry in every participating view. A late incompatible view must wait for the next admission decision. |
+| Static merging, cooked leaves, HLOD and impostors | Preserve separate identity and deformable topology. Exclude incompatible representations or decline binding before publication. |
+| Transparent, skinned, arbitrary orientation and terrain LOD | Outside v1. Reject explicitly. ComputeFilter is not a prerequisite. |
 
-- Run existing WorldFields, GPU Scene, architecture and rendergraph contract tests plus new surface field tests; compile supported C++ and HLSL configurations.
-- Vulkan validation and capture/readback oracle on actual hardware; report exact backend, pass and capability matrix, not blanket parity claims.
-- Exercise multiple flights, delayed completion, descriptor reuse, resize, teardown, stream unload, producer retirement, field reset, camera teleport and missing resources.
-- Test identical displacement in depth/color/shadows and current/previous motion, static and moving transforms, grazing silhouettes, fine-culling boundaries and large world coordinates.
-- Measure bounded image allocation, stamp count/overflow, dispatch cost, frame time, GPU memory and retirement high-water mark. A 1024² R16F image costs 2 MiB before allocation overhead; budget versions and scratch separately. No production CPU readback or unbounded per-frame allocation.
-- Disabled feature preserves existing layouts/paths unless an explicitly reviewed ABI change is required; no claimed runtime results in this RFC.
+### Visibility and temporal correctness
 
-## Decisions still open
+Expand world Y downward by the binding limit before instance culling, LOD choice,
+occlusion and caster selection. Expand finer bounds too, or disable unsupported
+meshlet and cone rejection. Invalidate stale occlusion evidence when a displaced
+occluder changes. Preserve common depth and Hi-Z ownership. Derive local XZ
+from high-precision object and field origins before view-relative projection.
+Never reconstruct absolute float coordinates to subtract a distant origin.
 
-- Exact surface registry owner, public handle/API and how it shares WorldFields concepts without changing static atlas publication.
-- Actual current producer publication seam and record format; inspect implementation at slice 3 rather than freezing historical ABI.
-- Exact per-renderable GPU binding transport and route capability matrix; confirm against current renderer at slice 0/2.
-- Format/filter support and physical version count under the renderer's submission model.
-- Tile ownership, persistence across unload, collision and non-world-Y deformation are deferred.
+Follow the existing [indexed motion generation check](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/shaders/gpu_scene_motion.vert.hlsl#L94-L116)
+and the [mesh motion contract](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/shaders/gpu_scene_meshlet_motion.mesh.hlsl#L89-L100).
+A content-version change with continuous identity **requires** previous-field
+sampling, even with a stationary transform. Mark all affected bindings dynamic
+for any camera-only motion optimization. If a bounded override list overflows,
+use the full motion path. A reset, recycled slot, replacement, first appearance,
+teleport or camera cut forces zero velocity for invalid history. A camera cut
+alone preserves field contents.
 
-## Review policy
+## Slice 3 — Placement producer boundary
 
-**DO NOT MERGE THIS PR.** Keep it as a draft discussion artifact. All runtime implementation belongs in separately reviewed and validated PRs. This audit changes Markdown only; no compilation, GPU testing or runtime implementation is claimed.
+[Placement C++](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Placement/placement_point.h#L76-L91)
+and [HLSL](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/shaders/placement_common.hlsli#L111-L123) describe a 56-byte
+quaternion record. The [procedural batch validator](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Renderer/gpu_scene_procedural_batches.h#L125-L134)
+requires 40 bytes for Placement40. Publishing the native stride through that
+format fails validation. Relabelling the bytes as 40 would misaddress later rows.
+
+- Consume a producer-native snapshot after generation and constraints, before
+  view culling. Carry tile identity, producer generation, revision, buffer ranges,
+  count buffer, prototype mapping, completion dependency and retained holders.
+  Reject stale publication and pin all inputs through the final consumer.
+- If using the procedural registry, add a distinct versioned format and matching
+  decoder in a separate prerequisite PR. Preserve the old tag's meaning. A
+  metadata snapshot alone cannot establish GPU completion or buffer lifetime.
+- Validate byte capacity using checked arithmetic. In the shader consume at most
+  `min(rawCount, capacity, availableBytes / stride)` complete rows, respecting
+  the shader array limit. Report overflow and invalid ranges separately.
+  See [append counter semantics](https://github.com/striker-samuel/tourmaline/blob/a924daa080aab7b7c171cc3c1fcb40ecc4761c5f/engine/include/Engine/Placement/placement_gpu.h#L30-L44).
+- Map a selected prototype to a bounded radius and depth. Treat this source as
+  a persistent imprint. Repeating a tile is idempotent under maximum accumulation.
+  Retiring it stops future stamps and leaves prior marks until reset. Republish
+  active tiles on reset. Never use visible draws or create World nodes per instance.
+- Bin stamps by affected texels under fixed budgets. On bin overflow use a
+  pre-budgeted complete gather for affected tiles. If that worst-case path
+  cannot fit, reject the producer at admission before dispatch. Never silently drop contributions or require production readback.
+
+## Slices 4 and 5 — typed graphs, capture and streaming
+
+Reuse the typed graph document and topology validation. Compile a domain-specific
+plan on revision changes. Keep resource binding and generation validation per
+publication. Lower the fixed writer first and require parity with slice 1.
+
+| Operation | Typed input | Output |
+| --- | --- | --- |
+| ContactSource | Accepted event prefix | Stamp stream |
+| InstanceSource | Live producer snapshot | Instance stream |
+| PrototypeStamp | Instance stream and prototype rules | Stamp stream |
+| ShapeStamp | Stamp stream and mapping | Scalar compression in metres |
+| History | Prior published version or clear value | Scalar compression in metres |
+| Accumulate | History and new compression | Bounded maximum in metres |
+| TextureOutput | Compression and unique destination | Next version |
+| OptionalCapture / TextureSample | Selected view, then image and mapping | Depth or mask, then sampled scalar |
+
+Reject same-frame cycles, multiple writers, incompatible units, unbounded work
+and sampling an output while writing it. History is an inter-frame edge.
+Require explicit conversion from capture depth to compression. Later math nodes
+can share Placement semantics where units and evaluation agree.
+
+Use the merged selection contract for future capture. Validate live World handles
+before selection, give exclusions precedence and keep light layers independent.
+A custom view is frame-local. A capture requires separately owned images, declared
+graph dependencies and a view budget. Reject feedback through a deformed caster
+unless the capture reads an explicitly older version. Keep offline capture separate.
+
+Defer WorldPartition tiling until halo sampling, ownership at seams, eviction,
+reload and persistence policies have independent tests. Collision, general
+skinning and terrain tessellation remain separate projects.
+
+## Acceptance gates for separate PRs
+
+| Slice | Required evidence before advancing |
+| --- | --- |
+| 0 — headless contracts | Reject invalid descriptors, foreign handles, stale generations, underestimated bounds and arithmetic overflow. Simulate delayed readers, no-op frames, reset during recording, cancellation and teardown. |
+| 1 — GPU writer | Compare test-only readback to a CPU oracle rounded to the selected storage format. Cover non-square extents, edges, empty queues, overflow, reordered stamps, reset, resize, unavailable formats and multiple flights under Vulkan validation. |
+| 2 — geometry | Compare color, depth, normals, shadows and velocity at grazing angles and large origins. Change only the field with a fixed transform and oblique camera. Exercise cuts, recycled slots, ray queries, incompatible views, missing variants, occlusion and route changes. Verify exactly one owner. |
+| 3 — Placement | Decode two distinct consecutive records with nontrivial quaternions. Reject a 56-byte stream labelled Placement40. Exercise over-capacity counts, truncated buffers, off-camera tiles, reset, retirement and deterministic overflow handling. |
+| 4 — compiler | Match the fixed writer, reject invalid graphs and prove revision caching cannot retain stale resources. |
+| 5 — optional integrations | Test selection, view exhaustion, capture feedback, tile seams, eviction and reload independently. |
+
+### Small reproducible oracle
+
+Use a 3 × 3 field over [0, 3) metres on each axis with maximum depth 0.25 m.
+Stamp (1.5, 1.5) with radius 1 m and depth 0.125 m. Only the centre texel
+changes. At (2.0, 1.5) bilinear compression is 0.0625 m. A weaker overlapping
+stamp leaves the centre unchanged. A 0.5 m stamp at the same centre saturates
+at 0.25 m. A clean frame retains it. Reset without contacts clears every texel.
+These values are exactly representable in both candidate formats.
+
+For every runtime slice run relevant WorldFields, geometry, GPU Scene and
+RenderGraph tests and compile affected C++ and HLSL variants. Report tested
+hardware, routes, image bytes, queue and pool high-water marks, rejected work,
+CPU time and GPU timestamps against a feature-disabled baseline. Keep the
+disabled path free of field allocations and dispatches. No runtime results
+are claimed here.
+
+**Review boundary** — Keep #339 as a draft. Review each implementation slice
+independently against the then-current master.
