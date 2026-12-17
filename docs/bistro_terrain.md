@@ -10,10 +10,10 @@ lighting. Explicit AO settings can now use depth from hills and buildings.
 
 ## Ground depth and motion
 
-The renderer selects visible terrain blocks once for the main camera.
-The depth prepass, GPU Scene occluder pass and Main share the same LODs,
-skirts, far-grid height samples and interpolated hole mask. The reflected
-view uses its own selection. Water remains a separate Main draw. It writes
+The renderer selects visible terrain patches once for the main camera.
+The depth prepass, GPU Scene occluder pass and Main share their heights,
+edge stitching, skirts and interpolated hole mask. The reflection selects
+its own coarse roots. Water remains a separate Main draw. It writes
 opaque depth there. Ripples animate the shading of a fixed surface, so
 the renderer intentionally omits wave motion vectors.
 
@@ -29,6 +29,44 @@ The motion pass reconstructs camera velocity from the completed prepass.
 Scene meshes still replay their own velocities over this base. First frames
 and camera cuts have no camera history. Water pixels can carry the motion
 of the ground below the surface.
+
+### Patch selection and residency
+
+The camera selects roots within 10 km by default. Each root covers a 1 km
+block. The renderer requests detail for visible roots within 2 km, nearest
+first. A pending cinematic texture warmup can use remaining slots for roots
+inside the supplied frustum. Terrain work has its own four-page batch limit
+and runs independently of the texture fetch time budget.
+
+- The GPU draws one shared 16 × 16 quad grid per patch. The 1,600 coarse
+  root pages take 3.54 MiB. An asynchronous worker samples up to 129 × 129
+  height and paint pairs per detailed block. At most 64 GPU detail pages
+  occupy 8.13 MiB. Failed or pending uploads leave the coarse root visible.
+  A slot is reusable once every flight referencing its old data has retired.
+- Each tree has up to three splits along a path. Selection projects the
+  measured height deviation from the coarser triangle mesh into pixels,
+  with spacing limits and a four-pixel split threshold. Balancing limits
+  neighbouring patches to one level of difference, including at a missing
+  page. Interior vertices morph toward the parent. Odd vertices on a finer
+  edge collapse onto shared samples. The skirts drop 3 m.
+- When the placement pass builds a current-frame terrain depth pyramid,
+  `TerrainPatchCull` reuses it to compact visible patch IDs for Main. Each
+  group of 64 candidates writes one indexed indirect command. The direct
+  instanced path remains available without the pyramid.
+- The ground atlas stays available for surface shading, water and shadows.
+  Each R16 atlas is capped at 4,096 samples per axis (32 MiB). A distinct
+  shadow atlas is allocated when the cooked occluders change the heights.
+  The optional 2,048 × 1,024 maximum-height pyramid adds 4 MiB.
+- A mapped pak retains its backing image. The loader still validates all
+  terrain records at startup. Decoded height, mask and shadow caches are
+  bounded at 32, 16 and 16 MiB respectively, plus active reader leases and
+  decode scratch space. Placement and collision use source samples even
+  when a render page is missing. A standalone reader without an image pin
+  copies its tiles instead.
+
+To exercise eviction, start at `0,700,14000`, face `0,0,-1` and use
+`--bench 1800 --bench_move=1000`. The shutdown log reports detail uploads
+and slot replacements. Check the final eye position to confirm the flight.
 
 ### Terrain normals and materials
 
@@ -275,12 +313,9 @@ from the heightfield shadow calculation. Planar reflections omit the march.
 
 - The height source has 4 × 4 RG16 tiles of 1,024 samples per side.
   The sample pitch is 9.765625 m. The occlusion atlas assumes a 4,096-square
-  source. The 40 × 40 render blocks each have four geometry LODs. Terrain
-  geometry and source data are resident for the session. Regenerate the
-  terrain and rebuild the pak to pick up the finer relief. The deterministic
-  generator folds five bands from 690 m down to 38 m into the hills while
-  keeping flatter sites in the valley and highland basins. Each block's
-  skirt covers its measured LOD edge error. The fragment shader adds
+  source. Regenerate the terrain and rebuild the pak to pick up finer
+  authored relief. The generator layers hills at wavelengths from 690 m
+  to 38 m around flatter sites. The fragment shader adds
   filtered surface variations down to 0.61 m without changing collision.
 - The 1,600 paint tiles have 256 × 256 samples each. R controls ground
   colour, G controls placement probability and A keeps the terrain solid.
