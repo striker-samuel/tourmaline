@@ -34,10 +34,29 @@
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/platform.h>
 
+#include <glm/glm.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <memory>
 #include <string>
+
+namespace tour {
+
+// VolLightInScatter treats nonpositive ranges as infinite. The fog march
+// caps even background rays at max(1 m, distance). Keep grazing spheres
+// with a small margin for float reconstruction of the world position.
+inline bool LightReachesFog(glm::vec3 toLight, float range, float distance) {
+    const float reach = (std::max)(distance, 1.0f) + range + 0.1f;
+    return !(range > 0.0f && glm::dot(toLight, toLight) > reach * reach);
+}
+
+inline bool FogUsesSunAndSkyOnly(uint32_t fields, bool volumes, uint32_t lights) {
+    return fields == 0 && !volumes && lights == 0;
+}
+
+} // namespace tour
 
 namespace smvk {
 
@@ -265,6 +284,7 @@ struct VolumetricFog {
     Holder<ShaderModuleHandle> integrateFragModule;
     Holder<ShaderModuleHandle> compositeFragModule;
     ShaderProgram integrateProgram{};
+    ShaderProgram sunSkyProgram{};
     ShaderProgram compositeProgram{};
     VolumetricDesc desc{};
 
@@ -301,8 +321,9 @@ struct VolumetricFog {
                !fogDepthImage.empty() && !fogDepthLogical.empty();
     }
     [[nodiscard]] bool ShadersValid() const {
-        return integrateProgram.shaderCount != 0 && compositeProgram.shaderCount != 0 &&
-               !vsModule.empty() && !integrateFragModule.empty() && !compositeFragModule.empty();
+        return integrateProgram.shaderCount != 0 && sunSkyProgram.shaderCount != 0 &&
+               compositeProgram.shaderCount != 0 && !vsModule.empty() &&
+               !integrateFragModule.empty() && !compositeFragModule.empty();
     }
     [[nodiscard]] bool Valid() const {
         return TargetValid() && ShadersValid();
@@ -360,6 +381,10 @@ struct VolumetricFog {
         Shader compositePS{
             .module = compositeFragModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         integrateProgram = {.shaders = {vs, integratePS}, .shaderCount = 2};
+        auto spec = std::make_shared<ShaderSpecialization>();
+        spec->Set(34, 1u); // fogSunSkyOnly in volumetric_integrate.frag.hlsl
+        integratePS.specialization = spec;
+        sunSkyProgram = {.shaders = {vs, integratePS}, .shaderCount = 2};
         compositeProgram = {.shaders = {vs, compositePS}, .shaderCount = 2};
         return true;
     }
@@ -368,6 +393,7 @@ struct VolumetricFog {
         terrainProgram = ShaderProgram();
         terrainModule = {};
         integrateProgram = ShaderProgram();
+        sunSkyProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         vsModule = {};
         integrateFragModule = {};
@@ -399,6 +425,7 @@ struct VolumetricFog {
             return false;
         terrainProgram = ShaderProgram();
         integrateProgram = ShaderProgram();
+        sunSkyProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         EnsureShaders(ctx);
         return true;
@@ -670,7 +697,9 @@ struct VolumetricFog {
                                   uint32_t terrainIndex = UINT32_MAX,
                                   const tour::TerrainFogPush& terrain = {},
                                   float terrainBase = 0,
-                                  float terrainRange = 0) const {
+                                  float terrainRange = 0,
+                                  uint32_t worldFieldCount = UINT32_MAX,
+                                  bool giVolumesEnabled = true) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
@@ -785,7 +814,9 @@ struct VolumetricFog {
             {fogLogical, fogDepthLogical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
         {
             Frame<VolumetricPush>& frame = rg.PassFrameData<Frame<VolumetricPush>>(pass);
-            frame.program = const_cast<ShaderProgram*>(&integrateProgram);
+            const bool sunSky = tour::FogUsesSunAndSkyOnly(
+                worldFieldCount, giVolumesEnabled && push.useGiVolumes, push.fpLightCount);
+            frame.program = const_cast<ShaderProgram*>(sunSky ? &sunSkyProgram : &integrateProgram);
             frame.push = push;
             pass.SetRecordFn(&Record<VolumetricPush>);
         }

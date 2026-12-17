@@ -9258,7 +9258,9 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
 // upload. Results land in m_spotShadowCount / m_spotShadowMapIndex /
 // m_pointShadow{LightCount,TileCount} for the frame's passes.
 // ---------------------------------------------------------------------
-uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const FrameUniforms& frame) {
+uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
+                                                const FrameUniforms& frame,
+                                                bool& lightsReachFog) {
     // Optick: the phase scopes below mirror the bench's gen/up/ds
     // split so a capture shows the same breakdown the [perf] line
     // accumulates (the chrono timestamps stay — they feed --bench).
@@ -9598,8 +9600,17 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame, const Fra
     // marker list matches the GPU light-buffer order.
     m_debugLights.clear();
     m_debugLights.reserve(lights.size());
-    for (const auto& L : lights)
+    // Only the fog consumer can reject this entire light list. Preserve
+    // sorted indices and the full count for surface lighting and shadows.
+    lightsReachFog = false;
+    for (const auto& L : lights) {
         m_debugLights.push_back({glm::vec3(L.position), glm::vec3(L.color), (int)L.type});
+        if (!lightsReachFog)
+            lightsReachFog =
+                tour::LightReachesFog(glm::vec3(L.position) - glm::vec3(frame.cameraPos),
+                                      L.range,
+                                      m_volumetricMaxDistance);
+    }
 #if defined(DS_DEBUG_VIZ)
     // Sorted-buffer snapshot for the visualizer UI: the light count
     // (slider clamp) + the selected light's post-sort identity for
@@ -17904,7 +17915,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // FP upload below reads the rebuilt rows - see m_cubemapRows).
     UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
     const auto rfT0c = bench_clk::now();
-    const uint32_t fpLightCount = UpdateForwardPlusLights(fb.frameIndex, frameData);
+    bool lightsReachFog = false;
+    const uint32_t fpLightCount = UpdateForwardPlusLights(fb.frameIndex, frameData, lightsReachFog);
     const auto rfT1 = bench_clk::now();
 
     // ------------------------------------------------------------------
@@ -25093,7 +25105,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 volFogTileCounts,
                 volFogTileIndices,
                 fpLightsAddress,
-                fpLightCount,
+                lightsReachFog ? fpLightCount : 0u,
                 // Same desc field the cull push carries (AppendTileCull:
                 // cullPC.maxFogPerTile = desc.maxFogPerTile) — the fog
                 // consumer derives its row stride from this value, so it
@@ -25119,7 +25131,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 terrainFogIndex,
                 terrainFog,
                 hf.baseY,
-                hf.range);
+                hf.range,
+                frameData.worldFieldCount,
+                frameData.giVolumesEnabled != 0);
             // Convex-volume tile masks: the fog march reads the per-tile
             // volume bitmask (fragment) after the tile cull wrote it
             // (compute) - order the edge (same freshness contract as the

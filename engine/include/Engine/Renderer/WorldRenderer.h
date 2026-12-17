@@ -3422,7 +3422,9 @@ class WorldRenderer : public IRenderer {
     FrameBindlessMap BuildPoolToBindlessMap() const;
 
     // Procedural Forward+ demo lights (no scene nodes; see UpdateForwardPlusLights).
-    uint32_t UpdateForwardPlusLights(uint32_t currentFrame, const FrameUniforms& frame);
+    uint32_t UpdateForwardPlusLights(uint32_t currentFrame,
+                                     const FrameUniforms& frame,
+                                     bool& lightsReachFog);
 
     // ---- Forward+ decals (tiled projected splats; world entities, see
     // ::tour::SceneDecal + scene.decalForNode + smvk::ForwardPlusDecal) ----

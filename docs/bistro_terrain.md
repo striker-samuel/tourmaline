@@ -337,6 +337,20 @@ priority order, stopping at the all-covering base. Every march segment
 still evaluates the box falloff at its midpoint. Local-only zones, larger
 sets, infinite faces and cooked tile tables keep the paged lookup.
 
+### Fog lighting
+
+The renderer tests each local light's range against the camera's maximum
+fog distance. A sphere touching the march volume stays in the list, as
+does a light with unlimited range. If any light qualifies, fog uses the
+original sorted list and tile indices. Surface lighting always keeps the
+full list.
+
+When no local light reaches the fog, no world fields are bound and no GI
+volumes are enabled for the march, the Vulkan pipeline specializes the
+integrator for sky and sun. Both paths use the same zone falloff, segment
+count, jitter, terrain shadow ceiling, directional shadows and extinction.
+The first use of either pipeline can incur a driver compilation cost.
+
 ### Terrain shadows in fog
 
 With `TOURMALINE_TERRAIN_HFSHADOW=full`, the fog pass also tests sunlight

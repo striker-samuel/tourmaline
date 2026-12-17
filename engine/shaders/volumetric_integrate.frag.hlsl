@@ -148,6 +148,11 @@ float3 VolGiMean(float3 amps[SG_GI_LOBES])
     return sum * 0.124959f;
 }
 
+// Vulkan specialization 34, paired with VolumetricFog::EnsureShaders.
+// The general program stays the default. Sky, zones and both sun-shadow
+// sources still run when no field, volume or local light reaches the ray.
+[[vk::constant_id(34)]] const uint fogSunSkyOnly = 0u;
+
 static const float kVolPi = 3.14159265359;
 
 // One light's in-scatter radiance contribution at pos (candela convention:
@@ -568,7 +573,8 @@ PSOut mainPS(PSIn IN)
 
     const float3 skyMean =
         EvaluateIrradiance(float3(0.0, 1.0, 0.0), frame.env) * 0.31831;
-    const bool volumeGiOn = (vp.useGiVolumes != 0u) && (frame.giVolumesEnabled != 0u);
+    const bool volumeGiOn = fogSunSkyOnly == 0u && vp.useGiVolumes != 0u
+        && frame.giVolumesEnabled != 0u;
     uint volMask = 0u;
     if (volumeGiOn)
         volMask = SgGiVolumeTileMask(vp.frameUniforms, fullPxU);
@@ -617,7 +623,7 @@ PSOut mainPS(PSIn IN)
     float fieldDistB = -1e30; // distance of sample B (A < t <= B)
     float fieldValA = 0.0;
     float fieldValB = 0.0;
-    const bool fieldFogOn = frame.worldFieldCount > 0u;
+    const bool fieldFogOn = fogSunSkyOnly == 0u && frame.worldFieldCount > 0u;
 
     // ---- The fog-GI COVERAGE debug view (fogGiDebug == 1):
     // (dbg, 0) - the composite shows the pure upsampled view.
@@ -651,7 +657,7 @@ PSOut mainPS(PSIn IN)
         SgGiVolumeRayPrepB(vp.frameUniforms, camPos, rayDir, rayLen, rayPrepB);
 
     float3 lightsHeld = float3(0.0, 0.0, 0.0);
-    const bool fogLightsOn = vp.fpLightCount > 0u;
+    const bool fogLightsOn = fogSunSkyOnly == 0u && vp.fpLightCount > 0u;
 
     float3 ambient = skyMean * giStrength;
 
@@ -759,7 +765,7 @@ PSOut mainPS(PSIn IN)
             volAcc = lerp(volAcc, volAccB, giBlendA);
             volTrans = lerp(volTrans, volTransB, giBlendA);
         }
-        if (t - giT >= giRefreshDist)
+        if (fogSunSkyOnly == 0u && t - giT >= giRefreshDist)
         {
             giT = t;
             if (volTrans > 0.0) {

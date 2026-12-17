@@ -13,6 +13,7 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
+#include <Engine/Rendergraph/volumetric.h>
 
 namespace {
 
@@ -89,6 +90,18 @@ smvk::terrain::MaskSet CheckerMasks() {
 } // namespace
 
 int main() {
+    {
+        using tour::FogUsesSunAndSkyOnly;
+        using tour::LightReachesFog;
+        Check(!LightReachesFog({6000, 0, 0}, 80, 2050), "fog.remote-light");
+        Check(LightReachesFog({0, -2130, 0}, 80, 2050), "fog.touching-range");
+        Check(LightReachesFog({0, 0, 3}, 2, 0), "fog.minimum-ray-length");
+        Check(LightReachesFog({6000, 0, 0}, 0, 2050) && LightReachesFog({6000, 0, 0}, -1, 2050),
+              "fog.unlimited-range");
+        Check(FogUsesSunAndSkyOnly(0, false, 0) && !FogUsesSunAndSkyOnly(1, false, 0) &&
+                  !FogUsesSunAndSkyOnly(0, true, 0) && !FogUsesSunAndSkyOnly(0, false, 1),
+              "fog.local-lighting-requires-full-march");
+    }
     {
         const auto make = [](float x, float y, float z, float eye, int steps = 64) {
             return tour::MakeTerrainFogPush(
