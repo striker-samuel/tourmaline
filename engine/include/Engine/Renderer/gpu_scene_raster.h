@@ -102,6 +102,47 @@ struct RasterIndirectCommand {
     uint32_t firstInstance = 0;
 };
 
+// The compact kernel only emits the four StandardLit classes and cannot
+// address native geometry appended after the cooked meshlet table.
+[[nodiscard]] constexpr bool CanCompactIndexedMeshlets(uint32_t projectLitCount,
+                                                       bool nativeSuffix) noexcept {
+    return projectLitCount == 0 && !nativeSuffix;
+}
+
+// Main and motion replay the same indirect stream. Compact bins have
+// independent offsets and GPU-written counts, with undefined tails.
+template <typename CommandBuffer, typename Buffer>
+inline void DrawIndexedRasterBin(CommandBuffer& cmd,
+                                 Buffer commands,
+                                 uint32_t commandCapacity,
+                                 uint32_t bin,
+                                 bool compact,
+                                 Buffer classCounts,
+                                 const uint32_t (&offsets)[4],
+                                 const uint32_t (&capacities)[4]) {
+    constexpr uint32_t stride = sizeof(RasterIndirectCommand);
+    if (compact) {
+        if (bin >= kRasterPipelineProjectLit)
+            return;
+        cmd.DrawIndexedIndirectCount(commands,
+                                     uint64_t(offsets[bin]) * stride,
+                                     classCounts,
+                                     uint64_t(bin) * sizeof(uint32_t),
+                                     capacities[bin],
+                                     stride);
+        return;
+    }
+    if (bin >= kRasterPipelineClassCount)
+        return;
+    constexpr uint32_t chunk = 65535;
+    const uint32_t binStride = commandCapacity / kRasterPipelineClassCount;
+    for (uint32_t first = 0; first < binStride; first += chunk)
+        cmd.DrawIndexedIndirect(commands,
+                                uint64_t(bin * binStride + first) * stride,
+                                std::min(chunk, binStride - first),
+                                stride);
+}
+
 // Stable identity carried in a transient visible-reference list.
 struct InstanceReference {
     uint32_t slot = 0xffffffffu;

@@ -929,6 +929,72 @@ int main() {
         // No previous frame: bootstrap with a full remainder, no seed.
         CHECK(!RasterTemporalSeedMember({}, {1u, 10u}));
     }
+    // Main and motion must consume exactly the populated meshlet prefixes,
+    // even when an eight-class caller asks for a ProjectLit bin.
+    {
+        CHECK(CanCompactIndexedMeshlets(0, false));
+        CHECK(!CanCompactIndexedMeshlets(1, false));
+        CHECK(!CanCompactIndexedMeshlets(0, true));
+        struct Commands {
+            uint32_t fixed = 0, counted = 0;
+            uint64_t offset = 0, countOffset = 0;
+            uint32_t count = 0;
+            void DrawIndexedIndirect(int, uint64_t first, uint32_t n, uint32_t) {
+                ++fixed;
+                offset = first;
+                count = n;
+            }
+            void DrawIndexedIndirectCount(int,
+                                          uint64_t first,
+                                          int,
+                                          uint64_t at,
+                                          uint32_t n,
+                                          uint32_t) {
+                ++counted;
+                offset = first;
+                countOffset = at;
+                count = n;
+            }
+        } cmds;
+        const uint32_t offsets[4] = {0, 7, 11, 17};
+        const uint32_t caps[4] = {7, 4, 6, 3};
+        for (uint32_t bin = 0; bin < 8; ++bin) {
+            DrawIndexedRasterBin(cmds, 1, 20, bin, true, 2, offsets, caps);
+            if (bin < 4) {
+                CHECK(cmds.offset == offsets[bin] * sizeof(RasterIndirectCommand));
+                CHECK(cmds.countOffset == bin * sizeof(uint32_t));
+                CHECK(cmds.count == caps[bin]);
+            }
+        }
+        CHECK(cmds.counted == 4 && cmds.fixed == 0);
+        DrawIndexedRasterBin(cmds, 1, 8 * 65536, 7, false, 2, offsets, caps);
+        CHECK(cmds.fixed == 2 && cmds.count == 1);
+        CHECK(cmds.offset == (8 * 65536 - 1) * sizeof(RasterIndirectCommand));
+    }
+    {
+        RasterOwnershipEntry entries[] = {
+            {{22, 5, 1}, false, RasterAlphaMode::Blend, TransparentRoute::Direct},
+            {{11, 2, 1}, false, RasterAlphaMode::Blend, TransparentRoute::Stream},
+            {{13, 1, 1}, false, RasterAlphaMode::Blend, TransparentRoute::Held},
+        };
+        CanonicalRasterOwnership owners;
+        CHECK(owners.Publish(entries));
+        CHECK(owners.TransparentRouteOf({11, 2, 1}) == TransparentRoute::Direct);
+        owners.CommitGpuPrepared();
+        CHECK(owners.AlphaModeOf({22, 5, 1}) == RasterAlphaMode::Blend);
+        CHECK(owners.TransparentRouteOf({22, 5, 1}) == TransparentRoute::Direct);
+        CHECK(owners.TransparentRouteOf({11, 2, 1}) == TransparentRoute::Stream);
+        CHECK(owners.TransparentRouteOf({13, 1, 1}) == TransparentRoute::Held);
+        CHECK(owners.TransparentRouteOf({11, 2, 2}) == TransparentRoute::Direct);
+        CHECK(!owners.CanBucketAllBlends());
+        // Sorted publication put the stream entry first.
+        CHECK(owners.Publish(std::span<RasterOwnershipEntry>(entries, 1)));
+        CHECK(!owners.CanBucketAllBlends());
+        owners.CommitGpuPrepared();
+        CHECK(owners.CanBucketAllBlends());
+        owners.BeginFrame();
+        CHECK(!owners.CanBucketAllBlends());
+    }
     // Canonical static-source ownership, independent of drawItems sort order.
     // Admission never commits ownership until the GPU work is prepared.
     {

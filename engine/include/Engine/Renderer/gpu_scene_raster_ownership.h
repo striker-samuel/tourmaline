@@ -82,16 +82,17 @@ namespace tour::gpu_scene {
 
 enum class RasterOwner : uint8_t { Legacy, Gpu };
 
+// Direct uses the per-material sorted renderer. Stream participates in the
+// sorted merge and can use GPU buckets when every Blend is stream-compatible.
+// Held is waiting for publication and must not read stale geometry.
+enum class TransparentRoute : uint8_t { Direct, Stream, Held };
+
 struct RasterOwnershipEntry {
     SourceKey source{};
     // Compatibility is an admission *candidate*, never an ownership grant.
     bool staticOpaqueCompatible = false;
-    // Alpha-mode classification for the single raster backend. Opaque/Mask
-    // route through the indexed/task-mesh PSO bins; Blend routes through the
-    // dedicated sorted transparent pass when transparentReady is set. The
-    // classification is frozen at snapshot publication alongside the opaque
-    // compatibility bit, so the per-frame route never re-reads the material.
     RasterAlphaMode alphaMode = RasterAlphaMode::Opaque;
+    TransparentRoute transparent = TransparentRoute::Direct;
 };
 
 class CanonicalRasterOwnership {
@@ -106,10 +107,14 @@ class CanonicalRasterOwnership {
                    std::tie(b.source.registration, b.source.slot, b.source.generation);
         };
         std::sort(entries.begin(), entries.end(), less);
+        allBlendsAdmitted_ = true;
         for (size_t i = 0; i < entries.size(); ++i) {
             if (!entries[i].source.registration || entries[i].source.slot == InvalidIndex ||
                 (i && entries[i - 1].source == entries[i].source))
                 return false;
+            if (entries[i].alphaMode == RasterAlphaMode::Blend &&
+                entries[i].transparent != TransparentRoute::Stream)
+                allBlendsAdmitted_ = false;
         }
         entries_ = entries;
         valid_ = true;
@@ -144,16 +149,8 @@ class CanonicalRasterOwnership {
     // Unknown/stale sources ALWAYS remain legacy-owned. This deliberately
     // fails closed when a dirty journal has not yet published a new identity.
     [[nodiscard]] RasterOwner Owner(SourceKey source) const noexcept {
-        if (!GpuActive() || !source.registration)
-            return RasterOwner::Legacy;
-        const auto less = [](const RasterOwnershipEntry& a, const SourceKey& key) {
-            return std::tie(a.source.registration, a.source.slot, a.source.generation) <
-                   std::tie(key.registration, key.slot, key.generation);
-        };
-        const auto it = std::lower_bound(entries_.begin(), entries_.end(), source, less);
-        return it != entries_.end() && it->source == source && it->staticOpaqueCompatible
-                   ? RasterOwner::Gpu
-                   : RasterOwner::Legacy;
+        const auto* entry = FindActive(source);
+        return entry && entry->staticOpaqueCompatible ? RasterOwner::Gpu : RasterOwner::Legacy;
     }
     [[nodiscard]] bool OwnsGpu(SourceKey source) const noexcept {
         return Owner(source) == RasterOwner::Gpu;
@@ -161,19 +158,18 @@ class CanonicalRasterOwnership {
     [[nodiscard]] bool OwnsLegacy(SourceKey source) const noexcept {
         return Owner(source) == RasterOwner::Legacy;
     }
-    // Alpha-mode of a published source, or Opaque for unknown/stale sources.
-    // The transparent backend uses this to route Blend instances to the
-    // sorted pass instead of the legacy transparent leg (single ownership).
     [[nodiscard]] RasterAlphaMode AlphaModeOf(SourceKey source) const noexcept {
-        if (!GpuActive() || !source.registration)
-            return RasterAlphaMode::Opaque;
-        const auto less = [](const RasterOwnershipEntry& a, const SourceKey& key) {
-            return std::tie(a.source.registration, a.source.slot, a.source.generation) <
-                   std::tie(key.registration, key.slot, key.generation);
-        };
-        const auto it = std::lower_bound(entries_.begin(), entries_.end(), source, less);
-        return it != entries_.end() && it->source == source ? it->alphaMode
-                                                            : RasterAlphaMode::Opaque;
+        const auto* entry = FindActive(source);
+        return entry ? entry->alphaMode : RasterAlphaMode::Opaque;
+    }
+    [[nodiscard]] TransparentRoute TransparentRouteOf(SourceKey source) const noexcept {
+        const auto* entry = FindActive(source);
+        return entry && entry->alphaMode == RasterAlphaMode::Blend ? entry->transparent
+                                                                   : TransparentRoute::Direct;
+    }
+    // A single GPU bucket submission cannot interleave legacy draws in depth order.
+    [[nodiscard]] bool CanBucketAllBlends() const noexcept {
+        return GpuActive() && allBlendsAdmitted_;
     }
     // Build a per-flight GPU admission mask indexed by persistent instance
     // slots. A value is the CURRENT generation, or zero for legacy-owned
@@ -202,6 +198,17 @@ class CanonicalRasterOwnership {
     }
 
   private:
+    [[nodiscard]] const RasterOwnershipEntry* FindActive(SourceKey source) const noexcept {
+        if (!GpuActive() || !source.registration)
+            return nullptr;
+        const auto less = [](const RasterOwnershipEntry& a, const SourceKey& key) {
+            return std::tie(a.source.registration, a.source.slot, a.source.generation) <
+                   std::tie(key.registration, key.slot, key.generation);
+        };
+        const auto it = std::lower_bound(entries_.begin(), entries_.end(), source, less);
+        return it != entries_.end() && it->source == source ? &*it : nullptr;
+    }
+    bool allBlendsAdmitted_ = false;
     std::span<const RasterOwnershipEntry> entries_{};
     bool valid_ = false;
     bool gpuPrepared_ = false;

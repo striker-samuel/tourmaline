@@ -11511,10 +11511,10 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     // program as 0-3.
     if (f.rasterMotionActive) {
         cmd.BindStaticVertexFmt();
-        constexpr uint32_t kChunk = 65535;
-        const uint32_t binStride =
-            f.rasterMotionCommandCount / tour::gpu_scene::kRasterPipelineClassCount;
         const auto drawBin = [&](uint32_t bin, smvk::CullMode cull) {
+            if (self->m_gpuSceneMeshletCompactActive &&
+                bin >= tour::gpu_scene::kRasterPipelineProjectLit)
+                return;
             cmd.BindRenderPipeline(self->m_gpuSceneMotionProgram,
                                    ::tour::Static,
                                    motionDepth,
@@ -11528,15 +11528,14 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
                               sizeof(f.rasterMotionPush),
                               &f.rasterMotionPush,
                               smvk::ShaderStage::All);
-            const uint32_t base = bin * binStride;
-            for (uint32_t first = 0; first < binStride; first += kChunk) {
-                const uint32_t count = std::min(kChunk, binStride - first);
-                cmd.DrawIndexedIndirect(f.rasterMotionCommands,
-                                        uint64_t(base + first) *
-                                            sizeof(tour::gpu_scene::RasterIndirectCommand),
-                                        count,
-                                        sizeof(tour::gpu_scene::RasterIndirectCommand));
-            }
+            tour::gpu_scene::DrawIndexedRasterBin(cmd,
+                                                  f.rasterMotionCommands,
+                                                  f.rasterMotionCommandCount,
+                                                  bin,
+                                                  self->m_gpuSceneMeshletCompactActive,
+                                                  self->m_gpuSceneMeshletClassCounts,
+                                                  self->m_gpuSceneMeshletBinOffsets,
+                                                  self->m_gpuSceneMeshletBinCapacities);
         };
         drawBin(0u, smvk::CullMode::Back);
         drawBin(4u, smvk::CullMode::Back);
@@ -12304,30 +12303,15 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                           sizeof(f.sceneRasterVsPush),
                           &f.sceneRasterVsPush,
                           smvk::ShaderStage::All);
-        constexpr uint32_t kChunk = 65535;
-        const bool sceneRasterCompact = self->m_gpuSceneMeshletCompactActive;
-        const uint32_t binStride =
-            f.sceneRasterCommandCount / tour::gpu_scene::kRasterPipelineClassCount;
         const auto drawBin = [&](uint32_t bin) {
-            if (sceneRasterCompact) {
-                cmd.DrawIndexedIndirectCount(f.sceneRasterCommands,
-                                             uint64_t(self->m_gpuSceneMeshletBinOffsets[bin]) *
-                                                 sizeof(tour::gpu_scene::RasterIndirectCommand),
-                                             self->m_gpuSceneMeshletClassCounts,
-                                             uint64_t(bin) * sizeof(uint32_t),
-                                             self->m_gpuSceneMeshletBinCapacities[bin],
-                                             sizeof(tour::gpu_scene::RasterIndirectCommand));
-                return;
-            }
-            const uint32_t base = bin * binStride;
-            for (uint32_t first = 0; first < binStride; first += kChunk) {
-                const uint32_t count = std::min(kChunk, binStride - first);
-                cmd.DrawIndexedIndirect(f.sceneRasterCommands,
-                                        uint64_t(base + first) *
-                                            sizeof(tour::gpu_scene::RasterIndirectCommand),
-                                        count,
-                                        sizeof(tour::gpu_scene::RasterIndirectCommand));
-            }
+            tour::gpu_scene::DrawIndexedRasterBin(cmd,
+                                                  f.sceneRasterCommands,
+                                                  f.sceneRasterCommandCount,
+                                                  bin,
+                                                  self->m_gpuSceneMeshletCompactActive,
+                                                  self->m_gpuSceneMeshletClassCounts,
+                                                  self->m_gpuSceneMeshletBinOffsets,
+                                                  self->m_gpuSceneMeshletBinCapacities);
         };
         cmd.WriteStageTimestamp(smvk::kGpuStageMainDraw, true);
         const auto drawRecT0 = std::chrono::steady_clock::now();
@@ -14697,11 +14681,12 @@ tour::FrameVector<WorldRenderer::TransparentDrawItem> WorldRenderer::CollectTran
         [&](const tour::World::RenderItem& item) {
             if (item.material == tour::World::kInvalidIndex)
                 return;
-            // Skip GPU Scene-owned transparent sources: the sorted BLEND
-            // backend submits them (CollectGpuSceneTransparentDraws), so
-            // this legacy leg must not double-draw them.
-            if (m_gpuSceneRasterOwnership.AlphaModeOf(m_gpuSceneSync.SourceForNode(item.node)) ==
-                tour::gpu_scene::RasterAlphaMode::Blend)
+            // Stream entries are merged from the published list. Held entries
+            // are still waiting for valid resident geometry.
+            if (m_gpuSceneRasterOwnership.TransparentRouteOf(m_gpuSceneSync.SourceForNode(
+                    item.node)) != tour::gpu_scene::TransparentRoute::Direct ||
+                ::tour::DitherCloseupStateFor(m_world->m_hierarchy, int(item.node), camPos) ==
+                    ::tour::DitherCloseupState::Hidden)
                 return;
             const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
             // Frustum cull: transparent never enters the gfx filter, so
@@ -17586,28 +17571,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // raster family program and keep such materials on the direct
                 // path (which itself falls back loudly to StandardLit).
                 const bool projectLitReady = m_gpuSceneRasterProjectLitProgram.shaderCount == 2;
+                const bool isBlend =
+                    (item.flags & requiredTransparentFlags) == requiredTransparentFlags;
+                // The sorted direct renderer binds each material separately and applies
+                // close-up fade per node. The GPU PSO cannot represent those variants.
+                const bool standardVariant =
+                    materialRasterEligible && mesh &&
+                    item.node < m_world->m_hierarchy.globalTransform.size() &&
+                    !::tour::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)) &&
+                    (mesh->lmChartXforms.empty() ||
+                     (mesh->lmChunk == UINT32_MAX && mesh->lightmapBase == UINT32_MAX));
+                bool singleSurface = true;
                 const bool commonEligible =
                     key.registration != 0 && bool(instance) &&
                     tour::gpu_scene::RasterIndexedInstanceReady(m_gpuSceneDatabase, instance) &&
-                    item.material != tour::World::kInvalidIndex && materialRasterEligible &&
+                    item.material != tour::World::kInvalidIndex && itemMaterial &&
+                    (isBlend || standardVariant) &&
                     (!m_gfxRenderer.MaterialProjectFamily(item.material) || projectLitReady) &&
-                    item.node < m_world->m_hierarchy.globalTransform.size() &&
-                    // Closeup dither is inherited from ancestors and
-                    // changes with camera distance; never GPU-own it
-                    // without the matching masked/depth shader variants.
-                    !::tour::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)) && mesh &&
-                    // Packed vertex lightmaps use a different shader path;
-                    // leave those objects with the legacy filtered/direct
-                    // raster until the GPU-scene lit variant is implemented.
-                    // lmChunk alone is COOK-INPUT FLAGGING: meshes carry the
-                    // chunk/lobe flag even when no lightmap was ever baked
-                    // (every local scene cooks flagged, none baked) - the
-                    // real signal is the packed chart stream, the same
-                    // data-gate directLmEligible and the chart-table
-                    // rebuild use. Flagged-but-unbaked meshes shade through
-                    // the ordinary path and stay GPU-scene eligible.
-                    (mesh->lmChartXforms.empty() ||
-                     (mesh->lmChunk == UINT32_MAX && mesh->lightmapBase == UINT32_MAX)) &&
+                    item.node < m_world->m_hierarchy.globalTransform.size() && mesh &&
                     // The GPU work selector resolves the finest resident
                     // registered LOD. RasterIndexedInstanceReady requires
                     // complete union bounds for multi-LOD chains; retain
@@ -17641,6 +17622,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 continue;
                             const auto& lod =
                                 m_gpuSceneDatabase.lods.Rows()[selectedMesh->firstLod + level];
+                            singleSurface &= lod.value.submeshCount == 1u;
                             const auto& submeshes = m_gpuSceneDatabase.submeshes.Rows();
                             if (lod.value.submeshCount == 0u ||
                                 lod.value.submeshCount > tour::gpu_scene::kMaxSubmeshesPerLod ||
@@ -17671,14 +17653,22 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool compatible = commonEligible &&
                                         (item.flags & requiredFlags) == requiredFlags &&
                                         (item.flags & forbiddenFlags) == 0;
-                const bool transparentCompatible =
-                    commonEligible &&
-                    (item.flags & requiredTransparentFlags) == requiredTransparentFlags;
-                m_gpuSceneRasterEntries[i] = {key, compatible, alphaMode};
+                const bool transparentCompatible = commonEligible && isBlend;
+                using tour::gpu_scene::TransparentRoute;
+                // The bucket shader emits one back-culled StandardLit draw per
+                // source. Other variants need a globally sorted direct submission.
+                const bool stream =
+                    transparentCompatible && standardVariant && singleSurface &&
+                    !itemMaterial->doubleSided &&
+                    !m_gfxRenderer.MaterialProjectFamily(item.material) &&
+                    m_gpuSceneTransparentSourceCount < m_gpuSceneTransparentSourceCapacity;
+                const auto route = stream                              ? TransparentRoute::Stream
+                                   : isBlend && !transparentCompatible ? TransparentRoute::Held
+                                                                       : TransparentRoute::Direct;
+                m_gpuSceneRasterEntries[i] = {key, compatible, alphaMode, route};
                 compatibleCount += compatible ? 1u : 0u;
                 transparentCompatibleCount += transparentCompatible ? 1u : 0u;
-                if (transparentCompatible &&
-                    m_gpuSceneTransparentSourceCount < m_gpuSceneTransparentSourceCapacity) {
+                if (stream) {
                     const tour::gpu_scene::Handle<tour::gpu_scene::Leaf> leaf =
                         m_gpuSceneSync.LeafForInstance(instance);
                     m_gpuSceneTransparentSources[m_gpuSceneTransparentSourceCount++] = {
@@ -17735,20 +17725,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                              item.mesh,
                                              why);
                             }
-                        } else if (!materialRasterEligible)
+                        } else if (!itemMaterial || (!isBlend && !materialRasterEligible))
                             fail = GpuSceneAdmissionFailure::MaterialNotEligible;
                         else if (m_gfxRenderer.MaterialProjectFamily(item.material) &&
                                  !projectLitReady)
                             fail = GpuSceneAdmissionFailure::ProjectLitNotReady;
                         else if (item.node >= m_world->m_hierarchy.globalTransform.size())
                             fail = GpuSceneAdmissionFailure::NodeInvalid;
-                        else if (::tour::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)))
+                        else if (!isBlend &&
+                                 ::tour::IsDitherCloseupNode(m_world->m_hierarchy, int(item.node)))
                             fail = GpuSceneAdmissionFailure::DitherCloseup;
                         else if (!mesh)
                             fail = GpuSceneAdmissionFailure::MissingMesh;
-                        else if (!(mesh->lmChartXforms.empty() ||
-                                   (mesh->lmChunk == UINT32_MAX &&
-                                    mesh->lightmapBase == UINT32_MAX)))
+                        else if (!isBlend && !(mesh->lmChartXforms.empty() ||
+                                               (mesh->lmChunk == UINT32_MAX &&
+                                                mesh->lightmapBase == UINT32_MAX)))
                             fail = GpuSceneAdmissionFailure::LightmapUnsupported;
                         else if (!commonEligible)
                             fail = GpuSceneAdmissionFailure::LodGeometryMismatch; // the lambda
@@ -20035,11 +20026,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // compaction -> indirect-count bins. Engages only when the
                 // CPU-proved candidate bound (work rows x worst mesh's
                 // cluster count) fits the dense stream's 1M limit; bigger
-                // scenes keep the four-bin whole-submesh drawbuilder, which
-                // also stays the fallback for any missing kernel or input.
-                // The four-bin plan is STILL prepared above (cheap) so the
-                // owner-mask and fallback lanes see a consistent frame.
-                // TOURMALINE_GPU_SCENE_MESHLETS=0 forces the four-bin path
+                // scenes, native suffixes and ProjectLit use the eight-bin
+                // whole-submesh plan already prepared above.
+                // TOURMALINE_GPU_SCENE_MESHLETS=0 forces that indexed path
                 // (the A/B lever; same getenv-until-migration pattern as
                 // m_gpuSceneRasterEnabled/s_gpuSceneTemporal in this function).
                 static const bool s_gpuSceneMeshlets = [] {
@@ -20048,7 +20037,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 }();
                 tour::gpu_scene::CandidateValidator::MeshletCompactPlan meshletPlan{};
                 bool meshletCompactReady = false;
-                if ((GpuSceneIndexedMeshletsWanted() || !taskReady) && s_gpuSceneMeshlets &&
+                if (!taskReady && s_gpuSceneMeshlets &&
+                    tour::gpu_scene::CanCompactIndexedMeshlets(m_gpuSceneRasterProjectLitCount,
+                                                               m_gpuSceneNativeSuffixPresent) &&
                     gpuSceneRasterMode && workReady && rasterReady &&
                     m_gpuSceneTaskGeometryIdsCompatible &&
                     m_gfxRenderer.State().indexedRangesResident &&
@@ -22879,6 +22870,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
                 motionPass.AddBufferHint(m_gpuSceneRasterIndirectLogical[fb.frameIndex],
                                          indirectRead);
+                if (m_gpuSceneMeshletCompactActive)
+                    motionPass.AddBufferHint(m_gpuSceneMeshletClassCountsLogical[fb.frameIndex],
+                                             indirectRead);
                 smvk::BufferSyncRequest vsRead{};
                 vsRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
                 vsRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
@@ -23706,7 +23700,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     bool sceneTransparentActive =
         m_transparentSubmitMode == tour::TransparentSubmitMode::GpuBucket &&
         m_transparentMode == tour::TransparentMode::Blended && !m_hideTransparent &&
-        m_gpuSceneTransparentSourceCount != 0u && m_gpuSceneRasterProgram.shaderCount == 2;
+        m_gpuSceneRasterOwnership.CanBucketAllBlends() && m_gpuSceneTransparentSourceCount != 0u &&
+        m_gpuSceneRasterProgram.shaderCount == 2;
     if (sceneTransparentActive) {
         const auto frustum = tour::gpu_scene::LegacyRelativeFrustum(
             m_renderViews.Get(mainRenderView), glm::dvec3(m_cameraPositioner.cameraPosition_));
