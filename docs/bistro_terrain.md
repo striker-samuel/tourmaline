@@ -18,6 +18,17 @@ backend and CPU direct drawing. The HUD identifies an empty GPU view
 separately. Search the log for `[GpuSceneRaster]` to see the frame and
 reason for each path change.
 
+The indexed main pass can use the standard fragment shader when the
+published material table has no layered rows. A layered edit restores
+the full shader until the next complete material scan. DDGI shares the
+eight probe positions and visibility weights between diffuse and rough
+reflections. Each direction keeps its own irradiance samples, validity
+and cascade fallback.
+
+When grass is enabled on ecotope terrain, the first ground pass for each
+of depth, G-buffer and main shading binds its grass pipeline. This moves
+pipeline creation into startup. Grass draws still require visible batches.
+
 With full heightfield shadows the demo uses four fixed sun cascades out to
 240 m of view depth. Mesh shadows fade over the last 30% of the final
 cascade. The ground and fog retain heightfield occlusion beyond that range.
@@ -214,7 +225,14 @@ python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe o
 To trace a slow crossing, repeat the flight with
 `--env TOURMALINE_HITCH_LOG=17`. The threshold is in milliseconds.
 `HostHitch` separates the frame fence, swapchain image acquisition and
-presentation. `retiredGpu` is the duration of a previously completed GPU
+presentation. The first swapchain now uses the requested present mode.
+To investigate early stalls, compare a visible run against a separate
+diagnostic run with `TOURMALINE_BENCH_HIDDEN=1`. A long fence wait and a
+large `retiredGap` with normal GPU duration point to a gap between GPU
+frames. Inspect `[Hitch]` pipeline counts and recording times separately
+for spikes as new terrain features enter view.
+
+`retiredGpu` is the duration of a previously completed GPU
 frame, or -1 if unavailable. It overlaps CPU work. The focus and occlusion
 flags describe the window at log time. Check the renderer's `partition`
 and `preA` timings for tile activation and visibility preparation stalls.

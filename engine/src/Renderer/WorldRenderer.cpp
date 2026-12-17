@@ -7554,10 +7554,16 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     const bool texOverride = std::getenv("TOURMALINE_TEX_OVERRIDE") != nullptr;
     if (texOverride)
         ensureChecker();
+    // Every indexed bin shares its fragment program. Only a full table scan
+    // can prove that no row needs layers. A dirty edit can revoke that proof
+    // immediately, without rescanning the world or rebuilding draw bins.
+    bool mayLayer = !overrideDirty && m_materialTableMayLayer;
+    m_materialTableMayLayer = true; // also covers a failed sync or publication
     const auto resolve = [&](uint32_t i) -> tour::MaterialValues {
         tour::MaterialValues row{};
         if (const tour::Material* mat = sourceMaterial(i)) {
             row = mat->values;
+            mayLayer |= row.layerMaterials.w > 1;
             if (texOverride && m_debugTexBindlessIndex != UINT32_MAX) {
                 const int idx = static_cast<int>(m_debugTexBindlessIndex);
                 row.textures.x = idx;
@@ -7833,6 +7839,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
         return;
     }
     m_materialForceFull[currentFrame] = false;
+    m_materialTableMayLayer = mayLayer;
 
     if (std::getenv("TOURMALINE_MAT_READBACK")) {
         constexpr size_t MAT_STRIDE = sizeof(tour::MaterialValues);
@@ -12320,10 +12327,11 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             sceneRasterDbg &&
             self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].filtered.shaderCount == 2;
         auto& sceneIndexedLit =
-            sceneRasterDbgValid
-                ? self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].filtered
-                : (f.sceneGiVariant == 0u ? self->m_gpuSceneRasterProgram
-                                          : self->m_gpuSceneRasterGiPrograms[f.sceneGiVariant]);
+            sceneRasterDbgValid ? self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].filtered
+            : f.sceneGiVariant != 0u ? self->m_gpuSceneRasterGiPrograms[f.sceneGiVariant]
+            : !self->m_materialTableMayLayer && self->m_gpuSceneRasterStdProgram.shaderCount == 2
+                ? self->m_gpuSceneRasterStdProgram
+                : self->m_gpuSceneRasterProgram;
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(sceneIndexedLit,
                                ::tour::Static,
@@ -17050,6 +17058,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 .entryPoint = "mainPS",
                                 .stage = smvk::ShaderStage::Fragment};
                 m_gpuSceneRasterProgram = {.shaders = {vs, fs}, .shaderCount = 2};
+                // Optional stock twin. A missing permutation keeps the full shader.
+                if (m_gpuSceneRasterStdFsModule.empty()) {
+                    try {
+                        m_gpuSceneRasterStdFsModule = m_context->CreateShaderModule(
+                            tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.std.spv"),
+                            "gpuSceneRasterStdFS");
+                    } catch (const std::exception& e) {
+                        std::fprintf(
+                            stderr, "[GpuSceneRaster] standard shader unavailable: %s\n", e.what());
+                    }
+                }
+                if (!m_gpuSceneRasterStdFsModule.empty()) {
+                    m_gpuSceneRasterStdProgram = m_gpuSceneRasterProgram;
+                    m_gpuSceneRasterStdProgram.shaders[1].module = m_gpuSceneRasterStdFsModule;
+                }
                 // ProjectLit family twin: load the project lit FS (if the
                 // project compiled it) and forge the family Main program.
                 // Never substitute the stock FS when the family is requested
@@ -17577,8 +17600,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // alpha-mode bit is checked separately below so one mesh can
                 // admit opaque + masked + blend instances through the SAME
                 // authoritative source — no double bookkeeping.
-                // The GPU-scene indexed and task/mesh Main programs bind the
-                // full gfxmesh_lit fragment body (not MAT_STANDARD). COLOR0
+                // Layered tables require the full gfxmesh_lit body. COLOR0
                 // already carries RGBA layer weights and inst.refs.z is the
                 // base material ID; layers 1..3 resolve from ::tour::MaterialValues.
                 // Only opaque layering shares the existing depth/G-buffer

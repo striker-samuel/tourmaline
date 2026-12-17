@@ -25,15 +25,27 @@ struct DdgiSampleResult
 
 static const float DDGI_NORMAL_BIAS = 0.25; // probe-space bias along geomN (spacing units)
 
-// Sample ONE volume at worldPos with geometric normal geomN and shading
-// normal N (the 8-probe walk).
-DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
-                                  float3 geomN, float3 N)
+// Both directions share the same receiver, probe offsets and visibility.
+// Keep separate weights because directional bins can have different validity.
+struct DdgiSamplePair
 {
-    DdgiSampleResult r;
-    r.irradiance = float3(0.0, 0.0, 0.0);
-    r.valid = 0.0;
+    DdgiSampleResult diffuse;
+    DdgiSampleResult specular;
+};
 
+DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
+{
+    DdgiSampleResult result = (DdgiSampleResult)0;
+    if (weight > 1e-5f) {
+        result.irradiance = weighted / weight;
+        result.valid = 1.0f;
+    }
+    return result;
+}
+
+DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
+                                    float3 geomN, float3 N, float3 R, bool wantSpecular)
+{
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
     const int3 dims = int3(desc.dimX, desc.dimY, desc.dimZ);
@@ -56,10 +68,14 @@ DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPo
     float irrW[4];
     DdgiOctBilinearTaps(N, DDGI_IRR_RES, irrBin, irrW);
 
-    float3 acc = float3(0.0, 0.0, 0.0);
-    float wSum = 0.0;
+    uint specBin[4];
+    float specW[4];
+    DdgiOctBilinearTaps(R, DDGI_IRR_RES, specBin, specW);
 
-    [unroll]
+    float3 acc = 0.0f, specAcc = 0.0f;
+    float wSum = 0.0f, specSum = 0.0f;
+
+    [loop]
     for (uint c = 0; c < 8; ++c)
     {
         const int3 off = int3(c & 1u, (c >> 1) & 1u, (c >> 2) & 1u);
@@ -85,7 +101,13 @@ DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPo
         [unroll]
         for (uint t = 0; t < 4; ++t)
             irr += desc.irradiance[slot].Get().values[probe * irrStride + irrBin[t]] * irrW[t];
-        if (irr.w <= 0.0)
+        float4 spec = 0.0f;
+        if (wantSpecular) {
+            [unroll]
+            for (uint j = 0; j < 4; ++j)
+                spec += desc.irradiance[slot].Get().values[probe * irrStride + specBin[j]] * specW[j];
+        }
+        if (irr.w <= 0.0f && spec.w <= 0.0f)
             continue;
 
         // Chebyshev visibility toward the receiver (from the actual probe),
@@ -106,15 +128,26 @@ DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPo
         const float facing = DdgiFacing(geomN, probePos - worldPos);
 
         const float weight = tri * facing * visibility;
-        acc += irr.rgb * weight;
-        wSum += weight;
+        if (irr.w > 0.0f) {
+            acc += irr.rgb * weight;
+            wSum += weight;
+        }
+        if (spec.w > 0.0f) {
+            specAcc += spec.rgb * weight;
+            specSum += weight;
+        }
     }
 
-    if (wSum <= 1e-5f)
-        return r;
-    r.irradiance = acc / wSum;
-    r.valid = 1.0;
-    return r;
+    DdgiSamplePair result;
+    result.diffuse = DdgiNormalizeSample(acc, wSum);
+    result.specular = DdgiNormalizeSample(specAcc, specSum);
+    return result;
+}
+
+DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
+                                  float3 geomN, float3 N)
+{
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false).diffuse;
 }
 
 // Fade the dynamic field into the world-space baked/sky base at the
@@ -137,20 +170,21 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
 }
 
-// Sample the DDGI probe field at worldPos with geometric normal geomN and
-// shading normal N. Cascades are listed fine-first (both follow the camera;
-// the fine volume is a subset of the coarse). Both are sampled and blended by
-// camera distance — near the camera the fine cascade wins, far the coarse —
-// so the density transition is a smooth cross-fade, not a hard seam. Returns
-// valid == 0 when the point is outside every volume or the weights sum to ~0.
-DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 worldPos,
-                                      float3 geomN, float3 N)
+DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coarse, float t)
 {
-    DdgiSampleResult r;
-    r.irradiance = float3(0.0, 0.0, 0.0);
-    r.valid = 0.0;
+    if (fine.valid <= 0.0f)
+        return coarse;
+    if (coarse.valid > 0.0f)
+        fine.irradiance = lerp(fine.irradiance, coarse.irradiance, t);
+    return fine;
+}
+
+DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 worldPos,
+                                    float3 geomN, float3 N, float3 R, bool wantSpecular)
+{
+    DdgiSamplePair result = (DdgiSamplePair)0;
     if (params.enabled == 0u || params.volumeCount == 0u)
-        return r;
+        return result;
 
     const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
@@ -166,55 +200,31 @@ DdgiSampleResult DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float
     // is the most visible cascade seam, so spread it over a larger distance.
     const float fadeEnd = saturate(fadeStart + 0.6f);
 
-    // Near the camera the fine cascade alone wins — skip the coarse sample
-    // entirely (most pixels, so the smooth blend stays cheap).
-    if (dist < fadeStart) {
-        const float3 vmin = float3(dFine.originX, dFine.originY, dFine.originZ);
-        const float3 vmax = vmin + (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing;
-        if (all(worldPos >= vmin) && all(worldPos <= vmax)) {
-            const DdgiSampleResult nearSample = DdgiSampleVolume(dFine, params.slot, worldPos, geomN, N);
-            if (nearSample.valid > 0.0f)
-                return nearSample;
-        }
-        // Invalid fine history must not hide a valid coarse volume.
-    }
-
-    // Otherwise sample both cascades and cross-fade by distance (far = coarse,
-    // the band in between blends).
-    DdgiSampleResult fine;
-    DdgiSampleResult coarse;
-    fine.irradiance = float3(0.0, 0.0, 0.0);
-    coarse.irradiance = float3(0.0, 0.0, 0.0);
-    fine.valid = 0.0;
-    coarse.valid = 0.0;
+    // Visit each cascade at most once. Outside the blend band a valid fine
+    // sample is sufficient. An invalid direction can still use coarse history.
     [loop]
     for (uint v = 0; v < count; ++v)
     {
         const DdgiVolumeDesc d = params.volumes[v];
         const float3 vmin = float3(d.originX, d.originY, d.originZ);
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
-        if (all(worldPos >= vmin) && all(worldPos <= vmax)) {
-            DdgiSampleResult s = DdgiSampleVolume(d, params.slot, worldPos, geomN, N);
-            if (s.valid > 0.0f) {
-                if (v == 0u)
-                    fine = s;
-                else if (coarse.valid <= 0.0f)
-                    coarse = s;
-            }
+        if (any(worldPos < vmin) || any(worldPos > vmax))
+            continue;
+
+        DdgiSamplePair samplePair =
+            DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular);
+        if (v == 0u) {
+            result = samplePair;
+            if (dist < fadeStart && result.diffuse.valid > 0.0f &&
+                (!wantSpecular || result.specular.valid > 0.0f))
+                break;
+        } else {
+            const float t = smoothstep(fadeStart, fadeEnd, dist);
+            result.diffuse = DdgiCombineSamples(result.diffuse, samplePair.diffuse, t);
+            result.specular = DdgiCombineSamples(result.specular, samplePair.specular, t);
         }
     }
-
-    if (fine.valid > 0.0f && coarse.valid > 0.0f) {
-        const float t = smoothstep(fadeStart, fadeEnd, dist);
-        r.irradiance = lerp(fine.irradiance, coarse.irradiance, t);
-        r.valid = 1.0f;
-        return r;
-    }
-    if (fine.valid > 0.0f)
-        return fine;
-    if (coarse.valid > 0.0f)
-        return coarse;
-    return r;
+    return result;
 }
 
 // Sample the published world-space pages. Both slots address the same

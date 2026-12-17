@@ -59,6 +59,21 @@ class DdgiContractTests(unittest.TestCase):
             source = (SHADERS / name).read_text(encoding="utf-8")
             self.assertIn("DdgiSameOrigin(", source, name)
 
+    def test_lit_directions_share_visibility_and_keep_separate_validity(self):
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        # A second walk for the rough reflection duplicates all distance taps.
+        self.assertEqual(lit.count("DdgiSampleIrradiance("), 1)
+        pair = sample.split("DdgiSamplePair DdgiSampleVolumePair(", 1)[1]
+        pair = pair.split("DdgiSampleResult DdgiSampleVolume(", 1)[0]
+        self.assertEqual(pair.count("DdgiHistoryOffset("), 1)
+        self.assertEqual(pair.count("DdgiVisibility("), 1)
+        self.assertIn("DdgiNormalizeSample(acc, wSum)", pair)
+        self.assertIn("DdgiNormalizeSample(specAcc, specSum)", pair)
+        # Invalid fine reflection bins must still reach a valid coarse sample.
+        self.assertIn("!wantSpecular || result.specular.valid > 0.0f", sample)
+        self.assertIn("DdgiCombineSamples(result.specular, samplePair.specular, t)", sample)
+
     def test_baked_far_cascade_contract(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")

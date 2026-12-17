@@ -1752,11 +1752,18 @@ float envVis = 1.0f;
     {
         // With no live cascades the guarded samplers return zero coverage.
         // Apply strength once, after choosing the probe field at this pixel.
-        const DdgiSampleResult ddgi =
-            DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, N);
         const float strength = saturate(ddgiParams.strength);
-        const float dynamicWeight =
-            DdgiOuterWeight(ddgiParams, frame.cameraPos, IN.worldPos) * ddgi.valid;
+        const float outerWeight = DdgiOuterWeight(ddgiParams, frame.cameraPos, IN.worldPos);
+        const float roughW = saturate((shadingRoughness - 0.2f) / 0.5f);
+        const bool wantSpecular = !envCovered && litSpecular != 0u && roughW > 0.0f &&
+                                  ddgiParams.debug == 0u;
+        DdgiSamplePair field = (DdgiSamplePair)0;
+        if (outerWeight > 0.0f &&
+            ((!isBlendMat && ddgiParams.debug == 0u) || ddgiParams.debug == 1u))
+            field = DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN,
+                                         N, R, wantSpecular);
+        const DdgiSampleResult ddgi = field.diffuse;
+        const float dynamicWeight = outerWeight * ddgi.valid;
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1864,22 +1871,12 @@ float envVis = 1.0f;
                 // inside. Use the OCCLUDED DDGI field toward R as the rough-spec
                 // environment instead. Sharp lobes keep the sky/SSR (E(R)/pi is a
                 // rough proxy only), so the fallback ramps in with roughness.
-                if (!envCovered && litSpecular != 0u)
+                if (field.specular.valid > 0.0f)
                 {
                     const float gloss = 1.0f - clamp(shadingRoughness, 0.0f, 1.0f);
-                    const float roughW = saturate((shadingRoughness - 0.2f) / 0.5f);
-                    if (roughW > 0.0f)
-                    {
-                        const DdgiSampleResult ddgiSpec =
-                            DdgiSampleIrradiance(ddgiParams, frame.cameraPos, IN.worldPos, geomN, R);
-                        if (ddgiSpec.valid > 0.0f)
-                        {
-                            const float3 ddgiSpecCol = ddgiSpec.irradiance / PI
-                                * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
-                            ambientSpec = lerp(ambientSpec, ddgiSpecCol,
-                                strength * dynamicWeight * roughW);
-                        }
-                    }
+                    const float3 ddgiSpecCol = field.specular.irradiance / PI
+                        * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
+                    ambientSpec = lerp(ambientSpec, ddgiSpecCol, strength * dynamicWeight * roughW);
                 }
             }
             ambient = lerp(ambient, ddgiTarget, strength);

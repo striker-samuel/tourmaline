@@ -2783,6 +2783,9 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterVsModule{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterFsModule{};
     smvk::ShaderProgram m_gpuSceneRasterProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterStdFsModule{};
+    smvk::ShaderProgram m_gpuSceneRasterStdProgram{};
+    bool m_materialTableMayLayer = true;
     // ProjectLit family twin: the SAME indexed raster VS with the
     // project-authored lit FS (gfxmesh_project_lit). Admitted ProjectLit
     // materials bin into classes 4-7 and bind this program for Main shading;
