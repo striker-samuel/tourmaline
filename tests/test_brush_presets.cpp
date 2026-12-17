@@ -49,5 +49,41 @@ int main() {
     Preset terrainRead;
     assert(Read(terrainText, terrainRead));
     assert(terrainRead.operation == 3);
+    Preset eco;
+    eco.kind = Kind::WorldChannels;
+    eco.name = "Mixed grass";
+    eco.channels.meadow = .2f;
+    eco.channels.density = .45f;
+    eco.channels.densityTarget = .65f;
+    eco.channels.heath = 0.25f;
+    eco.channels.wetland = 0.55f;
+    eco.filterSlope = true;
+    eco.slope = 13;
+    eco.hardness = .77f;
+    std::stringstream encoded;
+    Write(encoded, eco);
+    assert(Read(encoded, parsed) && parsed.name == eco.name && parsed.kind == Kind::WorldChannels);
+    assert(parsed.channels.heath == eco.channels.heath &&
+           parsed.channels.wetland == eco.channels.wetland && parsed.filterSlope &&
+           parsed.slope == 13 && parsed.hardness == eco.hardness);
+    assert(parsed.channels.density == .45f && parsed.channels.densityTarget == .65f);
+    eco.channels.meadow = .8f;
+    std::stringstream invalidMix;
+    Write(invalidMix, eco);
+    assert(!Read(invalidMix, parsed) && parsed.name == eco.name);
+    std::stringstream missing("version=1\nkind=world_channels\nsurface.ecotope.wetland=0.2\n");
+    assert(!Read(missing, parsed));
+    std::stringstream duplicate(encoded.str() + "placement.density.weight=0.4\n");
+    assert(!Read(duplicate, parsed));
+    int ecology = 0;
+    const auto assets =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "editor/brush_presets";
+    for (const auto& path : Assets(assets)) {
+        Preset preset;
+        assert(Load(path, preset));
+        if (preset.kind == Kind::WorldChannels)
+            ++ecology;
+    }
+    assert(ecology >= 3);
     return 0;
 }

@@ -650,15 +650,21 @@ void EditorApp::ModalToggleVisibility() {
 }
 
 void EditorApp::ModalUndo() {
-    Undo();
+    if (!m_ecotopes.undo())
+        Undo();
 }
 void EditorApp::ModalRedo() {
-    Redo();
+    if (!m_ecotopes.redo())
+        Redo();
 }
 void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
+    if (m_ecotopes.focused()) {
+        m_ecotopes.save();
+        return;
+    }
     if (SaveTour())
         Log("Tour saved: " + TourTarget());
 }
@@ -672,7 +678,9 @@ void EditorApp::ModalEscape() {
     if (TaskWindowBlocking() || m_selRadialOpen ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         return;
-    if (m_tourDirty)
+    if (m_ecotopes.cancel())
+        return;
+    if (m_tourDirty || m_ecotopes.dirty())
         m_showExitPrompt = true;
     else
         RequestClose();

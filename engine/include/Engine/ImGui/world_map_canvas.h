@@ -51,7 +51,8 @@ void toolbar(State& state,
              bool hasTerrain,
              bool editor,
              Layers layers,
-             Places places) {
+             Places places,
+             const char* paintLabel = "Sculpt") {
     if (ImGui::Button("Fit"))
         state.frame = bounds;
     hint("Frame the entire map");
@@ -137,8 +138,8 @@ void toolbar(State& state,
         state.tool = Tool::Ruler;
     hint("Click twice to measure horizontal distance and elevation change");
     if (editor && hasTerrain) {
-        next("Sculpt");
-        if (toggle("Sculpt", state.tool == Tool::Sculpt))
+        next(paintLabel);
+        if (toggle(paintLabel, state.tool == Tool::Sculpt))
             state.tool = Tool::Sculpt;
         hint("Left-drag to paint terrain. Middle or right-drag to pan.");
     }

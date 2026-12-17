@@ -650,6 +650,13 @@ set_target_properties(WorldMapTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_map_tests COMMAND WorldMapTests)
 
+add_executable(EcotopeBrushTests test_ecotope_brush.cpp
+    ../editor/src/editor_ecotope.cpp ../editor/src/editor_ecotope_panel.cpp)
+target_include_directories(EcotopeBrushTests PRIVATE ../editor/src ../external/stb)
+target_link_libraries(EcotopeBrushTests PRIVATE engine)
+set_target_properties(EcotopeBrushTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
+
 # Shared runtime/editor world map. ImGui core only, no window or GPU.
 add_executable(WorldMapCanvasTests test_world_map_canvas.cpp)
 target_link_libraries(WorldMapCanvasTests PRIVATE engine)
@@ -1417,6 +1424,7 @@ tourmaline_stage_sdl3(TerrainBlocksTests)
 tourmaline_stage_sdl3(LevelTests)
 tourmaline_stage_sdl3(WorldFieldsTests)
 tourmaline_stage_sdl3(WorldFieldsGpuTests)
+tourmaline_stage_sdl3(EcotopeBrushTests)
 tourmaline_stage_sdl3(WorldPartitionTests)
 tourmaline_stage_sdl3(WorldFieldAssetTests)
 tourmaline_stage_sdl3(EnvVolumeTests)

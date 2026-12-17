@@ -5,18 +5,54 @@
 // Small, readable brush-preset assets shared by terrain sculpting and
 // PlacementGraph scatter authoring. No editor state or ImGui dependency.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace editor::brush {
-enum class Kind { Terrain, Scatter };
+enum class Kind { Terrain, Scatter, WorldChannels };
+
+// Paint strength and target are independent. A zero weight locks a
+// channel even for smoothing, restore and samples taken with the picker.
+struct WorldPaint {
+    float ecotope = 1, meadow = 1, heath = 0, wetland = 0;
+    float density = 0, densityTarget = 0;
+    float coverage = 0, coverageTarget = 1;
+    bool valid() const {
+        for (auto v :
+             {ecotope, meadow, heath, wetland, density, densityTarget, coverage, coverageTarget})
+            if (!(v >= 0 && v <= 1))
+                return false;
+        return std::abs(meadow + heath + wetland - 1) <= 1e-5f &&
+               (ecotope > 0 || density > 0 || coverage > 0);
+    }
+};
+struct PaintProperty {
+    const char* key;
+    float WorldPaint::* value;
+};
+inline constexpr PaintProperty paintProperties[] = {
+    {"surface.ecotope.weight", &WorldPaint::ecotope},
+    {"surface.ecotope.meadow", &WorldPaint::meadow},
+    {"surface.ecotope.heath", &WorldPaint::heath},
+    {"surface.ecotope.wetland", &WorldPaint::wetland},
+    {"placement.density.weight", &WorldPaint::density},
+    {"placement.density.value", &WorldPaint::densityTarget},
+    {"terrain.coverage.weight", &WorldPaint::coverage},
+    {"terrain.coverage.value", &WorldPaint::coverageTarget},
+};
 
 struct Preset {
     Kind kind = Kind::Terrain;
+    WorldPaint channels;
+    float hardness = 0.5f;
+    float low = -10000, high = 10000, slope = 90;
+    bool filterHeight = false, filterSlope = false;
     std::string name = "Custom";
     float radius = 8.0f;   // world-space metres
     float strength = 0.5f; // per-stamp sculpt delta / mask opacity
@@ -29,6 +65,14 @@ struct Preset {
 };
 
 inline bool Valid(const Preset& p) {
+    if (p.name.find_first_of("\r\n") != std::string::npos)
+        return false;
+    if (p.kind == Kind::WorldChannels)
+        return !p.name.empty() && p.name.size() < 128 && p.radius > 0 && p.radius <= 40000 &&
+               p.strength >= .01f && p.strength <= 1 && p.spacing >= .05f && p.spacing <= .9f &&
+               p.operation >= 0 && p.operation <= 2 && p.hardness >= 0 && p.hardness <= 1 &&
+               p.channels.valid() && std::isfinite(p.low) && std::isfinite(p.high) &&
+               p.low <= p.high && p.slope >= 0 && p.slope <= 90;
     return !p.name.empty() && p.name.size() < 128 && std::isfinite(p.radius) && p.radius >= 0.5f &&
            p.radius <= 256.0f && std::isfinite(p.strength) && p.strength >= 0.0f &&
            p.strength <= 64.0f && std::isfinite(p.spacing) && p.spacing >= 0.05f &&
@@ -42,9 +86,12 @@ inline bool Valid(const Preset& p) {
 inline bool Read(std::istream& in, Preset& out) {
     Preset p;
     bool version = false, type = false;
+    std::array<bool, std::size(paintProperties)> seen{};
     std::string line;
     try {
         while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
             if (line.empty() || line[0] == '#')
                 continue;
             const size_t eq = line.find('=');
@@ -61,6 +108,8 @@ inline bool Read(std::istream& in, Preset& out) {
                     p.kind = Kind::Terrain;
                 else if (val == "scatter")
                     p.kind = Kind::Scatter;
+                else if (val == "world_channels")
+                    p.kind = Kind::WorldChannels;
                 else
                     return false;
                 type = true;
@@ -74,6 +123,29 @@ inline bool Read(std::istream& in, Preset& out) {
                 p.spacing = std::stof(val);
             else if (key == "operation")
                 p.operation = std::stoi(val);
+            else if (key.find('.') != std::string::npos) {
+                size_t i = 0;
+                while (i < seen.size() && key != paintProperties[i].key)
+                    ++i;
+                if (i == seen.size() || seen[i])
+                    return false;
+                size_t end = 0;
+                p.channels.*paintProperties[i].value = std::stof(val, &end);
+                if (end != val.size())
+                    return false;
+                seen[i] = true;
+            } else if (key == "hardness")
+                p.hardness = std::stof(val);
+            else if (key == "heightMin")
+                p.low = std::stof(val);
+            else if (key == "heightMax")
+                p.high = std::stof(val);
+            else if (key == "maxSlope")
+                p.slope = std::stof(val);
+            else if (key == "filterHeight" && (val == "0" || val == "1"))
+                p.filterHeight = val == "1";
+            else if (key == "filterSlope" && (val == "0" || val == "1"))
+                p.filterSlope = val == "1";
             else if (key == "density")
                 p.density = std::stof(val);
             else if (key == "minScale")
@@ -88,6 +160,9 @@ inline bool Read(std::istream& in, Preset& out) {
     } catch (...) {
         return false;
     }
+    for (bool present : seen)
+        if (present != (p.kind == Kind::WorldChannels))
+            return false;
     if (!version || !type || !Valid(p))
         return false;
     out = p; // transactional parse: never modify caller on failure
@@ -95,6 +170,19 @@ inline bool Read(std::istream& in, Preset& out) {
 }
 
 inline void Write(std::ostream& out, const Preset& p) {
+    if (p.kind == Kind::WorldChannels) {
+        const auto precision = out.precision();
+        out << std::setprecision(9) << "version=1\nkind=world_channels\nname=" << p.name
+            << "\nradius=" << p.radius << "\nstrength=" << p.strength << "\nspacing=" << p.spacing
+            << "\noperation=" << p.operation << "\nhardness=" << p.hardness;
+        for (const auto& property : paintProperties)
+            out << '\n' << property.key << '=' << p.channels.*property.value;
+        out << "\nfilterHeight=" << int(p.filterHeight) << "\nheightMin=" << p.low
+            << "\nheightMax=" << p.high << "\nfilterSlope=" << int(p.filterSlope)
+            << "\nmaxSlope=" << p.slope << '\n';
+        out.precision(precision);
+        return;
+    }
     out << "version=1\nkind=" << (p.kind == Kind::Terrain ? "terrain" : "scatter")
         << "\nname=" << p.name << "\nradius=" << p.radius << "\nstrength=" << p.strength
         << "\nspacing=" << p.spacing << "\noperation=" << p.operation << "\ndensity=" << p.density
@@ -119,10 +207,9 @@ inline std::filesystem::path Directory() {
     return std::filesystem::path("editor") / "brush_presets";
 }
 
-inline std::vector<std::filesystem::path> Assets() {
+inline std::vector<std::filesystem::path> Assets(const std::filesystem::path& dir = Directory()) {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
-    const auto dir = Directory();
     if (!std::filesystem::is_directory(dir, ec))
         return files;
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
@@ -159,6 +246,11 @@ inline bool Save(Preset p) {
     if (ec)
         return false;
     const auto path = dir / (stem + ".brushpreset");
+    if (std::filesystem::exists(path, ec)) {
+        Preset old;
+        if (!Load(path, old) || old.name != p.name || old.kind != p.kind)
+            return false;
+    }
     std::ofstream out(path, std::ios::trunc);
     if (!out)
         return false;

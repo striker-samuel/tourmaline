@@ -92,6 +92,7 @@
 #include <Engine/Particles/source_graph.h>
 #include <Engine/Placement/placement_terrain.h>
 
+#include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
@@ -3104,6 +3105,7 @@ class EditorApp : public tour::App {
     bool m_showIntersectionToolsPanel = false;
     uint32_t m_worldMapGroup = UINT32_MAX;
     tour::worldmap::State m_map;
+    ecotope::Panel m_ecotopes;
     bool m_focusWorldMap = false, m_worldMapVisible = false;
     void ModalWorldMap();
     glm::vec2 m_worldMapLastStamp{-1e9f};

@@ -1,0 +1,537 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include "editor_ecotope_panel.h"
+#include "editor_brush_presets.h"
+#include <Engine/ImGui/world_map_canvas.h>
+#include <SDL3/SDL_filesystem.h>
+#include <chrono>
+#include <cstdio>
+
+namespace editor {
+bool NativePickFolder(std::string& path);
+}
+
+namespace editor::ecotope {
+namespace wm = tour::worldmap;
+
+void Panel::deactivate() {
+    focus = false;
+    if (doc)
+        doc->finish();
+}
+bool Panel::cancel() {
+    if (!focused() || !doc->drawing())
+        return false;
+    doc->cancel();
+    suppress = true;
+    return true;
+}
+bool Panel::undo() {
+    if (!focused())
+        return false;
+    doc->undo();
+    suppress = true;
+    return true;
+}
+bool Panel::redo() {
+    if (!focused())
+        return false;
+    doc->redo();
+    suppress = true;
+    return true;
+}
+bool Panel::save() {
+    if (!doc)
+        return true;
+    suppress = true;
+    try {
+        doc->save();
+        message = "Source saved. Recook the terrain pak to update the game.";
+        return true;
+    } catch (const std::exception& e) {
+        message = e.what();
+        return false;
+    }
+}
+
+bool Panel::attach(std::unique_ptr<Document> source) {
+    if (!source || dirty() || loading.valid())
+        return false;
+    doc = std::move(source);
+    active = true;
+    map = {};
+    map.ecotopes = true;
+    map.water = false;
+    map.contours = false;
+    map.tiles = false;
+    map.tool = wm::Tool::Sculpt;
+    brush = {};
+    picking = false;
+    suppress = false;
+    overlayChannel = 0;
+    std::snprintf(presetName, sizeof(presetName), "Custom");
+    brush.low = doc->meta.baseY;
+    brush.high = brush.low + doc->meta.range;
+    brush.radius = doc->pitch() * 10;
+    message.clear();
+    return true;
+}
+
+void Panel::open() {
+    if (dirty() || loading.valid())
+        return;
+    try {
+        auto path = std::filesystem::u8path(folder);
+        if (path.filename() == "terrain.meta")
+            path = path.parent_path();
+        loading = std::async(std::launch::async, [path] {
+            auto source = std::make_unique<Document>();
+            source->load(path);
+            return source;
+        });
+        message = "Loading height and mask tiles...";
+    } catch (const std::exception& e) {
+        message = e.what();
+    }
+}
+
+void Panel::presets() {
+    namespace assets = editor::brush;
+    if (ImGui::BeginCombo("Brush preset", presetName)) {
+        std::map<std::string, assets::Preset> choices;
+        const auto scan = [&](const std::filesystem::path& dir) {
+            for (const auto& path : assets::Assets(dir)) {
+                assets::Preset p;
+                if (assets::Load(path, p) && p.kind == assets::Kind::WorldChannels)
+                    choices[p.name] = p;
+            }
+        };
+        if (const char* base = SDL_GetBasePath())
+            scan(std::filesystem::u8path(base) / "brush_defaults");
+        scan(assets::Directory());
+        for (const auto& [name, p] : choices) {
+            if (ImGui::Selectable(name.c_str())) {
+                std::snprintf(presetName, sizeof(presetName), "%s", name.c_str());
+                brush.mode = Mode(p.operation);
+                brush.channels = p.channels;
+                brush.radius = std::max(doc->pitch(), p.radius);
+                brush.flow = p.strength;
+                brush.spacing = p.spacing;
+                brush.hardness = p.hardness;
+                brush.filterHeight = p.filterHeight;
+                brush.low = p.low;
+                brush.high = p.high;
+                brush.filterSlope = p.filterSlope;
+                brush.slope = p.slope;
+                picking = false;
+                map.tool = wm::Tool::Sculpt;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::TreeNode("World channel weights and targets")) {
+        auto& c = brush.channels;
+        auto knob = [](const char* name, float& value) {
+            ImGui::SliderFloat(name, &value, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        };
+        ImGui::SeparatorText("surface.ecotope");
+        knob("Ecotope weight", c.ecotope);
+        glm::vec3 w(c.meadow, c.heath, c.wetland);
+        const char* labels[] = {"Meadow", "Heath", "Wetland"};
+        for (int i = 0; i < 3; ++i) {
+            float amount = w[i];
+            if (ImGui::SliderFloat(
+                    labels[i], &amount, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+                int j = (i + 1) % 3, k = (i + 2) % 3;
+                const float sum = w[j] + w[k];
+                w[j] = (1 - amount) * (sum > 0 ? w[j] / sum : .5f);
+                w[k] = std::max(0.f, 1 - amount - w[j]);
+                w[i] = amount;
+                c.meadow = w[0];
+                c.heath = w[1];
+                c.wetland = w[2];
+                brush.mode = Mode::Paint;
+                map.tool = wm::Tool::Sculpt;
+                picking = false;
+            }
+        }
+        ImGui::SeparatorText("placement.density");
+        knob("Density weight", c.density);
+        knob("Density target", c.densityTarget);
+        ImGui::SeparatorText("terrain.coverage");
+        knob("Coverage weight", c.coverage);
+        knob("Solid target", c.coverageTarget);
+        ImGui::TextWrapped("Zero weight locks a channel. Coverage below 0.5 cuts holes. "
+                           "Use full coverage to fill them.");
+        ImGui::Separator();
+        ImGui::InputText("Asset name", presetName, sizeof(presetName));
+        if (ImGui::Button("Save preset")) {
+            assets::Preset p;
+            p.kind = assets::Kind::WorldChannels;
+            p.name = presetName;
+            p.operation = int(brush.mode);
+            p.channels = brush.channels;
+            p.hardness = brush.hardness;
+            p.radius = brush.radius;
+            p.strength = brush.flow;
+            p.spacing = brush.spacing;
+            p.low = brush.low;
+            p.high = brush.high;
+            p.filterHeight = brush.filterHeight;
+            p.filterSlope = brush.filterSlope;
+            p.slope = brush.slope;
+            message = assets::Save(p) ? "Saved preset " + p.name
+                                      : "Check the preset name, filters and write permissions.";
+        }
+        wm::hint("Change the name to save a copy. Existing presets of the same kind and name are "
+                 "updated.");
+        ImGui::TreePop();
+    }
+}
+
+void Panel::resolutions() {
+    using namespace tour::worldchannels;
+    if (!ImGui::TreeNode("World channel resolution"))
+        return;
+    auto& r = doc->resolution;
+    auto choice = [](const char* label, Resolution& value, bool inherit) {
+        if (ImGui::BeginCombo(label, ResolutionProfile::Label(value).data())) {
+            for (auto v :
+                 {Resolution::Inherit, Resolution::Full, Resolution::Half, Resolution::Quarter}) {
+                if (v == Resolution::Inherit && !inherit)
+                    continue;
+                if (ImGui::Selectable(ResolutionProfile::Label(v).data(), v == value))
+                    value = v;
+            }
+            ImGui::EndCombo();
+        }
+    };
+    ImGui::PushItemWidth(105);
+    choice("World default", r.world, false);
+    for (size_t i = 0; i < r.names.size(); ++i) {
+        const auto channel = Surface(i);
+        choice(r.names[i].data(), r.overrides[i], true);
+        const bool nav = channel == Surface::Navigation;
+        const bool height = channel == Surface::Height;
+        const auto n = r.Cells(channel, nav ? 64 : height ? 1024 : Document::side);
+        const auto size = nav ? 64.f : height ? doc->meta.hTileSize : doc->meta.gBlock;
+        ImGui::TextDisabled("%u x %u cells, %.2f m pitch", n, n, size / float(n));
+    }
+    ImGui::PopItemWidth();
+    ImGui::TextWrapped(
+        "Cooked mask %.1f KiB per tile. The editor keeps the source at full resolution. "
+        "Coarser navigation can miss narrow obstacles.",
+        r.MaskBytes() / 1024.);
+    const auto textures = r.Textures();
+    for (size_t i = 0; i < textures.count; ++i) {
+        const auto& t = textures.planes[i];
+        const char* type = t.format == TextureFormat::RGBA8_UNorm ? "RGBA8"
+                           : t.format == TextureFormat::RG8_UNorm ? "RG8"
+                                                                  : "R8";
+        const char* lanes = textures.count == 1   ? "heath / density / wetland / coverage"
+                            : i == 0              ? "heath / wetland"
+                            : textures.count == 2 ? "density / coverage"
+                            : i == 1              ? "density"
+                                                  : "coverage";
+        ImGui::TextWrapped("%s UNORM  %u x %u  %s", type, t.side, t.side, lanes);
+    }
+    ImGui::TextDisabled("Height R16 UNORM  %.1f KiB per tile", r.HeightTexture().Bytes() / 1024.);
+    if (ImGui::Button("Reset to saved resolution"))
+        r = doc->meta.resolution;
+    ImGui::TreePop();
+}
+
+void Panel::controls() {
+    auto& d = *doc;
+    ImGui::BeginDisabled(!d.canUndo());
+    if (ImGui::Button("Undo"))
+        d.undo();
+    ImGui::EndDisabled();
+    wm::next("Redo");
+    ImGui::BeginDisabled(!d.canRedo());
+    if (ImGui::Button("Redo"))
+        d.redo();
+    ImGui::EndDisabled();
+    wm::next("Save source");
+    ImGui::BeginDisabled(!dirty());
+    if (ImGui::Button("Save source"))
+        save();
+    wm::next("Revert");
+    if (ImGui::Button("Revert"))
+        ImGui::OpenPopup("Discard paint?");
+    ImGui::EndDisabled();
+    if (ImGui::BeginPopup("Discard paint?")) {
+        ImGui::TextUnformatted("Reload world settings and masks from disk and clear undo history?");
+        if (ImGui::Button("Discard edits")) {
+            const auto path = d.root.u8string();
+            std::snprintf(
+                folder, sizeof(folder), "%s", reinterpret_cast<const char*>(path.c_str()));
+            doc.reset();
+            open();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel"))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        if (!doc)
+            return;
+    }
+    wm::next("Status");
+    ImGui::TextDisabled("%zu dirty  |  %.2f m/px", d.dirtyCount(), d.pitch());
+
+    resolutions();
+    presets();
+    ImGui::Combo("Overlay channel", &overlayChannel, "Ecotope\0Placement density\0Coverage\0");
+    if (wm::toggle("Apply", brush.mode == Mode::Paint && !picking)) {
+        brush.mode = Mode::Paint;
+        map.tool = wm::Tool::Sculpt;
+        picking = false;
+    }
+    wm::next("Pick");
+    if (wm::toggle("Pick", picking)) {
+        picking = !picking;
+        map.tool = wm::Tool::Sculpt;
+    }
+    wm::hint("Sample the exact mixture. Hold Alt to sample while painting.");
+    for (auto mode : {Mode::Smooth, Mode::Restore}) {
+        const auto label = mode == Mode::Smooth ? "Smooth" : "Restore";
+        wm::next(label);
+        if (wm::toggle(label, brush.mode == mode && !picking)) {
+            brush.mode = mode;
+            map.tool = wm::Tool::Sculpt;
+            picking = false;
+        }
+        wm::hint(mode == Mode::Smooth ? "Blend a 3 x 3 neighbourhood, including adjacent tiles."
+                                      : "Return to the masks as opened, even after saving.");
+    }
+    if (map.tool != wm::Tool::Sculpt)
+        return;
+    const auto pitch = d.pitch();
+    ImGui::PushItemWidth(-95);
+    ImGui::SliderFloat("Radius (m)",
+                       &brush.radius,
+                       pitch,
+                       std::max(2 * pitch, std::min(500.f, pitch * 128)),
+                       "%.2f",
+                       ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Flow", &brush.flow, 0.01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::TreeNode("Spacing, terrain filters and overlay")) {
+        ImGui::SliderFloat(
+            "Spacing", &brush.spacing, 0.05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Height range (m)", &brush.filterHeight);
+        if (brush.filterHeight)
+            ImGui::DragFloatRange2("Elevation",
+                                   &brush.low,
+                                   &brush.high,
+                                   0.25f,
+                                   d.meta.baseY,
+                                   d.meta.baseY + d.meta.range,
+                                   "%.2f");
+        ImGui::Checkbox("Limit slope", &brush.filterSlope);
+        if (brush.filterSlope)
+            ImGui::SliderFloat(
+                "Max slope", &brush.slope, 0, 90, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Overlay", &overlay, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::TextWrapped("Alt picks. Shift smooths. Ctrl restores. Esc cancels the stroke. "
+                           "Middle or right drag pans.");
+        ImGui::TreePop();
+    }
+    ImGui::PopItemWidth();
+}
+
+bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pressureFlow) {
+    if (wm::toggle("Scene", !active))
+        active = false;
+    wm::next("Ecotopes *");
+    if (wm::toggle(dirty() ? "Ecotopes *" : "Ecotopes", active))
+        active = true;
+    wm::hint("Edit world channel weights and resolution in a terrain.meta source folder.");
+    if (!active) {
+        deactivate();
+        return false;
+    }
+    focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    ImGui::PushID("ecotopeSource");
+    if (loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            attach(loading.get());
+        } catch (const std::exception& e) {
+            message = e.what();
+        }
+    }
+    ImGui::BeginDisabled(dirty() || loading.valid());
+    ImGui::SetNextItemWidth(-135.f);
+    if (ImGui::InputTextWithHint("##directory",
+                                 "Terrain source folder",
+                                 folder,
+                                 sizeof(folder),
+                                 ImGuiInputTextFlags_EnterReturnsTrue) &&
+        folder[0])
+        open();
+    ImGui::SameLine();
+    if (ImGui::Button("Browse")) {
+        std::string picked;
+        if (NativePickFolder(picked) && !picked.empty()) {
+            std::snprintf(folder, sizeof(folder), "%s", picked.c_str());
+            open();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Open") && folder[0])
+        open();
+    ImGui::EndDisabled();
+    if (!message.empty())
+        ImGui::TextWrapped("%s", message.c_str());
+    if (!doc || loading.valid()) {
+        if (!loading.valid())
+            ImGui::TextWrapped("Choose the folder containing terrain.meta, height PNGs and mask "
+                               "PNGs. Presets can mix surface ecotopes, density and coverage. "
+                               "A zero weight protects a channel.");
+        ImGui::PopID();
+        return true;
+    }
+    const auto path = doc->root.u8string();
+    ImGui::TextDisabled("%s", reinterpret_cast<const char*>(path.c_str()));
+    // Keep room for the canvas when the property editors are expanded.
+    const float h = std::max(90.f, ImGui::GetContentRegionAvail().y * .48f);
+    if (ImGui::BeginChild("Brush settings", ImVec2(0, h)))
+        controls();
+    ImGui::EndChild();
+    if (!doc) {
+        ImGui::PopID();
+        return true;
+    }
+    auto& d = *doc;
+    const wm::Bounds bounds{d.origin(), d.origin() + d.meta.worldSize};
+    const auto eye = wm::xz(target);
+    wm::toolbar(
+        map,
+        bounds,
+        eye,
+        true,
+        true,
+        [&] {
+            ImGui::Checkbox("Ecotope colors", &map.ecotopes);
+            ImGui::Checkbox("Mask tiles", &map.tiles);
+            ImGui::Checkbox("Water preview", &map.water);
+            if (map.water)
+                ImGui::DragFloat("Sea level", &water, .25f);
+        },
+        [] {},
+        "Paint");
+    wm::Canvas canvas{map};
+    if (!canvas.begin(bounds, eye)) {
+        d.finish();
+        ImGui::PopID();
+        return true;
+    }
+    const auto p = canvas.cursor;
+    const auto& io = ImGui::GetIO();
+    const bool inside = canvas.hovered && bounds.contains(p);
+    if (canvas.click && inside)
+        target = {p.x, d.elevation(p), p.y};
+    // Undo/redo may arrive between a release and the next press.
+    // Suppress only the remainder of the old gesture.
+    if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
+        suppress = false;
+    Brush applied = brush;
+    pressure = std::clamp(pressure, 0.f, 1.f);
+    if (pressureRadius)
+        applied.radius = std::max(d.pitch(), applied.radius * (.05f + .95f * pressure));
+    if (pressureFlow)
+        applied.flow *= pressure;
+    if (io.KeyShift)
+        applied.mode = Mode::Smooth;
+    if (io.KeyCtrl)
+        applied.mode = Mode::Restore;
+    if (inside && canvas.painting && !suppress) {
+        if (picking || io.KeyAlt) {
+            d.finish();
+            const auto sample = d.sample(p);
+            auto& c = brush.channels;
+            const float total = float(std::max(255, int(sample.r) + int(sample.b)));
+            c.heath = sample.r / total;
+            c.wetland = sample.b / total;
+            c.meadow = std::max(0.f, 1 - c.heath - c.wetland);
+            c.densityTarget = sample.g / 255.f;
+            c.coverageTarget = sample.a / 255.f;
+            brush.mode = Mode::Paint;
+            picking = false;
+            suppress = true;
+        } else {
+            if (!d.drawing())
+                message.clear();
+            d.stroke(p, applied);
+        }
+    } else
+        d.finish();
+    wm::relief(
+        canvas,
+        bounds,
+        d.meta.baseY,
+        d.meta.baseY + d.meta.range,
+        water,
+        [&](glm::vec2 point) { return d.elevation(point); },
+        [&](glm::vec2 point, glm::vec3 base) {
+            const auto t = d.sample(point);
+            if (overlayChannel != 0) {
+                const float v = (overlayChannel == 1 ? t.g : t.a) / 255.f;
+                return glm::mix(
+                    base, glm::mix(glm::vec3(19, 23, 36), glm::vec3(255, 205, 80), v), overlay);
+            }
+            if (t.a < 128)
+                return glm::vec3(23, 24, 28);
+            const float heath = t.r / 255.f, wet = t.b / 255.f;
+            const auto rgb = glm::vec3(132, 182, 68) * std::max(0.f, 1 - heath - wet) +
+                             glm::vec3(215, 125, 61) * heath + glm::vec3(36, 161, 165) * wet;
+            return glm::mix(base, rgb, overlay);
+        });
+    canvas.grid();
+    if (map.tiles) {
+        const int n = int(smvk::terrain::BlocksPerAxis(d.meta));
+        for (int i = 0; i <= n; ++i) {
+            const float offset = i * d.meta.gBlock;
+            canvas.dl->AddLine(canvas.project(bounds.lo + glm::vec2(offset, 0)),
+                               canvas.project({bounds.lo.x + offset, bounds.hi.y}),
+                               wm::gold);
+            canvas.dl->AddLine(canvas.project(bounds.lo + glm::vec2(0, offset)),
+                               canvas.project({bounds.hi.x, bounds.lo.y + offset}),
+                               wm::gold);
+        }
+    }
+    canvas.camera(eye, {0, 0});
+    char info[112]{};
+    if (inside) {
+        const auto px = d.sample(p);
+        std::snprintf(info,
+                      sizeof(info),
+                      "Meadow %.0f%%  Heath %.0f%%  Wetland %.0f%%  Density %.0f%%  Solid %.0f%%%s",
+                      std::max(0, 255 - px.r - px.b) / 2.55,
+                      px.r / 2.55,
+                      px.b / 2.55,
+                      px.g / 2.55,
+                      px.a / 2.55,
+                      px.a < 128 ? "   Hole" : "");
+        if (map.tool == wm::Tool::Sculpt) {
+            const float radius = applied.radius * map.view.scale;
+            const ImVec2 cursor = wm::pixel(canvas.mouse);
+            canvas.dl->AddCircle(cursor, radius, wm::ink, 64, 3);
+            canvas.dl->AddCircle(cursor, radius, wm::paper, 64, 1.5f);
+            canvas.dl->AddCircle(cursor, radius * applied.hardness, wm::gold, 48);
+        }
+    }
+    canvas.finish(
+        eye,
+        [&](glm::vec2 point) -> std::optional<float> {
+            if (!bounds.contains(point))
+                return {};
+            return d.elevation(point);
+        },
+        info);
+    ImGui::PopID();
+    return true;
+}
+} // namespace editor::ecotope

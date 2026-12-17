@@ -590,6 +590,12 @@ void EditorApp::FinishDrag() {
 // Editor world-map top view: world X is right, +Z is down. The base grid
 // uses the viewport grid at close range and metric divisions at world scale.
 void EditorApp::DrawWorldMapPanel() {
+    const auto& stylus = m_input.pen();
+    if (m_ecotopes.draw(ActiveCam().target,
+                        stylus.inProximity ? stylus.pressure() : 1.f,
+                        m_penPressureToRadius,
+                        m_penPressureToStrength))
+        return;
     std::vector<uint32_t> ids;
     if (m_world) {
         for (const auto& [id, g] : m_terrainGroups)
@@ -1235,6 +1241,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 DrawWorldMapPanel();
             ImGui::End();
         }
+        if (!m_worldMapVisible || !m_showWorldMapPanel)
+            m_ecotopes.deactivate();
         // Register dockable panels in a single place. Panel lifetime and
         // ImGui Begin/End ownership are managed by PanelRegistry.
         // NOTE (#155 merge): "Render Settings" is NOT a registry panel -
@@ -2013,8 +2021,12 @@ void EditorApp::DrawMenuBar() {
                             m_world != nullptr && !m_cookRunning && !m_bakeRunning))
             CloseScene();
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit"))
-            RequestClose();
+        if (ImGui::MenuItem("Quit")) {
+            if (m_tourDirty || m_ecotopes.dirty())
+                m_showExitPrompt = true;
+            else
+                RequestClose();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Create")) {
@@ -2543,11 +2555,14 @@ void EditorApp::DrawMenuBar() {
         if (ui::SystemModalCloseRequested())
             ImGui::CloseCurrentPopup(); // OS X is Cancel, never Discard
         else {
-            ImGui::TextWrapped("The current scene has unsaved changes.");
+            if (m_ecotopes.dirty())
+                ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
+            if (m_tourDirty)
+                ImGui::TextWrapped("The current scene has unsaved changes.");
             ImGui::TextWrapped("Save the scene before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if (SaveTour()) {
+                if ((!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else

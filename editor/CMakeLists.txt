@@ -16,6 +16,13 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
 
 add_executable(Editor ${EDITOR_SOURCES})
 
+# Keep shipped presets separate from edits in the user's asset directory.
+add_custom_command(TARGET Editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/brush_presets"
+        "$<TARGET_FILE_DIR:Editor>/brush_defaults"
+    COMMENT "Staging editor brush presets")
+
 # Opt-in statically linked game entry. Generic Editor has no game symbol.
 add_library(tourmaline_editor_entry INTERFACE)
 add_library(tourmaline::editor_entry ALIAS tourmaline_editor_entry)

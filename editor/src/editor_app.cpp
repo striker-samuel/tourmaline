@@ -414,6 +414,8 @@ void EditorApp::Shutdown() {
         }
         m_startupTempTour.clear();
     }
+    if (!m_discardOnExit && m_ecotopes.dirty() && !m_ecotopes.save())
+        Log("Ecotope shutdown save failed: " + m_ecotopes.message);
     SavePrefs(); // save editor pr on close
     // Same shutdown contract as the parent scene: flush unsaved prefab
     // source edits before destroying the second world. Explicit Revert

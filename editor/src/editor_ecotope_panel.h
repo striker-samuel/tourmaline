@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#pragma once
+#include "editor_ecotope.h"
+#include <Engine/App/world_map_view.h>
+#include <future>
+#include <memory>
+
+namespace editor::ecotope {
+class Panel {
+  public:
+    bool attach(std::unique_ptr<Document> source);
+    bool draw(glm::vec3& target, float pressure, bool pressureRadius, bool pressureFlow);
+    bool dirty() const {
+        return doc && (doc->dirtyCount() || doc->profileChanged());
+    }
+    bool focused() const {
+        return focus && doc;
+    }
+    void deactivate();
+    bool undo();
+    bool redo();
+    bool cancel();
+    bool save();
+    std::string message;
+
+  private:
+    std::unique_ptr<Document> doc;
+    std::future<std::unique_ptr<Document>> loading;
+    tour::worldmap::State map;
+    Brush brush;
+    bool active = false, focus = false, suppress = false, picking = false;
+    float overlay = 0.85f, water = 0;
+    char folder[1024]{};
+    char presetName[128] = "Custom";
+    void presets();
+    void resolutions();
+    int overlayChannel = 0;
+    void controls();
+    void open();
+};
+} // namespace editor::ecotope
