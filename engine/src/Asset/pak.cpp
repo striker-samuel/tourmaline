@@ -62,27 +62,28 @@ size_t AlignUp(size_t v, size_t align) {
     return (v + align - 1) & ~(align - 1);
 }
 
-// Shared reflected CRC-32 lookup table (the 0xEDB88320 polynomial).
-// ONE immutable magic-static instance: the C++ runtime guarantees
-// exactly-once, THREAD-SAFE initialization. The old lazy
-// `static bool init` + unsynchronized mutable fill (both Crc32 feed
-// helpers, pre-fix) was a data race on FIRST USE - concurrent first
-// appends to different pak files from separate threads read/wrote the
-// same table bytes simultaneously (PakCrc32 already carried the
-// magic-static form with this exact history; the feeds predated that
-// fix). Every CRC step in this TU funnels through this one instance.
-const uint32_t* Crc32Table() {
-    static const std::array<uint32_t, 256> table = [] {
-        std::array<uint32_t, 256> t{};
+// Slicing-by-8 IEEE CRC-32. Row k includes k subsequent zero bytes,
+// so the eight contributions in each block can be looked up independently.
+// Immutable local static for concurrent first use by pak workers.
+using CrcRows = std::array<std::array<uint32_t, 256>, 8>;
+const CrcRows& Crc32Table() {
+    static const CrcRows table = [] {
+        CrcRows t{};
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
             for (int k = 0; k < 8; ++k)
                 c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-            t[i] = c;
+            t[0][i] = c;
+        }
+        for (size_t k = 1; k < t.size(); ++k) {
+            for (size_t i = 0; i < t[k].size(); ++i) {
+                const uint32_t c = t[k - 1][i];
+                t[k][i] = t[0][c & 255] ^ (c >> 8);
+            }
         }
         return t;
     }();
-    return table.data();
+    return table;
 }
 
 void AppendU32(std::vector<uint8_t>& out, uint32_t v) {
@@ -211,15 +212,20 @@ uint64_t PakHashPath(const std::string& normalizedPath) {
 }
 
 uint32_t PakCrc32(const void* data, size_t size) {
-    // The shared magic-static table (see Crc32Table for the
-    // thread-safety history: the old lazy fill raced on first use -
-    // PakCrc32Parallel's workers all call this concurrently when a big
-    // pak's first CRC is the parallel one).
-    const uint32_t* table = Crc32Table();
+    const auto& t = Crc32Table();
     uint32_t crc = 0xFFFFFFFFu;
-    const uint8_t* p = static_cast<const uint8_t*>(data);
+    const auto* p = static_cast<const uint8_t*>(data);
+    while (size >= 8) {
+        // Explicit little-endian lanes support unaligned page offsets.
+        const uint32_t a =
+            crc ^ p[0] ^ (uint32_t(p[1]) << 8) ^ (uint32_t(p[2]) << 16) ^ (uint32_t(p[3]) << 24);
+        crc = t[7][a & 255] ^ t[6][(a >> 8) & 255] ^ t[5][(a >> 16) & 255] ^ t[4][a >> 24] ^
+              t[3][p[4]] ^ t[2][p[5]] ^ t[1][p[6]] ^ t[0][p[7]];
+        p += 8;
+        size -= 8;
+    }
     for (size_t i = 0; i < size; ++i)
-        crc = table[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
+        crc = t[0][(crc ^ p[i]) & 255] ^ (crc >> 8);
     return crc ^ 0xFFFFFFFFu;
 }
 

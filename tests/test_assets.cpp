@@ -381,6 +381,18 @@ void TestPakCrcCombine() {
     fill(a, 1);
     fill(b, 2);
     fill(c, 3);
+    Check(tour::PakCrc32(nullptr, 0) == 0, "pak.crc.empty");
+    Check(tour::PakCrc32("123456789", 9) == 0xCBF43926u, "pak.crc.ieee");
+    // Independent bitwise reference across unaligned starts, blocks and tails.
+    for (size_t offset = 0; offset < 16; ++offset) {
+        uint32_t ref = 0xFFFFFFFFu;
+        for (size_t n = 1; n <= 80; ++n) {
+            ref ^= a[offset + n - 1];
+            for (int bit = 0; bit < 8; ++bit)
+                ref = (ref >> 1) ^ ((ref & 1) ? 0xEDB88320u : 0u);
+            Check(tour::PakCrc32(a.data() + offset, n) == ~ref, "pak.crc.unaligned");
+        }
+    }
     const uint32_t crcA = tour::PakCrc32(a.data(), a.size());
     const uint32_t crcB = tour::PakCrc32(b.data(), b.size());
     const uint32_t crcC = tour::PakCrc32(c.data(), c.size());
