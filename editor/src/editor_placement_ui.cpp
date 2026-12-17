@@ -84,6 +84,37 @@ void WireCurve(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thick) {
     dl->AddBezierCubic(a, ImVec2(a.x + dx, a.y), ImVec2(b.x - dx, b.y), b, col, thick);
 }
 
+// Render a copy so activation can capture the previous document even
+// when ImGui changes the value on the very first frame of a drag.
+bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
+    const char* label = knob.label;
+    const char* hint = knob.hint;
+    switch (knob.type) {
+    case dg::KnobType::Float: {
+        float* v = &std::get<float>(value);
+        if (knob.widget == dg::KnobWidget::Slider)
+            return attr::Slider(label, v, knob.min, knob.max, knob.format, hint);
+        return attr::Float(label, v, knob.step, knob.min, knob.max, knob.format, hint);
+    }
+    case dg::KnobType::Vec2:
+        return attr::Vec2(label, std::get<placement::Float2>(value).data(), knob.step,
+                          knob.min, knob.max, knob.format, hint);
+    case dg::KnobType::Vec3:
+        return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
+    case dg::KnobType::IVec2: {
+        attr::LabelCell(label, hint);
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool changed = ImGui::DragInt2(attr::Id(label).c_str(),
+                                             std::get<placement::Int2>(value).data(),
+                                             knob.step, int(knob.min), int(knob.max), knob.format);
+        if (hint && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", hint);
+        return changed;
+    }
+    }
+    return false;
+}
+
 } // namespace
 
 // ---- selected-node params -------------------------------------------------------
@@ -104,38 +135,30 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     const attr::ScopedID graphNodeId{int(n.id)};
     ImGui::Text("%s  (#%u)", NodeKindName(n.kind), n.id);
     ImGui::Separator();
+    const auto* type = PlacementType(n.kind);
+    if (type && !type->knobs.empty()) {
+        for (const auto& knob : type->knobs) {
+            const attr::ScopedID knobId{knob.name};
+            auto value = ReadKnob(n, knob.name);
+            if (!value) {
+                attr::Readonly(knob.label, "Invalid value");
+                continue;
+            }
+            const bool edited = DrawKnob(knob, *value);
+            const bool finished = ImGui::IsItemDeactivatedAfterEdit();
+            if (ImGui::IsItemActivated())
+                PushPlacementUndo();
+            if (edited && WriteKnob(n, knob.name, *value))
+                MarkPlacementDirty();
+            if (finished)
+                AutosaveTour();
+        }
+        return;
+    }
+
+    // Specialized and unmigrated nodes retain their custom controls.
     auto& F = n.f;
     switch (n.kind) {
-    case NodeKind::Grid: {
-        if (F.size() < 7)
-            F.resize(7, 0);
-        float o[3] = {F[0], F[1], F[2]};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Vec3Compact("Origin", o, 0.5f, "The grid's world origin (m)")) {
-            F[0] = o[0];
-            F[1] = o[1];
-            F[2] = o[2];
-        }
-        DirtyPlacementOnEdit();
-        float e[2] = {F[3], F[4]};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Vec2("Extent XZ", e, 0.5f, 1.0f, 512.0f, "%.1f", "The grid's X/Z extents (m)")) {
-            F[3] = e[0];
-            F[4] = e[1];
-        }
-        DirtyPlacementOnEdit();
-        float c[2] = {F[5], F[6]};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Vec2("Cells XZ", c, 1.0f, 1.0f, 64.0f, "%.0f", "The cell counts per axis")) {
-            F[5] = std::floor(c[0]);
-            F[6] = std::floor(c[1]);
-        }
-        DirtyPlacementOnEdit();
-        break;
-    }
     case NodeKind::Mesh: {
         if (n.i.empty())
             n.i = {-1};
@@ -249,28 +272,6 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                 }
             }
         }
-        break;
-    }
-    case NodeKind::Density: {
-        if (F.empty())
-            F = {0.5f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Slider("Density", &F[0], 0.0f, 1.0f, "%.2f", "The per-cell spawn probability");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Noise: {
-        if (F.size() < 3)
-            F = {0.02f, 0, 0};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Frequency", &F[0], 0.002f, 0.0005f, 1.0f, "%.4f", "The value-noise frequency");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Vec2("Offset", &F[1], 0.5f, 0.0f, 0.0f, "%.1f", "The noise coordinate offset");
-        DirtyPlacementOnEdit();
         break;
     }
     case NodeKind::Slope: {
