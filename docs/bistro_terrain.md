@@ -217,6 +217,14 @@ water mirror can draw coarse terrain beyond the mesh distance limit within
 its root budget. It uses up to 16 heightfield shadow steps in full mode. A host
 planar receiver takes priority, in which case the water reflects the sky.
 
+For lakes and oceans the mirror follows the swell. Short ripples fade out
+of its distortion as a pixel grows from 8 mm to 85 mm on the water. Direct
+sun, sky and refraction retain the detailed wave normal. A seven-tap
+triangular filter averages reflected light and coverage together along
+projected world down. Its spacing grows with roughness and the projected
+footprint, up to three full-resolution pixels. It narrows at shore contact
+to avoid pulling bright sky across the land.
+
 At a shallow viewing angle, the clipped mirror can miss a narrow strip
 of land at the waterline. For lakes and oceans, the shader compares water
 depth with the horizontal span of a screen pixel. Where depth is less

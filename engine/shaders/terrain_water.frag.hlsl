@@ -93,6 +93,25 @@ float2 Ripple(float2 p, float footprint, float2 wind, float spacing, float speed
     return wind * gradient.x + crossWind * (0.39f * gradient.y);
 }
 
+// A steep change in the wave normal can sweep the mirror lookup across a
+// sunlit ridge in one pixel. Integrate along the projected vertical, where
+// slope changes at grazing incidence stretch the reflection most. Filter
+// coverage together with radiance so a gap still admits the sky.
+float4 WaterMirror(float2 uv, float2 stride)
+{
+    float4 sum = 4.0f * textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
+        samplers[2], uv, 0);
+    [unroll]
+    for (int i = 1; i <= 3; ++i)
+    {
+        float2 delta = float(i) * stride;
+        sum += float(4 - i) * (
+            textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(samplers[2], uv - delta, 0) +
+            textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(samplers[2], uv + delta, 0));
+    }
+    return sum * (1.0f / 16.0f);
+}
+
 [earlydepthstencil]
 float4 mainPS(WaterIn input) : SV_Target0
 {
@@ -114,6 +133,7 @@ float4 mainPS(WaterIn input) : SV_Target0
     float t = frame.time;
     float footprint = max(length(ddx(p)), length(ddy(p)));
     float2 slope = 0;
+    float2 swellSlope = 0;
     float foam = 0;
     float2 baseSlope = 0;
     [branch]
@@ -151,9 +171,10 @@ float4 mainPS(WaterIn input) : SV_Target0
         float3 swell = TerrainGrain(p - t * float2(3.2f, 2.4f), footprint, 19.0f, float2(0.8f,0.6f));
         float3 chop = TerrainGrain(p - t * float2(0.7f, 1.5f), footprint, 1.35f, float2(0.6f,-0.8f));
         float2 sea = p + 8.0f * wind.yz + 2.1f * swell.yz;
-        slope = 0.018f * wind.yz + 0.068f * swell.yz + 0.044f * chop.yz
+        swellSlope = 0.018f * wind.yz + 0.068f * swell.yz
               + 0.045f * Wave(sea, footprint * 1.6f, float2(0.6f,0.8f), 29.5f, t, 3.5f * swell.x)
-              + 0.039f * Wave(sea, footprint * 1.7f, float2(0.28f,0.96f), 9.7f, t, 4.2f * swell.x)
+              + 0.039f * Wave(sea, footprint * 1.7f, float2(0.28f,0.96f), 9.7f, t, 4.2f * swell.x);
+        slope = swellSlope + 0.044f * chop.yz
               + 0.032f * Wave(sea, footprint * 2.1f, float2(-0.6f,0.8f), 4.3f, t, 2.4f * chop.x)
               + 0.068f * Ripple(p, footprint, float2(0.12, 0.99), 0.73f, 0.81f, t)
               + 0.065f * Ripple(p, footprint, float2(0.87, 0.49), 0.22f, 0.53f, t);
@@ -165,13 +186,15 @@ float4 mainPS(WaterIn input) : SV_Target0
     {
         float3 breeze = TerrainGrain(p - t * float2(0.24f,0.32f), footprint, 4.6f, float2(0.8f,0.6f));
         float2 pond = p + 0.43f * breeze.yz;
-        slope = 0.017f * breeze.yz
-              + 0.010f * Wave(pond, footprint * 1.6f, float2(0.6f,0.8f), 2.4f, t, 4.8f * breeze.x)
+        swellSlope = 0.017f * breeze.yz
+              + 0.010f * Wave(pond, footprint * 1.6f, float2(0.6f,0.8f), 2.4f, t, 4.8f * breeze.x);
+        slope = swellSlope
               + 0.008f * Wave(pond, footprint * 1.6f, float2(-0.28f,0.96f), 0.77f, t, 3.6f * breeze.x)
               + 0.036f * Ripple(p, footprint, float2(0.6f, 0.8f), 0.37f, 0.41f, t)
               + 0.032f * Ripple(p, footprint, float2(-0.3f, 0.95f), 0.14f, 0.25f, t);
     }
-    slope *= input.shallows.a * lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
+    float waveScale = input.shallows.a * lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
+    slope *= waveScale;
     slope += baseSlope;
     float3 N = normalize(float3(slope.x, 1, slope.y));
     float3 R = reflect(-V, N);
@@ -193,7 +216,12 @@ float4 mainPS(WaterIn input) : SV_Target0
         // Project the deviation from a flat mirror through the mirrored
         // camera. Blend back to the sky at the edge of the capture.
         float2 screen = input.pos.xy * frame.invViewportSize;
-        float3 delta = R - float3(-V.x, V.y, -V.z);
+        // The narrow reflected features need a lower frequency normal than
+        // the sun and refraction. Keep resolved ripples on close water.
+        float detail = 1.0f - smoothstep(0.008f, 0.085f, footprint);
+        float2 mirrorSlope = lerp(swellSlope * waveScale, slope, detail);
+        float3 mirrorN = normalize(float3(mirrorSlope.x, 1, mirrorSlope.y));
+        float3 delta = reflect(-V, mirrorN) - float3(-V.x, V.y, -V.z);
         float3 viewDelta = mul((float3x3)frame.view, delta * float3(1,-1,1));
         float2 focal = float2(frame.proj[0][0], frame.proj[1][1]);
         float2 ndc = screen * 2.0f - 1.0f;
@@ -201,24 +229,25 @@ float4 mainPS(WaterIn input) : SV_Target0
         float2 tap = screen + offset * (0.18f * saturate(depth * 0.8f));
         float2 edge = min(tap, 1 - tap);
         float weight = smoothstep(0, 0.025f, min(edge.x, edge.y));
-        float4 mirror = textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
-            samplers[2], saturate(tap), 0);
+        float3 down = mul((float3x3)frame.view, float3(0, -1, 0));
+        float2 dir = (down.xy * focal + ndc * down.z) * frame.viewportSize;
+        float2 stepUV = frame.invViewportSize * dir * rsqrt(max(dot(dir, dir), 1e-8f));
+        float contact = onMap ? 1.0f - smoothstep(0.5f, 2.0f, depth / max(footprint, 1e-4f)) : 0;
+        float spread = length(fwidth(tap) * frame.viewportSize);
+        float stride = min(3.0f, alpha * 0.04f * frame.viewportSize.y + 0.10f * spread);
+        float4 mirror = WaterMirror(tap, stepUV * (stride * (1.0f - contact)));
         // The clipped half-resolution mirror can miss the first strip of
         // shore, exposing sky or a more distant hillside. At grazing angles
         // a single water pixel spans many metres, so use its footprint.
         [branch]
-        if (onMap && depth < 2.0f * footprint)
+        if (contact > 0)
         {
             // Step 1.5 mirror texels into the reflection along projected
             // world down. Normalize in pixels to handle aspect and roll.
-            float3 down = mul((float3x3)frame.view, float3(0, -1, 0));
-            float2 dir = (down.xy * focal + ndc * down.z) * frame.viewportSize;
-            float2 stepUV = frame.invViewportSize * dir * rsqrt(max(dot(dir, dir), 1e-8f));
             float4 shore = textures[NonUniformResourceIndex(pcT.waterReflection)].SampleLevel(
                 samplers[2], saturate(tap + 3.0f * stepUV), 0);
             // Premultiplied "over" preserves the original tap wherever
             // the extra sample finds no geometry.
-            float contact = 1.0f - smoothstep(0.5f * footprint, 2.0f * footprint, depth);
             mirror += contact * (shore - saturate(shore.a) * mirror);
         }
         // Transparent black in uncovered texels. Linear filtering returns premultiplied RGB.
