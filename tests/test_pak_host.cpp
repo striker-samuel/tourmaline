@@ -222,8 +222,11 @@ void TestEcotopeLighting() {
 
 void TestCliParse() {
     app::ViewerOptions opts;
-    Check(ParseOk({"App", "--pak", "x.pak"}, opts) && opts.pakPath == "x.pak",
+    Check(ParseOk({"App", "--pak", "x.pak"}, opts) && opts.pakPath == "x.pak" && !opts.leanStartup,
           "cli.pak.required-value");
+    Check(ParseOk({"App", "--pak", "x.pak", "--lean"}, opts) && opts.leanStartup && !opts.capture &&
+              !opts.minimal,
+          "cli.lean");
     Check(ParseOk({"App", "--pak=y.pak", "--scene-index=3"}, opts) && opts.sceneIndex == 3,
           "cli.scene-index.equals-form");
     Check(ParseOk(
@@ -480,6 +483,42 @@ void TestPakPathResolution() {
         Check(!resolved.empty(), "pakpath.absolute-as-is");
     }
     fs::remove_all(tmp, ec);
+}
+
+void TestEntryTexturePreload() {
+    namespace fs = std::filesystem;
+    const auto path = fs::temp_directory_path() / "tourmaline_preload_entry_test.pak";
+    const auto writeCorruptPage = [&](bool scene, const std::string& name) {
+        tour::PakWriter writer;
+        if (scene)
+            writer.AddBlob(tour::PakAssetKind::Scene, "#scene", {1});
+        writer.AddBlob(tour::PakAssetKind::Texture, name, {1, 2, 3, 4});
+        auto image = writer.Finalize();
+        std::string err;
+        auto reader = tour::PakReader::Open(image, err);
+        const auto* entry = reader ? reader->Find(tour::PakAssetKind::Texture, name) : nullptr;
+        if (!entry)
+            return false;
+        image[entry->offset] ^= 1;
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
+        return out.good();
+    };
+    const auto loadEntry = [&] {
+        return app::KickPakPreload(path.string(), {}, {}, app::PakPreloadMode::EntryScene).get();
+    };
+    Check(writeCorruptPage(true, "bad.ktx2"), "preload.texture.fixture");
+    Check(app::KickPakPreload(path.string()).get().backend != nullptr, "preload.directory.lazy");
+    {
+        const auto pre = loadEntry();
+        Check(!pre.backend && !pre.image && pre.error.find("bad.ktx2") != std::string::npos,
+              "preload.entry.texture-crc");
+    }
+    Check(writeCorruptPage(false, "bad.ktx2") && loadEntry().backend, "preload.sceneless.lazy");
+    Check(writeCorruptPage(true, "old.anim") && loadEntry().backend,
+          "preload.legacy-animation.lazy");
+    std::error_code ec;
+    fs::remove(path, ec);
 }
 
 // Anim clips are raw VFS assets, not Texture-kind KTX payloads.
@@ -2185,6 +2224,7 @@ int main() {
     TestRuntime();
     TestPakPathResolution();
     TestPakCorruption();
+    TestEntryTexturePreload();
     TestAnimPakKind();
     TestDeployCheck();
     TestStaticFlagApplication();

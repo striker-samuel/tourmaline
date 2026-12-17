@@ -13,8 +13,10 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -566,39 +568,37 @@ SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device, VkSurface
 
     return details;
 }
-bool checkDeviceExtensionSupport(VkPhysicalDevice device,
-                                 const std::vector<const char*> deviceExtensions) {
-    const auto availableExtensions = smvk::detail::EnumerateVulkan<VkExtensionProperties>(
-        [device](uint32_t* count, VkExtensionProperties* data) {
-            return vkEnumerateDeviceExtensionProperties(device, nullptr, count, data);
-        },
-        "vkEnumerateDeviceExtensionProperties");
+// Keep the winning adapter's discovery results only for this initialization.
+// Required and optional features share the same extension list even on hybrid GPUs.
+struct DeviceCandidate {
+    smvk::QueueFamilyIndices queues;
+    std::vector<VkExtensionProperties> extensions;
 
-    std::set<std::string> requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
-    for (const auto& extension : availableExtensions) {
-        requiredExtensions.erase(extension.extensionName);
+    bool Has(const char* name) const {
+        return std::any_of(extensions.begin(), extensions.end(), [name](const auto& e) {
+            return std::strcmp(e.extensionName, name) == 0;
+        });
     }
 
-    return requiredExtensions.empty();
-}
-bool isDeviceSuitable(VkPhysicalDevice device,
-                      VkSurfaceKHR surface,
-                      const std::vector<const char*> deviceExtensions) {
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(device, &properties);
-    if (properties.apiVersion < VK_API_VERSION_1_3)
-        return false;
-    smvk::QueueFamilyIndices indices = findQueueFamilies(device, surface);
-    bool extensionsSupported = checkDeviceExtensionSupport(device, deviceExtensions);
-
-    bool swapChainAdequate = false;
-    if (extensionsSupported) {
-        SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device, surface);
-        swapChainAdequate =
-            !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
+    bool Probe(VkPhysicalDevice device,
+               VkSurfaceKHR surface,
+               const std::vector<const char*>& required) {
+        queues = findQueueFamilies(device, surface);
+        if (!queues.isComplete())
+            return false;
+        extensions = smvk::detail::EnumerateVulkan<VkExtensionProperties>(
+            [device](uint32_t* count, VkExtensionProperties* data) {
+                return vkEnumerateDeviceExtensionProperties(device, nullptr, count, data);
+            },
+            "vkEnumerateDeviceExtensionProperties");
+        for (const char* name : required)
+            if (!Has(name))
+                return false;
+        const auto swapChain = querySwapChainSupport(device, surface);
+        return !swapChain.formats.empty() && !swapChain.presentModes.empty();
     }
-    return indices.isComplete() && extensionsSupported && swapChainAdequate;
-}
+};
+
 VkSurfaceFormatKHR chooseSwapSurfaceFormat(
     const std::vector<VkSurfaceFormatKHR>& availableFormats) {
     for (const auto& availableFormat : availableFormats) {
@@ -2127,10 +2127,9 @@ inline void CreateShaderModuleIn(const std::vector<char>& code, VkShaderModule& 
 //     data (drivers add checks the spec doesn't) -> retried
 //     with NO initial data, never a crash and never a run
 //     without the in-process cache.
-//   - Saves: temp file + rename (no torn files), skipped when
-//     the blob is unchanged (size + hash), triggered by every
-//     >=64 compiles (abrupt-exit safety) and forced at device
-//     teardown.
+//   - Save a changed blob once at clean device teardown via temp file
+//     and rename. Serializing the whole cache during pipeline creation
+//     stalls startup and rendering even when the driver hits its cache.
 // TOURMALINE_PIPELINE_CACHE_DIR (replaces the retired TOURMALINE_
 // PIPELINE_CACHE file-path contract — that one's unset default
 // littered a pipeline_cache.bin into EVERY working dir the hosts
@@ -2156,15 +2155,12 @@ struct PipelineCachePrefixHeader {
 };
 static_assert(sizeof(PipelineCachePrefixHeader) == 48);
 constexpr uint32_t kPipelineCacheFileMagic = 0x43504D53; // "SMPC" LE
-constexpr uint32_t kPipelineCacheHeaderVersion = 1;
-constexpr size_t kPipelineCacheSaveBatch = 16;
+constexpr size_t kMaxPipelineCacheBytes = 256u << 20;
 
 VkPipelineCache g_diskPipelineCache = VK_NULL_HANDLE;
-std::mutex g_diskPipelineCacheMutex;
-bool g_diskPipelineCacheDiskEnabled = true;
-size_t g_diskPipelineCacheLastSavedSize = 0;
-uint64_t g_diskPipelineCacheLastSavedHash = 0;
-size_t g_diskPipelineCacheCompilesSinceSave = 0;
+const char* g_diskPipelineCachePath = nullptr;
+size_t g_pipelineSeedSize = 0;
+uint64_t g_pipelineSeedHash = 0;
 
 // Count successful VkPipeline creation calls, irrespective of the driver
 // cache (whose actual shader compilation/cache-hit behavior is opaque).
@@ -2247,94 +2243,87 @@ uint64_t PipelineCacheFnv1a64(const uint8_t* data, size_t size) {
 
 // Device-init hook: create the VkPipelineCache, seeded from the
 // validated disk file when possible.
-void CreateDiskPipelineCache() {
+struct PipelineCacheSeed {
+    std::vector<uint8_t> blob;
+    uint64_t hash = 0;
+};
+
+// Worker only reads disk and checks bytes. The device identity is a snapshot
+// from this launch and all Vulkan calls remain on the initialization thread.
+PipelineCacheSeed ReadPipelineCacheSeed(const char* path, const VkPhysicalDeviceProperties& props) {
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path, "rb"), &std::fclose);
+    if (!file)
+        return {};
+
+    PipelineCachePrefixHeader header{};
+    if (std::fread(&header, sizeof(header), 1, file.get()) == 1 &&
+        header.magic == kPipelineCacheFileMagic && header.dataSize > 0 &&
+        header.dataSize <= kMaxPipelineCacheBytes && header.vendorID == props.vendorID &&
+        header.deviceID == props.deviceID && header.driverVersion == props.driverVersion &&
+        header.driverABI == sizeof(void*) &&
+        std::memcmp(header.uuid, props.pipelineCacheUUID, VK_UUID_SIZE) == 0) {
+        PipelineCacheSeed seed;
+        seed.blob.resize(header.dataSize);
+        if (std::fread(seed.blob.data(), header.dataSize, 1, file.get()) == 1 &&
+            PipelineCacheFnv1a64(seed.blob.data(), seed.blob.size()) == header.dataHash) {
+            seed.hash = header.dataHash;
+            return seed;
+        }
+    }
+    fprintf(stderr, "[PipelineCache] %s stale or corrupt, starting empty\n", path);
+    return {};
+}
+
+void CreateDiskPipelineCache(const char* path, PipelineCacheSeed seed) {
     g_graphicsPipelinesCreated.store(0, std::memory_order_relaxed);
     g_computePipelinesCreated.store(0, std::memory_order_relaxed);
     PrintPipelineCreationCounts("startup");
-    const char* path = PipelineCacheFilePath();
-    g_diskPipelineCacheDiskEnabled = (path != nullptr);
-
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(physicalDevice_, &props);
+    g_diskPipelineCachePath = path;
+    g_pipelineSeedSize = seed.blob.size();
+    g_pipelineSeedHash = seed.hash;
 
     VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    std::vector<uint8_t> blob;
-    if (g_diskPipelineCacheDiskEnabled && path) {
-        // Load + validate (header, size, hash, device identity). Any
-        // mismatch (driver update, GPU swap, ABI flip, torn write)
-        // falls through to an empty cache — the driver never sees a
-        // blob it did not itself produce for this exact configuration.
-        std::FILE* f = std::fopen(path, "rb");
-        if (f) {
-            PipelineCachePrefixHeader header{};
-            bool ok = std::fread(&header, sizeof(header), 1, f) == 1 &&
-                      header.magic == kPipelineCacheFileMagic && header.dataSize > 0 &&
-                      header.dataSize <= (256u << 20);
-            if (ok) {
-                blob.resize(header.dataSize);
-                ok = std::fread(blob.data(), header.dataSize, 1, f) == 1;
-                if (ok)
-                    ok = PipelineCacheFnv1a64(blob.data(), blob.size()) == header.dataHash;
-                if (ok)
-                    ok = header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
-                         header.driverVersion == props.driverVersion &&
-                         header.driverABI == sizeof(void*) &&
-                         std::memcmp(header.uuid, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
-            }
-            std::fclose(f);
-            if (ok) {
-                ci.initialDataSize = blob.size();
-                ci.pInitialData = blob.data();
-                // Seed the skip state so the first growth-triggered save of a
-                // fully-cached run writes nothing (nothing new compiled).
-                g_diskPipelineCacheLastSavedSize = blob.size();
-                g_diskPipelineCacheLastSavedHash = PipelineCacheFnv1a64(blob.data(), blob.size());
-                fprintf(stderr, "[PipelineCache] loaded %zu bytes from %s\n", blob.size(), path);
-            } else {
-                blob.clear();
-                fprintf(stderr, "[PipelineCache] %s stale or corrupt, starting empty\n", path);
-            }
-        }
+    if (!seed.blob.empty()) {
+        ci.initialDataSize = seed.blob.size();
+        ci.pInitialData = seed.blob.data();
+        fprintf(stderr, "[PipelineCache] loaded %zu bytes from %s\n", seed.blob.size(), path);
     }
-    if (vkCreatePipelineCache(device_, &ci, nullptr, &g_diskPipelineCache) != VK_SUCCESS &&
-        ci.pInitialData != nullptr) {
-        // The driver rejected data our validation liked (it implements
-        // checks the spec does not describe): retry with no initial
-        // data — never run without the cache, never crash.
+    VkResult result = vkCreatePipelineCache(device_, &ci, nullptr, &g_diskPipelineCache);
+    if (result != VK_SUCCESS && ci.pInitialData) {
+        fprintf(stderr, "[PipelineCache] driver rejected initial data, retrying empty\n");
+        g_pipelineSeedSize = 0;
+        g_pipelineSeedHash = 0;
         ci.initialDataSize = 0;
         ci.pInitialData = nullptr;
-        if (vkCreatePipelineCache(device_, &ci, nullptr, &g_diskPipelineCache) != VK_SUCCESS) {
-            fprintf(stderr, "[PipelineCache] creation failed, running without\n");
-            g_diskPipelineCache = VK_NULL_HANDLE;
-            return;
-        }
-        fprintf(stderr, "[PipelineCache] driver rejected initial data, started empty\n");
+        result = vkCreatePipelineCache(device_, &ci, nullptr, &g_diskPipelineCache);
+    }
+    if (result != VK_SUCCESS) {
+        fprintf(stderr, "[PipelineCache] creation failed, running without\n");
+        g_diskPipelineCache = VK_NULL_HANDLE;
     }
 }
 
 // Fetch the current blob; skip the write when unchanged (size +
 // hash); temp file + rename so a crash mid-write can never tear
 // the stored file.
-void SaveDiskPipelineCache(bool force) {
-    if (g_diskPipelineCache == VK_NULL_HANDLE)
-        return;
-    const char* path = PipelineCacheFilePath();
+void SaveDiskPipelineCache() {
+    const char* path = g_diskPipelineCachePath;
     if (!path)
         return;
 
+    SMVK_PROFILE_RENDER("Pipeline_CacheSave");
     size_t size = 0;
     if (vkGetPipelineCacheData(device_, g_diskPipelineCache, &size, nullptr) != VK_SUCCESS ||
-        size == 0)
+        size == 0 || size > kMaxPipelineCacheBytes)
         return;
     std::vector<uint8_t> data(size);
     if (vkGetPipelineCacheData(device_, g_diskPipelineCache, &size, data.data()) != VK_SUCCESS ||
         size == 0)
         return;
 
-    const uint64_t hash = PipelineCacheFnv1a64(data.data(), data.size());
-    if (!force && size == g_diskPipelineCacheLastSavedSize &&
-        hash == g_diskPipelineCacheLastSavedHash)
-        return; // nothing new compiled since the last save
+    const uint64_t hash = PipelineCacheFnv1a64(data.data(), size);
+    if (size == g_pipelineSeedSize && hash == g_pipelineSeedHash)
+        return;
 
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physicalDevice_, &props);
@@ -2354,7 +2343,7 @@ void SaveDiskPipelineCache(bool force) {
     bool ok = false;
     if (std::FILE* f = std::fopen(tmpPath.string().c_str(), "wb")) {
         ok = std::fwrite(&header, sizeof(header), 1, f) == 1 &&
-             std::fwrite(data.data(), data.size(), 1, f) == 1;
+             std::fwrite(data.data(), size, 1, f) == 1;
         ok = (std::fflush(f) == 0) && ok;
         std::fclose(f);
     } else {
@@ -2374,55 +2363,22 @@ void SaveDiskPipelineCache(bool force) {
         std::filesystem::remove(tmpPath, ec);
         return;
     }
-    g_diskPipelineCacheLastSavedSize = size;
-    g_diskPipelineCacheLastSavedHash = hash;
     fprintf(stderr, "[PipelineCache] saved %zu bytes to %s\n", size, path);
 }
 
-// Teardown hook: final forced save, then destroy the cache object
-// (before vkDestroyDevice).
+// Pipeline creation has finished by the time the device is torn down.
 void DestroyDiskPipelineCache() {
     PrintPipelineCreationCounts("shutdown");
     if (g_diskPipelineCache == VK_NULL_HANDLE)
         return;
-    {
-        std::lock_guard<std::mutex> lock(g_diskPipelineCacheMutex);
-        SaveDiskPipelineCache(/*force=*/true);
-    }
+    SaveDiskPipelineCache();
     vkDestroyPipelineCache(device_, g_diskPipelineCache, nullptr);
     g_diskPipelineCache = VK_NULL_HANDLE;
-}
-
-// Compile counter (called on every cache-miss pipeline build):
-// batches of >= kPipelineCacheSaveBatch compiles trigger a save, so
-// an abrupt exit loses at most the last batch, and a traversal
-// hitch frame that mints a batch of pipelines persists them for
-// the next run immediately.
-void NotePipelineCompiled() {
-    if (g_diskPipelineCache == VK_NULL_HANDLE)
-        return;
-    // Optick: every call here is a FRESH compile (a disk-cache miss
-    // — the create calls only invoke this on the miss path), so the
-    // scope itself is the miss marker; the hitch logger's
-    // pipeline-creation frames now line up with actual create costs.
-    SMVK_PROFILE_RENDER("Pipeline_Compiled");
-    std::lock_guard<std::mutex> lock(g_diskPipelineCacheMutex);
-    if (++g_diskPipelineCacheCompilesSinceSave >= kPipelineCacheSaveBatch) {
-        g_diskPipelineCacheCompilesSinceSave = 0;
-        {
-            // The batched disk save (vkGetPipelineCacheData + file
-            // write) — the synchronous stall inside a traversal frame.
-            SMVK_PROFILE_RENDER("Pipeline_CacheSave");
-            SaveDiskPipelineCache(/*force=*/false);
-        }
-    }
 }
 
 } // namespace
 
 void static CreateGraphicsPipeline(VkGraphicsPipelineCreateInfo createInfo, VkPipeline& pipeline) {
-    // Optick: the driver compile itself (disk-cache hit or miss — the
-    // miss path additionally emits Pipeline_Compiled at NotePipelineCompiled).
     SMVK_PROFILE_RENDER("Pipeline_CreateGraphics");
     assert(!pipeline);
     if (vkCreateGraphicsPipelines(
@@ -2613,25 +2569,29 @@ bool smvk::VulkanCore::Init() {
         // first — "first suitable" would then render on the weak GPU and
         // locks out vendor features like Streamline/NGX that need the
         // dGPU). Ties keep the loader's order.
-        {
-            VkPhysicalDevice best = VK_NULL_HANDLE;
-            int bestScore = -1;
-            for (const auto& device : devices) {
-                if (!isDeviceSuitable(device, surface_, config_.deviceExtensions))
-                    continue;
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(device, &props);
-                const int score = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2
-                                  : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-                                      ? 1
-                                      : 0;
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = device;
-                }
-            }
-            physicalDevice_ = best;
+        DeviceCandidate selected;
+        int bestScore = -1;
+        physicalDevice_ = VK_NULL_HANDLE;
+        for (const auto& device : devices) {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(device, &props);
+            if (props.apiVersion < VK_API_VERSION_1_3)
+                continue;
+            const int score = (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)     ? 2
+                              : (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ? 1
+                                                                                             : 0;
+            if (score <= bestScore)
+                continue;
+            DeviceCandidate candidate;
+            if (!candidate.Probe(device, surface_, config_.deviceExtensions))
+                continue;
+            selected = std::move(candidate);
+            physicalDevice_ = device;
+            bestScore = score;
+            if (bestScore == 2)
+                break;
         }
+        indices = selected.queues;
 
         if (physicalDevice_ == VK_NULL_HANDLE) {
             throw std::runtime_error("failed to find a suitable GPU!");
@@ -2651,7 +2611,6 @@ bool smvk::VulkanCore::Init() {
 
         // Create Logical Device
         {
-            indices = findQueueFamilies(physicalDevice_, surface_);
             std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
             std::set<uint32_t> uniqueQueueFamilies = {
                 indices.graphicsFamily.value(),
@@ -2670,19 +2629,7 @@ bool smvk::VulkanCore::Init() {
             }
 
             // Check for VK_EXT_host_image_copy support
-            bool hostImageCopyAvailable = false;
-            {
-                uint32_t extCount = 0;
-                vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &extCount, nullptr);
-                std::vector<VkExtensionProperties> exts(extCount);
-                vkEnumerateDeviceExtensionProperties(
-                    physicalDevice_, nullptr, &extCount, exts.data());
-                for (auto& e : exts)
-                    if (strcmp(e.extensionName, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME) == 0) {
-                        hostImageCopyAvailable = true;
-                        break;
-                    }
-            }
+            const bool hostImageCopyAvailable = selected.Has(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
             // TOURMALINE_HOST_COPY=0: keep the extension off the device
             // entirely (uploads fall back to the transfer ring). RenderDoc's
             // support for VK_EXT_host_image_copy is incomplete and can
@@ -2710,25 +2657,7 @@ bool smvk::VulkanCore::Init() {
             // and meshShader features are supported, the extension is enabled
             // and the features chained below; otherwise the engine keeps the
             // compute+indexed CPU-fallback path.
-            bool meshExtPresent = false;
-            {
-                uint32_t extCount = 0;
-                if (vkEnumerateDeviceExtensionProperties(
-                        physicalDevice_, nullptr, &extCount, nullptr) == VK_SUCCESS &&
-                    extCount != 0) {
-                    std::vector<VkExtensionProperties> exts(extCount);
-                    if (vkEnumerateDeviceExtensionProperties(
-                            physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
-                        for (const auto& e : exts) {
-                            if (std::strcmp(e.extensionName, VK_EXT_MESH_SHADER_EXTENSION_NAME) ==
-                                0) {
-                                meshExtPresent = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            const bool meshExtPresent = selected.Has(VK_EXT_MESH_SHADER_EXTENSION_NAME);
             const bool meshKilled = MeshKilledByEnv();
             bool enableMeshShader = false;
             VkPhysicalDeviceMeshShaderFeaturesEXT deviceMeshFeatures{};
@@ -2779,19 +2708,9 @@ bool smvk::VulkanCore::Init() {
             VkPhysicalDeviceOpacityMicromapFeaturesEXT ommFeatures{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
             {
-                uint32_t extCount = 0;
-                vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &extCount, nullptr);
-                std::vector<VkExtensionProperties> exts(extCount);
-                vkEnumerateDeviceExtensionProperties(
-                    physicalDevice_, nullptr, &extCount, exts.data());
-                auto has = [&](const char* name) {
-                    return std::any_of(exts.begin(), exts.end(), [name](const auto& e) {
-                        return std::strcmp(e.extensionName, name) == 0;
-                    });
-                };
-                if (has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
-                    has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
-                    has(VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
+                if (selected.Has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+                    selected.Has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+                    selected.Has(VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
                     VkPhysicalDeviceAccelerationStructureFeaturesKHR queriedAs{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
                     VkPhysicalDeviceRayQueryFeaturesKHR queriedRay{
@@ -2807,7 +2726,7 @@ bool smvk::VulkanCore::Init() {
                     rtRayFeatures.rayQuery = VK_TRUE;
                     // Optional on top of ray query. The 2-state OMM
                     // path needs subdivision level >=2.
-                    if (has(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME)) {
+                    if (selected.Has(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME)) {
                         VkPhysicalDeviceOpacityMicromapFeaturesEXT queriedOmm{
                             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
                         VkPhysicalDeviceFeatures2 queried{
@@ -2915,22 +2834,8 @@ bool smvk::VulkanCore::Init() {
             // shader's own MESH_PRIMITIVES_GENERATED_EXT is separate.
             bool enablePrimitivesGenQuery = false;
             {
-                uint32_t pgqCount = 0;
-                vkEnumerateDeviceExtensionProperties(physicalDevice_, nullptr, &pgqCount, nullptr);
-                std::vector<VkExtensionProperties> pgqExts(pgqCount);
-                vkEnumerateDeviceExtensionProperties(
-                    physicalDevice_, nullptr, &pgqCount, pgqExts.data());
-                const bool pgqPresent =
-                    std::any_of(pgqExts.begin(), pgqExts.end(), [](const auto& e) {
-                        return std::strcmp(e.extensionName,
-                                           VK_EXT_PRIMITIVES_GENERATED_QUERY_EXTENSION_NAME) == 0;
-                    });
-                const bool transformFeedbackPresent =
-                    std::any_of(pgqExts.begin(), pgqExts.end(), [](const auto& e) {
-                        return std::strcmp(e.extensionName,
-                                           VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME) == 0;
-                    });
-                if (pgqPresent && transformFeedbackPresent) {
+                if (selected.Has(VK_EXT_PRIMITIVES_GENERATED_QUERY_EXTENSION_NAME) &&
+                    selected.Has(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME)) {
                     VkPhysicalDevicePrimitivesGeneratedQueryFeaturesEXT supportedPgq{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVES_GENERATED_QUERY_FEATURES_EXT,
                         nullptr};
@@ -3024,7 +2929,7 @@ bool smvk::VulkanCore::Init() {
             // strictly optional — enables sl.common's VkNvLowLatency2 init
             // ("Failed to init VkNvLowLatency2: 2" when absent) and the PCL
             // marker timings. Probed, never required: non-NVIDIA devices
-            // simply skip it (isDeviceSuitable above only gates the required
+            // simply skip it (adapter selection only gates the required
             // config_.deviceExtensions list). No feature struct exists for
             // this extension. Vulkan 1.2+ supplies timeline semaphores, and
             // we also need the present-ID dependency below.
@@ -3041,37 +2946,19 @@ bool smvk::VulkanCore::Init() {
             VkPhysicalDevicePresentIdFeaturesKHR presentId{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
             {
-                uint32_t extCount = 0;
-                if (vkEnumerateDeviceExtensionProperties(
-                        physicalDevice_, nullptr, &extCount, nullptr) == VK_SUCCESS &&
-                    extCount != 0) {
-                    std::vector<VkExtensionProperties> exts(extCount);
-                    if (vkEnumerateDeviceExtensionProperties(
-                            physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
-                        bool hasLatency = false, hasPresentId = false;
-                        for (const auto& e : exts) {
-                            hasLatency |= std::strcmp(e.extensionName,
-                                                      VK_NV_LOW_LATENCY_2_EXTENSION_NAME) == 0;
-                            hasPresentId |=
-                                std::strcmp(e.extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME) == 0;
-                        }
-                        if (hasLatency && hasPresentId) {
-                            VkPhysicalDeviceFeatures2 query{
-                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &presentId};
-                            vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
-                            enableLowLatency2 = presentId.presentId == VK_TRUE;
-                        }
-                    }
+                // Reflex/PCL is the only consumer of present ID. Skip its feature
+                // query as well as enabling the extensions when Streamline is off.
+                const bool streamline = DlssAvailable();
+                if (streamline && selected.Has(VK_NV_LOW_LATENCY_2_EXTENSION_NAME) &&
+                    selected.Has(VK_KHR_PRESENT_ID_EXTENSION_NAME)) {
+                    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                                    &presentId};
+                    vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
+                    enableLowLatency2 = presentId.presentId == VK_TRUE;
                 }
-                // DlssStartup() ran before any Vulkan object exists (the
-                // interposer bootstrap above), so its result is authoritative
-                // here: no Streamline -> no low-latency extension either.
-                if (enableLowLatency2 && !DlssAvailable()) {
-                    enableLowLatency2 = false;
+                if (!streamline) {
                     std::fprintf(stderr,
-                                 "[Vulkan] VK_NV_low_latency2 supported"
-                                 " - NOT enabling (Streamline not loaded; Reflex/PCL"
-                                 " has no driver here)\n");
+                                 "[Vulkan] VK_NV_low_latency2 off (Streamline not loaded)\n");
                 } else {
                     std::fprintf(stderr,
                                  "[Vulkan] VK_NV_low_latency2 %s\n",
@@ -3090,24 +2977,7 @@ bool smvk::VulkanCore::Init() {
             VkPhysicalDeviceFaultFeaturesEXT faultFeatures{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, nullptr, VK_FALSE};
             {
-                bool extPresent = false;
-                uint32_t extCount = 0;
-                if (vkEnumerateDeviceExtensionProperties(
-                        physicalDevice_, nullptr, &extCount, nullptr) == VK_SUCCESS &&
-                    extCount != 0) {
-                    std::vector<VkExtensionProperties> exts(extCount);
-                    if (vkEnumerateDeviceExtensionProperties(
-                            physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
-                        for (const auto& e : exts) {
-                            if (std::strcmp(e.extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) ==
-                                0) {
-                                extPresent = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-                if (extPresent) {
+                if (selected.Has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
                     VkPhysicalDeviceFaultFeaturesEXT supportedFault{
                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, nullptr};
                     VkPhysicalDeviceFeatures2 supported2{
@@ -3144,29 +3014,13 @@ bool smvk::VulkanCore::Init() {
             // .nvdbg files on crash; nothing here calls
             // GFSDK_Aftermath_EnableGpuCrashDumps, so the Monitor's settings
             // stay authoritative for dump writing.
-            bool enableDiagnosticsConfig = false;
+            const bool enableDiagnosticsConfig =
+                AftermathShaderDebugTablesEnabled() &&
+                selected.Has(VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME);
             VkDeviceDiagnosticsConfigCreateInfoNV diagnosticsConfigInfo{
                 VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV,
                 nullptr,
                 VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_SHADER_DEBUG_INFO_BIT_NV};
-            if (AftermathShaderDebugTablesEnabled()) {
-                uint32_t extCount = 0;
-                if (vkEnumerateDeviceExtensionProperties(
-                        physicalDevice_, nullptr, &extCount, nullptr) == VK_SUCCESS &&
-                    extCount != 0) {
-                    std::vector<VkExtensionProperties> exts(extCount);
-                    if (vkEnumerateDeviceExtensionProperties(
-                            physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
-                        for (const auto& e : exts) {
-                            if (std::strcmp(e.extensionName,
-                                            VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME) == 0) {
-                                enableDiagnosticsConfig = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
             std::fprintf(stderr,
                          "[Vulkan] VK_NV_device_diagnostics_config %s\n",
                          enableDiagnosticsConfig ? "supported - enabling (Aftermath shader debug "
@@ -3212,25 +3066,7 @@ bool smvk::VulkanCore::Init() {
             // exact pass executing at the fault. Valid to query on a lost
             // device (that is the extension's whole purpose). NVIDIA exposes it;
             // probed, never required.
-            bool enableDiagCheckpoints = false;
-            {
-                uint32_t extCount = 0;
-                if (vkEnumerateDeviceExtensionProperties(
-                        physicalDevice_, nullptr, &extCount, nullptr) == VK_SUCCESS &&
-                    extCount != 0) {
-                    std::vector<VkExtensionProperties> exts(extCount);
-                    if (vkEnumerateDeviceExtensionProperties(
-                            physicalDevice_, nullptr, &extCount, exts.data()) == VK_SUCCESS) {
-                        for (const auto& e : exts) {
-                            if (std::strcmp(e.extensionName,
-                                            "VK_NV_device_diagnostic_checkpoints") == 0) {
-                                enableDiagCheckpoints = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            const bool enableDiagCheckpoints = selected.Has("VK_NV_device_diagnostic_checkpoints");
             if (enableDiagCheckpoints)
                 enabledExtensions.push_back("VK_NV_device_diagnostic_checkpoints");
             std::fprintf(stderr,
@@ -3257,6 +3093,17 @@ bool smvk::VulkanCore::Init() {
                 diagnosticsConfigInfo.pNext = createInfo.pNext; // = &feats2 (+faultFeatures)
                 createInfo.pNext = &diagnosticsConfigInfo;
             }
+
+            // Overlap disk I/O and hashing with driver setup. A disabled cache
+            // never resolves a directory or launches a worker.
+            const char* cachePath =
+                config_.useDiskPipelineCache ? PipelineCacheFilePath() : nullptr;
+            std::future<PipelineCacheSeed> seed;
+            if (cachePath)
+                seed = std::async(std::launch::async | std::launch::deferred,
+                                  ReadPipelineCacheSeed,
+                                  cachePath,
+                                  vkPhysicalDeviceProperties2_.properties);
 
             const VkResult deviceResult =
                 vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
@@ -3355,23 +3202,19 @@ bool smvk::VulkanCore::Init() {
             // Disk pipeline cache (see the CreateDiskPipelineCache block):
             // created right after the device so every pipeline below compiles
             // through it.
-            CreateDiskPipelineCache();
+            CreateDiskPipelineCache(cachePath, seed.valid() ? seed.get() : PipelineCacheSeed{});
         }
 
-        QueueFamilyIndices indices = findQueueFamilies(physicalDevice_, surface_);
         vkGetDeviceQueue(device_, indices.presentFamily.value(), 0, &presentQueue_);
         vkGetDeviceQueue(device_, indices.graphicsFamily.value(), 0, &graphicsQueue_);
-        {
-            QueueFamilyIndices q2 = findQueueFamilies(physicalDevice_, surface_);
-            if (q2.transferFamily)
-                vkGetDeviceQueue(device_, q2.transferFamily.value(), 0, &transferQueue_);
-            else
-                transferQueue_ = graphicsQueue_;
-            if (q2.computeFamily)
-                vkGetDeviceQueue(device_, q2.computeFamily.value(), 0, &computeQueue_);
-            else
-                computeQueue_ = graphicsQueue_;
-        }
+        if (indices.transferFamily)
+            vkGetDeviceQueue(device_, indices.transferFamily.value(), 0, &transferQueue_);
+        else
+            transferQueue_ = graphicsQueue_;
+        if (indices.computeFamily)
+            vkGetDeviceQueue(device_, indices.computeFamily.value(), 0, &computeQueue_);
+        else
+            computeQueue_ = graphicsQueue_;
 
         // Optick GPU timelines need the device + graphics queue + volk dispatch.
         tour::profiler::InitBackendGpuTimelinesImpl();
@@ -3417,8 +3260,7 @@ inline smvk::VulkanCore::~VulkanCore() {
         debugMessenger_ = VK_NULL_HANDLE;
     }
     if (device_ != VK_NULL_HANDLE) {
-        // Disk pipeline cache: final forced save before the device dies
-        // (the blob is only complete now; also destroys the cache object).
+        // Persist changes once, before destroying the device.
         DestroyDiskPipelineCache();
         if (vkDestroyDevice)
             vkDestroyDevice(device_, nullptr);
@@ -12887,10 +12729,6 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::GetRenderPipelin
 
     auto [it, inserted] = pipelines_.emplace(std::move(key), bundle);
 
-    // Disk pipeline cache: a fresh compile happened — count it toward
-    // the next batched save (see NotePipelineCompiled).
-    NotePipelineCompiled();
-
     return it->second;
 }
 void smvk::detail::vulkan::VulkanPipelineCache::Clear() {
@@ -12968,8 +12806,6 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::GetComputePipeli
         return it->second;
     PipelineBundle bundle = BuildComputePipeline(program);
     computePipelines_.emplace(std::move(key), bundle);
-    // Disk pipeline cache: a fresh compile happened (see NotePipelineCompiled).
-    NotePipelineCompiled();
     return bundle;
 }
 
@@ -13306,7 +13142,7 @@ void tour::App::ReleasePlatform() {
 bool tour::App::InitializeGraphicsCore() {
     if (g_platformOwner.load() != this || !window || m_context)
         return false;
-    m_context = tour::MakeProcess<ResourceManager>(window);
+    m_context = tour::MakeProcess<ResourceManager>(window, diskPipelineCacheEnabled_);
     m_swapchain = tour::MakeProcess<Swapchain>(*m_context, window);
 
     m_rendergraph = tour::MakeProcess<RenderGraph>(*m_context);

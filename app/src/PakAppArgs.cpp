@@ -33,7 +33,7 @@ void PrintUsage(const char* prog) {
         << "  [--minimal] [--filter-only] [--with <csv>] [--without <csv>]\n"
         << "  [--bench <frames>] [--bench_move <m/s>] [--bench_turn <deg/s>] [--present "
            "<fifo|mailbox|immediate>] [--vsync on|off] [--vrr] [--max-fps N] [--disable_control] "
-           "[--no-dlss]\n"
+           "[--no-dlss] [--lean]\n"
         << "  [--geometry-budget-mb N] [--texture-budget-mb N]\n"
         << "  [--mem-frame-mb N] [--mem-process-mb N] [--mem-transient-mb N]\n"
         << "  [--capture] [--use_optick] [--use_optick_gpu] [--no-vfs]\n"
@@ -78,6 +78,7 @@ void PrintUsage(const char* prog) {
         << "  [--snapshot-format png|raw] (default png; raw writes RGBA8 + JSON sidecar)\n"
         << "  --no-dlss keeps the Streamline interposer out of the Vulkan chain\n"
         << "  (RenderDoc captures crash through the SL layer + NGX cubins)\n"
+        << "  --lean skips Streamline (DLSS/Reflex) and disk pipeline cache I/O\n"
         << "  --capture is the one-flag RenderDoc launch config: --no-dlss plus\n"
         << "  low latency (Reflex/PCL, rides the Streamline gate) plus Optick off\n"
         << "  (wins over --use_optick[_gpu]; TOURMALINE_CAPTURE env is the\n"
@@ -406,6 +407,8 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             opts.useOptickGpu = true;
         } else if (std::strcmp(a, "--no-dlss") == 0 || std::strcmp(a, "--no_dlss") == 0) {
             opts.noDlss = true;
+        } else if (std::strcmp(a, "--lean") == 0) {
+            opts.leanStartup = true;
         } else if (std::strcmp(a, "--capture") == 0) {
             opts.capture = true;
         } else if (std::strcmp(a, "--no-vfs") == 0 || std::strcmp(a, "--no_vfs") == 0) {

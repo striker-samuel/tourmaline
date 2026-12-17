@@ -65,6 +65,28 @@ python tools/perf_harness.py compare --baseline out/perf/base/result.json --cand
 
 Comparison returns exit code 2 if median frame time regressed more than 5% (or the provided threshold); mismatched frame budgets, scenario IDs, scene inputs, pins, and app arguments fail closed. The statistic is the median of the per-run **average frame times**, not per-frame GPU durations. To use `compare` for A/B code changes, keep the workload configuration identical. For regression tests on CI without a GPU run `python -m unittest discover -s tools/tests`.
 
+## Faster development launches
+
+Use `--lean` with App or Benchmark, or set `TOURMALINE_LEAN=1` for pak hosts.
+This skips NVIDIA Streamline initialization (including DLSS and Reflex) and all
+disk pipeline cache reads and writes, even with a custom cache directory.
+The in-memory Vulkan pipeline cache, adapter capability checks, asset CRCs
+and normal render passes remain active. A cold driver may spend more time
+creating pipelines on first use. Exported benchmark scenarios record the flag.
+
+For Streamline-free launches that still reuse the disk cache, use `--no-dlss`.
+To keep DLSS available and skip only the disk cache, set
+`TOURMALINE_PIPELINE_CACHE_DIR=off`. Normal startup validates the cache while
+creating the device. Changes are saved once on clean device teardown.
+A forced exit loses cache additions from that session.
+
+Measure startup separately from the benchmark's steady-state frame times.
+Set `TOURMALINE_HITCH_LOG=0.1` and time from before process creation through
+the first `[HostHitch] f1 ` line on stderr. The line follows the first host
+present call. It does not measure display scanout. Use the same pak, camera,
+render settings and cache seed across repeated launches. Report warm and cold
+cache runs separately.
+
 ## Warm runs (priming)
 
 The first invocation after any shader or pipeline change pays **pipeline compilation** and first-use driver caches inside its measured frames — observed as 6.2 ms vs 1.6 ms medians on otherwise identical content. Bench mode therefore runs one **unmeasured priming invocation per distinct environment** before the measured repeats (a 12-frame run: enough for every pass to execute and compile, cheap enough to discard; see `PRIMING_BENCH_FRAMES`). Priming entries land in `result.json` under `"priming"` with their own logs (`warmup-*.log`) and are **never summarized**; a failed priming run fails the whole bench (the measured runs never start). The disk pipeline-cache save happens at process shutdown, outside the measured window.

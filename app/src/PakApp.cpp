@@ -340,8 +340,11 @@ int RunPakApp(PakAppConfig cfg) {
             }
         }
         auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
-        for (const std::string& pak : pakPaths)
-            futures->push_back(KickPakPreload(pak));
+        for (size_t i = 0; i < pakPaths.size(); ++i) {
+            const auto mode =
+                i == entryPakIndex ? PakPreloadMode::EntryScene : PakPreloadMode::DirectoryOnly;
+            futures->push_back(KickPakPreload(pakPaths[i], {}, {}, mode));
+        }
         projectFutures = std::move(futures);
         std::cerr << "[App] project '" << cfg.cli.project << "': " << manifest.paks.size()
                   << " pak(s), entry '" << manifest.entryPak << "' scene '" << entrySceneName
@@ -402,7 +405,12 @@ int RunPakApp(PakAppConfig cfg) {
             }
             auto futures = std::make_shared<std::vector<std::future<PakPreload>>>();
             for (const std::string& pak : launchPaks)
-                futures->push_back(KickPakPreload(pak));
+                futures->push_back(KickPakPreload(pak,
+                                                  {},
+                                                  {},
+                                                  launchPaks.size() == 1
+                                                      ? PakPreloadMode::EntryScene
+                                                      : PakPreloadMode::DirectoryOnly));
             projectFutures = std::move(futures);
             std::cerr << "[App] multi-pak discovery: " << launchPaks.size()
                       << " pak(s), entry scene "
@@ -435,8 +443,8 @@ int RunPakApp(PakAppConfig cfg) {
                 std::cerr << "[App] the content session failed: " << dErr << "\n";
                 return EXIT_FAILURE;
             }
-            preloadFuture =
-                std::make_shared<std::future<PakPreload>>(KickPakPreload(launchPaks.back()));
+            preloadFuture = std::make_shared<std::future<PakPreload>>(
+                KickPakPreload(launchPaks.back(), {}, {}, PakPreloadMode::EntryScene));
             std::cerr << "Scene: pak '" << cfg.cli.pakPath << "' (id '" << sceneId << "', index "
                       << cfg.cli.sceneIndex << ")\n";
         }
@@ -549,7 +557,10 @@ int RunPakApp(PakAppConfig cfg) {
             benchmarkHostArgs.emplace_back("--filter-only");
         if (cfg.cli.noVfs)
             benchmarkHostArgs.emplace_back("--no-vfs");
-        if (cfg.cli.noDlss)
+        const bool leanStartup = cfg.cli.leanStartup || cfg.run.leanStartup;
+        if (leanStartup)
+            benchmarkHostArgs.emplace_back("--lean");
+        else if (cfg.cli.noDlss)
             benchmarkHostArgs.emplace_back("--no-dlss");
         renderer.SetBenchmarkAppArgs(std::move(benchmarkHostArgs));
         // --no-vfs: mute the loose VFS discovery mounts (project root +
@@ -839,7 +850,7 @@ int RunPakApp(PakAppConfig cfg) {
         // TOURMALINE_ALIASING env pin (see smvk::SetTargetHeapAliasing).
         if (memoryAliasing.has_value())
             smvk::SetTargetHeapAliasing(*memoryAliasing);
-        // --no-dlss / --capture (the latter implies the former): suppress the
+        // --no-dlss, --lean and --capture all suppress the
         // Streamline load BEFORE the app runs (App::Initialize consults the
         // flag before DlssStartup / pointing volk at the interposer — after
         // that the decision is locked in) and force the mode off so no feature
@@ -849,11 +860,13 @@ int RunPakApp(PakAppConfig cfg) {
         // (VulkanCore gates it on DlssAvailable()) and the PCL marker entry
         // points are silent no-ops without the interposer — no interposer,
         // no low-latency queue state, no markers.
-        if (cfg.cli.noDlss || cfg.cli.capture) {
+        if (cfg.cli.noDlss || cfg.cli.capture || leanStartup) {
             smvk::DlssSetStartupEnabled(false);
             renderer.SetDlssMode(smvk::DlssMode::Off);
             std::cerr << "[DLSS] disabled ("
-                      << (cfg.cli.capture ? "--capture implies it" : "--no-dlss")
+                      << (leanStartup       ? "lean startup"
+                          : cfg.cli.capture ? "--capture implies it"
+                                            : "--no-dlss")
                       << "): Streamline interposer not loaded\n";
         }
         // --capture: the one flag for the full RenderDoc launch configuration.
@@ -971,6 +984,10 @@ int RunPakApp(PakAppConfig cfg) {
         int benchFrames = cfg.cli.benchFrames;
         app.SetHitchLogMs(cfg.run.hitchLogMs);
         app.SetBenchmarkHidden(cfg.run.benchHidden);
+        if (leanStartup) {
+            app.SetDiskPipelineCacheEnabled(false);
+            std::cerr << "[PipelineCache] lean startup, memory only\n";
+        }
         if (benchFrames > 0) {
             app.SetFrameBudget(benchFrames);
             // Bench forces vsync off (uncapped immediate present): FIFO paces

@@ -270,6 +270,7 @@ struct RunConfig {
     int audit = -1;
     std::optional<std::string> debugView;
     float hitchLogMs = 0.0f;  // 0 = off
+    bool leanStartup = false; // Pak host skips Streamline and disk pipeline cache I/O
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool materialCensus = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)

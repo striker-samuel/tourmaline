@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// Background pak preload: file read + whole-image CRC (LZ4 entries
-// decompress lazily at first use inside the reader), kicked BEFORE the
-// renderer starts Vulkan so it overlaps instance/device/swapchain init
-// and shader loading. App-host logic.
+// Overlap pak mapping, directory checks and entry scene texture fetches
+// with Vulkan initialization. Each page is verified on first use.
 
 #include "PakPreload.h"
 
@@ -12,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 #include <Engine/Profile/profile.h>
 
@@ -78,8 +77,9 @@ std::string ResolvePakOpenPath(const std::string& scenePak) {
 
 std::future<PakPreload> KickPakPreload(const std::string& pakPath,
                                        glm::vec3 cameraPos,
-                                       glm::vec3 viewDir) {
-    return std::async(std::launch::async, [pakPath, cameraPos, viewDir]() {
+                                       glm::vec3 viewDir,
+                                       PakPreloadMode mode) {
+    return std::async(std::launch::async, [pakPath, cameraPos, viewDir, mode]() {
         // Optick: the async preload thread's own scope (auto-registered
         // by Optick on its first event — a transient std::async thread,
         // named only by its events). Startup latency work, not steady
@@ -111,15 +111,8 @@ std::future<PakPreload> KickPakPreload(const std::string& pakPath,
             SMVK_PROFILE_TAG("imageMB", p.image->size() / (1024 * 1024));
         }
         const auto t1 = std::chrono::steady_clock::now();
-        // ONE open covers everything: PakBackend::Open parses + verifies
-        // the CRC (chunk-parallel on big images). LZ4 entries decompress
-        // LAZILY at first use inside the reader, so the open here is
-        // parse + CRC only — the decompression cost lands on the scenes
-        // actually loaded, not the whole archive. Its Reader() serves
-        // scene discovery + the cluster load; the old path opened the
-        // reader twice (double CRC + double decompress).
+        // Open verifies the directory. Retain the same reader through scene load.
         {
-            // Stage 2: parse + CRC verification (CPU, chunk-parallel).
             SMVK_PROFILE_IO("PakPreload_Open");
             std::string pakErr;
             p.backend = tour::PakBackend::Open(p.image, p.scenePak, pakErr);
@@ -134,6 +127,30 @@ std::future<PakPreload> KickPakPreload(const std::string& pakPath,
                       << std::chrono::duration<double>(t2 - t1).count()
                       << "s): " << p.backend->Reader().EntryCount() << " entries, "
                       << p.image->size() / (1024 * 1024) << " MB\n";
+        }
+        if (mode == PakPreloadMode::EntryScene &&
+            !p.backend->Reader().BlobsOfKind(tour::PakAssetKind::Scene).empty()) {
+            SMVK_PROFILE_IO("PakPreload_EntryTextures");
+            // DeserializeCluster fetches Texture pages for both GI and material
+            // textures. Populate the reader's verified spans now, on this worker.
+            // Legacy animation envelopes and all other page kinds stay lazy.
+            const auto start = std::chrono::steady_clock::now();
+            const auto& reader = p.backend->Reader();
+            try {
+                for (const auto* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
+                    if (!e->path.ends_with(".anim"))
+                        (void)reader.Payload(*e);
+                }
+            } catch (const std::runtime_error& ex) {
+                p.error = "entry texture preload failed: " + std::string(ex.what());
+                p.backend.reset();
+                p.image.reset();
+                return p;
+            }
+            std::cerr
+                << "[App] entry textures ready in "
+                << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+                << "s\n";
         }
         return p;
     });

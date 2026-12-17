@@ -153,6 +153,10 @@ class App {
     void SetBenchmarkHidden(bool hidden) {
         benchHidden_ = hidden;
     }
+    // Set before graphics initialization. The in-memory cache stays enabled.
+    void SetDiskPipelineCacheEnabled(bool enabled) {
+        diskPipelineCacheEnabled_ = enabled;
+    }
     void SetHitchLogMs(float ms) {
         m_hitchLogMs = ms;
     }
@@ -334,6 +338,7 @@ class App {
     bool windowShouldClose_ = false;
     bool relativeMouseMode_ = false;
     bool benchHidden_ = false;
+    bool diskPipelineCacheEnabled_ = true;
     bool fullscreenRequested_ = false; // SDL_WINDOW_FULLSCREEN at window creation
     int frameBudget_ = 0;              // benchmark frame budget (0 = interactive)
     int benchFrames_ = 0;              // measured frames (post warmup)

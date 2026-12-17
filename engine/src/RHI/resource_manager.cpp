@@ -38,7 +38,8 @@ bool DebugImageDumpArmed() {
 struct ResourceManager::Impl {
     std::atomic<uint64_t> textureBindingRevision{1};
     VulkanResourceManager vulkan;
-    Impl(SDL_Window* w) : vulkan({}, w) {}
+    Impl(SDL_Window* w, bool useDiskPipelineCache)
+        : vulkan({.useDiskPipelineCache = useDiskPipelineCache}, w) {}
     VulkanResourceManager* getVulkan() {
         return &vulkan;
     }
@@ -75,7 +76,8 @@ static VkAccessFlags2 toVkAccess(AccessFlags access) {
     return static_cast<VkAccessFlags2>(static_cast<uint32_t>(access));
 }
 
-ResourceManager::ResourceManager(SDL_Window* window) : impl_(std::make_unique<Impl>(window)) {}
+ResourceManager::ResourceManager(SDL_Window* window, bool useDiskPipelineCache)
+    : impl_(std::make_unique<Impl>(window, useDiskPipelineCache)) {}
 ResourceManager::~ResourceManager() = default;
 ResourceManager::ResourceManager(ResourceManager&&) noexcept = default;
 ResourceManager& ResourceManager::operator=(ResourceManager&&) noexcept = default;

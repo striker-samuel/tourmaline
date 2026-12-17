@@ -40,8 +40,13 @@ struct PakPreload {
 // then CWD-relative, then exe-relative. Empty when nothing exists.
 std::string ResolvePakOpenPath(const std::string& scenePak);
 
+// Only a known entry pak will feed DeserializeCluster. Keep discovery,
+// support paks and arbitrary project reads lazy.
+enum class PakPreloadMode { DirectoryOnly, EntryScene };
+
 std::future<PakPreload> KickPakPreload(const std::string& pakPath,
                                        glm::vec3 cameraPos = {},
-                                       glm::vec3 viewDir = {});
+                                       glm::vec3 viewDir = {},
+                                       PakPreloadMode mode = PakPreloadMode::DirectoryOnly);
 
 } // namespace app

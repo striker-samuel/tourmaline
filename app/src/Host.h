@@ -26,7 +26,7 @@
 //   [--minimal] [--filter-only] [--with <csv>] [--without <csv>]
 //   [--bench <frames>] [--bench_move <m/s>] [--bench_turn <deg/s>] [--present
 //   <fifo|mailbox|immediate>] [--vsync on|off] [--vrr] [--max-fps N]
-//   [--disable_control] [--no-dlss] [--capture] [--use_optick] [--use_optick_gpu]
+//   [--disable_control] [--no-dlss] [--lean] [--capture] [--use_optick] [--use_optick_gpu]
 
 #include <functional>
 #include <memory>
@@ -115,6 +115,7 @@ struct ViewerOptions {
     bool useOptick = false;
     bool useOptickGpu = false;
     bool noDlss = false;
+    bool leanStartup = false; // --lean skips Streamline and the disk pipeline cache
     // --capture: the one-flag RenderDoc launch configuration. Implies
     // --no-dlss (Streamline out of the Vulkan call chain — low latency /
     // Reflex / PCL ride that gate: VK_NV_low_latency2 is enabled only

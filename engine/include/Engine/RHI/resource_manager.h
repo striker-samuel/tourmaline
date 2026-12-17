@@ -80,7 +80,7 @@ class ResourceManager {
     // CreateVulkanCoreWithWindow, which asserts it). Offscreen hosts pass a
     // HIDDEN window (the retirement fuzzer does); true headless would need
     // the core surgery in findQueueFamilies/isDeviceSuitable.
-    explicit ResourceManager(SDL_Window* window = nullptr);
+    explicit ResourceManager(SDL_Window* window = nullptr, bool useDiskPipelineCache = true);
     ~ResourceManager();
 
     ResourceManager(const ResourceManager&) = delete;

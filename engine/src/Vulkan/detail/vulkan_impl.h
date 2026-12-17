@@ -282,6 +282,7 @@ struct VulkanCore {
 
     struct CoreConfiguration {
         VulkanVersion version_ = VK_1_3;
+        bool useDiskPipelineCache = true;
         const std::vector<const char*> validationLayers = {
             "VK_LAYER_KHRONOS_validation",
         };
