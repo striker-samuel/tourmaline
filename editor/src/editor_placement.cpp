@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -256,7 +257,7 @@ std::string SerializeNode(const PNode& n) {
         if (!a.is(dg::kAttrStorable) || a.type == dg::AttrType::String)
             continue;
         if (a.type == dg::AttrType::Double) {
-            const float v = (a.slot < n.f.size()) ? n.f[a.slot] : 0.0f;
+            const float v = (a.slot < n.f.size()) ? n.f[a.slot] : float(a.defDouble);
             o += " " + std::string(a.longName) + "=" + FStr(v);
         } else {
             const int v = (a.slot < n.i.size()) ? n.i[a.slot] : 0;
@@ -271,7 +272,9 @@ std::string SerializeNode(const PNode& n) {
     }
     return o;
 }
-bool ParseNode(const std::string& val, PNode& out) {
+bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
+    if (repaired)
+        repaired->clear();
     out.f.clear();
     out.i.clear();
     out.s.clear();
@@ -304,39 +307,7 @@ bool ParseNode(const std::string& val, PNode& out) {
         if (!kind)
             return false;
         out.kind = *kind;
-        // Schema defaults first (same fill as DefaultParams), then the
-        // named overrides below.
-        {
-            const dg::NodeType* t = PlacementType(out.kind);
-            uint32_t nd = 0, ni = 0, ns = 0;
-            for (const dg::AttributeDef& a : t->attrs) {
-                if (!a.is(dg::kAttrStorable))
-                    continue;
-                switch (a.type) {
-                case dg::AttrType::Double:
-                    if (out.f.size() <= a.slot)
-                        out.f.resize(a.slot + 1, 0.0f);
-                    out.f[a.slot] = float(a.defDouble);
-                    nd = std::max(nd, a.slot + 1);
-                    break;
-                case dg::AttrType::Int:
-                    if (out.i.size() <= a.slot)
-                        out.i.resize(a.slot + 1, 0);
-                    out.i[a.slot] = int(a.defInt);
-                    ni = std::max(ni, a.slot + 1);
-                    break;
-                case dg::AttrType::String:
-                    if (out.s.size() <= a.slot)
-                        out.s.resize(a.slot + 1);
-                    out.s[a.slot] = a.defString;
-                    ns = std::max(ns, a.slot + 1);
-                    break;
-                }
-            }
-            out.f.resize(nd);
-            out.i.resize(ni);
-            out.s.resize(ns);
-        }
+        DefaultParams(out);
         // Numeric/typed overrides: "<attr>=<value>" tokens.
         auto applyAttr = [&](const std::string& tok) {
             const size_t eq = tok.find('=');
@@ -350,7 +321,22 @@ bool ParseNode(const std::string& val, PNode& out) {
                 return; // unknown attr: forward-compat skip
             switch (a->type) {
             case dg::AttrType::Double:
-                SetAttr(out, name.c_str(), StrF(value, 0.0));
+                if (t->knobs.empty()) {
+                    SetAttr(out, name.c_str(), StrF(value, 0.0));
+                } else {
+                    // Reject trailing junk as well as overflows. Keep the
+                    // invalid marker until both input formats are validated.
+                    float parsed = std::numeric_limits<float>::quiet_NaN();
+                    try {
+                        size_t consumed = 0;
+                        const float v = std::stof(value, &consumed);
+                        if (consumed == value.size())
+                            parsed = v;
+                    } catch (const std::exception&) {
+                        // Handled by the same component check below.
+                    }
+                    SetAttr(out, name.c_str(), parsed);
+                }
                 break;
             case dg::AttrType::Int:
                 SetAttrI(out, name.c_str(), StrI(value, 0));
@@ -371,7 +357,7 @@ bool ParseNode(const std::string& val, PNode& out) {
         for (size_t k = 1; k < parts.size(); ++k)
             if (!parts[k].empty())
                 applyAttr(parts[k]);
-        return true;
+        return ValidateLoadedKnobs(out, repaired);
     }
     // ---- legacy positional form ----
     std::istringstream head(parts[0]);
@@ -399,7 +385,7 @@ bool ParseNode(const std::string& val, PNode& out) {
     }
     for (size_t k = 1; k < parts.size(); ++k)
         out.s.push_back(parts[k]);
-    return true;
+    return ValidateLoadedKnobs(out, repaired);
 }
 std::string SerializeLink(const PLink& l) {
     return std::to_string(l.from) + " " + l.fromPin + " " + std::to_string(l.to) + " " + l.toPin;
@@ -525,16 +511,29 @@ struct Ctx {
         };
         int a = 0, b = 0;
         switch (n->kind) {
-        case NodeKind::Density:
+        case NodeKind::Density: {
+            const auto value = ReadKnobAs<float>(*n, "value");
+            if (!value) {
+                out->error = "Invalid density on node " + std::to_string(nid);
+                return false;
+            }
             ins.op = ::tour::FieldOp::Const;
-            ins.params[0] = F.size() > 0 ? F[0] : 0.5f;
+            ins.params[0] = *value;
             return push();
-        case NodeKind::Noise:
+        }
+        case NodeKind::Noise: {
+            const auto frequency = ReadKnobAs<float>(*n, "frequency");
+            const auto offset = ReadKnobAs<Float2>(*n, "offset");
+            if (!frequency || !offset) {
+                out->error = "Invalid noise parameters on node " + std::to_string(nid);
+                return false;
+            }
             ins.op = ::tour::FieldOp::Noise2;
-            ins.params[0] = F.size() > 0 ? F[0] : 0.02f;
-            ins.params[1] = F.size() > 1 ? F[1] : 0;
-            ins.params[2] = F.size() > 2 ? F[2] : 0;
+            ins.params[0] = *frequency;
+            ins.params[1] = (*offset)[0];
+            ins.params[2] = (*offset)[1];
             return push();
+        }
         case NodeKind::Slope:
             ins.op = ::tour::FieldOp::SlopeMask;
             ins.params[0] = F.size() > 0 ? F[0] : 0;
@@ -657,13 +656,17 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     }
     if (dn->kind == NodeKind::Grid) {
         r.domainKind = ::tour::DomainKind::Grid;
-        r.grid.origin = glm::vec3(dn->f.size() > 0 ? dn->f[0] : 0,
-                                  dn->f.size() > 1 ? dn->f[1] : 0,
-                                  dn->f.size() > 2 ? dn->f[2] : 0);
-        r.grid.extent =
-            glm::vec2(dn->f.size() > 3 ? dn->f[3] : 64, dn->f.size() > 4 ? dn->f[4] : 64);
-        r.grid.cellsX = dn->f.size() > 5 ? std::max(1u, (uint32_t)dn->f[5]) : 8;
-        r.grid.cellsZ = dn->f.size() > 6 ? std::max(1u, (uint32_t)dn->f[6]) : 8;
+        const auto origin = ReadKnobAs<Float3>(*dn, "origin");
+        const auto extent = ReadKnobAs<Float2>(*dn, "extent");
+        const auto cells = ReadKnobAs<Int2>(*dn, "cells");
+        if (!origin || !extent || !cells) {
+            r.error = "Invalid grid parameters on node " + std::to_string(dn->id);
+            return r;
+        }
+        r.grid.origin = glm::vec3((*origin)[0], (*origin)[1], (*origin)[2]);
+        r.grid.extent = glm::vec2((*extent)[0], (*extent)[1]);
+        r.grid.cellsX = uint32_t((*cells)[0]);
+        r.grid.cellsZ = uint32_t((*cells)[1]);
     } else if (dn->kind == NodeKind::Mesh) {
         r.domainKind = ::tour::DomainKind::MeshSurface;
         int wn = dn->i.size() > 0 ? dn->i[0] : -1;

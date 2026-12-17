@@ -51,6 +51,26 @@ void TestScaffoldCompiles() {
     Check(std::abs(v[cr.program.acceptIndex] - 0.5f) < 1e-5f, "pe.scaffold.density-half");
 }
 
+void TestTypedGrid() {
+    GraphDoc doc;
+    BuildDefaultGraph(doc);
+    for (auto& [id, node] : doc.nodes) {
+        if (node.kind != NodeKind::Grid)
+            continue;
+        WriteKnob(node, "origin", editor::placement::Float3{3, 5, 7});
+        WriteKnob(node, "extent", editor::placement::Float2{21, 33});
+        WriteKnob(node, "cells", editor::placement::Int2{9, 12});
+        const auto cr = CompileGraph(doc, 1);
+        Check(cr.ok && cr.grid.origin == glm::vec3(3, 5, 7) && cr.grid.extent == glm::vec2(21, 33) &&
+                  cr.grid.cellsX == 9 && cr.grid.cellsZ == 12,
+              "pe.grid.typed-compilation");
+        SetAttr(node, "cellsX", -1);
+        Check(!CompileGraph(doc, 1).ok, "pe.grid.reject-invalid-storage");
+        return;
+    }
+    Check(false, "pe.grid.missing");
+}
+
 void TestAcceptScale() {
     GraphDoc doc;
     BuildDefaultGraph(doc);
@@ -70,8 +90,11 @@ void TestFieldChain() {
     GraphDoc doc;
     const uint32_t grid = doc.addNode(NodeKind::Grid, 0, 0);
     const uint32_t dens = doc.addNode(NodeKind::Density, 0, 0);
-    doc.nodes[dens].f[0] = 0.25f;
+    Check(WriteKnob(doc.nodes[dens], "value", 0.25f), "pe.chain.typed-density");
     const uint32_t noise = doc.addNode(NodeKind::Noise, 0, 0);
+    Check(WriteKnob(doc.nodes[noise], "frequency", 0.125f) &&
+              WriteKnob(doc.nodes[noise], "offset", editor::placement::Float2{3, -2}),
+          "pe.chain.typed-noise");
     const uint32_t ss = doc.addNode(NodeKind::Smoothstep, 0, 0);
     const uint32_t mul = doc.addNode(NodeKind::Mul, 0, 0);
     const uint32_t acc = doc.addNode(NodeKind::Accept, 0, 0);
@@ -92,7 +115,7 @@ void TestFieldChain() {
     s.p = glm::vec3(10, 0, 20);
     s.n = glm::vec3(0, 1, 0);
     std::vector<float> v = ::tour::EvaluateProgram(cr.program, s);
-    const float n = ::tour::ValueNoise2D(10 * 0.02f, 20 * 0.02f, cr.program.graphSeed);
+    const float n = ::tour::ValueNoise2D(10 * 0.125f + 3, 20 * 0.125f - 2, cr.program.graphSeed);
     const float ssv = n * n * (3.0f - 2.0f * n); // smoothstep(0,1,n)
     const float expect = 0.25f * ssv;
     Check(std::abs(v[cr.program.acceptIndex] - expect) < 1e-5f, "pe.chain.eval-matches");
@@ -414,6 +437,7 @@ void TestSurfaceBrush() {
 }
 
 int main() {
+    TestTypedGrid();
     TestPaintedCloudGraphDomain();
     TestSurfaceBrush();
     TestScaffoldCompiles();
