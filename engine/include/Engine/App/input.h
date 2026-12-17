@@ -199,6 +199,14 @@ enum Modifier : uint16_t {
     ModifierNumLock = 1u << 5,
 };
 
+// A Key query accepts any modifiers (for example Shift+W still moves).
+// A KeyChord matches exactly the Shift/Ctrl/Alt/Super combination at press.
+// Lock keys are ignored. The primary key owns the chord until its release.
+struct KeyChord {
+    Key key;
+    uint16_t modifiers = ModifierNone;
+};
+
 enum class EventType : uint8_t {
     None = 0,
     Quit,
@@ -424,8 +432,8 @@ class Input {
     }
 
     void beginFrame() {
-        keysPressed.fill(false);
-        keysReleased.fill(false);
+        keysPressed.fill(0);
+        keysReleased.fill(0);
         mousePressed.fill(false);
         mouseReleased.fill(false);
         mouseDeltaX = 0.0;
@@ -548,13 +556,24 @@ class Input {
         if (scancode < 0 || scancode >= KeyCount)
             return;
         if (down) {
-            if (!keysDown[scancode])
-                keysPressed[scancode] = true;
-            keysDown[scancode] = true;
+            if (!keysDown[scancode]) {
+                // SDL carries a modifier snapshot. Tapes and game code may
+                // instead supply individual physical key events without mods.
+                uint16_t active = static_cast<uint16_t>(mods);
+                if (isKeyHeld(Key::LeftControl) || isKeyHeld(Key::RightControl))
+                    active |= ModifierCtrl;
+                if (isKeyHeld(Key::LeftShift) || isKeyHeld(Key::RightShift))
+                    active |= ModifierShift;
+                if (isKeyHeld(Key::LeftAlt) || isKeyHeld(Key::RightAlt))
+                    active |= ModifierAlt;
+                if (isKeyHeld(Key::LeftSuper) || isKeyHeld(Key::RightSuper))
+                    active |= ModifierSuper;
+                keysDown[scancode] = ChordBit(active);
+                keysPressed[scancode] |= keysDown[scancode];
+            }
         } else {
-            if (keysDown[scancode])
-                keysReleased[scancode] = true;
-            keysDown[scancode] = false;
+            keysReleased[scancode] |= keysDown[scancode];
+            keysDown[scancode] = 0;
         }
         keyMods = mods;
     }
@@ -619,8 +638,17 @@ class Input {
     bool isKeyReleased(tour::Key key) const {
         return isKeyReleased(static_cast<int>(key));
     }
+    bool isKeyHeld(KeyChord chord) const {
+        return Matches(keysDown, static_cast<int>(chord.key), ChordBit(chord.modifiers));
+    }
+    bool isKeyPressed(KeyChord chord) const {
+        return Matches(keysPressed, static_cast<int>(chord.key), ChordBit(chord.modifiers));
+    }
+    bool isKeyReleased(KeyChord chord) const {
+        return Matches(keysReleased, static_cast<int>(chord.key), ChordBit(chord.modifiers));
+    }
     bool anyKeyPressed() const {
-        for (bool b : keysPressed)
+        for (auto b : keysPressed)
             if (b)
                 return true;
         return false;
@@ -754,8 +782,7 @@ class Input {
             return 0.0f;
         const bool isTrigger =
             axis == tour::GamepadAxis::LeftTrigger || axis == tour::GamepadAxis::RightTrigger;
-        const bool isRight =
-            axis == tour::GamepadAxis::RightX || axis == tour::GamepadAxis::RightY;
+        const bool isRight = axis == tour::GamepadAxis::RightX || axis == tour::GamepadAxis::RightY;
         const float dz = isTrigger ? triggerDeadzone_ : (isRight ? lookDeadzone_ : stickDeadzone_);
         float v = gp->axes[static_cast<int>(axis)];
         // Small dead-zone so resting sticks/triggers read exactly 0.
@@ -861,7 +888,11 @@ class Input {
 
     // --- Actions ---
     void BindAction(Action a, int scancode) {
-        actionKeys_[static_cast<size_t>(a)].push_back(scancode);
+        actionKeys_[static_cast<size_t>(a)].push_back({scancode, UINT16_MAX});
+    }
+    void BindAction(Action a, KeyChord chord) {
+        actionKeys_[static_cast<size_t>(a)].push_back(
+            {static_cast<int>(chord.key), ChordBit(chord.modifiers)});
     }
     void BindAction(Action a, tour::Key key) {
         BindAction(a, static_cast<int>(key));
@@ -870,20 +901,20 @@ class Input {
         actionKeys_[static_cast<size_t>(a)].clear();
     }
     bool IsActionHeld(Action a) const {
-        for (int k : actionKeys_[static_cast<size_t>(a)])
-            if (isKeyHeld(k))
+        for (const auto& binding : actionKeys_[static_cast<size_t>(a)])
+            if (Matches(keysDown, binding.key, binding.chords))
                 return true;
         return false;
     }
     bool IsActionPressed(Action a) const {
-        for (int k : actionKeys_[static_cast<size_t>(a)])
-            if (isKeyPressed(k))
+        for (const auto& binding : actionKeys_[static_cast<size_t>(a)])
+            if (Matches(keysPressed, binding.key, binding.chords))
                 return true;
         return false;
     }
     bool IsActionReleased(Action a) const {
-        for (int k : actionKeys_[static_cast<size_t>(a)])
-            if (isKeyReleased(k))
+        for (const auto& binding : actionKeys_[static_cast<size_t>(a)])
+            if (Matches(keysReleased, binding.key, binding.chords))
                 return true;
         return false;
     }
@@ -906,6 +937,21 @@ class Input {
     }
 
   private:
+    // Four shortcut modifiers give 16 combinations. One bit per combination
+    // preserves multiple distinct presses/releases in a single frame.
+    using KeyState = std::array<uint16_t, KeyCount>;
+    struct ActionBinding {
+        int key;
+        uint16_t chords;
+    };
+    static constexpr uint16_t ChordBit(uint16_t mods) {
+        constexpr uint16_t mask = ModifierShift | ModifierCtrl | ModifierAlt | ModifierSuper;
+        static_assert(mask == 15);
+        return static_cast<uint16_t>(1u << (mods & mask));
+    }
+    static bool Matches(const KeyState& state, int key, uint16_t chords) {
+        return validKey(key) && (state[key] & chords) != 0;
+    }
     static bool validKey(int key) {
         return key >= 0 && key < KeyCount;
     }
@@ -932,8 +978,7 @@ class Input {
     }
     void onGamepadAxis(tour::GamepadId id, tour::GamepadAxis axis, float value) {
         for (auto& g : gamepads_) {
-            if (g.id == id && axis >= tour::GamepadAxis::LeftX &&
-                axis < tour::GamepadAxis::Count) {
+            if (g.id == id && axis >= tour::GamepadAxis::LeftX && axis < tour::GamepadAxis::Count) {
                 g.axes[static_cast<int>(axis)] = value;
                 return;
             }
@@ -958,9 +1003,9 @@ class Input {
         }
     }
 
-    std::array<bool, KeyCount> keysDown{};
-    std::array<bool, KeyCount> keysPressed{};
-    std::array<bool, KeyCount> keysReleased{};
+    KeyState keysDown{};
+    KeyState keysPressed{};
+    KeyState keysReleased{};
 
     std::array<bool, MouseButtonCount> mouseDown{};
     std::array<bool, MouseButtonCount> mousePressed{};
@@ -982,7 +1027,7 @@ class Input {
     float stickDeadzone_ = 0.12f;   // left stick (radial)
     float lookDeadzone_ = 0.20f;    // right stick (radial; drifty pads need it big)
     float triggerDeadzone_ = 0.05f; // triggers (0..1 cut + rescale)
-    std::array<std::vector<int>, static_cast<size_t>(Action::Count)> actionKeys_;
+    std::array<std::vector<ActionBinding>, static_cast<size_t>(Action::Count)> actionKeys_;
 };
 
 } // namespace tour

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/App/input_tape.h>
+#include <Engine/App/keybindings.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -28,7 +29,57 @@ static Event KeyEvent(EventType type, Key key, uint16_t mods = 0) {
     return e;
 }
 
+static void TestChords() {
+    using namespace tour::keybind;
+    const auto checkPair = [](KeyChord bare, KeyChord ctrl) {
+        Input input;
+        input.beginFrame();
+        input.onKey(Key::RightControl, true);
+        input.onKey(ctrl.key, true);
+        input.onKey(Key::RightControl, false);
+        CHECK(input.isKeyPressed(ctrl) && !input.isKeyPressed(bare));
+        CHECK(input.isKeyHeld(ctrl) && input.isKeyHeld(ctrl.key));
+        input.beginFrame();
+        input.onKey(ctrl.key, true); // duplicate keydown after Ctrl was released
+        CHECK(!input.isKeyPressed(bare) && !input.isKeyPressed(ctrl));
+        input.onKey(ctrl.key, false);
+        CHECK(input.isKeyReleased(ctrl) && !input.isKeyReleased(bare));
+        input.onKey(bare.key, true, ModifierCapsLock | ModifierNumLock);
+        input.onKey(Key::LeftControl, true);
+        CHECK(input.isKeyPressed(bare) && !input.isKeyPressed(ctrl));
+        CHECK(input.isKeyHeld(bare) && !input.isKeyHeld(ctrl));
+    };
+    checkPair(TERRAIN_TOGGLE, HUD_TOGGLE);
+    checkPair(PARTICLES_TOGGLE, CULLING_FREEZE_TOGGLE);
+    checkPair(MOTION_BLUR_TOGGLE, VRAM_VIEWER_TOGGLE);
+
+    Input input;
+    input.BindAction(Input::Action::Jump, HUD_TOGGLE);
+    input.BindAction(Input::Action::LookUp, TERRAIN_TOGGLE);
+    input.onEvent(KeyEvent(EventType::KeyDown, Key::T, ModifierCtrl | ModifierShift));
+    CHECK(!input.IsActionPressed(Input::Action::Jump));
+    CHECK(!input.IsActionPressed(Input::Action::LookUp));
+    CHECK(input.isKeyPressed(Key::T));
+    input.onKey(Key::T, false);
+    input.beginFrame();
+    input.onEvent(KeyEvent(EventType::KeyDown, Key::T, ModifierCtrl | ModifierCapsLock));
+    CHECK(input.IsActionPressed(Input::Action::Jump));
+    CHECK(input.IsActionHeld(Input::Action::Jump));
+    CHECK(!input.IsActionPressed(Input::Action::LookUp));
+    input.onEvent(KeyEvent(EventType::KeyUp, Key::T));
+    input.onEvent(KeyEvent(EventType::KeyDown, Key::T));
+    CHECK(input.IsActionReleased(Input::Action::Jump));
+    CHECK(input.IsActionPressed(Input::Action::Jump));
+    CHECK(input.IsActionPressed(Input::Action::LookUp));
+    CHECK(!input.IsActionHeld(Input::Action::Jump));
+    input.onKey(Key::LeftShift, true);
+    input.onKey(Key::W, true);
+    CHECK(input.IsActionHeld(Input::Action::Sprint));
+    CHECK(input.IsActionHeld(Input::Action::MoveForward));
+}
+
 int main() {
+    TestChords();
     std::string error;
     InputTape original;
     CHECK(original.BeginFrame(0, error));

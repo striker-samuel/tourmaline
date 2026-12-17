@@ -10,8 +10,8 @@
 // Rules:
 // - WASDQE/Space/Shift/Ctrl are camera movement (held, in UpdateCamera)
 //   and are NEVER bound here.
-// - One action per key: adding a binding on an occupied key steals it from
-//   the previous owner.
+// - When sharing a key, declare every variant as an exact KeyChord.
+//   Plain key IDs intentionally match with any movement modifiers held.
 // - Debug-view selectors (F1..F11) and the AA bank (Z, 1..4) are names
 //   too, so the panel hints and the handlers cannot drift apart.
 
@@ -33,10 +33,10 @@ constexpr int DEBUG_PANEL_TOGGLE = ::tour::TOUR_KEY_TAB;
 // The CHORD avoids the bare-M motion-blur toggle; Ctrl alone stays
 // camera-descend (the movement reservation is untouched — only the
 // chord toggles). Works in FPS and UI modes like the texture viewer.
-constexpr int VRAM_VIEWER_TOGGLE = ::tour::TOUR_KEY_M;
+constexpr KeyChord VRAM_VIEWER_TOGGLE{Key::M, ModifierCtrl};
 
 // ---- Feature toggles ----
-constexpr int MOTION_BLUR_TOGGLE = ::tour::TOUR_KEY_M;
+constexpr KeyChord MOTION_BLUR_TOGGLE{Key::M};
 constexpr int AO_CYCLE = ::tour::TOUR_KEY_O; // None -> Ssao -> Sao -> Cortao
 constexpr int BLOOM_TOGGLE = ::tour::TOUR_KEY_B;
 constexpr int AUTO_EXPOSURE_TOGGLE = ::tour::TOUR_KEY_X;
@@ -46,7 +46,7 @@ constexpr int LOD_TOGGLE = ::tour::TOUR_KEY_L;
 // culling + seed-history chain on/off so a scene can be compared against the
 // legacy direct path live. U was free.
 constexpr int GPU_SCENE_TOGGLE = ::tour::TOUR_KEY_U;
-constexpr int PARTICLES_TOGGLE = ::tour::TOUR_KEY_F; // GPU particle system on/off
+constexpr KeyChord PARTICLES_TOGGLE{Key::F}; // GPU particle system on/off
 constexpr int DEFERRED_SHADOWS_TOGGLE = ::tour::TOUR_KEY_H;
 // G was free (the old filtered-view A/B toggle died with the legacy
 // direct-draws off path); it is now the camera reset (CAMERA_RESET above).
@@ -59,22 +59,23 @@ constexpr int WIREFRAME_TOGGLE = ::tour::TOUR_KEY_P;
 // legacy path).
 constexpr int CAMERA_RESET = ::tour::TOUR_KEY_G;
 // Tiled-terrain render on/off (replaces the old Terrain field checkbox).
-constexpr int TERRAIN_TOGGLE = ::tour::TOUR_KEY_T;
+constexpr KeyChord TERRAIN_TOGGLE{Key::T};
 // Culling freeze (m_freezeCullingView): Ctrl chord like VRAM_VIEWER_TOGGLE
 // below — bare F stays the particle toggle. Ctrl alone stays
 // camera-descend; the chord only fires the freeze.
-constexpr int CULLING_FREEZE_TOGGLE = ::tour::TOUR_KEY_F;
+constexpr KeyChord CULLING_FREEZE_TOGGLE{Key::F, ModifierCtrl};
 
 // ---- Ambient / GI ----
-constexpr int AMBIENT_CYCLE = ::tour::TOUR_KEY_N;  // All -> Lightmaps -> Probes -> SkyIbl -> Off
-constexpr int GI_DEBUG_CYCLE = ::tour::TOUR_KEY_R; // baked-GI debug views (alias GI_DEBUG_CYCLE_ALT)
+constexpr int AMBIENT_CYCLE = ::tour::TOUR_KEY_N; // All -> Lightmaps -> Probes -> SkyIbl -> Off
+constexpr int GI_DEBUG_CYCLE =
+    ::tour::TOUR_KEY_R; // baked-GI debug views (alias GI_DEBUG_CYCLE_ALT)
 constexpr int GI_DEBUG_CYCLE_ALT = ::tour::TOUR_KEY_F8;
 
 // ---- Probe-ball overlays (the panel's three 3D probe visualizations) ----
 // 5..7 sit free beside the AA bank (1..4); each toggles one overlay.
 constexpr int PROBE_CUBEMAP_BALLS_TOGGLE = ::tour::TOUR_KEY_5; // "Probe preview (mirror spheres)"
-constexpr int PROBE_GI_POINTS_TOGGLE = ::tour::TOUR_KEY_6;     // "Probe points" (baked directional GI)
-constexpr int PROBE_DDGI_GRID_TOGGLE = ::tour::TOUR_KEY_7;     // "DDGI probe grid"
+constexpr int PROBE_GI_POINTS_TOGGLE = ::tour::TOUR_KEY_6; // "Probe points" (baked directional GI)
+constexpr int PROBE_DDGI_GRID_TOGGLE = ::tour::TOUR_KEY_7; // "DDGI probe grid"
 
 // ---- Actions (fire once, not toggles) ----
 constexpr int DECAL_SPLAT = ::tour::TOUR_KEY_J; // blood splat at the crosshair
@@ -109,13 +110,10 @@ constexpr int DEBUG_VIEW_POM = ::tour::TOUR_KEY_F11;
 // ---- Diagnostics ----
 // (F12 is intentionally UNBOUND - a debugger breakpoint hotkey; the frame-time
 // histogram toggle moved to the editor's View menu only, no App shortcut.)
-constexpr int DS_VIZ_CYCLE = ::tour::TOUR_KEY_Y; // deferred-shadow visualizers (DS_DEBUG_VIZ builds)
-// Text-only stats HUD (top-left overlay): Ctrl held + T pressed. T alone
-// does nothing (no bare binding); Ctrl alone stays camera-descend (the
-// WASDQE/Space/Shift/Ctrl movement reservation is untouched — only the
-// chord toggles). No F-key was free (F12 is forbidden), and Ctrl+C would
-// collide with ImGui copy while typing.
-constexpr int HUD_TOGGLE = ::tour::TOUR_KEY_T;
+constexpr int DS_VIZ_CYCLE =
+    ::tour::TOUR_KEY_Y; // deferred-shadow visualizers (DS_DEBUG_VIZ builds)
+// Ctrl+T toggles the stats HUD. Bare T controls terrain.
+constexpr KeyChord HUD_TOGGLE{Key::T, ModifierCtrl};
 
 // Shared GI-debug cycle length: off, flat irradiance, source palette,
 // probe distance, visibility weight sum, raw SG, redistribution D, dilated
