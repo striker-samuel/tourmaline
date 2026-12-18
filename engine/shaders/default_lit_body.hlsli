@@ -1389,7 +1389,6 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // placement no longer constrains the lighting pass to run after the
     // AO chain (see ssao_compose.frag.hlsl + Engine/Rendergraph/ssgi.h).
     float3 legacyAmbient = baseColor * mat.ambient.rgb * occlusion;
-    float3 ambientDiffuse = kD * baseColor * irradiance * occlusion;
     // Sky IBL diffuse is the ambient FALLBACK, not an additive base: it
     // applies only where no baked source covered the pixel (composed
     // after the source branches below). Baked-covered pixels take the
@@ -1515,14 +1514,7 @@ float envVis = 1.0f;
     //                uncovered fade)
     // ---------------------------------------------------------------
 #if defined(GI_NONE)
-    // No baked GI - pure sky IBL fallback
-    if (!isBlendMat)
-    {
-        ambient = lerp(legacyAmbient, ambientDiffuse, iblOn) * giScale;
-    }
-    // giSource, bakedE, giDbgMode already initialized to 0
-    // envVis, ambientSpec already set to defaults above
-
+    // All uncovered surfaces share the fallback after the GI permutations.
 #elif defined(GI_REGULAR)
     // Regular 3D probe grids (artist OBBs)
     giDbgMode = frame.giDebug & 0xffu;
@@ -1733,7 +1725,7 @@ float envVis = 1.0f;
     // ---------------------------------------------------------------
     if (giSource == 0u && !isBlendMat)
     {
-        ambient = lerp(legacyAmbient, ambientDiffuse, iblOn) * giScale;
+        ambient = lerp(legacyAmbient, kD * baseColor * ProbeDiffuseOrSky(frame, IN.worldPos, N, irradiance) * occlusion, iblOn) * giScale;
     }
 
     // ---------------------------------------------------------------

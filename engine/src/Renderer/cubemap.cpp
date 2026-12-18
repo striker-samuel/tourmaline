@@ -113,6 +113,23 @@ std::string CubemapManifestSerialize(const std::vector<CubemapManifestEntry>& en
             out += " hash " + e.inputHash;
         if (e.hasNight)
             out += " night";
+        if (e.solar)
+            out += " solar1";
+        if (e.diffuseOnly)
+            out += " only";
+        if (!e.diffuse.empty()) {
+            out += " sh9";
+            for (const auto& sh : e.diffuse)
+                for (auto rgb : sh) {
+                    std::snprintf(buf,
+                                  sizeof(buf),
+                                  " %.9g %.9g %.9g",
+                                  double(rgb.x),
+                                  double(rgb.y),
+                                  double(rgb.z));
+                    out += buf;
+                }
+        }
         out += '\n';
     }
     return out;
@@ -250,9 +267,32 @@ bool CubemapManifestParse(std::string_view text,
             e.hasNight = true;
             ++i;
         }
+        if (e.hasNight && i < toks.size() && toks[i] == "solar1") {
+            e.solar = true;
+            ++i;
+        }
+        if (!e.pinned && i + 1 < toks.size() && toks[i] == "only" && toks[i + 1] == "sh9") {
+            e.diffuseOnly = true;
+            ++i;
+        }
+        if (i < toks.size() && toks[i] == "sh9") {
+            ++i;
+            e.diffuse.resize(e.KeyCount());
+            for (auto& sh : e.diffuse)
+                for (auto& rgb : sh)
+                    for (int c = 0; c < 3; ++c) {
+                        if (i == toks.size() || !parseFloat(toks[i++], rgb[c])) {
+                            err = "line " + std::to_string(lineNo) +
+                                  ": expected nine finite SH9 RGB terms per key";
+                            out.clear();
+                            return false;
+                        }
+                    }
+        }
         if (i < toks.size()) {
             err = "line " + std::to_string(lineNo) + ": unknown trailing token '" +
-                  std::string(toks[i]) + "' (want 'pin', 'guid <hex>' 'hash <hex>' or 'night')";
+                  std::string(toks[i]) +
+                  "' (want 'pin', 'guid <hex>' 'hash <hex>', 'night [solar1]' or 'sh9')";
             out.clear();
             return false;
         }

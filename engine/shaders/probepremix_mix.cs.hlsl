@@ -102,7 +102,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
         if (cubemapIdx == 0xffffffffu || sel.weights[s] <= 0.0f)
             continue;
         acc += sel.weights[s] * SampleTimedCubemap(cubemapIdx >> 16,
-            int(cubemapIdx & 0xffffu), asfloat(sel.pad0), smp, dir, float(pc.mip));
+            int(cubemapIdx & 0xffffu), f16tof32((s < 2u ? sel.pad0 : sel.pad1) >> ((s & 1u) * 16u)), smp, dir, float(pc.mip));
     }
     premixStorage[pc.dstIndex][
         int3(int(tid.x), int(tid.y), int(tid.z))] = float4(acc, 1.0f);

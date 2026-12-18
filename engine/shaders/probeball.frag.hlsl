@@ -55,7 +55,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     // LOD 0: the sharp base capture of the GGX chain (roughness 0).
     const float intensity = max(pb.probe.z, 0.0f);
     float3 rgb = SampleTimedCubemap(cubemapIdx, int(pb.eye.w),
-        pb.frame.Get().cubemapNightWeight, smp, R, 0.0) * intensity;
+        pb.probe.y, smp, R, 0.0) * intensity;
 
     // The same attenuated solar image as the runtime dome, added to the
     // baked capture (which intentionally excludes the direct sun disc).

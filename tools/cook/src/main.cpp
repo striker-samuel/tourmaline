@@ -341,6 +341,8 @@ struct Args {
     // reflects ~traced-bounce + closure ~= 2x the ambient-lit field. So
     // the closure is an explicit opt-in for stack-less cooks.
     bool cubemapAmbientClosure = false;
+    std::optional<bool> diffuseOnly;
+    std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;
     // Weave transmission for MASK (cutout cloth) materials: the cloth
@@ -1170,13 +1172,19 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v))
                 return false;
             out.cubemapPngMips = (v == "on" || v == "1" || v == "true");
-        } else if (a == "--cubemap-night") {
+        } else if (a == "--cubemap-night" || a == "--cubemap-solar" ||
+                   a == "--cubemap-diffuse-only") {
             std::string v;
             if (!need(v) || (v != "on" && v != "off")) {
-                tool::err() << "--cubemap-night expects on or off\n";
+                tool::err() << a << " expects on or off\n";
                 return false;
             }
-            out.cubemapNight = v == "on";
+            if (a == "--cubemap-diffuse-only")
+                out.diffuseOnly = v == "on";
+            else if (a == "--cubemap-solar")
+                out.cubemapSolar = v == "on";
+            else
+                out.cubemapNight = v == "on";
         } else if (a == "--cubemap-octree-budget") {
             std::string v;
             if (!need(v))
@@ -1308,6 +1316,9 @@ void Usage() {
                 << "           --cubemap-grid 8.0 --cubemap-octree on\n"
                 << "           --cubemap-octree-max 8.0 --cubemap-octree-min 2.0\n"
                 << "           --cubemap-octree-depth 4 --cubemap-octree-budget 128\n"
+                << "           --cubemap-diffuse-only on|off (SH9 only for automatic probes, "
+                   "retain pinned reflections)\n"
+                << "           --cubemap-solar on|off (adaptive sun elevations, implies night)\n"
                 << "           --cubemap-night on|off (bake a second GGX chain for time of day)\n"
                 << "           --cubemap-extra-pos x,y,z (repeatable, pinned)\n"
                 << "           --cubemap-extra-radius 1.5\n"
@@ -3247,8 +3258,6 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         return false;
     }
 
-    const uint32_t S = args.cubemapSize;
-    const uint32_t levels = smvk::CubemapFullMipCount(S);
     smvk::ThreadPool pool(0);
 
     // Debug PNG outputs (loose, next to the pak inputs — never in the pak).
@@ -3310,6 +3319,16 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     ::tour::CubemapBakeConfigHashInputs cfgHash{};
     cfgHash.nightCapture = args.cubemapNight.value_or(
         std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.hasNight; }));
+    cfgHash.solarCapture = args.cubemapSolar.value_or(
+        cfgHash.nightCapture &&
+        std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.solar; }));
+    cfgHash.nightCapture |= cfgHash.solarCapture;
+    cfgHash.diffuseSH = true;
+    const bool diffuseOnly = args.diffuseOnly.value_or(
+        std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.diffuseOnly; }));
+    const int keyCount =
+        cfgHash.solarCapture ? tour::gi::SolarKeyCount : (cfgHash.nightCapture ? 2 : 1);
+    std::vector<std::vector<tour::gi::DiffuseSH9>> diffuse(positions.size());
     cfgHash.size = args.cubemapSize;
     cfgHash.rays = args.cubemapRays;
     cfgHash.spp = args.cubemapSpp;
@@ -3329,6 +3348,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     std::vector<std::vector<::tour::CellId>> rowCells(positions.size());
     size_t skippedCaptures = 0;
     std::vector<bool> reused(positions.size());
+    const auto dayDirection = traceScene.sunDirection;
+    const auto dayColor = traceScene.sunColor;
     const float daySun = traceScene.sunIntensity;
     const auto dayZenith = traceScene.skyZenith;
     const auto dayHorizon = traceScene.skyHorizon;
@@ -3358,6 +3379,10 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // special case died with the stem discovery; a 1-row set
         // manifests like any other).
         const std::string captureName = base + "_" + std::to_string(cap);
+        cfgHash.diffuseOnly = diffuseOnly && !pinned[cap];
+        // Nine low-frequency terms need far fewer rays than a glossy GGX chain.
+        const uint32_t S = cfgHash.diffuseOnly ? std::min(16u, args.cubemapSize) : args.cubemapSize;
+        const uint32_t levels = smvk::CubemapFullMipCount(S);
         // Store TRUE radiance (no /skyIntensity): the runtime's baked path
         // scales only by the cubemap panel intensity, so a mirror
         // reflecting a sun-lit wall matches looking at that wall directly.
@@ -3469,11 +3494,19 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                     std::filesystem::file_size(std::filesystem::path(args.contentDir) / vfs, ec);
                 return !ec && bytes > 0;
             };
+            auto allKeysExist = [&] {
+                for (uint8_t key = 1; key < old->KeyCount(); ++key)
+                    if (!exists(old->KeyPath(key)))
+                        return false;
+                return true;
+            };
             if (old && !old->inputHash.empty() && old->hasNight == cfgHash.nightCapture &&
+                old->solar == cfgHash.solarCapture && int(old->diffuse.size()) == keyCount &&
                 old->position == origin && old->influenceRadius == rr.x &&
                 old->fadeRadius == rr.y && old->pinned == bool(pinned[cap]) &&
-                old->boxMin == fitMin && old->boxMax == fitMax && exists(path) &&
-                (!old->hasNight || exists(old->NightPath()))) {
+                old->boxMin == fitMin && old->boxMax == fitMax &&
+                old->diffuseOnly == cfgHash.diffuseOnly &&
+                (cfgHash.diffuseOnly || (exists(path) && allKeysExist()))) {
                 const std::vector<::tour::CellId>& cells = *oldCells[oldRowIdx];
                 const std::string fresh = ::tour::CubemapBakeUnitHash(grid,
                                                                       cluster,
@@ -3486,6 +3519,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                                                                       cfgHash,
                                                                       cells);
                 if (fresh == old->inputHash) {
+                    diffuse[cap] = old->diffuse;
                     rowHashes[cap] = old->inputHash;
                     rowCells[cap] = cells;
                     reused[cap] = true;
@@ -3504,14 +3538,37 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // Trace each endpoint independently with the same geometry, local
         // lights, RNG seeds and roughness chain. All workers join before
         // changing the sky. Finish on day so existing diagnostics stay valid.
-        for (int endpoint = cfgHash.nightCapture ? 1 : 0; endpoint >= 0; --endpoint) {
-            const bool night = endpoint != 0;
+        diffuse[cap].resize(keyCount);
+        smvk::CubemapManifestEntry paths;
+        paths.vfsPath = smvk::CubemapVfsPath(captureName);
+        for (int endpoint = keyCount - 1; endpoint >= 0; --endpoint) {
+            traceScene.sunDirection = dayDirection;
+            traceScene.sunColor = dayColor;
+            const bool night = endpoint == 1;
             const auto& sky = tour::daynight::NightSky;
             const glm::vec3 tint(sky[0], sky[1], sky[2]);
             traceScene.sunIntensity = night ? 0.0f : daySun;
             traceScene.skyZenith = night ? tint : dayZenith;
             traceScene.skyHorizon = night ? tint : dayHorizon;
             traceScene.skyGround = night ? tint * 0.25f : dayGround;
+            if (endpoint >= 2) {
+                tour::SceneEnv source{};
+                source.sunColor = dayColor;
+                source.sunIntensity = daySun;
+                source.skyColor = dayZenith;
+                const auto light = tour::gi::BakeSun(uint8_t(endpoint));
+                const auto lit = tour::daynight::Resolve(source, light);
+                auto env = buildOpts.env;
+                env.sunAzimuthDeg = lit.sunAzimuth;
+                env.sunElevationDeg = lit.sunElevation;
+                traceScene.sunDirection = env.SunDirectionToSun();
+                traceScene.sunColor = lit.sunColor;
+                traceScene.sunIntensity = lit.sunIntensity;
+                traceScene.skyZenith = lit.skyColor;
+                source.skyColor = dayHorizon;
+                traceScene.skyHorizon = tour::daynight::Resolve(source, light).skyColor;
+                traceScene.skyGround = glm::mix(tint * 0.25f, dayGround, light.daylight);
+            }
 
             // Trace 6 HDR base faces. Per texel: --cubemap-spp transport paths,
             // averaged — the NEE sun/spot term is analytic (clean at 1 spp), but
@@ -3633,37 +3690,52 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                 }
             }
 
-            // GGX-preconvolve into the specular mip chain (one face per
-            // worker; roughness = level / (levels - 1)).
-            smvk::CubemapMipChains chains;
-            chains.resize(smvk::kCubemapFaceCount);
-            futures.clear();
-            for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
-                futures.push_back(pool.enqueue([&, f] {
-                    smvk::PrefilterCubemapFaceGGX(
-                        faces, S, smvk::CubemapFace(f), levels, args.cubemapRays, chains[f]);
-                }));
-            }
-            for (auto& fu : futures)
-                fu.get();
+            // Project the same linear HDR radiance, before roughness filtering.
+            tour::gi::DiffuseProjection projection;
+            for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f)
+                for (uint32_t y = 0; y < S; ++y)
+                    for (uint32_t x = 0; x < S; ++x) {
+                        auto d = smvk::FaceUvToDirection(
+                            smvk::CubemapFace(f), (x + .5f) / S, (y + .5f) / S);
+                        glm::vec3 dir(d.x, d.y, d.z);
+                        float inv = 1.f / glm::length(dir);
+                        const float* p = &faces[f][(size_t(y) * S + x) * 4];
+                        projection.Add(dir * inv, glm::vec3(p[0], p[1], p[2]), inv * inv * inv);
+                    }
+            diffuse[cap][endpoint] = projection.Finish();
 
-            std::vector<uint8_t> ktx;
-            std::string werr;
-            if (!WriteCubemapKtx2ToMemory(chains, S, S, levels, ktx, werr)) {
-                tool::err() << "[CUBE] encode failed '" << captureName << "': " << werr
-                            << std::endl;
-                return false;
+            smvk::CubemapMipChains chains;
+            if (!cfgHash.diffuseOnly) {
+                // GGX-preconvolve into the specular mip chain (one face per
+                // worker; roughness = level / (levels - 1)).
+                chains.resize(smvk::kCubemapFaceCount);
+                futures.clear();
+                for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
+                    futures.push_back(pool.enqueue([&, f] {
+                        smvk::PrefilterCubemapFaceGGX(
+                            faces, S, smvk::CubemapFace(f), levels, args.cubemapRays, chains[f]);
+                    }));
+                }
+                for (auto& fu : futures)
+                    fu.get();
+
+                std::vector<uint8_t> ktx;
+                std::string werr;
+                if (!WriteCubemapKtx2ToMemory(chains, S, S, levels, ktx, werr)) {
+                    tool::err() << "[CUBE] encode failed '" << captureName << "': " << werr
+                                << std::endl;
+                    return false;
+                }
+                const std::string vfsPath = paths.KeyPath(uint8_t(endpoint));
+                tool::err() << (night ? "  [CUBE] night " : "  [CUBE] baked ") << vfsPath << "  "
+                            << S << "x" << S << "x6 ggx-levels=" << levels
+                            << " rays=" << args.cubemapRays << " origin=(" << origin.x << ","
+                            << origin.y << "," << origin.z << ")  " << ktx.size() << " B\n"
+                            << std::flush;
+                if (!emit(vfsPath, ktx))
+                    return false;
             }
-            const std::string vfsPath =
-                smvk::CubemapVfsPath(night ? captureName + "_night" : captureName);
-            tool::err() << (night ? "  [CUBE] night " : "  [CUBE] baked ") << vfsPath << "  " << S
-                        << "x" << S << "x6 ggx-levels=" << levels << " rays=" << args.cubemapRays
-                        << " origin=(" << origin.x << "," << origin.y << "," << origin.z << ")  "
-                        << ktx.size() << " B\n"
-                        << std::flush;
-            if (!emit(vfsPath, ktx))
-                return false;
-            if (night)
+            if (endpoint != 0)
                 continue;
 
             // The OBSERVED reach sweep + the unit hash (the invalidation
@@ -3689,6 +3761,10 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
             // Debug PNGs from the same preconvolved chains the KTX encodes
             // (comparing these against the runtime view separates bake/encode
             // faults from load/sample faults). Non-fatal by design.
+            if (cfgHash.diffuseOnly) {
+                pngMeans.push_back(diffuse[cap][0][0]);
+                continue;
+            }
             glm::vec3 capMean = pakcook::CubemapCaptureMean(chains, S);
             pngMeans.push_back(capMean);
             if (pakcook::CubemapMeanLuma(capMean) < 1e-6f) {
@@ -3736,7 +3812,6 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // flags mark the artist rows, so the manifest matches what the
         // placement chose.
         std::vector<smvk::CubemapManifestEntry> rows;
-        std::vector<std::string> keptHashes;
         std::vector<std::vector<::tour::CellId>> keptCells;
         rows.reserve(positions.size());
         size_t droppedBlack = 0;
@@ -3779,13 +3854,15 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
             }
             e.pinned = isPinned;
             e.hasNight = cfgHash.nightCapture;
+            e.solar = cfgHash.solarCapture;
+            e.diffuseOnly = diffuseOnly && !isPinned;
+            e.diffuse = std::move(diffuse[cap]);
             // The bake-input hash AT BAKE TIME (a skipped capture
             // carries the old hash forward; a baked one carries the
             // fresh sweep hash). An empty hash must never happen — the
             // pak gate refuses hashless rows (an unverifiable capture
             // is a stale one).
             e.inputHash = cap < rowHashes.size() ? rowHashes[cap] : std::string();
-            keptHashes.push_back(e.inputHash);
             keptCells.push_back(cap < rowCells.size() ? rowCells[cap]
                                                       : std::vector<::tour::CellId>());
             rows.push_back(std::move(e));
@@ -3824,11 +3901,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         cluster.m_hierarchy.giCapturesGuid.clear();
         {
             std::string folded;
-            for (const std::string& h : keptHashes) {
-                folded += h;
-                if (cfgHash.nightCapture)
-                    folded += ":night";
-            }
+            for (const auto& row : rows)
+                row.AppendToBakeFold(folded);
             cluster.m_hierarchy.giCapturesHash = ::tour::BakeInputHash(folded);
         }
         tool::err() << "  [CUBE] manifest " << manifestVfs << "  probes=" << rows.size()
@@ -4270,6 +4344,8 @@ int Run(const CookArgs& c) {
     // default: the weave cloth never fired in the cook's stages, and
     // bistro's --cubemap-ambient-closure on never reached the captures.)
     args.cubemapAmbientClosure = c.cubemapAmbientClosure;
+    args.diffuseOnly = c.diffuseOnly;
+    args.cubemapSolar = c.cubemapSolar;
     args.cubemapNight = c.cubemapNight;
     args.cubemapOctreeBudget = c.cubemapOctreeBudget;
     args.maskTransmission = c.maskTransmission;
@@ -7341,6 +7417,8 @@ int main(int argc, char** argv) {
     c.cubemapPng = args.cubemapPng;
     c.cubemapPngMips = args.cubemapPngMips;
     c.cubemapAmbientClosure = args.cubemapAmbientClosure;
+    c.diffuseOnly = args.diffuseOnly;
+    c.cubemapSolar = args.cubemapSolar;
     c.cubemapNight = args.cubemapNight;
     c.cubemapOctreeBudget = args.cubemapOctreeBudget;
     c.maskTransmission = args.maskTransmission;

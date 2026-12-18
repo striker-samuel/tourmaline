@@ -317,6 +317,8 @@ RunConfig RunConfig::Parse() {
         c.autoExposure = std::atoi(v) != 0;
     if ((v = Get("TOURMALINE_CUBEMAP")) != nullptr)
         c.cubemap = std::atoi(v) != 0;
+    if ((v = Get("TOURMALINE_SH9")) != nullptr)
+        c.diffuseProbes = std::atoi(v) != 0;
     if ((v = Get("TOURMALINE_DLSS")) != nullptr)
         c.dlss = v;
     if ((v = Get("TOURMALINE_RENDER_SCALE")) != nullptr)
@@ -919,6 +921,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " GI_INTENSITY=%.2f", static_cast<double>(*giIntensity));
     if (lightmap)
         std::fprintf(stderr, " LIGHTMAP=%s", onOffStr(*lightmap));
+    if (diffuseProbes)
+        std::fprintf(stderr, " SH9=%d", int(*diffuseProbes));
     if (probePremix)
         std::fprintf(stderr, " PROBE_PREMIX=%s", onOffStr(*probePremix));
     if (gpuSceneMinPixels > 0.0f)
@@ -1049,6 +1053,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_AO",
         "TOURMALINE_AUTO_EXPOSURE",
         "TOURMALINE_CUBEMAP",
+        "TOURMALINE_SH9",
         "TOURMALINE_HIZ",
         "TOURMALINE_SHADOW_CPU_CASCADE_LEAVES",
         "TOURMALINE_MOTION_DEPTH_STATIC",

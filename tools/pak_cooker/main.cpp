@@ -2620,11 +2620,8 @@ int Run(const PakArgs& c) {
                             // The set-level fast path: the recorded fold
                             // matches → every row is fresh.
                             std::string folded;
-                            for (const auto& r : rows) {
-                                folded += r.inputHash;
-                                if (r.hasNight)
-                                    folded += ":night";
-                            }
+                            for (const auto& row : rows)
+                                row.AppendToBakeFold(folded);
                             const bool setFresh = !sn.giCapturesHash.empty() &&
                                                   tour::BakeInputHash(folded) == sn.giCapturesHash;
                             if (!setFresh) {
@@ -2639,6 +2636,9 @@ int Run(const PakArgs& c) {
                                     }
                                     const auto* cells = rowCells(uint32_t(r));
                                     cfgHash.nightCapture = row.hasNight;
+                                    cfgHash.solarCapture = row.solar;
+                                    cfgHash.diffuseSH = !row.diffuse.empty();
+                                    cfgHash.diffuseOnly = row.diffuseOnly;
                                     const std::string fresh = tour::CubemapBakeUnitHash(
                                         ensureGrid(),
                                         *gateCluster,
@@ -2671,13 +2671,14 @@ int Run(const PakArgs& c) {
                                 embedGi(manifestVfs, "capture-set manifest");
                                 embedGi(reachVfs, "capture-reach sidecar");
                                 for (const auto& row : rows) {
-                                    if (!embedGi(row.vfsPath, "cubemap capture") ||
-                                        (row.hasNight &&
-                                         !embedGi(row.NightPath(), "night cubemap capture"))) {
-                                        gateRefuse("the capture '" + row.vfsPath + "'",
-                                                   "a required cubemap endpoint is missing");
-                                        return 1;
-                                    }
+                                    if (row.diffuseOnly)
+                                        continue;
+                                    for (uint8_t key = 0; key < row.KeyCount(); ++key)
+                                        if (!embedGi(row.KeyPath(key), "cubemap capture")) {
+                                            gateRefuse("the capture '" + row.vfsPath + "'",
+                                                       "a required cubemap endpoint is missing");
+                                            return 1;
+                                        }
                                 }
                                 for (auto& sc : scenePages)
                                     sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,

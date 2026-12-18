@@ -3511,6 +3511,16 @@ void TestBakeInputHashFolds() {
     cb.albedoUniform = true;
     Check(capHash(ca) != capHash(cb), "bakehash capture albedo folds");
 
+    cb = ca;
+    cb.diffuseSH = true;
+    Check(capHash(ca) != capHash(cb), "bakehash SH9 presence");
+    const auto singleSH = capHash(cb);
+    cb.solarCapture = true;
+    Check(singleSH != capHash(cb), "bakehash solar schedule");
+    const auto multiSH = capHash(cb);
+    cb.diffuseOnly = true;
+    Check(multiSH != capHash(cb), "bakehash diffuse only");
+
     // The SYNTHESIZED WorldSun is not an authored bake input. It is a
     // tool-side helper (EnsureWorldSun, uri "sun/world") that mirrors the
     // env block's sun so sunless scenes still reach the runtime with one

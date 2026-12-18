@@ -1070,6 +1070,8 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_autoExposureEnabled = *pins.autoExposure;
     // Baked-cubemap kill pin (off falls back to the analytic sky,
     // never to black).
+    if (pins.diffuseProbes)
+        m_settings.SetDiffuseProbesEnabled(*pins.diffuseProbes);
     if (pins.cubemap.has_value() && !*pins.cubemap)
         m_cubemapEnabled = false;
     // ---- GI / ambient quality pins (the getenv twins live in
@@ -1916,10 +1918,11 @@ bool WorldRenderer::onAttach() {
     // Per-frame slices (the main view only): every per-frame ring
     // below keys on (frame, view 0).
     const uint32_t viewSlabs = 1u;
-    m_resources.frameUniforms =
-        m_context->CreateBuffer(sizeof(FrameUniforms) * m_swapchain->framesInFlight() * viewSlabs,
-                                smvk::BufferType_Uniform,
-                                "frame uniforms");
+    m_resources.frameUniforms = m_context->CreateBuffer(
+        (sizeof(FrameUniforms) * viewSlabs + sizeof(worldchannels::DiffuseProbeGrid::Block)) *
+            m_swapchain->framesInFlight(),
+        smvk::BufferType_Uniform,
+        "frame uniforms");
     m_resources.frameHot =
         m_context->CreateBuffer(sizeof(FramePSHot) * m_swapchain->framesInFlight() * viewSlabs,
                                 smvk::BufferType_Uniform,
@@ -3772,9 +3775,13 @@ void WorldRenderer::LoadCubemaps() {
     m_cubemapProbes.clear();
     using worldchannels::CubemapChannel;
     m_cubemapResidents.clear();
+    m_stagedCubemap.reset();
+    m_retiringCubemaps.clear();
     m_cubemapFailed.clear();
     m_cubemapFailureCount = 0;
     m_cubemapField.reset();
+    m_diffuseGrid.reset();
+    m_solarProbes = false;
     if (m_world && m_world->channels) {
         if (auto* channel = m_world->channels->Get<CubemapChannel>(CubemapChannel::Id))
             channel->Publish({});
@@ -3840,6 +3847,12 @@ void WorldRenderer::LoadCubemaps() {
                 std::cerr << "[Cubemap] world channel name or ID conflict, using local index\n";
                 m_cubemapField = field;
             }
+            m_solarProbes = std::any_of(
+                field->Rows().begin(), field->Rows().end(), [](const auto& r) { return r.solar; });
+            if (std::any_of(field->Rows().begin(), field->Rows().end(), [](const auto& r) {
+                    return !r.diffuse.empty();
+                }))
+                m_diffuseGrid = std::make_unique<worldchannels::DiffuseProbeGrid>(*field);
             m_cubemapFailed.resize(field->Rows().size());
             m_cubemapResidents.reserve(smvk::kForwardPlusMaxProbes);
             for (auto id : field->Pins()) {
@@ -3943,27 +3956,120 @@ void WorldRenderer::LoadCubemaps() {
 
 bool WorldRenderer::LoadCubemapRow(uint32_t id) {
     const auto& row = m_cubemapField->Rows()[id];
-    auto load = [&](const std::string& path) {
-        SMVK_PROFILE_STREAM("CubemapStreaming_Read");
-        return smvk::CubemapLibrary::LoadBaked(*m_context, path, ReadBakeBytes(path));
-    };
-    ResidentCubemap entry{id, load(row.vfsPath), {}};
-    if (!entry.day.baked) {
+    ResidentCubemap entry{id, {}, {}};
+    const auto pair = row.solar ? CurrentSolarPair()
+                                : gi::ProbePair{0, uint8_t(row.hasNight), CubemapNightWeight()};
+    if (!RetargetCubemap(entry, pair)) {
         m_cubemapFailed[id] = 1;
         ++m_cubemapFailureCount;
-        std::cerr << "[Cubemap] missing or invalid capture: " << row.vfsPath << '\n';
         return false;
-    }
-    if (row.hasNight) {
-        entry.night = load(row.NightPath());
-        if (!entry.night.baked || entry.night.size != entry.day.size ||
-            entry.night.mipLevels != entry.day.mipLevels) {
-            std::cerr << "[Cubemap] invalid night chain, keeping day: " << row.NightPath() << '\n';
-            entry.night = {};
-        }
     }
     m_cubemapResidents.push_back(std::move(entry));
     return true;
+}
+
+// Acquire missing endpoints before publishing either slot. Advancing one
+// interval normally moves the existing second texture into the first slot.
+bool WorldRenderer::RetargetCubemap(ResidentCubemap& entry, gi::ProbePair pair, bool pace) {
+    const auto& row = m_cubemapField->Rows()[entry.row];
+    auto existing = [&](uint8_t key) -> smvk::CubemapEntry* {
+        if (entry.day.baked && entry.keys.a == key)
+            return &entry.day;
+        if (entry.night.baked && entry.keys.b == key)
+            return &entry.night;
+        return nullptr;
+    };
+    auto load = [&](uint8_t key) {
+        SMVK_PROFILE_STREAM("CubemapStreaming_Read");
+        auto path = row.KeyPath(key);
+        const bool trace = m_headlessPins.hitchLogMs > 0;
+        using Clock = std::chrono::steady_clock;
+        using Ms = std::chrono::duration<double, std::milli>;
+        const auto start = trace ? Clock::now() : Clock::time_point{};
+        const auto bytes = ReadBakeBytes(path);
+        const auto readEnd = trace ? Clock::now() : start;
+        auto tex = smvk::CubemapLibrary::LoadBaked(*m_context, path, bytes);
+        if (trace && Ms(Clock::now() - start).count() >= m_headlessPins.hitchLogMs)
+            std::fprintf(stderr,
+                         "[CubemapKey] f%llu row %u key %u read %.3f upload %.3f\n",
+                         (unsigned long long)m_frameCounter,
+                         entry.row,
+                         key,
+                         Ms(readEnd - start).count(),
+                         Ms(Clock::now() - readEnd).count());
+        return tex;
+    };
+    auto* a = existing(pair.a);
+    auto* b = existing(pair.b);
+    ResidentCubemap staged{entry.row, {}, {}, pair};
+    // An accelerated clock can skip whole intervals before this row gets its
+    // turn. Stage just one texture per update and keep the old pair visible.
+    if (pace && m_stagedCubemap) {
+        if (m_stagedCubemap->row == entry.row && m_stagedCubemap->keys.a == pair.a && !a) {
+            staged.day = std::move(m_stagedCubemap->day);
+            a = &staged.day;
+        }
+        // A higher-priority row can preempt this staged key at a clock
+        // boundary. Its texture must follow the same post-flush retirement.
+        if (!m_stagedCubemap->day.texture.empty())
+            m_retiringCubemaps.push_back(std::move(*m_stagedCubemap));
+        m_stagedCubemap.reset();
+    }
+    const bool split = pace && !a && !b && pair.a != pair.b;
+    if (!a) {
+        staged.day = load(pair.a);
+        a = &staged.day;
+    }
+    if (!a->baked) {
+        std::cerr << "[Cubemap] invalid capture: " << row.KeyPath(pair.a) << '\n';
+        return false;
+    }
+    if (split) {
+        m_stagedCubemap.emplace(std::move(staged));
+        return true;
+    }
+    if (pair.a != pair.b) {
+        if (!b) {
+            staged.night = load(pair.b);
+            b = &staged.night;
+        }
+        if (!b->baked || b->size != a->size || b->mipLevels != a->mipLevels) {
+            std::cerr << "[Cubemap] invalid secondary capture: " << row.KeyPath(pair.b) << '\n';
+            if (entry.day.baked) {
+                m_retiringCubemaps.push_back(std::move(staged));
+                return false;
+            }
+            entry.failed = true;
+            pair.b = pair.a;
+            pair.weight = 0;
+        }
+    }
+    ResidentCubemap next{entry.row, std::move(*a), {}, pair, entry.failed};
+    if (pair.a != pair.b)
+        next.night = std::move(*b);
+    if (entry.day.baked)
+        m_retiringCubemaps.push_back(std::move(entry));
+    if (next.failed)
+        m_retiringCubemaps.push_back(std::move(staged));
+    entry = std::move(next);
+    return true;
+}
+
+// Rows awaiting their turn stay on the shared boundary key. Never apply
+// another interval's interpolation factor to an old pair.
+void WorldRenderer::UpdateProbeWeights(gi::ProbePair solar) {
+    for (size_t i = 0; i < m_cubemapResidents.size(); ++i) {
+        auto& r = m_cubemapResidents[i];
+        if (!m_cubemapField->Rows()[r.row].solar)
+            r.keys.weight = CubemapNightWeight();
+        else if (r.keys.a == solar.a && r.keys.b == solar.b)
+            r.keys.weight = solar.weight;
+        else if (r.keys.a == solar.b || r.keys.a == solar.a)
+            r.keys.weight = 0;
+        else if (r.keys.b == solar.a || r.keys.b == solar.b)
+            r.keys.weight = 1;
+        m_cubemapProbes[i].boxMinPad.w = r.night.baked ? r.keys.weight : 0;
+    }
 }
 
 // Keep artists' captures ahead of automatic coverage in bounded tile lists.
@@ -4009,10 +4115,13 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
         if (v >= 0 && v <= 64)
             budget = uint32_t(v);
     }
+    const auto solar = CurrentSolarPair();
+    UpdateProbeWeights(solar);
     const bool priming = !m_cubemapStreamPrimed;
+    const bool spatial = priming || (m_frameCounter & 1u) == 0;
     if (priming) {
         m_cubemapStreamPrimed = true;
-    } else if ((static_cast<uint32_t>(m_frameCounter) & 1u) != 0u) {
+    } else if (!spatial && !m_solarProbes) {
         return; // spread transfers across the flight
     }
     SMVK_PROFILE_STREAM("CubemapStreaming_Update");
@@ -4045,17 +4154,21 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
                          })));
     const auto ranked = trace ? Clock::now() : start;
     const size_t before = resident.size();
-    std::erase_if(resident, [&](const ResidentCubemap& r) {
-        const auto& row = rows[r.row];
-        if (row.pinned || rank(r.row) < wanted + size_t(m_cubemapStreamEvictRankSlack))
-            return false;
-        return glm::distance(eye, row.position) >
-               row.influenceRadius + row.fadeRadius + m_cubemapStreamEvictRangeMargin;
-    });
+    for (auto it = resident.begin(); it != resident.end();) {
+        const auto& row = rows[it->row];
+        if (!row.pinned && rank(it->row) >= wanted + size_t(m_cubemapStreamEvictRankSlack) &&
+            glm::distance(eye, row.position) >
+                row.influenceRadius + row.fadeRadius + m_cubemapStreamEvictRangeMargin) {
+            m_retiringCubemaps.push_back(std::move(*it));
+            it = resident.erase(it);
+        } else {
+            ++it;
+        }
+    }
     uint32_t loads = 0;
     double loadedMs = 0;
     using DurationMs = std::chrono::duration<double, std::milli>;
-    uint32_t attempts = priming ? capacity : m_cubemapStreamLoadsPerUpdate;
+    uint32_t attempts = priming ? capacity : (spatial ? m_cubemapStreamLoadsPerUpdate : 0);
     for (const auto& hit : hits.first(wanted)) {
         if (!attempts)
             break;
@@ -4090,16 +4203,66 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
             resident.erase(victim);
         }
     }
+    // A temporal change shares the spatial upload allowance. Prioritize pins,
+    // then nearby rows. Even a clock scrub cannot enqueue the whole field.
+    uint32_t retargets = 0;
+    if (m_solarProbes && (!loads || priming)) {
+        auto update = [&](ResidentCubemap& r) {
+            if (!rows[r.row].solar || r.failed || (r.keys.a == solar.a && r.keys.b == solar.b))
+                return;
+            const auto keyStart = trace ? Clock::now() : start;
+            if (!RetargetCubemap(r, solar, !priming)) {
+                r.failed = true;
+                ++m_cubemapFailureCount;
+            }
+            if (trace)
+                loadedMs += DurationMs(Clock::now() - keyStart).count();
+            ++retargets;
+        };
+        for (auto& r : resident) {
+            if (rows[r.row].pinned)
+                update(r);
+            if (retargets && !priming)
+                break;
+        }
+        if (!retargets && m_stagedCubemap) {
+            auto staged = std::find_if(resident.begin(), resident.end(), [&](const auto& r) {
+                return r.row == m_stagedCubemap->row;
+            });
+            if (staged != resident.end())
+                update(*staged);
+            if (!retargets) {
+                m_retiringCubemaps.push_back(std::move(*m_stagedCubemap));
+                m_stagedCubemap.reset();
+            }
+        }
+        if (!retargets || priming) {
+            for (const auto& hit : hits) {
+                auto i = std::find_if(resident.begin(), resident.end(), [&](const auto& r) {
+                    return r.row == hit.row;
+                });
+                if (i != resident.end())
+                    update(*i);
+                if (retargets && !priming)
+                    break;
+            }
+        }
+    }
     // Submit as one transfer batch before releasing victims. Otherwise Vulkan
     // must synchronously drain pending uploads at the first texture destruction.
-    if (loads)
+    const auto flushStart = trace ? Clock::now() : start;
+    if (loads || retargets || !m_retiringCubemaps.empty())
         m_context->FlushUploads();
+    const auto flushEnd = trace ? Clock::now() : start;
     m_retiringCubemaps.clear();
     const size_t evicts = before + loads - resident.size();
     SMVK_PROFILE_TAG("loads", loads);
     SMVK_PROFILE_TAG("evicts", evicts);
-    if (loads || evicts) {
+    if (loads || evicts || retargets) {
         RebuildCubemapProbeRows();
+        UpdateProbeWeights(solar);
+    }
+    if (loads || evicts) {
         std::cerr << "[Cubemap] streaming: +" << loads << "/-" << evicts << " -> "
                   << resident.size() << " resident probe rows\n";
     }
@@ -4108,14 +4271,16 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
         if (total >= m_headlessPins.hitchLogMs)
             std::fprintf(stderr,
                          "[CubemapTiming] f%llu cubes %.3f rank %.3f stage %.3f tested %zu loads "
-                         "%u evicts %zu\n",
+                         "%u evicts %zu retargets %u flush %.3f\n",
                          (unsigned long long)m_frameCounter,
                          total,
                          DurationMs(ranked - start).count(),
                          loadedMs,
                          tested,
                          loads,
-                         evicts);
+                         evicts,
+                         retargets,
+                         DurationMs(flushEnd - flushStart).count());
     }
 }
 
@@ -6434,6 +6599,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.cubemapNightWeight = CubemapNightWeight();
     if (data.probeEntries) {
         // Take both endpoints from the same deterministic resident row.
+        data.cubemapNightWeight = m_cubemapProbes[0].boxMinPad.w;
         data.cubemapIndex = uint32_t(m_cubemapProbes[0].fadeCubemap.y);
         data.cubemapNightIndex = int32_t(m_cubemapProbes[0].fadeCubemap.w);
     }
@@ -9633,7 +9799,7 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
                     glm::vec3(pr.boxMinPad),
                     glm::vec3(pr.boxMaxPad),
                     int32_t(pr.fadeCubemap.w),
-                    CubemapNightWeight()));
+                    pr.boxMinPad.w));
             }
             m_context->UploadDataToBuffer(m_resources.fpLightsBuffer,
                                           gpu.data(),
@@ -16975,6 +17141,29 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_rayTracingCachedTopologyRevision = topologyRevision;
             m_rayTracingCachedTextureRevision = textureRevision;
             m_rayTracingCacheValid = true;
+        }
+    }
+    // Keep the SH9 block in the same graph-declared per-flight allocation as the
+    // uniforms. The frame pointer stays null outside coverage, even with no reflections.
+    if (m_diffuseGrid && m_settings.DiffuseProbesEnabled()) {
+        SMVK_PROFILE_STREAM("DiffuseProbeGrid");
+        if (m_diffuseGrid->Update(*m_cubemapField,
+                                  m_cameraPositioner.cameraPosition_,
+                                  m_settings.DiffuseProbeSpacing(),
+                                  CurrentSolarPair(),
+                                  CubemapNightWeight())) {
+            const auto& grid = m_diffuseGrid->Data();
+            const auto offset = sizeof(FrameUniforms) * m_swapchain->framesInFlight() +
+                                sizeof(grid) * fb.frameIndex;
+            frameData.diffuseGrid =
+                m_context->GetBufferDeviceAddress(m_resources.frameUniforms) + offset;
+            m_context->UploadDataToBuffer(m_resources.frameUniforms,
+                                          &grid,
+                                          sizeof(grid),
+                                          kFrameUploadStages,
+                                          smvk::AccessFlags::ShaderRead,
+                                          0,
+                                          offset);
         }
     }
     PrepareScreenSpaceProbes(frameData, renderExtent);
@@ -25298,7 +25487,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             row.fadeRadius = p.fadeCubemap.x;
             row.cubemapIndex = int32_t(p.fadeCubemap.y);
             row.nightIndex = int32_t(p.fadeCubemap.w);
-            row.mipLevels = p.fadeCubemap.z;
+            row.pairWeight = p.boxMinPad.w;
             ballRows.push_back(row);
         }
         (void)m_probeBalls.AppendPass(*m_rendergraph,

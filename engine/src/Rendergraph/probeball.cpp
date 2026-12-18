@@ -61,7 +61,7 @@ void RecordProbeBalls(CommandBuffer& cmd, const FrameContext& fc, const PassData
         push.eye = glm::vec4(f.eye, float(r.nightIndex));
         push.xform = glm::vec4(r.center, radius);
         push.probe =
-            glm::vec4(float(r.cubemapIndex), r.mipLevels, f.intensity, float(f.samplerIndex));
+            glm::vec4(float(r.cubemapIndex), r.pairWeight, f.intensity, float(f.samplerIndex));
         push.frame = f.frameUniformsAddress;
         cmd.PushConstants(0, sizeof(push), &push, ShaderStage::All);
         cmd.DrawIndexed(self->indexCount, 1, 0, 0, 0);

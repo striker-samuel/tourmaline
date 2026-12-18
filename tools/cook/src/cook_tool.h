@@ -94,6 +94,8 @@ struct CookArgs {
     // only for stack-less cooks - matches the runtime sky fallback but
     // double-counts with the GI volumes in the pak).
     bool cubemapAmbientClosure = false;
+    std::optional<bool> diffuseOnly;
+    std::optional<bool> cubemapSolar;
     std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
     uint32_t cubemapOctreeBudget = 128;
     // Weave transmission for MASK (cutout cloth) materials: the cloth

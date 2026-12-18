@@ -78,8 +78,8 @@ struct alignas(16) BlendSelectionGpu {
     float pos[3] = {};      // 36
     float boxMinus[3] = {}; // 48
     float boxPlus[3] = {};  // 60
-    uint32_t pad0 = 0;      // 72 night weight (float bits)
-    uint32_t pad1 = 0;      // 76
+    uint32_t pad0 = 0;      // 72 half weights for time samples 0 and 1
+    uint32_t pad1 = 0;      // 76 half weights for time samples 2 and 3
 };
 static_assert(sizeof(BlendSelectionGpu) == 80);
 

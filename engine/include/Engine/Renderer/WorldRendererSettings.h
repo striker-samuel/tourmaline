@@ -36,6 +36,23 @@ class WorldRendererSettings {
         return clock_;
     }
 
+    // Zero chooses half the median capture radius. Coarser cells extend reach.
+    bool SetDiffuseProbeSpacing(float metres) noexcept {
+        if (!std::isfinite(metres) || metres < 0 || metres > 4096 || (metres > 0 && metres < 0.25f))
+            return false;
+        diffuseProbeSpacing_ = metres;
+        return true;
+    }
+    float DiffuseProbeSpacing() const noexcept {
+        return diffuseProbeSpacing_;
+    }
+    void SetDiffuseProbesEnabled(bool on) noexcept {
+        diffuseProbes_ = on;
+    }
+    bool DiffuseProbesEnabled() const noexcept {
+        return diffuseProbes_;
+    }
+
     [[nodiscard]] float DetailRadius() const noexcept {
         return detailRadius_;
     }
@@ -74,6 +91,8 @@ class WorldRendererSettings {
     AtmosphereSettings atmosphere_{};
     daynight::Settings clock_{};
     TextureWarmup warmup_{};
+    float diffuseProbeSpacing_ = 0;
+    bool diffuseProbes_ = true;
     float detailRadius_ = 100.0f;
 };
 

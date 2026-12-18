@@ -345,6 +345,7 @@ int main() {
     SetVar("TOURMALINE_BLOOM_FFT", "1");
     SetVar("TOURMALINE_AUTO_EXPOSURE", "0");
     SetVar("TOURMALINE_CUBEMAP", "0");
+    SetVar("TOURMALINE_SH9", "1");
     SetVar("TOURMALINE_CONTACT_SHADOWS", "0");
     SetVar("TOURMALINE_CONTACT_SHADOWS_STEPS", "24");
     SetVar("TOURMALINE_CONTACT_SHADOWS_RES", "1");
@@ -368,6 +369,7 @@ int main() {
               "runconfig.parse-bloom-fft");
         Check(c.autoExposure.has_value() && !*c.autoExposure, "runconfig.parse-autoexp-pin");
         Check(c.cubemap.has_value() && !*c.cubemap, "runconfig.parse-cubemap-kill");
+        Check(c.diffuseProbes.value_or(false), "runconfig.sh9-independent-of-reflections");
         Check(c.contactShadows.has_value() && *c.contactShadows == tour::OnOffPin::Off,
               "runconfig.parse-contact-pin");
         Check(c.contactShadowSteps.has_value() && *c.contactShadowSteps == 24,
@@ -384,6 +386,7 @@ int main() {
     UnsetVar("TOURMALINE_BLOOM_THRESHOLD");
     UnsetVar("TOURMALINE_AUTO_EXPOSURE");
     UnsetVar("TOURMALINE_CUBEMAP");
+    UnsetVar("TOURMALINE_SH9");
 
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
     Check(!tour::RunConfig::Parse().shadowCpuCascadeLeaves, "runconfig.shadow-auto");

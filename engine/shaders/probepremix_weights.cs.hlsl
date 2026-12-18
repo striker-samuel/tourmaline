@@ -79,6 +79,7 @@ GPU_PUSH(WeightsPush, pc);
 // more, and the graph buffer is sized for it.
 struct NdfEntry
 {
+    uint alpha;
     uint cube;              // cubemap bindless index
     float ndf;              // clamped [0, 1)
     float influence;         // tie-break (wide wins)
@@ -102,7 +103,6 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     // ---- Gather (pass 1 over the tail): in-influence candidates ------
     NdfEntry tail[64];
     uint n = 0;
-    float nightWeight = 0.0f;
     const float3 poi = float3(pc.poiX, pc.poiY, pc.poiZ);
     [loop]
     for (uint li = pc.lightCount; li < total; ++li)
@@ -147,7 +147,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
 #endif
         uint night = L.cookieIndex >= 0 ? uint(L.cookieIndex) : cubemapIdx;
         tail[n].cube = (cubemapIdx << 16) | night;
-        nightWeight = L.color.w;
+        tail[n].alpha = f32tof16(saturate(L.color.w));
         tail[n].ndf = ndf;
         tail[n].influence = influenceRadius;
         tail[n].pos = L.position;
@@ -157,7 +157,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     }
 
     BlendSelectionGpu sel;
-    sel.pad0 = asuint(nightWeight);
+    sel.pad0 = 0u;
     sel.pad1 = 0u;
     [unroll]
     for (uint s = 0; s < 4; ++s) {
@@ -197,6 +197,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     if (dominant >= 0) {
         sel.count = 1u;
         sel.indices[0] = tail[dominant].cube;
+        sel.pad0 = tail[dominant].alpha;
         sel.weights[0] = 1.0f;
         sel.pos[0] = tail[dominant].pos.x;
         sel.pos[1] = tail[dominant].pos.y;
@@ -215,6 +216,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     if (n == 1u) {
         sel.count = 1u;
         sel.indices[0] = tail[0].cube;
+        sel.pad0 = tail[0].alpha;
         sel.weights[0] = 1.0f;
         sel.pos[0] = tail[0].pos.x;
         sel.pos[1] = tail[0].pos.y;
@@ -242,7 +244,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
 
     // ---- Top-K selection (K = 4, the mix budget) ----------------------
     // Key: (W, influence, cubemap index) - deterministic.
-    uint bestCube[4];
+    uint bestCube[4], bestAlpha[4];
     float bestW[4];
     float bestInf[4];
     float3 bestPos[4];
@@ -251,6 +253,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     [unroll]
     for (uint s = 0; s < 4; ++s) {
         bestCube[s] = 0xffffffffu;
+        bestAlpha[s] = 0u;
         bestW[s] = 0.0f;
         bestInf[s] = 0.0f;
         bestPos[s] = float3(0.0f, 0.0f, 0.0f);
@@ -278,6 +281,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
             [unroll]
             for (uint t = 3; t > s; --t) {
                 bestCube[t] = bestCube[t - 1];
+                bestAlpha[t] = bestAlpha[t - 1];
                 bestW[t] = bestW[t - 1];
                 bestInf[t] = bestInf[t - 1];
                 bestPos[t] = bestPos[t - 1];
@@ -285,6 +289,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
                 bestBoxPlus[t] = bestBoxPlus[t - 1];
             }
             bestCube[s] = tail[i].cube;
+            bestAlpha[s] = tail[i].alpha;
             bestW[s] = w;
             bestInf[s] = tail[i].influence;
             bestPos[s] = tail[i].pos;
@@ -328,6 +333,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     [unroll]
     for (uint s = 0; s < 4; ++s) {
         sel.indices[s] = bestCube[s];
+        uint packedAlpha = bestAlpha[s] << ((s & 1u) * 16u);
+        if (s < 2u) sel.pad0 |= packedAlpha;
+        else sel.pad1 |= packedAlpha;
         // Slots beyond count carry weight 0 (their indices stay
         // 0xffffffff - the mix pass iterates [0, count) only).
         const float w = (s < k) ? bestW[s] / sumW : 0.0f;

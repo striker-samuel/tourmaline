@@ -962,7 +962,7 @@ uint decalCount;                                         // 776 0 = decals off
     uint probePremixMips;                                          // 1956 blended chain mip count
     uint64_t probePremixSel;                                       // 1960 selection BDA (weights pass output)
     int cubemapNightIndex;   // 1968 global fallback, -1 when unpaired
-    float cubemapNightWeight; // 1972 shared by all timed captures
+    float cubemapNightWeight; // 1972 time weight for the global fallback row
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system; sampler in world_field.hlsli, layout
     // contract in Engine/WorldFields/WorldFieldGpu.h). worldFields is
@@ -1072,6 +1072,8 @@ uint decalCount;                                         // 776 0 = decals off
     uint ssProbesTileGrid;                                  // 3528 x | (y << 16) tile grid
     uint ssProbesDebug;                                     // 3532 1 = raw irradiance, 2 = probe lattice + age
     uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
+    uint diffusePad;                                       // 3540
+    uint64_t diffuseGrid;                                  // 3544 per-flight SH9, 0 = absent
 };
 
 // Deferred-shadow push constants + shared helpers (needs FrameUniforms

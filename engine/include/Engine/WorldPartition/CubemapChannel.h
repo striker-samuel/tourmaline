@@ -10,7 +10,7 @@ namespace tour::worldchannels {
 
 // An immutable snapshot shared by game queries and the renderer. Row IDs
 // are manifest ordinals. Only the permutation changes during construction.
-// Pins stay separate from the streaming budget and the distance search.
+// A single BVH serves both automatic reflection selection and all diffuse samples.
 class CubemapField {
   public:
     using Row = smvk::CubemapManifestEntry;
@@ -28,8 +28,14 @@ class CubemapField {
         }
     };
     explicit CubemapField(std::vector<Row> rows) : rows_(std::move(rows)) {
-        for (uint32_t i = 0; i < rows_.size(); ++i)
-            (rows_[i].pinned ? pins_ : order_).push_back(i);
+        for (uint32_t i = 0; i < rows_.size(); ++i) {
+            if (rows_[i].pinned)
+                pins_.push_back(i);
+            if (!rows_[i].pinned || !rows_[i].diffuse.empty())
+                order_.push_back(i);
+            if (!rows_[i].pinned && !rows_[i].diffuseOnly)
+                streamable_ = true;
+        }
         if (!order_.empty())
             Build(0, uint32_t(order_.size()));
     }
@@ -46,10 +52,25 @@ class CubemapField {
                          std::span<Hit> output,
                          std::span<const uint8_t> failed = {},
                          size_t* tested = nullptr) const {
+        return QueryImpl(eye, output, failed, tested, false);
+    }
+
+    // Diffuse lighting includes manual captures even when their GGX texture is absent.
+    std::span<Hit> QueryDiffuse(glm::vec3 point, std::span<Hit> output) const {
+        return QueryImpl(point, output, {}, nullptr, true);
+    }
+
+  private:
+    bool streamable_ = false;
+    std::span<Hit> QueryImpl(glm::vec3 eye,
+                             std::span<Hit> output,
+                             std::span<const uint8_t> failed,
+                             size_t* tested,
+                             bool diffuse) const {
         if (tested)
             *tested = 0;
-        if (nodes_.empty() || output.empty() || !std::isfinite(eye.x) || !std::isfinite(eye.y) ||
-            !std::isfinite(eye.z))
+        if ((!diffuse && !streamable_) || nodes_.empty() || output.empty() ||
+            !std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z))
             return {};
         size_t count = 0;
         auto lowerBound = [&](const Node& n) {
@@ -75,11 +96,13 @@ class CubemapField {
             }
             for (uint32_t j = n.begin; j < n.end; ++j) {
                 uint32_t id = order_[j];
+                const Row& row = rows_[id];
+                if (diffuse ? row.diffuse.empty() : (row.pinned || row.diffuseOnly))
+                    continue;
                 if (id < failed.size() && failed[id])
                     continue;
                 if (tested)
                     ++*tested;
-                const Row& row = rows_[id];
                 const auto v = eye - row.position;
                 const float d2 = glm::dot(v, v);
                 const float reach = row.influenceRadius + row.fadeRadius;

@@ -212,6 +212,9 @@ struct CubemapBakeConfigHashInputs {
     bool albedoUniform = false;
     glm::vec3 albedoValue{0.7f};
     bool nightCapture = false;
+    bool solarCapture = false;
+    bool diffuseSH = false;
+    bool diffuseOnly = false;
 };
 using CellId = std::array<int32_t, 3>;
 std::string CubemapBakeUnitHash(const BakeCellGrid& grid,

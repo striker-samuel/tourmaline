@@ -56,8 +56,8 @@
 #include <Engine/RHI/swapchain.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/probepremix.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 
 namespace {
 
@@ -110,7 +110,8 @@ int main() {
     smvk::Holder<smvk::ImageHandle> srcCube;
     smvk::Holder<smvk::ImageViewHandle> srcView;
     smvk::Holder<smvk::BindlessImageHandle> srcBindless;
-    uint32_t cubeIndex = UINT32_MAX;
+    smvk::Holder<smvk::BindlessImageHandle> secondary;
+    uint32_t cubeIndex = UINT32_MAX, secondaryIndex = UINT32_MAX;
     {
         smvk::ImageCreateInfo ci{};
         ci.type = smvk::ImageType::Image2D;
@@ -134,6 +135,10 @@ int main() {
         Check(!srcBindless.empty(), "premix.src.bindless");
         cubeIndex = rm.GetBindlessIndex(srcBindless);
         Check(cubeIndex != UINT32_MAX, "premix.src.bindless.index");
+        secondary = rm.CreateBindlessImage(srcView, smvk::ImageLayout::ShaderReadOnlyOptimal);
+        secondaryIndex = rm.GetBindlessIndex(secondary);
+        Check(secondaryIndex != UINT32_MAX && secondaryIndex != cubeIndex,
+              "premix.secondary.bindless.index");
     }
 
     // ---- the probe entry tail (the fpLights shape the weights pass
@@ -146,7 +151,8 @@ int main() {
     {
         constexpr uint32_t kTailEntries = 8;
         std::vector<smvk::ForwardPlusLight> tail(kTailEntries);
-        tail[0] = smvk::MakeProbeLightEntry(poi, 10.0f, 5.0f, cubeIndex, 2, poi, poi);
+        tail[0] = smvk::MakeProbeLightEntry(
+            poi, 10.0f, 5.0f, cubeIndex, 2, poi, poi, int32_t(secondaryIndex), 0.625f);
         lightsBuf = rm.CreateBuffer(sizeof(smvk::ForwardPlusLight) * kTailEntries,
                                     smvk::BufferType_Storage,
                                     "premix-test lights tail");
@@ -256,7 +262,9 @@ int main() {
         Check(ok, "premix.smoke.selection.readback");
     }
     Check(sel.count == 1, "premix.smoke.selection.count");
-    Check(sel.indices[0] == cubeIndex, "premix.smoke.selection.cubemap.index");
+    Check((sel.indices[0] >> 16) == cubeIndex && (sel.indices[0] & 0xffffu) == secondaryIndex,
+          "premix.smoke.selection.cubemap.pair");
+    Check(sel.pad0 == 0x3900u && sel.pad1 == 0, "premix.smoke.selection.half-time-weight");
     Check(sel.weights[0] == 1.0f, "premix.smoke.selection.inner.dominant");
     Check(sel.pos[0] == poi.x && sel.pos[1] == poi.y && sel.pos[2] == poi.z,
           "premix.smoke.selection.position");

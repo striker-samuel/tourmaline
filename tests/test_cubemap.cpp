@@ -22,6 +22,8 @@
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/probepremix.h>
 #include <Engine/WorldPartition/CubemapChannel.h>
+#include <Engine/WorldPartition/DiffuseProbeGrid.h>
+#include <memory>
 
 namespace {
 
@@ -36,6 +38,93 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestSolarDiffuseProbes() {
+    using namespace tour::gi;
+    Check(SolarPair({}).a == 0 && SolarPair({}).b == 0, "solar.off-preserves-authored");
+    bool roundTrip = true;
+    for (uint8_t i = 2; i < SolarKeyCount; ++i) {
+        auto sun = BakeSun(i);
+        auto p = SolarPair(sun);
+        roundTrip &=
+            sun.active && ((p.a == i && p.weight < 0.0001f) || (p.b == i && p.weight > 0.9999f));
+    }
+    Check(roundTrip, "solar.keys-roundtrip-both-directions");
+    auto light = BakeSun(3);
+    light.sun.elevation = 7.5f;
+    const auto rising = SolarPair(light);
+    light.sun.azimuth = 270;
+    const auto setting = SolarPair(light);
+    Check(rising.a == 3 && rising.b == 4 && setting.a == 9 && setting.b == 8 &&
+              std::abs(rising.weight - .5f) < 1e-5f && rising.weight == setting.weight,
+          "solar.separate-azimuths-same-elevation");
+    light.sun.elevation = -15;
+    Check(SolarPair(light).a == 1 && SolarPair(light).weight == 0, "solar.night-clamp");
+
+    DiffuseProjection projection;
+    constexpr int n = 32;
+    for (int f = 0; f < 6; f++)
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                auto d =
+                    smvk::FaceUvToDirection(smvk::CubemapFace(f), (x + .5f) / n, (y + .5f) / n);
+                glm::vec3 v(d.x, d.y, d.z);
+                float inv = 1.f / glm::length(v);
+                v *= inv;
+                projection.Add(v, {1, 1 + v.y, 1 + v.z * v.z}, inv * inv * inv);
+            }
+    auto sh = projection.Finish();
+    const auto up = EvaluateSH9(sh, {0, 1, 0});
+    const auto bottom = EvaluateSH9(sh, {0, -1, 0});
+    const auto z = EvaluateSH9(sh, {0, 0, 1});
+    Check(glm::length(up - glm::vec3(1, 5.f / 3, 1.25f)) < .001f &&
+              glm::length(bottom - glm::vec3(1, 1.f / 3, 1.25f)) < .001f &&
+              glm::length(z - glm::vec3(1, 1, 1.5f)) < .001f,
+          "sh9.constant-linear-quadratic-lambert");
+
+    smvk::CubemapManifestEntry e{};
+    e.vfsPath = "gi/test.ktx2";
+    e.hasNight = e.solar = e.diffuseOnly = true;
+    e.influenceRadius = 1;
+    e.fadeRadius = 0;
+    e.DeriveSymmetricBox();
+    e.diffuse.resize(e.KeyCount());
+    for (size_t i = 0; i < e.diffuse.size(); i++)
+        e.diffuse[i][0] = glm::vec3(float(i));
+    std::string err;
+    std::vector<smvk::CubemapManifestEntry> rows;
+    auto manifest = smvk::CubemapManifestSerialize({e});
+    Check(smvk::CubemapManifestParse(manifest, rows, err) && rows.size() == 1 &&
+              rows[0].diffuseOnly && rows[0].solar && rows[0].diffuse == e.diffuse &&
+              rows[0].KeyPath(9) == "gi/test_sun9.ktx2" &&
+              rows[0].KeyPath(1) == rows[0].NightPath(),
+          "sh9.solar-manifest");
+    Check(!smvk::CubemapManifestParse(manifest.substr(0, manifest.size() - 3), rows, err) &&
+              !smvk::CubemapManifestParse("a.ktx2 0 0 0 1 1 only", rows, err) &&
+              !smvk::CubemapManifestParse("a.ktx2 0 0 0 1 1 solar1", rows, err),
+          "sh9.reject-missing-keys-and-coefficients");
+    using namespace tour::worldchannels;
+    CubemapField field({e});
+    std::array<CubemapField::Hit, 1> scratch;
+    Check(field.Query({0, 0, 0}, scratch).empty() &&
+              field.QueryDiffuse({0, 0, 0}, scratch).size() == 1,
+          "sh9.diffuse-only-does-not-consume-reflection-slots");
+    auto grid = std::make_unique<DiffuseProbeGrid>(field);
+    const auto sample = [&](glm::vec3 p, ProbePair pair) {
+        const bool active = grid->Update(field, p, 1, pair, 0);
+        const auto& center = grid->Data().samples[5 + 12 * (2 + 6 * 5)];
+        return active ? center.rgb[0][0] : -1.f;
+    };
+    Check(sample({0, 0, 0}, rising) == 3.5f && sample({0, 0, 0}, setting) == 8.5f,
+          "sh9.reblend-without-camera-movement");
+    Check(sample({-500, 0, 0}, setting) < 0 && sample({0, 0, 0}, rising) == 3.5f,
+          "sh9.negative-ring-wrap-and-teleport");
+    e.diffuseOnly = false;
+    e.pinned = true;
+    CubemapField pins({e});
+    auto pinGrid = std::make_unique<DiffuseProbeGrid>(pins);
+    Check(pinGrid->Update(pins, {0, 0, 0}, 1, rising, 0), "sh9.manual-only-coverage");
 }
 
 void TestFaceCenters() {
@@ -718,6 +807,7 @@ void TestProbePremixNdfWeights() {
 } // namespace
 
 int main() {
+    TestSolarDiffuseProbes();
     TestFaceCenters();
     TestFaceDominance();
     TestDirectionalFaceDemand();

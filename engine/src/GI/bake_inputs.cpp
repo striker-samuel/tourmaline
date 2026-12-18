@@ -431,6 +431,12 @@ std::string CubemapBakeUnitHash(const BakeCellGrid& grid,
     hs.feed("cubemap");
     if (cfg.nightCapture)
         hs.feed("night-v1");
+    if (cfg.solarCapture)
+        hs.feed("solar-v1");
+    if (cfg.diffuseSH)
+        hs.feed("sh9-v1");
+    if (cfg.diffuseOnly)
+        hs.feed("sh-only-16-v1");
     // The bake algorithm revision (see bake_inputs.h): behavior changes
     // must invalidate every pre-change record.
     hs.feedPod(kBakeAlgorithmRevision);

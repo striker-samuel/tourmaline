@@ -103,6 +103,7 @@ struct RunConfig {
     // cubemap: false = kill (analytic-sky fallback); true = keep (same as
     // unset — the kill is the only pin). Unset = authored cubemapEnabled wins.
     std::optional<bool> cubemap;
+    std::optional<bool> diffuseProbes;
     // dlss: off|ultraperf|perf|balanced|quality|ultraquality|dlaa
     std::optional<std::string> dlss;
     float renderScale = 0.0f; // <=0 = default

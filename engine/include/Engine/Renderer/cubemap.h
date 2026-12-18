@@ -35,6 +35,7 @@
 
 #include <glm/glm.hpp>
 
+#include <Engine/GI/diffuse_probe.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Vfs/vfs.h>
 
@@ -130,15 +131,10 @@ std::vector<uint8_t> GenerateCubemapFacePixels(CubemapFace face, uint32_t size);
 std::string CubemapVfsPath(const std::string& name);
 
 // VFS path of a baked probe manifest, e.g.
-// "textures/cubemaps/sponza.cubemanifest". The manifest is written by the
-// cook (PakCooker --cubemap / CubemapBaker) alongside the KTX files when a
-// capture bakes MORE than one probe (grid mode): one text line per probe,
-// "<vfsPath> <x> <y> <z> <influence> <fade>", positions in the same world
-// meters the trace BVH uses (cook applies the scene global transforms, so
-// this matches World::ComputeSceneBounds space at runtime). Single-probe
-// bakes need no manifest (the runtime centers a global probe itself).
-// Bake-asset rows (see CubemapManifestEntry::guid) append
-// "guid <32hex>"; the runtime ignores it.
+// The manifest stores one capture per line, in world metres. Legacy
+// rows have six fields (path, xyz, influence, fade). Optional fields in
+// order are box, pin, guid, hash, night, solar1, only and sh9. An "only"
+// row uses the path for identity and has no corresponding reflection KTX.
 std::string CubemapManifestVfsPath(const std::string& name);
 
 // One manifest row: which KTX to load + where its probe lives. A row may
@@ -179,8 +175,32 @@ struct CubemapManifestEntry {
     // ride into a pak). The runtime skips the token (validation is
     // bake/pak-side).
     std::string inputHash;
-    // A trailing "night" names the matching GGX chain beside the day capture.
+    // The endpoint order is shared by the GGX chains and SH9 payload.
     bool hasNight = false;
+    bool solar = false;
+    bool diffuseOnly = false;
+    void AppendToBakeFold(std::string& fold) const {
+        fold += inputHash;
+        if (hasNight)
+            fold += ":night";
+        if (solar)
+            fold += ":solar1";
+        if (diffuseOnly)
+            fold += ":only";
+        if (!diffuse.empty())
+            fold += ":sh9";
+    }
+    std::vector<tour::gi::DiffuseSH9> diffuse;
+    uint8_t KeyCount() const {
+        return solar ? tour::gi::SolarKeyCount : (hasNight ? 2 : 1);
+    }
+    std::string KeyPath(uint8_t key) const {
+        if (key == 0)
+            return vfsPath;
+        if (key == 1)
+            return NightPath();
+        return vfsPath.substr(0, vfsPath.rfind('.')) + "_sun" + std::to_string(key) + ".ktx2";
+    }
     std::string NightPath() const {
         return vfsPath.substr(0, vfsPath.rfind('.')) + "_night.ktx2";
     }

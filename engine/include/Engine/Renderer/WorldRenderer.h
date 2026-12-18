@@ -109,6 +109,7 @@
 #include <Engine/WorldFields/WorldFieldCodec.h>
 #include <Engine/WorldFields/WorldFieldProvider.h>
 #include <Engine/WorldPartition/CubemapChannel.h>
+#include <Engine/WorldPartition/DiffuseProbeGrid.h>
 #include <Engine/WorldPartition/WorldEnvTileProvider.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <Engine/WorldPartition/WorldPartition.h>
@@ -1278,6 +1279,8 @@ struct FrameUniforms {
     uint32_t ssProbesDebug = 0; // 3532 1 = raw irradiance, 2 = probe lattice + age (debug view)
     uint32_t ssProbesWorldPosIndex =
         0; // 3536 current-slot world-position image (probe age + sky detection)
+    uint32_t diffusePad = 0;
+    uint64_t diffuseGrid = 0; // 3544 per-flight SH9, within the original tail padding
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
@@ -1412,11 +1415,12 @@ static_assert(offsetof(FrameUniforms, ssProbesTileGrid) == 3528,
 static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
 static_assert(sizeof(FrameUniforms) == 3552,
               "FrameUniforms size: HLSL mirror (the motion tail appended "
               "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520; the "
-              "screen-space probes tail appends 3520 -> 3540 and the 16-byte pad "
-              "rounds it to 3552); "
+              "screen-space probes tail appends 3520 -> 3540 and the aligned "
+              "diffuse grid address fills 3544 -> 3552); "
               "the GI-blend tail grew the struct 2160 -> 2500; "
               "the §1.1 layer tables append 2500 -> 3140, the 64-bit telemetry BDA 8-aligns to "
               "3144 -> 3152, the octahedral atlas tail appends 3156 -> 3220, the compact "
@@ -3994,7 +3998,7 @@ class WorldRenderer : public IRenderer {
     struct CubemapProbeGpu {
         glm::vec4 posInfluence{0.0f}; // xyz = center (world), w = influence radius
         glm::vec4 fadeCubemap{0.0f};  // fade, day index, mip levels, night index (-1 if absent)
-        glm::vec4 boxMinPad{0.0f};    // xyz = depth-fitted box min (world), w = pad
+        glm::vec4 boxMinPad{0.0f};    // xyz = box min, w = resident pair weight
         glm::vec4 boxMaxPad{0.0f};    // xyz = depth-fitted box max (world), w = pad
     };
     static_assert(sizeof(CubemapProbeGpu) == 64);
@@ -4005,13 +4009,24 @@ class WorldRenderer : public IRenderer {
     struct ResidentCubemap {
         uint32_t row;
         smvk::CubemapEntry day, night;
+        gi::ProbePair keys{};
+        bool failed = false;
     };
     std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
+    std::unique_ptr<worldchannels::DiffuseProbeGrid> m_diffuseGrid;
+    bool m_solarProbes = false;
+    gi::ProbePair CurrentSolarPair() const {
+        return m_settings.TimeOfDay().blendProbes ? gi::SolarPair(m_clockLighting)
+                                                  : gi::ProbePair{};
+    }
     std::vector<ResidentCubemap> m_cubemapResidents;
     std::vector<ResidentCubemap> m_retiringCubemaps;
+    std::optional<ResidentCubemap> m_stagedCubemap;
     std::vector<uint8_t> m_cubemapFailed;
     size_t m_cubemapFailureCount = 0;
     bool LoadCubemapRow(uint32_t row);
+    bool RetargetCubemap(ResidentCubemap& entry, gi::ProbePair pair, bool pace = false);
+    void UpdateProbeWeights(gi::ProbePair solar);
     float CubemapNightWeight() const {
         return m_clockLighting.active && m_settings.TimeOfDay().blendProbes
                    ? m_clockLighting.probeAlpha

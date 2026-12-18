@@ -82,6 +82,65 @@ float3 EvaluateIrradiance(float3 N, EnvironmentFrameData env)
     return hemi * ibl;
 }
 
+// DiffuseProbeGrid::Block. Two camera-local lattices sample the sparse
+// world field. Coefficients already contain Lambert convolution and coverage.
+// Tetrahedral interpolation needs four nodes, independent of world probe count.
+struct DiffuseSH9Sample
+{
+    float4 a, b, c, d, e, f, g;
+};
+
+float4 DiffuseNode(uint64_t base, uint index, float3 n)
+{
+    DiffuseSH9Sample s = GPU_PTR(DiffuseSH9Sample)(base + uint64_t(index * 112u)).Get();
+    float3 rgb = s.a.xyz + float3(s.a.w, s.b.xy) * n.x
+        + float3(s.b.zw, s.c.x) * n.y + s.c.yzw * n.z
+        + s.d.xyz * (n.x * n.y) + float3(s.d.w, s.e.xy) * (n.y * n.z)
+        + float3(s.e.zw, s.f.x) * (n.z * n.x) + s.f.yzw * (n.x*n.x - n.y*n.y)
+        + s.g.xyz * (3.0f*n.z*n.z - 1.0f);
+    return float4(rgb, s.g.w);
+}
+
+float4 DiffuseLevel(uint64_t grid, uint level, float3 p, float3 n, float3 eye, out float strength)
+{
+    float4 origin = GPU_PTR(float4)(grid + uint64_t(level * 16u)).Get();
+    float3 delta = abs(p - eye) / origin.w;
+    float3 fade = saturate(float3(5,2,5) - delta);
+    strength = min(fade.x, min(fade.y, fade.z));
+    if (strength <= 0.0f)
+        return 0;
+    float3 q = clamp((p - origin.xyz) / origin.w, 0.0f, float3(11,5,11));
+    uint3 cell = min(uint3(q),uint3(10,4,10));
+    float3 t = q - float3(cell);
+    // Sort fractional coordinates descending with a consistent tie break.
+    uint hi = t.x >= t.y && t.x >= t.z ? 1u : (t.y >= t.z ? 12u : 72u);
+    uint lo = t.z <= t.x && t.z <= t.y ? 72u : (t.y <= t.x ? 12u : 1u);
+    float h = max(t.x,max(t.y,t.z));
+    float l = min(t.x,min(t.y,t.z));
+    float m = clamp(t.x+t.y+t.z-h-l,l,h);
+    uint first = level*864u + cell.x + 12u*cell.y + 72u*cell.z;
+    uint64_t base = grid + uint64_t(32);
+    return DiffuseNode(base, first, n)*(1-h)
+         + DiffuseNode(base, first+hi, n)*(h-m)
+         + DiffuseNode(base, first+85u-lo, n)*(m-l)
+         + DiffuseNode(base, first+85u, n)*l;
+}
+
+float3 ProbeDiffuseOrSky(FrameUniforms frame, float3 p, float3 n, float3 sky)
+{
+    if (frame.diffuseGrid == uint64_t(0) || frame.env.fogEndAndFlags.w <= 0.0f)
+        return sky;
+    float nearWeight;
+    float4 probe = DiffuseLevel(frame.diffuseGrid,0u,p,n,frame.cameraPos.xyz,nearWeight);
+    if (nearWeight < 1.0f)
+    {
+        float farWeight;
+        float4 coarse = DiffuseLevel(frame.diffuseGrid,1u,p,n,frame.cameraPos.xyz,farWeight);
+        probe = lerp(coarse * farWeight, probe, nearWeight);
+    }
+    return max(probe.rgb,0.0f) + sky * (1.0f - saturate(probe.w));
+}
+
 // Box parallax correction for a probe capture (classic box projection):
 // the capture is treated as if it lived on the faces of the probe's
 // DEPTH-FITTED AABB — the baker analyzes each cube face's primary-ray
@@ -398,7 +457,7 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             const float w3 = weight * weight * weight;
             const float wideW = w3 * influenceRadius * influenceRadius;
             probeSum += wideW * SampleTimedCubemap(cubemapIdx, L.cookieIndex,
-                frame.cubemapNightWeight, cubeSampler, Rs, lod);
+                L.color.w, cubeSampler, Rs, lod);
             probeWeightSum += wideW;
             if (weight > bestWeight)
                 bestWeight = weight;
@@ -809,5 +868,5 @@ float3 EnvSurfaceLighting(float3 position, float3 normal, FrameUniforms frame,
         fogHdr = lerp(fogHdr, localFog, weight);
         fogDensity = lerp(fogDensity, localDensity, weight);
     }
-    return sky;
+    return ProbeDiffuseOrSky(frame, position, normal, sky);
 }
