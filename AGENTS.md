@@ -987,12 +987,12 @@ when the exposure is deliberate.
 - New tests: plain-exe + `add_test` + `tourmaline_stage_sdl3`,
   hand-rolled `Check()` runner, `checks=/failures=` summary, exit
   nonzero on failure.
-- Bake albedo: the CUBEMAP captures bake TEXTURED (per-hit baseColor —
-  `GiTraceScene::AlbedoAt`); the GI fields (the GI volumes) bake
-  white-world 0.7 by convention (the 9-lobe SG fit cannot
-  represent per-material chroma); `--uniform-albedo off`(GiBaker) opts
-  into the textured transport for the volume bakes — the invalidation
-  hashes fold the albedo MODE + value, so the flip re-traces.
+- Cubemap captures and GI volumes use textured base color at ray hits
+  by default so indirect light carries material color. GiBaker's
+  `--uniform-albedo 0.7` is a diagnostic for chromatic speckles in the
+  nine-lobe fit. The pak gate expects textured lighting. Re-bake older
+  volumes with the default settings before repacking. The volume hash
+  includes texture sampling, uniform override mode and its value.
 - Bake transport is FULL PBR (`kBakeAlgorithmRevision` 3): every vertex
   traces the whole glTF metallic-roughness BSDF — the Lambertian
   diffuse NEE PLUS the GGX specular NEE toward the sun + static spots

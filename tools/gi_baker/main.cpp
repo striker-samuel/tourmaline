@@ -31,10 +31,8 @@
 // ALONE at runtime (the sky IBL is the uncovered-pixel fallback).
 // --emissive is passed to trace-scene build options; do not describe
 // it as inert without verifying the renderer's contribution path.
-// Materials bake white-world (uniform albedo 0.7) unless
-// --uniform-albedo off requests the textured path: per-material albedo
-// on contrasty scenes prints chromatic dots the 9-lobe fit cannot
-// represent (verified on Sponza).
+// Materials carry color into bounced light. Use --uniform-albedo 0.7
+// to isolate chromatic speckles from the nine-lobe fit on high-contrast scenes.
 
 #include <algorithm>
 #include <chrono>
@@ -1130,9 +1128,7 @@ int Run(Args& args) {
             buildOpts.texelAvg[handle.index()] = *avg;
             ++averaged;
             // Full decoded texel data: the trace samples the baseColor
-            // texture at the interpolated hit UV (AlbedoAt). Irrelevant
-            // in white-world .sggi bakes (uniformAlbedo overrides it),
-            // live for the textured path + the GI-volume bakes.
+            // texture at the interpolated hit UV (AlbedoAt).
             if (auto data = tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
                                                        tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
@@ -1215,6 +1211,14 @@ int Run(Args& args) {
     if (!err.empty()) {
         tool::err() << "Scene build failed: " << err << std::endl;
         return 1;
+    }
+    if (!buildOpts.uniformAlbedo) {
+        const auto textured =
+            std::count_if(traceScene.materials.begin(),
+                          traceScene.materials.end(),
+                          [](const auto& m) { return m.baseTexId != 0xFFFFFFFFu; });
+        tool::out() << "  material albedo: " << textured << "/" << traceScene.materials.size()
+                    << " trace materials sample base color at hit UVs\n";
     }
     // CLI --spot specs APPEND to the scene's STATIC-flagged lights already
     // harvested into traceScene by ::tour::BuildTraceSceneFromCluster above
@@ -1551,6 +1555,7 @@ int Run(Args& args) {
             hc.clampRatio = cfg.clampRatio;
             hc.albedoUniform = buildOpts.uniformAlbedo;
             hc.albedoValue = buildOpts.uniformAlbedoValue;
+            hc.sampleTextures = args.textures;
             hc.includeEmissive = buildOpts.includeEmissive;
             hc.dilationBrightnessPower = cfg.dilationBrightnessPower;
 

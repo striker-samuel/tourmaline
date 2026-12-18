@@ -1508,8 +1508,7 @@ bool BakeGiVolume(const GiTraceScene& scene,
     // read as holes (the sponza bake: 48k of 526k probes invalid). The
     // Embree backend traces the whole dense grid directly now: every
     // probe runs its own equal-solid-angle set through TraceIncoming
-    // (same transport as every other baked source — sun/sky/bounces,
-    // the white-world field convention) and feeds the SG fit with
+    // (sun, sky and material-colored bounces) and feeds the SG fit with
     // exact texel solid angles. captureDirs keeps its meaning, now as
     // the per-probe direction count (the octree probes run ~1024; 1536
     // is generous — the sponza grid traces in ~2x the world octree's

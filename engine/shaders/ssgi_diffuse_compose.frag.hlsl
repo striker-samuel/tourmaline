@@ -158,8 +158,8 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
 
     // The receiver albedo: the F0-chroma layer 2 (baseColorFactor x
     // texel — gbuffer.frag.hlsl's SV_Target1; it IS textured base
-    // color, SSR merely reads it as metal F0). Absent = the GI bake's
-    // white-world 0.7 convention.
+    // color, SSR merely reads it as metal F0). A missing receiver buffer
+    // uses neutral gray independently of the GI volume's baked lighting.
     float3 albedo = float3(0.7f, 0.7f, 0.7f);
     if (cp.gbuffer2TextureIndex != 0xffffffffu)
     {

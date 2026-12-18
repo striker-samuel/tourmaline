@@ -37,6 +37,8 @@
 #include <Engine/Renderer/mesh.h>       // MeshData (curvature test)
 #include <Engine/Rendergraph/giprobe.h> // BuildGiProbeLatticeRows (pre-bake preview)
 
+#include "../tools/gi_baker/gi_baker.h"
+
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -360,6 +362,40 @@ void TestGiPrimarySunIncluded() {
         glm::vec3(1.0f, 0.95f, 0.90f) * (10000.0f * (0.7f + 0.04f / 4.0f) / kPi);
     Check(glm::length(L - expect) / glm::length(expect) < 1e-5f,
           "gi primary vertex includes one-bounce sun exactly");
+}
+
+void TestGiTexturedBounce() {
+    // Two rays hit the same sunlit cloth material at different texel centers.
+    // The light arriving at the probe must carry the local color, even with
+    // a neutral fallback albedo and a white sun.
+    ::tour::GiTraceScene scene;
+    scene.positions = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+    scene.indices = {0, 1, 2, 0, 2, 3};
+    scene.uvs = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    scene.triMaterial = {0, 0};
+    ::tour::GiTraceMaterial cloth{};
+    cloth.albedo = glm::vec3(0.7f);
+    cloth.baseTexId = 0;
+    scene.materials = {cloth};
+    ::tour::GiTraceTexelData tex;
+    tex.width = 2;
+    tex.height = 1;
+    tex.texels = {glm::vec4(1, 0, 0, 1), glm::vec4(0, 0, 1, 1)};
+    scene.textures.emplace(0, std::move(tex));
+    scene.sunDirection = glm::vec3(0, 0, 1);
+    scene.sunColor = glm::vec3(1);
+    scene.sunIntensity = kPi;
+    scene.skyIntensity = 0.0f;
+    scene.Finalize();
+    ::tour::Pcg32 rng(17);
+    const glm::vec3 dir(0, 0, -1);
+    const auto left = scene.TraceIncoming(glm::vec3(-0.5f, 0, 1), dir, rng, 0);
+    const auto right = scene.TraceIncoming(glm::vec3(0.5f, 0, 1), dir, rng, 0);
+    // As in TestGiPrimarySunIncluded, the dielectric adds 0.01 white specular.
+    Check(glm::length(left - glm::vec3(1.01f, 0.01f, 0.01f)) < 1e-5f,
+          "gi red texel colors reflected sunlight");
+    Check(glm::length(right - glm::vec3(0.01f, 0.01f, 1.01f)) < 1e-5f,
+          "gi blue texel colors reflected sunlight");
 }
 
 void TestGiPbrTransport() {
@@ -3444,13 +3480,19 @@ void TestBakeInputHashFolds() {
     tour::BakeCellGrid grid = tour::BuildBakeCellGrid(*cluster);
     const glm::mat4 nodeGlobal = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f));
 
+    const gibaker::Args defaults{};
+    Check(defaults.textures && defaults.uniformAlbedo == "off",
+          "gi default transport uses textured material color");
     tour::GiVolumeBakeConfigHashInputs a{};
-    a.captureDirs = 1536;
-    a.maxBounces = 3;
-    a.smoothingPasses = 3;
-    a.clampRatio = 8.0f;
-    a.albedoUniform = true;
-    a.albedoValue = glm::vec3(0.7f);
+    a.captureDirs = defaults.giVolumeDirs;
+    a.maxBounces = defaults.bounces;
+    a.smoothingPasses = defaults.giVolumeSmoothing;
+    a.clampRatio = std::stof(defaults.clamp);
+    a.sampleTextures = defaults.textures;
+    a.albedoUniform = defaults.uniformAlbedo != "off";
+    a.albedoValue = tour::GiSceneBuildOptions{}.uniformAlbedoValue;
+    a.includeEmissive = defaults.emissive;
+    a.dilationBrightnessPower = defaults.dilationBrightness;
     const auto volHash = [&](const tour::GiVolumeBakeConfigHashInputs& c) {
         return tour::GiVolumeBakeUnitHash(grid, *cluster, def, nodeGlobal, c);
     };
@@ -3467,18 +3509,14 @@ void TestBakeInputHashFolds() {
     b.clampRatio = 0.0f;
     Check(volHash(a) != volHash(b), "bakehash clamp ratio folds");
     b = a;
-    b.albedoUniform = false;
-    Check(volHash(a) != volHash(b), "bakehash albedo mode folds");
+    b.sampleTextures = false;
+    Check(volHash(a) != volHash(b), "bakehash rejects a factors-only bake for textured GI");
     b = a;
+    b.albedoUniform = true;
+    Check(volHash(a) != volHash(b), "bakehash rejects a uniform bake for textured GI");
+    const auto grayHash = volHash(b);
     b.albedoValue = glm::vec3(0.5f);
-    Check(volHash(a) != volHash(b), "bakehash albedo value folds");
-    // The canonical derivation must mirror the un-flagged GiBaker run
-    // (Args defaults: clamp 8, white-world 0.7) — the pak gate
-    // recomputes with it, so a mismatch here refuses EVERY un-flagged
-    // bake's records.
-    const tour::GiVolumeBakeConfigHashInputs canon = tour::CanonicalGiVolumeCfgHash(false);
-    Check(canon.clampRatio == 8.0f && canon.albedoUniform && canon.albedoValue == glm::vec3(0.7f),
-          "bakehash canonical mirrors un-flagged defaults");
+    Check(grayHash != volHash(b), "bakehash albedo value folds");
 
     // The capture fold: the transport depth (the --cubemap-bounces gap)
     // + the albedo mode, same contract.
@@ -3566,6 +3604,7 @@ int main() {
     smvk::gi::TestSgFitHighContrast();
     smvk::gi::TestGiEmptyScene();
     smvk::gi::TestGiPrimarySunIncluded();
+    smvk::gi::TestGiTexturedBounce();
     smvk::gi::TestGiPbrTransport();
     smvk::gi::TestGiEnergyBound();
     smvk::gi::TestGiWeaveTransmission();

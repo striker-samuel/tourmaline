@@ -173,16 +173,13 @@ struct GiVolumeBakeConfigHashInputs {
     // mirror the bake default so an unset input hashes like a default
     // bake). 0 = the off A/B.
     float clampRatio = 8.0f;
-    // The trace scene's albedo mode (GiSceneBuildOptions): the
-    // --uniform-albedo white-world override changes every traced value,
-    // so it must refuse stale records (the gap the commit review found:
-    // a 0.7 <-> off flip kept matching old volumes — the A/B silently
-    // compared a stale white-world bake). Defaults mirror the canonical
-    // un-flagged GiBaker run (Args.uniformAlbedo = "0.7").
-    bool albedoUniform = true;
+    // Match GiSceneBuildOptions. A uniform override and a bake using
+    // material factors alone must both invalidate a textured volume.
+    bool albedoUniform = false;
     glm::vec3 albedoValue{0.7f};
     bool includeEmissive = true;
     float dilationBrightnessPower = 0.f;
+    bool sampleTextures = true;
 };
 std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
                                  const WorldPage& cluster,
@@ -273,7 +270,7 @@ bool ParseCaptureReach(const uint8_t* data, size_t size, CaptureReachFile& out);
 
 // The GI-volume bake config an un-flagged GiBaker run uses (Args
 // defaults: 1536 capture dirs, 3 bounces, auto capture spacing, 3
-// smoothing passes, clamp 8x, white-world 0.7 — the SG-fit convention).
+// smoothing passes, clamp 8x, textured base color).
 inline GiVolumeBakeConfigHashInputs CanonicalGiVolumeCfgHash(bool maskTransmission) {
     GiVolumeBakeConfigHashInputs c{};
     c.captureDirs = 1536;
@@ -282,8 +279,6 @@ inline GiVolumeBakeConfigHashInputs CanonicalGiVolumeCfgHash(bool maskTransmissi
     c.smoothingPasses = 3;
     c.maskTransmission = maskTransmission;
     c.clampRatio = 8.0f;
-    c.albedoUniform = true; // Args.uniformAlbedo = "0.7" (the tool default)
-    c.albedoValue = glm::vec3(0.7f);
     return c;
 }
 

@@ -45,11 +45,9 @@ struct Args {
     uint32_t lmProbe = 0; // >0: lightmap-chain diagnostic on N meshes
     std::string analyze;  // .sgrv / .givolume host path: inspect instead of
                           // baking (.sggi is retired — Run() refuses it)
-    // White-world albedo: default "0.7" (single known albedo everywhere).
-    // "off" restores the textured bake (per-material albedo from factors
-    // + KTX averages; known to print chromatic dots on contrasty scenes).
-    // "r,g,b" bakes a custom uniform tint instead of grey.
-    std::string uniformAlbedo = "0.7";
+    // Sample base color at the ray hit so diffuse bounces carry surface color.
+    // A scalar or RGB override is useful for diagnosing SG fit artifacts.
+    std::string uniformAlbedo = "off";
     // Regular-lattice bake (Ready-at-Dawn style, .sgrv): fixed OBB grid,
     // diagonal projection, hardware trilinear at runtime. Empty
     // regularOut = no regular bake.

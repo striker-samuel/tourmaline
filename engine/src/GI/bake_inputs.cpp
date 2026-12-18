@@ -413,6 +413,7 @@ std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
     hs.feedPod(cfg.clampRatio);
     hs.feedPod(cfg.albedoUniform);
     hs.feedPod(cfg.albedoValue);
+    hs.feedPod(cfg.sampleTextures);
     hs.feed(BakeRegionHash(grid, mn, mx));
     return hs.str();
 }

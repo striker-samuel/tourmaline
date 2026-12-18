@@ -771,7 +771,7 @@ int main(int argc, char** argv) {
                 // texture at the interpolated hit UV (AlbedoAt) — captures
                 // bake the texture detail, not flat per-material averages.
                 if (auto data = tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
-                                                               tour::kGiBakeTexelMaxDim)) {
+                                                           tour::kGiBakeTexelMaxDim)) {
                     buildOpts.texelData[handle.index()] = std::move(*data);
                     ++textured;
                 }
@@ -784,8 +784,7 @@ int main(int argc, char** argv) {
         buildOpts.env.sunElevationDeg = args.sunElevation;
         buildOpts.env.sunIntensity = args.sunIntensity;
         buildOpts.env.skyIntensity = args.skyIntensity;
-        // Captures see textured albedo (they are what the skybox shows);
-        // uniformAlbedo stays off unlike the white-world GI bake.
+        // Captures and GI volumes both use textured albedo by default.
 
         tour::GiTraceScene traceScene;
         std::string err;
