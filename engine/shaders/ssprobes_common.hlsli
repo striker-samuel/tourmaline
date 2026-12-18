@@ -3,7 +3,9 @@
 #include "ddgi_common.hlsli"
 
 // Irradiance alpha stores a finite, exactly representable octahedral code.
-// Zero is background. Position alpha stores age in frames (-1 on background).
+// Zero marks background. Only the filtered primary layer negates the code
+// when a paired surface is published. Position alpha holds primary age or
+// secondary reprojection confidence, and is -1 for either empty layer.
 float SsPackNormal(float3 n) {
     const uint2 oct = uint2(round(saturate(DdgiOctEncode(n)) * 255.0f));
     return float(1u + oct.x + (oct.y << 8u));

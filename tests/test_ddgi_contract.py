@@ -134,6 +134,89 @@ class DdgiContractTests(unittest.TestCase):
         self.assertEqual(resolve_line(0.5), 0)
         self.assertEqual(resolve_line(2), 1)
 
+    def test_depth_edge_requests_preserve_slopes_and_select_a_second_layer(self):
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("abs(dot(hit - pos, normal))", cache)
+        self.assertIn("SsRequestAt(valid ? edge : index", cache)
+        self.assertIn("sp.requests.Get().tiles[edge] = (SsRequest)0", cache)
+        # Compare against a sloping plane rather than a fixed depth range.
+        # Its endpoints differ by metres while the residual is exactly zero.
+        def split(delta, normal, width):
+            residual = abs(sum(x * n for x, n in zip(delta, normal)))
+            return residual >= 0.01 + 0.32 * width
+
+        slope = (0, 3 / 5, 4 / 5)
+        self.assertFalse(split((0, 4, -3), slope, 0.25))
+        self.assertFalse(split((0, 4, -3.001), slope, 0.25))
+        self.assertTrue(split((0, 4, -3.25), slope, 0.25))
+        self.assertFalse(split((0, 4, -3.25), slope, 1.0))
+        # At a partial tile or on a one-pixel image every ring sample must
+        # stay inside the corresponding normalized tile.
+        for extent in (1, 17, 1620, 2880, 3841):
+            for size in (8, 16, 32, 64, 128):
+                cells = math.ceil(extent / size)
+                for i in range(cells):
+                    for direction in (-1, 0, 1):
+                        pixel = math.floor((i + 0.5 + direction / 3) * extent / cells)
+                        self.assertTrue(0 <= pixel < extent)
+                        self.assertEqual(math.floor((pixel + 0.5) * cells / extent), i)
+
+    def test_depth_edge_confirmation_wraps_at_the_end_of_the_ring(self):
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("valid && support < 1.0f", cache)
+        self.assertIn("depth[(j + 7) & 7]", cache)
+        self.assertIn("depth[(j + 1) & 7]", cache)
+
+        def eligible(centre, depths, j):
+            z = depths[j]
+            neighbours = (depths[(j - 1) % 8], depths[(j + 1) % 8])
+            return z > 0 and (not centre or any(abs(q - z) < 0.035 * z for q in neighbours))
+
+        ring = [0.2] + [0.1] * 7
+        self.assertFalse(eligible(True, ring, 0))
+        self.assertTrue(eligible(False, ring, 0))
+        ring[7] = 0.201
+        self.assertTrue(eligible(True, ring, 0))
+        self.assertTrue(eligible(True, ring, 7))
+
+    def test_secondary_history_can_validate_an_unpublished_edge(self):
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        blur = (SHADERS / "ssprobes_blur.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("sp.resetHistory != 0u ? 1.0f : confidence", cache)
+        self.assertIn("surface.w >= 0.0f", cache)
+        self.assertIn("layer != 0 && surface.w <= 0.0f", blur)
+        self.assertIn("positions.Load(int3(tile.x, tile.y + int(sp.outHeight), 0)).w > 0.0f", blur)
+        # An intermittent secondary sample cannot light the receiver.
+        # Zero confidence still records the surface so two consecutive
+        # observations can publish it. A cut has no history to validate.
+        previous = -1
+        published = []
+        for hit, reset in [(True, False), (False, False), (True, False),
+                           (True, False), (False, False), (True, True)]:
+            previous = int(reset or previous >= 0) if hit else -1
+            published.append(previous > 0)
+        self.assertEqual(published, [False, False, False, True, False, True])
+
+    def test_depth_edge_layers_match_all_passes(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        blur = (SHADERS / "ssprobes_blur.cs.hlsl").read_text(encoding="utf-8")
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertIn("kSsRequestStride * tileGridX * rows", renderer)
+        self.assertIn('addSurfacePass("SsProbesTrace", 2u, tileGridX, rows', renderer)
+        self.assertIn("blurPush, tileGridX, rows", renderer)
+        self.assertIn("index + sp.outWidth * sp.outHeight", cache)
+        self.assertIn("(i >> 2) * int(sp.outHeight)", cache)
+        self.assertIn("tid.y % sp.outHeight", blur)
+        self.assertIn("paired ? -centre.a : centre.a", blur)
+        self.assertIn("SsUnpackNormal(abs(E.a))", lit)
+        self.assertIn("max(tileCoverage, nearWeight)", lit)
+        for width, height in ((1, 1), (90, 51), (13, 9)):
+            # Odd row counts must have no workgroup padding between layers.
+            ids = {x + (y + layer * height) * width
+                   for layer in (0, 1) for y in range(height) for x in range(width)}
+            self.assertEqual(ids, set(range(2 * width * height)))
+
     def test_surface_cache_age_follows_the_slot_across_camera_motion(self):
         cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
         trace = (SHADERS / "ssprobes_main.hlsli").read_text(encoding="utf-8")

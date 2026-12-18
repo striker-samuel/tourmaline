@@ -7,23 +7,13 @@ RWTexture2D<float4> ssProbesStorage[];
 
 // The clear, request and resolve phases are separate render graph passes.
 // Nobody reads modified directory keys until all trace groups have finished.
-void SsActivate(uint2 tile, uint index, FrameUniforms frame) {
-    const float2 grid = float2(sp.outWidth, sp.outHeight);
+void SsRequestAt(uint index, int2 p, float d, float3 pos, Texture2D depthTex,
+                 FrameUniforms frame, out float3 normal) {
     const float2 invExtent = float2(sp.invDepthW, sp.invDepthH);
-    // Match the exact pixel whose depth we load, including partial tiles.
-    const int2 p = int2((float2(tile) + 0.5f) / grid / invExtent);
-    Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
-    const float d = depthTex.Load(int3(p, 0)).r;
-    if (DofIsBackgroundOrGarbage(d)) {
-        sp.requests.Get().tiles[index] = (SsRequest)0;
-        return;
-    }
-
-    const float3 pos = SsUnproject(frame.invViewProj, p, invExtent, d);
     const float3 dx = SsDerivative(depthTex, p, int2(1,0), d, pos, invExtent, frame.invViewProj);
     const float3 dy = SsDerivative(depthTex, p, int2(0,1), d, pos, invExtent, frame.invViewProj);
     const float3 eye = frame.cameraPos - pos;
-    float3 normal = cross(dx, dy);
+    normal = cross(dx, dy);
     const float n2 = dot(normal, normal);
     normal = n2 > 1e-20f ? normal * rsqrt(n2) : normalize(eye);
     if (dot(normal, eye) < 0.0f)
@@ -64,6 +54,78 @@ void SsActivate(uint2 tile, uint index, FrameUniforms frame) {
     // A hit outranks any eviction request, then the lowest tile wins.
     // The following dispatch sees the same winner on every GPU.
     InterlockedMin(sp.claims.Get().owner[chosen], index | (matched ? 0u : 0x80000000u));
+}
+
+// One extra surface per tile at most. Test distance to the centre's
+// tangent plane in world units: a sloping floor has a large depth range
+// without necessarily containing a silhouette.
+void SsActivate(uint2 tile, uint index, FrameUniforms frame) {
+    const uint edge = index + sp.outWidth * sp.outHeight;
+    sp.requests.Get().tiles[edge] = (SsRequest)0;
+    const float2 invExtent = float2(sp.invDepthW, sp.invDepthH);
+    const float2 pitch = rcp(float2(sp.outWidth, sp.outHeight) * invExtent);
+    const float2 centre = (float2(tile) + 0.5f) * pitch;
+    const int2 p = int2(centre);
+    Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
+    const float d = depthTex.Load(int3(p, 0)).r;
+    const bool valid = !DofIsBackgroundOrGarbage(d);
+    float3 pos = 0.0f;
+    float3 normal = 0.0f;
+    if (valid) {
+        pos = SsUnproject(frame.invViewProj, p, invExtent, d);
+        SsRequestAt(index, p, d, pos, depthTex, frame, normal);
+    } else {
+        sp.requests.Get().tiles[index] = (SsRequest)0;
+    }
+
+    // Sample a ring at the centres of the eight outer thirds. Prefer a
+    // supported depth layer over a lone outlier. Fixed order breaks ties
+    // independently of the ray rotation and update schedule.
+    const int2 ring[8] = {
+        int2(-1,0), int2(-1,-1), int2(0,-1), int2(1,-1),
+        int2(1,0), int2(1,1), int2(0,1), int2(-1,1)
+    };
+    float depth[8];
+    [unroll] for (int i = 0; i < 8; ++i)
+        depth[i] = depthTex.Load(int3(int2(centre + ring[i] * (pitch / 3.0f)), 0)).r;
+
+    float best = 0.0f;
+    int2 chosen = p;
+    float chosenDepth = 0.0f;
+    float3 chosenPos = 0.0f;
+    [unroll] for (int j = 0; j < 8; ++j) {
+        const float z = depth[j];
+        if (DofIsBackgroundOrGarbage(z))
+            continue;
+        const int2 q = int2(centre + ring[j] * (pitch / 3.0f));
+        const float3 hit = SsUnproject(frame.invViewProj, q, invExtent, z);
+        const float clipW = mul(frame.viewProj, float4(hit, 1.0f)).w;
+        const float footprint = SsFootprint(clipW, frame.proj[1][1], float(sp.outHeight));
+        const float error = abs(dot(hit - pos, normal));
+        if (valid && error < 0.01f + 0.32f * footprint)
+            continue;
+        const float tolerance = 0.035f * z;
+        const float support = float(abs(depth[(j + 7) & 7] - z) < tolerance)
+                            + float(abs(depth[(j + 1) & 7] - z) < tolerance);
+        // An isolated depth hit can appear on one jitter phase and
+        // disappear on the next. Require corroboration before adding a
+        // second layer. Keep a lone hit when it is the only geometry.
+        if (valid && support < 1.0f)
+            continue;
+        // Prefer a cardinal sample within an equally coherent layer.
+        const float score = 1.0f + support + ((j & 1) == 0 ? 0.25f : 0.0f);
+        if (score > best) {
+            best = score;
+            chosen = q;
+            chosenDepth = z;
+            chosenPos = hit;
+        }
+    }
+    // A tile centred on sky can still contain a thin opaque surface.
+    if (best > 0.0f) {
+        float3 extraNormal;
+        SsRequestAt(valid ? edge : index, chosen, chosenDepth, chosenPos, depthTex, frame, extraNormal);
+    }
 }
 
 // Query directional irradiance and directional distance moments with
@@ -152,12 +214,13 @@ void SsResolve(uint2 tile, uint index, FrameUniforms frame) {
             const float2 g = uv * grid - 0.5f;
             const float step = SsFootprint(prev.w, frame.proj[1][1], grid.y);
             float total = 0.0f;
-            [unroll] for (int i = 0; i < 4; ++i) {
-                const int2 offset = int2(i & 1, i >> 1);
+            // The same surface may switch between centre and edge slots.
+            [unroll] for (int i = 0; i < 8; ++i) {
+                const int2 offset = int2(i & 1, (i >> 1) & 1);
                 const int2 t = int2(floor(g)) + offset;
                 if (any(t < 0) || any(t >= int2(grid)))
                     continue;
-                const int3 coord = int3(t, 0);
+                const int3 coord = int3(t.x, t.y + (i >> 2) * int(sp.outHeight), 0);
                 const float4 old = textures[NonUniformResourceIndex(sp.prevImageIndex)].Load(coord);
                 const float4 surface = textures[NonUniformResourceIndex(sp.prevWorldPosIndex)].Load(coord);
                 const float3 delta = surface.xyz - pos;
@@ -185,7 +248,11 @@ void SsResolve(uint2 tile, uint index, FrameUniforms frame) {
     // neighbours. The directional cache itself never follows the camera.
     const float3 filtered = lerp(estimate, history, 0.88f * confidence);
     ssProbesStorage[sp.outImageIndex][tile] = float4(filtered, float(request.normal));
-    ssProbesStorage[sp.outWorldPosIndex][tile] = float4(pos, traceAge);
+    // Keep an unconfirmed edge in history, but wait for a compatible
+    // reprojection before publishing it. A cut has no history to check.
+    const float metadata = tile.y < sp.outHeight ? traceAge :
+        (sp.resetHistory != 0u ? 1.0f : confidence);
+    ssProbesStorage[sp.outWorldPosIndex][tile] = float4(pos, metadata);
 }
 
 [numthreads(8, 8, 1)]
@@ -201,7 +268,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         }
         return;
     }
-    if (tid.x >= sp.outWidth || tid.y >= sp.outHeight)
+    const uint rows = sp.phase == 1u ? sp.outHeight : 2u * sp.outHeight;
+    if (tid.x >= sp.outWidth || tid.y >= rows)
         return;
     const uint index = tid.y * sp.outWidth + tid.x;
     if (sp.phase == 1u)

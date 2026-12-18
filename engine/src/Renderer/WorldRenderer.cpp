@@ -6449,11 +6449,14 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
     }
     const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
     const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
+    // Stack the optional depth-edge surface below the primary grid. Every
+    // dispatch shares the original tile coordinates and resource bindings.
+    const uint32_t rows = 2u * tileGridY;
     if (m_ssProbesImage[0].empty() || m_ssProbesTileCountX != tileGridX ||
         m_ssProbesTileCountY != tileGridY) {
         ReleaseScreenSpaceProbeImages();
         const uint64_t bytes =
-            kSsDirectoryBytes + kSsClaimsBytes + kSsRequestStride * tileGridX * tileGridY;
+            kSsDirectoryBytes + kSsClaimsBytes + kSsRequestStride * tileGridX * rows;
         m_ssSurfaceCache =
             m_context->CreateBuffer(bytes, smvk::BufferType_Storage, "ssSurfaceCache");
         if (!m_ssSurfaceCache.empty())
@@ -6461,7 +6464,7 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
                 m_rendergraph->AddExternalBuffer(m_ssSurfaceCache, "ssSurfaceCache");
         for (uint32_t slot = 0; slot < 2; ++slot) {
             smvk::ImageCreateInfo ci{};
-            ci.extent = {tileGridX, tileGridY, 1};
+            ci.extent = {tileGridX, rows, 1};
             ci.format = smvk::Format::RGBA32_Float; // matches RWTexture2D<float4> storage
             // TransferDst lets the one-shot zero upload initialize the
             // history (a blend against uninitialized memory would feed
@@ -6471,7 +6474,7 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
             ci.mipLevels = 1;
             ci.arrayLayers = 1;
             ci.name = slot == 0 ? "ssProbesIrradianceA" : "ssProbesIrradianceB";
-            const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
+            const size_t zeroBytes = size_t(tileGridX) * rows * 16u;
             std::vector<uint8_t> zeros(zeroBytes, 0);
             m_ssProbesImage[slot] = m_context->CreateImage(ci, zeros.data());
             if (!m_ssProbesImage[slot].empty()) {
@@ -6495,14 +6498,14 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
             // (0 -> distance mismatch -> reset) instead of garbage.
             {
                 smvk::ImageCreateInfo wci{};
-                wci.extent = {tileGridX, tileGridY, 1};
+                wci.extent = {tileGridX, rows, 1};
                 wci.format = smvk::Format::RGBA32_Float;
                 wci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage |
                             smvk::ImageUsage::TransferDst;
                 wci.mipLevels = 1;
                 wci.arrayLayers = 1;
                 wci.name = slot == 0 ? "ssProbesWorldPosA" : "ssProbesWorldPosB";
-                const size_t zeroBytes = size_t(tileGridX) * tileGridY * 16u;
+                const size_t zeroBytes = size_t(tileGridX) * rows * 16u;
                 std::vector<uint8_t> zeros(zeroBytes, 0);
                 m_ssProbesWorldPos[slot] = m_context->CreateImage(wci, zeros.data());
                 if (!m_ssProbesWorldPos[slot].empty()) {
@@ -6525,9 +6528,9 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
             }
         }
         {
-            // The transient smoothed output (3x3 box over the history).
+            // Both layers use the same surface-aware filter.
             smvk::ImageCreateInfo ci{};
-            ci.extent = {tileGridX, tileGridY, 1};
+            ci.extent = {tileGridX, rows, 1};
             ci.format = smvk::Format::RGBA32_Float;
             ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::Storage;
             ci.mipLevels = 1;
@@ -6603,8 +6606,9 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
     }
     if (m_ssProbesUpdateIndex == 0)
         std::cerr << "[SsProbes] " << kSsSurfaceSlots << " world slots, " << tileGridX << "x"
-                  << tileGridY << ", 32 rays per update, " << m_headlessPins.ddgiBounces
-                  << " continuations, cadence 1/" << m_ssProbesUpdateDivisor << "\n";
+                  << tileGridY << " + depth edges, 32 rays per update, "
+                  << m_headlessPins.ddgiBounces << " continuations, cadence 1/"
+                  << m_ssProbesUpdateDivisor << "\n";
     data.ssProbesEnabled = 1u;
     data.ssProbesImageIndex = m_ssProbesBlurIndex;
     data.ssProbesTileGrid = tileGridX | (tileGridY << 16);
@@ -23591,8 +23595,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
             activate.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
         }
-        addSurfacePass("SsProbesTrace", 2u, tileGridX, tileGridY, m_ssProbesProgram);
-        auto& pass = addSurfacePass("SsProbesResolve", 3u, gx, gy, m_ssSurfaceProgram);
+        const uint32_t rows = 2u * tileGridY;
+        addSurfacePass("SsProbesTrace", 2u, tileGridX, rows, m_ssProbesProgram);
+        auto& pass =
+            addSurfacePass("SsProbesResolve", 3u, gx, (rows + 7u) / 8u, m_ssSurfaceProgram);
         {
             // Previous history: sampled read (the EMA feedback source).
             // Kept in General so the ping-pong read/write needs no
@@ -23654,7 +23660,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         blurPush.outHeight = tileGridY;
         blurPush.frameUniforms = frameUniformsAddress;
         blurPush.worldPosIndex = m_ssProbesWorldPosIndex[cur];
-        SsProbesBlurFrame blurFrame{&m_ssProbesBlurProgram, blurPush, tileGridX, tileGridY};
+        SsProbesBlurFrame blurFrame{&m_ssProbesBlurProgram, blurPush, tileGridX, rows};
         m_rendergraph->PassFrameData<SsProbesBlurFrame>(blurPass) = blurFrame;
         blurPass.SetRecordFn(&RecordSsProbesBlur);
     }

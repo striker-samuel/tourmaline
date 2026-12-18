@@ -13,8 +13,13 @@ float3 SsUnproject(float4x4 invVP, int2 pixel, float2 invExtent, float depth) {
 // threshold on reversed Z would happily cross a wall several metres away.
 float3 SsDerivative(Texture2D depthTex, int2 p, int2 axis, float d, float3 centre,
                     float2 invExtent, float4x4 invVP) {
-    const float a = depthTex.Load(int3(p - axis, 0)).r;
-    const float b = depthTex.Load(int3(p + axis, 0)).r;
+    // Off-centre samples can touch the image boundary in a small view.
+    // Clamp the actual fetches and exclude the missing side from the fit.
+    const int2 last = int2(round(rcp(invExtent))) - 1;
+    const float lo = depthTex.Load(int3(max(p - axis, 0), 0)).r;
+    const float hi = depthTex.Load(int3(min(p + axis, last), 0)).r;
+    const float a = any(p - axis < 0) ? 0.0f : lo;
+    const float b = any(p + axis > last) ? 0.0f : hi;
     const bool left = abs(a - d) < abs(b - d);
     const float tap = left ? a : b;
     if (DofIsBackgroundOrGarbage(tap) || abs(tap - d) > 0.05f * d)

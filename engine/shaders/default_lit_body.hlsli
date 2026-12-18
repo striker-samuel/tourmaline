@@ -1899,6 +1899,9 @@ float envVis = 1.0f;
             float3 col = age < 0.0f ? float3(0.02f, 0.02f, 0.12f) :
                 lerp(float3(0.10f, 0.85f, 0.15f), float3(0.90f, 0.10f, 0.10f), saturate(age / 4.0f));
             const float2 edge = min(frac(tileUV), 1.0f - frac(tileUV));
+            // Cyan centres identify tiles with an additional depth layer.
+            if (field.Load(int3(cell, 0)).a < 0.0f && min(edge.x, edge.y) > 0.35f)
+                col = float3(0.0f, 0.9f, 1.0f);
             if (min(edge.x, edge.y) < 0.04f)
                 col = float3(1.0f, 0.0f, 1.0f);
             OUT.outColor = float4(SanitizeHdr(col * (0.18f / max(frame.exposure, 1e-6f))), 1.0f);
@@ -1921,21 +1924,31 @@ float envVis = 1.0f;
         {
             const int2 offset = int2(i % 3, i / 3) - 1;
             const int3 tap = int3(clamp(base + offset, 0, grid - 1), 0);
-            const float4 E = field.Load(tap);
-            const float3 delta = positions.Load(tap).xyz - IN.worldPos;
-            const float3 n = SsUnpackNormal(E.a);
-            const float facing = saturate((dot(n, geomN) - 0.25f) * 2.0f);
-            const float plane = dot(delta, n) * invPlane;
-            const float d2 = dot(delta, delta) * invStep * invStep;
-            const float spatial = E.a > 0.0f ? wx[i % 3] * wy[i / 3] : 0.0f;
-            // Keep a small, short-range prior across folds. A distant wall
-            // or sky must not win when a foreground sample loses support.
-            const float nearWeight = spatial * rcp(1.0f + 0.12f * d2);
-            const float surface = facing * rcp(1.0f + plane * plane);
-            const float w = nearWeight * (surface * surface + 0.02f);
-            sum += w * E.rgb;
-            total += w;
-            coverage += nearWeight;
+            const float4 first = field.Load(tap);
+            const float spatial = wx[i % 3] * wy[i / 3];
+            float tileCoverage = 0.0f;
+            // Negative alpha in the filtered grid announces a second
+            // surface. A flat tile only pays for the original two loads.
+            [unroll] for (int layer = 0; layer < 2; ++layer)
+            {
+                [branch] if (layer != 0 && first.a >= 0.0f)
+                    break;
+                const int3 coord = tap + int3(0, layer * grid.y, 0);
+                const float4 E = layer == 0 ? first : field.Load(coord);
+                const float3 delta = positions.Load(coord).xyz - IN.worldPos;
+                const float3 n = SsUnpackNormal(abs(E.a));
+                const float facing = saturate((dot(n, geomN) - 0.25f) * 2.0f);
+                const float plane = dot(delta, n) * invPlane;
+                const float d2 = dot(delta, delta) * invStep * invStep;
+                const float nearWeight = E.a != 0.0f ? spatial * rcp(1.0f + 0.12f * d2) : 0.0f;
+                const float surface = facing * rcp(1.0f + plane * plane);
+                const float w = nearWeight * (surface * surface + 0.02f);
+                sum += w * E.rgb;
+                total += w;
+                tileCoverage = max(tileCoverage, nearWeight);
+            }
+            // Two depths in a tile must never double its screen coverage.
+            coverage += tileCoverage;
         }
         // A continuous handoff also matters for specular occlusion. A hard
         // cut here exposes unoccluded sky along the edges of the grid.

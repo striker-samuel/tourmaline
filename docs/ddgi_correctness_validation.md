@@ -70,18 +70,29 @@ depth or a matching surface sample are missing.
 | `TOURMALINE_DDGI_SHADOW_LIFT` | Shared shadow response after filtering, 0 to 1, default 0.65 |
 
 At 3840 × 2160 output and 0.75 render scale the default 90 × 51 grid
-issues up to 4,590 requests. A fixed directory holds 32,768 slots
-of 432 bytes each (13.5 MiB). The ownership words, requests and five
-RGBA32F screen images bring the total to about 14.1 MiB before alignment.
+has 4,590 tiles. Each can issue one primary request and one extra request
+at a depth discontinuity. The second layer sits below the primary layer
+in the screen images. Empty slots skip ray tracing. The directory holds
+32,768 world slots of 432 bytes each (13.5 MiB). With ownership words,
+9,180 request records and five 90 × 102 RGBA32F images the total is
+about 14.6 MiB before alignment.
 
 1. Clear the per-frame ownership words. A new grid, re-enabling the mode,
    a renderer restart or a large sun jump also invalidates the directory.
-2. Activate a cell at each visible tile centre. Cells start at 25 cm,
-   doubling at 64 m, 128 m and each subsequent doubling of distance. Each bucket
-   has eight slots. Match the complete signed coordinates, scale, oriented
-   face, normal and surface plane. Prefer empty slots, then the least
-   recently seen. An atomic minimum gives a visible resident priority
-   over an eviction and breaks ties by tile index.
+2. Divide each tile into a 3 × 3 grid and sample depth at the centre
+   of each square. Reject extra samples close to the central tangent
+   plane, including points on a sloping floor. An offset of at least
+   1 cm plus 32% of a tile's world-space footprint qualifies a candidate
+   for the second layer.
+   Require at least one adjacent ring sample within 3.5% of its depth
+   and prefer agreement on both sides. If the centre is sky, even a
+   lone opaque hit can become the primary sample.
+   World cells start at 25 cm, doubling at 64 m, 128 m and each subsequent
+   doubling of distance. Each bucket has eight slots. Match the complete
+   signed coordinates, scale, oriented face, normal and surface plane.
+   Prefer empty slots, then the least recently seen. An atomic minimum
+   gives a visible resident priority over an eviction and breaks ties
+   by tile index.
 3. Trace the winning surface from its first actual depth hit, keeping
    that point fixed. Compatible requests share the result. A conflicting
    surface can trace a transient estimate without overwriting the winner.
@@ -96,22 +107,33 @@ RGBA32F screen images bring the total to about 14.1 MiB before alignment.
    nearby blockers. Resolve up to eight adjacent cells using DDGI's
    octahedral interpolation and variance visibility. Unseen entries
    fade after 32 frames and expire after 120.
-5. Reproject four previous screen samples. Fade their confidence near
+5. Reproject both layers of four previous tiles. A surface can change
+   layers as the camera moves. Fade the history confidence near
    normal, distance and plane rejection limits. A matching surface keeps
    up to 88% of the previous result per frame. A camera cut discards
    this short history while retaining world anchors. New surfaces
    and expired anchors may exceed the normal update cadence.
+   A secondary sample without matching history participates in the
+   next reprojection but stays out of the spatial filter and forward
+   pass for now. This suppresses isolated flashes as jitter crosses a
+   silhouette. On a history reset both surfaces publish immediately.
 
-A 5 × 5 surface-aware filter smooths the estimate. The forward pass gathers
-a 3 × 3 neighborhood at each raster pixel with quadratic B-spline weights.
-World position and normal guide the estimate. A small contribution from
-nearby samples helps on folds, and diffuse and specular occlusion fade
-smoothly to the sky fallback as coverage drops. Thin features can still
-fall between probes. Use a smaller tile size to improve coverage.
+A 5 × 5 surface-aware filter checks both layers in neighbouring tiles.
+Only the filtered primary image uses a negative normal code to signal
+a second sample. The forward pass gathers a 3 × 3 neighborhood with
+quadratic B-spline weights. Both samples contribute according to their
+world positions and normals. Each tile contributes its larger coverage
+weight once. A small contribution from nearby samples helps on folds.
+Diffuse and specular occlusion fade smoothly to the sky fallback as
+coverage drops. Thin features can still fall between probes. Use a
+smaller tile size to improve coverage.
 
 Check `TOURMALINE_DEBUGVIEW=ssprobes_grid` while moving past textured
 columns. The lattice marks screen requests. Green shows recent
 updates, red shows older samples and dark blue marks background tiles.
+A cyan centre marks a tile with a confirmed second surface. Check the sides of columns
+and the cloth folds for coverage. A continuous flat wall should have few
+or no cyan centres.
 Use `TOURMALINE_DEBUGVIEW=ssprobes` for raw irradiance before shadow lift,
 GI intensity and surface color. Compare the lit view to `TOURMALINE_AMBIENT=ddgi`
 from the same camera with identical exposure and sun settings.
