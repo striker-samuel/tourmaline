@@ -7,6 +7,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IndexedTemporalBinContract(unittest.TestCase):
+    def test_visibility_scratch_reserved_for_all_flights_before_uploads(self):
+        source = (ROOT / "engine/src/Renderer/gfx_types.cpp").read_text(encoding="utf-8")
+        create = source.split("static bool CreateSlotBuffers(", 1)[1].split("\n}", 1)[0]
+        # With one flight of space left, no GPU upload should have started
+        # when the second index region fails to fit.
+        reservation, upload = create.split("\n    }\n    for (uint32_t f", 1)
+        self.assertIn("AllocIndexRegion(", reservation)
+        self.assertNotIn("ctx.CreateBuffer(", reservation)
+        self.assertIn("ZeroFillBuffer(", upload)
+        rollback = source.split("static void RollbackSlotBuffers(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("smvk::limits::MaxFramesInFlight", rollback)
+        self.assertIn("FreeIndexRegion(v.filteredAllocBits[f])", rollback)
+
     def test_geometry_capacity_matches_host_across_draw_paths(self):
         raster = (ROOT / "engine/include/Engine/Renderer/gpu_scene_raster.h").read_text(
             encoding="utf-8"

@@ -165,8 +165,10 @@ static void DeferFreeIndexRegion(ResourceManager& ctx, uint64_t& allocBits) {
     }));
 }
 
-static void RollbackSlotBuffers(RenderGraph& rg, View& v, uint32_t doneFrames) {
-    for (uint32_t f = 0; f < doneFrames; ++f) {
+// Reservations can extend past the last initialized buffer. The slot is
+// value-initialized, so empty logical handles and zero allocation IDs are safe.
+static void RollbackSlotBuffers(RenderGraph& rg, View& v) {
+    for (uint32_t f = 0; f < smvk::limits::MaxFramesInFlight; ++f) {
         if (!v.batchLogicals[f].empty())
             rg.FreeBuffer(v.batchLogicals[f]);
         if (!v.drawLogicals[f].empty())
@@ -222,6 +224,21 @@ static void ZeroFillBuffer(ResourceManager& ctx, BufferHandle handle, size_t byt
 }
 
 static bool CreateSlotBuffers(ResourceManager& ctx, RenderGraph& rg, View& v) {
+    // Reserve all flights before issuing any zero-fill uploads. A full static
+    // index heap must fail before transfer work can serialize the next frame.
+    for (uint32_t f = 0; f < smvk::limits::MaxFramesInFlight; ++f) {
+        // Filtered-index scratch is a persistent region in the static index
+        // monoblock (not a VkBuffer): draws address it absolutely, so the
+        // index binding never switches. One region per flight slice.
+        // SURVIVOR-CAPPED (kMaxBatches — the separately-budgeted static
+        // heap; the dynamic cutover deliberately does not grow it).
+        if (!AllocIndexRegion((uint32_t)(kFilteredBytes / sizeof(uint32_t)),
+                              v.filteredBase[f],
+                              v.filteredAllocBits[f])) {
+            RollbackSlotBuffers(rg, v);
+            return false;
+        }
+    }
     for (uint32_t f = 0; f < smvk::limits::MaxFramesInFlight; ++f) {
         // First-page initial capacities (BeginView claims the slot before
         // the frame's counts exist; the first FinalizeView grows every
@@ -232,17 +249,6 @@ static bool CreateSlotBuffers(ResourceManager& ctx, RenderGraph& rg, View& v) {
             CandidateBatchBytes(v.candidateCapacity[f]), BufferType_Storage, "gfx batches");
         v.drawBuffers[f] =
             ctx.CreateBuffer(DrawRingBytes(v.drawCapacity[f]), BufferType_Storage, "gfx draws");
-        // Filtered-index scratch is a persistent region in the static index
-        // monoblock (not a VkBuffer): draws address it absolutely, so the
-        // index binding never switches. One region per flight slice.
-        // SURVIVOR-CAPPED (kMaxBatches — the separately-budgeted static
-        // heap; the dynamic cutover deliberately does not grow it).
-        if (!AllocIndexRegion((uint32_t)(kFilteredBytes / sizeof(uint32_t)),
-                              v.filteredBase[f],
-                              v.filteredAllocBits[f])) {
-            RollbackSlotBuffers(rg, v, f);
-            return false;
-        }
         // Storage, NOT Indirect: per-frame zero-fill uploads run on the
         // transfer queue while compute/draw run on graphics. Storage gets
         // CONCURRENT sharing (see CreateBuffer); Indirect is EXCLUSIVE and
@@ -263,7 +269,7 @@ static bool CreateSlotBuffers(ResourceManager& ctx, RenderGraph& rg, View& v) {
             CullStateBytes(v.drawCapacity[f]), BufferType_Storage, "gfx cullState");
         if (v.batchBuffers[f].empty() || v.drawBuffers[f].empty() || v.indirectBuffers[f].empty() ||
             v.keptBuffers[f].empty() || v.cullStateBuffers[f].empty()) {
-            RollbackSlotBuffers(rg, v, f);
+            RollbackSlotBuffers(rg, v);
             return false;
         }
         // Creation zero-fill (the kept ring + the cullState words).
@@ -277,7 +283,7 @@ static bool CreateSlotBuffers(ResourceManager& ctx, RenderGraph& rg, View& v) {
         if (v.batchLogicals[f].empty() || v.drawLogicals[f].empty() ||
             v.indirectLogicals[f].empty() || v.keptLogicals[f].empty() ||
             v.cullStateLogicals[f].empty()) {
-            RollbackSlotBuffers(rg, v, f + 1);
+            RollbackSlotBuffers(rg, v);
             return false;
         }
     }
