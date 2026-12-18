@@ -58,7 +58,7 @@ void RecordProbeBalls(CommandBuffer& cmd, const FrameContext& fc, const PassData
         const float radius = std::clamp(r.influenceRadius * 0.15f, 0.1f, 0.4f);
         ProbeBallPush push{};
         push.viewProj = f.viewProj;
-        push.eye = glm::vec4(f.eye, 0.0f);
+        push.eye = glm::vec4(f.eye, float(r.nightIndex));
         push.xform = glm::vec4(r.center, radius);
         push.probe =
             glm::vec4(float(r.cubemapIndex), r.mipLevels, f.intensity, float(f.samplerIndex));
@@ -174,11 +174,9 @@ bool ProbeBallVisual::Ensure(ResourceManager& ctx) {
         ok = BuildSphere(ctx, *this);
     try {
         if (vsModule.empty())
-            vsModule =
-                ctx.CreateShaderModule(tour::Read(kProbeBallVsPath), "probeBallVert");
+            vsModule = ctx.CreateShaderModule(tour::Read(kProbeBallVsPath), "probeBallVert");
         if (psModule.empty())
-            psModule =
-                ctx.CreateShaderModule(tour::Read(kProbeBallPsPath), "probeBallFrag");
+            psModule = ctx.CreateShaderModule(tour::Read(kProbeBallPsPath), "probeBallFrag");
     } catch (...) {
         ok = false;
     }

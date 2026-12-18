@@ -395,7 +395,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::SliderFloat(
                         "Cubemap intensity", &m_cubemapIntensity, 0.0f, 4.0f, "%.2f");
                     ImGui::SliderFloat("Cubemap LOD bias", &m_cubemapLodBias, -2.0f, 4.0f, "%.2f");
-                    if (!m_cubemapRows.empty()) {
+                    if (m_cubemapField) {
                         int streamBudget = int(m_cubemapStreamBudget);
                         if (ImGui::SliderInt("Stream budget (nearest rows)", &streamBudget, 0, 64))
                             m_cubemapStreamBudget = uint32_t(std::clamp(streamBudget, 0, 64));
@@ -1931,22 +1931,23 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         if (entry.bindless >= 0 && !entry.texture.empty())
                             (entry.baked ? bakedCount : procCount)++;
                     }
-                    size_t streamResident = 0, streamOut = 0, streamFailed = 0;
-                    for (const CubemapRow& row : m_cubemapRows) {
-                        if (row.failed)
-                            ++streamFailed;
-                        else if (m_cubemaps.Find(row.entryName))
-                            ++streamResident;
-                        else
-                            ++streamOut;
-                    }
+                    const size_t streamFailed = m_cubemapFailureCount;
+                    const size_t timed = std::count_if(m_cubemapResidents.begin(),
+                                                       m_cubemapResidents.end(),
+                                                       [](const auto& r) { return r.night.baked; });
+                    bakedCount += m_cubemapResidents.size() + timed;
                     ImGui::Text("Cubemaps: %u resident / %u rows (baked %u, procedural %u)  "
                                 "Probes: %u (light tail)",
-                                (unsigned)m_cubemaps.entries.size(),
-                                (unsigned)m_cubemapRows.size(),
-                                (unsigned)bakedCount,
-                                (unsigned)procCount,
-                                (unsigned)ProbeEntryCount());
+                                unsigned(m_cubemapProbes.size()),
+                                unsigned(m_cubemapField ? m_cubemapField->Rows().size()
+                                                        : m_cubemapProbes.size()),
+                                unsigned(bakedCount),
+                                unsigned(procCount),
+                                unsigned(ProbeEntryCount()));
+                    if (timed)
+                        ImGui::Text("Day/night pairs: %u   Night weight: %.3f",
+                                    unsigned(timed),
+                                    CubemapNightWeight());
                     if (streamFailed > 0)
                         ImGui::TextDisabled("stream failed rows: %u (see [Cubemap] log)",
                                             (unsigned)streamFailed);
@@ -3510,24 +3511,17 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
                                         sel->extent.width,
                                         sel->extent.height);
                     // Probe row: world position + partition info.
-                    // Matched by the library entry's TEXTURE HANDLE
-                    // (exact - the bindless slot could alias after
-                    // churn); entryName is the library key, so at
-                    // most one row matches. (The Holder converts
-                    // to Handle - extract BEFORE comparing: the
-                    // implicit conversion on the left side of the
-                    // member operator trips MSVC's rewritten-
-                    // candidate rules.)
-                    for (const CubemapRow& row : m_cubemapRows) {
-                        const auto* entry = m_cubemaps.Find(row.entryName);
-                        if (!entry || entry->texture.empty())
+                    // Match either endpoint by handle. Bindless slots can be reused.
+                    for (const auto& resident : m_cubemapResidents) {
+                        const smvk::TextureHandle day = resident.day.texture;
+                        const smvk::TextureHandle night = resident.night.texture;
+                        if (day != sel->handle && night != sel->handle)
                             continue;
-                        const smvk::TextureHandle entryTex = entry->texture;
-                        if (entryTex != sel->handle)
-                            continue;
+                        const auto& row = m_cubemapField->Rows()[resident.row];
+                        const auto path = day == sel->handle ? row.vfsPath : row.NightPath();
                         ImGui::Text("probe %s @ (%.1f, %.1f, %.1f)"
                                     "  influence %.1fm  fade %.1fm  %s",
-                                    row.entryName.c_str(),
+                                    path.c_str(),
                                     row.position.x,
                                     row.position.y,
                                     row.position.z,

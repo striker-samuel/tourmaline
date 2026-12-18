@@ -11,8 +11,8 @@
 // mip's 2D-array storage view in the bindless storage array (binding 2,
 // the evsmStorage/spdImages slot space). The sources sample through
 // the bindless cubemaps array (binding 5) with the blend weights the
-// weights pass wrote (BDA; sel.indices[] are the cubemap bindless
-// indices). GPU-owned end to end: no CPU readback anywhere.
+// weights pass wrote (BDA; sel.indices[] hold packed day/night
+// texture slots). GPU-owned end to end: no CPU readback anywhere.
 //
 // The face->direction mapping mirrors the CPU FaceUvToDirection
 // (cubemap.h: Px, Nx, Py, Ny, Pz, Nz; texel-center uv -> the cubemap
@@ -101,9 +101,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
         const uint cubemapIdx = sel.indices[s];
         if (cubemapIdx == 0xffffffffu || sel.weights[s] <= 0.0f)
             continue;
-        TextureCube cube = cubemaps[NonUniformResourceIndex(cubemapIdx)];
-        acc += sel.weights[s]
-            * cube.SampleLevel(smp, dir, float(pc.mip)).rgb;
+        acc += sel.weights[s] * SampleTimedCubemap(cubemapIdx >> 16,
+            int(cubemapIdx & 0xffffu), asfloat(sel.pad0), smp, dir, float(pc.mip));
     }
     premixStorage[pc.dstIndex][
         int3(int(tid.x), int(tid.y), int(tid.z))] = float4(acc, 1.0f);

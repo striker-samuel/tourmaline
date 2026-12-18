@@ -148,6 +148,8 @@ inline Lighting Evaluate(const Settings& s, float manualAlpha = 0) {
 
 // Keep ambient intensity in authored lux. Zone records also carry absolute
 // lux, so the common day/night factor belongs on the shared sky RGB.
+inline constexpr float NightSky[] = {.016f, .034f, .082f};
+
 template <class Env> inline Env Resolve(const Env& source, const Lighting& light) {
     Env result = source;
     if (!light.active)
@@ -157,11 +159,11 @@ template <class Env> inline Env Resolve(const Env& source, const Lighting& light
     result.sunIntensity *= light.direct;
     constexpr float sunset[] = {1, .43f, .21f};
     constexpr float horizon[] = {.85f, .31f, .14f};
-    constexpr float night[] = {.016f, .034f, .082f};
     for (int i = 0; i < 3; ++i) {
         result.sunColor[i] = Lerp(source.sunColor[i], sunset[i], .85f * light.twilight);
-        result.skyColor[i] = Lerp(
-            Lerp(night[i], source.skyColor[i], light.daylight), horizon[i], .45f * light.twilight);
+        result.skyColor[i] = Lerp(Lerp(NightSky[i], source.skyColor[i], light.daylight),
+                                  horizon[i],
+                                  .45f * light.twilight);
     }
     return result;
 }

@@ -15,7 +15,7 @@
 struct ProbeBallPush
 {
     float4x4 viewProj; // 0  the rendering view's VP (reversed-Z, Y-flipped)
-    float4 eye;         // 64 xyz camera, w unused
+    float4 eye;         // 64 xyz camera, w night slot (-1 for day only)
     float4 xform;       // 80 xyz ball center, w radius
     float4 probe;       // 96 x cubemap index (float, cast), y mips,
                         //    z intensity, w sampler slot

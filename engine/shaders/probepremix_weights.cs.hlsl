@@ -8,8 +8,7 @@
 // classification), and writes the selection for the mix pass + the
 // material's dominant-box parallax:
 //
-//   indices[4] = the CUBEMAP bindless indices (the mix pass samples
-//                cubemaps[indices[s]] directly);
+//   indices[4] = packed day/night pairs (high/low 16 bits).
 //   weights[4] = the normalized blend weights (sum = 1 over the set);
 //   pos/boxMinus/boxPlus = the WEIGHT-LERPED parallax box across the
 //                selected set (the same packing the lit walk's
@@ -103,6 +102,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     // ---- Gather (pass 1 over the tail): in-influence candidates ------
     NdfEntry tail[64];
     uint n = 0;
+    float nightWeight = 0.0f;
     const float3 poi = float3(pc.poiX, pc.poiY, pc.poiZ);
     [loop]
     for (uint li = pc.lightCount; li < total; ++li)
@@ -141,7 +141,13 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
             dPos = float3(h, h, h);
         }
 
-        tail[n].cube = cubemapIdx;
+        // Preserve the day index as the primary tie breaker.
+#if MAX_TEXTURES > 65535
+#error Probe premix packs two 16-bit texture slots.
+#endif
+        uint night = L.cookieIndex >= 0 ? uint(L.cookieIndex) : cubemapIdx;
+        tail[n].cube = (cubemapIdx << 16) | night;
+        nightWeight = L.color.w;
         tail[n].ndf = ndf;
         tail[n].influence = influenceRadius;
         tail[n].pos = L.position;
@@ -151,7 +157,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     }
 
     BlendSelectionGpu sel;
-    sel.pad0 = 0u;
+    sel.pad0 = asuint(nightWeight);
     sel.pad1 = 0u;
     [unroll]
     for (uint s = 0; s < 4; ++s) {

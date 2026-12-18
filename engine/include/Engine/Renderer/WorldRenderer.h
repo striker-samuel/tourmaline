@@ -108,6 +108,7 @@
 #include <Engine/WorldFields/WorldField.h>
 #include <Engine/WorldFields/WorldFieldCodec.h>
 #include <Engine/WorldFields/WorldFieldProvider.h>
+#include <Engine/WorldPartition/CubemapChannel.h>
 #include <Engine/WorldPartition/WorldEnvTileProvider.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <Engine/WorldPartition/WorldPartition.h>
@@ -1138,7 +1139,8 @@ struct FrameUniforms {
     uint32_t probePremixIndex = UINT32_MAX; // 1952 blended cubemap (off = max)
     uint32_t probePremixMips = 0;           // 1956 blended chain mip count
     uint64_t probePremixSel = 0;            // 1960 selection BDA (weights pass output)
-    uint32_t probePremixPad_[2] = {};       // 1968 (16-align tail; struct was 1984)
+    int32_t cubemapNightIndex = -1;         // 1968 global fallback
+    float cubemapNightWeight = 0;           // 1972
     // ---- World voxel fields (Engine/WorldFields, the atlas-backed
     // virtual world volume system; sampler in world_field.hlsli, layout
     // contract in Engine/WorldFields/WorldFieldGpu.h). worldFields = the
@@ -3987,44 +3989,30 @@ class WorldRenderer : public IRenderer {
     uint32_t m_cubemapSampler = 0;         // clamp sampler for TextureCube (created once)
     struct CubemapProbeGpu {
         glm::vec4 posInfluence{0.0f}; // xyz = center (world), w = influence radius
-        glm::vec4 fadeCubemap{0.0f};  // x = fade, y = cubemap idx bits, z = mipLevels, w = pad
+        glm::vec4 fadeCubemap{0.0f};  // fade, day index, mip levels, night index (-1 if absent)
         glm::vec4 boxMinPad{0.0f};    // xyz = depth-fitted box min (world), w = pad
         glm::vec4 boxMaxPad{0.0f};    // xyz = depth-fitted box max (world), w = pad
     };
     static_assert(sizeof(CubemapProbeGpu) == 64);
-    tour::ArenaFlatArray<CubemapProbeGpu> m_cubemapProbes; // cached probe rows (<= 32 appended)
+    tour::ArenaFlatArray<CubemapProbeGpu> m_cubemapProbes;
     void LoadCubemaps();
-    // ---- Cubemap probe streaming (distance residency) -----------------
-    // LoadCubemaps used to upload EVERY manifest row up front (KTX decode
-    // + GPU upload per probe at scene load). Grid manifests with dozens
-    // of probes made that a load hitch + resident VRAM for probes the
-    // camera may never approach. Rows are now metadata until needed (see
-    // CubemapRow): pinned rows (artist captures) stay resident always;
-    // other rows stream by camera distance - nearest-K plus any probe
-    // whose influence+fade covers the eye (mandatory: the shader breaks
-    // at the first full-weight entry, so a covering probe MUST be
-    // resident or lighting pops to the global fallback). Loads throttle
-    // to a couple per update (KTX decode is synchronous); evictions
-    // carry hysteresis (rank slack + range margin) so boundary orbits
-    // don't thrash. Probe rows rebuild from resident entries (fresh
-    // bindless indices) whenever residency changes. The global /
-    // single-capture path (one probe, no rows) never streams.
-    struct CubemapRow {
-        std::string entryName; // library key (manifest basename)
-        std::string vfsPath;   // KTX payload source (reloads)
-        glm::vec3 position{0.0f};
-        float influenceRadius = 10.0f;
-        float fadeRadius = 5.0f;
-        // Depth-fitted proxy box (manifest "box" group; symmetric
-        // position+-influence for legacy rows). Rides the probe entry
-        // into the lit shader's box-parallax correction.
-        glm::vec3 boxMin{0.0f};
-        glm::vec3 boxMax{0.0f};
-        bool pinned = false;
-        bool failed = false; // payload missing/undecodable: skip forever
+    // Per-view GPU state, separate from the world's immutable spatial index.
+    // A pin or a streamed row always owns both endpoints as one unit.
+    struct ResidentCubemap {
+        uint32_t row;
+        smvk::CubemapEntry day, night;
     };
-    std::vector<CubemapRow> m_cubemapRows; // manifest metadata (all rows)
-    uint32_t m_cubemapStreamBudget = 48;   // resident non-pinned rows (UI)
+    std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
+    std::vector<ResidentCubemap> m_cubemapResidents;
+    std::vector<uint8_t> m_cubemapFailed;
+    size_t m_cubemapFailureCount = 0;
+    bool LoadCubemapRow(uint32_t row);
+    float CubemapNightWeight() const {
+        return m_clockLighting.active && m_settings.TimeOfDay().blendProbes
+                   ? m_clockLighting.probeAlpha
+                   : 0.0f;
+    }
+    uint32_t m_cubemapStreamBudget = 48; // resident non-pinned rows (UI)
     uint32_t m_cubemapStreamLoadsPerUpdate = 2;
     float m_cubemapStreamEvictRankSlack = 8.0f;
     float m_cubemapStreamEvictRangeMargin = 4.0f; // meters past fade

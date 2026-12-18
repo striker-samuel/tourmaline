@@ -3502,6 +3502,9 @@ void TestBakeInputHashFolds() {
     tour::CubemapBakeConfigHashInputs cb = ca;
     Check(capHash(ca) == capHash(cb), "bakehash capture identical stable");
     cb = ca;
+    cb.nightCapture = true;
+    Check(capHash(ca) != capHash(cb), "bakehash capture day/night mode");
+    cb = ca;
     cb.maxBounces = 8;
     Check(capHash(ca) != capHash(cb), "bakehash capture bounces fold");
     cb = ca;

@@ -299,7 +299,8 @@ enum class Verb : uint8_t {
                           // "lmExcludeSmall","lmExcludeKw","cubemap",
                           // "cubemapSize","cubemapRays","cubemapOctree",
                           // "cubemapOctreeMax","cubemapOctreeMin",
-                          // "cubemapOctreeDepth","cubemapExtraRadius",
+                          // "cubemapOctreeDepth","cubemapOctreeBudget",
+                          // "cubemapNight","cubemapExtraRadius",
                           // "meshlets","meshletMaxVerts","meshletMaxTris",
                           // "meshletConeWeight","giVolumes","giWorld","autoKtx",
                           // "ignoreVfs"); number = scalar value; flag = bool

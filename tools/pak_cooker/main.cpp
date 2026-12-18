@@ -81,8 +81,8 @@
 
 #include "pak_tool.h"
 #include "terrain_cook.h"
-#include <Engine/App/world_page.h>
 #include <Engine/App/static_merge.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/audiograph.h>
 #include <Engine/Asset/bake_asset.h> // bake-asset identity (bake GUIDs)
 #include <Engine/Asset/cluster_serializer.h>
@@ -1499,8 +1499,8 @@ bool PackShaderBlob(const std::string& hostPath,
     }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
                                std::istreambuf_iterator<char>());
-    if (bytes.size() < 4 || tour::DetectBytecode(bytes.data(), bytes.size()) !=
-                                tour::Bytecode::Spirv) {
+    if (bytes.size() < 4 ||
+        tour::DetectBytecode(bytes.data(), bytes.size()) != tour::Bytecode::Spirv) {
         tool::err() << "shader blob failed SPIR-V validation"
                        " (truncated or wrong backend?): "
                     << hostPath << std::endl;
@@ -2603,9 +2603,8 @@ int Run(const PakArgs& c) {
                         const std::vector<uint8_t> reachBytes =
                             ReadLooseBakeFile(args.contentDir, reachVfs);
                         tour::CaptureReachFile reach;
-                        if (reachBytes.empty() || !tour::ParseCaptureReach(reachBytes.data(),
-                                                                               reachBytes.size(),
-                                                                               reach)) {
+                        if (reachBytes.empty() ||
+                            !tour::ParseCaptureReach(reachBytes.data(), reachBytes.size(), reach)) {
                             gateRefuse("the capture set '" + manifestVfs + "'",
                                        "the .reach sidecar is missing or "
                                        "unreadable");
@@ -2616,16 +2615,18 @@ int Run(const PakArgs& c) {
                                         return &e.cells;
                                 return static_cast<const std::vector<tour::CellId>*>(nullptr);
                             };
-                            const tour::CubemapBakeConfigHashInputs cfgHash =
+                            tour::CubemapBakeConfigHashInputs cfgHash =
                                 tour::CanonicalCubemapCfgHash(esNode);
                             // The set-level fast path: the recorded fold
                             // matches → every row is fresh.
                             std::string folded;
-                            for (const auto& r : rows)
+                            for (const auto& r : rows) {
                                 folded += r.inputHash;
-                            const bool setFresh =
-                                !sn.giCapturesHash.empty() &&
-                                tour::BakeInputHash(folded) == sn.giCapturesHash;
+                                if (r.hasNight)
+                                    folded += ":night";
+                            }
+                            const bool setFresh = !sn.giCapturesHash.empty() &&
+                                                  tour::BakeInputHash(folded) == sn.giCapturesHash;
                             if (!setFresh) {
                                 for (size_t r = 0; r < rows.size(); ++r) {
                                     const auto& row = rows[r];
@@ -2637,6 +2638,7 @@ int Run(const PakArgs& c) {
                                         continue;
                                     }
                                     const auto* cells = rowCells(uint32_t(r));
+                                    cfgHash.nightCapture = row.hasNight;
                                     const std::string fresh = tour::CubemapBakeUnitHash(
                                         ensureGrid(),
                                         *gateCluster,
@@ -2668,8 +2670,15 @@ int Run(const PakArgs& c) {
                             if (!gateFailed) {
                                 embedGi(manifestVfs, "capture-set manifest");
                                 embedGi(reachVfs, "capture-reach sidecar");
-                                for (const auto& row : rows)
-                                    embedGi(row.vfsPath, "cubemap capture");
+                                for (const auto& row : rows) {
+                                    if (!embedGi(row.vfsPath, "cubemap capture") ||
+                                        (row.hasNight &&
+                                         !embedGi(row.NightPath(), "night cubemap capture"))) {
+                                        gateRefuse("the capture '" + row.vfsPath + "'",
+                                                   "a required cubemap endpoint is missing");
+                                        return 1;
+                                    }
+                                }
                                 for (auto& sc : scenePages)
                                     sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
                                                           manifestVfs);
@@ -2748,7 +2757,8 @@ int Run(const PakArgs& c) {
     for (auto& sc : scenePages)
         synthesizedSuns += EnsureWorldSun(*sc, EnvForBake(*sc, args)) ? 1u : 0u;
     if (synthesizedSuns)
-        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
+        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns
+                    << " page(s)\n";
 
     // Sun of record -> the scene's look env (sun fields only): an
     // AUTHORED directional (imported KHR punctual or tour-created) is
@@ -2952,8 +2962,7 @@ int Run(const PakArgs& c) {
         tour::worldpartition::WorldEnvTiles baked;
         if (!baked.Build(
                 scene, extent.gridMin, extent.dimX, extent.dimZ, extent.yMin, extent.yMax) ||
-            !tour::AddEnvTiles(
-                writer, tour::SceneWorldId(sceneNames[i]), baked)) {
+            !tour::AddEnvTiles(writer, tour::SceneWorldId(sceneNames[i]), baked)) {
             tool::err() << "Environment page cook failed for scene '" << sceneNames[i] << "'"
                         << std::endl;
             return 1;
@@ -3148,8 +3157,7 @@ int Run(const PakArgs& c) {
             // kind - the shader library validates + serves it by path).
             // The SPIR-V magic is validated here - a corrupt blob
             // never ships (the runtime's read gate is the second one).
-            if (tour::DetectBytecode(bytes->data(), bytes->size()) !=
-                tour::Bytecode::Spirv) {
+            if (tour::DetectBytecode(bytes->data(), bytes->size()) != tour::Bytecode::Spirv) {
                 tool::err() << "Content-set shader failed SPIR-V"
                                " validation (truncated or wrong backend?): "
                             << vfsPath << std::endl;
@@ -3169,8 +3177,7 @@ int Run(const PakArgs& c) {
             // verbatim, so corrupt assets never reach packaged games.
             tour::ShapeAsset shape;
             std::string reason;
-            if (!tour::ParseShapeAsset(
-                    std::string(bytes->begin(), bytes->end()), shape, reason)) {
+            if (!tour::ParseShapeAsset(std::string(bytes->begin(), bytes->end()), shape, reason)) {
                 tool::err() << "Content-set shape invalid: " << reason << " (" << vfsPath << ")"
                             << std::endl;
                 return 1;

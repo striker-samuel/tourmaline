@@ -735,9 +735,9 @@ static void WriteCommandLine(std::ostream& f, const Command& c, const char* inde
         if (c.text == "lodRatios" || c.text == "lmExcludeKw")
             f << " -type \"string\" -v " << Quote(c.name);
         else if (c.text == "meshopt" || c.text == "lods" || c.text == "lightmap" ||
-                 c.text == "cubemap" || c.text == "cubemapOctree" || c.text == "meshlets" ||
-                 c.text == "giVolumes" || c.text == "giWorld" || c.text == "maskTransmission" ||
-                 c.text == "autoKtx" || c.text == "ignoreVfs")
+                 c.text == "cubemap" || c.text == "cubemapOctree" || c.text == "cubemapNight" ||
+                 c.text == "meshlets" || c.text == "giVolumes" || c.text == "giWorld" ||
+                 c.text == "maskTransmission" || c.text == "autoKtx" || c.text == "ignoreVfs")
             f << " -type \"bool\" -v " << (c.flag ? "on" : "off");
         else
             f << " -v " << c.number;
@@ -833,6 +833,10 @@ bool ApplyExportAttr(::tour::SceneExportSettings& es, const Command& c, std::str
         es.cubemapSize = std::max(uint32_t(std::max(c.number, 0.0)), 4u);
     else if (a == "cubemapRays")
         es.cubemapRays = std::max(uint32_t(std::max(c.number, 0.0)), 1u);
+    else if (a == "cubemapNight")
+        es.cubemapNight = c.flag;
+    else if (a == "cubemapOctreeBudget")
+        es.cubemapOctreeBudget = uint32_t(std::clamp(c.number, 1.0, 1000000.0));
     else if (a == "cubemapOctree")
         es.cubemapOctree = c.flag;
     else if (a == "cubemapOctreeMax")
@@ -3520,9 +3524,11 @@ bool LoadTourFromString(const std::string& text,
                                            "cubemapSize",
                                            "cubemapRays",
                                            "cubemapOctree",
+                                           "cubemapNight",
                                            "cubemapOctreeMax",
                                            "cubemapOctreeMin",
                                            "cubemapOctreeDepth",
+                                           "cubemapOctreeBudget",
                                            "cubemapExtraRadius",
                                            "meshlets",
                                            "meshletMaxVerts",
@@ -3542,6 +3548,7 @@ bool LoadTourFromString(const std::string& text,
                                                "lightmap",
                                                "cubemap",
                                                "cubemapOctree",
+                                               "cubemapNight",
                                                "meshlets",
                                                "giVolumes",
                                                "giWorld",

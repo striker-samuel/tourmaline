@@ -148,6 +148,20 @@ Texture2DMS<float4> texturesMS[];
 // End of the DXIL/Vulkan binding-block split — the remaining shared
 // code (transfer functions, material values, light tables) is identical.
 
+// A time pair shares the fitted box, mip chain and spatial weight. Fetch only
+// one texture at either endpoint and for single-capture rows.
+float3 SampleTimedCubemap(uint day, int night, float alpha, SamplerState smp,
+                          float3 dir, float lod)
+{
+    const bool paired = night >= 0 && uint(night) != day;
+    const uint first = paired && alpha >= 1.0f ? uint(night) : day;
+    float3 c = cubemaps[NonUniformResourceIndex(first)].SampleLevel(smp, dir, lod).rgb;
+    [branch]
+    if (paired && alpha > 0.0f && alpha < 1.0f)
+        c = lerp(c, cubemaps[NonUniformResourceIndex(uint(night))].SampleLevel(smp, dir, lod).rgb, alpha);
+    return c;
+}
+
 // Exact sRGB transfer functions shared by the LDR-out passes: the swapchain
 // is an _SRGB format (hardware encodes on store), while the SMAA/UI LDR
 // intermediates are UNORM holding already-encoded bytes.
@@ -947,7 +961,8 @@ uint decalCount;                                         // 776 0 = decals off
     uint probePremixIndex;                                         // 1952 blended cubemap (off = 0xffffffff)
     uint probePremixMips;                                          // 1956 blended chain mip count
     uint64_t probePremixSel;                                       // 1960 selection BDA (weights pass output)
-    uint2 probePremixPad_;                                         // 1968 (16-align tail; struct was 1984)
+    int cubemapNightIndex;   // 1968 global fallback, -1 when unpaired
+    float cubemapNightWeight; // 1972 shared by all timed captures
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system; sampler in world_field.hlsli, layout
     // contract in Engine/WorldFields/WorldFieldGpu.h). worldFields is

@@ -66,7 +66,7 @@ inline constexpr uint32_t kDefaultBlendSize = 128;
 // the CPU never reads it back (no classification, no readback stall).
 struct alignas(16) BlendSelectionGpu {
     uint32_t count = 0;                     // 0
-    uint32_t indices[kMaxBlendProbes] = {}; // 4  cubemap bindless
+    uint32_t indices[kMaxBlendProbes] = {}; // 4  day (high 16), night (low 16)
     float weights[kMaxBlendProbes] = {};    // 20 normalized
     // The parallax box: WEIGHT-LERPED across the selected set (lerping
     // the capture positions + the plane distances by the mix weights is
@@ -78,7 +78,7 @@ struct alignas(16) BlendSelectionGpu {
     float pos[3] = {};      // 36
     float boxMinus[3] = {}; // 48
     float boxPlus[3] = {};  // 60
-    uint32_t pad0 = 0;      // 72
+    uint32_t pad0 = 0;      // 72 night weight (float bits)
     uint32_t pad1 = 0;      // 76
 };
 static_assert(sizeof(BlendSelectionGpu) == 80);

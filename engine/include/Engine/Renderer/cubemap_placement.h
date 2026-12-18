@@ -5,7 +5,7 @@
 // Sparse adaptive-octree reflection-probe placement for cubemap captures.
 //
 // The uniform grid (spacing^3 probes over the scene bounds) wastes the
-// 32-probe runtime budget in open air and leaves coverage seams wherever
+// capture budget in open air and leaves coverage seams wherever
 // the lattice misses (e.g. an atrium center between rows). This module
 // grows an occupancy octree over the scene bounds instead:
 //
@@ -22,11 +22,10 @@
 //     sampling — a center buried behind a column would smear darkness over
 //     bright pixels that the cell nominally covers.
 //   - Growth is budget-aware: subdividing a mixed leaf nets +7 leaves, so
-//     subdivision stops when the budget (maxProbes, the runtime scan
-//     budget) is exhausted — remaining mixed leaves emit coarse, which
-//     preserves full coverage while detail fills whatever budget is left.
-//     Emission order is breadth-first (coarse coverage first), so any
-//     truncation keeps coverage, never detail-only.
+//     subdivision stops when the budget (maxProbes) is exhausted — remaining mixed leaves emit
+//     coarse, which preserves full coverage while detail fills whatever budget is left. Emission
+//     order is breadth-first (coarse coverage first), so any truncation keeps coverage, never
+//     detail-only.
 //
 // Geometry enters ONLY through the occlusion predicate (raycast lambda),
 // so the header depends on nothing but glm/STL: unit tests drive it with
@@ -51,7 +50,7 @@ struct CubemapOctreeOptions {
     float minCellSize = 2.0f; // never subdivide at/below this (detail floor)
     uint32_t maxDepth = 4;    // root = depth 0 (safety cap)
     float embedDist = 0.3f;   // placement occupancy test (axial rays, meters)
-    uint32_t maxProbes = 32;  // hard cap: the runtime tile/global scan budget
+    uint32_t maxProbes = 32;  // offline cell budget, independent of residency
 };
 
 struct CubemapPlacedProbe {

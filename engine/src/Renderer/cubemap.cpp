@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Renderer/cubemap.h>
+#include <cmath>
 
 #include <Engine/Utils/texture_loader.h>
 
@@ -88,10 +89,10 @@ std::string CubemapManifestSerialize(const std::vector<CubemapManifestEntry>& en
         // recomputes parse the def back and must reproduce the recorded
         // bake-input hash bit-for-bit — %.6g quantization broke the
         // def fold).
+        out += e.vfsPath;
         std::snprintf(buf,
                       sizeof(buf),
-                      "%s %.9g %.9g %.9g %.9g %.9g box %.9g %.9g %.9g %.9g %.9g %.9g%s%s%s%s%s\n",
-                      e.vfsPath.c_str(),
+                      " %.9g %.9g %.9g %.9g %.9g box %.9g %.9g %.9g %.9g %.9g %.9g",
                       (double)e.position.x,
                       (double)e.position.y,
                       (double)e.position.z,
@@ -102,13 +103,17 @@ std::string CubemapManifestSerialize(const std::vector<CubemapManifestEntry>& en
                       (double)e.boxMin.z,
                       (double)e.boxMax.x,
                       (double)e.boxMax.y,
-                      (double)e.boxMax.z,
-                      e.pinned ? " pin" : "",
-                      !e.guid.empty() ? " guid " : "",
-                      !e.guid.empty() ? e.guid.c_str() : "",
-                      !e.inputHash.empty() ? " hash " : "",
-                      !e.inputHash.empty() ? e.inputHash.c_str() : "");
+                      (double)e.boxMax.z);
         out += buf;
+        if (e.pinned)
+            out += " pin";
+        if (!e.guid.empty())
+            out += " guid " + e.guid;
+        if (!e.inputHash.empty())
+            out += " hash " + e.inputHash;
+        if (e.hasNight)
+            out += " night";
+        out += '\n';
     }
     return out;
 }
@@ -117,6 +122,7 @@ bool CubemapManifestParse(std::string_view text,
                           std::vector<CubemapManifestEntry>& out,
                           std::string& err) {
     out.clear();
+    err.clear();
     auto isSpace = [](char c) { return c == ' ' || c == '\t'; };
     size_t pos = 0;
     size_t lineNo = 0;
@@ -152,7 +158,7 @@ bool CubemapManifestParse(std::string_view text,
         }
         if (toks.size() < 6) {
             err = "line " + std::to_string(lineNo) +
-                  ": want '<vfsPath> x y z influence fade [pin] [guid <hex>] [hash <hex>]'";
+                  ": want '<vfsPath> x y z influence fade [pin] [guid <hex>] [hash <hex>] [night]'";
             out.clear();
             return false;
         }
@@ -165,13 +171,13 @@ bool CubemapManifestParse(std::string_view text,
             std::memcpy(buf, t.data(), t.size() < sizeof(buf) - 1 ? t.size() : sizeof(buf) - 1);
             char* endp = nullptr;
             v = std::strtof(buf, &endp);
-            return endp != buf && *endp == '\0';
+            return endp == buf + t.size() && std::isfinite(v);
         };
         if (!parseFloat(toks[1], e.position.x) || !parseFloat(toks[2], e.position.y) ||
             !parseFloat(toks[3], e.position.z) || !parseFloat(toks[4], e.influenceRadius) ||
             !parseFloat(toks[5], e.fadeRadius)) {
             err = "line " + std::to_string(lineNo) +
-                  ": want '<vfsPath> x y z influence fade [pin] [guid <hex>] [hash <hex>]'";
+                  ": want '<vfsPath> x y z influence fade [pin] [guid <hex>] [hash <hex>] [night]'";
             out.clear();
             return false;
         }
@@ -240,9 +246,13 @@ bool CubemapManifestParse(std::string_view text,
             }
             i += 2;
         }
+        if (i < toks.size() && toks[i] == "night" && e.vfsPath.ends_with(".ktx2")) {
+            e.hasNight = true;
+            ++i;
+        }
         if (i < toks.size()) {
             err = "line " + std::to_string(lineNo) + ": unknown trailing token '" +
-                  std::string(toks[i]) + "' (want 'pin', 'guid <hex>' or 'hash <hex>')";
+                  std::string(toks[i]) + "' (want 'pin', 'guid <hex>' 'hash <hex>' or 'night')";
             out.clear();
             return false;
         }
@@ -256,20 +266,6 @@ bool CubemapManifestParse(std::string_view text,
     if (out.empty()) {
         err = "manifest has no probe rows";
         return false;
-    }
-    // Row cap: the RESIDENT/upload budget (kForwardPlusMaxProbes; the
-    // runtime streams the nearest rows within it - the manifest may
-    // carry more than the budget, the streaming decides residency).
-    // Per-PIXEL shading cost never scales with this: the tile lists
-    // bucket at most MAX_FP_PROBE_TILE_SLOTS (4) per tile. Pinned rows
-    // survive truncation (artist-placed probes must not lose to bulk
-    // order).
-    if (out.size() > kCubemapMaxManifestRows) {
-        err = "manifest lists " + std::to_string(out.size()) + " probes (row cap " +
-              std::to_string(kCubemapMaxManifestRows) + ")";
-        std::stable_partition(
-            out.begin(), out.end(), [](const CubemapManifestEntry& e) { return e.pinned; });
-        out.resize(kCubemapMaxManifestRows);
     }
     return true;
 }
@@ -373,6 +369,25 @@ Holder<TextureHandle> CreateCubemapTexture(ResourceManager& ctx,
     return tex;
 }
 
+CubemapEntry CubemapLibrary::LoadBaked(ResourceManager& ctx,
+                                       const std::string& name,
+                                       std::span<const uint8_t> bytes) {
+    CubemapEntry e{};
+    if (bytes.empty())
+        return e;
+    auto tex = LoadKtxTextureMemory(ctx, bytes.data(), bytes.size(), "cubemap_" + name);
+    if (tex.empty() || !ctx.IsCubemapTexture(tex))
+        return e;
+    e.bindless = static_cast<int32_t>(ctx.GetTextureBindlessIndex(tex));
+    if (e.bindless < 0)
+        return e;
+    e.size = ctx.GetTextureCubemapSize(tex);
+    e.baked = true;
+    e.mipLevels = ctx.GetTextureMipLevels(tex);
+    e.texture = std::move(tex);
+    return e;
+}
+
 bool CubemapLibrary::Load(ResourceManager& ctx,
                           const std::string& name,
                           std::span<const uint8_t> ktxBytes,
@@ -382,28 +397,14 @@ bool CubemapLibrary::Load(ResourceManager& ctx,
         return true;
     const std::string debugName = "cubemap_" + name;
     if (!ktxBytes.empty()) {
-        auto tex = LoadKtxTextureMemory(ctx, ktxBytes.data(), ktxBytes.size(), debugName);
-        if (!tex.empty() && ctx.IsCubemapTexture(tex)) {
-            CubemapEntry e{};
-            e.size = ctx.GetTextureCubemapSize(tex);
-            e.baked = true;
-            e.bindless = static_cast<int32_t>(ctx.GetTextureBindlessIndex(tex));
-            e.mipLevels = ctx.GetTextureMipLevels(tex);
-            e.texture = std::move(tex);
-            entries[name] = std::move(e);
-            std::cout << "[cubemap] '" << name << "' loaded from baked payload: "
-                      << "(" << entries[name].size << "px)" << std::endl;
+        auto entry = LoadBaked(ctx, name, ktxBytes);
+        if (entry.baked) {
+            entries[name] = std::move(entry);
             return true;
         }
-        if (!tex.empty())
-            std::cerr << "[cubemap] '" << name << "' decoded but is not a cubemap: "
-                      << "(falling back to procedural)" << std::endl;
-        else
-            std::cerr << "[cubemap] baked payload failed to decode: "
-                      << "(falling back to procedural)" << std::endl;
+        std::cerr << "[cubemap] invalid baked cube '" << name << "' (using procedural)\n";
     }
-    // Fallback: procedural per-face gobos (identical math to the baker's
-    // test-pattern mode, single mip level).
+
     const uint32_t S = std::max(1u, fallbackSize);
     std::vector<std::vector<uint8_t>> facePx;
     facePx.reserve(kCubemapFaceCount);

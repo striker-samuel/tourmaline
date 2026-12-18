@@ -3764,15 +3764,21 @@ void WorldRenderer::LoadGiLightmaps() {
 }
 
 // ---------------------------------------------------------------------------
-// Reflection cubemaps for specular IBL (tools/cubemap_baker output).
-// Reads textures/cubemaps/<scene>.{cubemanifest,ktx2} through the CLUSTER
-// bake-payload channel (pak-embedded or editor-injected). A missing
-// payload is non-fatal (falls back to analytic sky).
+// Read the bound gi/cubemaps/<uuid>.cubemanifest from the world's
+// baked payloads. A missing set falls back to the analytic sky.
 // ---------------------------------------------------------------------------
 void WorldRenderer::LoadCubemaps() {
     m_cubemaps.entries.clear();
     m_cubemapProbes.clear();
-    m_cubemapRows.clear();
+    using worldchannels::CubemapChannel;
+    m_cubemapResidents.clear();
+    m_cubemapFailed.clear();
+    m_cubemapFailureCount = 0;
+    m_cubemapField.reset();
+    if (m_world && m_world->channels) {
+        if (auto* channel = m_world->channels->Get<CubemapChannel>(CubemapChannel::Id))
+            channel->Publish({});
+    }
     m_cubemapStreamPrimed = false;
 
     // Clamp sampler for TextureCube sampling (cube seams must not wrap;
@@ -3792,11 +3798,7 @@ void WorldRenderer::LoadCubemaps() {
         cubemapBases.push_back(m_giCubemapName);
 
     bool fileBakeFound = false;
-    // Pinned manifest rows ('pin', cook --cubemap-extra-pos) sort
-    // before every auto-placed probe (ties keep the first entry, so
-    // an artist-placed capture - e.g. at the chrome ball - wins
-    // against overlapping coverage probes). They stay resident always
-    // (see m_cubemapRows); other rows stream by camera distance.
+    // Pins are always resident. The field ranks automatic probes per view.
     for (const auto& base : cubemapBases) {
         if (base.empty())
             continue;
@@ -3821,92 +3823,35 @@ void WorldRenderer::LoadCubemaps() {
                           << "\n";
                 continue;
             }
-            // Pinned rows first (stable: file order within groups).
-            std::stable_partition(rows.begin(),
-                                  rows.end(),
-                                  [](const smvk::CubemapManifestEntry& e) { return e.pinned; });
-            // Streaming setup (see m_cubemapRows): rows are metadata
-            // until needed - only pinned rows (artist captures, always
-            // resident) upload now; the rest stream by camera distance
-            // in UpdateCubemapStreaming. Row order stays pinned-first
-            // so the probe-row rebuild keeps the pinned-wins-ties
-            // contract.
-            m_cubemapRows.clear();
-            m_cubemapRows.reserve(rows.size());
-            size_t pinnedResident = 0;
-            size_t usableRows = 0;
-            for (const auto& row : rows) {
-                // Derive the library name from the KTX basename so the
-                // entry key stays human-readable (e.g. "sponza_3").
-                std::string entryName = row.vfsPath;
-                if (auto slash = entryName.find_last_of('/'); slash != std::string::npos)
-                    entryName = entryName.substr(slash + 1);
-                if (auto dot = entryName.find_last_of('.'); dot != std::string::npos)
-                    entryName = entryName.substr(0, dot);
-                CubemapRow crow{};
-                crow.entryName = entryName;
-                crow.vfsPath = row.vfsPath;
-                crow.position = row.position;
-                crow.influenceRadius = row.influenceRadius;
-                crow.fadeRadius = row.fadeRadius;
-                crow.boxMin = row.boxMin;
-                crow.boxMax = row.boxMax;
-                crow.pinned = row.pinned;
-                if (!row.pinned) {
-                    m_cubemapRows.push_back(std::move(crow));
-                    ++usableRows;
-                    continue;
-                }
-                const std::span<const uint8_t> rowBytes = ReadBakeBytes(row.vfsPath);
-                if (rowBytes.empty()) {
-                    std::cerr << "[Cubemap] manifest row missing: " << row.vfsPath
-                              << " - skipped\n";
-                    crow.failed = true;
-                    m_cubemapRows.push_back(std::move(crow));
-                    continue;
-                }
-                if (!m_cubemaps.Load(*m_context, entryName, rowBytes)) {
-                    std::cerr << "[Cubemap] manifest row load failed: " << row.vfsPath
-                              << " - skipped\n";
-                    crow.failed = true;
-                    m_cubemapRows.push_back(std::move(crow));
-                    continue;
-                }
-                const auto* entry = m_cubemaps.Find(entryName);
-                if (!entry || entry->bindless < 0) {
-                    crow.failed = true;
-                    m_cubemapRows.push_back(std::move(crow));
-                    continue;
-                }
-                if (!entry->baked) {
-                    // Decode failed and Load fell back to the neon
-                    // procedural pattern: never place that as a grid
-                    // probe (recook the row instead).
-                    std::cerr << "[Cubemap] manifest row not a cubemap: " << row.vfsPath
-                              << " - skipped\n";
-                    m_cubemaps.entries.erase(entryName);
-                    crow.failed = true;
-                    m_cubemapRows.push_back(std::move(crow));
-                    continue;
-                }
-                m_cubemapRows.push_back(std::move(crow));
-                ++pinnedResident;
-                ++usableRows;
-            }
-            if (usableRows == 0) {
-                std::cerr << "[Cubemap] manifest '" << base
-                          << "' has 0 usable rows - trying next candidate\n";
-                m_cubemapRows.clear();
-                m_cubemapProbes.clear();
+            if (!m_world)
                 continue;
+            if (!m_world->channels)
+                m_world->channels = std::make_unique<worldchannels::WorldChannels>(
+                    m_activeMapId ? m_activeMapId : 1);
+            auto& registry = *m_world->channels;
+            auto* channel = registry.Get<CubemapChannel>(CubemapChannel::Id);
+            if (!channel && registry.Register(std::make_unique<CubemapChannel>(registry.World())))
+                channel = registry.Get<CubemapChannel>(CubemapChannel::Id);
+            auto field = std::make_shared<worldchannels::CubemapField>(std::move(rows));
+            if (channel) {
+                channel->Publish(field);
+                m_cubemapField = channel->Snapshot();
+            } else {
+                std::cerr << "[Cubemap] world channel name or ID conflict, using local index\n";
+                m_cubemapField = field;
+            }
+            m_cubemapFailed.resize(field->Rows().size());
+            m_cubemapResidents.reserve(smvk::kForwardPlusMaxProbes);
+            for (auto id : field->Pins()) {
+                if (m_cubemapResidents.size() == smvk::kForwardPlusMaxProbes) {
+                    std::cerr << "[Cubemap] pinned captures exceed the GPU budget\n";
+                    break;
+                }
+                LoadCubemapRow(id);
             }
             RebuildCubemapProbeRows();
-            std::cerr << "[Cubemap] cached manifest '" << base << "': " << usableRows << "/"
-                      << rows.size() << " rows"
-                      << (pinnedResident > 0
-                              ? " (" + std::to_string(pinnedResident) + " pinned resident)"
-                              : "")
-                      << " - the rest stream by distance\n";
+            std::cerr << "[Cubemap] indexed '" << base << "': " << field->Rows().size() << " rows, "
+                      << m_cubemapResidents.size() << " pinned resident\n";
             fileBakeFound = true;
             break;
         }
@@ -3983,7 +3928,7 @@ void WorldRenderer::LoadCubemaps() {
             p.fadeCubemap = glm::vec4(radius * 0.5f,
                                       static_cast<float>(entry.bindless),
                                       static_cast<float>(entry.mipLevels),
-                                      0.0f);
+                                      -1.0f);
             // No manifest = no fitted box: symmetric around the center.
             p.boxMinPad = glm::vec4(center - glm::vec3(radius * 2.0f), 0.0f);
             p.boxMaxPad = glm::vec4(center + glm::vec3(radius * 2.0f), 0.0f);
@@ -3996,70 +3941,64 @@ void WorldRenderer::LoadCubemaps() {
     }
 }
 
-// Rebuilds the cached probe rows from resident entries (see
-// m_cubemapRows): bindless indices are baked into the rows at upload,
-// so every residency change (stream load/evict) rebuilds. Order:
-// pinned rows first (artist-placed captures win weight ties - ties
-// keep the first entry), then widest influence within each block
-// (the lit-shader probe walk breaks at the first full-weight entry,
-// and tile overflow keeps the earliest upload slots). m_cubemapRows
-// stays pinned-first (stable_partition at parse), so resident pinned
-// rows are already front - the sorts below only order within the
-// blocks. Probe data rides the FP light buffer as type-2 entries,
-// appended post-selection in UpdateForwardPlusLights.
+bool WorldRenderer::LoadCubemapRow(uint32_t id) {
+    const auto& row = m_cubemapField->Rows()[id];
+    auto load = [&](const std::string& path) {
+        SMVK_PROFILE_STREAM("CubemapStreaming_Read");
+        return smvk::CubemapLibrary::LoadBaked(*m_context, path, ReadBakeBytes(path));
+    };
+    ResidentCubemap entry{id, load(row.vfsPath), {}};
+    if (!entry.day.baked) {
+        m_cubemapFailed[id] = 1;
+        ++m_cubemapFailureCount;
+        std::cerr << "[Cubemap] missing or invalid capture: " << row.vfsPath << '\n';
+        return false;
+    }
+    if (row.hasNight) {
+        entry.night = load(row.NightPath());
+        if (!entry.night.baked || entry.night.size != entry.day.size ||
+            entry.night.mipLevels != entry.day.mipLevels) {
+            std::cerr << "[Cubemap] invalid night chain, keeping day: " << row.NightPath() << '\n';
+            entry.night = {};
+        }
+    }
+    m_cubemapResidents.push_back(std::move(entry));
+    return true;
+}
+
+// Keep artists' captures ahead of automatic coverage in bounded tile lists.
+// Within each group, prefer broad influence and break ties in file order.
 void WorldRenderer::RebuildCubemapProbeRows() {
-    // Optick: the probe-row rebuild rides every residency change
-    // (stream loads/evicts + the init-time load path).
     SMVK_PROFILE_STREAM("CubemapStreaming_RebuildRows");
     m_cubemapProbes.clear();
-    if (m_cubemapRows.empty())
-        return;
-    m_cubemapProbes.reserve(m_cubemapRows.size());
-    size_t pinnedResident = 0;
-    for (const CubemapRow& row : m_cubemapRows) {
-        if (row.failed)
-            continue;
-        const auto* entry = m_cubemaps.Find(row.entryName);
-        if (!entry || entry->bindless < 0 || !entry->baked)
-            continue; // not resident (streamed out or never loaded)
+    const auto rows = m_cubemapField->Rows();
+    std::sort(
+        m_cubemapResidents.begin(), m_cubemapResidents.end(), [&](const auto& a, const auto& b) {
+            const auto& l = rows[a.row];
+            const auto& r = rows[b.row];
+            if (l.pinned != r.pinned)
+                return l.pinned;
+            if (l.influenceRadius != r.influenceRadius)
+                return l.influenceRadius > r.influenceRadius;
+            return a.row < b.row;
+        });
+    m_cubemapProbes.reserve(m_cubemapResidents.size());
+    for (const auto& resident : m_cubemapResidents) {
+        const auto& row = rows[resident.row];
         CubemapProbeGpu p{};
         p.posInfluence = glm::vec4(row.position, row.influenceRadius);
         p.fadeCubemap = glm::vec4(row.fadeRadius,
-                                  static_cast<float>(entry->bindless),
-                                  static_cast<float>(entry->mipLevels),
-                                  0.0f);
+                                  float(resident.day.bindless),
+                                  float(resident.day.mipLevels),
+                                  float(resident.night.bindless));
         p.boxMinPad = glm::vec4(row.boxMin, 0.0f);
         p.boxMaxPad = glm::vec4(row.boxMax, 0.0f);
         m_cubemapProbes.push_back(p);
-        if (row.pinned)
-            ++pinnedResident;
     }
-    const size_t pinSplit = std::min(pinnedResident, m_cubemapProbes.size());
-    std::sort(m_cubemapProbes.begin(),
-              m_cubemapProbes.begin() + pinSplit,
-              [](const CubemapProbeGpu& a, const CubemapProbeGpu& b) {
-                  return a.posInfluence.w > b.posInfluence.w;
-              });
-    std::sort(m_cubemapProbes.begin() + pinSplit,
-              m_cubemapProbes.end(),
-              [](const CubemapProbeGpu& a, const CubemapProbeGpu& b) {
-                  return a.posInfluence.w > b.posInfluence.w;
-              });
 }
 
-// Per-frame probe residency (see m_cubemapRows): pinned rows are
-// always resident (loaded at parse); other rows stream by camera
-// distance - the nearest-K plus any probe whose influence+fade
-// covers the eye (mandatory: the shader breaks at the first
-// full-weight entry, so a covering probe MUST be resident or nearby
-// lighting pops to the global fallback). Loads throttle (KTX decode
-// is synchronous); evictions carry hysteresis (rank slack + range
-// margin) so boundary orbits don't thrash; any residency change
-// rebuilds the probe rows (fresh bindless indices). The first update
-// after a load fills synchronously (no throttle), so the opening
-// frame already shades with its neighborhood.
 void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
-    if (m_cubemapRows.empty() || !m_world || !m_cubemapEnabled)
+    if (!m_cubemapField || !m_world || !m_cubemapEnabled)
         return;
     // Headless budget pin (TOURMALINE_CUBEMAP_BUDGET=N): bench A/B over
     // the resident set + eviction verification without the UI slider.
@@ -4076,118 +4015,75 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
     } else if ((static_cast<uint32_t>(m_frameCounter) & 3u) != 0u) {
         return; // throttle like texture streaming (loads hitch)
     }
-    // Optick: the streaming tick (rank -> throttled loads -> evict ->
-    // row rebuild). Zero instrumentation before: the KTX decode +
-    // read are synchronous on the render thread, exactly the loading
-    // hitch this exposes.
     SMVK_PROFILE_STREAM("CubemapStreaming_Update");
-    SMVK_PROFILE_TAG("rows", m_cubemapRows.size());
-    SMVK_PROFILE_TAG("priming", priming ? 1u : 0u);
-    // Frame-local rank tables survive both load and eviction passes.
-    struct Rank {
-        size_t row;
-        float dist;
+    auto& resident = m_cubemapResidents;
+    const auto rows = m_cubemapField->Rows();
+    constexpr uint32_t capacity = smvk::kForwardPlusMaxProbes;
+    const auto pinned = std::count_if(
+        resident.begin(), resident.end(), [&](const auto& r) { return rows[r.row].pinned; });
+    const auto available = capacity - uint32_t(pinned);
+    budget = std::min(budget, available);
+    std::array<worldchannels::CubemapField::Hit, capacity> scratch;
+    size_t tested = 0;
+    const auto hits =
+        m_cubemapField->Query(eye, std::span(scratch).first(available), m_cubemapFailed, &tested);
+    SMVK_PROFILE_TAG("tested", tested);
+    // Only the resident window needs hysteresis. A full window must still
+    // make space for the new neighborhood after a teleport.
+    auto rank = [&](uint32_t id) {
+        return size_t(
+            std::find_if(hits.begin(), hits.end(), [&](const auto& h) { return h.row == id; }) -
+            hits.begin());
     };
-    const size_t rowCount = m_cubemapRows.size();
-    auto& rankArena = smvk::FrameArena();
-    auto* rankData = static_cast<Rank*>(rankArena.Allocate(rowCount * sizeof(Rank), alignof(Rank)));
-    auto* rankOf =
-        static_cast<size_t*>(rankArena.Allocate(rowCount * sizeof(size_t), alignof(size_t)));
-    size_t rankCount = 0;
-    {
-        SMVK_PROFILE_STREAM("CubemapStreaming_Rank");
-        std::fill_n(rankOf, rowCount, SIZE_MAX);
-        for (size_t i = 0; i < m_cubemapRows.size(); ++i) {
-            const CubemapRow& row = m_cubemapRows[i];
-            if (row.pinned || row.failed)
-                continue;
-            rankOf[i] = rankCount;
-            rankData[rankCount++] = Rank{i, glm::distance(eye, row.position)};
+    const auto wanted = std::min<size_t>(
+        hits.size(),
+        std::max<size_t>(budget, std::count_if(hits.begin(), hits.end(), [](const auto& h) {
+                             return h.covers;
+                         })));
+    const size_t before = resident.size();
+    std::erase_if(resident, [&](const ResidentCubemap& r) {
+        const auto& row = rows[r.row];
+        if (row.pinned || rank(r.row) < wanted + size_t(m_cubemapStreamEvictRankSlack))
+            return false;
+        return glm::distance(eye, row.position) >
+               row.influenceRadius + row.fadeRadius + m_cubemapStreamEvictRangeMargin;
+    });
+    uint32_t loads = 0;
+    uint32_t attempts = priming ? capacity : m_cubemapStreamLoadsPerUpdate;
+    for (const auto& hit : hits.first(wanted)) {
+        if (!attempts)
+            break;
+        if (std::any_of(
+                resident.begin(), resident.end(), [&](const auto& r) { return r.row == hit.row; }))
+            continue;
+        --attempts;
+        if (!LoadCubemapRow(hit.row))
+            continue;
+        ++loads;
+        if (resident.size() > capacity) {
+            auto victim = resident.end();
+            size_t worst = wanted;
+            for (auto it = resident.begin(); it != resident.end(); ++it) {
+                if (rows[it->row].pinned)
+                    continue;
+                const size_t pos = rank(it->row);
+                if (pos >= worst) {
+                    victim = it;
+                    worst = pos;
+                }
+            }
+            // At most capacity - pinned rows were requested.
+            assert(victim != resident.end());
+            resident.erase(victim);
         }
-        std::sort(rankData, rankData + rankCount, [](const Rank& a, const Rank& b) {
-            return a.dist < b.dist;
-        });
-        for (size_t r = 0; r < rankCount; ++r)
-            rankOf[rankData[r].row] = r;
-        SMVK_PROFILE_TAG("ranked", rankCount);
     }
-    auto isResident = [&](const CubemapRow& row) {
-        const auto* entry = m_cubemaps.Find(row.entryName);
-        return entry && entry->bindless >= 0 && entry->baked;
-    };
-    bool changed = false;
-    uint32_t loadsDone = 0, evictsDone = 0;
-    // Loads: nearest-K + covering (throttled past the priming fill).
-    {
-        SMVK_PROFILE_STREAM("CubemapStreaming_Load");
-        uint32_t loadsLeft = priming ? UINT32_MAX : m_cubemapStreamLoadsPerUpdate;
-        for (const Rank& r : std::span<const Rank>(rankData, rankCount)) {
-            CubemapRow& row = m_cubemapRows[r.row];
-            if (isResident(row))
-                continue;
-            const bool inBudget = rankOf[r.row] < size_t(budget);
-            const bool covering = r.dist < row.influenceRadius + row.fadeRadius;
-            if (!inBudget && !covering)
-                continue;
-            if (loadsLeft == 0)
-                continue;
-            --loadsLeft;
-            std::span<const uint8_t> bytes{};
-            {
-                // The baked-payload read (VFS fetch + LZ4 decompress
-                // for pak-backed rows) split from the KTX decode +
-                // GPU upload below.
-                SMVK_PROFILE_STREAM("CubemapStreaming_Read");
-                bytes = ReadBakeBytes(row.vfsPath);
-            }
-            if (bytes.empty()) {
-                std::cerr << "[Cubemap] stream row missing: " << row.vfsPath << " - skipped\n";
-                row.failed = true;
-                continue;
-            }
-            if (!m_cubemaps.Load(*m_context, row.entryName, bytes)) {
-                std::cerr << "[Cubemap] stream row load failed: " << row.vfsPath << " - skipped\n";
-                row.failed = true;
-                continue;
-            }
-            const auto* entry = m_cubemaps.Find(row.entryName);
-            if (!entry || entry->bindless < 0 || !entry->baked) {
-                if (entry && !entry->baked)
-                    m_cubemaps.entries.erase(row.entryName);
-                row.failed = true;
-                continue;
-            }
-            ++loadsDone;
-            changed = true;
-        }
-        SMVK_PROFILE_TAG("loads", loadsDone);
-    }
-
-    // Evictions (hysteresis: rank slack + range margin past fade).
-    if (!priming) {
-        SMVK_PROFILE_STREAM("CubemapStreaming_Evict");
-        for (const Rank& r : std::span<const Rank>(rankData, rankCount)) {
-            CubemapRow& row = m_cubemapRows[r.row];
-            if (!isResident(row))
-                continue;
-            const bool overBudget =
-                rankOf[r.row] >= size_t(budget) + size_t(m_cubemapStreamEvictRankSlack);
-            const bool outOfRange =
-                r.dist > row.influenceRadius + row.fadeRadius + m_cubemapStreamEvictRangeMargin;
-            if (overBudget && outOfRange) {
-                m_cubemaps.entries.erase(row.entryName);
-                ++evictsDone;
-                changed = true;
-            }
-        }
-        SMVK_PROFILE_TAG("evicts", evictsDone);
-    }
-    if (changed) {
-        // RebuildCubemapProbeRows carries its own scope
-        // (CubemapStreaming_RebuildRows — shared with the init path).
+    const size_t evicts = before + loads - resident.size();
+    SMVK_PROFILE_TAG("loads", loads);
+    SMVK_PROFILE_TAG("evicts", evicts);
+    if (loads || evicts) {
         RebuildCubemapProbeRows();
-        std::cerr << "[Cubemap] streaming: +" << loadsDone << "/-" << evictsDone << " -> "
-                  << m_cubemapProbes.size() << " resident probe rows\n";
+        std::cerr << "[Cubemap] streaming: +" << loads << "/-" << evicts << " -> "
+                  << resident.size() << " resident probe rows\n";
     }
 }
 
@@ -6502,15 +6398,12 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.probeTileFresh = ProbeTileListsWanted() ? 1u : 0u;
     data.probeEntries = ProbeEntryCount();
     data.probePad_ = 0;
-    if (m_cubemapEnabled && !m_cubemaps.entries.empty()) {
-        // Global fallback = first loaded entry (matches the probe
-        // cache's global-probe choice in LoadCubemaps).
-        for (const auto& [name, entry] : m_cubemaps.entries) {
-            if (entry.bindless >= 0) {
-                data.cubemapIndex = static_cast<uint32_t>(entry.bindless);
-                break;
-            }
-        }
+    data.cubemapNightIndex = -1;
+    data.cubemapNightWeight = CubemapNightWeight();
+    if (data.probeEntries) {
+        // Take both endpoints from the same deterministic resident row.
+        data.cubemapIndex = uint32_t(m_cubemapProbes[0].fadeCubemap.y);
+        data.cubemapNightIndex = int32_t(m_cubemapProbes[0].fadeCubemap.w);
     }
 
     // GPU probe pre-mix. All CPU-known
@@ -6524,8 +6417,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.probePremixIndex = UINT32_MAX;
     data.probePremixMips = 0;
     data.probePremixSel = 0;
-    data.probePremixPad_[0] = 0;
-    data.probePremixPad_[1] = 0;
     if (m_probePremixEnabled && m_probePremix.valid) {
         data.probePremixIndex = m_probePremix.cubeBindlessIndex;
         data.probePremixMips = m_probePremix.mipCount;
@@ -9708,7 +9599,9 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
                     static_cast<uint32_t>(pr.fadeCubemap.y),
                     static_cast<uint32_t>(pr.fadeCubemap.z),
                     glm::vec3(pr.boxMinPad),
-                    glm::vec3(pr.boxMaxPad)));
+                    glm::vec3(pr.boxMaxPad),
+                    int32_t(pr.fadeCubemap.w),
+                    CubemapNightWeight()));
             }
             m_context->UploadDataToBuffer(m_resources.fpLightsBuffer,
                                           gpu.data(),
@@ -17956,7 +17849,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     m_gpuSceneTaskTemporalReady = false;
     m_gpuSceneTaskTemporalFrame = {};
     // Probe residency for this frame's eye (throttled inside; the
-    // FP upload below reads the rebuilt rows - see m_cubemapRows).
+    // FP upload below reads the rebuilt rows - see m_cubemapField).
     UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
     const auto rfT0c = bench_clk::now();
     bool lightsReachFog = false;
@@ -20961,13 +20854,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // The capture chain depth: the resident captures' mip count
         // (all bakes share the chain depth - the manifest rows all
         // came from the same cook; read it off the first entry).
-        uint32_t captureMips = 8;
-        for (const auto& [name, entry] : m_cubemaps.entries) {
-            if (entry.bindless >= 0 && entry.baked) {
-                captureMips = std::max(entry.mipLevels, 1u);
-                break;
-            }
-        }
+        const uint32_t captureMips =
+            ProbeEntryCount() ? uint32_t(m_cubemapProbes[0].fadeCubemap.z) : 8u;
         // Gate: the TAIL must exist (ProbeEntryCount). The old
         // `fpLightCount > 0` term demanded a punctual light too -
         // dead on captured-but-lightless scenes (sponza: sun only,
@@ -25361,6 +25249,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             row.influenceRadius = p.posInfluence.w;
             row.fadeRadius = p.fadeCubemap.x;
             row.cubemapIndex = int32_t(p.fadeCubemap.y);
+            row.nightIndex = int32_t(p.fadeCubemap.w);
             row.mipLevels = p.fadeCubemap.z;
             ballRows.push_back(row);
         }

@@ -21,6 +21,7 @@
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/probepremix.h>
+#include <Engine/WorldPartition/CubemapChannel.h>
 
 namespace {
 
@@ -243,9 +244,7 @@ void TestManifestPin() {
     Check(!smvk::CubemapManifestParse("textures/cubemaps/a.ktx2 1 2 3 4 5 banana\n", badTok, err) &&
               badTok.empty(),
           "cubemap.manifest-pin-reject-tag");
-    // Truncation keeps pinned rows even when they are LAST in the file
-    // (the row cap is the resident budget kCubemapMaxManifestRows).
-    std::vector<smvk::CubemapManifestEntry> many(smvk::kCubemapMaxManifestRows + 1);
+    std::vector<smvk::CubemapManifestEntry> many(401);
     for (size_t i = 0; i < many.size(); ++i) {
         many[i].vfsPath = "textures/cubemaps/m_" + std::to_string(i) + ".ktx2";
         many[i].position = glm::vec3(float(i), 0.0f, 0.0f);
@@ -253,12 +252,88 @@ void TestManifestPin() {
         many[i].fadeRadius = 2.0f;
     }
     many.back().pinned = true;
+    many.back().hasNight = true;
+    many.back().inputHash = "0123456789abcdef";
+    many.back().vfsPath = "gi/cubemaps/" + std::string(520, 'x') + ".ktx2";
     const std::string manyText = smvk::CubemapManifestSerialize(many);
-    std::vector<smvk::CubemapManifestEntry> trunc;
-    Check(smvk::CubemapManifestParse(manyText, trunc, err) &&
-              trunc.size() == smvk::kCubemapMaxManifestRows && trunc[0].pinned &&
-              trunc[0].vfsPath == many.back().vfsPath,
-          "cubemap.manifest-pin-survives-truncation");
+    Check(smvk::CubemapManifestParse(manyText, out, err) && err.empty() &&
+              out.size() == many.size() && !out.front().hasNight &&
+              out[300].vfsPath == many[300].vfsPath && out.back().pinned && out.back().hasNight &&
+              out.back().inputHash == many.back().inputHash &&
+              out.back().NightPath() == "gi/cubemaps/" + std::string(520, 'x') + "_night.ktx2",
+          "cubemap.manifest-paired-untruncated-file-order");
+    Check(!smvk::CubemapManifestParse("a.ktx2 1 nan 3 4 5\n", out, err) &&
+              !smvk::CubemapManifestParse("a.ktx2 1 2 3 4 5 night night\n", out, err),
+          "cubemap.manifest-reject-nonfinite-and-duplicate");
+}
+
+void TestCubemapChannel() {
+    using namespace tour::worldchannels;
+    WorldChannels channels(7);
+    Check(!channels.Register(std::make_unique<CubemapChannel>(8)) &&
+              channels.Register(std::make_unique<CubemapChannel>(7)),
+          "cubemap.channel.world");
+    auto* channel = channels.Get<CubemapChannel>(CubemapChannel::Id);
+    Check(channel && channels.Find("environment.reflections") == channel &&
+              channel->Descriptor().domain == Domain::SpatialObjects,
+          "cubemap.channel.lookup");
+    if (!channel)
+        return;
+
+    std::vector<CubemapField::Row> rows(8192);
+    for (uint32_t i = 0; i < rows.size(); ++i) {
+        rows[i].position = {
+            float(i % 128) * 80 - 5120, float(i % 7) * 9 - 32, float(i / 128) * 80 - 2560};
+        rows[i].influenceRadius = float(2 + i % 11);
+        rows[i].fadeRadius = 1;
+    }
+    rows[3].position = glm::vec3(500, 0, 0);
+    rows[3].influenceRadius = 600;
+    rows.back().pinned = true;
+    rows.back().hasNight = true;
+    channel->Publish(std::make_shared<CubemapField>(rows));
+    auto snapshot = channel->Snapshot();
+    Check(snapshot->Pins().size() == 1 && snapshot->Pins()[0] == 8191 &&
+              snapshot->Rows()[8191].hasNight,
+          "cubemap.channel.manual-independent-of-budget");
+
+    std::array<CubemapField::Hit, 48> scratch{};
+    size_t tested = 0;
+    auto first = snapshot->Query(glm::vec3(0), std::span(scratch).first(1), {}, &tested);
+    Check(first.size() == 1 && first[0].row == 3 && first[0].covers && tested < rows.size() / 8,
+          "cubemap.channel.far-covering-prunes-empty-space");
+    std::vector<uint8_t> failed(rows.size());
+    failed[8190] = 1;
+    bool exact = true;
+    for (uint32_t i = 0; i < 32; ++i) {
+        const glm::vec3 eye = i == 0 ? rows[8190].position
+                                     : glm::vec3(float(i * 337) - 5200,
+                                                 float(i * 5) - 65,
+                                                 float(i * 1279 % 5300) - 2600);
+        std::vector<CubemapField::Hit> brute;
+        for (uint32_t j = 0; j < rows.size(); ++j) {
+            if (rows[j].pinned || failed[j])
+                continue;
+            const auto v = eye - rows[j].position;
+            const float d2 = glm::dot(v, v);
+            const float r = rows[j].influenceRadius + rows[j].fadeRadius;
+            brute.push_back({j, d2, d2 <= r * r});
+        }
+        std::sort(brute.begin(), brute.end());
+        auto hits = snapshot->Query(eye, scratch, failed);
+        exact &= hits.size() == scratch.size();
+        for (size_t j = 0; j < hits.size(); ++j)
+            exact &= hits[j].row == brute[j].row && hits[j].covers == brute[j].covers;
+    }
+    Check(exact, "cubemap.channel.matches-linear-reference-teleports-and-failures");
+    channel->Publish(std::make_shared<CubemapField>(std::vector<CubemapField::Row>(80)));
+    auto ties = channel->Snapshot()->Query(glm::vec3(0), scratch);
+    Check(ties.size() == 48 && ties[0].row == 0 && ties[47].row == 47 &&
+              channel->Snapshot()->Query(glm::vec3(0), {}).empty(),
+          "cubemap.channel.coincident-ties-and-zero-budget");
+    channels.Unregister(CubemapChannel::Id);
+    Check(snapshot->Rows().size() == rows.size() && snapshot->Pins().size() == 1,
+          "cubemap.channel.view-survives-republish-and-unregister");
 }
 
 void TestDirectionRoundtrip() {
@@ -540,6 +615,11 @@ void TestProbeLightPacking() {
     Check(ok, "cubemap.probe-pack.box-planes");
     Check(L.shadowTile == -1 && L.shadowMapIndex == -1 && L.cookieIndex == -1,
           "cubemap.probe-pack.inert");
+    const auto pair = smvk::MakeProbeLightEntry(
+        glm::vec3(1, 2, 3), 6.0f, 2.0f, 500, 8, glm::vec3(0, 1, 2), glm::vec3(4, 5, 7), 720, .375f);
+    Check(pair.cookieIndex == 720 && pair.color.w == .375f && pair.direction == L.direction &&
+              pair.range == L.range && pair.type == L.type && pair.flags == 0,
+          "cubemap.probe-pack.pair");
     // Degenerate (min == max == center) packs the all-zero "no fitted
     // box" sentinel the shader detects.
     const auto L0 = smvk::MakeProbeLightEntry(
@@ -645,6 +725,7 @@ int main() {
     TestVfsPath();
     TestManifestRoundtrip();
     TestManifestPin();
+    TestCubemapChannel();
     TestOctreeOpenSpace();
     TestOctreeAllSolid();
     TestOctreeBudget();

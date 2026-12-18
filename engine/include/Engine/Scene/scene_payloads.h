@@ -13,6 +13,7 @@
 // objects as bytes.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,8 @@ struct SceneExportSettings {
     float cubemapOctreeMax = 8.0f;
     float cubemapOctreeMin = 2.0f;
     uint32_t cubemapOctreeDepth = 4;
+    uint32_t cubemapOctreeBudget = 128;
+    std::optional<bool> cubemapNight; // absent inherits the existing bake
     float cubemapExtraRadius = 5.5f;
     // Meshlet cook (per-meshlet build over the cooked topology). The
     // size limits are the ENGINE's kMeshletMaxVertices/Triangles.

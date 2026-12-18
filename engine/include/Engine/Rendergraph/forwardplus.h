@@ -112,9 +112,9 @@ static constexpr uint32_t kForwardPlusSpot = 1;
 //                        (boxMax - center). Zero (a probe packed without
 //                        a box) means "no fitted box" — the shader falls
 //                        back to the symmetric influence sphere.
-//   type               — kForwardPlusProbe. angles/intensity are
-//                        reinterpreted above, no shadow/cookie/function
-//                        (all -1/0), so a misread contributes nothing.
+//   type               — kForwardPlusProbe. The cookieIndex lane holds
+//                        a night cubemap slot (-1 for single bakes).
+//                        color.w carries the common night weight.
 // Probes sort LAST in the upload (lights keep their slots AND their
 // indices: spot selection, DS lists, debug UI and every `li >= nlights`
 // guard keep working untouched with nlights = lights-only). The cull
@@ -122,11 +122,8 @@ static constexpr uint32_t kForwardPlusSpot = 1;
 static constexpr int32_t kForwardPlusProbe = 2;
 // Reserve of the 1024 light-buffer slots for probe entries (see
 // FP_PROBE_RESERVE in the app): lights are capped early so appended
-// probes can never truncate a selected shadow spot. Per-PIXEL cost is
-// NOT this number: the tile lists bucket at most MAX_FP_PROBE_TILE_SLOTS
-// (4) probes per tile (common.hlsli) and the specular walk blends the
-// top 2 of those - 64 resident probes is a density/streaming budget,
-// not a shading cost.
+// probes can never truncate a selected shadow spot. Per-pixel work is
+// bounded by MAX_FP_PROBE_TILE_SLOTS independently of manifest size.
 static constexpr uint32_t kForwardPlusMaxProbes = 64;
 // Dedicated per-tile probe slots in the tile index buffer (shader
 // MAX_FP_PROBE_TILE_SLOTS): stride per tile is maxLightsPerTile + this,
@@ -199,7 +196,9 @@ inline ForwardPlusLight MakeProbeLightEntry(const glm::vec3& center,
                                             uint32_t cubemapBindless,
                                             uint32_t mipLevels,
                                             const glm::vec3& boxMin,
-                                            const glm::vec3& boxMax) {
+                                            const glm::vec3& boxMax,
+                                            int32_t nightBindless = -1,
+                                            float nightWeight = 0.0f) {
     ForwardPlusLight L{};
     L.position = center;
     L.range = influenceRadius + fadeRadius;
@@ -210,14 +209,16 @@ inline ForwardPlusLight MakeProbeLightEntry(const glm::vec3& center,
     // all-zero packing means "no box" (legacy symmetric fallback).
     const glm::vec3 dNeg = glm::max(center - boxMin, 0.0f);
     const glm::vec3 dPos = glm::max(boxMax - center, 0.0f);
-    L.color = glm::vec4(dNeg, 1.0f);
+    // Type 2 has no gobo. Reuse its slot and the color pad to carry the
+    // second endpoint and common clock weight through the premix pass.
+    L.color = glm::vec4(dNeg, nightWeight);
     L.intensity = dPos.x;
     L.innerAngle = dPos.y;
     L.outerAngle = dPos.z;
     L.type = kForwardPlusProbe;
     L.shadowTile = -1;
     L.shadowMapIndex = -1;
-    L.cookieIndex = -1;
+    L.cookieIndex = nightBindless;
     return L;
 }
 // Per-light controllable flag: light *may* cast a spot shadow. The frame

@@ -179,6 +179,11 @@ struct CubemapManifestEntry {
     // ride into a pak). The runtime skips the token (validation is
     // bake/pak-side).
     std::string inputHash;
+    // A trailing "night" names the matching GGX chain beside the day capture.
+    bool hasNight = false;
+    std::string NightPath() const {
+        return vfsPath.substr(0, vfsPath.rfind('.')) + "_night.ktx2";
+    }
 
     // Legacy symmetric box around the probe (old rows / single captures).
     void DeriveSymmetricBox() {
@@ -190,12 +195,8 @@ struct CubemapManifestEntry {
 // Serializes entries to the manifest text format (one row per line).
 std::string CubemapManifestSerialize(const std::vector<CubemapManifestEntry>& entries);
 
-// Manifest row cap: the RESIDENT/upload budget (kForwardPlusMaxProbes, the
-// streaming decides residency within it - the bake may emit more rows, the
-// parse truncates here, pinned first). Per-pixel shading cost never scales
-// with this (the tile lists bucket at most MAX_FP_PROBE_TILE_SLOTS = 4).
-inline constexpr uint32_t kCubemapMaxManifestRows = 96;
-
+// All metadata survives in file order (also the reach-sidecar order).
+// The GPU budget limits residency only.
 // Parses manifest text; returns false + err on any malformed line.
 bool CubemapManifestParse(std::string_view text,
                           std::vector<CubemapManifestEntry>& out,
@@ -263,6 +264,11 @@ struct ReflectionProbeLibrary {
 // name; Holders release the GPU resources on destruction.
 struct CubemapLibrary {
     std::unordered_map<std::string, CubemapEntry> entries;
+
+    // Strict probe uploads must never substitute the procedural test pattern.
+    static CubemapEntry LoadBaked(ResourceManager& ctx,
+                                  const std::string& name,
+                                  std::span<const uint8_t> bytes);
 
     // Loads `name` from KTX2 `bytes` (the caller resolves the payload —
     // cluster bake channel / pak / host file) and resolves its bindless

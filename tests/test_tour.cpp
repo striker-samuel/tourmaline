@@ -165,6 +165,8 @@ void TestRoundTrip() {
             doc.commands.push_back(a);
         };
         ea("lightmap", 0.0, true, "");
+        ea("cubemapNight", 0.0, true, "");
+        ea("cubemapOctreeBudget", 400, false, "");
         ea("lmMetersPerTexel", 0.125, false, "");
         ea("lmExcludeKw", 0.0, false, "tree,glass");
         ea("lods", 0.0, true, "");
@@ -202,6 +204,8 @@ void TestRoundTrip() {
         Check(tour::ExportSettingsFromDoc(back, es, &esWarn), "tour exportSettings present");
         Check(es.lightmap && std::abs(es.lmMetersPerTexel - 0.125f) < 1e-6f,
               "tour exportSettings bake");
+        Check(es.cubemapNight.value_or(false) && es.cubemapOctreeBudget == 400,
+              "tour exportSettings adaptive night captures");
         Check(es.lmExcludeKw == "tree,glass", "tour exportSettings exclude");
         Check(es.lods && es.lodRatios == "0.5,0.25,0.1" && std::abs(es.lodError - 0.05f) < 1e-6f,
               "tour exportSettings lod detail");

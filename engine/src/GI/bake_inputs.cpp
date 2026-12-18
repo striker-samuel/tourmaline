@@ -429,6 +429,8 @@ std::string CubemapBakeUnitHash(const BakeCellGrid& grid,
                                 const std::vector<CellId>& reachCells) {
     Hasher hs;
     hs.feed("cubemap");
+    if (cfg.nightCapture)
+        hs.feed("night-v1");
     // The bake algorithm revision (see bake_inputs.h): behavior changes
     // must invalidate every pre-change record.
     hs.feedPod(kBakeAlgorithmRevision);

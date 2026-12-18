@@ -11,6 +11,7 @@
 // kills). Embedders (the editor) fill the subset they drive; every other
 // field keeps the CLI default.
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -93,6 +94,8 @@ struct CookArgs {
     // only for stack-less cooks - matches the runtime sky fallback but
     // double-counts with the GI volumes in the pak).
     bool cubemapAmbientClosure = false;
+    std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
+    uint32_t cubemapOctreeBudget = 128;
     // Weave transmission for MASK (cutout cloth) materials: the cloth
     // keeps its lit albedo AND passes light tinted per texel (the tint
     // stays real in white-world GI bakes). Default OFF (MASK stays the

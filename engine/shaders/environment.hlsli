@@ -378,7 +378,7 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             const float mips = max(L.direction.z, 1.0f);
             const float lod = clamp(roughness * (mips - 1.0f) + lodBias,
                 0.0f, mips - 1.0f);
-            TextureCube cube = cubemaps[NonUniformResourceIndex(cubemapIdx)];
+
             // Box parallax per candidate: re-aim R at the probe's fitted
             // box, faded by its own weight (see ProbeSampleDir).
             float3 Rs = ProbeSampleDir(worldPos, R, L.position,
@@ -397,7 +397,8 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
             // constant), so no discrete candidate set exists anywhere.
             const float w3 = weight * weight * weight;
             const float wideW = w3 * influenceRadius * influenceRadius;
-            probeSum += wideW * cube.SampleLevel(cubeSampler, Rs, lod).rgb;
+            probeSum += wideW * SampleTimedCubemap(cubemapIdx, L.cookieIndex,
+                frame.cubemapNightWeight, cubeSampler, Rs, lod);
             probeWeightSum += wideW;
             if (weight > bestWeight)
                 bestWeight = weight;
@@ -419,7 +420,8 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
         cubemap.GetDimensions(0, fbW, fbH, fbLevels);
         float fbMips = max((float)fbLevels, 1.0f);
         float fbLod = clamp(roughness * (fbMips - 1.0f) + lodBias, 0.0f, fbMips - 1.0f);
-        envCol = cubemap.SampleLevel(cubeSampler, R, fbLod).rgb;
+        envCol = SampleTimedCubemap(frame.cubemapIndex, frame.cubemapNightIndex,
+                                    frame.cubemapNightWeight, cubeSampler, R, fbLod);
         foundProbe = true;
         bestWeight = 1.0f;
     }

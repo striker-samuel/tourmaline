@@ -45,6 +45,7 @@ struct ProbeBallRow {
     glm::vec3 center{0.0f};
     float influenceRadius = 10.0f;
     float fadeRadius = 5.0f;
+    int32_t nightIndex = -1;
     int32_t cubemapIndex = -1; // bindless TextureCube slot (-1 = skip)
     float mipLevels = 1.0f;
 };
@@ -59,7 +60,7 @@ struct ProbeBallRow {
 // sun term (headless/test callers).
 struct alignas(16) ProbeBallPush {
     glm::mat4 viewProj; // 0  the rendering view's VP (reversed-Z, Y-flipped)
-    glm::vec4 eye;      // 64 xyz camera, w unused
+    glm::vec4 eye;      // 64 xyz camera, w night slot (-1 for day only)
     glm::vec4 xform;    // 80 xyz ball center, w radius
     glm::vec4 probe;    // 96 x cubemap index (float, cast in FS), y mips,
                         //    z intensity, w sampler slot

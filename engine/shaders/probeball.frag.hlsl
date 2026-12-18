@@ -25,7 +25,7 @@
 struct ProbeBallPush
 {
     float4x4 viewProj; // 0  the rendering view's VP (reversed-Z, Y-flipped)
-    float4 eye;         // 64 xyz camera, w unused
+    float4 eye;         // 64 xyz camera, w night slot (-1 for day only)
     float4 xform;       // 80 xyz ball center, w radius
     float4 probe;       // 96 x cubemap index (float, cast), y mips,
                         //    z intensity, w sampler slot
@@ -51,11 +51,11 @@ float4 mainPS(VSOut IN) : SV_Target0
     if (cubemapIdx == 0xffffffffu)
         return float4(1.0f, 0.0f, 1.0f, 1.0f); // magenta: no cubemap bound
 
-    TextureCube cube = cubemaps[NonUniformResourceIndex(cubemapIdx)];
     SamplerState smp = samplers[NonUniformResourceIndex(uint(pb.probe.w))];
     // LOD 0: the sharp base capture of the GGX chain (roughness 0).
     const float intensity = max(pb.probe.z, 0.0f);
-    float3 rgb = cube.SampleLevel(smp, R, 0.0).rgb * intensity;
+    float3 rgb = SampleTimedCubemap(cubemapIdx, int(pb.eye.w),
+        pb.frame.Get().cubemapNightWeight, smp, R, 0.0) * intensity;
 
     // The same attenuated solar image as the runtime dome, added to the
     // baked capture (which intentionally excludes the direct sun disc).

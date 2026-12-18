@@ -99,8 +99,8 @@
 
 #include "ktx.h"
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/static_merge.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/bake_asset.h> // bake-asset identity (bake GUIDs)
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/mesh_optimizer.h>
@@ -116,6 +116,8 @@
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
+#include <Engine/Rendergraph/forwardplus.h>
+#include <Engine/Scene/day_night.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -339,6 +341,8 @@ struct Args {
     // reflects ~traced-bounce + closure ~= 2x the ambient-lit field. So
     // the closure is an explicit opt-in for stack-less cooks.
     bool cubemapAmbientClosure = false;
+    std::optional<bool> cubemapNight; // unset preserves the existing capture set on rebake
+    uint32_t cubemapOctreeBudget = 128;
     // Weave transmission for MASK (cutout cloth) materials: the cloth
     // keeps its full lit albedo AND passes light through the weave,
     // tinted per texel by its baseColor texture (cutout holes pass
@@ -523,35 +527,34 @@ bool CookBakedPlacementForParts(const ::tour::BakedPlacementAsset& baked,
                                 float tileSize,
                                 ::tour::BakedPlacementCooked& out,
                                 size_t* skipped = nullptr) {
-    auto resolve =
-        [&](uint64_t /*meshKey*/, uint32_t surfaceIndex, ::tour::BakedSurfaceRef& ref) {
-            uint32_t local = surfaceIndex;
-            for (size_t pi = 0; pi < partCount; ++pi) {
-                const smvk::assets::MeshAsset& meshAsset = *partAssets[pi];
-                const uint32_t cnt = uint32_t(meshAsset.geometry.size());
-                if (local < cnt) {
-                    if (local >= meshAsset.geometry.size())
-                        return false;
-                    const std::string frag = meshAsset.geometry[local].uriFragment;
-                    const std::string fullUri = partBaseUris[pi] + "#" + frag;
-                    const auto h = partClusters[pi]->FindMeshByUri(smvk::StringViewT(fullUri));
-                    if (!h)
-                        return false;
-                    const tour::StaticMesh* sm = partClusters[pi]->staticMeshes.get(*h);
-                    if (!sm || sm->geometry.surfaces.empty())
-                        return false;
-                    ref.indexCount = sm->geometry.surfaces[0].indexCount;
-                    ref.firstIndex = sm->geometry.surfaces[0].firstIndex;
-                    ref.vertexOffset = sm->geometry.surfaces[0].baseVertex;
-                    ref.boundsMin = sm->geometry.aabbMin;
-                    ref.boundsMax = sm->geometry.aabbMax;
-                    ref.uri = fullUri; // stable identity for the runtime re-resolve
-                    return true;
-                }
-                local -= cnt;
+    auto resolve = [&](uint64_t /*meshKey*/, uint32_t surfaceIndex, ::tour::BakedSurfaceRef& ref) {
+        uint32_t local = surfaceIndex;
+        for (size_t pi = 0; pi < partCount; ++pi) {
+            const smvk::assets::MeshAsset& meshAsset = *partAssets[pi];
+            const uint32_t cnt = uint32_t(meshAsset.geometry.size());
+            if (local < cnt) {
+                if (local >= meshAsset.geometry.size())
+                    return false;
+                const std::string frag = meshAsset.geometry[local].uriFragment;
+                const std::string fullUri = partBaseUris[pi] + "#" + frag;
+                const auto h = partClusters[pi]->FindMeshByUri(smvk::StringViewT(fullUri));
+                if (!h)
+                    return false;
+                const tour::StaticMesh* sm = partClusters[pi]->staticMeshes.get(*h);
+                if (!sm || sm->geometry.surfaces.empty())
+                    return false;
+                ref.indexCount = sm->geometry.surfaces[0].indexCount;
+                ref.firstIndex = sm->geometry.surfaces[0].firstIndex;
+                ref.vertexOffset = sm->geometry.surfaces[0].baseVertex;
+                ref.boundsMin = sm->geometry.aabbMin;
+                ref.boundsMax = sm->geometry.aabbMax;
+                ref.uri = fullUri; // stable identity for the runtime re-resolve
+                return true;
             }
-            return false;
-        };
+            local -= cnt;
+        }
+        return false;
+    };
     return ::tour::CookBakedPlacement(baked, tileSize, resolve, out, skipped);
 }
 
@@ -634,7 +637,8 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& sceneP
             const std::vector<uint8_t>* src = sc->GetTextureSource(uri);
             if (!src || src->empty())
                 continue;
-            std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+            std::optional<glm::vec3> avg =
+                ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -642,8 +646,8 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& sceneP
             // Full decoded texel data: the trace samples the baseColor
             // texture at the interpolated hit UV (AlbedoAt) — volume
             // bakes carry the texture detail, not flat averages.
-            if (auto data =
-                    ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
+            if (auto data = ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                         ::tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -701,7 +705,8 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& sceneP
             ::tour::GiVolumeDef def{};
             def.name = name;
             def.priority = cv.priority;
-            def.planes = ::tour::GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
+            def.planes =
+                ::tour::GiVolumeBoxPlanesRotated(c, axes, half, cv.insideFade, cv.outsideFade);
             tool::out() << "  [GIV] volume '" << def.name << "': priority=" << def.priority
                         << " spacing=" << cv.spacing << " planes=" << def.planes.size() << "\n"
                         << std::flush;
@@ -1092,6 +1097,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v))
                 return false;
             out.cubemapRays = std::max<uint32_t>(static_cast<uint32_t>(std::stoul(v)), 1);
+            out.explicitSet.insert("cubemapRays");
         } else if (a == "--cubemap-spp") {
             std::string v;
             if (!need(v))
@@ -1164,6 +1170,25 @@ bool ParseArgs(int argc, char** argv, Args& out) {
             if (!need(v))
                 return false;
             out.cubemapPngMips = (v == "on" || v == "1" || v == "true");
+        } else if (a == "--cubemap-night") {
+            std::string v;
+            if (!need(v) || (v != "on" && v != "off")) {
+                tool::err() << "--cubemap-night expects on or off\n";
+                return false;
+            }
+            out.cubemapNight = v == "on";
+        } else if (a == "--cubemap-octree-budget") {
+            std::string v;
+            if (!need(v))
+                return false;
+            char* end = nullptr;
+            const auto count = std::strtoul(v.c_str(), &end, 10);
+            if (*end || !count || count > 1000000) {
+                tool::err() << "--cubemap-octree-budget expects 1..1000000 cells\n";
+                return false;
+            }
+            out.cubemapOctreeBudget = uint32_t(count);
+            out.explicitSet.insert("cubemapOctreeBudget");
         } else if (a == "--cubemap-ambient-closure") {
             std::string v;
             if (!need(v))
@@ -1282,7 +1307,8 @@ void Usage() {
                 << "           --cubemap-pos x,y,z (repeatable) --cubemap-height 1.5\n"
                 << "           --cubemap-grid 8.0 --cubemap-octree on\n"
                 << "           --cubemap-octree-max 8.0 --cubemap-octree-min 2.0\n"
-                << "           --cubemap-octree-depth 4\n"
+                << "           --cubemap-octree-depth 4 --cubemap-octree-budget 128\n"
+                << "           --cubemap-night on|off (bake a second GGX chain for time of day)\n"
                 << "           --cubemap-extra-pos x,y,z (repeatable, pinned)\n"
                 << "           --cubemap-extra-radius 1.5\n"
                 << "           --cubemap-spp 8\n"
@@ -1305,19 +1331,16 @@ void Usage() {
                 << "          sparse adaptive placement (open volumes stay coarse,\n"
                 << "          near-surface cells refine to --cubemap-octree-min at\n"
                 << "          depth --cubemap-octree-depth, embedded centers drop,\n"
-                << "          growth stops at 32 probes). --cubemap-extra-pos\n"
+                << "          growth uses --cubemap-octree-budget cells). --cubemap-extra-pos\n"
                 << "          appends artist-PINNED probes after placement (manifest\n"
                 << "          'pin' rows sort first at load, so they win weight ties\n"
                 << "          -- e.g. a capture at the chrome ball; influence\n"
                 << "          --cubemap-extra-radius, fade half). --cubemap-spp\n"
                 << "          averages N transport paths per texel so the bounce\n"
                 << "          field is coherent GI (1 spp = speckle), matching the\n"
-                << "          multi-ray lightmap look. Multi captures write\n"
-                << "          gi/cubemaps/<stem>.cubemanifest (positions +\n"
-                << "          radii) next to the KTX blobs; embedded as Texture\n"
-                << "          blobs at gi/cubemaps/<stem>[_N].ktx2 (the base is\n"
-                << "          NAMELESS: the input artifact's stem - pak.exe\n"
-                << "          discovers + embeds by that stem). Debug PNGs\n"
+                << "          multi-ray lightmap look. The bound capture set uses\n"
+                << "          gi/cubemaps/<uuid>.cubemanifest with one day KTX2\n"
+                << "          per row and optional _night.ktx2 siblings. Debug PNGs\n"
                 << "          (<name>_N.png faces, <name>_N_mips.png prefilter stack,\n"
                 << "          <name>_probes.png top-down placement map) land loose\n"
                 << "          in <contentDir>/gi/cubemaps/. Needs exactly\n"
@@ -2735,15 +2758,9 @@ bool WriteCubemapKtx2ToMemory(const smvk::CubemapMipChains& chains,
     return true;
 }
 
-// Bakes one GGX-preconvolved specular capture per position (same CPU
-// path-tracer transport as tools/cubemap_baker: TraceIncoming on hits,
-// analytic sky on primary misses, textured albedo) and returns
-// (vfsPath, ktxBytes) pairs for pak embedding. False on error (logged).
-bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
-                              Args& args,
-                              std::vector<std::pair<std::string, std::vector<uint8_t>>>& out,
-                              std::string& outManifestBase) {
-    outManifestBase.clear();
+// Emit each endpoint as soon as its workers finish. Retaining all the
+// encoded day/night chains until the end would scale RAM with map area.
+bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& emit) {
     using namespace tour;
     const auto t0 = std::chrono::steady_clock::now();
 
@@ -2757,7 +2774,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             const std::vector<uint8_t>* src = cluster.GetTextureSource(uri);
             if (!src || src->empty())
                 continue;
-            std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+            std::optional<glm::vec3> avg =
+                ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
             if (!avg)
                 continue;
             buildOpts.texelAvg[handle.index()] = *avg;
@@ -2765,8 +2783,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             // Full decoded texel data: the trace samples the baseColor
             // texture at the interpolated hit UV (AlbedoAt) — bakes
             // carry the texture detail, not flat averages.
-            if (auto data =
-                    ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
+            if (auto data = ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                         ::tour::kGiBakeTexelMaxDim)) {
                 buildOpts.texelData[handle.index()] = std::move(*data);
                 ++textured;
             }
@@ -2937,22 +2955,13 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
         if (args.cubemapOctree) {
             // Sparse adaptive octree: coverage-bounded open cells +
             // surface-near refinement, embedded centers dropped, growth
-            // capped at the runtime probe budget (cubemap_placement.h).
+            // bounded by the offline cell budget (cubemap_placement.h).
             smvk::CubemapOctreeOptions oo{};
             oo.maxCellSize = args.cubemapOctreeMax;
             oo.minCellSize = args.cubemapOctreeMin;
             oo.maxDepth = args.cubemapOctreeDepth;
             oo.embedDist = 0.3f;
-            // 128 CELLS: the partition budget (the +7-per-split leaf
-            // math needs headroom past uniform depth 2 to afford depth-3
-            // refinement). VIABILITY gating at emission skips wall-slit
-            // cells (black captures), so the probe count that survives
-            // is well under the cell count. Per-pixel shading cost is
-            // NOT this number - the tile lists bucket at most 4 probes
-            // per tile (MAX_FP_PROBE_TILE_SLOTS) and the specular walk
-            // blends the top 2. Density here only buys coverage/parallax
-            // fit. The manifest/runtime resident caps do the rest.
-            oo.maxProbes = 128;
+            oo.maxProbes = args.cubemapOctreeBudget;
             // The PLACEMENT geometry: the trace scene MINUS the weave
             // cloth. The cloth is a thin HANGING layer (the banners), not
             // structure - refining near it and accepting embedDist
@@ -2999,9 +3008,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
                                    " cloth)\n"
                                 << std::flush;
             }
-            tour::TriangleBvh& bvh = (clothTris > 0)
-                                             ? placementBvh
-                                             : const_cast<tour::TriangleBvh&>(traceScene.Bvh());
+            tour::TriangleBvh& bvh =
+                (clothTris > 0) ? placementBvh : const_cast<tour::TriangleBvh&>(traceScene.Bvh());
             smvk::CubemapOcclusionRay occ = [&](const glm::vec3& o, const glm::vec3& d, float m) {
                 tour::TriangleBvh::Hit h{};
                 return bvh.Raycast(o, d, m, h);
@@ -3222,32 +3230,21 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
         radii.emplace_back(def.radius, def.radius * 0.5f);
         pinned.push_back(1);
         tool::err() << "  [CUBE] authored pinned probe ('"
-                    << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << "," << p.y
-                    << "," << p.z << ") r=" << def.radius << "\n"
+                    << ::tour::getNodeName(cluster.m_hierarchy, int(node)) << "' @" << p.x << ","
+                    << p.y << "," << p.z << ") r=" << def.radius << "\n"
                     << std::flush;
     }
 
-    // ::tour::config::Runtime budget: the tile lists bucket at most MAX_FP_PROBE_TILE_SLOTS
-    // (4) probes per tile and the specular walk blends the top 2 - the
-    // PER-PIXEL shading cost never scales with the capture count. The
-    // 64-row cap below is the RESIDENT/upload budget (kForwardPlusMaxProbes
-    // + the manifest cap; the runtime streams the nearest rows within it).
-    // Captures beyond the cap still incur bake time and ~2 MB of pak data
-    // each; manifest truncation preserves pinned rows and drops excess
-    // unpinned rows.
     if (positions.empty()) {
         tool::err() << "  [CUBE] WARNING: no capture positions survived"
                        " (all grid points embedded?) - no cubemaps baked\n"
                     << std::flush;
         return true;
     }
-    if (positions.size() > 64) {
-        tool::err() << "  [CUBE] WARNING: " << positions.size()
-                    << " captures exceed the 64-probe resident budget (manifest"
-                    << " truncation keeps pinned rows) - increase --cubemap-grid"
-                    << " spacing or --cubemap-octree-max to cover the scene with"
-                    << " fewer, wider probes\n"
-                    << std::flush;
+    if (std::count(pinned.begin(), pinned.end(), 1) > smvk::kForwardPlusMaxProbes) {
+        tool::err() << "[CUBE] more than " << smvk::kForwardPlusMaxProbes
+                    << " pinned captures cannot be resident together\n";
+        return false;
     }
 
     const uint32_t S = args.cubemapSize;
@@ -3311,6 +3308,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
         }
     }
     ::tour::CubemapBakeConfigHashInputs cfgHash{};
+    cfgHash.nightCapture = args.cubemapNight.value_or(
+        std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.hasNight; }));
     cfgHash.size = args.cubemapSize;
     cfgHash.rays = args.cubemapRays;
     cfgHash.spp = args.cubemapSpp;
@@ -3329,13 +3328,19 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
     std::vector<std::string> rowHashes(positions.size());
     std::vector<std::vector<::tour::CellId>> rowCells(positions.size());
     size_t skippedCaptures = 0;
-    auto oldReachCells = [&](size_t cap) -> const std::vector<::tour::CellId>& {
-        static const std::vector<::tour::CellId> kNone;
-        for (const ::tour::CaptureReachFile::Entry& e : oldReach.entries)
-            if (e.rowIndex == cap)
-                return e.cells;
-        return kNone;
-    };
+    std::vector<bool> reused(positions.size());
+    const float daySun = traceScene.sunIntensity;
+    const auto dayZenith = traceScene.skyZenith;
+    const auto dayHorizon = traceScene.skyHorizon;
+    const auto dayGround = traceScene.skyGround;
+    std::unordered_map<std::string, size_t> oldSlots;
+    std::vector<const std::vector<tour::CellId>*> oldCells(oldRows.size());
+    for (const auto& e : oldReach.entries)
+        if (e.rowIndex < oldRows.size())
+            oldCells[e.rowIndex] = &e.cells;
+    for (size_t i = 0; i < oldRows.size(); ++i)
+        if (oldCells[i])
+            oldSlots.emplace(oldRows[i].vfsPath, i);
 
     tool::err() << "  [CUBE] captures=" << positions.size() << "\n" << std::flush;
     // The gate's component hashes (env / lights), the Cook-side twin of
@@ -3436,7 +3441,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             const float maxPlane = std::max(std::max(std::max(planeDist[0], planeDist[1]),
                                                      std::max(planeDist[2], planeDist[3])),
                                             std::max(planeDist[4], planeDist[5]));
-            if (maxPlane < 0.8f) {
+            if (maxPlane < 0.8f && !pinned[cap]) {
                 tool::err() << "  [CUBE] skip dark capture '" << captureName
                             << "' (all planes < 0.8 m - wall slit)\n"
                             << std::flush;
@@ -3449,54 +3454,43 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
         captureDead.push_back(0);
         fitBoxes.emplace_back(fitMin, fitMax);
 
-        // The per-capture FRESHNESS CHECK (the invalidation model — the
-        // state block above the loop): a capture is SKIPPED when an OLD
-        // row matches its CURRENT def BY VALUE (the manifest drops dead
-        // captures, so its row order loses the original capture indices
-        // — the def itself, position-first, is the identity; the
-        // placement is deterministic, so a moved probe matches nothing)
-        // AND that row's recorded input hash reproduces (the OLD def +
-        // OLD observed reach over the CURRENT grid). The skipped
-        // capture's ktx2 bytes stay in place (the set uuid is stable),
-        // the row + reach bookkeeping carries forward unchanged.
+        // A moved/reordered row must never reuse the bytes at another slot.
+        // Match the exact round-tripping definition, including both endpoints.
         {
-            const bool isPinnedCap = cap < pinned.size() && pinned[cap] != 0;
             const glm::vec2 rr =
                 radii.size() == positions.size() ? radii[cap] : glm::vec2(10.0f, 5.0f);
-            // The manifest serializes defs at %.6g (6 significant digits),
-            // so a parsed-back old row is a QUANTIZED def — the match
-            // needs a tolerance at that granularity, never exact floats.
-            auto near3 = [](const glm::vec3& a, const glm::vec3& b) {
-                return glm::length(a - b) < 1e-3f;
+            const auto path = smvk::CubemapVfsPath(captureName);
+            const auto slot = oldSlots.find(path);
+            const size_t oldRowIdx = slot == oldSlots.end() ? oldRows.size() : slot->second;
+            const auto* old = oldRowIdx < oldRows.size() ? &oldRows[oldRowIdx] : nullptr;
+            auto exists = [&](const std::string& vfs) {
+                std::error_code ec;
+                auto bytes =
+                    std::filesystem::file_size(std::filesystem::path(args.contentDir) / vfs, ec);
+                return !ec && bytes > 0;
             };
-            auto nearF = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
-            const smvk::CubemapManifestEntry* old = nullptr;
-            size_t oldRowIdx = 0;
-            for (size_t o = 0; o < oldRows.size(); ++o) {
-                const auto& r = oldRows[o];
-                if (near3(r.position, origin) && nearF(r.influenceRadius, rr.x) &&
-                    nearF(r.fadeRadius, rr.y) && r.pinned == isPinnedCap &&
-                    near3(r.boxMin, fitMin) && near3(r.boxMax, fitMax)) {
-                    old = &r;
-                    oldRowIdx = o;
-                    break;
-                }
-            }
-            if (old && !old->inputHash.empty()) {
-                const std::vector<::tour::CellId>& cells = oldReachCells(uint32_t(oldRowIdx));
+            if (old && !old->inputHash.empty() && old->hasNight == cfgHash.nightCapture &&
+                old->position == origin && old->influenceRadius == rr.x &&
+                old->fadeRadius == rr.y && old->pinned == bool(pinned[cap]) &&
+                old->boxMin == fitMin && old->boxMax == fitMax && exists(path) &&
+                (!old->hasNight || exists(old->NightPath()))) {
+                const std::vector<::tour::CellId>& cells = *oldCells[oldRowIdx];
                 const std::string fresh = ::tour::CubemapBakeUnitHash(grid,
-                                                              cluster,
-                                                              old->position,
-                                                              old->influenceRadius,
-                                                              old->fadeRadius,
-                                                              old->boxMin,
-                                                              old->boxMax,
-                                                              old->pinned,
-                                                              cfgHash,
-                                                              cells);
+                                                                      cluster,
+                                                                      old->position,
+                                                                      old->influenceRadius,
+                                                                      old->fadeRadius,
+                                                                      old->boxMin,
+                                                                      old->boxMax,
+                                                                      old->pinned,
+                                                                      cfgHash,
+                                                                      cells);
                 if (fresh == old->inputHash) {
                     rowHashes[cap] = old->inputHash;
                     rowCells[cap] = cells;
+                    reused[cap] = true;
+                    // Keep the diagnostic array indexed by original placement.
+                    pngMeans.emplace_back(0.0f);
                     ++skippedCaptures;
                     tool::err() << "  [CUBE] '" << captureName
                                 << "': inputs unchanged — SKIPPED (the baked "
@@ -3507,217 +3501,221 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             }
         }
 
-        // Trace 6 HDR base faces. Per texel: --cubemap-spp transport paths,
-        // averaged — the NEE sun/spot term is analytic (clean at 1 spp), but
-        // the bounce field is a Monte-Carlo estimate and 1 spp reads as
-        // speckle instead of the GI the lightmapped scene shows. Per-texel
-        // seeds stay deterministic (spp continues the same rng stream).
-        //
-        // AMBIENT CLOSURE (--cubemap-ambient-closure, default OFF): hit
-        // directions add SkyAmbient * firstHitAlbedo on top of the traced
-        // radiance. That matches the RUNTIME SKY-AMBIENT FALLBACK - the
-        // right compensation for scenes WITHOUT GI volume data (interior
-        // probes whose paths never escape bake ~black, the probe-vs-
-        // fallback seam reads as broken cubemaps; observed at sponza
-        // interiors ~0.003 HDR). With GI volumes in the pak (the standard
-        // cook -> GiBaker -> pak pipeline) the runtime ambient comes from
-        // the GI STACK, and the closure baked into the captures
-        // DOUBLE-COUNTS it: mirror-like surfaces (the chrome probe ball,
-        // gold trim) reflect ~traced-bounce + closure ~= 2x the
-        // ambient-lit field. Stack-less cooks opt in explicitly.
-        const bool closure = args.cubemapAmbientClosure;
-        const glm::vec3 skyAmb = closure ? traceScene.SkyAmbient() : glm::vec3(0.0f);
-        smvk::CubemapBaseFaces faces;
-        for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f)
-            faces[f].assign(size_t(S) * S * 4, 0.0f);
-        std::vector<std::future<void>> futures;
-        for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
-            futures.push_back(pool.enqueue([&, f] {
-                for (uint32_t y = 0; y < S; ++y) {
-                    for (uint32_t x = 0; x < S; ++x) {
-                        const float u = (float(x) + 0.5f) / float(S);
-                        const float v = (float(y) + 0.5f) / float(S);
-                        const smvk::CubemapDir d =
-                            smvk::FaceUvToDirection(smvk::CubemapFace(f), u, v);
-                        glm::vec3 dir(d.x, d.y, d.z);
-                        dir = glm::normalize(dir);
-                        const uint64_t seed =
-                            (uint64_t(cap + 1) << 48) ^ (uint64_t(f) << 40) ^
-                            (uint64_t(y) * 4099ull + uint64_t(x) * 130963ull + 1ull);
-                        tour::Pcg32 rng(seed);
-                        glm::vec3 L(0.0f);
-                        for (uint32_t s = 0; s < args.cubemapSpp; ++s) {
-                            tour::TriangleBvh::Hit h;
-                            glm::vec3 firstAlbedo(-1.0f);
-                            if (!traceScene.Bvh().Raycast(origin, dir, 1.0e5f, h)) {
-                                L += traceScene.SkyRadiance(dir);
-                            } else {
-                                L += traceScene.TraceIncoming(
-                                    origin, dir, rng, args.cubemapBounces, nullptr, &firstAlbedo);
-                                // Ambient closure (opt-in, see the block
-                                // comment above): the visible surface's
-                                // one-bounce ambient (albedo < 0 = sky /
-                                // transmissive-only path: no closure).
-                                if (closure && firstAlbedo.x >= 0.0f)
-                                    L += skyAmb * firstAlbedo;
-                            }
-                        }
-                        L *= cubemapScale / float(args.cubemapSpp);
-                        float* px = &faces[f][(size_t(y) * S + x) * 4];
-                        px[0] = L.x;
-                        px[1] = L.y;
-                        px[2] = L.z;
-                        px[3] = 1.0f;
-                    }
-                }
-            }));
-        }
-        for (auto& fu : futures)
-            fu.get();
+        // Trace each endpoint independently with the same geometry, local
+        // lights, RNG seeds and roughness chain. All workers join before
+        // changing the sky. Finish on day so existing diagnostics stay valid.
+        for (int endpoint = cfgHash.nightCapture ? 1 : 0; endpoint >= 0; --endpoint) {
+            const bool night = endpoint != 0;
+            const auto& sky = tour::daynight::NightSky;
+            const glm::vec3 tint(sky[0], sky[1], sky[2]);
+            traceScene.sunIntensity = night ? 0.0f : daySun;
+            traceScene.skyZenith = night ? tint : dayZenith;
+            traceScene.skyHorizon = night ? tint : dayHorizon;
+            traceScene.skyGround = night ? tint * 0.25f : dayGround;
 
-        // ---- Post-capture cleanup (the bake-quality rework — same as
-        // the cubemap_baker): firefly clamp (two-pass to 8x the face
-        // mean) then a 3x3 center-weighted blur (the lightmap denoise
-        // kernel). Level 0 of the prefilter is a copy of the base, so
-        // cleaning the base cleans the whole chain.
-        {
+            // Trace 6 HDR base faces. Per texel: --cubemap-spp transport paths,
+            // averaged — the NEE sun/spot term is analytic (clean at 1 spp), but
+            // the bounce field is a Monte-Carlo estimate and 1 spp reads as
+            // speckle instead of the GI the lightmapped scene shows. Per-texel
+            // seeds stay deterministic (spp continues the same rng stream).
+            //
+            // AMBIENT CLOSURE (--cubemap-ambient-closure, default OFF): hit
+            // directions add SkyAmbient * firstHitAlbedo on top of the traced
+            // radiance. That matches the RUNTIME SKY-AMBIENT FALLBACK - the
+            // right compensation for scenes WITHOUT GI volume data (interior
+            // probes whose paths never escape bake ~black, the probe-vs-
+            // fallback seam reads as broken cubemaps; observed at sponza
+            // interiors ~0.003 HDR). With GI volumes in the pak (the standard
+            // cook -> GiBaker -> pak pipeline) the runtime ambient comes from
+            // the GI STACK, and the closure baked into the captures
+            // DOUBLE-COUNTS it: mirror-like surfaces (the chrome probe ball,
+            // gold trim) reflect ~traced-bounce + closure ~= 2x the
+            // ambient-lit field. Stack-less cooks opt in explicitly.
+            const bool closure = args.cubemapAmbientClosure;
+            const glm::vec3 skyAmb = closure ? traceScene.SkyAmbient() : glm::vec3(0.0f);
+            smvk::CubemapBaseFaces faces;
+            for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f)
+                faces[f].assign(size_t(S) * S * 4, 0.0f);
+            std::vector<std::future<void>> futures;
             for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
-                std::vector<float>& face = faces[f];
-                glm::vec3 mean(0.0f);
-                size_t n = 0;
-                for (size_t i = 0; i < face.size(); i += 4) {
-                    mean += glm::vec3(face[i], face[i + 1], face[i + 2]);
-                    ++n;
-                }
-                if (n > 0)
-                    mean /= float(n);
-                const glm::vec3 cap = mean * 8.0f;
-                for (size_t i = 0; i < face.size(); i += 4) {
-                    face[i] = std::min(face[i], cap.r);
-                    face[i + 1] = std::min(face[i + 1], cap.g);
-                    face[i + 2] = std::min(face[i + 2], cap.b);
-                }
-                const std::vector<float> src = face;
-                auto tap = [&](int32_t x, int32_t y, int32_t c) -> float {
-                    x = std::clamp(x, 0, int32_t(S) - 1);
-                    y = std::clamp(y, 0, int32_t(S) - 1);
-                    return src[(size_t(y) * S + size_t(x)) * 4 + size_t(c)];
-                };
-                for (uint32_t y = 0; y < S; ++y)
-                    for (uint32_t x = 0; x < S; ++x)
-                        for (uint32_t c = 0; c < 3; ++c) {
-                            float sum = 4.0f * tap(int32_t(x), int32_t(y), c);
-                            float w = 4.0f;
-                            static constexpr int32_t kOx[4] = {1, -1, 0, 0};
-                            static constexpr int32_t kOy[4] = {0, 0, 1, -1};
-                            static constexpr int32_t kDx[4] = {1, 1, -1, -1};
-                            static constexpr int32_t kDy[4] = {1, -1, 1, -1};
-                            for (uint32_t k = 0; k < 4; ++k) {
-                                sum += 1.0f * tap(int32_t(x) + kOx[k], int32_t(y) + kOy[k], c);
-                                w += 1.0f;
-                                sum += 0.5f * tap(int32_t(x) + kDx[k], int32_t(y) + kDy[k], c);
-                                w += 0.5f;
+                futures.push_back(pool.enqueue([&, f] {
+                    for (uint32_t y = 0; y < S; ++y) {
+                        for (uint32_t x = 0; x < S; ++x) {
+                            const float u = (float(x) + 0.5f) / float(S);
+                            const float v = (float(y) + 0.5f) / float(S);
+                            const smvk::CubemapDir d =
+                                smvk::FaceUvToDirection(smvk::CubemapFace(f), u, v);
+                            glm::vec3 dir(d.x, d.y, d.z);
+                            dir = glm::normalize(dir);
+                            const uint64_t seed =
+                                (uint64_t(cap + 1) << 48) ^ (uint64_t(f) << 40) ^
+                                (uint64_t(y) * 4099ull + uint64_t(x) * 130963ull + 1ull);
+                            tour::Pcg32 rng(seed);
+                            glm::vec3 L(0.0f);
+                            for (uint32_t s = 0; s < args.cubemapSpp; ++s) {
+                                tour::TriangleBvh::Hit h;
+                                glm::vec3 firstAlbedo(-1.0f);
+                                if (!traceScene.Bvh().Raycast(origin, dir, 1.0e5f, h)) {
+                                    L += traceScene.SkyRadiance(dir);
+                                } else {
+                                    L += traceScene.TraceIncoming(origin,
+                                                                  dir,
+                                                                  rng,
+                                                                  args.cubemapBounces,
+                                                                  nullptr,
+                                                                  &firstAlbedo);
+                                    // Ambient closure (opt-in, see the block
+                                    // comment above): the visible surface's
+                                    // one-bounce ambient (albedo < 0 = sky /
+                                    // transmissive-only path: no closure).
+                                    if (closure && firstAlbedo.x >= 0.0f)
+                                        L += skyAmb * firstAlbedo;
+                                }
                             }
-                            face[(size_t(y) * S + size_t(x)) * 4 + c] = sum / w;
+                            L *= cubemapScale / float(args.cubemapSpp);
+                            float* px = &faces[f][(size_t(y) * S + x) * 4];
+                            px[0] = L.x;
+                            px[1] = L.y;
+                            px[2] = L.z;
+                            px[3] = 1.0f;
                         }
+                    }
+                }));
             }
-        }
+            for (auto& fu : futures)
+                fu.get();
 
-        // GGX-preconvolve into the specular mip chain (one face per
-        // worker; roughness = level / (levels - 1)).
-        smvk::CubemapMipChains chains;
-        chains.resize(smvk::kCubemapFaceCount);
-        futures.clear();
-        for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
-            futures.push_back(pool.enqueue([&, f] {
-                smvk::PrefilterCubemapFaceGGX(
-                    faces, S, smvk::CubemapFace(f), levels, args.cubemapRays, chains[f]);
-            }));
-        }
-        for (auto& fu : futures)
-            fu.get();
-
-        std::vector<uint8_t> ktx;
-        std::string werr;
-        if (!WriteCubemapKtx2ToMemory(chains, S, S, levels, ktx, werr)) {
-            tool::err() << "[CUBE] encode failed '" << captureName << "': " << werr << std::endl;
-            return false;
-        }
-        // VFS path (stable, like the standalone CubemapBaker): the single
-        // capture keeps the bare <base> name (the runtime's direct
-        // <base>.ktx2 probe centers on the scene bounds — a 1-row
-        // manifest would move it to the capture point, so singles stay
-        // out of the manifest), multi-capture sets use <base>_<N>.
-        const std::string vfsPath = smvk::CubemapVfsPath(captureName);
-        tool::err() << "  [CUBE] baked " << vfsPath << "  " << S << "x" << S
-                    << "x6 ggx-levels=" << levels << " rays=" << args.cubemapRays << " origin=("
-                    << origin.x << "," << origin.y << "," << origin.z << ")  " << ktx.size()
-                    << " B\n"
-                    << std::flush;
-        // Loose payload (the mesh-blob model: the loose file + the pak
-        // blob ride the same path; the overlay lets the loose copy
-        // override). Best-effort: the pak blob is the runtime channel.
-        {
-            const std::filesystem::path loosePath =
-                std::filesystem::path(args.contentDir) / vfsPath;
-            std::error_code ec;
-            std::filesystem::create_directories(loosePath.parent_path(), ec);
-            std::ofstream lf(loosePath, std::ios::binary | std::ios::trunc);
-            if (!lf ||
-                !lf.write(reinterpret_cast<const char*>(ktx.data()), std::streamsize(ktx.size()))) {
-                tool::err() << "  [CUBE] loose payload write failed for " << vfsPath
-                            << " - continuing with the pak blob only\n"
-                            << std::flush;
+            // ---- Post-capture cleanup (the bake-quality rework — same as
+            // the cubemap_baker): firefly clamp (two-pass to 8x the face
+            // mean) then a 3x3 center-weighted blur (the lightmap denoise
+            // kernel). Level 0 of the prefilter is a copy of the base, so
+            // cleaning the base cleans the whole chain.
+            {
+                for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
+                    std::vector<float>& face = faces[f];
+                    glm::vec3 mean(0.0f);
+                    size_t n = 0;
+                    for (size_t i = 0; i < face.size(); i += 4) {
+                        mean += glm::vec3(face[i], face[i + 1], face[i + 2]);
+                        ++n;
+                    }
+                    if (n > 0)
+                        mean /= float(n);
+                    const glm::vec3 cap = mean * 8.0f;
+                    for (size_t i = 0; i < face.size(); i += 4) {
+                        face[i] = std::min(face[i], cap.r);
+                        face[i + 1] = std::min(face[i + 1], cap.g);
+                        face[i + 2] = std::min(face[i + 2], cap.b);
+                    }
+                    const std::vector<float> src = face;
+                    auto tap = [&](int32_t x, int32_t y, int32_t c) -> float {
+                        x = std::clamp(x, 0, int32_t(S) - 1);
+                        y = std::clamp(y, 0, int32_t(S) - 1);
+                        return src[(size_t(y) * S + size_t(x)) * 4 + size_t(c)];
+                    };
+                    for (uint32_t y = 0; y < S; ++y)
+                        for (uint32_t x = 0; x < S; ++x)
+                            for (uint32_t c = 0; c < 3; ++c) {
+                                float sum = 4.0f * tap(int32_t(x), int32_t(y), c);
+                                float w = 4.0f;
+                                static constexpr int32_t kOx[4] = {1, -1, 0, 0};
+                                static constexpr int32_t kOy[4] = {0, 0, 1, -1};
+                                static constexpr int32_t kDx[4] = {1, 1, -1, -1};
+                                static constexpr int32_t kDy[4] = {1, -1, 1, -1};
+                                for (uint32_t k = 0; k < 4; ++k) {
+                                    sum += 1.0f * tap(int32_t(x) + kOx[k], int32_t(y) + kOy[k], c);
+                                    w += 1.0f;
+                                    sum += 0.5f * tap(int32_t(x) + kDx[k], int32_t(y) + kDy[k], c);
+                                    w += 0.5f;
+                                }
+                                face[(size_t(y) * S + size_t(x)) * 4 + c] = sum / w;
+                            }
+                }
             }
-        }
-        out.emplace_back(vfsPath, std::move(ktx));
 
-        // The OBSERVED reach sweep + the unit hash (the invalidation
-        // model): the capture's deterministic ray set records every 1 m
-        // cell it traverses (one BVH traversal per ray — the cheap part
-        // of the bake it just ran), and the hash folds env + lights +
-        // the def + the config + those cells. The NEXT bake recomputes
-        // with the then-current grid hashes and skips this capture when
-        // nothing it can see changed.
-        rowCells[cap] = ::tour::RecordCaptureReach(traceScene, origin, 128);
-        rowHashes[cap] =
-            ::tour::CubemapBakeUnitHash(grid,
-                                cluster,
-                                origin,
-                                radii.size() == positions.size() ? radii[cap].x : 10.0f,
-                                radii.size() == positions.size() ? radii[cap].y : 5.0f,
-                                fitMin,
-                                fitMax,
-                                cap < pinned.size() && pinned[cap] != 0,
-                                cfgHash,
-                                rowCells[cap]);
+            // GGX-preconvolve into the specular mip chain (one face per
+            // worker; roughness = level / (levels - 1)).
+            smvk::CubemapMipChains chains;
+            chains.resize(smvk::kCubemapFaceCount);
+            futures.clear();
+            for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
+                futures.push_back(pool.enqueue([&, f] {
+                    smvk::PrefilterCubemapFaceGGX(
+                        faces, S, smvk::CubemapFace(f), levels, args.cubemapRays, chains[f]);
+                }));
+            }
+            for (auto& fu : futures)
+                fu.get();
 
-        // Debug PNGs from the same preconvolved chains the KTX encodes
-        // (comparing these against the runtime view separates bake/encode
-        // faults from load/sample faults). Non-fatal by design.
-        glm::vec3 capMean = pakcook::CubemapCaptureMean(chains, S);
-        pngMeans.push_back(capMean);
-        if (pakcook::CubemapMeanLuma(capMean) < 1e-6f) {
-            tool::err() << "  [CUBE] WARNING baked '" << captureName
-                        << "' mean ~0 (origin embedded or fully occluded?) - check " << captureName
-                        << ".png\n"
+            std::vector<uint8_t> ktx;
+            std::string werr;
+            if (!WriteCubemapKtx2ToMemory(chains, S, S, levels, ktx, werr)) {
+                tool::err() << "[CUBE] encode failed '" << captureName << "': " << werr
+                            << std::endl;
+                return false;
+            }
+            const std::string vfsPath =
+                smvk::CubemapVfsPath(night ? captureName + "_night" : captureName);
+            tool::err() << (night ? "  [CUBE] night " : "  [CUBE] baked ") << vfsPath << "  " << S
+                        << "x" << S << "x6 ggx-levels=" << levels << " rays=" << args.cubemapRays
+                        << " origin=(" << origin.x << "," << origin.y << "," << origin.z << ")  "
+                        << ktx.size() << " B\n"
                         << std::flush;
-        }
-        if (args.cubemapPng) {
-            std::string perr;
-            const std::string facesPath = (cubePngDir / (captureName + ".png")).generic_string();
-            if (pakcook::WriteCubemapFacesPng(chains, S, pngDisplayExposure, facesPath, perr)) {
-                tool::err() << "  [CUBE] png " << facesPath << " (mean luma "
-                            << pakcook::CubemapMeanLuma(capMean) << ")\n"
+            if (!emit(vfsPath, ktx))
+                return false;
+            if (night)
+                continue;
+
+            // The OBSERVED reach sweep + the unit hash (the invalidation
+            // model): the capture's deterministic ray set records every 1 m
+            // cell it traverses (one BVH traversal per ray — the cheap part
+            // of the bake it just ran), and the hash folds env + lights +
+            // the def + the config + those cells. The NEXT bake recomputes
+            // with the then-current grid hashes and skips this capture when
+            // nothing it can see changed.
+            rowCells[cap] = ::tour::RecordCaptureReach(traceScene, origin, 128);
+            rowHashes[cap] =
+                ::tour::CubemapBakeUnitHash(grid,
+                                            cluster,
+                                            origin,
+                                            radii.size() == positions.size() ? radii[cap].x : 10.0f,
+                                            radii.size() == positions.size() ? radii[cap].y : 5.0f,
+                                            fitMin,
+                                            fitMax,
+                                            cap < pinned.size() && pinned[cap] != 0,
+                                            cfgHash,
+                                            rowCells[cap]);
+
+            // Debug PNGs from the same preconvolved chains the KTX encodes
+            // (comparing these against the runtime view separates bake/encode
+            // faults from load/sample faults). Non-fatal by design.
+            glm::vec3 capMean = pakcook::CubemapCaptureMean(chains, S);
+            pngMeans.push_back(capMean);
+            if (pakcook::CubemapMeanLuma(capMean) < 1e-6f) {
+                tool::err() << "  [CUBE] WARNING baked '" << captureName
+                            << "' mean ~0 (origin embedded or fully occluded?) - check "
+                            << captureName << ".png\n"
                             << std::flush;
-            } else {
-                tool::err() << "  [CUBE] png write failed: " << perr << "\n" << std::flush;
             }
-            if (args.cubemapPngMips) {
-                const std::string mipsPath =
-                    (cubePngDir / (captureName + "_mips.png")).generic_string();
-                if (!pakcook::WriteCubemapMipsPng(chains, S, pngDisplayExposure, mipsPath, perr)) {
-                    tool::err() << "  [CUBE] mips png write failed: " << perr << "\n" << std::flush;
+            if (args.cubemapPng) {
+                std::string perr;
+                const std::string facesPath =
+                    (cubePngDir / (captureName + ".png")).generic_string();
+                if (pakcook::WriteCubemapFacesPng(chains, S, pngDisplayExposure, facesPath, perr)) {
+                    tool::err() << "  [CUBE] png " << facesPath << " (mean luma "
+                                << pakcook::CubemapMeanLuma(capMean) << ")\n"
+                                << std::flush;
+                } else {
+                    tool::err() << "  [CUBE] png write failed: " << perr << "\n" << std::flush;
+                }
+                if (args.cubemapPngMips) {
+                    const std::string mipsPath =
+                        (cubePngDir / (captureName + "_mips.png")).generic_string();
+                    if (!pakcook::WriteCubemapMipsPng(
+                            chains, S, pngDisplayExposure, mipsPath, perr)) {
+                        tool::err() << "  [CUBE] mips png write failed: " << perr << "\n"
+                                    << std::flush;
+                    }
                 }
             }
         }
@@ -3760,7 +3758,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             constexpr float kCubemapDeadLuma = 20.0f;
             const bool isPinned = cap < pinned.size() && pinned[cap] != 0;
             const bool dead = cap < captureDead.size() && captureDead[cap] != 0;
-            const bool blackMean = cap < pngMeans.size() &&
+            const bool blackMean = !reused[cap] && cap < pngMeans.size() &&
                                    pakcook::CubemapMeanLuma(pngMeans[cap]) <= kCubemapDeadLuma;
             if (!isPinned && (dead || blackMean)) {
                 ++droppedBlack;
@@ -3780,6 +3778,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
                 e.DeriveSymmetricBox();
             }
             e.pinned = isPinned;
+            e.hasNight = cfgHash.nightCapture;
             // The bake-input hash AT BAKE TIME (a skipped capture
             // carries the old hash forward; a baked one carries the
             // fresh sweep hash). An empty hash must never happen — the
@@ -3787,7 +3786,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             // is a stale one).
             e.inputHash = cap < rowHashes.size() ? rowHashes[cap] : std::string();
             keptHashes.push_back(e.inputHash);
-            keptCells.push_back(cap < rowCells.size() ? rowCells[cap] : std::vector<::tour::CellId>());
+            keptCells.push_back(cap < rowCells.size() ? rowCells[cap]
+                                                      : std::vector<::tour::CellId>());
             rows.push_back(std::move(e));
         }
         if (droppedBlack > 0)
@@ -3796,8 +3796,6 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
                         << std::flush;
         const std::string text = smvk::CubemapManifestSerialize(rows);
         const std::string manifestVfs = smvk::CubemapManifestVfsPath(base);
-        outManifestBase = base;
-        out.emplace_back(manifestVfs, std::vector<uint8_t>(text.begin(), text.end()));
         // The .reach sidecar (the observed-cell bookkeeping; the path
         // derives from the SAME set uuid the record binds — not a stem
         // guess). Loose + pak copies like the manifest.
@@ -3811,30 +3809,12 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
             std::vector<uint8_t> reachBytes;
             ::tour::SerializeCaptureReach(reach, reachBytes);
             const std::string reachVfs = manifestVfs.substr(0, manifestVfs.size() - 13) + "reach";
-            out.emplace_back(reachVfs, std::move(reachBytes));
-            const std::filesystem::path looseReach =
-                std::filesystem::path(args.contentDir) / reachVfs;
-            std::error_code ec;
-            std::filesystem::create_directories(looseReach.parent_path(), ec);
-            std::ofstream rf(looseReach, std::ios::binary | std::ios::trunc);
-            if (rf)
-                rf.write(reinterpret_cast<const char*>(out.back().second.data()),
-                         std::streamsize(out.back().second.size()));
+            if (!emit(reachVfs, reachBytes))
+                return false;
         }
-        // Loose manifest (the mesh-blob model: loose + pak copies at the
-        // same path). Best-effort like the payloads.
-        {
-            const std::filesystem::path looseManifest =
-                std::filesystem::path(args.contentDir) / manifestVfs;
-            std::error_code ec;
-            std::filesystem::create_directories(looseManifest.parent_path(), ec);
-            std::ofstream mf(looseManifest, std::ios::binary | std::ios::trunc);
-            if (!mf || !(mf << text)) {
-                tool::err() << "  [CUBE] loose manifest write failed for " << manifestVfs
-                            << " - continuing with the pak blob only\n"
-                            << std::flush;
-            }
-        }
+        // Publish the manifest only after both endpoints and the reach data.
+        if (!emit(manifestVfs, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}))
+            return false;
         // The RECORD (the hard identification, as the volumes do): the
         // capture set binds to the scene — the manifest path + the
         // set-level fold of the row hashes (the pak gate's fast path;
@@ -3844,8 +3824,11 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster,
         cluster.m_hierarchy.giCapturesGuid.clear();
         {
             std::string folded;
-            for (const std::string& h : keptHashes)
+            for (const std::string& h : keptHashes) {
                 folded += h;
+                if (cfgHash.nightCapture)
+                    folded += ":night";
+            }
             cluster.m_hierarchy.giCapturesHash = ::tour::BakeInputHash(folded);
         }
         tool::err() << "  [CUBE] manifest " << manifestVfs << "  probes=" << rows.size()
@@ -4287,6 +4270,8 @@ int Run(const CookArgs& c) {
     // default: the weave cloth never fired in the cook's stages, and
     // bistro's --cubemap-ambient-closure on never reached the captures.)
     args.cubemapAmbientClosure = c.cubemapAmbientClosure;
+    args.cubemapNight = c.cubemapNight;
+    args.cubemapOctreeBudget = c.cubemapOctreeBudget;
     args.maskTransmission = c.maskTransmission;
     args.giVolume = c.giVolume;
     args.quickBakes = c.quickBakes;
@@ -4526,6 +4511,9 @@ int Run(const CookArgs& c) {
             use("cubemapOctreeMax", args.cubemapOctreeMax, es.cubemapOctreeMax);
             use("cubemapOctreeMin", args.cubemapOctreeMin, es.cubemapOctreeMin);
             use("cubemapOctreeDepth", args.cubemapOctreeDepth, es.cubemapOctreeDepth);
+            use("cubemapOctreeBudget", args.cubemapOctreeBudget, es.cubemapOctreeBudget);
+            if (!args.cubemapNight.has_value())
+                args.cubemapNight = es.cubemapNight;
             use("cubemapExtraRadius", args.cubemapExtraRadius, es.cubemapExtraRadius);
             // LOD detail + meshlet settings ride the exportSettings node
             // the same way (CLI flags win when explicitly given).
@@ -4976,8 +4964,7 @@ int Run(const CookArgs& c) {
                                             << "' (unresolved mesh/surface)\n";
                             } else {
                                 std::vector<uint8_t> cookedBlob;
-                                if (!::tour::SerializeBakedPlacementCooked(cooked,
-                                                                                      cookedBlob)) {
+                                if (!::tour::SerializeBakedPlacementCooked(cooked, cookedBlob)) {
                                     tool::err() << "Baked placement cooked serialize failed\n";
                                 } else {
                                     const std::filesystem::path cookedHost =
@@ -5176,7 +5163,8 @@ int Run(const CookArgs& c) {
     for (auto& sc : scenePages)
         synthesizedSuns += EnsureWorldSun(*sc, EnvForBake(*sc, args)) ? 1u : 0u;
     if (synthesizedSuns)
-        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns << " page(s)\n";
+        tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns
+                    << " page(s)\n";
 
     // Sun of record -> the scene's look env (sun fields only): an
     // AUTHORED directional (imported KHR punctual or tour-created) is
@@ -5296,11 +5284,11 @@ int Run(const CookArgs& c) {
                 std::string serr;
                 std::vector<std::string> superseded;
                 if (!tour::StampGiAssets(tour,
-                                               scenePages.front()->m_hierarchy,
-                                               createdGiVolumes,
-                                               &serr,
-                                               &superseded,
-                                               &createdTransforms)) {
+                                         scenePages.front()->m_hierarchy,
+                                         createdGiVolumes,
+                                         &serr,
+                                         &superseded,
+                                         &createdTransforms)) {
                     tool::err() << "Tour giAsset stamp failed: " << serr << std::endl;
                     return 1;
                 }
@@ -5419,7 +5407,8 @@ int Run(const CookArgs& c) {
                 const std::vector<uint8_t>* src = cluster->GetTextureSource(uri);
                 if (!src || src->empty())
                     continue;
-                std::optional<glm::vec3> avg = ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+                std::optional<glm::vec3> avg =
+                    ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
                 if (!avg)
                     continue;
                 buildOpts.texelAvg[handle.index()] = *avg;
@@ -5427,8 +5416,8 @@ int Run(const CookArgs& c) {
                 // Full decoded texel data: the trace samples the baseColor
                 // texture at the interpolated hit UV (AlbedoAt) — bakes
                 // carry the texture detail, not flat averages.
-                if (auto data =
-                        ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src), ::tour::kGiBakeTexelMaxDim)) {
+                if (auto data = ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                             ::tour::kGiBakeTexelMaxDim)) {
                     buildOpts.texelData[handle.index()] = std::move(*data);
                     ++textured;
                 }
@@ -5790,13 +5779,13 @@ int Run(const CookArgs& c) {
                                     std::vector<uint32_t> dummy;
                                     std::string aerr;
                                     if (::tour::AppendXatlasLevelToAtlas(probe,
-                                                                 lv,
-                                                                 {0u},
-                                                                 args.lmLobes,
-                                                                 atlasW,
-                                                                 kMaxAtlasH,
-                                                                 dummy,
-                                                                 aerr)) {
+                                                                         lv,
+                                                                         {0u},
+                                                                         args.lmLobes,
+                                                                         atlasW,
+                                                                         kMaxAtlasH,
+                                                                         dummy,
+                                                                         aerr)) {
                                         bestLv = std::move(lv);
                                         fitD = probeD;
                                         break;
@@ -5823,7 +5812,8 @@ int Run(const CookArgs& c) {
                         if (fitD > 0.0f && !bestLv.meshes.empty() && bestLv.meshes[0].ok) {
                             std::string rerr;
                             const std::vector<::tour::SgLightmapXatlasMeshInput> pins{pin};
-                            if (!::tour::RasterizeLightmapPackTexels(pins, bestLv, lmGutter, rerr)) {
+                            if (!::tour::RasterizeLightmapPackTexels(
+                                    pins, bestLv, lmGutter, rerr)) {
                                 tool::err() << "[LM] proxy rasterize "
                                                "failed: "
                                             << rerr << "\n"
@@ -5833,13 +5823,13 @@ int Run(const CookArgs& c) {
                                 std::vector<uint32_t> bases;
                                 std::string aerr;
                                 if (!::tour::AppendXatlasLevelToAtlas(atlas,
-                                                              bestLv,
-                                                              {0u},
-                                                              args.lmLobes,
-                                                              atlasW,
-                                                              kMaxAtlasH,
-                                                              bases,
-                                                              aerr)) {
+                                                                      bestLv,
+                                                                      {0u},
+                                                                      args.lmLobes,
+                                                                      atlasW,
+                                                                      kMaxAtlasH,
+                                                                      bases,
+                                                                      aerr)) {
                                     tool::err() << "[LM] proxy atlas "
                                                    "append regressed: "
                                                 << aerr << "\n"
@@ -5888,7 +5878,8 @@ int Run(const CookArgs& c) {
                                             uint64_t stitched = 0;
                                             std::string serr;
                                             if (!::tour::StitchSgLightmapSeams(
-                                                    std::span<const ::tour::SgLightmapChunkBatch>(pBatches),
+                                                    std::span<const ::tour::SgLightmapChunkBatch>(
+                                                        pBatches),
                                                     0.5f,
                                                     &stitched,
                                                     serr))
@@ -5925,11 +5916,11 @@ int Run(const CookArgs& c) {
                                             std::string terr;
                                             ::tour::SgLightmapTransferStats tstat;
                                             if (!::tour::TransferLightmapCharts(proxyUp,
-                                                                        proxyChart,
-                                                                        worldTgt,
-                                                                        xfer,
-                                                                        terr,
-                                                                        &tstat)) {
+                                                                                proxyChart,
+                                                                                worldTgt,
+                                                                                xfer,
+                                                                                terr,
+                                                                                &tstat)) {
                                                 tool::err() << "  [LM] proxy "
                                                                "xfer failed node "
                                                             << w.node << ": " << terr << "\n"
@@ -6139,7 +6130,8 @@ int Run(const CookArgs& c) {
             bool repackBug = false;
             auto repackOrAbort = [&](::tour::SgLightmapXatlasLevel& lv, const char* where) {
                 std::string xerr;
-                const ::tour::RepackStatus rs = ::tour::RepackXatlasLevel(lv, atlasW, kMaxAtlasH, xerr);
+                const ::tour::RepackStatus rs =
+                    ::tour::RepackXatlasLevel(lv, atlasW, kMaxAtlasH, xerr);
                 if (rs == ::tour::RepackStatus::Ok)
                     return true;
                 if (rs == ::tour::RepackStatus::InternalError) {
@@ -6217,7 +6209,8 @@ int Run(const CookArgs& c) {
                     // texel-hungry mesh per round until the pack fits.
                     xopts.metersPerTexel = 1.0f;
                     std::string xerr;
-                    if (!::tour::GenerateLightmapChartsXatlas(buildXinputs(), xopts, bestLevel, xerr)) {
+                    if (!::tour::GenerateLightmapChartsXatlas(
+                            buildXinputs(), xopts, bestLevel, xerr)) {
                         tool::err() << "[LM] atlas overflow (" << xerr
                                     << "; raise --lm-meters-per-texel, --lm-atlas-width"
                                     << " or --lm-max-height)\n";
@@ -6286,7 +6279,8 @@ int Run(const CookArgs& c) {
             // and hand charts to the bake.
             {
                 std::string rerr;
-                if (!::tour::RasterizeLightmapPackTexels(buildXinputs(), bestLevel, lmGutter, rerr)) {
+                if (!::tour::RasterizeLightmapPackTexels(
+                        buildXinputs(), bestLevel, lmGutter, rerr)) {
                     tool::err() << "[LM] winning level rasterize failed: " << rerr << "\n";
                     return 1;
                 }
@@ -6384,12 +6378,13 @@ int Run(const CookArgs& c) {
                         batches.push_back(b);
                     }
                 }
-                if (!::tour::BakeSgLightmapChunks(traceScene,
-                                          args.lmLobes,
-                                          std::span<const ::tour::SgLightmapChunkBatch>(batches),
-                                          lcfg,
-                                          lstats,
-                                          [](const char* line) { tool::out() << line; })) {
+                if (!::tour::BakeSgLightmapChunks(
+                        traceScene,
+                        args.lmLobes,
+                        std::span<const ::tour::SgLightmapChunkBatch>(batches),
+                        lcfg,
+                        lstats,
+                        [](const char* line) { tool::out() << line; })) {
                     tool::err() << "[LM] bake failed\n";
                     return 1;
                 }
@@ -6400,10 +6395,11 @@ int Run(const CookArgs& c) {
                 if (args.lmStitch) {
                     uint64_t stitched = 0;
                     std::string serr;
-                    if (!::tour::StitchSgLightmapSeams(std::span<const ::tour::SgLightmapChunkBatch>(batches),
-                                               0.5f,
-                                               &stitched,
-                                               serr)) {
+                    if (!::tour::StitchSgLightmapSeams(
+                            std::span<const ::tour::SgLightmapChunkBatch>(batches),
+                            0.5f,
+                            &stitched,
+                            serr)) {
                         tool::err() << "[LM] seam stitch failed: " << serr
                                     << " (continuing on unstitched payloads)\n"
                                     << std::flush;
@@ -6479,7 +6475,8 @@ int Run(const CookArgs& c) {
                     ::tour::SgLightmapChartResult xfer;
                     std::string terr;
                     ::tour::SgLightmapTransferStats tstat;
-                    if (!::tour::TransferLightmapCharts(*srcUpload, w.chart, *up, xfer, terr, &tstat)) {
+                    if (!::tour::TransferLightmapCharts(
+                            *srcUpload, w.chart, *up, xfer, terr, &tstat)) {
                         tool::err() << "  [LM] transfer failed node " << w.node << " pool "
                                     << th.index() << ": " << terr << " (inherited chart uvs)\n"
                                     << std::flush;
@@ -6591,8 +6588,9 @@ int Run(const CookArgs& c) {
                 tool::err() << "  [LM] bc6h: " << atlas.bc6hLobes << " lobe image(s), "
                             << (atlas.GpuBytes() / (1024 * 1024)) << " MiB gpu vs "
                             << (rawBytes / (1024 * 1024)) << " MiB raw ("
-                            << (args.lmCompress == ::tour::SgLightmapCompression::Bc6HOpt ? "opt prefill"
-                                                                                  : "plain")
+                            << (args.lmCompress == ::tour::SgLightmapCompression::Bc6HOpt
+                                    ? "opt prefill"
+                                    : "plain")
                             << ", " << bcSecs << "s)\n"
                             << std::flush;
             }
@@ -6957,29 +6955,33 @@ int Run(const CookArgs& c) {
     }
 
     // ---------------------------------------------------------------------------
-    // Preconvolved specular cubemaps (--cubemap on): capture + GGX
-    // prefilter into KTX2 cubes, embedded as Texture blobs below (after
-    // SerializeClusters, before Finalize). Runs after the lightmap block
-    // so the trace scene sees the same imported cluster; independent of
-    // --lightmap (works on unstamped uploads either way).
-    // ---------------------------------------------------------------------------
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> cubemapKtx;
-    std::string cubemapManifestBase;
+    // Cook writes the loose inputs. Pak reads only the referenced captures.
     if (args.cubemap) {
-        if (!BakePreconvolvedCubemaps(*cluster, args, cubemapKtx, cubemapManifestBase))
-            return 1;
-    }
-    // Funnel: the loose bake files above (KTX2s + manifest, written
-    // inside the bake) register their identity rows when a registry DB
-    // is open. Covers quick-bakes too (the early return below).
-    if (registryDb && !cubemapKtx.empty()) {
-        size_t regged = 0;
-        for (auto& [vfsPath, bytes] : cubemapKtx)
-            if (RegisterByproduct(
-                    registryDb.get(), vfsPath, bytes.data(), bytes.size(), "cook:cubemap"))
+        size_t regged = 0, emitted = 0;
+        auto emit = [&](const std::string& path, std::span<const uint8_t> bytes) {
+            const auto file = std::filesystem::path(args.contentDir) / path;
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+            stream.write(reinterpret_cast<const char*>(bytes.data()),
+                         std::streamsize(bytes.size()));
+            stream.close();
+            if (!stream) {
+                tool::err() << "[CUBE] write failed for " << file << "\n";
+                return false;
+            }
+            ++emitted;
+            if (registryDb &&
+                RegisterByproduct(
+                    registryDb.get(), path, bytes.data(), bytes.size(), "cook:cubemap"))
                 ++regged;
-        tool::out() << "Funnel: " << regged << "/" << cubemapKtx.size()
-                    << " cubemap bake files registered\n";
+            return true;
+        };
+        if (!BakePreconvolvedCubemaps(*cluster, args, emit))
+            return 1;
+        if (registryDb && emitted)
+            tool::out() << "Funnel: " << regged << "/" << emitted
+                        << " cubemap bake files registered\n";
     }
     // The capture-set RECORD stamp (the invalidation model's write-back):
     // the bake set cluster->scene.giCaptures* (the manifest path + the
@@ -6992,11 +6994,11 @@ int Run(const CookArgs& c) {
         std::string serr;
         std::vector<std::string> superseded;
         if (!tour::StampGiAssets(tour,
-                                       cluster->m_hierarchy,
-                                       createdGiVolumes,
-                                       &serr,
-                                       &superseded,
-                                       &createdTransforms)) {
+                                 cluster->m_hierarchy,
+                                 createdGiVolumes,
+                                 &serr,
+                                 &superseded,
+                                 &createdTransforms)) {
             tool::err() << "Tour giAsset stamp failed: " << serr << std::endl;
             return 1;
         }
@@ -7339,6 +7341,8 @@ int main(int argc, char** argv) {
     c.cubemapPng = args.cubemapPng;
     c.cubemapPngMips = args.cubemapPngMips;
     c.cubemapAmbientClosure = args.cubemapAmbientClosure;
+    c.cubemapNight = args.cubemapNight;
+    c.cubemapOctreeBudget = args.cubemapOctreeBudget;
     c.maskTransmission = args.maskTransmission;
     c.giVolume = args.giVolume;
     c.quickBakes = args.quickBakes;
