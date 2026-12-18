@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "sponza-probes-atrium",
+      "label": "Sponza probes, fixed atrium",
+      "subsystem": "gi",
+      "notes": "Requires the local Sponza capture set at content/paks/Reflections.pak. See docs/time_of_day.md.",
+      "source_args": [
+        "--pak",
+        "content/paks/Reflections.pak"
+      ],
+      "app_args": [
+        "--lean"
+      ],
+      "camera": {
+        "position": [
+          8.82,
+          5.38,
+          -0.6
+        ],
+        "forward": [
+          -0.988,
+          -0.018,
+          0.152
+        ]
+      },
+      "environment": {
+        "TOURMALINE_BENCH_OUTPUT": "3840x2160",
+        "TOURMALINE_RENDER_SCALE": "0.75",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_RNG_SEED": "42",
+        "TOURMALINE_CUBEMAP_BUDGET": "64",
+        "TOURMALINE_CUBEMAP_DEBUG": "0",
+        "TOURMALINE_CUBEMAP_BALLS": "0",
+        "TOURMALINE_PROBE_PREMIX": "0",
+        "TOURMALINE_TIME_OF_DAY": "10",
+        "TOURMALINE_CAM_POS": "8.82,5.38,-0.6",
+        "TOURMALINE_CAM_FWD": "-0.988,-0.018,0.152"
+      },
+      "frames": 600
+    },
+    {
+      "id": "sponza-probes-aisle",
+      "label": "Sponza probes, center aisle",
+      "subsystem": "gi",
+      "notes": "Requires the local Sponza capture set at content/paks/Reflections.pak. See docs/time_of_day.md.",
+      "source_args": [
+        "--pak",
+        "content/paks/Reflections.pak"
+      ],
+      "app_args": [
+        "--lean",
+        "--bench_move=1.4"
+      ],
+      "camera": {
+        "position": [
+          -9,
+          2,
+          0
+        ],
+        "forward": [
+          1,
+          0,
+          0
+        ]
+      },
+      "environment": {
+        "TOURMALINE_BENCH_OUTPUT": "3840x2160",
+        "TOURMALINE_RENDER_SCALE": "0.75",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_RNG_SEED": "42",
+        "TOURMALINE_CUBEMAP_BUDGET": "64",
+        "TOURMALINE_CUBEMAP_DEBUG": "0",
+        "TOURMALINE_CUBEMAP_BALLS": "0",
+        "TOURMALINE_PROBE_PREMIX": "0",
+        "TOURMALINE_TIME_OF_DAY": "10",
+        "TOURMALINE_CAM_POS": "-9,2,0",
+        "TOURMALINE_CAM_FWD": "1,0,0"
+      },
+      "frames": 600
+    },
+    {
+      "id": "sponza-probes-sunrise",
+      "label": "Sponza probes, accelerated sunrise",
+      "subsystem": "gi",
+      "notes": "Requires the local Sponza capture set at content/paks/Reflections.pak. See docs/time_of_day.md.",
+      "source_args": [
+        "--pak",
+        "content/paks/Reflections.pak"
+      ],
+      "app_args": [
+        "--lean"
+      ],
+      "camera": {
+        "position": [
+          8.82,
+          5.38,
+          -0.6
+        ],
+        "forward": [
+          -0.988,
+          -0.018,
+          0.152
+        ]
+      },
+      "environment": {
+        "TOURMALINE_BENCH_OUTPUT": "3840x2160",
+        "TOURMALINE_RENDER_SCALE": "0.75",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_RNG_SEED": "42",
+        "TOURMALINE_CUBEMAP_BUDGET": "64",
+        "TOURMALINE_CUBEMAP_DEBUG": "0",
+        "TOURMALINE_CUBEMAP_BALLS": "0",
+        "TOURMALINE_PROBE_PREMIX": "0",
+        "TOURMALINE_TIME_OF_DAY": "5",
+        "TOURMALINE_DAY_SECONDS": "20",
+        "TOURMALINE_CAM_POS": "8.82,5.38,-0.6",
+        "TOURMALINE_CAM_FWD": "-0.988,-0.018,0.152"
+      },
+      "frames": 600
+    },
+    {
+      "id": "sponza-probes-flight",
+      "label": "Sponza probes, moving sunset",
+      "subsystem": "gi",
+      "notes": "Requires the local Sponza capture set at content/paks/Reflections.pak. See docs/time_of_day.md.",
+      "source_args": [
+        "--pak",
+        "content/paks/Reflections.pak"
+      ],
+      "app_args": [
+        "--lean",
+        "--bench_move=1.4"
+      ],
+      "camera": {
+        "position": [
+          -9,
+          2,
+          0
+        ],
+        "forward": [
+          1,
+          0,
+          0
+        ]
+      },
+      "environment": {
+        "TOURMALINE_BENCH_OUTPUT": "3840x2160",
+        "TOURMALINE_RENDER_SCALE": "0.75",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_RNG_SEED": "42",
+        "TOURMALINE_CUBEMAP_BUDGET": "64",
+        "TOURMALINE_CUBEMAP_DEBUG": "0",
+        "TOURMALINE_CUBEMAP_BALLS": "0",
+        "TOURMALINE_PROBE_PREMIX": "0",
+        "TOURMALINE_TIME_OF_DAY": "18",
+        "TOURMALINE_DAY_SECONDS": "20",
+        "TOURMALINE_CAM_POS": "-9,2,0",
+        "TOURMALINE_CAM_FWD": "1,0,0"
+      },
+      "frames": 600
+    }
+  ]
+}
