@@ -1876,7 +1876,10 @@ float envVis = 1.0f;
                     const float gloss = 1.0f - clamp(shadingRoughness, 0.0f, 1.0f);
                     const float3 ddgiSpecCol = field.specular.irradiance / PI
                         * Fenv * EnvSpecFade(gloss, metallic) * occlusion;
-                    ambientSpec = lerp(ambientSpec, ddgiSpecCol, strength * dynamicWeight * roughW);
+                    // Directional bins can lose coarse coverage independently.
+                    // Apply the shared fine fade only once when both fall back.
+                    const float specWeight = outerWeight * min(ddgi.valid, field.specular.valid);
+                    ambientSpec = lerp(ambientSpec, ddgiSpecCol, strength * specWeight * roughW);
                 }
             }
             ambient = lerp(ambient, ddgiTarget, strength);

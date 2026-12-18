@@ -5957,10 +5957,16 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
         if (spacingChanged)
             vol.grid.spacing = spacing;
 
-        // Center the volume on the camera: scroll = floor(cam/spacing) - dims/2.
-        const int32_t sx = int32_t(std::floor(camPos.x / spacing)) - int32_t(vol.grid.dims[0] / 2);
-        const int32_t sy = int32_t(std::floor(camPos.y / spacing)) - int32_t(vol.grid.dims[1] / 2);
-        const int32_t sz = int32_t(std::floor(camPos.z / spacing)) - int32_t(vol.grid.dims[2] / 2);
+        // Snap the lattice center to within half a cell of the camera.
+        // An even number of probes has its midpoint between two probes.
+        // DdgiCascadeReach reserves this half-cell on every face.
+        const auto firstProbe = [spacing](float position, uint32_t count) {
+            const float phase = (count & 1u) ? 0.5f : 0.0f;
+            return int32_t(std::floor(position / spacing + phase)) - int32_t((count - 1u) / 2u);
+        };
+        const int32_t sx = firstProbe(camPos.x, vol.grid.dims[0]);
+        const int32_t sy = firstProbe(camPos.y, vol.grid.dims[1]);
+        const int32_t sz = firstProbe(camPos.z, vol.grid.dims[2]);
 
         // First frame / spacing change: no toroidal carry (delta 0), and a
         // spacing change must also reset the history (old probes are at

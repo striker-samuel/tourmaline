@@ -113,6 +113,34 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("!wantSpecular || result.specular.valid > 0.0f", sample)
         self.assertIn("DdgiCombineSamples(result.specular, samplePair.specular, t)", sample)
 
+    def test_scroll_keeps_the_blend_inside_shared_probe_planes(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertIn("std::floor(position / spacing + phase)", renderer)
+        self.assertIn("int32_t((count - 1u) / 2u)", renderer)
+        self.assertIn("(0.5f + DDGI_NORMAL_BIAS) * d.spacing", sample)
+        self.assertEqual(sample.count("DdgiCascadeReach(dFine, cameraPos, worldPos)"), 2)
+        self.assertIn("DdgiCascadeReach(d, cameraPos, worldPos)", sample)
+        self.assertIn("fine.valid *= 1.0f - t", sample)
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertIn("outerWeight * min(ddgi.valid, field.specular.valid)", lit)
+
+        # In cell units, even grids scroll at integers and odd grids at
+        # half integers. Exercise both directions and negative coordinates.
+        for count in (8, 16, 9):
+            phase = 0.5 if count % 2 else 0.0
+            half = (count - 1) / 2
+            bias = 0.25
+            extent = half - 0.5 - bias
+            for boundary in (-447 - phase, -phase, 999 - phase):
+                for eye in (boundary - 1e-6, boundary, boundary + 1e-6):
+                    first = math.floor(eye + phase) - (count - 1) // 2
+                    center = first + half
+                    anchor = max(center - 0.5, min(eye, center + 0.5))
+                    self.assertAlmostEqual(anchor, eye)
+                    self.assertGreaterEqual(anchor - extent - bias, first)
+                    self.assertLessEqual(anchor + extent + bias, first + count - 1)
+
     def test_baked_far_cascade_contract(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")

@@ -6,6 +6,23 @@ This patch is independently written against Tourmaline's existing shader and ren
 
 Each irradiance record has 64 directional float4 values and one float4 storing the ray-origin offset for that history slot. History carries over when the lattice coordinate and offset match. New or moved probes trace immediately. A reset suppresses previous-history feedback. Both tracing and six-axis relocation use TLAS queries.
 
+## Scrolling and fallback
+
+The probe lattice stays fixed in world space. Each axis scrolls to the
+nearest grid center, within half a cell of the camera. The blend follows
+the camera continuously. It leaves half a cell plus the quarter-cell
+normal bias at the grid faces so a plane enters or leaves at zero weight.
+This reduces the usable extent at the faces. The probe count and spacing
+stay unchanged. A frozen grid clamps the blend center to the same bounds.
+
+Without a baked manifest the live cascades still work on ray-query devices.
+The outer blend falls back to the existing ambient lighting where there
+is no baked coverage. To isolate a seam, compare fixed-exposure views a
+millimeter either side of a cell boundary with the same seed and warmup.
+Use `ddgi_cascades` for the relative weights and check the lit view too.
+The debug colors normalize by the total valid weight, which hides a
+coarse-to-ambient fade when the coarse field is the only contributor.
+
 ## Live probe filtering
 
 The blend pass also publishes a full-precision RGBA32F texture for each

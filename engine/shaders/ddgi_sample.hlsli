@@ -174,6 +174,22 @@ DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPo
     return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, false).diffuse;
 }
 
+// Keep the blend continuous when the world-locked lattice scrolls. Its
+// center trails or leads the eye by at most half a cell. Reserve that
+// margin plus the normal bias so entering and retiring planes have zero
+// weight at the crossing. Clamp the anchor for a frozen diagnostic grid.
+float DdgiCascadeReach(DdgiVolumeDesc d, float3 cameraPos, float3 worldPos)
+{
+    const float3 halfExtent = 0.5f * (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
+    const float3 center = float3(d.originX, d.originY, d.originZ) + halfExtent;
+    const float halfCell = 0.5f * d.spacing;
+    const float3 anchor = clamp(cameraPos, center - halfCell, center + halfCell);
+    const float3 safeExtent = max(halfExtent - (0.5f + DDGI_NORMAL_BIAS) * d.spacing, 1e-4f);
+    const float3 edge = abs(worldPos - anchor) / safeExtent;
+    return max(length(worldPos - cameraPos) / max(halfExtent.x, 1e-4f),
+               max(edge.x, max(edge.y, edge.z)));
+}
+
 // Fade the dynamic field into the world-space baked/sky base at the
 // outermost dynamic cascade's faces and radial reach. Never read a missing
 // descriptor, and keep the weight zero outside the grid.
@@ -186,11 +202,7 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     DdgiVolumeDesc d = params.volumes[0];
     if (params.volumeCount > 1u)
         d = params.volumes[1];
-    const float3 halfExtent = max(0.5f * (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing, 1e-4f);
-    const float3 center = float3(d.originX, d.originY, d.originZ) + halfExtent;
-    const float3 edge = abs(worldPos - center) / halfExtent;
-    const float reach = max(length(worldPos - cameraPos) / halfExtent.x,
-                            max(edge.x, max(edge.y, edge.z)));
+    const float reach = DdgiCascadeReach(d, cameraPos, worldPos);
     // Keep the baked->dynamic handoff WIDE: the live field lags the camera
     // (EMA re-convergence on scroll) while the baked pages are a frozen
     // snapshot, so the two differ at the seam. A tight fade turns that
@@ -204,6 +216,8 @@ DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coar
         return coarse;
     if (coarse.valid > 0.0f)
         fine.irradiance = lerp(fine.irradiance, coarse.irradiance, t);
+    else
+        fine.valid *= 1.0f - t; // Fade to baked or sky if coarse history is missing.
     return fine;
 }
 
@@ -217,12 +231,7 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
     const DdgiVolumeDesc dFine = params.volumes[0];
-    const float3 halfExtent = max(0.5f * (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing, 1e-4f);
-    const float3 center = float3(dFine.originX, dFine.originY, dFine.originZ) + halfExtent;
-    const float3 edge = abs(worldPos - center) / halfExtent;
-    // Fade at every face, including the short vertical dimension.
-    const float dist = max(length(worldPos - cameraPos) / halfExtent.x,
-                           max(edge.x, max(edge.y, edge.z)));
+    const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     // Wide cross-fade band: the fine->coarse resolution step (1.5 m -> 6 m)
     // is the most visible cascade seam, so spread it over a larger distance.
@@ -238,6 +247,8 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
             d = params.volumes[1];
         const float3 vmin = float3(d.originX, d.originY, d.originZ);
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
+        if (v == 0u && count > 1u && dist >= fadeEnd)
+            continue;
         if (any(worldPos < vmin) || any(worldPos > vmax))
             continue;
 
@@ -317,12 +328,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
 
     // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
     const DdgiVolumeDesc dFine = params.volumes[0];
-    const float3 halfExtent = max(
-        0.5f * (float3(dFine.dimX, dFine.dimY, dFine.dimZ) - 1.0f) * dFine.spacing, 1e-4f);
-    const float3 center = float3(dFine.originX, dFine.originY, dFine.originZ) + halfExtent;
-    const float3 edge = abs(worldPos - center) / halfExtent;
-    const float dist = max(length(worldPos - cameraPos) / halfExtent.x,
-                           max(edge.x, max(edge.y, edge.z)));
+    const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     const float fadeEnd = saturate(fadeStart + 0.6f);
     const float t = smoothstep(fadeStart, fadeEnd, dist);
@@ -346,9 +352,8 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     }
     d.fine = fine.irradiance;
     d.coarse = coarse.irradiance;
-    // A single valid cascade owns the live contribution. If both are
-    // missing, the baked page still covers the pixel even near the camera.
-    d.fineW = (coarse.valid > 0.0f ? 1.0f - t : 1.0f) * outerW * fine.valid;
+    // Match the live walk, including fallback when a coarse sample is missing.
+    d.fineW = (params.volumeCount > 1u ? 1.0f - t : 1.0f) * outerW * fine.valid;
     d.coarseW = (fine.valid > 0.0f ? t : 1.0f) * outerW * coarse.valid;
     d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid;
     return d;
