@@ -3217,7 +3217,14 @@ bool WorldRenderer::onAttach() {
         //                                 register pages over the scene bounds,
         //                                 enable the bake, and persist converged
         //                                 pages to <dir> (".ddgipage" + manifest).
-        if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
+        if (!m_headlessPins.ddgiSolarBakeDir.empty()) {
+            if (m_headlessPins.ddgiBakedOnly || !m_context->SupportsRayQueries())
+                throw std::runtime_error("Solar DDGI baking requires live hardware ray queries");
+            m_ddgiBakeOutputDir = m_headlessPins.ddgiSolarBakeDir;
+            m_ddgiSolarBake.emplace();
+            m_ddgiBakeAuto = true;
+            m_ambientMode = AmbientMode::Ddgi;
+        } else if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
             m_ddgiBakeOutputDir = e;
             m_ddgiBakeAuto = true;
         }
@@ -3567,6 +3574,8 @@ void WorldRenderer::onDetach() {
     m_ddgiBakePendingDownload.reset();
     m_ddgiBakeQueue.Clear();
     m_ddgiBakeAutoStarted = false;
+    m_ddgiBakeAuto = false;
+    m_ddgiSolarBake.reset();
     m_ddgiPagePools.clear();
     m_ddgiBakedPages.clear();
     m_ddgiBakedPagesLoaded = false;
@@ -4548,13 +4557,24 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
     }
     h.sceneHash = smvk::ddgi::BakePageHash64(region);
     const auto sun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
-    h.envHash = smvk::ddgi::BakePageHash64(BakeEnvHash(m_world->m_hierarchy) + "/sun/" +
-                                           std::to_string(sun));
+    const auto env = BakeEnvHash(m_world->m_hierarchy);
+    // Solar pages bind to the entire authored sky and key schedule, never
+    // to the clock position at which the scene happened to load.
+    h.envHash = smvk::ddgi::BakePageHash64(h.Solar() ? env + "/solar-v1"
+                                                     : env + "/sun/" + std::to_string(sun));
     h.lightsHash = cache->lightsHash;
 
     // Iteration budget controls convergence quality. A reader can consume
     // the same layout and transport settings at any convergence budget.
     std::string config = "ddgi-transport-v2;"; // textured ray-hit materials
+    if (h.Solar()) {
+        for (auto angle : gi::SolarElevations)
+            AppendDdgiHashWord(config, std::bit_cast<uint32_t>(angle));
+        for (auto key : gi::RisingKeys)
+            AppendDdgiHashWord(config, key);
+        for (auto key : gi::SettingKeys)
+            AppendDdgiHashWord(config, key);
+    }
     for (unsigned a = 0; a < 3; ++a) {
         AppendDdgiHashWord(config, h.dims[a]);
         AppendDdgiHashWord(config, std::bit_cast<uint32_t>(h.origin[a]));
@@ -4571,12 +4591,13 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
 // the current scene and fixed layout before allocating GPU resources.
 void WorldRenderer::LoadBakedDdgiPages() {
     m_ddgiBakeFingerprintCache.reset();
+    m_ddgiLoggedKeys = UINT32_MAX;
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPages.clear();
     m_ddgiPagePools.clear();
     m_ddgiBakedPageDescBuf = {};
     m_ddgiBakedPageDescBda = 0;
-    if (!m_world)
+    if (!m_world || m_ddgiBakeAuto)
         return;
 
     const std::string manifestPath = std::string("gi/") + m_sceneId + ".ddgimanifest";
@@ -4584,10 +4605,6 @@ void WorldRenderer::LoadBakedDdgiPages() {
     if (manifestBytes.empty()) {
         std::cerr << "[DDGI] no baked-page manifest '" << manifestPath
                   << "' (interactive GPU page bake) - dynamic/RT only\n";
-        return;
-    }
-    if (m_settings.TimeOfDay().enabled && m_settings.TimeOfDay().playing) {
-        std::cerr << "[DDGI] skipping fixed-light pages during clock playback\n";
         return;
     }
     std::vector<std::string> lines;
@@ -4627,6 +4644,8 @@ void WorldRenderer::LoadBakedDdgiPages() {
             std::cerr << "[DDGI] baked page '" << line << "' rejected (bad header)\n";
             continue;
         }
+        if (!hdr.Solar() && m_settings.TimeOfDay().enabled && m_settings.TimeOfDay().playing)
+            continue;
         if (!gi::DdgiPageLayoutMatches(hdr)) {
             std::cerr << "[DDGI] incompatible page layout '" << line << "' - rebake required\n";
             continue;
@@ -4649,6 +4668,11 @@ void WorldRenderer::LoadBakedDdgiPages() {
             break;
         }
         m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ});
+    }
+    if (m_ddgiBakedPagesLoaded && m_ddgiBakedPages.front().header.Solar()) {
+        const auto& page = m_ddgiBakedPages.front().header;
+        std::cerr << "[DDGI] solar keys=" << unsigned(gi::SolarKeyCount) << " resident bytes="
+                  << m_ddgiBakedPages.size() * (page.irradianceBytes + page.distanceBytes) << "\n";
     }
     std::cerr << "[DDGI] loaded " << m_ddgiBakedPages.size() << " baked page(s) from '"
               << manifestPath << "'\n";
@@ -4713,7 +4737,7 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
         return false;
     if (!m_ddgiBakedPages.empty()) {
         const auto& first = m_ddgiBakedPages.front().header;
-        if (hdr.irradianceBytes != first.irradianceBytes ||
+        if (hdr.version != first.version || hdr.irradianceBytes != first.irradianceBytes ||
             hdr.distanceBytes != first.distanceBytes)
             return false;
     }
@@ -4737,10 +4761,12 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     if (pool == m_ddgiPagePools.end()) {
         DdgiPagePool chunk;
         chunk.first = index;
-        // Reserve at least 8 slots on incremental growth, up to 64 per
-        // chunk. The fixed 8^3 grid keeps each buffer below 65 MiB.
+        // A solar page stores ten irradiance grids and one distance grid.
+        // Limit each buffer to 64 MiB, and avoid reserving unused solar slots.
         const size_t wanted = std::max(index + 1, expectedPages) - index;
-        chunk.count = std::min(limit - index, std::clamp<size_t>(wanted, 8, 64));
+        const size_t perBuffer = (64u << 20) / std::max(hdr.irradianceBytes, hdr.distanceBytes);
+        const size_t minimum = hdr.Solar() ? 1u : 8u;
+        chunk.count = std::min(limit - index, std::clamp(wanted, minimum, perBuffer));
         chunk.irradiance = m_context->CreateBuffer(
             hdr.irradianceBytes * chunk.count, smvk::BufferType_Storage, "ddgi baked irr pool");
         chunk.distance = m_context->CreateBuffer(
@@ -4813,11 +4839,16 @@ void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(fs::path(m_ddgiBakeOutputDir), ec);
+    if (ec && hdr.Solar())
+        throw std::runtime_error("Cannot create solar DDGI bake output directory");
     const fs::path out = fs::path(m_ddgiBakeOutputDir) / name;
     std::ofstream f(out, std::ios::binary);
     if (f)
         f.write(reinterpret_cast<const char*>(blob.data()),
                 static_cast<std::streamsize>(blob.size()));
+    f.close();
+    if (!f && hdr.Solar())
+        throw std::runtime_error("Failed to write solar DDGI page " + out.string());
     // Rewrite the manifest (deduped by key) so a later cook/reload sees every
     // published page, not an append-only log.
     std::ofstream mf(fs::path(m_ddgiBakeOutputDir) / "ddgimanifest", std::ios::trunc);
@@ -4825,6 +4856,9 @@ void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
         for (const auto& p : m_ddgiBakedPages)
             mf << gi::DdgiPageName(p.header) << "\n";
     }
+    mf.close();
+    if (!mf && hdr.Solar())
+        throw std::runtime_error("Failed to write solar DDGI manifest");
 }
 
 // Record one fixed-grid iteration per frame. The synchronous copy ordered
@@ -4833,14 +4867,22 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                    uint64_t rayMaterials,
                                    uint64_t positions,
                                    uint64_t indices) {
-    const bool playing = m_clockLighting.active && m_settings.TimeOfDay().playing;
+    const bool playing =
+        !m_ddgiSolarBake && m_clockLighting.active && m_settings.TimeOfDay().playing;
     if (playing && !m_ddgiBakePendingDownload)
         return;
     const auto sun = DdgiSunKey(m_clockLighting);
-    if (m_ddgiBakeVolume.ready &&
-        (m_ddgiBakeSun != sun || m_ddgiBakeVolume.grid.indirectScale != m_ddgiIndirectScale ||
-         m_ddgiBakeVolume.grid.sunScale != m_ddgiSunScale ||
-         m_ddgiBakeTopology != m_world->gpuSceneTopologyRevision)) {
+    if (!m_ddgiSolarBake && m_ddgiBakeEnabled && !m_ddgiBakedPages.empty() &&
+        m_ddgiBakedPages.front().header.Solar()) {
+        m_ddgiBakeEnabled = false;
+        std::cerr << "[DDGI] cannot replace a solar set with a single fixed page. Use "
+                     "TOURMALINE_DDGI_BAKE_SOLAR to rebake the set.\n";
+        return;
+    }
+    if (m_ddgiBakeVolume.ready && ((!m_ddgiSolarBake && m_ddgiBakeSun != sun) ||
+                                   m_ddgiBakeVolume.grid.indirectScale != m_ddgiIndirectScale ||
+                                   m_ddgiBakeVolume.grid.sunScale != m_ddgiSunScale ||
+                                   m_ddgiBakeTopology != m_world->gpuSceneTopologyRevision)) {
         InvalidateBakeAll();
         m_ddgiBakeSun = sun;
         m_ddgiBakeVolume.grid.indirectScale = m_ddgiIndirectScale;
@@ -4882,20 +4924,45 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         hdr.dims[2] = m_ddgiBakeDims[2];
         hdr.probeCount = m_ddgiBakeDims[0] * m_ddgiBakeDims[1] * m_ddgiBakeDims[2];
         hdr.revision = pending.revision;
-        hdr.irradianceBytes = m_ddgiBakeDownloadIrr.size();
-        hdr.distanceBytes = m_ddgiBakeDownloadDist.size();
+        const auto* irr = &m_ddgiBakeDownloadIrr;
+        const auto* dist = &m_ddgiBakeDownloadDist;
+        if (m_ddgiSolarBake) {
+            auto& solar = *m_ddgiSolarBake;
+            if (!solar.Append(*irr, *dist)) {
+                std::cerr << "[DDGI] visibility changed during solar bake, stopping at key "
+                          << unsigned(solar.key) << "\n";
+                m_ddgiBakeQueue.Complete(pending, false);
+                m_ddgiBakeEnabled = false;
+                solar.key = 0;
+                throw std::runtime_error("Solar DDGI bake requires static visibility");
+            }
+            if (solar.key < gi::SolarKeyCount) {
+                m_ddgiBakeQueue.Complete(pending, true);
+                return;
+            }
+            hdr.version = smvk::ddgi::BakePageHeader::kSolarVersion;
+            irr = &solar.irradiance;
+            dist = &solar.distance;
+            solar.key = 0;
+        }
+        hdr.irradianceBytes = irr->size();
+        hdr.distanceBytes = dist->size();
         hdr.offsetBytes = 0; // each irradiance record already carries its offset
         FillDdgiBakeFingerprints(hdr);
-        if (!PublishBakedPage(hdr,
-                              m_ddgiBakeDownloadIrr.data(),
-                              m_ddgiBakeDownloadDist.data(),
-                              BakePageCount())) {
+        if (!PublishBakedPage(hdr, irr->data(), dist->data(), BakePageCount())) {
             m_ddgiBakeQueue.Complete(pending, false);
+            if (m_ddgiSolarBake)
+                throw std::runtime_error("Solar DDGI bake page publication failed");
             std::cerr << "[DDGI] bake page publication failed\n";
             return;
         }
         m_ddgiBakeQueue.Complete(pending, true);
-        WriteBakedPage(hdr, m_ddgiBakeDownloadIrr.data(), m_ddgiBakeDownloadDist.data());
+        WriteBakedPage(hdr, irr->data(), dist->data());
+        if (m_ddgiSolarBake && !BakePendingCount()) {
+            std::cerr << "[DDGI] solar bake complete: " << BakePageCount() << " pages, "
+                      << unsigned(gi::SolarKeyCount) << " keys per page\n";
+            m_ddgiBakeEnabled = false;
+        }
         // Keep the working volume: the next page reuses its shaders/buffers.
         return;
     }
@@ -4903,10 +4970,24 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
     if (!m_ddgiBakeEnabled || playing)
         return;
     m_ddgiBakeSun = sun;
-    auto job = m_ddgiBakeQueue.Acquire(smvk::ddgi::BakePageKey{0, 0, 0}, m_ddgiBakeIterations);
+    auto job = m_ddgiBakeQueue.Acquire(smvk::ddgi::BakePageKey{0, 0, 0}, DdgiPageIterations());
     if (!job)
         return;
 
+    // The queue tracks the whole page. Reset both history and ray rotation
+    // at each key so that distances and offsets agree across all keys.
+    auto iteration = *job;
+    if (m_ddgiSolarBake) {
+        const uint32_t key = job->iteration / m_ddgiBakeIterations;
+        if (key != m_ddgiSolarBake->key) {
+            // Invalidation can interrupt a partial set. Reacquire on the
+            // next frame after the correct sun has reached frame uniforms.
+            m_ddgiBakeQueue.Complete(*job, false);
+            m_ddgiSolarBake->key = uint8_t(key);
+            return;
+        }
+        iteration.iteration %= m_ddgiBakeIterations;
+    }
     // Build the fixed grid for this page (origin differs per page; the rest
     // is the shared bake config).
     const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
@@ -4941,14 +5022,14 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             m_ddgiBakeQueue.Complete(*job, false);
             return;
         }
-    } else if (job->iteration == 0) {
+    } else if (iteration.iteration == 0) {
         m_ddgiBakeVolume.ResetFor(grid, *m_context);
     }
     m_ddgiBakeKey = job->key;
     m_ddgiBakeTopology = m_world->gpuSceneTopologyRevision;
     if (!smvk::ddgi::AddBakePageIteration(m_ddgiBakeVolume,
                                           *m_rendergraph,
-                                          *job,
+                                          iteration,
                                           frameUniformsAddress,
                                           rayMaterials,
                                           positions,
@@ -4956,8 +5037,8 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         m_ddgiBakeQueue.Complete(*job, false);
         return;
     }
-    if (job->iteration + 1 >= m_ddgiBakeIterations) {
-        m_ddgiBakeDownloadSlot = job->iteration & 1u;
+    if (iteration.iteration + 1 >= m_ddgiBakeIterations) {
+        m_ddgiBakeDownloadSlot = iteration.iteration & 1u;
         m_ddgiBakeDownloadIrr.resize(m_ddgiBakeVolume.sizes.irradiance);
         m_ddgiBakeDownloadDist.resize(m_ddgiBakeVolume.sizes.distance);
         m_ddgiBakePendingDownload = *job;
@@ -5906,9 +5987,11 @@ void WorldRenderer::DegradeAmbientForMissingSources() {
 }
 
 bool WorldRenderer::BakedDdgiAvailable() const {
-    return m_ddgiBakedPagesLoaded && m_ddgiBakedPagesEnabled &&
-           m_ddgiPageSun == DdgiSunKey(m_clockLighting) &&
-           !(m_clockLighting.active && m_settings.TimeOfDay().playing);
+    if (!m_ddgiBakedPagesLoaded || !m_ddgiBakedPagesEnabled)
+        return false;
+    return m_ddgiBakedPages.front().header.Solar() ||
+           (m_ddgiPageSun == DdgiSunKey(m_clockLighting) &&
+            !(m_clockLighting.active && m_settings.TimeOfDay().playing));
 }
 
 void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
@@ -5922,16 +6005,24 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
         ddgiParams.enabled = 1u;
         ddgiParams.crossFade = m_ddgiCrossFade;
     }
-    // Explicit DDGI uses pages throughout the scene. Automatic mode keeps
-    // SH9 at distance even when the device can only sample baked pages.
+    // Use visibility-aware pages throughout covered interiors. All keys
+    // are immutable, so a clock change only updates this per-flight slab.
     if (DdgiRequested() && BakedDdgiAvailable()) {
-        if (NearDdgiRequested()) {
-            // Reserve half a cell for scrolling and a quarter for the normal bias.
-            for (int i = 0; i < 2; ++i) {
-                const float cells = 0.5f * (smvk::ddgi::kDdgiFineDims[i] - 1) - 0.75f;
-                ddgiParams.bakedNearInvExtent[i] = 1.f / (cells * m_ddgiFineSpacing);
+        if (m_ddgiBakedPages.front().header.Solar()) {
+            const auto pair = CurrentSolarPair();
+            ddgiParams.bakedKeys = uint32_t(pair.a) | (uint32_t(pair.b) << 8);
+            ddgiParams.bakedWeight = pair.weight;
+            if (m_headlessPins.hitchLogMs > 0 && m_ddgiLoggedKeys != ddgiParams.bakedKeys) {
+                m_ddgiLoggedKeys = ddgiParams.bakedKeys;
+                std::fprintf(stderr,
+                             "[DdgiSolar] f%llu hour %.5f elevation %.5f keys %u %u weight %.6f\n",
+                             (unsigned long long)m_frameCounter,
+                             m_settings.TimeOfDay().hour,
+                             m_clockLighting.sun.elevation,
+                             unsigned(pair.a),
+                             unsigned(pair.b),
+                             pair.weight);
             }
-            ddgiParams.crossFade = m_ddgiCrossFade;
         }
         ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
         ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
@@ -6036,7 +6127,7 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     if (count > 1)
         std::cerr << ", coarse spacing " << m_ddgiCoarseSpacing << " m";
     else
-        std::cerr << ", SH9 far field";
+        std::cerr << (BakedDdgiAvailable() ? ", baked DDGI then SH9" : ", SH9 far field");
     std::cerr << "\n";
 }
 
@@ -16923,7 +17014,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // tile cache) independent of the animated lighting.
     auto& clock = m_settings.TimeOfDay();
     daynight::Advance(clock, m_renderTiming.shaderDeltaSeconds);
-    const auto lighting = daynight::Evaluate(clock, m_giBlendAlpha);
+    const bool bakingSun = m_ddgiSolarBake && (!m_ddgiBakeAutoStarted || m_ddgiBakeEnabled);
+    const auto lighting =
+        bakingSun ? gi::BakeSun(m_ddgiSolarBake->key) : daynight::Evaluate(clock, m_giBlendAlpha);
     if (lighting.active != m_clockLighting.active ||
         (lighting.active &&
          (std::abs(lighting.daylight - m_clockLighting.daylight) > .3f ||

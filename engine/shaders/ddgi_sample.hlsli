@@ -45,7 +45,7 @@ DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
 
 DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular,
-                                    bool filtered)
+                                    bool filtered, uint2 keyOffsets, float keyWeight)
 {
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
@@ -117,8 +117,15 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
                     .SampleLevel(samplers[0], (tile + specUV) * texel, 0);
         } else {
             [unroll]
-            for (uint t = 0; t < 4; ++t)
-                irr += desc.irradiance[slot].Get().values[probe * irrStride + irrBin[t]] * irrW[t];
+            for (uint t = 0; t < 4; ++t) {
+                const uint index = probe * irrStride + irrBin[t];
+                float4 value = desc.irradiance[slot].Get().values[keyOffsets.x + index];
+                if (keyWeight > 0.0f) {
+                    const float4 other = desc.irradiance[slot].Get().values[keyOffsets.y + index];
+                    value.rgb = lerp(value.rgb, other.rgb, keyWeight);
+                }
+                irr += value * irrW[t];
+            }
             if (wantSpecular) {
                 [unroll]
                 for (uint j = 0; j < 4; ++j)
@@ -171,7 +178,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
 DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                   float3 geomN, float3 N)
 {
-    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, false).diffuse;
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, false, uint2(0, 0), 0.0f).diffuse;
 }
 
 // Keep the blend continuous when the world-locked lattice scrolls. Its
@@ -207,23 +214,6 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     // (EMA re-convergence on scroll) while the baked pages are a frozen
     // snapshot, so the two differ at the seam. A tight fade turns that
     // mismatch into a moving brightness pop; a wide one spreads it out.
-    return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
-}
-
-// Automatic SH9 mode uses a single near field. Use the same fade for
-// pages on devices without ray queries and for holes in live history.
-// Full DDGI keeps pages as its far field.
-float DdgiPageWeight(DdgiParams params, float3 cameraPos, float3 worldPos, float liveValid)
-{
-    if (params.bakedEnabled == 0u)
-        return 0.0f;
-    if (params.bakedNearInvExtent.x == 0.0f)
-        return 1.0f;
-    if (liveValid > 0.0f)
-        return 0.0f;
-    const float3 delta = worldPos - cameraPos;
-    const float reach = max(length(delta) * params.bakedNearInvExtent.x,
-                            abs(delta.y) * params.bakedNearInvExtent.y);
     return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
 }
 
@@ -273,9 +263,9 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         DdgiSamplePair samplePair;
         [branch]
         if (d.atlasPlusOne != 0u)
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, true);
+            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, true, uint2(0, 0), 0.0f);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, false);
+            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, false, uint2(0, 0), 0.0f);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -309,7 +299,12 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
         const float3 vmax = vmin + (float3(d.dimX, d.dimY, d.dimZ) - 1.0f) * d.spacing;
         if (all(worldPos >= vmin) && all(worldPos <= vmax))
         {
-            DdgiSampleResult s = DdgiSampleVolume(d, 0u, worldPos, geomN, N);
+            // The key pair is uniform for the frame. Both endpoints share
+            // distance moments, probe positions and the visibility walk.
+            const uint stride = d.dimX * d.dimY * d.dimZ * DDGI_IRR_STRIDE;
+            const uint2 keys = uint2(params.bakedKeys & 255u, (params.bakedKeys >> 8u) & 255u);
+            DdgiSampleResult s = DdgiSampleVolumePair(d, 0u, worldPos, geomN, N, N,
+                false, false, keys * stride, params.bakedWeight).diffuse;
             if (s.valid > 0.0f)
                 return s;
         }
@@ -337,7 +332,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     DdgiCascadeDebug d = (DdgiCascadeDebug)0;
     const DdgiSampleResult baked = DdgiSampleBakedPages(params, worldPos, geomN, N);
     d.baked = baked.irradiance;
-    d.bakedW = baked.valid * DdgiPageWeight(params, cameraPos, worldPos, 0.0f);
+    d.bakedW = baked.valid;
     if (params.enabled == 0u || params.volumeCount == 0u)
         return d;
 
@@ -372,8 +367,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     // Match the live walk, including fallback when a coarse sample is missing.
     d.fineW = (params.volumeCount > 1u ? 1.0f - t : 1.0f) * outerW * fine.valid;
     d.coarseW = (fine.valid > 0.0f ? t : 1.0f) * outerW * coarse.valid;
-    d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid *
-               DdgiPageWeight(params, cameraPos, worldPos, fine.valid);
+    d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid;
     return d;
 }
 

@@ -290,7 +290,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::TextDisabled(BakedDdgiAvailable() ? "Baked DDGI pages"
                                                                      : "No matching DDGI pages");
                         else if (NearDdgiRequested())
-                            ImGui::TextDisabled("Near DDGI blends into distant SH9");
+                            ImGui::TextDisabled(BakedDdgiAvailable()
+                                                    ? "Live DDGI blends into baked DDGI, then SH9"
+                                                    : "Near DDGI blends into distant SH9");
                         else
                             ImGui::TextDisabled("Far cascade blends into baked probes or sky");
                         if (m_giVolumesLoaded)

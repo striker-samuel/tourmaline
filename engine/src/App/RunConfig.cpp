@@ -265,6 +265,8 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SSGI (want 1|on|0|off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DDGI_BAKE_SOLAR")) != nullptr)
+        c.ddgiSolarBakeDir = Trimmed(v);
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
         bool on = true;
         const auto value = Trimmed(v);
@@ -1055,6 +1057,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DDGI_RELOCATE",
         "TOURMALINE_DDGI_FREEZE",
         "TOURMALINE_DDGI_BAKE",
+        "TOURMALINE_DDGI_BAKE_SOLAR",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",
         "TOURMALINE_BLOOM_FFT",

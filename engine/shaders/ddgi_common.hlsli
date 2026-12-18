@@ -75,7 +75,8 @@ struct DdgiParams {
     GPU_PTR_READ(DdgiVolumeDescBuffer) bakedPages;
     uint bakedPageCount;
     uint bakedEnabled;
-    float2 bakedNearInvExtent;
+    uint bakedKeys;
+    float bakedWeight;
 };
 
 

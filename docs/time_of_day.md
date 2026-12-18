@@ -136,9 +136,12 @@ SH9 stores no depth.
 Default-lit meshes use SH9 where lightmaps and baked volumes leave a gap.
 Automatic GI blends in one camera-following DDGI grid at close range.
 The fine grid uses 1.5 m spacing and fades out by about 10 m horizontally.
-On devices without ray queries, a matching fixed-light DDGI bake can
-supply near lighting. See [baking and packaging](ddgi_interactive_baking.md)
-for the clock restrictions and the two-cascade override.
+Inside a baked region the live grid fades into visibility-aware DDGI
+pages. SH9 takes over beyond coverage. A device without ray queries uses
+the pages directly. Solar DDGI shares its elevation keys, morning and
+evening selection and interpolation weight with solar cubemaps and SH9.
+All DDGI keys stay resident. Fixed-light pages apply only at a matching
+stationary sun. See [baking and packaging](ddgi_interactive_baking.md#solar-ddgi).
 Terrain and placement surfaces use the SH9 field. Game code can
 disable it per view or adjust the reach.
 

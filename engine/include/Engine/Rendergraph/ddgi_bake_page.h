@@ -13,7 +13,7 @@
 //   4. The reader uploads irradiance and moments into separate page pools.
 //      Sampling uses the offsets already embedded in the irradiance records.
 //
-// The three data sections are the raw GPU bytes (irradiance = probeCount *
+// The three data sections are raw GPU bytes (per-key irradiance = probeCount *
 // kIrrStride * sizeof(Irradiance), distance moments = probeCount *
 // kDistanceBins * sizeof(DistanceMoments), relocation offsets = probeCount *
 // 4 * sizeof(float)), so a loaded page uploads without re-layout.
@@ -29,6 +29,11 @@ namespace smvk::ddgi {
 struct BakePageHeader {
     static constexpr uint32_t kMagic = 0x44444750u; // "DDGP"
     static constexpr uint32_t kVersion = 1u;
+    static constexpr uint32_t kSolarVersion = 2u; // key-major irradiance, shared distances
+
+    bool Solar() const noexcept {
+        return version == kSolarVersion;
+    }
 
     uint32_t magic = kMagic;
     uint32_t version = kVersion;
@@ -41,7 +46,7 @@ struct BakePageHeader {
     uint64_t sceneHash = 0;               // scene fingerprint
     uint64_t envHash = 0;                 // environment fingerprint (sun/sky)
     uint64_t lightsHash = 0;              // light fingerprint
-    uint64_t irradianceBytes = 0;         // probeCount * kIrrStride * sizeof(Irradiance)
+    uint64_t irradianceBytes = 0;         // total for all keys (one for fixed light)
     uint64_t distanceBytes = 0;           // probeCount * kDistanceBins * sizeof(DistanceMoments)
     uint64_t offsetBytes = 0;             // probeCount * 4 * sizeof(float)
     uint64_t configHash = 0;              // formerly reserved, zero requires a rebake
@@ -83,8 +88,8 @@ inline bool PackBakePage(const BakePageHeader& h,
                          const void* distance,
                          const void* offsets,
                          std::vector<uint8_t>& out) {
-    if (h.magic != BakePageHeader::kMagic || h.version != BakePageHeader::kVersion ||
-        !ValidBakePageSizes(h))
+    if (h.magic != BakePageHeader::kMagic ||
+        (h.version != BakePageHeader::kVersion && !h.Solar()) || !ValidBakePageSizes(h))
         return false;
     const uint64_t total = BakePagePayloadBytes(h);
     if ((h.irradianceBytes && !irradiance) || (h.distanceBytes && !distance) ||
@@ -116,8 +121,8 @@ inline bool UnpackBakePage(const uint8_t* data,
     if (!data || size < sizeof(BakePageHeader))
         return false;
     std::memcpy(&h, data, sizeof(BakePageHeader));
-    if (h.magic != BakePageHeader::kMagic || h.version != BakePageHeader::kVersion ||
-        !ValidBakePageSizes(h))
+    if (h.magic != BakePageHeader::kMagic ||
+        (h.version != BakePageHeader::kVersion && !h.Solar()) || !ValidBakePageSizes(h))
         return false;
     const uint64_t total = BakePagePayloadBytes(h);
     if (total != size - sizeof(BakePageHeader))

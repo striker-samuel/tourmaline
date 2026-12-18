@@ -64,6 +64,9 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
+        Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
+        UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};

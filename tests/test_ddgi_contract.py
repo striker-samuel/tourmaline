@@ -151,21 +151,28 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("ambient = lerp(ambient, ddgiTarget, strength)", lit)
         self.assertNotIn("ambient = pageAmbient;", lit)
         debug = sample.split("DdgiCascadeDebug DdgiSampleCascades(", 1)[1]
-        self.assertLess(debug.index("d.bakedW = baked.valid * DdgiPageWeight("), debug.index("return d;"))
+        self.assertLess(debug.index("d.bakedW = baked.valid;"), debug.index("return d;"))
         # The baked pages are the far-cascade base the dynamic field fades into.
         self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
         self.assertIn("ddgiParams.bakedEnabled != 0u", lit)
 
-    def test_near_pages_replace_missing_live_samples_and_preserve_far_sh9(self):
+    def test_solar_keys_share_visibility_and_keep_the_baked_layer_beyond_live_reach(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
-        weight = sample.split("float DdgiPageWeight(", 1)[1].split("}", 1)[0]
-        self.assertIn("params.bakedNearInvExtent.x == 0.0f", weight)
-        self.assertIn("liveValid > 0.0f", weight)
-        self.assertIn("1.0f - smoothstep(", weight)
-        self.assertIn("DdgiPageWeight(ddgiParams, frame.cameraPos, IN.worldPos, ddgi.valid)", lit)
-        self.assertIn("lerp(ddgiTarget, pageAmbient, pageWeight)", lit)
-        self.assertIn("float2 bakedNearInvExtent;", (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8"))
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
+        self.assertIn("uint bakedKeys;", common)
+        self.assertIn("float bakedWeight;", common)
+        self.assertIn("keys * stride, params.bakedWeight", sample)
+        self.assertIn("lerp(value.rgb, other.rgb, keyWeight)", sample)
+        self.assertIn("ddgiParams.bakedEnabled != 0u && dynamicWeight < 1.0f", lit)
+        self.assertIn("ddgiTarget = pageAmbient;", lit)
+        self.assertNotIn("bakedNearInvExtent", sample)
+        upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("CurrentSolarPair()", upload)
+        self.assertIn("ddgiParams.bakedWeight = pair.weight;", upload)
+        self.assertEqual(upload.count("UploadDataToBuffer("), 1)
+        self.assertNotIn("ReadBakeBytes(", upload)
 
     def test_full_trace_blends_all_probes(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

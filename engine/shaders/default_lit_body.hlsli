@@ -1756,7 +1756,9 @@ float envVis = 1.0f;
                                          N, R, wantSpecular);
         const DdgiSampleResult ddgi = field.diffuse;
         const float dynamicWeight = outerWeight * ddgi.valid;
-        const float pageWeight = DdgiPageWeight(ddgiParams, frame.cameraPos, IN.worldPos, ddgi.valid);
+        // Visibility-aware pages own covered interiors beyond the fine grid.
+        // Fading directly to SH9 here would light enclosed arches as the camera recedes.
+        const bool needPage = ddgiParams.bakedEnabled != 0u && dynamicWeight < 1.0f;
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1781,7 +1783,7 @@ float envVis = 1.0f;
             // field wins, beyond the coarse cascade the baked field is the owner.
             float3 E = float3(0.0f, 0.0f, 0.0f);
             float valid = 0.0f;
-            if (pageWeight > 0.0f)
+            if (needPage)
             {
                 const DdgiSampleResult page =
                     DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
@@ -1841,14 +1843,14 @@ float envVis = 1.0f;
             // dynamic field fades into at the coarse cascade's outer faces.
             // Near the camera dynamicWeight -> 1 and the dynamic field wins;
             // beyond the coarse cascade the baked-page field is the owner.
-            if (pageWeight > 0.0f)
+            if (needPage)
             {
                 const DdgiSampleResult page =
                     DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
                 if (page.valid > 0.0f)
                 {
                     const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
-                    ddgiTarget = lerp(ddgiTarget, pageAmbient, pageWeight);
+                    ddgiTarget = pageAmbient;
                 }
             }
             // debug==4 (DdgiBakedOnly): force the baked field to be the SOLE

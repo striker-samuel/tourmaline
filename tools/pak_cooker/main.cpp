@@ -368,6 +368,7 @@ bool StageDdgiPages(const std::string& dir,
     std::string name, manifest;
     std::set<std::string> seen;
     uint64_t env = 0, lights = 0;
+    uint32_t pageVersion = 0;
     while (std::getline(input, name)) {
         if (!name.empty() && name.back() == '\r')
             name.pop_back();
@@ -388,10 +389,11 @@ bool StageDdgiPages(const std::string& dir,
         if (!smvk::ddgi::UnpackBakePage(bytes.data(), bytes.size(), h, irr, dist, off) ||
             !tour::gi::DdgiPageLayoutMatches(h) || tour::gi::DdgiPageName(h) != name ||
             !h.sceneHash || !h.configHash || !h.envHash || !h.lightsHash ||
-            (env && (env != h.envHash || lights != h.lightsHash))) {
+            (env && (pageVersion != h.version || env != h.envHash || lights != h.lightsHash))) {
             tool::err() << "Invalid or inconsistent DDGI page '" << name << "'\n";
             return false;
         }
+        pageVersion = h.version;
         env = h.envHash;
         lights = h.lightsHash;
         blobs.emplace_back(prefix + name, std::move(bytes));
@@ -401,6 +403,11 @@ bool StageDdgiPages(const std::string& dir,
         tool::err() << "Missing, empty or unreadable DDGI manifest in '" << dir << "'\n";
         return false;
     }
+    tool::out() << "DDGI: " << seen.size() << " pages, "
+                << (pageVersion == smvk::ddgi::BakePageHeader::kSolarVersion
+                        ? unsigned(tour::gi::SolarKeyCount)
+                        : 1u)
+                << " lighting keys\n";
     blobs.emplace_back(prefix + "ddgimanifest",
                        std::vector<uint8_t>(manifest.begin(), manifest.end()));
     return true;

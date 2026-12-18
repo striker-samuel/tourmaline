@@ -5523,8 +5523,9 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::BufferHandle> m_ddgiBakedPageDescBuf;
     uint64_t m_ddgiBakedPageDescBda = 0;
     bool m_ddgiBakedPagesLoaded = false;
-    // A published bake represents a single fixed sun. Keep it resident but
-    // stop sampling it while the clock is moving or the sun has changed.
+    uint32_t m_ddgiLoggedKeys = UINT32_MAX;
+    // A fixed-light page can only be used under its own sun. Solar pages
+    // have all keys resident and select a fresh pair in each frame slab.
     uint64_t m_ddgiPageSun = 0;
     uint64_t m_ddgiBakeSun = 0;
     bool m_ddgiBakedPagesEnabled = true;
@@ -5543,6 +5544,11 @@ class WorldRenderer : public IRenderer {
     // published as an immutable snapshot (never sampled mid-write). ----
     smvk::ddgi::BakePageQueue m_ddgiBakeQueue;
     bool m_ddgiBakeEnabled = false;
+    // Solar bakes accumulate a single page across all keys before publication.
+    std::optional<gi::SolarDdgiBake> m_ddgiSolarBake;
+    uint32_t DdgiPageIterations() const {
+        return m_ddgiBakeIterations * (m_ddgiSolarBake ? gi::SolarKeyCount : 1u);
+    }
     uint32_t m_ddgiBakeIterations = 16; // iterations until a page converges
     static constexpr float m_ddgiBakeSpacing = gi::kDdgiPageSpacing;
     static constexpr uint32_t m_ddgiBakeDims[3] = {gi::kDdgiPageDim,
@@ -5583,7 +5589,7 @@ class WorldRenderer : public IRenderer {
         return m_ddgiBakePendingDownload.has_value() || (m_ddgiBakeEnabled && BakePendingCount());
     }
     void SetBakeIterations(uint32_t iterations) {
-        const uint32_t count = iterations > 0 ? iterations : 1u;
+        const uint32_t count = std::clamp(iterations, 1u, UINT32_MAX / gi::SolarKeyCount);
         if (count != m_ddgiBakeIterations) {
             m_ddgiBakeIterations = count;
             InvalidateBakeAll();
@@ -5595,10 +5601,9 @@ class WorldRenderer : public IRenderer {
     uint32_t BakePageCount() const {
         return m_ddgiBakeQueue.Size();
     }
-    // Pages still needing bake iterations (the budget/threshold is the
-    // current m_ddgiBakeIterations).
+    // A solar page counts as complete only after every key converges.
     uint32_t BakePendingCount() const {
-        return m_ddgiBakeQueue.DirtyCount(m_ddgiBakeIterations);
+        return m_ddgiBakeQueue.DirtyCount(DdgiPageIterations());
     }
     // Host dir the editor sets for persisting baked pages (empty = in-memory
     // only, nothing written). Pages land as <dir>/<x>_<y>_<z>.ddgipage plus a

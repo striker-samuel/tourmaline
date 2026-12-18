@@ -6,8 +6,10 @@ Automatic GI adds one camera-following DDGI grid to scenes with an enabled
 SH9 field. The default 16 × 8 × 16 grid has 1.5 m spacing. Its contribution
 fades out by about 10 m horizontally or 4 m vertically. Opaque and masked
 default-lit meshes use live irradiance where valid, then matching baked
-pages for missing samples. Beyond the grid they keep their existing
-lightmaps, volume lighting, SH9 or sky. Scenes without SH9 keep their
+pages wherever live lighting fades or has no history. Baked visibility
+keeps covered interiors shaded even beyond the live grid. Where neither
+field covers the surface, the material keeps its existing lightmap,
+volume lighting, SH9 or sky. Scenes without SH9 keep their
 previous lighting selection.
 
 | `TOURMALINE_DDGI` | Behavior |
@@ -15,7 +17,7 @@ previous lighting selection.
 | Unset | Automatic GI uses the near grid in SH9 scenes. |
 | `0` | Disable the automatic DDGI layer for a comparison. |
 | `1` | Select full DDGI with fine and coarse cascades and baked pages at distance. |
-| `baked` | Skip DDGI tracing and sample matching pages. Automatic GI in SH9 scenes keeps the near fade. |
+| `baked` | Skip DDGI tracing and use matching pages throughout their coverage. |
 
 Tracing and baking require hardware ray queries and a ready TLAS.
 A device without ray queries can sample matching baked pages and keeps
@@ -81,11 +83,48 @@ with the loaded world. Verify the loaded page count in the `[DDGI]` log.
 coarse in blue and baked coverage in orange. Magenta means no DDGI
 contribution. The lit view still uses the underlying ambient there.
 
-A page set represents one sun position. Loading skips fixed pages during
-clock playback and rejects a different sun. A clock change after loading
-also gates sampling. During playback the live field tracks the sun, and
-a view without live tracing uses its normal ambient including solar SH9.
-Rebake older pages to include the clock and stable material texture IDs.
+Fixed pages (DDGP v1) describe a single sun position. Loading skips
+them during playback and rejects a different sun. A clock change after
+loading also gates sampling. Use a solar set for an animated clock.
+
+## Solar DDGI
+
+Use `TOURMALINE_DDGI_BAKE_SOLAR` with a **fresh output directory** on a
+ray-query device. The baker drives the lighting itself. Keep geometry,
+lights and materials static. Leave the fixed bake and baked-only overrides
+unset. Each key needs one frame per iteration and one for readback.
+For 16 pages at 16 iterations, budget at least 16 × 10 × 17 = 2,720 frames
+plus startup. Check the final `[DDGI] solar bake complete` page count
+before packaging. An interrupted bake can leave a partial manifest.
+
+```powershell
+$env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
+$env:TOURMALINE_RENDER_SCALE = "0.75"
+$env:TOURMALINE_DDGI_BAKE_SOLAR = "bake-solar"
+.\Benchmark.exe --pak original/Reflections.pak --disable_control --bench 2790 --present immediate --lean
+Remove-Item Env:TOURMALINE_DDGI_BAKE_SOLAR
+.\Pak.exe content --tour Reflections.tour --out-pak staged/Reflections.pak --ddgi-pages bake-solar --verify on
+$env:TOURMALINE_TIME_OF_DAY = "5"
+$env:TOURMALINE_DAY_SECONDS = "10"
+.\Benchmark.exe --pak staged/Reflections.pak --disable_control --bench 600 --lean
+```
+
+Solar pages (DDGP v2) contain ten irradiance grids in the same order as
+[solar cubemaps](time_of_day.md). The first preserves the authored light.
+Nine more capture the rising and setting sun, sharing twilight, horizon
+and noon. The baker restarts the same ray sequence for each key. It checks
+distance moments, relocation and validity against the first key before
+publishing a page. A manifest cannot mix fixed and solar pages.
+
+The renderer uploads every key once at load. The shader interpolates
+linear irradiance using the cubemap pair and weight during one visibility
+lookup. Disabling the clock or `blendProbes` selects the authored key.
+One shared distance grid keeps a page at 6.078125 MiB, or 97.25 MiB
+for 16 pages, excluding descriptors and live tracing. Budget for the full
+resident set when choosing coverage. Clock playback does no DDGI page I/O.
+`TOURMALINE_HITCH_LOG` also logs changes of the active solar pair.
+
+## Fingerprints
 
 The 120-byte page header uses its former reserved word for the transport
 configuration fingerprint. **Rebake pages with missing fingerprints.**

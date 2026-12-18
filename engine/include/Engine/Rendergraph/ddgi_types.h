@@ -80,11 +80,11 @@ struct alignas(16) DdgiParams {
     uint64_t bakedPages = 0;     // 152 baked VolumeDesc[] BDA
     uint32_t bakedPageCount = 0; // 160 loaded baked pages
     uint32_t bakedEnabled = 0;   // 164 1 = sample baked pages (non-RT fallback)
-    // Zero for full DDGI. SH9 scenes limit fallback pages to the fine cascade's reach.
-    float bakedNearInvExtent[2] = {}; // 168 horizontal and vertical inverse metres
+    uint32_t bakedKeys = 0;      // 168 packed key A (low byte), B (next byte)
+    float bakedWeight = 0;       // 172 interpolation toward B in linear irradiance
 };
 static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152 &&
-              offsetof(DdgiParams, bakedNearInvExtent) == 168);
+              offsetof(DdgiParams, bakedKeys) == 168 && offsetof(DdgiParams, bakedWeight) == 172);
 
 struct Grid {
     float origin[3] = {};

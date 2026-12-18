@@ -5,6 +5,8 @@
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -128,5 +130,60 @@ int main() {
     bad = h;
     bad.offsetBytes = 4;
     assert(!tour::gi::DdgiPageLayoutMatches(bad));
+    bad = h;
+    bad.version = 3;
+    assert(!tour::gi::DdgiPageLayoutMatches(bad));
+
+    // A solar page shares geometry between all irradiance keys. Reject a
+    // mismatched trace instead of silently publishing invalid visibility.
+    tour::gi::SolarDdgiBake solar;
+    std::vector<uint8_t> key(h.irradianceBytes), geometry(h.distanceBytes);
+    assert(solar.Append(key, geometry));
+    ++geometry.back();
+    assert(!solar.Append(key, geometry));
+    --geometry.back();
+    ++key.back();
+    assert(!solar.Append(key, geometry));
+    --key.back();
+    ++key[offsetof(Irradiance, valid)];
+    assert(!solar.Append(key, geometry));
+    --key[offsetof(Irradiance, valid)];
+    assert(solar.key == 1);
+    for (uint8_t k = 1; k < tour::gi::SolarKeyCount; ++k) {
+        key[0] = k;
+        assert(solar.Append(key, geometry));
+    }
+    assert(!solar.Append(key, geometry));
+    h.version = BakePageHeader::kSolarVersion;
+    assert(!tour::gi::DdgiPageLayoutMatches(h)); // single key is incomplete
+    h.irradianceBytes = solar.irradiance.size();
+    assert(tour::gi::DdgiPageLayoutMatches(h));
+    assert(PackBakePage(h, solar.irradiance.data(), solar.distance.data(), nullptr, blob));
+    assert(UnpackBakePage(blob.data(), blob.size(), out, oIr, oDist, oOff));
+    assert(out.Solar() && oDist - oIr == static_cast<std::ptrdiff_t>(h.irradianceBytes));
+    for (uint8_t k = 0; k < tour::gi::SolarKeyCount; ++k)
+        assert(oIr[k * key.size()] == k);
+    assert(!UnpackBakePage(blob.data(), blob.size() - 1, out, oIr, oDist, oOff));
+    h.version = BakePageHeader::kVersion;
+    assert(!tour::gi::DdgiPageLayoutMatches(h));
+
+    // The pair changes at a shared endpoint. Check interpolation on each
+    // side, including the rising/setting transition at the zenith.
+    auto sample = [](float angle, float azimuth) {
+        tour::daynight::Lighting light{};
+        light.active = true;
+        light.sun = {azimuth, angle};
+        auto pair = tour::gi::SolarPair(light);
+        return std::lerp(float(pair.a), float(pair.b), pair.weight);
+    };
+    for (float angle : tour::gi::SolarElevations) {
+        for (float azimuth : {90.f, 270.f}) {
+            const float a = sample(angle - .0001f, azimuth);
+            const float b = sample(angle + .0001f, azimuth);
+            assert(std::abs(a - b) < .001f);
+        }
+    }
+    assert(sample(75.f, 90.f) == sample(75.f, 270.f));
+    assert(sample(7.5f, 90.f) == 3.5f && sample(7.5f, 270.f) == 8.5f);
     return 0;
 }

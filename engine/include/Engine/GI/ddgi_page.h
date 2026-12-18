@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/GI/solar_probe.h>
 #include <Engine/Rendergraph/ddgi_bake_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <cstddef>
+#include <cstring>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace tour::gi {
 
@@ -19,14 +24,57 @@ inline std::string DdgiPageName(const smvk::ddgi::BakePageHeader& h) {
 inline bool DdgiPageLayoutMatches(const smvk::ddgi::BakePageHeader& h) {
     constexpr float side = (kDdgiPageDim - 1) * kDdgiPageSpacing;
     constexpr uint64_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
+    if (h.version != smvk::ddgi::BakePageHeader::kVersion && !h.Solar())
+        return false;
     return h.dims[0] == kDdgiPageDim && h.dims[1] == kDdgiPageDim && h.dims[2] == kDdgiPageDim &&
            h.spacing == kDdgiPageSpacing && h.probeCount == probes &&
            h.origin[0] == h.keyX * side && h.origin[1] == h.keyY * side &&
            h.origin[2] == h.keyZ * side &&
-           h.irradianceBytes == probes * smvk::ddgi::kIrrStride * sizeof(smvk::ddgi::Irradiance) &&
+           h.irradianceBytes == (h.Solar() ? SolarKeyCount : 1u) * probes * smvk::ddgi::kIrrStride *
+                                    sizeof(smvk::ddgi::Irradiance) &&
            h.distanceBytes ==
                probes * smvk::ddgi::kDistanceBins * sizeof(smvk::ddgi::DistanceMoments) &&
-           (h.offsetBytes == 0 || h.offsetBytes == probes * 4 * sizeof(float));
+           (h.offsetBytes == 0 || (!h.Solar() && h.offsetBytes == probes * 4 * sizeof(float)));
 }
+
+// Every solar iteration sequence starts at ray zero on the same static
+// page. Only irradiance depends on the sun. Never share geometry across
+// keys if the trace, validity mask or probe relocation changed.
+struct SolarDdgiBake {
+    uint8_t key = 0;
+    std::vector<uint8_t> irradiance;
+    std::vector<uint8_t> distance;
+
+    bool Append(std::span<const uint8_t> irr, std::span<const uint8_t> dist) {
+        constexpr size_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
+        constexpr size_t stride = smvk::ddgi::kIrrStride * sizeof(smvk::ddgi::Irradiance);
+        if (key >= SolarKeyCount || irr.size() != probes * stride ||
+            dist.size() != probes * smvk::ddgi::kDistanceBins * sizeof(smvk::ddgi::DistanceMoments))
+            return false;
+        if (!key) {
+            irradiance.clear();
+            irradiance.reserve(SolarKeyCount * irr.size());
+            distance.assign(dist.begin(), dist.end());
+        } else {
+            if (distance.size() != dist.size() || irradiance.size() != key * irr.size() ||
+                std::memcmp(distance.data(), dist.data(), dist.size()) != 0)
+                return false;
+            for (size_t i = 0; i < probes; ++i) {
+                const size_t offset = (i + 1) * stride - sizeof(smvk::ddgi::Irradiance);
+                if (std::memcmp(irradiance.data() + offset,
+                                irr.data() + offset,
+                                sizeof(smvk::ddgi::Irradiance)) != 0)
+                    return false;
+                // The blend shader writes the same validity to all bins.
+                const size_t valid = i * stride + offsetof(smvk::ddgi::Irradiance, valid);
+                if (std::memcmp(irradiance.data() + valid, irr.data() + valid, sizeof(float)) != 0)
+                    return false;
+            }
+        }
+        irradiance.insert(irradiance.end(), irr.begin(), irr.end());
+        ++key;
+        return true;
+    }
+};
 
 } // namespace tour::gi
