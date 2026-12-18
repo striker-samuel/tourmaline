@@ -45,7 +45,7 @@ DdgiSampleResult DdgiNormalizeSample(float3 weighted, float weight)
 
 DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular,
-                                    bool filtered, uint2 keyOffsets, float keyWeight)
+                                    uint2 keyOffsets, float keyWeight)
 {
     const float spacing = max(desc.spacing, 1e-4f);
     const float3 origin = float3(desc.originX, desc.originY, desc.originZ);
@@ -72,14 +72,6 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
     uint specBin[4];
     float specW[4];
     DdgiOctBilinearTaps(R, DDGI_IRR_RES, specBin, specW);
-
-    // Texture coordinates measure from the padded tile's inner boundary.
-    // The hardware's half-texel center offset supplies the -0.5 in the
-    // manual bilinear gather, even on an octahedron seam.
-    const float2 texel = 1.0f / float2(DDGI_TILE * uint2(desc.dimX, desc.dimY * desc.dimZ));
-    const float2 irrStart = float2(DDGI_DIST_RES + 2u, 0);
-    const float2 diffuseUV = irrStart + DdgiOctEncode(N) * DDGI_IRR_RES;
-    const float2 specUV = irrStart + DdgiOctEncode(R) * DDGI_IRR_RES;
 
     float3 acc = 0.0f, specAcc = 0.0f;
     float wSum = 0.0f, specSum = 0.0f;
@@ -108,29 +100,20 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         // Bilinear irradiance toward the surface normal; .w = validity.
         float4 irr = 0.0f;
         float4 spec = 0.0f;
-        const float2 tile = float2(coord.x, coord.y + dims.y * coord.z) * DDGI_TILE + 1.0f;
-        if (filtered) {
-            irr = textures[NonUniformResourceIndex(desc.atlasPlusOne - 1u)]
-                .SampleLevel(samplers[0], (tile + diffuseUV) * texel, 0);
-            if (wantSpecular)
-                spec = textures[NonUniformResourceIndex(desc.atlasPlusOne - 1u)]
-                    .SampleLevel(samplers[0], (tile + specUV) * texel, 0);
-        } else {
+        [unroll]
+        for (uint t = 0; t < 4; ++t) {
+            const uint index = probe * irrStride + irrBin[t];
+            float4 value = desc.irradiance[slot].Get().values[keyOffsets.x + index];
+            if (keyWeight > 0.0f) {
+                const float4 other = desc.irradiance[slot].Get().values[keyOffsets.y + index];
+                value.rgb = lerp(value.rgb, other.rgb, keyWeight);
+            }
+            irr += value * irrW[t];
+        }
+        if (wantSpecular) {
             [unroll]
-            for (uint t = 0; t < 4; ++t) {
-                const uint index = probe * irrStride + irrBin[t];
-                float4 value = desc.irradiance[slot].Get().values[keyOffsets.x + index];
-                if (keyWeight > 0.0f) {
-                    const float4 other = desc.irradiance[slot].Get().values[keyOffsets.y + index];
-                    value.rgb = lerp(value.rgb, other.rgb, keyWeight);
-                }
-                irr += value * irrW[t];
-            }
-            if (wantSpecular) {
-                [unroll]
-                for (uint j = 0; j < 4; ++j)
-                    spec += desc.irradiance[slot].Get().values[probe * irrStride + specBin[j]] * specW[j];
-            }
+            for (uint j = 0; j < 4; ++j)
+                spec += desc.irradiance[slot].Get().values[probe * irrStride + specBin[j]] * specW[j];
         }
         if (irr.w <= 0.0f && spec.w <= 0.0f)
             continue;
@@ -141,18 +124,12 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
         const float dist = length(toReceiver);
         const float3 recDir = dist > 1e-5f ? toReceiver / dist : geomN;
         float2 moments = 0.0f;
-        if (filtered) {
-            const float2 uv = (tile + DdgiOctEncode(recDir) * DDGI_DIST_RES) * texel;
-            moments = textures[NonUniformResourceIndex(desc.atlasPlusOne - 1u)]
-                .SampleLevel(samplers[0], uv, 0).xy;
-        } else {
-            uint distBin[4];
-            float distW[4];
-            DdgiOctBilinearTaps(recDir, DDGI_DIST_RES, distBin, distW);
-            [unroll]
-            for (uint t = 0; t < 4; ++t)
-                moments += desc.distance[slot].Get().values[probe * distStride + distBin[t]] * distW[t];
-        }
+        uint distBin[4];
+        float distW[4];
+        DdgiOctBilinearTaps(recDir, DDGI_DIST_RES, distBin, distW);
+        [unroll]
+        for (uint t = 0; t < 4; ++t)
+            moments += desc.distance[slot].Get().values[probe * distStride + distBin[t]] * distW[t];
         const float visibility = DdgiVisibility(moments, dist);
 
         // Facing uses the unbiased receiver; visibility alone uses the bias.
@@ -178,7 +155,7 @@ DdgiSamplePair DdgiSampleVolumePair(DdgiVolumeDesc desc, uint slot, float3 world
 DdgiSampleResult DdgiSampleVolume(DdgiVolumeDesc desc, uint slot, float3 worldPos,
                                   float3 geomN, float3 N)
 {
-    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, false, uint2(0, 0), 0.0f).diffuse;
+    return DdgiSampleVolumePair(desc, slot, worldPos, geomN, N, N, false, uint2(0, 0), 0.0f).diffuse;
 }
 
 // Keep the blend continuous when the world-locked lattice scrolls. Its
@@ -228,6 +205,101 @@ DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coar
     return fine;
 }
 
+// Use the padded live atlas for hardware bilinear filtering. Manual history
+// and baked pages keep their own full-resolution taps above.
+DdgiSamplePair DdgiGatherAtlas(DdgiVolumeDesc d, uint slot, float3 worldPos,
+                               float3 geomN, float3 N, float3 R, bool wantSpecular)
+{
+#if defined(DDGI_QUAD)
+    // Only share within an intact 2x2 pixel quad. A lane can have left
+    // this cascade (bounds, invalid fine sample, cutout or helper). Require
+    // four votes in this dynamic instance before consuming any shared data.
+    const uint lane = WaveGetLaneIndex();
+    const float3 p0 = QuadReadLaneAt(worldPos, 0);
+    const float3 n0 = QuadReadLaneAt(N, 0);
+    const float3 g0 = QuadReadLaneAt(geomN, 0);
+    const float3 r0 = QuadReadLaneAt(R, 0);
+    const bool coherent = all(abs(worldPos - p0) < d.spacing * 0.015f) &&
+                          dot(n0, N) > 0.999f && dot(g0, geomN) > 0.9995f &&
+                          dot(r0, R) > 0.996f;
+    const uint4 valid = WaveActiveBallot(coherent);
+    const bool share = ((valid[lane >> 5] >> (lane & 28u)) & 15u) == 15u;
+    if (share)
+    {
+        // Center the receiver on the diagonal. Oct encoding normalizes
+        // the two direction sums, so they do not need unit length.
+        worldPos = 0.5f * (p0 + QuadReadLaneAt(worldPos, 3));
+        geomN = 0.5f * (g0 + QuadReadLaneAt(geomN, 3));
+        N = n0 + QuadReadLaneAt(N, 3);
+        R = r0 + QuadReadLaneAt(R, 3);
+    }
+#else
+    const uint lane = 0u;
+    const bool share = false;
+#endif
+
+    const float3 origin = float3(d.originX, d.originY, d.originZ);
+    const uint3 dims = uint3(d.dimX, d.dimY, d.dimZ);
+    const float spacing = max(d.spacing, 1e-4f);
+    const float3 biased = worldPos + geomN * (DDGI_NORMAL_BIAS * spacing);
+    const float3 local = clamp((biased - origin) / spacing, 0.0f, float3(dims - 1u));
+    const uint3 base = uint3(local);
+    const float3 f = local - float3(base);
+    const float2 texel = rcp(float2(DDGI_TILE * uint2(d.dimX, d.dimY * d.dimZ)));
+    const float2 irrStart = float2(DDGI_DIST_RES + 2u, 0);
+    const float2 diffuseUV = irrStart + DdgiOctEncode(N) * DDGI_IRR_RES;
+    const float2 specUV = irrStart + DdgiOctEncode(R) * DDGI_IRR_RES;
+    Texture2D atlas = textures[NonUniformResourceIndex(d.atlasPlusOne - 1u)];
+    float4 sum = 0.0f, reflected = 0.0f;
+    GPU_PTR_READ(DdgiIrrBuffer) history = d.irradiance[0];
+    if (slot != 0u)
+        history = d.irradiance[1];
+    // Each cooperating lane takes a pair of corners along Z. At edges
+    // each pixel walks all eight, issuing two independent reads at a time.
+    [loop]
+    for (uint g = 0u; g < (share ? 2u : 8u); g += 2u)
+    [unroll]
+    for (uint i = 0u; i < 2u; ++i)
+    {
+        const uint c = share ? (lane & 3u) + i * 4u : g + i;
+        const uint3 off = uint3(c & 1u, (c >> 1u) & 1u, c >> 2u);
+        // Clamp the zero-weight upper tap on a volume boundary.
+        const uint3 cell = min(base + off, dims - 1u);
+        const uint row = cell.y + cell.z * d.dimY;
+        const uint probe = cell.x + d.dimX * row;
+        const float3 offset = DdgiHistoryOffset(history, probe);
+        const float2 tile = float2(DDGI_TILE * uint2(cell.x, row)) + 1.0f;
+        const float4 irr = atlas.SampleLevel(samplers[0], (tile + diffuseUV) * texel, 0);
+        // A neighbor can need reflection even if this lane does not.
+        const float4 spec = atlas.SampleLevel(samplers[0], (tile + specUV) * texel, 0);
+        const float3 pos = origin + float3(cell) * spacing + offset;
+        const float3 delta = biased - pos;
+        const float dist = length(delta);
+        const float3 dir = dist > 1e-5f ? delta : geomN;
+        const float2 uv = (tile + DdgiOctEncode(dir) * DDGI_DIST_RES) * texel;
+        const float2 moments = atlas.SampleLevel(samplers[0], uv, 0).xy;
+        const float3 w = lerp(1.0f - f, f, float3(off));
+        const float weight = w.x * w.y * w.z * DdgiFacing(geomN, pos - worldPos)
+                             * DdgiVisibility(moments, dist);
+        sum += float4(irr.xyz, 1.0f) * (irr.w > 0.0f ? weight : 0.0f);
+        reflected += float4(spec.xyz, 1.0f) * (spec.w > 0.0f ? weight : 0.0f);
+    }
+#if defined(DDGI_QUAD)
+    if (share)
+    {
+        sum += QuadReadAcrossX(sum);
+        sum += QuadReadAcrossY(sum);
+        reflected += QuadReadAcrossX(reflected);
+        reflected += QuadReadAcrossY(reflected);
+    }
+#endif
+    DdgiSamplePair result = (DdgiSamplePair)0;
+    result.diffuse = DdgiNormalizeSample(sum.xyz, sum.w);
+    if (wantSpecular)
+        result.specular = DdgiNormalizeSample(reflected.xyz, reflected.w);
+    return result;
+}
+
 DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 worldPos,
                                     float3 geomN, float3 N, float3 R, bool wantSpecular)
 {
@@ -263,9 +335,9 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
         DdgiSamplePair samplePair;
         [branch]
         if (d.atlasPlusOne != 0u)
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, true, uint2(0, 0), 0.0f);
+            samplePair = DdgiGatherAtlas(d, params.slot, worldPos, geomN, N, R, wantSpecular);
         else
-            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, false, uint2(0, 0), 0.0f);
+            samplePair = DdgiSampleVolumePair(d, params.slot, worldPos, geomN, N, R, wantSpecular, uint2(0, 0), 0.0f);
         if (v == 0u) {
             result = samplePair;
             if (dist < fadeStart && result.diffuse.valid > 0.0f &&
@@ -304,7 +376,7 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
             const uint stride = d.dimX * d.dimY * d.dimZ * DDGI_IRR_STRIDE;
             const uint2 keys = uint2(params.bakedKeys & 255u, (params.bakedKeys >> 8u) & 255u);
             DdgiSampleResult s = DdgiSampleVolumePair(d, 0u, worldPos, geomN, N, N,
-                false, false, keys * stride, params.bakedWeight).diffuse;
+                false, keys * stride, params.bakedWeight).diffuse;
             if (s.valid > 0.0f)
                 return s;
         }

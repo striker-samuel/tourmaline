@@ -43,6 +43,51 @@ class DdgiContractTests(unittest.TestCase):
                 for y in range(n + 2):
                     self.assertEqual(cells[x, y], oct_tap(x - 1, y - 1, n))
 
+    def test_quad_membership_and_corner_distribution(self):
+        # The ballot spans up to four uints. No votes from an adjacent
+        # quad can replace a missing lane, even at a word boundary.
+        for start in range(0, 128, 4):
+            for mask in range(16):
+                words = [0xffffffff] * 4
+                shift = start % 32
+                words[start // 32] ^= (15 ^ mask) << shift
+                for lane in range(start, start + 4):
+                    shared = ((words[lane >> 5] >> (lane & 28)) & 15) == 15
+                    self.assertEqual(shared, mask == 15)
+
+        # The two Z faces cover all eight probes. Check the two reduction
+        # steps with direction-dependent validity and unequal weights.
+        corners = [[lane + i * 4 for i in range(2)] for lane in range(4)]
+        self.assertEqual(sorted(sum(corners, [])), list(range(8)))
+        for mask in range(256):
+            weights = [(c + 1) if mask & (1 << c) else 0 for c in range(8)]
+            for values in (weights, [w * c for c, w in enumerate(weights)]):
+                lanes = [sum(values[c] for c in pair) for pair in corners]
+                for stride in (1, 2):
+                    lanes = [v + lanes[i ^ stride] for i, v in enumerate(lanes)]
+                self.assertEqual(lanes, [sum(values)] * 4)
+
+    def test_quad_shader_selection_and_edge_fallback(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        variants = (SHADERS / "variants.txt").read_text(encoding="utf-8")
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        rhi = (SHADERS.parent / "src/RHI/resource_manager.cpp").read_text(encoding="utf-8")
+        for bit in ("VK_SHADER_STAGE_FRAGMENT_BIT", "VK_SUBGROUP_FEATURE_QUAD_BIT",
+                    "VK_SUBGROUP_FEATURE_BALLOT_BIT"):
+            self.assertIn(bit, rhi)
+        self.assertIn("if (m_context->SupportsFragmentQuadBallot())", renderer)
+        for suffix in ("quad", "gi0stdquad", "gi2quad", "gi3quad"):
+            name = "gfxmesh_lit.frag.hlsl"
+            self.assertIn(f"{name}.{suffix}.spv", renderer)
+            row = next(line for line in variants.splitlines() if line.startswith(f"{name}|.{suffix}|"))
+            self.assertIn("DDGI_QUAD=1", row)
+        self.assertIn("WaveActiveBallot(coherent)", sample)
+        self.assertIn("valid[lane >> 5] >> (lane & 28u)", sample)
+        self.assertIn("share ? (lane & 3u) + i * 4u : g + i", sample)
+        self.assertIn("share ? 2u : 8u", sample)
+        self.assertIn("const bool share = false;", sample)
+        self.assertIn("min(base + off, dims - 1u)", sample)
+
     def test_filter_atlas_publication(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")

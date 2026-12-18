@@ -486,6 +486,23 @@ bool ResourceManager::SupportsFilteredRgba32fStorage() const {
                                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     return (fp.optimalTilingFeatures & required) == required;
 }
+bool ResourceManager::SupportsFragmentQuadBallot() const {
+    if (!impl_ || !impl_->vulkan.core_)
+        return false;
+    VkPhysicalDevice phys = smvk::GetVkPhysicalDevice();
+    if (phys == VK_NULL_HANDLE)
+        return false;
+    VkPhysicalDeviceSubgroupProperties subgroup{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &subgroup};
+    vkGetPhysicalDeviceProperties2(phys, &props);
+    constexpr VkSubgroupFeatureFlags required = VK_SUBGROUP_FEATURE_BASIC_BIT |
+                                                VK_SUBGROUP_FEATURE_BALLOT_BIT |
+                                                VK_SUBGROUP_FEATURE_QUAD_BIT;
+    return (subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
+           (subgroup.supportedOperations & required) == required && subgroup.subgroupSize >= 4 &&
+           subgroup.subgroupSize <= 128;
+}
 bool ResourceManager::SupportsBc6h3DSampling() {
     if (!impl_ || !impl_->vulkan.core_)
         return false;

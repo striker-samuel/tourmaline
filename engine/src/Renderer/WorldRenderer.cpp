@@ -17397,6 +17397,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const char* e = std::getenv("TOURMALINE_GPU_SCENE_VALIDATE");
         return e && std::strcmp(e, "1") == 0;
     }();
+    // Select once at module creation. A shader pack without the optional
+    // quad twins, or a device without fragment subgroup support, continues
+    // to use the same atlas with independent full-resolution receivers.
+    auto loadSceneLit = [this](const char* path, const char* quadPath, const char* name) {
+        if (m_context->SupportsFragmentQuadBallot()) {
+            try {
+                auto module = m_context->CreateShaderModule(tour::Read(quadPath), name);
+                if (!module.empty())
+                    return module;
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[GpuSceneRaster] %s unavailable: %s\n", quadPath, e.what());
+            }
+        }
+        return m_context->CreateShaderModule(tour::Read(path), name);
+    };
     // Production needs the same classifier and fused verdicts as validation.
     const bool visibilityRequested = m_headlessPins.gpuSceneVisibility;
     const bool productionRequested = m_headlessPins.gpuSceneVisibilityProd;
@@ -17410,8 +17425,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     tour::Read("content/shaders/gpu_scene_raster.vert.hlsl.spv"),
                     "gpuSceneRasterVS");
             if (m_gpuSceneRasterFsModule.empty())
-                m_gpuSceneRasterFsModule = m_context->CreateShaderModule(
-                    tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.spv"), "gpuSceneRasterLitFS");
+                m_gpuSceneRasterFsModule =
+                    loadSceneLit("content/shaders/gfxmesh_lit.frag.hlsl.spv",
+                                 "content/shaders/gfxmesh_lit.frag.hlsl.quad.spv",
+                                 "gpuSceneRasterLitFS");
             if (!m_gpuSceneRasterVsModule.empty() && !m_gpuSceneRasterFsModule.empty()) {
                 smvk::Shader vs{.module = m_gpuSceneRasterVsModule,
                                 .entryPoint = "mainVS",
@@ -17426,9 +17443,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // A missing permutation keeps the full shader.
                 if (m_gpuSceneRasterStdFsModule.empty()) {
                     try {
-                        m_gpuSceneRasterStdFsModule = m_context->CreateShaderModule(
-                            tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.gi0std.spv"),
-                            "gpuSceneRasterStdFS");
+                        m_gpuSceneRasterStdFsModule =
+                            loadSceneLit("content/shaders/gfxmesh_lit.frag.hlsl.gi0std.spv",
+                                         "content/shaders/gfxmesh_lit.frag.hlsl.gi0stdquad.spv",
+                                         "gpuSceneRasterStdFS");
                     } catch (const std::exception& e) {
                         std::fprintf(
                             stderr, "[GpuSceneRaster] standard shader unavailable: %s\n", e.what());
@@ -18509,8 +18527,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (m_gpuSceneGiFsModules[gi].empty()) {
                 const char* path = gi == 2u ? "content/shaders/gfxmesh_lit.frag.hlsl.gi2.spv"
                                             : "content/shaders/gfxmesh_lit.frag.hlsl.gi3.spv";
-                m_gpuSceneGiFsModules[gi] =
-                    m_context->CreateShaderModule(tour::Read(path), "GpuSceneGiFS");
+                const char* quadPath = gi == 2u
+                                           ? "content/shaders/gfxmesh_lit.frag.hlsl.gi2quad.spv"
+                                           : "content/shaders/gfxmesh_lit.frag.hlsl.gi3quad.spv";
+                m_gpuSceneGiFsModules[gi] = loadSceneLit(path, quadPath, "GpuSceneGiFS");
             }
             if (m_gpuSceneGiA2cFsModules[gi].empty()) {
                 const char* a2cPath = gi == 2u ? "content/shaders/gfxmesh_lit.frag.hlsl.gi2a2c.spv"

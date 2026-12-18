@@ -17,6 +17,11 @@ gfxmesh_lit.frag.hlsl|.sg6|SG_LM_LOBE_COUNT=6
 gfxmesh_lit.frag.hlsl|.sg9|SG_LM_LOBE_COUNT=9
 gfxmesh_lit.frag.hlsl|.sg12|SG_LM_LOBE_COUNT=12
 gfxmesh_lit.frag.hlsl|.gi0|GI_NONE=1
+# Optional GPU Scene atlas gather. Keep the ordinary variants subgroup-free.
+gfxmesh_lit.frag.hlsl|.quad|DDGI_QUAD=1
+gfxmesh_lit.frag.hlsl|.gi0stdquad|GI_NONE=1|MAT_STANDARD=1|DDGI_QUAD=1
+gfxmesh_lit.frag.hlsl|.gi2quad|GI_REGULAR=1|DDGI_QUAD=1
+gfxmesh_lit.frag.hlsl|.gi3quad|GI_VOLUMES=1|DDGI_QUAD=1
 gfxmesh_lit.frag.hlsl|.gi2|GI_REGULAR=1
 gfxmesh_lit.frag.hlsl|.gi3|GI_VOLUMES=1
 # Preserve MASK alpha-to-coverage on GI-enabled GPU Scene frames.

@@ -406,6 +406,8 @@ class ResourceManager {
     bool SupportsBc6h3DSampling();
     // Single-sample 2D storage image with hardware bilinear sampling.
     bool SupportsFilteredRgba32fStorage() const;
+    // Fragment-stage subgroup ballot and quad exchange, up to 128 lanes.
+    bool SupportsFragmentQuadBallot() const;
     // True when RGBA32F supports the full EVSM moment chain: 2x MSAA color
     // attachment + resolve, sampled + storage (async blur). When false the
     // app keeps the PCF depth path (EVSM silently unavailable).
