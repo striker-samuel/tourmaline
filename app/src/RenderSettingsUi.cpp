@@ -259,7 +259,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Lightmaps only",
                         "Probes only",
                         "Sky IBL only",
-                        "Dynamic probes (DDGI)",
+                        "DDGI (default)",
                         "Screen-space probes",
                     };
                     static const AmbientMode kGiSourceModes[8] = {
@@ -293,10 +293,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                                     ? "Live DDGI blends into baked DDGI"
                                                     : "Near DDGI blends into baked GI or sky");
                         else
-                            ImGui::TextDisabled("Far cascade blends into baked probes or sky");
-                        if (m_giVolumesLoaded)
+                            ImGui::TextDisabled("Live DDGI fades to sky IBL");
+                        if (ProbesWanted() && m_giVolumesLoaded)
                             ImGui::Checkbox("Baked far volumes", &m_giVolumesEnabled);
-                        if (m_regLoaded)
+                        if (ProbesWanted() && m_regLoaded)
                             ImGui::Checkbox("Baked far regular grids", &m_regEnabled);
                         ImGui::SliderFloat("DDGI strength", &m_ddgiStrength, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
@@ -566,6 +566,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // bare "GI intensity" collided with the baked-GI
                     // slider above (same Lighting section -> one ImGui
                     // ID hash, the second widget misbehaves).
+                    ImGui::BeginDisabled(m_ambientMode == AmbientMode::Ddgi);
                     ImGui::Checkbox("Diffuse screen-space GI (SSGI)", &m_ssgiDiffuseEnabled);
                     if (m_ssgiDiffuseEnabled) {
                         ImGui::SliderFloat(
@@ -592,6 +593,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 "Motion-reprojected accumulation with depth + normal rejection; "
                                 "falls back to the spatial-only path without motion vectors.");
                     }
+                    ImGui::EndDisabled();
                 }
 
                 // ---- Post Processing: exposure, tonemap, bloom, motion

@@ -257,15 +257,13 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 }
 
 // ---------------------------------------------------------------------------
-// Ambient / GI source selection (N cycles): exactly one active source set
-// for clean isolation — All is the production state, the rest isolate a
-// single GI contribution for bisection. The ambient is the only thing
-// this drives; the visible sky dome (K) and the direct sun / cascaded
-// shadows are unaffected (Off = direct light only).
+// Ambient / GI source selection (N cycles). This leaves the visible sky
+// dome, direct sun and cascaded shadows independent.
+//   Ddgi:       two live cascades fading to sky IBL (default).
 //   All:        baked lighting and sky for uncovered pixels.
 //               Probe scenes use near DDGI. SH9 is for distant terrain.
 //   Lightmaps:  baked 2D SG lightmaps ONLY (static draws)
-//   Probes:     baked 3D probes ONLY (regular grids + octree volume —
+//   Probes:     baked 3D probes ONLY (regular grids + convex volumes —
 //               the palette view splits grid vs volume per pixel)
 //   SkyIbl:     analytic sky IBL only (all baked sources disabled)
 //   Off:        no GI/ambient contribution at all (pure direct sun frame)
@@ -282,7 +280,7 @@ enum class AmbientMode : int {
     SkyIbl = 3,    // analytic sky IBL only
     Off = 4,       // direct light only
     Baked = 5,     // All minus the sky fallback (baked GI isolation)
-    Ddgi = 6,      // two live cascades with baked pages and ambient fallback
+    Ddgi = 6,      // live only, or baked DDGI on non-RT devices
     SsProbes = 7,  // screen-space probes (#410): a screen-tile surface irradiance
                    // cache with temporal accumulation — the diffuse ambient owner
 };
@@ -301,7 +299,7 @@ inline const char* AmbientModeName(AmbientMode m) {
     case AmbientMode::Baked:
         return "Baked (no sky fallback)";
     case AmbientMode::Ddgi:
-        return "Dynamic (DDGI)";
+        return "DDGI";
     case AmbientMode::SsProbes:
         return "Dynamic (screen-space probes)";
     }
@@ -337,8 +335,7 @@ static_assert(CappedEvsmTileResolution(256, 512) == 256);
 // touches the panel must render the unauthored default).
 // ---------------------------------------------------------------------------
 struct RenderQualityConfig {
-    int giMode = 0;                 // 0..6 — AmbientMode (All/Lightmaps/
-                                    // Probes/SkyIbl/Off/Baked/Ddgi; the N cycle)
+    int giMode = static_cast<int>(AmbientMode::Ddgi);
     float giIntensity = 1.0f;       // 0..2 baked-GI + sky-IBL ambient scale
     bool lightmapsEnabled = false;  // proxy lightmap branch (opt-in)
     bool regProbesEnabled = true;   // regular probe grids (dynamic-object GI)
@@ -2039,10 +2036,10 @@ class WorldRenderer : public IRenderer {
         // carry the baked ambient over the sky base (the legacy octree
         // underneath is RETIRED — deleted with the .sggi runtime; the
         // GI_VOLUMES shader handles the uncovered fade via the sky).
-        if (m_giVolumesLoaded && m_giVolumesEnabled && ProbesWanted()) {
+        if (GiVolumesActive()) {
             return GIVariant::Volumes;
         }
-        if (m_regLoaded && m_regEnabled && ProbesWanted()) {
+        if (RegActive()) {
             return GIVariant::Regular;
         }
         return GIVariant::None;
@@ -2189,7 +2186,7 @@ class WorldRenderer : public IRenderer {
                 m_giDebug = 1;
                 return;
             } else if (m_debugView == ViewMode::DdgiCascades)
-                m_debugView = ViewMode::DdgiBakedIrradiance;
+                m_debugView = BakedDdgiAvailable() ? ViewMode::DdgiBakedIrradiance : ViewMode::Lit;
             else if (m_debugView == ViewMode::DdgiBakedIrradiance)
                 m_debugView = ViewMode::DdgiBakedOnly;
             else if (m_debugView == ViewMode::DdgiBakedOnly)
@@ -2343,7 +2340,8 @@ class WorldRenderer : public IRenderer {
     // construction (plain member writes + the early-out setters), so
     // the per-panel-frame call is free.
     void PushRenderQuality(const RenderQualityConfig& q) {
-        m_ambientMode = static_cast<AmbientMode>(std::clamp(q.giMode, 0, 6));
+        m_ambientMode =
+            static_cast<AmbientMode>(std::clamp(q.giMode, 0, int(AmbientMode::SsProbes)));
         m_giIntensity = std::clamp(q.giIntensity, 0.0f, 2.0f);
         m_lmEnabled = q.lightmapsEnabled;
         m_regEnabled = q.regProbesEnabled;
@@ -4807,14 +4805,8 @@ class WorldRenderer : public IRenderer {
     uint32_t m_fpMaskGroupCountX = 0;
     // ---- Deferred shadows (tiled/zBin pipeline; H toggles) ----
     bool m_dsEnabled = true;
-    // ---- SG-GI baked probe volume (tools/gi_baker output, see
-    // smvk::gi + Engine/GI). Loaded once at scene init from the
-    // CLUSTER bake-payload channel (ReadBakeBytes: gi/<scene>.sggi,
-    // pak-embedded or editor-injected). N cycles the
-    // ambient source (All -> Lightmaps -> Probes -> SkyIbl -> Off ->
-    // Baked — see AmbientMode); R / F8 cycle the baked-GI debug
-    // views. ----
-    AmbientMode m_ambientMode = AmbientMode::All; // N cycles (production default)
+    // N cycles ambient sources. R / F8 inspect the selected source.
+    AmbientMode m_ambientMode = AmbientMode::Ddgi;
     // R / F8 GI debug view: 0 off, 1 flat irradiance, 2 source, 3 probe
     // distance, 4 visibility wSum, 5 raw SG, 6 redistribution D, 7 dilated
     // coverage (W_dilated).
@@ -4884,18 +4876,14 @@ class WorldRenderer : public IRenderer {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
                m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::SsProbes;
     }
-    // The last DDGI cascade is the resident, world-space baked field.
-    // Keep it available even when ray queries or the dynamic volume fail.
+    // Regular grids and convex SG volumes belong to the baked and mixed modes.
     bool ProbesWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
-               m_ambientMode == AmbientMode::Probes || m_ambientMode == AmbientMode::Ddgi;
+               m_ambientMode == AmbientMode::Probes;
     }
     bool LmWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
                m_ambientMode == AmbientMode::Lightmaps;
-    }
-    bool RegWanted() const {
-        return ProbesWanted();
     }
     // GiActive() — the legacy .sggi octree gate — is DELETED with the
     // loader (stage 3 of the octree retirement): frame.giEnabled is
@@ -4922,7 +4910,8 @@ class WorldRenderer : public IRenderer {
         return m_world ? m_world->ReadBakeBytes(vfsPath) : std::span<const uint8_t>{};
     }
     void CycleAmbientMode() {
-        m_ambientMode = static_cast<AmbientMode>((static_cast<int>(m_ambientMode) + 1) % 7);
+        constexpr int count = int(AmbientMode::SsProbes) + 1;
+        m_ambientMode = static_cast<AmbientMode>((int(m_ambientMode) + 1) % count);
     }
     // (LoadGiOctree — the legacy .sggi loader — is DELETED; see the
     // members' retirement note above the ambient gating.)
@@ -4948,7 +4937,7 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::BufferHandle> m_regObbsBuffer;
     uint64_t m_regObbsAddress = 0;
     bool RegActive() const {
-        return m_regLoaded && m_regEnabled;
+        return m_regLoaded && m_regEnabled && ProbesWanted();
     }
     void LoadGiRegularVolumes();
     // ---- GI volumes (Engine/GI/cubemap_volume.h; the probes-only
@@ -5115,7 +5104,7 @@ class WorldRenderer : public IRenderer {
         if (!DsActive())
             return true;
         return (DecalsActive() && m_decalFrameCount > 0) || ProbeTileListsWanted() ||
-               (m_giVolumesLoaded && m_giVolumesEnabled);
+               GiVolumesActive();
     }
     void LoadGiVolumes();
     // The transactional build core (LoadGiVolumes + the hot swap): the

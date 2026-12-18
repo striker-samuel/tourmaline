@@ -992,15 +992,16 @@ void RecordSsProbesBlur(smvk::CommandBuffer& cmd,
     cmd.Dispatch((f.w + 7u) / 8u, (f.h + 7u) / 8u, 1u);
 }
 } // namespace
-// Legacy TOURMALINE_GI overlap: 1/on -> All; 0/off demotes the baked
-// modes to SkyIbl. nullopt = the SPELLING is unknown (a no-op "already
+// Legacy TOURMALINE_GI overlap: 1/on -> All, 0/off demotes DDGI and
+// baked probes to SkyIbl. nullopt = the SPELLING is unknown (a no-op "already
 // correct" returns the current mode, NOT nullopt — the re-application
 // path must not warn on a valid pin that needs no change).
 static std::optional<AmbientMode> LegacyGiAmbientPin(std::string_view v, AmbientMode cur) {
     if (v == "1" || v == "on")
         return AmbientMode::All;
     if (v == "0" || v == "off") {
-        if (cur == AmbientMode::All || cur == AmbientMode::Probes || cur == AmbientMode::Baked)
+        if (cur == AmbientMode::All || cur == AmbientMode::Probes || cur == AmbientMode::Baked ||
+            cur == AmbientMode::Ddgi)
             return AmbientMode::SkyIbl;
         return cur; // already non-baked: keep (a VALID no-op, not unknown)
     }
@@ -1053,8 +1054,10 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
     // the scene's SH9 field is known. The baked pin suppresses tracing.
     if (pins.ddgiShadowLift)
         m_settings.SetDdgiShadowLift(*pins.ddgiShadowLift);
-    if (pins.ddgi.has_value() && *pins.ddgi == OnOffPin::On)
+    if (pins.ddgi == OnOffPin::On || pins.ddgiBakedOnly)
         m_ambientMode = AmbientMode::Ddgi;
+    else if (pins.ddgi == OnOffPin::Off && m_ambientMode == AmbientMode::Ddgi)
+        m_ambientMode = AmbientMode::All;
     // Bloom tuning pins (threshold is pre-exposure HDR, same units as
     // the ImGui sliders; intensity is the tonemap add scale). The
     // ImGui sliders stay live after.
@@ -3175,21 +3178,10 @@ bool WorldRenderer::onAttach() {
     // empty programs keep the legacy VS-only prepass).
     m_fpRenderer.ConfigureGbuffer(m_resources.gbufferProgram, m_resources.gbufferMaskedProgram);
 
-    // SG-GI baked probe volume: the legacy .sggi octree is DELETED
-    // (stage 3 of the octree retirement — tourmaline_octree_
-    // retirement_plan.md): no loader, no members, no state to reset —
-    // a scene rebind has nothing octree-shaped to resurrect. The
-    // frame's gi* block stays the zeroed legacy ABI; the ambient
-    // rides the convex GI volumes + the sky IBL.
-    std::cerr << "[GI] legacy .sggi octree: retired (deleted — convex"
-                 " GI volumes + sky IBL carry the ambient)\n";
-    // SG regular 3D probe volumes (DYNAMIC objects): artist OBB
-    // grids from tools/gi_baker --regular-out. Missing manifest is
-    // the normal state (no bake yet) - non-fatal.
+    // Keep baked assets available for inspection and runtime source changes.
     LoadGiRegularVolumes();
     // Convex GI volumes (dense probe grids in authored convex shapes,
-    // cooked by cubemap reprojection; GiBaker --cv-spec). Composited
-    // over the octree world field by priority at runtime. Missing
+    // cooked by cubemap reprojection with GiBaker --cv-spec). Missing
     // manifest is the normal state (no bake yet) - non-fatal.
     if (m_headlessPins.dayProbes.empty() ||
         !AdoptGiVolumeBlend({m_headlessPins.dayProbes}, {m_headlessPins.nightProbes}, 0.f)) {
@@ -6030,9 +6022,14 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
         ddgiParams.enabled = 1u;
         ddgiParams.crossFade = m_ddgiCrossFade;
     }
-    // Use visibility-aware pages throughout covered interiors. All keys
-    // are immutable, so a clock change only updates this per-flight slab.
-    if (DdgiRequested() && BakedDdgiAvailable()) {
+    // Live DDGI fades to sky even on a frame with no valid probes. Never switch
+    // owners on a transient TLAS miss. Only Automatic, explicit page requests,
+    // baked inspection and non-RT devices need the page table.
+    const bool usePages = m_ambientMode == AmbientMode::All || m_headlessPins.ddgiBakedOnly ||
+                          m_debugView == ViewMode::DdgiBakedIrradiance ||
+                          m_debugView == ViewMode::DdgiBakedOnly ||
+                          !m_context->SupportsRayQueries();
+    if (usePages && DdgiRequested() && BakedDdgiAvailable()) {
         if (m_ddgiBakedPages.front().header.Solar()) {
             const auto pair = CurrentSolarPair();
             ddgiParams.bakedKeys = uint32_t(pair.a) | (uint32_t(pair.b) << 8);
@@ -6979,8 +6976,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.lmPad_[0] = 0;
     data.lmPad_[1] = 0;
     // SG regular 3D probe volumes (dynamic draws inside artist OBBs).
-    // RegActive() gates the upload (loaded + UI toggle); the ambient
-    // mode additionally gates the enable flag (All/Probes only).
     if (RegActive()) {
         data.regObbs = m_regObbsAddress;
         const uint32_t n = std::min<uint32_t>(uint32_t(m_regVolumes.size()), 8u);
@@ -6988,7 +6983,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
             for (uint32_t t = 0; t < 7; ++t)
                 data.regLayers[v * 7u + t] = m_regVolumes[v].layerSlots[t];
         data.regCount = n;
-        data.regEnabled = RegWanted() ? 1u : 0u;
+        data.regEnabled = 1u;
     } else {
         data.regObbs = 0;
         for (uint32_t& slot : data.regLayers)
@@ -6996,12 +6991,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.regCount = 0u;
         data.regEnabled = 0u;
     }
-    // Convex GI volumes (probes-only pivot's confined-space path).
-    // GiVolumesActive() gates the upload (loaded + UI toggle + probes
-    // ambient mode); the volumes ride the same giIntensity scale as
-    // the octree. Buffers/slots publish whenever loaded so the
-    // shader flag and GPU contents can never disagree.
-    if (m_giVolumesLoaded && m_giVolumesEnabled) {
+    // The probe overlay can inspect loaded layers without activating GI shading.
+    const bool inspectProbes =
+        m_giShowProbes && m_giProbeColorMode != 2 && m_giVolumesLoaded && m_giVolumesEnabled;
+    if (GiVolumesActive() || inspectProbes) {
         data.giVolumes = m_giVolumesAddress;
         // The legacy [56] tables are RESERVED (§1.1): never indexed
         // again — the shader reads giVolumeLayerTable. Invalidated
@@ -7037,7 +7030,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
             data.giVolumeClassSlots[v] = m_giVolumes[v].classSlot;
         }
         data.giVolumeCount = n;
-        data.giVolumesEnabled = ProbesWanted() ? 1u : 0u;
+        data.giVolumesEnabled = GiVolumesActive() ? 1u : 0u;
     } else {
         data.giVolumes = 0;
         for (uint32_t& slot : data.giVolumeLayers)
@@ -7073,7 +7066,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.giVolumeCountB = 0u;
     data.giBlendEnabled = 0u;
     data.giBlendAlpha = 0.0f;
-    if (m_giBlendActive && !m_giVolumesB.empty()) {
+    if (GiVolumesActive() && m_giBlendActive && !m_giVolumesB.empty()) {
         data.giVolumesB = m_giVolumesAddressB;
         const uint32_t nB = std::min<uint32_t>(uint32_t(m_giVolumesB.size()), kGiVolumeMaxVolumes);
         for (uint32_t v = 0; v < nB; ++v) {
@@ -7099,7 +7092,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // make the shader walk every volume instead; the per-volume AABB
     // reject in SgCvWeight keeps that path correct.
     if (m_viewportResources.forwardPlus.Valid() && TileCullWillRun()) {
-        data.giVolumeTileMasks = m_viewportResources.forwardPlus.VolumeTileMasksAddress(*m_context);
+        // Fog lights also use these tile dimensions independently of volume GI.
+        if (GiVolumesActive())
+            data.giVolumeTileMasks =
+                m_viewportResources.forwardPlus.VolumeTileMasksAddress(*m_context);
         data.giVolumeTileCountX = m_viewportResources.forwardPlus.tileCountX;
         data.giVolumeTileSize = m_viewportResources.forwardPlus.desc.tileSize;
     }
@@ -17361,8 +17357,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
     // uniforms. The frame pointer stays null outside coverage, even with no reflections.
-    if (m_diffuseGrid && m_settings.DiffuseProbesEnabled() && m_passes.terrain &&
-        m_terrainEnabled && m_terrain.valid) {
+    if (m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid && m_settings.DiffuseProbesEnabled() &&
+        m_passes.terrain && m_terrainEnabled && m_terrain.valid) {
         SMVK_PROFILE_STREAM("DiffuseProbeGrid");
         if (m_diffuseGrid->Update(*m_cubemapField,
                                   m_cameraPositioner.cameraPosition_,
@@ -22301,8 +22297,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // diffuse SSGI chain gates off entirely - no receiver data).
     const bool ssrWantsGbuffer = m_passes.ssr && m_ssrEnabled && m_ssrIntensity > 0.0f;
     const bool aoWantsNormal = m_passes.ssao && m_aoMode != AoMode::None && m_ssaoIntensity > 0.0f;
-    const bool ssgiDiffuseWantsGbuffer =
-        m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled && m_ssgiDiffuseIntensity > 0.0f;
+    const bool ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi &&
+                                         m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled &&
+                                         m_ssgiDiffuseIntensity > 0.0f;
     // FlatDebugViewActive (not DebugVisualizationActive): the Ssgi*
     // views keep the lit path + this leg live — the diffuse chain
     // reads the G-buffer under them (see FlatDebugViewActive's
@@ -24542,8 +24539,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // under the Ssgi* debug views — they render through the
         // compose's debugView push; the flat-FS views kill it.
         const bool ssgiDiffuseWantsHzb =
-            m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled && m_ssgiDiffuseIntensity > 0.0f &&
-            !FlatDebugViewActive() && m_viewportResources.ssgiDiffuse.Valid() &&
+            ssgiDiffuseWantsGbuffer && !FlatDebugViewActive() &&
+            m_viewportResources.ssgiDiffuse.Valid() &&
             !m_viewportResources.renderDepth.logicalView.empty() &&
             m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
         // SPD path selection (hzb_spd.cs.hlsl — Phase 1 of the HZB

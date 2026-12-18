@@ -2,7 +2,16 @@
 
 ## Runtime
 
-Automatic GI adds one camera-following DDGI grid in scenes with diffuse
+The default GI source is **DDGI** (`TOURMALINE_AMBIENT=ddgi`). On ray-query
+devices, two camera-following cascades provide mesh lighting. The outer
+cascade fades to sky IBL. Missing or invalid live samples also use sky.
+This mode excludes lightmaps, regular grids, convex SG volumes, terrain
+SH9, diffuse SSGI, screen-space probes and baked DDGI pages from normal
+live shading. Reflection cubemaps remain independent. Loaded bakes
+stay available for inspection and source changes.
+
+Select **Automatic GI** (`TOURMALINE_AMBIENT=all`) for mixed lighting.
+It adds one camera-following DDGI grid in scenes with diffuse
 captures or matching DDGI pages. The default 16 × 8 × 16 grid has 1.5 m
 spacing. Its contribution fades out by about 10 m horizontally or 4 m
 vertically. Opaque and masked default-lit meshes use live irradiance
@@ -12,18 +21,23 @@ Only distant heightfield draws sample SH9.
 
 | `TOURMALINE_DDGI` | Behavior |
 | --- | --- |
-| Unset | Automatic GI uses the near grid in probe scenes. |
-| `0` | Disable the automatic DDGI layer for a comparison. |
-| `1` | Select full DDGI with fine and coarse cascades and baked pages at distance. |
+| Unset | Use the selected source. New sessions default to standalone DDGI. |
+| `0` | From the default, select Automatic GI with its near DDGI layer disabled. |
+| `1` | Select standalone DDGI with fine and coarse cascades. |
 | `baked` | Skip DDGI tracing and use matching pages throughout their coverage. |
+
+For comparisons, set one source selector. An explicit `TOURMALINE_AMBIENT`
+overrides the mode selected by `TOURMALINE_DDGI`. The legacy
+`TOURMALINE_GI=1` selects Automatic GI and `TOURMALINE_GI=0` demotes
+DDGI to sky IBL. Leave both unset for the default.
 
 Tracing and baking require hardware ray queries and a ready TLAS.
 A device without ray queries can sample matching baked pages and keeps
 the underlying ambient wherever no page applies. The baked-only pin
 does not disable ray queries for unrelated passes.
 
-The strength slider blends the existing diffuse ambient with the combined
-page and live field. Zero preserves the original ambient on both device
+The strength slider blends the underlying diffuse ambient with the
+selected DDGI field. Zero preserves the original ambient on both device
 paths. Raw irradiance and cascade debug views show coverage independently
 of strength, including on devices that can only sample published pages.
 

@@ -88,7 +88,7 @@ struct RunConfig {
     // are the independent neighbors). The chain defaults OFF, so
     // headless captures opt IN with =1.
     std::optional<OnOffPin> ssgi;
-    // Unset uses near DDGI in SH9 scenes. On selects both cascades.
+    // Default and On use standalone live DDGI. Off suppresses automatic near DDGI.
     // Baked forces page sampling without building a TLAS for DDGI.
     std::optional<OnOffPin> ddgi;
     bool ddgiBakedOnly = false;
@@ -197,7 +197,7 @@ struct RunConfig {
     int decalAutosplat = -1;
 
     // ---- GI / ambient ----
-    // ambient: all|baked|lightmaps|lm|probes|skyibl|ibl|off|none
+    // ambient: ddgi|dynamic|all|baked|lightmaps|lm|probes|skyibl|ibl|off|none|ssprobes
     std::optional<std::string> ambient;
     // giLegacy: 1|on|0|off overlap with ambient
     std::optional<std::string> gi;

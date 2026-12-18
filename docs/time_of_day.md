@@ -141,7 +141,9 @@ to 128–4096 m. Even the smallest automatic outer grid extends about
 radii appropriate for that scale. Small interior probes cannot light
 a landscape by enlarging the grid.
 
-Automatic GI uses live DDGI at close range. Inside a baked region it
+The default DDGI source uses two live cascades fading to sky IBL on
+ray-query devices. Select Automatic GI (`TOURMALINE_AMBIENT=all`) for
+distant terrain SH9 and near live DDGI. Inside a baked region this mode
 fades into visibility-aware pages. Devices without ray queries can use
 the pages directly. Solar DDGI shares its elevation keys, morning and
 evening selection and interpolation weight with solar cubemaps and SH9.

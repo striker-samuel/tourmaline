@@ -398,6 +398,35 @@ class DdgiContractTests(unittest.TestCase):
                     self.assertGreaterEqual(anchor - extent - bias, first)
                     self.assertLessEqual(anchor + extent + bias, first + count - 1)
 
+    def test_default_live_ddgi_excludes_competing_sources(self):
+        header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(
+            encoding="utf-8"
+        )
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertIn("int giMode = static_cast<int>(AmbientMode::Ddgi)", header)
+        self.assertIn("AmbientMode m_ambientMode = AmbientMode::Ddgi", header)
+        for selector in ("ProbesWanted", "LmWanted"):
+            body = header.split(f"bool {selector}() const", 1)[1].split("}", 1)[0]
+            self.assertNotIn("AmbientMode::Ddgi", body)
+            self.assertIn("AmbientMode::All", body)
+        for selector in ("GiVolumesActive", "RegActive"):
+            body = header.split(f"bool {selector}() const", 1)[1].split("}", 1)[0]
+            self.assertIn("ProbesWanted()", body)
+        self.assertIn("m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid", renderer)
+        self.assertIn("ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi", renderer)
+        self.assertIn("m_ambientMode != AmbientMode::SsProbes", renderer)
+
+    def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
+        gate = upload.split("const bool usePages =", 1)[1].split(";", 1)[0]
+        for condition in ("AmbientMode::All", "ddgiBakedOnly", "ViewMode::DdgiBakedIrradiance",
+                          "ViewMode::DdgiBakedOnly", "!m_context->SupportsRayQueries()"):
+            self.assertIn(condition, gate)
+        self.assertNotIn("dynamicReady", gate)
+        self.assertNotIn("AmbientMode::Ddgi", gate)
+        self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
+
     def test_baked_far_cascade_contract(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
@@ -409,7 +438,7 @@ class DdgiContractTests(unittest.TestCase):
         self.assertNotIn("ambient = pageAmbient;", lit)
         debug = sample.split("DdgiCascadeDebug DdgiSampleCascades(", 1)[1]
         self.assertLess(debug.index("d.bakedW = baked.valid;"), debug.index("return d;"))
-        # The baked pages are the far-cascade base the dynamic field fades into.
+        # Automatic GI still blends the live grid into available pages.
         self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
         self.assertIn("ddgiParams.bakedPageCount != 0u", lit)
 

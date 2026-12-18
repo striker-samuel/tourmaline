@@ -2850,7 +2850,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     const bool baked = m_viewports[liveVp].viewMode == ViewMode::Baked;
     m_wysiwyg->SetAmbientMode(
         baked ? tour::AmbientMode::Baked
-              : static_cast<tour::AmbientMode>(std::clamp(m_renderQuality.giMode, 0, 5)));
+              : static_cast<tour::AmbientMode>(
+                    std::clamp(m_renderQuality.giMode, 0, int(tour::AmbientMode::SsProbes))));
     m_wysiwyg->SetGiDebug(baked ? 1 : 0);
 #if defined(DS_DEBUG_VIZ)
     // The DS visualizers are implemented inside the same lit shader as

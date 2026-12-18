@@ -584,12 +584,13 @@ void EditorApp::DrawRenderSettingsPanel() {
         tour::RenderQualityConfig& q = m_renderQuality;
         ImGui::PushID("render_quality");
         ImGui::SeparatorText("Global illumination");
-        int gi = std::clamp(q.giMode, 0, 5);
+        int gi = std::clamp(q.giMode, 0, int(tour::AmbientMode::SsProbes));
         if (attr::Enum("GI mode",
                        &gi,
-                       "All (baked GI; sky fallback)\0Lightmaps only\0"
+                       "Automatic GI\0Lightmaps only\0"
                        "Probes only (grids + volume)\0Sky IBL only\0"
-                       "Off (direct only)\0Baked (no sky fallback)\0",
+                       "Off (direct only)\0Baked (no sky fallback)\0"
+                       "DDGI (default)\0Screen-space probes\0",
                        "The ambient source (the App's N cycle). Single-source "
                        "modes degrade at load when their bake is missing; "
                        "Baked isolates the baked field (uncovered pixels go "
@@ -814,6 +815,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                     q.contactShadowResolutionDivisor = (r == 0) ? 1 : 2;
             }
             ImGui::SeparatorText("Diffuse screen-space GI");
+            ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
             attr::Check("SSGI diffuse",
                         &q.ssgiDiffuseEnabled,
                         "One cosine-hemisphere bounce that "
@@ -864,6 +866,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                         "Temporal accumulation with depth + "
                         "normal rejection; falls back to spatial-only "
                         "without motion vectors");
+            ImGui::EndDisabled();
             ImGui::SeparatorText("SSR trace detail");
             {
                 int s = q.ssrSteps;
