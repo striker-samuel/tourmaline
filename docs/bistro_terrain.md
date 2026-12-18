@@ -36,8 +36,12 @@ When grass is enabled on ecotope terrain, the first ground pass for each
 of depth, G-buffer and main shading binds its grass pipeline. This moves
 pipeline creation into startup. Grass draws still require visible batches.
 
-With full heightfield shadows the demo uses four fixed sun cascades out to
-240 m of view depth. Mesh shadows fade over the last 30% of the final
+With full heightfield shadows the demo defaults to four 2048 by 2048 sun
+cascades out to 240 m of view depth. The 4096 by 4096 depth atlas uses
+48 MiB more at 32 bits per texel than the previous 2048 by 2048 atlas.
+The separate fog tile grows from 512 to 1024, adding another 3 MiB.
+Directional PCF pairs adjacent comparisons for a smooth five-texel filter
+with nine hardware samples. Mesh shadows fade over the last 30% of the final
 cascade. The ground and fog retain heightfield occlusion beyond that range.
 The heightfield contains terrain only, so it cannot cast distant building
 shadows. DDGI still uses depth statistics for probe spacing.

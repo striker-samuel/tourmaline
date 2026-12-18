@@ -6,6 +6,22 @@ This patch is independently written against Tourmaline's existing shader and ren
 
 Each irradiance record has 64 directional float4 values and one float4 storing the ray-origin offset for that history slot. History carries over when the lattice coordinate and offset match. New or moved probes trace immediately. A reset suppresses previous-history feedback. Both tracing and six-axis relocation use TLAS queries.
 
+## Live probe filtering
+
+The blend pass also publishes a full-precision RGBA32F texture for each
+live cascade on devices with filtered storage image support. Each probe
+occupies a 28 by 18 tile. The distance moments and irradiance have separate
+one-texel borders. Each edge mirrors the opposite coordinate and each corner
+wraps to the diagonally opposite bin. This gives hardware bilinear samples
+the same footprint as the manual octahedral taps. Texture interpolation can
+round differently from shader arithmetic.
+
+The graph orders compute writes before fragment reads. The two 16 by 8 by
+16 cascades use 31.5 MiB together, charged against their volume budgets.
+History, relocation offsets, trace feedback and baked page data remain in
+buffers. A zero atlas descriptor selects manual filtering, including when
+the device lacks linear filtering or a cache cannot be allocated.
+
 ## Ray-hit materials
 
 DDGI and screen-space probes use a compact material per TLAS instance. The

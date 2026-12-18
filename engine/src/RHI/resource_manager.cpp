@@ -460,15 +460,21 @@ bool ResourceManager::SupportsEvsm() {
                                                  &props);
     if (r != VK_SUCCESS)
         return false;
-    // The prefilter and every receiver sample the (blurred) moments with a
-    // LINEAR sampler: RGBA32F filterability is not guaranteed (uncommon on
-    // iGPUs) — without it the blur taps and the visibility reads are
-    // invalid, so fall back to PCF instead.
+    return SupportsFilteredRgba32fStorage();
+}
+bool ResourceManager::SupportsFilteredRgba32fStorage() const {
+    if (!impl_ || !impl_->vulkan.core_)
+        return false;
+    VkPhysicalDevice phys = smvk::GetVkPhysicalDevice();
+    if (phys == VK_NULL_HANDLE)
+        return false;
+    // Storage support alone does not guarantee a legal linear sampler.
     VkFormatProperties fp{};
     vkGetPhysicalDeviceFormatProperties(phys, VK_FORMAT_R32G32B32A32_SFLOAT, &fp);
-    if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) == 0)
-        return false;
-    return true;
+    constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (fp.optimalTilingFeatures & required) == required;
 }
 bool ResourceManager::SupportsBc6h3DSampling() {
     if (!impl_ || !impl_->vulkan.core_)

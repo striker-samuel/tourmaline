@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include <Engine/RHI/resource_manager.h>
@@ -39,6 +40,28 @@ struct Volume {
     struct History {
         Buffer irradiance, distance;
     };
+    // A cache of the current blend for fragment sampling. The trace
+    // and page bake still use the full-precision, double-buffered histories.
+    struct FilterAtlas {
+        Holder<ImageHandle> image;
+        Holder<ImageViewHandle> view;
+        Holder<BindlessImageHandle> bindless;
+        LogicalImageViewHandle logical{};
+        uint32_t indexPlusOne = 0;
+
+        void HintImage(RenderPass& pass, bool write) const {
+            if (!indexPlusOne)
+                return;
+            ImageSyncRequest req{};
+            req.barrierMasks.stageMask =
+                write ? PipelineStageBit_Compute : PipelineStageBit_Fragment;
+            req.barrierMasks.accessMask =
+                write ? AccessFlags::ShaderWrite : AccessFlags::ShaderRead;
+            req.layout = write ? ImageLayout::General : ImageLayout::ShaderReadOnlyOptimal;
+            pass.AddImageHint(logical, req);
+        }
+    };
+    FilterAtlas atlas;
     Grid grid{};
     Sizes sizes{};
     Buffer scratch;
@@ -124,8 +147,62 @@ struct Volume {
         return false;
     }
 
+    // Only the live cascades need hardware filtering. Budget the extra
+    // tiles against the same volume limit and leave the manual path intact
+    // on unsupported devices. Tile layout mirrors DDGI_TILE in HLSL.
+    void TryCreateFilterAtlas(ResourceManager& ctx, RenderGraph& rg, size_t byteBudget) {
+        if (!ready || atlas.indexPlusOne || !ctx.SupportsFilteredRgba32fStorage())
+            return;
+        constexpr uint32_t tileWidth = kDistanceResolution + kIrrResolution + 4;
+        constexpr uint32_t tileHeight = kDistanceResolution + 2;
+        const uint32_t width = grid.dims[0] * tileWidth;
+        const uint32_t height = grid.dims[1] * grid.dims[2] * tileHeight;
+        const uint64_t bytes = uint64_t(width) * height * 16;
+        Sizes checked{};
+        // Stay within Vulkan's guaranteed minimum 2D extent even on a
+        // custom grid. Only the normal cascade shapes use this cache.
+        if (width > 4096 || height > 4096 || bytes > byteBudget ||
+            !CalculateSizes(grid, byteBudget - size_t(bytes), checked))
+            return;
+        FilterAtlas next;
+        try {
+            ImageCreateInfo ci{};
+            ci.extent = {width, height, 1};
+            ci.format = Format::RGBA32_Float;
+            ci.usage = ImageUsage::Sampled | ImageUsage::Storage;
+            ci.mipLevels = ci.arrayLayers = 1;
+            ci.name = "DDGI filtered probes";
+            next.image = ctx.CreateImage(ci, nullptr);
+            if (next.image.empty())
+                return;
+            ImageViewCreateInfo vci{};
+            vci.viewType = ImageViewType::View2D;
+            vci.format = Format::Undefined;
+            vci.subresourceRange = {ImageAspect::Color, 0, 1, 0, 1};
+            vci.name = ci.name;
+            next.view = ctx.CreateImageView(next.image, vci);
+            if (next.view.empty())
+                return;
+            next.bindless = ctx.CreateBindlessImage(next.view, ImageLayout::ShaderReadOnlyOptimal);
+            if (next.bindless.empty())
+                return;
+            next.indexPlusOne = ctx.GetBindlessIndex(next.bindless) + 1u;
+            if (!next.indexPlusOne)
+                return;
+            next.logical = rg.AddExternalImageView(next.view, ci.format, ci.name);
+            if (next.logical.empty())
+                return;
+            atlas = std::move(next);
+        } catch (...) {
+            // Optional cache. Local holders release any partial allocation.
+        }
+    }
+
     void Destroy(RenderGraph& rg) {
         ready = false;
+        if (!atlas.logical.empty())
+            rg.FreeImageView(atlas.logical);
+        atlas = {};
         scratch.Destroy(rg);
         relocation.Destroy(rg);
         for (auto& h : history) {
@@ -284,6 +361,7 @@ struct Volume {
             Hint(pass, old.distance, false);
             Hint(pass, next.irradiance, true);
             Hint(pass, next.distance, true);
+            atlas.HintImage(pass, true);
             auto& f = rg.PassFrameData<Frame<BlendPush>>(pass);
             f.program = const_cast<ShaderProgram*>(&blendProgram);
             f.push = {scratch.address,
@@ -305,7 +383,7 @@ struct Volume {
                       updateIndex,
                       relocation.address,
                       grid.traceAll,
-                      0u};
+                      atlas.indexPlusOne};
             f.groupsX = (kDistanceBins + 63) / 64;
             f.groupsY = sizes.probes;
             pass.SetRecordFn(&Record<BlendPush>);
@@ -318,6 +396,7 @@ struct Volume {
             return;
         Hint(pass, history[publishedSlot].irradiance, false, true);
         Hint(pass, history[publishedSlot].distance, false, true);
+        atlas.HintImage(pass, false);
     }
 };
 

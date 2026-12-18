@@ -401,7 +401,9 @@ class ResourceManager {
     // capabilities are queried per image type), so the dense-GI path gates
     // on this instead of assuming.
     bool SupportsBc6h3DSampling();
-    // True when RG32F supports the full EVSM moment chain: 2x MSAA color
+    // Single-sample 2D storage image with hardware bilinear sampling.
+    bool SupportsFilteredRgba32fStorage() const;
+    // True when RGBA32F supports the full EVSM moment chain: 2x MSAA color
     // attachment + resolve, sampled + storage (async blur). When false the
     // app keeps the PCF depth path (EVSM silently unavailable).
     bool SupportsEvsm();

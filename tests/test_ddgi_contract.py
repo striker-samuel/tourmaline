@@ -18,6 +18,45 @@ def oct_tap(x, y, n):
 
 
 class DdgiContractTests(unittest.TestCase):
+    def test_filtered_probe_border_matches_manual_taps(self):
+        # Scatter each blend invocation to its interior and border cells.
+        # Compare with the independent manual gather, including diagonal taps.
+        for n in (8, 16):
+            cells = {}
+
+            def put(x, y):
+                self.assertNotIn((x, y), cells)
+                cells[x, y] = (i - 1, j - 1)
+
+            for i in range(1, n + 1):
+                for j in range(1, n + 1):
+                    put(i, j)
+                    bx = 0 if i == 1 else n + 1
+                    by = 0 if j == 1 else n + 1
+                    if i in (1, n):
+                        put(bx, n + 1 - j)
+                    if j in (1, n):
+                        put(n + 1 - i, by)
+                    if i in (1, n) and j in (1, n):
+                        put(n + 1 - bx, n + 1 - by)
+            for x in range(n + 2):
+                for y in range(n + 2):
+                    self.assertEqual(cells[x, y], oct_tap(x - 1, y - 1, n))
+
+    def test_filter_atlas_publication(self):
+        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        volume = (SHADERS.parent / "include/Engine/Rendergraph/ddgi.h").read_text(encoding="utf-8")
+        # Carry, invalidation and fresh history must all publish both fields.
+        self.assertEqual(blend.count("DdgiWriteMoments(probe, bin,"), 3)
+        self.assertEqual(blend.count("DdgiWriteIrr(probe, bin,"), 3)
+        self.assertIn("if (sp.atlasPlusOne == 0u)", blend)
+        self.assertIn("if (d.atlasPlusOne != 0u)", sample)
+        self.assertIn("atlas.HintImage(pass, true)", volume)
+        self.assertIn("atlas.HintImage(pass, false)", volume)
+        self.assertIn("!ctx.SupportsFilteredRgba32fStorage()", volume)
+        self.assertNotIn("params.volumes[v]", sample)
+
     def test_octahedral_seams_and_corners(self):
         for n in (8, 16):
             for i in range(n):

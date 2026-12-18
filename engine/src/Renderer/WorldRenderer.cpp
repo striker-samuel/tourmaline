@@ -752,6 +752,9 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     if (run.bistroTerrain && m_passes.terrain && m_terrainHfShadow >= 2) {
         m_sdsmEnabled = false;
         m_cascadeMaxDistance = 240.0f;
+        // A low sun magnifies individual shadow texels across the facades.
+        // Double linear density without shortening the mesh shadow range.
+        m_cascadeResolution = 2048;
         m_shadowFadeFraction = 0.3f;
     }
     // Point the FPS camera at the curated default spawn (Camera keeps
@@ -5860,7 +5863,8 @@ void WorldRenderer::RebuildDdgiVolumes() {
         grid.relocate = m_ddgiRelocate ? 1u : 0u;
 
         smvk::ddgi::Volume vol{};
-        if (!vol.Create(*m_context, *m_rendergraph, grid, size_t(128u) << 20, ddgiBackend)) {
+        constexpr size_t volumeBudget = size_t(128u) << 20;
+        if (!vol.Create(*m_context, *m_rendergraph, grid, volumeBudget, ddgiBackend)) {
             std::cerr << "[DDGI] cascade " << c << " failed to create - DDGI disabled\n";
             for (auto& v : m_ddgiVolumes)
                 v.Destroy(*m_rendergraph);
@@ -5868,7 +5872,9 @@ void WorldRenderer::RebuildDdgiVolumes() {
             m_ddgiVolumeDescs.clear();
             return;
         }
+        vol.TryCreateFilterAtlas(*m_context, *m_rendergraph, volumeBudget);
         smvk::ddgi::VolumeDesc desc{};
+        desc.atlasPlusOne = vol.atlas.indexPlusOne;
         for (int s = 0; s < 2; ++s) {
             desc.irradiance[s] = vol.history[s].irradiance.address;
             desc.distance[s] = vol.history[s].distance.address;
@@ -17058,11 +17064,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 .entryPoint = "mainPS",
                                 .stage = smvk::ShaderStage::Fragment};
                 m_gpuSceneRasterProgram = {.shaders = {vs, fs}, .shaderCount = 2};
-                // Optional stock twin. A missing permutation keeps the full shader.
+                // Bound only for sceneGiVariant == None on the indexed path.
+                // Its VS publishes no lightmap UV/chunk. The gi0 twin still
+                // evaluates both live DDGI and baked DDGI pages.
+                // A missing permutation keeps the full shader.
                 if (m_gpuSceneRasterStdFsModule.empty()) {
                     try {
                         m_gpuSceneRasterStdFsModule = m_context->CreateShaderModule(
-                            tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.std.spv"),
+                            tour::Read("content/shaders/gfxmesh_lit.frag.hlsl.gi0std.spv"),
                             "gpuSceneRasterStdFS");
                     } catch (const std::exception& e) {
                         std::fprintf(

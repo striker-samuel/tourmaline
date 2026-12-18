@@ -23,9 +23,48 @@ struct DdgiBlendPush {
     uint updateIndex;
     GPU_PTR_READ(DdgiRelocationBuffer) relocation;
     uint traceAll; // 1 = re-trace every probe (skip the copy-history path)
-    uint pad;
+    uint atlasPlusOne;
 };
 GPU_PUSH(DdgiBlendPush, sp);
+
+[[vk::binding(2, 0)]]
+RWTexture2D<float4> ddgiImages[];
+
+// Each thread owns its bin and all its copies. The inverse of DdgiOctTap
+// reflects the other axis at edges and both axes at corners. No workgroup
+// needs to read a neighbor's output, including across 64-thread groups.
+void DdgiPublishBin(uint probe, uint bin, uint res, uint shift, float4 value)
+{
+    if (sp.atlasPlusOne == 0u)
+        return;
+
+    const uint image = sp.atlasPlusOne - 1u;
+    const uint2 tile = uint2(probe % sp.dimX, probe / sp.dimX) * DDGI_TILE + uint2(shift, 0);
+    const uint2 p = uint2(bin % res, bin / res) + 1u;
+    ddgiImages[image][tile + p] = value;
+    const bool edgeX = p.x == 1u || p.x == res;
+    const bool edgeY = p.y == 1u || p.y == res;
+    const uint2 mirror = res + 1u - p;
+    const uint2 border = uint2(p.x == 1u ? 0u : res + 1u, p.y == 1u ? 0u : res + 1u);
+    if (edgeX)
+        ddgiImages[image][tile + uint2(border.x, mirror.y)] = value;
+    if (edgeY)
+        ddgiImages[image][tile + uint2(mirror.x, border.y)] = value;
+    if (edgeX && edgeY)
+        ddgiImages[image][tile + (res + 1u - border)] = value;
+}
+
+void DdgiWriteIrr(uint probe, uint bin, float4 value)
+{
+    sp.newIrr.Get().values[probe * DDGI_IRR_STRIDE + bin] = value;
+    DdgiPublishBin(probe, bin, DDGI_IRR_RES, DDGI_DIST_RES + 2u, value);
+}
+
+void DdgiWriteMoments(uint probe, uint bin, float2 value)
+{
+    sp.newDistance.Get().values[probe * DDGI_DIST_RES * DDGI_DIST_RES + bin] = value;
+    DdgiPublishBin(probe, bin, DDGI_DIST_RES, 0u, float4(value, 0.0f, 0.0f));
+}
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
@@ -44,9 +83,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         sameOrigin = DdgiSameOrigin(offset, DdgiHistoryOffset(sp.oldIrr, oldProbe));
 
     const bool writeIrr = bin < DDGI_IRR_BINS;
-    const uint index = probe * DDGI_IRR_STRIDE + bin;
     const uint oldIndex = oldProbe * DDGI_IRR_STRIDE + bin;
-    const uint distIndex = probe * DDGI_DIST_RES * DDGI_DIST_RES + bin;
     const uint oldDistIndex = oldProbe * DDGI_DIST_RES * DDGI_DIST_RES + bin;
     // Publish exactly the ray origin associated with this history slot.
     if (bin == 0u)
@@ -55,8 +92,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // Keep the trace and blend skip conditions identical.
     if (sameOrigin && sp.traceAll == 0u && !DdgiProbeTraced(probe, sp.updateIndex)) {
         if (writeIrr)
-            sp.newIrr.Get().values[index] = sp.oldIrr.Get().values[oldIndex];
-        sp.newDistance.Get().values[distIndex] = sp.oldDistance.Get().values[oldDistIndex];
+            DdgiWriteIrr(probe, bin, sp.oldIrr.Get().values[oldIndex]);
+        DdgiWriteMoments(probe, bin, sp.oldDistance.Get().values[oldDistIndex]);
         return;
     }
 
@@ -103,12 +140,12 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         float2 moments = 0.0f;
         if (keep)
             moments = sp.oldDistance.Get().values[oldDistIndex];
-        sp.newDistance.Get().values[distIndex] = moments;
+        DdgiWriteMoments(probe, bin, moments);
         if (writeIrr) {
             float4 irr = 0.0f;
             if (keep)
                 irr = sp.oldIrr.Get().values[oldIndex];
-            sp.newIrr.Get().values[index] = irr;
+            DdgiWriteIrr(probe, bin, irr);
         }
         return;
     }
@@ -124,7 +161,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         moments = sp.oldDistance.Get().values[oldDistIndex];
     }
     moments.y = max(moments.y, moments.x * moments.x);
-    sp.newDistance.Get().values[distIndex] = moments;
+    DdgiWriteMoments(probe, bin, moments);
 
     if (writeIrr) {
         // Cosine-weighted average times pi is irradiance, not radiance.
@@ -137,6 +174,6 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             E = sumCos > 1e-8f ? lerp(E, old, h) : old;
         }
         // Scrolled-in or relocated probes publish their own fresh measurements.
-        sp.newIrr.Get().values[index] = float4(E, 1.0f);
+        DdgiWriteIrr(probe, bin, float4(E, 1.0f));
     }
 }

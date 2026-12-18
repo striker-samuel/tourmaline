@@ -4,6 +4,8 @@
 
 static const uint DDGI_IRR_RES = 8;
 static const uint DDGI_DIST_RES = 16;
+// Side-by-side octahedra with a one-texel folded border around each.
+static const uint2 DDGI_TILE = uint2(DDGI_DIST_RES + DDGI_IRR_RES + 4, DDGI_DIST_RES + 2);
 static const uint DDGI_CASCADE_COUNT = 2;
 static const uint DDGI_MAX_BAKED_PAGES = 512;
 // Each history record ends with the offset used to trace that probe.
@@ -54,7 +56,7 @@ struct DdgiVolumeDesc {
     float originX, originY, originZ;
     float spacing;
     uint dimX, dimY, dimZ;
-    uint pad;
+    uint atlasPlusOne;
 };
 struct DdgiVolumeDescBuffer { DdgiVolumeDesc values[1]; };
 // The lit shader's DDGI sampling params (mirror of smvk::ddgi::DdgiParams,

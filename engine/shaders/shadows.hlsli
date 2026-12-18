@@ -202,6 +202,35 @@ float GetOrientedBias(float3 faceNormal,
     return -baseBiasNDC * (0.3f + 0.7f * slope) * facing;
 }
 
+// Smooth directional silhouettes with a separable [1 4 6 4 1] filter.
+// At fractional phase f the six texel weights are 1-f, 4-3f, 6-2f,
+// 4+2f, 1+3f, f. Pair adjacent comparisons in the linear sampler so
+// the whole filter still costs nine taps. Clamp each pair to this tile.
+float CascadePCF(uint samplerId, float2 uv, float depth, uint shadowIdx,
+                 float2 texel, float2 lo, float2 hi)
+{
+    const float2 g = uv / texel - 0.5f;
+    const float2 f = frac(g);
+    const float2 center = floor(g) + 0.5f;
+    const float2 w[3] = {5.0f - 4.0f * f, float2(10.0f, 10.0f), 1.0f + 4.0f * f};
+    const float2 p[3] = {
+        (center - 2.0f + (4.0f - 3.0f * f) / w[0]) * texel,
+        (center + (4.0f + 2.0f * f) * 0.1f) * texel,
+        (center + 2.0f + f / w[2]) * texel
+    };
+    float sum = 0.0f;
+    [unroll]
+    for (int y = 0; y < 3; ++y) {
+        [unroll]
+        for (int x = 0; x < 3; ++x) {
+            const float2 tap = clamp(float2(p[x].x, p[y].y), lo, hi);
+            sum += w[x].x * w[y].y * textures[shadowIdx].SampleCmpLevelZero(
+                comparisonSamplers[samplerId], tap, depth);
+        }
+    }
+    return sum * (1.0f / 256.0f);
+}
+
 // Samples one cascade tile; valid=false when the (normal-biased) receiver
 // falls outside the cascade light frustum so the caller can fall through
 // to the next cascade instead of popping to unshadowed.
@@ -271,20 +300,12 @@ float SampleCascadeTile(
             cb.Get().dir.cascades[cascadeIndex].bias);
 
     valid = true;
-    return PCFShadowAtlas(
-    comparisonSamplerId,
-    uvAtlas,
-    receiverDepth,
-    idx,
-    // ONE PHYSICAL ATLAS TEXEL: invShadowSize is tile-local (1/tileExtent,
-    // BuildDirectionalLight) while PCFShadowAtlas walks WHOLE-ATLAS UV,
-    // so the tile texel must be scaled by uvScale (tileExtent/atlasExtent)
-    // — the unscaled form stepped the kernel 1/uvScale.x atlas texels per
-    // tap (2x too far in the 2x2 CSM atlas).
-    cb.Get().dir.cascades[cascadeIndex].invShadowSize *
-    cb.Get().dir.cascades[cascadeIndex].uvScale,
-    cb.Get().dir.cascades[cascadeIndex].uvClampMin,
-    cb.Get().dir.cascades[cascadeIndex].uvClampMax);
+    // invShadowSize is tile-local. Convert to one physical atlas texel.
+    return CascadePCF(comparisonSamplerId, uvAtlas, receiverDepth, idx,
+        cb.Get().dir.cascades[cascadeIndex].invShadowSize *
+        cb.Get().dir.cascades[cascadeIndex].uvScale,
+        cb.Get().dir.cascades[cascadeIndex].uvClampMin,
+        cb.Get().dir.cascades[cascadeIndex].uvClampMax);
 }
 
 // BDA discipline (profiler follow-up): this used to take FrameUniforms

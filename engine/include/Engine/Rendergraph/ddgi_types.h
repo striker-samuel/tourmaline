@@ -8,7 +8,7 @@
 
 namespace smvk::ddgi {
 
-// Initial fixed-grid implementation. Flat buffers avoid octahedral atlas borders.
+// History and baked pages use unpadded directional bins.
 inline constexpr uint32_t kIrrResolution = 8;
 inline constexpr uint32_t kDistanceResolution = 16;
 inline constexpr uint32_t kIrrBins = kIrrResolution * kIrrResolution;
@@ -27,6 +27,7 @@ inline constexpr uint32_t kDdgiMaxBakedPages = 512;
 // Fine (near): fixed dense spacing. Coarse (far): spacing distance-fitted
 // (SDSM-style slow hysteresis) so its volume reaches the estimated far depth.
 inline constexpr uint32_t kDdgiCascadeCount = 2;
+static_assert(kDdgiCascadeCount == 2, "Update the constant-index DDGI cascade reads in HLSL");
 inline constexpr uint32_t kDdgiFineDims[3] = {16, 8, 16};
 inline constexpr uint32_t kDdgiCoarseDims[3] = {16, 8, 16};
 inline constexpr float kDdgiFineSpacing = 1.5f;
@@ -50,8 +51,9 @@ struct alignas(16) VolumeDesc {
     float origin[3] = {};        // grid min corner
     float spacing = 0.0f;        // probe spacing (m)
     uint32_t dims[3] = {};       // probe grid dims
-    uint32_t pad = 0;
+    uint32_t atlasPlusOne = 0;   // zero keeps the buffer path for baked pages and fallback
 };
+static_assert(offsetof(VolumeDesc, atlasPlusOne) == 60);
 static_assert(sizeof(VolumeDesc) == 64 && offsetof(VolumeDesc, dims) == 48);
 
 // The lit shader's DDGI sampling params — a small per-view slab (the
@@ -202,8 +204,9 @@ struct BlendPush {
     uint32_t updateIndex = 0; // rotating-subset phase (incremental trace match)
     uint64_t relocation = 0;
     uint32_t traceAll = 0; // 1 = re-trace every probe (skip the copy-history path)
-    uint32_t pad = 0;
+    uint32_t atlasPlusOne = 0;
 };
+static_assert(offsetof(BlendPush, atlasPlusOne) == 100);
 // TLAS-based probe relocation (no SDF dependency): the shader casts six axis
 // rays and pushes a probe buried in geometry toward its largest open gap.
 struct RelocatePush {
