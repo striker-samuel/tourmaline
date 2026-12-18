@@ -271,7 +271,12 @@ python tools/perf_harness.py bench --scenario bistro-terrain-40km-flight --exe o
 To trace a slow crossing, repeat the flight with
 `--env TOURMALINE_HITCH_LOG=17`. The threshold is in milliseconds.
 `HostHitch` separates the frame fence, swapchain image acquisition and
-presentation. The first swapchain now uses the requested present mode.
+presentation. The `present` interval includes the upload flush, submission
+and presentation. The nested `queuePresent` time isolates the Vulkan
+presentation call. `HitchLog` reports renderer diagnostic output taking
+over 1 ms separately from the render tail. For long flights, use a
+threshold above the normal frame time to limit synchronous log writes.
+The first swapchain uses the requested present mode.
 To investigate early stalls, compare a visible run against a separate
 diagnostic run with `TOURMALINE_BENCH_HIDDEN=1`. A long fence wait and a
 large `retiredGap` with normal GPU duration point to a gap between GPU

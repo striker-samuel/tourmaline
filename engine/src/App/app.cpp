@@ -325,12 +325,14 @@ void tour::App::DrawFrame() {
         if (total > m_hitchLogMs) {
             // The fence protects a reused flight. Its last completed GPU
             // timing is older than the CPU frame we just submitted.
+            // "present" includes upload flush and submission. "queuePresent"
+            // isolates the presentation call within that interval.
             const auto flags = window ? SDL_GetWindowFlags(window) : 0;
             std::fprintf(
                 stderr,
                 "[HostHitch] f%llu %.2fms acquire %.2f drain %.2f elements %.2f present %.2f "
                 "fence %.2f readback %.2f image %.2f retiredGpu %.2f focused %d occluded %d "
-                "retiredGap %.2f\n",
+                "retiredGap %.2f queuePresent %.2f\n",
                 (unsigned long long)(m_inputTapeFrame + 1),
                 total,
                 m_lastAcquireWaitMs,
@@ -343,7 +345,8 @@ void tour::App::DrawFrame() {
                 timings.retiredGpuMs,
                 (flags & SDL_WINDOW_INPUT_FOCUS) != 0,
                 (flags & SDL_WINDOW_OCCLUDED) != 0,
-                timings.retiredGapMs);
+                timings.retiredGapMs,
+                m_swapchain->GetPresentWaitMs());
         }
     }
     // Nsight Graphics SDK: procedural capture/trace trigger, polled once per

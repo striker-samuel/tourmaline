@@ -26905,8 +26905,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // a hitch line names its phase without opening the Optick
     // capture.
     if (hitchBudgetMs > 0.0) {
-        const double frameMs =
-            std::chrono::duration<double, std::milli>(bench_clk::now() - rfT0).count();
+        // The output sink can block. End every renderer phase before writing
+        // diagnostics so a slow log never looks like a slow render tail.
+        const auto frameEnd = bench_clk::now();
+        const double frameMs = std::chrono::duration<double, std::milli>(frameEnd - rfT0).count();
         if (frameMs > hitchBudgetMs) {
             const size_t pipelines = m_rendergraph->PipelineCacheCount();
             std::fprintf(stderr,
@@ -26935,7 +26937,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const double readMs = msd(rfT3 - rfT2).count();
                 const double uiMs = msd(rfT4 - rfT3).count();
                 const double execMs = msd(rfT5 - rfT4).count();
-                const double tailMs = msd(bench_clk::now() - rfT5).count();
+                const double tailMs = msd(frameEnd - rfT5).count();
                 const glm::vec3 cp = m_cameraPositioner.cameraPosition_;
                 std::fprintf(
                     stderr,
@@ -26974,6 +26976,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     tour::TransientAllocator().Committed() / 1024);
             }
             std::fflush(stderr);
+            const double logMs =
+                std::chrono::duration<double, std::milli>(bench_clk::now() - frameEnd).count();
+            if (logMs > 1.0)
+                std::fprintf(stderr,
+                             "[HitchLog] f%llu diagnostics %.2fms\n",
+                             (unsigned long long)m_frameCounter,
+                             logMs);
         }
         sHitchLastPipelines = m_rendergraph->PipelineCacheCount();
     }
