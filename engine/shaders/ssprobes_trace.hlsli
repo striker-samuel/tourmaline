@@ -23,11 +23,11 @@ float3 SsDerivative(Texture2D depthTex, int2 p, int2 axis, float d, float3 centr
     return side * (SsUnproject(invVP, p + side * axis, invExtent, tap) - centre);
 }
 
-// Stratify both the hemisphere and the per-tile phase. Hash the update
+// Stratify the outward hemisphere in solid angle. Hash the update
 // number too, so a four-frame cadence cannot lock onto a single rotation.
 float3 SsDirection(float3 n, float2 phase, uint ray, uint count) {
     const float u = (float(ray) + phase.x) / float(count);
     const float phi = 2.0f * DDGI_PI * frac(float(ray) * 0.61803398875f + phase.y);
     const float3 t = normalize(cross(abs(n.y) < 0.99f ? float3(0,1,0) : float3(1,0,0), n));
-    return n * sqrt(u) + sqrt(1.0f - u) * (t * cos(phi) + cross(n, t) * sin(phi));
+    return n * u + sqrt(max(0.0f, 1.0f - u * u)) * (t * cos(phi) + cross(n, t) * sin(phi));
 }

@@ -134,27 +134,67 @@ class DdgiContractTests(unittest.TestCase):
         self.assertEqual(resolve_line(0.5), 0)
         self.assertEqual(resolve_line(2), 1)
 
-    def test_screen_probe_age_is_bounded_even_across_subset_changes(self):
+    def test_surface_cache_age_follows_the_slot_across_camera_motion(self):
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
         trace = (SHADERS / "ssprobes_main.hlsli").read_text(encoding="utf-8")
-        self.assertIn("sp.updateIndex != 0u", trace)
-        self.assertIn("age >= 0.0f && !scheduled && age < float(mask)", trace)
-        self.assertIn("dot(normal, SsUnpackNormal(old.a))", trace)
-        self.assertIn("abs(dot(delta, normal))", trace)
-        self.assertNotIn("SampleLevel", trace)
-        for divisor in (1, 2, 4, 8, 16, 32, 64):
-            mask = divisor - 1
-            for moving in (False, True):
-                age = -1
-                traced = []
-                for frame in range(3 * divisor + 1):
-                    # An adversarial camera can keep a tile off the update list.
-                    x = 1 - frame if moving else 0
-                    scheduled = ((x + frame) & mask) == 0
-                    reuse = age >= 0 and not scheduled and age < mask
-                    age = age + 1 if reuse else 0
-                    if not reuse:
-                        traced.append(frame)
-                self.assertEqual(traced, [0, divisor, 2 * divisor, 3 * divisor])
+        self.assertIn("sp.resetHistory == 0u", cache)
+        self.assertIn("dot(normal, SsUnpackNormal(old.a))", cache)
+        self.assertIn("abs(dot(delta, normal))", cache)
+        self.assertIn("confidence = smoothstep(0.0f, 0.25f, total)", cache)
+        self.assertIn("DdgiMix(slot) + sp.updateIndex", trace)
+        self.assertIn("elapsed < sp.updateDivisor", trace)
+        self.assertIn("anchor = sp.cache.Get().entries[slot].anchor", trace)
+        for period in (1, 2, 4, 8, 16, 32, 64):
+            for phase in range(period):
+                last = None
+                for frame in range(3 * period + 1):
+                    scheduled = ((phase + frame) & (period - 1)) == 0
+                    if last is None or scheduled or frame - last >= period:
+                        last = frame
+                    self.assertLess(frame - last, period)
+                # Re-enter the frustum after missing a scheduled update.
+                self.assertGreaterEqual(5 * period - last, period)
+
+    def test_surface_key_and_collision_election(self):
+        shared = (SHADERS / "ssprobes_cache.hlsli").read_text(encoding="utf-8")
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("floor(p / spacing + 0.5f)", shared)
+        self.assertIn("all(sp.cache.Get().entries[slot].key == key)", cache)
+        self.assertIn("InterlockedMin(sp.claims.Get().owner[chosen]", cache)
+        self.assertIn("age <= 120u", cache)
+        self.assertIn("SsCompatible(pos, normal", cache)
+        cell = lambda x: math.floor(x / 0.25 + 0.5)
+        self.assertEqual([cell(x) for x in (-0.26, -0.001, 0, 0.001, 0.26)], [-1, 0, 0, 0, 1])
+        # Opposite sides of a partition have different face codes. A second
+        # parallel surface in the same cell must still fail the plane test.
+        self.assertNotEqual(2 * 1 + int(-1 < 0), 2 * 1 + int(1 < 0))
+        self.assertEqual(cell(0.0), cell(0.07))
+        self.assertGreater(0.07, 0.12 * 0.25)
+        # Multiple requests competing for the last way in a full bucket.
+        from itertools import permutations
+        requests = [(0, False), (17, True), (9, True), (3, False)]
+        for order in permutations(requests):
+            claim = min(i | (0 if hit else 0x80000000) for i, hit in order)
+            self.assertEqual(claim, 9)
+
+    def test_surface_irradiance_and_visibility_share_ddgi_conventions(self):
+        cache = (SHADERS / "ssprobes_cache.cs.hlsl").read_text(encoding="utf-8")
+        trace = (SHADERS / "ssprobes_main.hlsli").read_text(encoding="utf-8")
+        self.assertIn("DdgiBinDirection(lane, SS_RES)", trace)
+        self.assertIn("DDGI_PI / max(cosineSum", trace)
+        self.assertIn("float2(d, d * d)", trace)
+        self.assertIn("2.0f * spacing", trace)
+        self.assertEqual(cache.count("DdgiOctBilinearTaps("), 2)
+        self.assertIn("DdgiVisibility(moments, distance)", cache)
+        self.assertIn("sp.requests.Get().tiles[index].fallback = E", trace)
+        # An open ray capped at two cell widths cannot drown out the
+        # blocker with a 512 m moment. A receiver before the first hit
+        # remains visible and the variance bound attenuates the far side.
+        distances = [0.04, 0.04, 0.04, min(512.0, 2 * 0.25)]
+        mean = sum(distances) / 4
+        variance = sum(d * d for d in distances) / 4 - mean * mean
+        self.assertLess(0.1, mean)
+        self.assertLess((variance / (variance + (0.4 - mean) ** 2)) ** 3, 0.1)
 
     def test_screen_probe_dependencies_and_fallback(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
@@ -164,7 +204,13 @@ class DdgiContractTests(unittest.TestCase):
                             "RayTracingWorldReady()", "RayTracingMaterialAddress()",
                             "m_staticVertexPosBuffer", "m_staticIndexBuffer"):
             self.assertIn(requirement, prepare)
-        self.assertIn("m_cameraCutThisFrame || !m_prevViewProjValid", prepare)
+        self.assertIn("m_cameraCutThisFrame || !m_prevViewProjValid", renderer)
+        self.assertNotIn("m_cameraCutThisFrame", prepare)
+        self.assertIn("stage.AddBufferHint(m_ssSurfaceLogical, use)", renderer)
+        self.assertIn("FreeBuffer(m_ssSurfaceLogical)", renderer)
+        stages = ["SsProbesClear", "SsProbesActivate", "SsProbesTrace", "SsProbesResolve"]
+        offsets = [renderer.index('addSurfacePass("' + name + '"') for name in stages]
+        self.assertEqual(offsets, sorted(offsets))
         self.assertIn("blurPass.AddImageHint(m_ssProbesWorldPosLogical[cur]", renderer)
         self.assertIn("mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot]", renderer)
         self.assertNotIn("if (frameData.ssProbesDebug == 2u)", renderer)

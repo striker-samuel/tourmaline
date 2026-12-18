@@ -930,11 +930,19 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
 
 // ---- Screen-adaptive screen-space probes (#410) pass plumbing (mirrors ddgi.h) ----
 namespace {
+// Mirror ssprobes_cache.hlsli (scalar BDA layout). Fixed storage is
+// independent of the world bounds, including the 40 km terrain.
+constexpr uint32_t kSsSurfaceSlots = 32768u;
+constexpr uint64_t kSsDirectoryBytes = kSsSurfaceSlots * (48u + 16u * (16u + 8u));
+constexpr uint64_t kSsClaimsBytes = kSsSurfaceSlots * sizeof(uint32_t);
+constexpr uint64_t kSsRequestStride = 32u;
+static_assert((kSsSurfaceSlots & (kSsSurfaceSlots - 1u)) == 0 && kSsSurfaceSlots % 2048u == 0);
 struct SsProbesPush {
     uint64_t frameUniforms = 0;
     uint64_t rayMaterials = 0;
     uint64_t positions = 0;
     uint64_t indices = 0;
+    uint64_t cache = 0, requests = 0, claims = 0;
     uint32_t depthTextureIndex = 0;
     uint32_t prevImageIndex = 0;    // history[writeSlot ^ 1] (sampled read)
     uint32_t outImageIndex = 0;     // history[writeSlot] (storage write)
@@ -945,9 +953,10 @@ struct SsProbesPush {
     float invDepthW = 0, invDepthH = 0;
     uint32_t bounces = 0, updateIndex = 0, updateDivisor = 0;
     float indirectScale = 1.0f, sunScale = 1.0f;
+    uint32_t phase = 0, slotMask = kSsSurfaceSlots - 1u, resetHistory = 0, pad = 0;
 };
-static_assert(sizeof(SsProbesPush) == 88 && offsetof(SsProbesPush, depthTextureIndex) == 32 &&
-              offsetof(SsProbesPush, sunScale) == 84);
+static_assert(sizeof(SsProbesPush) == 128 && offsetof(SsProbesPush, depthTextureIndex) == 56 &&
+              offsetof(SsProbesPush, phase) == 112);
 struct SsProbesFrame {
     smvk::ShaderProgram* program = nullptr;
     SsProbesPush push{};
@@ -959,7 +968,7 @@ void RecordSsProbes(smvk::CommandBuffer& cmd,
     const auto& f = fc.rg->FrameData().Get<SsProbesFrame>(pd.frameSlot);
     cmd.BindComputePipeline(*f.program);
     cmd.PushConstants(0, sizeof(SsProbesPush), &f.push, smvk::ShaderStage::Compute);
-    cmd.Dispatch(f.w, f.h, 1u); // one ray group per probe
+    cmd.Dispatch(f.w, f.h, 1u);
 }
 struct SsProbesBlurPush {
     uint64_t frameUniforms = 0;
@@ -3591,6 +3600,8 @@ void WorldRenderer::onDetach() {
     m_ddgiReset = true;
     m_ddgiProbesDirty = true;
     ReleaseScreenSpaceProbeImages();
+    m_ssSurfaceProgram = smvk::ShaderProgram();
+    m_ssSurfaceModule = {};
     m_ssProbesProgram = smvk::ShaderProgram();
     m_ssProbesModule = {};
     m_ssProbesBlurProgram = smvk::ShaderProgram();
@@ -6392,6 +6403,10 @@ static constexpr smvk::PipelineStage kFrameUploadStages =
                         smvk::PipelineStageBit_Compute);
 
 void WorldRenderer::ReleaseScreenSpaceProbeImages() {
+    if (!m_ssSurfaceLogical.empty())
+        m_rendergraph->FreeBuffer(m_ssSurfaceLogical);
+    m_ssSurfaceLogical = {};
+    m_ssSurfaceCache = {};
     for (uint32_t slot = 0; slot < 2; ++slot) {
         if (!m_ssProbesLogical[slot].empty())
             m_rendergraph->FreeImageView(m_ssProbesLogical[slot]);
@@ -6432,14 +6447,18 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
         m_ssProbesUpdateIndex = 0;
         return;
     }
-    if (m_cameraCutThisFrame || !m_prevViewProjValid)
-        m_ssProbesUpdateIndex = 0;
-
     const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
     const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
     if (m_ssProbesImage[0].empty() || m_ssProbesTileCountX != tileGridX ||
         m_ssProbesTileCountY != tileGridY) {
         ReleaseScreenSpaceProbeImages();
+        const uint64_t bytes =
+            kSsDirectoryBytes + kSsClaimsBytes + kSsRequestStride * tileGridX * tileGridY;
+        m_ssSurfaceCache =
+            m_context->CreateBuffer(bytes, smvk::BufferType_Storage, "ssSurfaceCache");
+        if (!m_ssSurfaceCache.empty())
+            m_ssSurfaceLogical =
+                m_rendergraph->AddExternalBuffer(m_ssSurfaceCache, "ssSurfaceCache");
         for (uint32_t slot = 0; slot < 2; ++slot) {
             smvk::ImageCreateInfo ci{};
             ci.extent = {tileGridX, tileGridY, 1};
@@ -6534,6 +6553,16 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
         m_ssProbesTileCountX = tileGridX;
         m_ssProbesTileCountY = tileGridY;
     }
+    if (m_ssSurfaceModule.empty()) {
+        m_ssSurfaceModule = m_context->CreateShaderModule(
+            tour::Read("content/shaders/ssprobes_cache.cs.hlsl.spv"), "ssSurfaceCache");
+        if (!m_ssSurfaceModule.empty()) {
+            smvk::Shader s{.module = m_ssSurfaceModule,
+                           .entryPoint = "mainCS",
+                           .stage = smvk::ShaderStage::Compute};
+            m_ssSurfaceProgram = {.shaders = {s}, .shaderCount = 1};
+        }
+    }
     if (m_ssProbesModule.empty()) {
         m_ssProbesModule = {};
         m_ssProbesProgram = smvk::ShaderProgram();
@@ -6556,8 +6585,10 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
             m_ssProbesBlurProgram = {.shaders = {s}, .shaderCount = 1};
         }
     }
-    const bool ready = !m_ssProbesImage[0].empty() && !m_ssProbesImage[1].empty() &&
-                       m_ssProbesImageIndex[0] != UINT32_MAX &&
+    const bool ready = !m_ssSurfaceCache.empty() && !m_ssSurfaceLogical.empty() &&
+                       m_context->GetBufferDeviceAddress(m_ssSurfaceCache) != 0 &&
+                       m_ssSurfaceProgram.shaderCount != 0 && !m_ssProbesImage[0].empty() &&
+                       !m_ssProbesImage[1].empty() && m_ssProbesImageIndex[0] != UINT32_MAX &&
                        m_ssProbesImageIndex[1] != UINT32_MAX && !m_ssProbesLogical[0].empty() &&
                        !m_ssProbesLogical[1].empty() && !m_ssProbesWorldPos[0].empty() &&
                        !m_ssProbesWorldPos[1].empty() && m_ssProbesWorldPosIndex[0] != UINT32_MAX &&
@@ -6571,9 +6602,9 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
         return;
     }
     if (m_ssProbesUpdateIndex == 0)
-        std::cerr << "[SsProbes] " << tileGridX << "x" << tileGridY << ", 32 rays per update, "
-                  << m_headlessPins.ddgiBounces << " continuations, cadence 1/"
-                  << m_ssProbesUpdateDivisor << "\n";
+        std::cerr << "[SsProbes] " << kSsSurfaceSlots << " world slots, " << tileGridX << "x"
+                  << tileGridY << ", 32 rays per update, " << m_headlessPins.ddgiBounces
+                  << " continuations, cadence 1/" << m_ssProbesUpdateDivisor << "\n";
     data.ssProbesEnabled = 1u;
     data.ssProbesImageIndex = m_ssProbesBlurIndex;
     data.ssProbesTileGrid = tileGridX | (tileGridY << 16);
@@ -23494,15 +23525,63 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_ddgiReset = true;
     UploadDdgiParams(fb.frameIndex, ddgiRecorded);
 
-    // Trace into the slot published in this flight's frame uniforms.
+    // Resolve the world cache into the grid published in this flight's frame uniforms.
     const uint32_t ssProbesSlot = m_ssProbesWriteSlot;
     if (frameData.ssProbesEnabled) {
         const uint32_t tileGridX = m_ssProbesTileCountX;
         const uint32_t tileGridY = m_ssProbesTileCountY;
         const uint32_t cur = ssProbesSlot;
         const uint32_t prev = cur ^ 1u;
-        auto& pass = m_rendergraph->AddComputePass("SsProbesTrace");
-        const uint32_t depthIndex = m_viewportResources.renderDepth.bindlessIndex;
+        SsProbesPush push{};
+        push.frameUniforms = frameUniformsAddress;
+        push.rayMaterials = m_context->RayTracingMaterialAddress();
+        push.positions =
+            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
+        push.indices =
+            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
+        push.cache = m_context->GetBufferDeviceAddress(m_ssSurfaceCache);
+        push.claims = push.cache + kSsDirectoryBytes;
+        push.requests = push.claims + kSsClaimsBytes;
+        push.depthTextureIndex = m_viewportResources.renderDepth.bindlessIndex;
+        push.prevImageIndex = m_ssProbesImageIndex[prev];
+        push.outImageIndex = m_ssProbesImageIndex[cur];
+        push.prevWorldPosIndex = m_ssProbesWorldPosIndex[prev];
+        push.outWorldPosIndex = m_ssProbesWorldPosIndex[cur];
+        push.outWidth = tileGridX;
+        push.outHeight = tileGridY;
+        push.invDepthW = 1.0f / float(std::max(1u, renderExtent.width));
+        push.invDepthH = 1.0f / float(std::max(1u, renderExtent.height));
+        push.bounces = m_headlessPins.ddgiBounces;
+        push.indirectScale = m_ddgiIndirectScale;
+        push.sunScale = m_ddgiSunScale;
+        push.updateIndex = m_ssProbesUpdateIndex++;
+        push.updateDivisor = m_ssProbesUpdateDivisor;
+        // A cut discards only screen-space history. Previously seen world
+        // anchors remain useful on a return to the same part of the map.
+        push.resetHistory = push.updateIndex == 0u || m_cameraCutThisFrame || !m_prevViewProjValid;
+        const uint32_t gx = (tileGridX + 7u) / 8u;
+        const uint32_t gy = (tileGridY + 7u) / 8u;
+        const auto addSurfacePass = [&](const char* name,
+                                        uint32_t phase,
+                                        uint32_t x,
+                                        uint32_t y,
+                                        smvk::ShaderProgram& program) -> smvk::RenderPass& {
+            auto& stage = m_rendergraph->AddComputePass(name);
+            smvk::BufferSyncRequest use{};
+            use.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            use.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            if (phase != 3u)
+                use.barrierMasks.accessMask |= smvk::AccessFlags::ShaderWrite;
+            stage.AddBufferHint(m_ssSurfaceLogical, use);
+            push.phase = phase;
+            m_rendergraph->PassFrameData<SsProbesFrame>(stage) = {&program, push, x, y};
+            stage.SetRecordFn(&RecordSsProbes);
+            return stage;
+        };
+        // Publish claims before tracing and finish all directional bins
+        // before any thread samples the neighbouring cells.
+        addSurfacePass("SsProbesClear", 0u, 32u, kSsSurfaceSlots / 2048u, m_ssSurfaceProgram);
+        auto& activate = addSurfacePass("SsProbesActivate", 1u, gx, gy, m_ssSurfaceProgram);
         {
             // The opaque depth, read as a sampled texture from compute
             // (the contact-shadow/SSRClassify shape).
@@ -23510,8 +23589,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
             depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
             depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
-            pass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
+            activate.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
         }
+        addSurfacePass("SsProbesTrace", 2u, tileGridX, tileGridY, m_ssProbesProgram);
+        auto& pass = addSurfacePass("SsProbesResolve", 3u, gx, gy, m_ssSurfaceProgram);
         {
             // Previous history: sampled read (the EMA feedback source).
             // Kept in General so the ping-pong read/write needs no
@@ -23547,30 +23628,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             writePosReq.layout = smvk::ImageLayout::General;
             pass.AddImageHint(m_ssProbesWorldPosLogical[cur], writePosReq);
         }
-        SsProbesPush push{};
-        push.frameUniforms = frameUniformsAddress;
-        push.rayMaterials = m_context->RayTracingMaterialAddress();
-        push.positions =
-            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
-        push.indices =
-            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
-        push.depthTextureIndex = depthIndex;
-        push.prevImageIndex = m_ssProbesImageIndex[prev];
-        push.outImageIndex = m_ssProbesImageIndex[cur];
-        push.prevWorldPosIndex = m_ssProbesWorldPosIndex[prev];
-        push.outWorldPosIndex = m_ssProbesWorldPosIndex[cur];
-        push.outWidth = tileGridX;
-        push.outHeight = tileGridY;
-        push.invDepthW = 1.0f / float(std::max(1u, renderExtent.width));
-        push.invDepthH = 1.0f / float(std::max(1u, renderExtent.height));
-        push.bounces = m_headlessPins.ddgiBounces;
-        push.indirectScale = m_ddgiIndirectScale;
-        push.sunScale = m_ddgiSunScale;
-        push.updateIndex = m_ssProbesUpdateIndex++;
-        push.updateDivisor = m_ssProbesUpdateDivisor;
-        SsProbesFrame frame{&m_ssProbesProgram, push, tileGridX, tileGridY};
-        m_rendergraph->PassFrameData<SsProbesFrame>(pass) = frame;
-        pass.SetRecordFn(&RecordSsProbes);
         m_ssProbesWriteSlot = cur ^ 1u;
 
         // Spatial resolve reads both freshly written surface records.

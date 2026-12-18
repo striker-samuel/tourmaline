@@ -1,152 +1,109 @@
 // SPDX-License-Identifier: MIT
-#include "ssprobes_trace.hlsli"
-#include "ssprobes_common.hlsli"
+#include "ssprobes_cache.hlsli"
 
-[[vk::binding(2, 0)]]
-RWTexture2D<float4> ssProbesStorage[];
-
-struct SsProbesPush {
-    GPU_PTR_READ(FrameUniforms) frameUniforms;
-    GPU_PTR_READ(RayMaterialBuffer) rayMaterials;
-    GPU_PTR_READ(GpuPositions) positions;
-    GPU_PTR_READ(GpuIndices) indices;
-    uint depthTextureIndex;
-    uint prevImageIndex;
-    uint outImageIndex;
-    uint prevWorldPosIndex;
-    uint outWorldPosIndex;
-    uint outWidth;
-    uint outHeight;
-    float invDepthW;
-    float invDepthH;
-    uint bounces;
-    uint updateIndex;
-    uint updateDivisor;
-    float indirectScale;
-    float sunScale;
-};
-GPU_PUSH(SsProbesPush, sp);
-
-// One group per tile. The first lane validates history, then independent
-// lanes trace paths. No hardware subgroup size or wave operations required.
+// One group per activation. Requests sharing a compatible anchor reuse the
+// elected group's result. A hash collision can cost one transient trace but
+// can never replace a visible hit or borrow another surface's radiance.
 static const uint SS_RAYS = 32;
-groupshared uint traceTile;
-groupshared float3 tracePos, traceNormal, oldE;
-groupshared float blend;
-groupshared float3 rayResults[SS_RAYS];
-
-void SsPrepare(uint2 tile, FrameUniforms frame) {
-    traceTile = 0u;
-    const float2 grid = float2(sp.outWidth, sp.outHeight);
-    const float2 invExtent = float2(sp.invDepthW, sp.invDepthH);
-    // Match the exact pixel whose depth we load, including partial tiles.
-    const int2 p = int2((float2(tile) + 0.5f) / grid / invExtent);
-    Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
-    const float d = depthTex.Load(int3(p, 0)).r;
-    if (DofIsBackgroundOrGarbage(d)) {
-        ssProbesStorage[sp.outImageIndex][tile] = 0.0f;
-        ssProbesStorage[sp.outWorldPosIndex][tile] = float4(0, 0, 0, -1);
-        return;
-    }
-
-    const float3 pos = SsUnproject(frame.invViewProj, p, invExtent, d);
-    const float3 dx = SsDerivative(depthTex, p, int2(1,0), d, pos, invExtent, frame.invViewProj);
-    const float3 dy = SsDerivative(depthTex, p, int2(0,1), d, pos, invExtent, frame.invViewProj);
-    const float3 eye = frame.cameraPos - pos;
-    float3 normal = cross(dx, dy);
-    const float n2 = dot(normal, normal);
-    normal = n2 > 1e-20f ? normal * rsqrt(n2) : normalize(eye);
-    if (dot(normal, eye) < 0.0f)
-        normal = -normal;
-
-    // Integer loads keep age, normal and irradiance from the same surface.
-    // Never read uninitialized history after a resize, camera cut or mode switch.
-    float3 history = 0.0f;
-    float age = -1.0f;
-    const float4 prev = mul(frame.prevViewProj, float4(pos, 1.0f));
-    if (sp.updateIndex != 0u && prev.w > 1e-6f) {
-        const float2 uv = prev.xy / prev.w * 0.5f + 0.5f;
-        if (all(uv >= 0.0f) && all(uv < 1.0f)) {
-            const float2 g = uv * grid - 0.5f;
-            const float step = SsFootprint(prev.w, frame.proj[1][1], grid.y);
-            float total = 0.0f;
-            float best = 0.0f;
-            [unroll] for (int i = 0; i < 4; ++i) {
-                const int2 offset = int2(i & 1, i >> 1);
-                const int2 t = int2(floor(g)) + offset;
-                if (any(t < 0) || any(t >= int2(grid)))
-                    continue;
-                const int3 coord = int3(t, 0);
-                const float4 old = textures[NonUniformResourceIndex(sp.prevImageIndex)].Load(coord);
-                const float4 surface = textures[NonUniformResourceIndex(sp.prevWorldPosIndex)].Load(coord);
-                const float3 delta = surface.xyz - pos;
-                if (old.w > 0.0f && surface.w >= 0.0f && all(isfinite(old)) &&
-                    dot(normal, SsUnpackNormal(old.a)) > 0.85f &&
-                    dot(delta, delta) < 4.0f * step * step &&
-                    abs(dot(delta, normal)) < 0.005f + 0.15f * step) {
-                    const float2 f = lerp(1.0f - frac(g), frac(g), float2(offset));
-                    const float w = f.x * f.y;
-                    history += old.rgb * w;
-                    total += w;
-                    // Age is a counter. Carry it from the strongest match.
-                    if (w > best) {
-                        best = w;
-                        age = surface.w;
-                    }
-                }
-            }
-            if (total >= 0.25f)
-                history /= total;
-            else {
-                history = 0.0f;
-                age = -1.0f;
-            }
-        }
-    }
-
-    // New surfaces get real rays immediately. Cap age even if reprojection
-    // moves a carried probe between rotating subsets every frame.
-    const uint mask = sp.updateDivisor - 1u;
-    const bool scheduled = ((tile.x + 3u * tile.y + sp.updateIndex) & mask) == 0u;
-    if (age >= 0.0f && !scheduled && age < float(mask)) {
-        ssProbesStorage[sp.outImageIndex][tile] = float4(history, SsPackNormal(normal));
-        ssProbesStorage[sp.outWorldPosIndex][tile] = float4(pos, age + 1.0f);
-        return;
-    }
-    traceTile = 1u;
-    tracePos = pos;
-    traceNormal = normal;
-    oldE = history;
-    blend = age < 0.0f ? 1.0f : 0.20f;
-}
+groupshared float3 directions[SS_RAYS];
+groupshared float3 radiances[SS_RAYS];
+groupshared float distances[SS_RAYS];
 
 [numthreads(SS_RAYS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint2 tile = group.xy;
-    const FrameUniforms frame = sp.frameUniforms.Get();
-    if (lane == 0u)
-        SsPrepare(tile, frame);
-    GroupMemoryBarrierWithGroupSync();
-    if (traceTile == 0u)
+    const uint index = group.y * sp.outWidth + group.x;
+    const SsRequest request = sp.requests.Get().tiles[index];
+    if (request.normal == 0u)
         return;
 
-    const uint seed = DdgiMix(tile.x + tile.y * sp.outWidth) ^ DdgiMix(sp.updateIndex);
+    const FrameUniforms frame = sp.frameUniforms.Get();
+    const uint slot = request.slot & sp.slotMask;
+    const uint claim = sp.claims.Get().owner[slot];
+    const uint owner = claim & 0x7fffffffu;
+    const bool resident = (claim & 0x80000000u) == 0u;
+    const float3 normal = SsUnpackNormal(float(request.normal));
+    const int4 key = SsKey(request.pos, normal, frame.cameraPos);
+    const float spacing = SsSpacing(key);
+    const bool store = owner == index;
+    if (!store) {
+        const SsRequest chosen = sp.requests.Get().tiles[owner];
+        const float3 other = SsUnpackNormal(float(chosen.normal));
+        // A losing miss can share the winner's new anchor only if the
+        // planes agree. Two parallel surfaces can occupy the same cell.
+        const bool sameResident = (request.slot & 0x80000000u) != 0u;
+        if (sameResident || (!resident && all(SsKey(chosen.pos, other, frame.cameraPos) == key) &&
+            SsCompatible(request.pos, normal, chosen.pos, chosen.normal, spacing)))
+            return;
+    }
+
+    // Retain the first actual surface hit. Snapping to a cell centre can
+    // put the ray origin behind a wall. Moving it with the tile swims.
+    const bool reuse = store && resident;
+    float3 anchor = request.pos;
+    uint code = request.normal;
+    uint samples = 0u;
+    if (reuse) {
+        const uint elapsed = sp.updateIndex - sp.cache.Get().entries[slot].traced;
+        const uint mask = sp.updateDivisor - 1u;
+        const bool scheduled = ((DdgiMix(slot) + sp.updateIndex) & mask) == 0u;
+        if (lane == 0u)
+            sp.cache.Get().entries[slot].seen = sp.updateIndex;
+        if (!scheduled && elapsed < sp.updateDivisor)
+            return;
+        anchor = sp.cache.Get().entries[slot].anchor;
+        code = sp.cache.Get().entries[slot].normal;
+        if (elapsed <= max(16u, sp.updateDivisor))
+            samples = sp.cache.Get().entries[slot].updates;
+    }
+    const float3 n = SsUnpackNormal(float(code));
+    const uint seed = SsHash(key) ^ DdgiMix(sp.updateIndex);
     const float2 phase = float2(DdgiMix(seed) >> 8, DdgiMix(~seed) >> 8) / 16777216.0f;
-    const float3 dir = SsDirection(traceNormal, phase, lane, SS_RAYS);
+    const float3 dir = SsDirection(n, phase, lane, SS_RAYS);
     const DdgiRay path = TraceProbePath(frame, sp.rayMaterials, sp.positions, sp.indices,
-        tracePos + traceNormal * 0.004f, dir, 512.0f, DdgiMix(seed + lane),
+        anchor + n * 0.004f, dir, 512.0f, DdgiMix(seed + lane),
         sp.bounces, sp.indirectScale, sp.sunScale);
-    rayResults[lane] = path.radiance;
+    directions[lane] = dir;
+    radiances[lane] = all(isfinite(path.radiance)) ? max(path.radiance, 0.0f) : 0.0f;
+    // Visibility is local to the interpolation stencil. Including a 512 m
+    // miss in these moments would wash out blockers a few cm away.
+    distances[lane] = clamp(path.distance, 0.0f, 2.0f * spacing);
     GroupMemoryBarrierWithGroupSync();
 
+    if (lane >= (store ? SS_BINS : 1u))
+        return;
+    const float3 axis = store ? DdgiBinDirection(lane, SS_RES) : n;
+    float3 sum = 0.0f;
+    float2 moments = 0.0f;
+    float cosineSum = 0.0f;
+    float weightSum = 0.0f;
+    [loop] for (uint r = 0; r < SS_RAYS; ++r) {
+        const float cosine = saturate(dot(axis, directions[r]));
+        sum += radiances[r] * cosine;
+        cosineSum += cosine;
+        const float w = pow(cosine, 16.0f);
+        const float d = distances[r];
+        moments += w * float2(d, d * d);
+        weightSum += w;
+    }
+    float3 E = sum * (DDGI_PI / max(cosineSum, 1e-6f));
+    if (!store) {
+        sp.requests.Get().tiles[index].fallback = E;
+        return;
+    }
+    moments /= max(weightSum, 1e-8f);
+    if (samples > 0u) {
+        const float alpha = max(0.20f, rcp(float(samples + 1u)));
+        E = lerp(sp.cache.Get().entries[slot].irradiance[lane].rgb, E, alpha);
+        moments = lerp(sp.cache.Get().entries[slot].moments[lane], moments, alpha);
+    }
+    sp.cache.Get().entries[slot].irradiance[lane] = float4(E, 1.0f);
+    sp.cache.Get().entries[slot].moments[lane] = moments;
     if (lane == 0u) {
-        float3 sum = 0.0f;
-        [unroll] for (uint r = 0u; r < SS_RAYS; ++r)
-            sum += rayResults[r];
-        // Cosine sampling cancels cos(theta). Main consumes irradiance E.
-        const float3 estimate = sum * (DDGI_PI / float(SS_RAYS));
-        const float3 E = all(isfinite(estimate)) ? lerp(oldE, estimate, blend) : oldE;
-        ssProbesStorage[sp.outImageIndex][tile] = float4(E, SsPackNormal(traceNormal));
-        ssProbesStorage[sp.outWorldPosIndex][tile] = float4(tracePos, 0.0f);
+        sp.cache.Get().entries[slot].key = key;
+        sp.cache.Get().entries[slot].anchor = anchor;
+        sp.cache.Get().entries[slot].normal = code;
+        sp.cache.Get().entries[slot].seen = sp.updateIndex;
+        sp.cache.Get().entries[slot].traced = sp.updateIndex;
+        sp.cache.Get().entries[slot].updates = min(samples + 1u, 32u);
     }
 }

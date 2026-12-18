@@ -75,7 +75,7 @@ float3 DdgiCosineDirection(float3 n, uint seed) {
 }
 
 // World-space and screen-space probes use the same material, visibility
-// and bounce estimator. Only DDGI stores the primary distance and flags.
+// and bounce estimator. Both use primary hit distance for visibility.
 DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayMaterials,
                        GPU_PTR_READ(GpuPositions) positions, GPU_PTR_READ(GpuIndices) indices,
                        float3 origin, float3 direction, float maxDistance, uint seed,

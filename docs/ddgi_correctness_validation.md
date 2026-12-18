@@ -51,15 +51,15 @@ across the whole surface and cannot reproduce spatial detail within it.
 The transport fingerprint changed to `ddgi-transport-v2`. Rebake old pages
 before comparing live and baked lighting. The page format is unchanged.
 
-## Screen-space probes
+## Screen-space probes with a sparse world-space surface cache
 
 Select **Dynamic (screen-space probes)** in the ambient menu or set
-`TOURMALINE_AMBIENT=ssprobes`. This mode places probes on visible opaque
-surfaces using the depth prepass. Rays can hit geometry outside the view
-through the same acceleration structure as DDGI. The probe count depends
-on render resolution and tile size. Baked volume dimensions have no effect
-on this grid. The renderer keeps analytic sky lighting available when
-ray queries, depth or a matching surface sample are missing.
+`TOURMALINE_AMBIENT=ssprobes`. The depth prepass activates world-space
+surface probes. The tile grid controls activation density. Rays intersect
+the same triangle acceleration structure as DDGI, including geometry
+outside the view. Baked volume dimensions have no effect on cache size.
+The renderer keeps analytic sky lighting available when ray queries,
+depth or a matching surface sample are missing.
 
 | Setting | Meaning |
 | --- | --- |
@@ -69,18 +69,39 @@ ray queries, depth or a matching surface sample are missing.
 | `TOURMALINE_DDGI_BOUNCES` | Diffuse continuations after the first hit, 0 to 6, default 3 |
 | `TOURMALINE_DDGI_SHADOW_LIFT` | Shared shadow response after filtering, 0 to 1, default 0.65 |
 
-At 3840 × 2160 output and 0.75 render scale, the default grid is
-90 × 51. Five RGBA32F images occupy about 359 KiB before alignment.
-Each refreshed probe traces 32 cosine-weighted paths with a 512 m ray
-limit. Hits contribute emission and shadowed sunlight. Misses sample
-the sky. The path uses the compact material approximation described above.
-Local analytic lights still contribute through direct shading.
+At 3840 × 2160 output and 0.75 render scale the default 90 × 51 grid
+issues up to 4,590 requests. A fixed directory holds 32,768 slots
+of 432 bytes each (13.5 MiB). The ownership words, requests and five
+RGBA32F screen images bring the total to about 14.1 MiB before alignment.
 
-The trace reprojects four previous samples and rejects incompatible position
-or normal data. The strongest match supplies the age. Newly visible surfaces
-trace immediately. The first frame
-after a camera cut, grid change or large sun jump also refreshes all visible
-probes. These frames can exceed the usual one-in-four tracing workload.
+1. Clear the per-frame ownership words. A new grid, re-enabling the mode,
+   a renderer restart or a large sun jump also invalidates the directory.
+2. Activate a cell at each visible tile centre. Cells start at 25 cm,
+   doubling at 64 m, 128 m and each subsequent doubling of distance. Each bucket
+   has eight slots. Match the complete signed coordinates, scale, oriented
+   face, normal and surface plane. Prefer empty slots, then the least
+   recently seen. An atomic minimum gives a visible resident priority
+   over an eviction and breaks ties by tile index.
+3. Trace the winning surface from its first actual depth hit, keeping
+   that point fixed. Compatible requests share the result. A conflicting
+   surface can trace a transient estimate without overwriting the winner.
+   The update schedule follows the world slot. Each refresh traces 32
+   uniform solid-angle paths over the outward hemisphere, with a 512 m
+   ray limit. The DDGI path handles material color, emission, shadowed
+   sunlight, diffuse continuations and sky misses. Local analytic lights
+   still contribute through direct shading.
+4. Integrate a 4 × 4 octahedron of cosine-weighted irradiance and a
+   4 × 4 field of first and second distance moments per slot. Distances
+   saturate at two cell widths to keep sky misses from overwhelming
+   nearby blockers. Resolve up to eight adjacent cells using DDGI's
+   octahedral interpolation and variance visibility. Unseen entries
+   fade after 32 frames and expire after 120.
+5. Reproject four previous screen samples. Fade their confidence near
+   normal, distance and plane rejection limits. A matching surface keeps
+   up to 88% of the previous result per frame. A camera cut discards
+   this short history while retaining world anchors. New surfaces
+   and expired anchors may exceed the normal update cadence.
+
 A 5 × 5 surface-aware filter smooths the estimate. The forward pass gathers
 a 3 × 3 neighborhood at each raster pixel with quadratic B-spline weights.
 World position and normal guide the estimate. A small contribution from
@@ -89,7 +110,7 @@ smoothly to the sky fallback as coverage drops. Thin features can still
 fall between probes. Use a smaller tile size to improve coverage.
 
 Check `TOURMALINE_DEBUGVIEW=ssprobes_grid` while moving past textured
-columns. The lattice should stay fixed to the screen. Green shows recent
+columns. The lattice marks screen requests. Green shows recent
 updates, red shows older samples and dark blue marks background tiles.
 Use `TOURMALINE_DEBUGVIEW=ssprobes` for raw irradiance before shadow lift,
 GI intensity and surface color. Compare the lit view to `TOURMALINE_AMBIENT=ddgi`

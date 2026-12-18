@@ -5632,12 +5632,15 @@ class WorldRenderer : public IRenderer {
     // bounds + enable the bake on the first frame, persisting to <dir>.
     bool m_ddgiBakeAuto = false;
     bool m_ddgiBakeAutoStarted = false;
-    // ---- Screen-adaptive screen-space probes (#410) runtime state. The irradiance field
-    // is a ping-ponged tile-grid history: the trace+blend pass reads
-    // history[writeSlot ^ 1] and EMA-blends a rotating tile subset into
-    // history[writeSlot], a spatial blur smooths it, and Main samples the
-    // smoothed copy as the diffuse ambient owner. A parallel world-position
-    // history[2] enables camera-motion reprojection + disocclusion reset.
+    // ---- Screen-space probes (#410). Depth activates world-space anchors.
+    // The directory, ownership words and requests share one graph-tracked
+    // allocation. Trace updates a rotating subset of resident anchors.
+    // Resolve reprojects the previous tile grid and writes the new irradiance
+    // and surface positions. Main samples a filtered copy of that result.
+    smvk::Holder<smvk::BufferHandle> m_ssSurfaceCache;
+    smvk::LogicalBufferHandle m_ssSurfaceLogical{};
+    smvk::Holder<smvk::ShaderModuleHandle> m_ssSurfaceModule;
+    smvk::ShaderProgram m_ssSurfaceProgram{};
     smvk::Holder<smvk::ShaderModuleHandle> m_ssProbesModule;
     smvk::ShaderProgram m_ssProbesProgram{};
     smvk::Holder<smvk::ImageHandle> m_ssProbesImage[2];
