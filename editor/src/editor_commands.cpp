@@ -85,7 +85,7 @@ void EditorApp::ApplyGiAssetBindingsToScene() {
             const auto* nodes =
                 family == tour::kCreateTransformRefBase  ? &m_tourCreatedTransformNodes
                 : family == tour::kCreateGiVolumeRefBase ? &m_tourCreatedGiVolumeNodes
-                                                               : nullptr;
+                                                         : nullptr;
             if (!nodes || k >= nodes->size()) {
                 Log("tour: giAsset GI ref out of range (dropped — '" + ga.source + "')");
                 continue;
@@ -513,8 +513,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 c.beforePhysics = row->body;
             } else
                 c.beforePhysicsBody = false;
-            tour::SetPhysicsBody(
-                scene, c.node, tour::ScenePhysicsBody{});
+            tour::SetPhysicsBody(scene, c.node, tour::ScenePhysicsBody{});
         } else if (c.beforePhysicsBody)
             tour::SetPhysicsBody(scene, c.node, c.beforePhysics);
         else
@@ -546,8 +545,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 c.beforeTriggerVolume = true;
                 c.beforeTrigger = row->trigger;
             }
-            tour::SetTriggerVolume(
-                scene, c.node, tour::SceneTriggerVolume{});
+            tour::SetTriggerVolume(scene, c.node, tour::SceneTriggerVolume{});
         } else if (c.beforeTriggerVolume)
             tour::SetTriggerVolume(scene, c.node, c.beforeTrigger);
         else
@@ -734,8 +732,7 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
                 c.beforeAudioRoom = true;
                 c.beforeRoom = row->room;
             }
-            tour::SetAudioRoom(
-                scene, c.node, tour::SceneAudioRoom{});
+            tour::SetAudioRoom(scene, c.node, tour::SceneAudioRoom{});
         } else {
             // Exact inverse: restore the captured row, or drop the row
             // the attach created.
@@ -1018,8 +1015,7 @@ int EditorApp::CreatedAudioRoomIndex(uint32_t worldNode) const {
         const EditCmd& h = m_history[i];
         if (h.verb != EditVerb::CreateAudioRoom)
             continue;
-        if (!m_world ||
-            tour::FindAudioRoom(m_world->m_hierarchy, h.node) == nullptr)
+        if (!m_world || tour::FindAudioRoom(m_world->m_hierarchy, h.node) == nullptr)
             continue; // deleted (tombstoned): not in the file's ref space
         if (!CreateCmdEmitsInTour(*this, h))
             continue; // emission dropped (parent unresolvable)
@@ -2190,6 +2186,10 @@ bool EditorApp::ReadNodeExportAttr(uint32_t node,
         num = double(es.cubemapSize);
     else if (attr == "cubemapRays")
         num = double(es.cubemapRays);
+    else if (attr == "cubemapNight")
+        flag = es.cubemapNight.value_or(false);
+    else if (attr == "cubemapOctreeBudget")
+        num = double(es.cubemapOctreeBudget);
     else if (attr == "cubemapOctree")
         flag = es.cubemapOctree;
     else if (attr == "cubemapOctreeMax")
@@ -2795,7 +2795,8 @@ void EditorApp::DuplicateSelection() {
             c.afterText = name;
             c.afterVec = tr;
             c.camRot = rot;
-            c.camProjection = (C->projection == ::tour::SceneCamera::Projection::Orthographic) ? 1u : 0u;
+            c.camProjection =
+                (C->projection == ::tour::SceneCamera::Projection::Orthographic) ? 1u : 0u;
             c.camFovY = C->fovYDeg;
             c.camNear = C->nearClip;
             c.camFar = C->farClip;
@@ -3608,8 +3609,7 @@ bool EditorApp::ReadNodeAudioRoomAttr(uint32_t node,
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    const tour::AudioRoomRow* row =
-        tour::FindAudioRoom(scene, node);
+    const tour::AudioRoomRow* row = tour::FindAudioRoom(scene, node);
     if (!row)
         return false;
     const tour::SceneAudioRoom& def = row->room;
@@ -3655,8 +3655,7 @@ bool EditorApp::WriteNodeAudioRoomAttr(uint32_t node,
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    tour::AudioRoomRow* row =
-        tour::FindAudioRoom(scene, node);
+    tour::AudioRoomRow* row = tour::FindAudioRoom(scene, node);
     if (!row)
         return false;
     tour::SceneAudioRoom& def = row->room;
@@ -4335,8 +4334,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         }
         if (!needNode())
             return false;
-        out.verb = (c.verb == EditVerb::Translate) ? tour::Verb::SetTranslate
-                                                   : tour::Verb::SetRotate;
+        out.verb =
+            (c.verb == EditVerb::Translate) ? tour::Verb::SetTranslate : tour::Verb::SetRotate;
         out.vec = c.afterVec;
         return true;
     }
@@ -4783,10 +4782,11 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.svec = r;
-        out.vec4 = glm::vec4(C->projection == ::tour::SceneCamera::Projection::Orthographic ? 1.0f : 0.0f,
-                             C->fovYDeg,
-                             C->nearClip,
-                             C->farClip);
+        out.vec4 =
+            glm::vec4(C->projection == ::tour::SceneCamera::Projection::Orthographic ? 1.0f : 0.0f,
+                      C->fovYDeg,
+                      C->nearClip,
+                      C->farClip);
         out.number = double(C->orthoHalfH);
         return true;
     }
@@ -4986,15 +4986,14 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         // The association verbs: the target may be a created room, a
         // created GIVOLUME (a room hung on a GI volume — the -owner
         // givolume addressing) or a cluster-backed node.
-        out.verb = c.verb == EditVerb::AttachPhysicsBody       ? tour::Verb::AttachPhysicsBody
-                   : c.verb == EditVerb::RemovePhysicsBodyVerb ? tour::Verb::RemovePhysicsBody
-                   : c.verb == EditVerb::AttachTriggerVolume ? tour::Verb::AttachTriggerVolume
-                   : c.verb == EditVerb::RemoveTriggerVolumeVerb
-                       ? tour::Verb::RemoveTriggerVolume
-                   : c.verb == EditVerb::AttachGiVolume     ? tour::Verb::AttachGiVolume
-                   : c.verb == EditVerb::RemoveGiVolumeVerb ? tour::Verb::RemoveGiVolume
-                   : c.verb == EditVerb::AttachAudioRoom    ? tour::Verb::AttachAudioRoom
-                                                            : tour::Verb::RemoveAudioRoom;
+        out.verb = c.verb == EditVerb::AttachPhysicsBody         ? tour::Verb::AttachPhysicsBody
+                   : c.verb == EditVerb::RemovePhysicsBodyVerb   ? tour::Verb::RemovePhysicsBody
+                   : c.verb == EditVerb::AttachTriggerVolume     ? tour::Verb::AttachTriggerVolume
+                   : c.verb == EditVerb::RemoveTriggerVolumeVerb ? tour::Verb::RemoveTriggerVolume
+                   : c.verb == EditVerb::AttachGiVolume          ? tour::Verb::AttachGiVolume
+                   : c.verb == EditVerb::RemoveGiVolumeVerb      ? tour::Verb::RemoveGiVolume
+                   : c.verb == EditVerb::AttachAudioRoom         ? tour::Verb::AttachAudioRoom
+                                                                 : tour::Verb::RemoveAudioRoom;
         if (const int k = app.CreatedAudioRoomIndex(c.node); k >= 0) {
             out.node = tour::kCreateAudioRoomRefBase | uint32_t(k);
             out.text = "audioRoom";
@@ -5056,8 +5055,9 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         out.text = c.exportAttr;
         if (c.exportAttr == "meshopt" || c.exportAttr == "lods" || c.exportAttr == "lightmap" ||
             c.exportAttr == "cubemap" || c.exportAttr == "cubemapOctree" ||
-            c.exportAttr == "meshlets" || c.exportAttr == "giVolumes" ||
-            c.exportAttr == "giWorld" || c.exportAttr == "autoKtx" || c.exportAttr == "ignoreVfs") {
+            c.exportAttr == "cubemapNight" || c.exportAttr == "meshlets" ||
+            c.exportAttr == "giVolumes" || c.exportAttr == "giWorld" || c.exportAttr == "autoKtx" ||
+            c.exportAttr == "ignoreVfs") {
             out.flag = c.afterFlag; // bool attrs ride the flag slot
         } else if (c.exportAttr == "lodRatios" || c.exportAttr == "lmExcludeKw") {
             out.name = c.afterText; // string attrs ride the name slot
@@ -5729,8 +5729,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                     return tour::kCreateAudioRoomRefBase;
                 case Verb::AttachAudioRoom:
                 case Verb::RemoveAudioRoom:
-                    return (tc.node & tour::kCreateRefFamilyMask) ==
-                                   tour::kCreateGiVolumeRefBase
+                    return (tc.node & tour::kCreateRefFamilyMask) == tour::kCreateGiVolumeRefBase
                                ? tour::kCreateGiVolumeRefBase
                                : tour::kCreateAudioRoomRefBase;
                 default:
@@ -5758,8 +5757,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                     // form counts the givolume creates).
                     || ((tc.verb == Verb::SetAudioRoomAttr && ev == EditVerb::CreateAudioRoom) ||
                         ((tc.verb == Verb::AttachAudioRoom || tc.verb == Verb::RemoveAudioRoom) &&
-                         ((tc.node & tour::kCreateRefFamilyMask) ==
-                                  tour::kCreateGiVolumeRefBase
+                         ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateGiVolumeRefBase
                               ? ev == EditVerb::CreateGiVolume
                               : ev == EditVerb::CreateAudioRoom)))) {
                     if (CreateCmdEmitsInTour(*this, m_history[i]))
@@ -5887,8 +5885,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
                     return true;
                 }
         }
-        if (!tc.name.empty() &&
-            tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
+        if (!tc.name.empty() && tour::ResolveDagPath(app.m_world->m_hierarchy, tc.name, worldNode))
             return true;
         return resolveRef(tc.node, worldNode);
     };
@@ -6167,8 +6164,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         const uint32_t w = app.PageToWorld(tc.node);
         const uint32_t wid =
             (w != UINT32_MAX && w < app.m_world->m_hierarchy.hierarchy.size()) ? w : UINT32_MAX;
-        if (!tour::ResolveDeleteTarget(
-                app.m_world->m_hierarchy, tc.uuid, tc.name, wid, target))
+        if (!tour::ResolveDeleteTarget(app.m_world->m_hierarchy, tc.uuid, tc.name, wid, target))
             return false;
         out.verb = EditVerb::Delete;
         out.node = target;
@@ -6336,8 +6332,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
-                   tour::kCreateTransformRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateTransformRefBase) {
             const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
@@ -6554,16 +6549,14 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             if (k >= app.m_tourCreatedAudioRoomNodes.size())
                 return false;
             target = app.m_tourCreatedAudioRoomNodes[k];
-        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
-                   tour::kCreateGiVolumeRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateGiVolumeRefBase) {
             // A room tuned on a created GIVOLUME (the -owner givolume
             // form - the attach-then-tune flow).
             const uint32_t k = tc.node & ~tour::kCreateGiVolumeRefBase;
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
-                   tour::kCreateTransformRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateTransformRefBase) {
             const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
@@ -6596,21 +6589,19 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
     case tour::Verb::SetPhysicsBodyAttr: {
         uint32_t target = UINT32_MAX;
         const uint32_t family = tc.node & tour::kCreateRefFamilyMask;
-        if (family == tour::kCreateTransformRefBase ||
-            family == tour::kCreateGiVolumeRefBase ||
+        if (family == tour::kCreateTransformRefBase || family == tour::kCreateGiVolumeRefBase ||
             family == tour::kCreateAudioRoomRefBase) {
             const auto& nodes =
                 family == tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
                 : family == tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
-                                                               : app.m_tourCreatedAudioRoomNodes;
+                                                         : app.m_tourCreatedAudioRoomNodes;
             const uint32_t k = tc.node & ~family;
             if (k >= nodes.size())
                 return false;
             target = nodes[k];
         } else
             target = app.PageToWorld(tc.node);
-        if (target == UINT32_MAX ||
-            !tour::FindPhysicsBody(app.m_world->m_hierarchy, target))
+        if (target == UINT32_MAX || !tour::FindPhysicsBody(app.m_world->m_hierarchy, target))
             return false;
         out.verb = EditVerb::SetPhysicsBodyAttr;
         out.node = target;
@@ -6624,21 +6615,19 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
     case tour::Verb::SetTriggerVolumeAttr: {
         uint32_t target = UINT32_MAX;
         const uint32_t family = tc.node & tour::kCreateRefFamilyMask;
-        if (family == tour::kCreateTransformRefBase ||
-            family == tour::kCreateGiVolumeRefBase ||
+        if (family == tour::kCreateTransformRefBase || family == tour::kCreateGiVolumeRefBase ||
             family == tour::kCreateAudioRoomRefBase) {
             const auto& nodes =
                 family == tour::kCreateTransformRefBase  ? app.m_tourCreatedTransformNodes
                 : family == tour::kCreateGiVolumeRefBase ? app.m_tourCreatedGiVolumeNodes
-                                                               : app.m_tourCreatedAudioRoomNodes;
+                                                         : app.m_tourCreatedAudioRoomNodes;
             const uint32_t k = tc.node & ~family;
             if (k >= nodes.size())
                 return false;
             target = nodes[k];
         } else
             target = app.PageToWorld(tc.node);
-        if (target == UINT32_MAX ||
-            !tour::FindTriggerVolume(app.m_world->m_hierarchy, target))
+        if (target == UINT32_MAX || !tour::FindTriggerVolume(app.m_world->m_hierarchy, target))
             return false;
         out.verb = EditVerb::SetTriggerVolumeAttr;
         out.node = target;
@@ -6666,14 +6655,12 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             if (k >= app.m_tourCreatedAudioRoomNodes.size())
                 return false;
             target = app.m_tourCreatedAudioRoomNodes[k];
-        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
-                   tour::kCreateGiVolumeRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateGiVolumeRefBase) {
             const uint32_t k = tc.node & ~tour::kCreateGiVolumeRefBase;
             if (k >= app.m_tourCreatedGiVolumeNodes.size())
                 return false;
             target = app.m_tourCreatedGiVolumeNodes[k];
-        } else if ((tc.node & tour::kCreateRefFamilyMask) ==
-                   tour::kCreateTransformRefBase) {
+        } else if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateTransformRefBase) {
             const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
             if (k >= app.m_tourCreatedTransformNodes.size())
                 return false;
@@ -6683,15 +6670,14 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         }
         if (target == UINT32_MAX || target >= app.m_world->m_hierarchy.hierarchy.size())
             return false;
-        out.verb =
-            tc.verb == tour::Verb::AttachPhysicsBody     ? EditVerb::AttachPhysicsBody
-            : tc.verb == tour::Verb::RemovePhysicsBody   ? EditVerb::RemovePhysicsBodyVerb
-            : tc.verb == tour::Verb::AttachTriggerVolume ? EditVerb::AttachTriggerVolume
-            : tc.verb == tour::Verb::RemoveTriggerVolume ? EditVerb::RemoveTriggerVolumeVerb
-            : tc.verb == tour::Verb::AttachGiVolume      ? EditVerb::AttachGiVolume
-            : tc.verb == tour::Verb::RemoveGiVolume      ? EditVerb::RemoveGiVolumeVerb
-            : tc.verb == tour::Verb::AttachAudioRoom     ? EditVerb::AttachAudioRoom
-                                                               : EditVerb::RemoveAudioRoomVerb;
+        out.verb = tc.verb == tour::Verb::AttachPhysicsBody     ? EditVerb::AttachPhysicsBody
+                   : tc.verb == tour::Verb::RemovePhysicsBody   ? EditVerb::RemovePhysicsBodyVerb
+                   : tc.verb == tour::Verb::AttachTriggerVolume ? EditVerb::AttachTriggerVolume
+                   : tc.verb == tour::Verb::RemoveTriggerVolume ? EditVerb::RemoveTriggerVolumeVerb
+                   : tc.verb == tour::Verb::AttachGiVolume      ? EditVerb::AttachGiVolume
+                   : tc.verb == tour::Verb::RemoveGiVolume      ? EditVerb::RemoveGiVolumeVerb
+                   : tc.verb == tour::Verb::AttachAudioRoom     ? EditVerb::AttachAudioRoom
+                                                                : EditVerb::RemoveAudioRoomVerb;
         out.node = target;
         // (The before-row is captured at FORWARD EXECUTION - the
         // ExecCmd cases, idempotently under redo.)
@@ -6718,9 +6704,9 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         if (!app.ReadNodeExportAttr(target, tc.text, out.beforeNum, out.beforeFlag, out.beforeText))
             return false;
         if (tc.text == "meshopt" || tc.text == "lods" || tc.text == "lightmap" ||
-            tc.text == "cubemap" || tc.text == "cubemapOctree" || tc.text == "meshlets" ||
-            tc.text == "giVolumes" || tc.text == "giWorld" || tc.text == "autoKtx" ||
-            tc.text == "ignoreVfs") {
+            tc.text == "cubemap" || tc.text == "cubemapOctree" || tc.text == "cubemapNight" ||
+            tc.text == "meshlets" || tc.text == "giVolumes" || tc.text == "giWorld" ||
+            tc.text == "autoKtx" || tc.text == "ignoreVfs") {
             out.afterFlag = tc.flag;
         } else if (tc.text == "lodRatios" || tc.text == "lmExcludeKw") {
             out.afterText = tc.name;
@@ -6875,8 +6861,7 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
                 ++applied;
             } else {
                 m_orphanTourCmds.push_back(tc);
-                Log("tour: keeping unresolved uuid line for later (" + tour::Describe(tc) +
-                    ").");
+                Log("tour: keeping unresolved uuid line for later (" + tour::Describe(tc) + ").");
             }
             continue;
         }
@@ -7254,10 +7239,10 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
     g.data.params.height = std::max(c.vec4.z, 0.0f);
     g.data.params.freq = std::max(c.vec4.w, 1e-4f);
     g.data.params.seed = c.number < 0.0 ? 0ULL : uint64_t(c.number);
-    g.data.tilesX = std::clamp(
-        uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
-    g.data.tilesZ = std::clamp(
-        uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
+    g.data.tilesX =
+        std::clamp(uint32_t(std::max(c.node2 & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
+    g.data.tilesZ =
+        std::clamp(uint32_t(std::max((c.node2 >> 16) & 0xFFFFu, 1u)), 1u, tour::kTerrainMaxTiles);
     g.data.heights = tour::BuildTerrainHeights(g.data.params);
     // Tile split clamp: every tile needs >= one sample interval per axis
     // (BuildTerrainTileUpload rejects finer splits — a one-sample tile
@@ -7379,13 +7364,11 @@ void EditorApp::ExecTerrainPaint(EditCmd& c) {
     if (c.terrainBefore.empty()) {
         uint32_t x0, x1, z0, z1;
         tour::TerrainBrushBox(g.data, c.vec4.x, c.vec4.y, c.vec4.z, x0, x1, z0, z1);
-        tour::TerrainCopyBox(
-            g.data, x0, x1, z0, z1, c.terrainBefore, c.terrainBoxW, c.terrainBoxH);
+        tour::TerrainCopyBox(g.data, x0, x1, z0, z1, c.terrainBefore, c.terrainBoxW, c.terrainBoxH);
         c.terrainBoxX0 = x0;
         c.terrainBoxZ0 = z0;
     }
-    tour::TerrainBrushStamp(
-        g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w);
+    tour::TerrainBrushStamp(g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w);
     RebuildTerrainTiles(c.node,
                         c.terrainBoxX0,
                         c.terrainBoxX0 + c.terrainBoxW - 1,
@@ -7643,12 +7626,12 @@ void EditorApp::ExecUnterrainPaint(EditCmd& c) {
         return;
     TerrainGroup& g = it->second;
     tour::TerrainWriteBox(g.data,
-                                     c.terrainBoxX0,
-                                     c.terrainBoxX0 + c.terrainBoxW - 1,
-                                     c.terrainBoxZ0,
-                                     c.terrainBoxZ0 + c.terrainBoxH - 1,
-                                     c.terrainBefore,
-                                     c.terrainBoxW);
+                          c.terrainBoxX0,
+                          c.terrainBoxX0 + c.terrainBoxW - 1,
+                          c.terrainBoxZ0,
+                          c.terrainBoxZ0 + c.terrainBoxH - 1,
+                          c.terrainBefore,
+                          c.terrainBoxW);
     RebuildTerrainTiles(c.node,
                         c.terrainBoxX0,
                         c.terrainBoxX0 + c.terrainBoxW - 1,

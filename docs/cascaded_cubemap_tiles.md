@@ -4,6 +4,11 @@ This implementation builds on the existing `CubemapOctreeOptions` /
 `BuildOctreeProbePositions` code. It does **not** restore the removed
 `.sggi` *diffuse GI* octree; that system was explicitly retired in October.
 
+For the shipping single-manifest lookup, see
+[Prebaked reflections](time_of_day.md#prebaked-reflections). The renderer
+already indexes adaptive and manual captures in a world channel and blends
+day/night pairs. This proposal covers additional per-tile density tiers.
+
 ## Intended user contract
 
 Choose a finite world-space AABB and a capture density in metres. The

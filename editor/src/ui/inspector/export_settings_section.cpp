@@ -197,11 +197,14 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
         ImGui::Indent();
         dragInt("Size", "cubemapSize", int(es.cubemapSize), 32.0f, 64, 2048);
         dragInt("Rays per texel", "cubemapRays", int(es.cubemapRays), 8.0f, 1, 4096);
+        setBool("Bake night reflections",
+                "cubemapNight",
+                es.cubemapNight.value_or(false),
+                "Bake a second cubemap per probe. Time of day blends the pair at dawn and dusk.");
         setBool("Octree placement (adaptive)",
                 "cubemapOctree",
                 es.cubemapOctree,
-                "Sparse adaptive placement; growth stops at the\n"
-                "32-probe runtime budget.");
+                "Refine near surfaces. Manually placed probes stay resident.");
         if (es.cubemapOctree) {
             ImGui::Indent();
             dragFloat("Max cell (m)",
@@ -218,6 +221,12 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
                       0.125f,
                       std::max(es.cubemapOctreeMax, 0.25f),
                       "%.2f");
+            dragInt("Cell budget",
+                    "cubemapOctreeBudget",
+                    int(es.cubemapOctreeBudget),
+                    1.0f,
+                    1,
+                    1000000);
             dragInt("Depth cap", "cubemapOctreeDepth", int(es.cubemapOctreeDepth), 1.0f, 0, 8);
             dragFloat("Pinned influence (m)",
                       "cubemapExtraRadius",

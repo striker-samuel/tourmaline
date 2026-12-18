@@ -978,14 +978,17 @@ void EditorApp::PollCookProcess() {
         // Cubemap capture progress (Cook's [CUBE] lines carry two
         // leading spaces): total first, then one "baked" per
         // finished capture. Fraction bar + text stage.
-        else if (m_cubeRunActive && line.compare(0, 19, "  [CUBE] captures=") == 0) {
-            m_cubeTotal = std::atoi(line.c_str() + 19);
+        else if (m_cubeRunActive && line.starts_with("  [CUBE] captures=")) {
+            m_cubeTotal = std::atoi(line.c_str() + std::string_view("  [CUBE] captures=").size());
             m_cubeDone = 0;
             if (m_cubeTotal > 0) {
                 TaskWindowStage("Cubemap captures 0/" + std::to_string(m_cubeTotal), 0.0f);
             }
         } else if (m_cubeRunActive && m_cubeTotal > 0 &&
-                   line.compare(0, 12, "  [CUBE] baked ") == 0) {
+                   (line.starts_with("  [CUBE] baked ") ||
+                    line.starts_with("  [CUBE] skip dark capture ") ||
+                    (line.starts_with("  [CUBE] '") &&
+                     line.find("SKIPPED") != std::string::npos))) {
             ++m_cubeDone;
             if (m_cubeDone > m_cubeTotal)
                 m_cubeDone = m_cubeTotal;

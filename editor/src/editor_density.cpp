@@ -56,7 +56,6 @@ namespace {
 constexpr float kDensityGridSpacing = 8.0f; // --cubemap-grid default (m)
 constexpr float kDensityGridHeight = 1.5f;  // --cubemap-height default (m)
 constexpr float kDensityEmbedDist = 0.3f;   // occupancy cull reach (m)
-constexpr uint32_t kDensityMaxProbes = 32;  // runtime scan budget
 
 void DensityCaption(ImDrawList* dl,
                     float rectX,
@@ -133,7 +132,7 @@ void EditorApp::RefreshCubemapDensity() {
         oo.minCellSize = ExportCfg().cubemapOctreeMin;
         oo.maxDepth = ExportCfg().cubemapOctreeDepth;
         oo.embedDist = kDensityEmbedDist;
-        oo.maxProbes = kDensityMaxProbes;
+        oo.maxProbes = ExportCfg().cubemapOctreeBudget;
         std::vector<smvk::CubemapPlacedProbe> placed;
         std::string olog;
         smvk::BuildOctreeProbePositions(wb.mn, wb.mx, oo, occ, placed, olog);
