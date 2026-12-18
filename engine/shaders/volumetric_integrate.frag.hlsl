@@ -154,6 +154,7 @@ float3 VolGiMean(float3 amps[SG_GI_LOBES])
 [[vk::constant_id(34)]] const uint fogIntegration = 0u;
 static const uint kFogFull = 0u;
 static const uint kFogSunSky = 1u;
+static const uint kFogCompact = 3u;
 
 static const float kVolPi = 3.14159265359;
 
@@ -451,6 +452,56 @@ EnvZoneLook FogRayLook(FrameUniforms frame, uint packed, float3 p, EnvZoneLook b
     return base;
 }
 
+// One unblended set with at most two six-plane hulls. Keep only the
+// interval and the cadenced mean live across iterations. Recomputing the
+// six ramps avoids retaining 24 extra plane coefficients across the march.
+struct FogHull
+{
+    float2 interval;
+    float3 mean;
+    float sampleT;
+};
+
+FogHull PrepareFogHull(GPU_PTR(FrameUniforms) frame, uint mask, uint index,
+    float3 origin, float3 direction, float rayLen)
+{
+    FogHull hull = (FogHull)0;
+    hull.sampleT = -1e30;
+    hull.interval.y = -1.0;
+    if ((mask & (1u << index)) != 0u && index < frame.Get().giVolumeCount)
+        hull.interval = SgGiVolumeRayInterval(frame.Get().giVolumes.Get().volumes[index],
+            origin, direction, rayLen);
+    return hull;
+}
+
+void BlendFogHull(GPU_PTR(FrameUniforms) frame, uint index, inout FogHull hull,
+    float3 direction, float t, float refresh, float3 pos, inout float3 acc, inout float trans)
+{
+    if (t < hull.interval.x || t > hull.interval.y || trans <= 0.0)
+        return;
+    const uint2 planes = frame.Get().giVolumes.Get().volumes[index].planeCountBase.xy;
+    float ramp = 1.0;
+    [unroll]
+    for (uint p = 0; p < 6; ++p)
+    {
+        if (p >= planes.x)
+            break;
+        const float4 eq = frame.Get().giVolumes.Get().planes[planes.y + p].weightEquation;
+        const float base = dot(eq.xyz, frame.Get().cameraPos) + eq.w;
+        ramp = min(ramp, saturate(base + dot(eq.xyz, direction) * t));
+    }
+    const float w = ramp * ramp * (3.0 - 2.0 * ramp);
+    if (w <= 0.0)
+        return;
+    if (t - hull.sampleT >= refresh)
+    {
+        SgGiVolumeSampleMean(frame, index, pos, hull.mean);
+        hull.sampleT = t;
+    }
+    acc += hull.mean * (trans * w);
+    trans *= 1.0 - w;
+}
+
 PSOut mainPS(PSIn IN)
 {
     PSOut OUT;
@@ -599,7 +650,8 @@ PSOut mainPS(PSIn IN)
 
     const float3 skyMean =
         EvaluateIrradiance(float3(0.0, 1.0, 0.0), frame.env) * 0.31831;
-    const bool volumeGiOn = fogIntegration == kFogFull && vp.useGiVolumes != 0u
+    const bool compact = fogIntegration == kFogCompact;
+    const bool volumeGiOn = (compact || fogIntegration == kFogFull) && vp.useGiVolumes != 0u
         && frame.giVolumesEnabled != 0u;
     uint volMask = 0u;
     if (volumeGiOn)
@@ -610,8 +662,8 @@ PSOut mainPS(PSIn IN)
         && (frame.envZoneFlags & 1u) != 0u;
     EnvZoneMarchCache zoneCache = (EnvZoneMarchCache)0;
 
-    const bool completeList = zonesLive && (frame.envZoneFlags & 4u) != 0u
-        && frame.envZoneCount <= 9u;
+    const bool completeList = zonesLive && (compact ||
+        ((frame.envZoneFlags & 4u) != 0u && frame.envZoneCount <= 9u));
     uint rayCandidates = 0u;
     EnvZoneLook baseZone = (EnvZoneLook)0;
     const float3 fogColor = frame.env.fogColor.rgb;
@@ -645,11 +697,17 @@ PSOut mainPS(PSIn IN)
     // blending, height falloff and extinction all run per segment as
     // before - only the FIELD FETCH is cadenced.
     const float fieldCadence = max(vp.fieldCadence, 0.1);
-    float fieldDistA = -1e30; // distance of sample A
-    float fieldDistB = -1e30; // distance of sample B (A < t <= B)
+    const bool fieldFogOn = (compact || fogIntegration == kFogFull) && frame.worldFieldCount > 0u;
+    WorldFieldRayCache fieldCache = (WorldFieldRayCache)0;
+    fieldCache.voxelSize = -1.0;
+    // Prime the first endpoint at the same jittered position as segment
+    // zero so the loop needs only one density fetch when it advances.
+    float fieldDistB = jitter * max(rayLen * invSteps * invSteps, 1e-6);
+    float fieldDistA = fieldDistB;
     float fieldValA = 0.0;
     float fieldValB = 0.0;
-    const bool fieldFogOn = fogIntegration == kFogFull && frame.worldFieldCount > 0u;
+    if (fieldFogOn)
+        fieldValB = SampleWorldFogDensity(frame, camPos + rayDir * fieldDistB, fieldCache);
 
     // ---- The fog-GI COVERAGE debug view (fogGiDebug == 1):
     // (dbg, 0) - the composite shows the pure upsampled view.
@@ -672,18 +730,33 @@ PSOut mainPS(PSIn IN)
     GiVolumeRayPrep rayPrep;
     GiVolumeRayPrep rayPrepB;
     float3 baseHeld = skyMean;
-    if (volumeGiOn)
+    FogHull high, low;
+    if (compact)
+    {
+        high = PrepareFogHull(vp.frameUniforms, volMask, 1u, camPos, rayDir, rayLen);
+        low = PrepareFogHull(vp.frameUniforms, volMask, 0u, camPos, rayDir, rayLen);
+    }
+    else if (volumeGiOn)
         SgGiVolumeRayPrep(vp.frameUniforms, volMask, camPos, rayDir, rayLen, rayPrep);
     // GI BLEND: the B set's own ray table (its own volumes/grids);
     // per segment the two composites are evaluated independently and
     // the RESULTING ambient is interpolated (docs/content_as_code.md).
-    const bool giBlendOn = volumeGiOn && frame.giBlendEnabled != 0u && frame.giBlendAlpha > 0.0;
+    const bool giBlendOn = !compact && volumeGiOn && frame.giBlendEnabled != 0u && frame.giBlendAlpha > 0.0;
     const float giBlendA = saturate(frame.giBlendAlpha);
     if (giBlendOn)
         SgGiVolumeRayPrepB(vp.frameUniforms, camPos, rayDir, rayLen, rayPrepB);
 
     float3 lightsHeld = float3(0.0, 0.0, 0.0);
-    const bool fogLightsOn = fogIntegration != kFogSunSky && vp.fpLightCount > 0u;
+    bool fogLightsOn = fogIntegration != kFogSunSky && vp.fpLightCount > 0u;
+    if (fogLightsOn && frame.giVolumeTileCountX != 0u)
+    {
+        // The representative pixel never changes along a ray. Preserve
+        // the direct fallback if there is no addressable tile.
+        const uint2 tileXY = uint2(float2(fullPxU) / float(max(frame.giVolumeTileSize, 1u)));
+        const uint tile = tileXY.y * frame.giVolumeTileCountX + tileXY.x;
+        if (tileXY.x < frame.giVolumeTileCountX && tile < (uint)MAX_FP_TILES)
+            fogLightsOn = vp.fogTileCounts.Get().counts[tile] != 0u;
+    }
 
     float3 ambient = skyMean * giStrength;
 
@@ -748,25 +821,12 @@ PSOut mainPS(PSIn IN)
         // first segment primes both samples at t and t+cadence.
         if (fieldFogOn)
         {
-            if (fieldDistB < t - 1e-4)
+            if (i == 0u || fieldDistB < t - 1e-4)
             {
-                // Shift B into A; the new B samples one cadence past
-                // the old B (the first-ever call primes A at t).
-                if (fieldDistA > -1e29)
-                {
-                    fieldDistA = fieldDistB;
-                    fieldValA = fieldValB;
-                    fieldDistB = fieldDistA + fieldCadence;
-                }
-                else
-                {
-                    fieldDistA = t;
-                    fieldValA = SampleWorldField(frame,
-                        WORLD_FIELD_ID_FOG, camPos + rayDir * t, 0u).r;
-                    fieldDistB = fieldDistA + fieldCadence;
-                }
-                fieldValB = SampleWorldField(frame, WORLD_FIELD_ID_FOG,
-                    camPos + rayDir * fieldDistB, 0u).r;
+                fieldDistA = fieldDistB;
+                fieldValA = fieldValB;
+                fieldDistB = fieldDistA + fieldCadence;
+                fieldValB = SampleWorldFogDensity(frame, camPos + rayDir * fieldDistB, fieldCache);
             }
             const float fFrac = saturate(
                 (t - fieldDistA) / max(fieldDistB - fieldDistA, 1e-4));
@@ -777,7 +837,12 @@ PSOut mainPS(PSIn IN)
         // the cadenced base refresh.
         float3 volAcc = float3(0.0, 0.0, 0.0);
         float volTrans = 1.0;
-        if (volumeGiOn)
+        if (compact)
+        {
+            BlendFogHull(vp.frameUniforms, 1u, high, rayDir, t, giRefreshDist, wpos, volAcc, volTrans);
+            BlendFogHull(vp.frameUniforms, 0u, low, rayDir, t, giRefreshDist, wpos, volAcc, volTrans);
+        }
+        else if (volumeGiOn)
             SgGiVolumeRayComposite(vp.frameUniforms, rayPrep, t, giRefreshDist, wpos,
                 volAcc, volTrans);
         // GI BLEND: evaluate the B set's composite independently and

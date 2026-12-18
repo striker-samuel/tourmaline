@@ -25169,6 +25169,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (fog.AddTerrainShadow(*m_rendergraph, *m_context, terrainFog))
                     terrainFogIndex = m_context->GetBindlessIndex(fog.terrainBindless);
             }
+            const bool fogVolumes = frameData.giVolumesEnabled && volDesc.useGiVolumes;
+            const uint32_t volumeCount = fogVolumes ? frameData.giVolumeCount : 0u;
+            uint32_t maxPlanes = 0;
+            for (uint32_t v = 0; v < volumeCount; ++v)
+                maxPlanes = std::max(maxPlanes, uint32_t(m_giVolumes[v].volume.def.planes.size()));
+            const bool compactStack =
+                tour::FogSupportsCompactStack(volumeCount,
+                                              maxPlanes,
+                                              fogVolumes && frameData.giBlendEnabled,
+                                              frameData.envZoneCount,
+                                              frameData.envZoneFlags);
             auto& volPass = m_viewportResources.volumetric.AddVolumetricPass(
                 *m_rendergraph,
                 sceneHdrView,
@@ -25212,7 +25223,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 hf.baseY,
                 hf.range,
                 frameData.worldFieldCount,
-                frameData.giVolumesEnabled != 0);
+                frameData.giVolumesEnabled != 0,
+                compactStack);
             // Convex-volume tile masks: the fog march reads the per-tile
             // volume bitmask (fragment) after the tile cull wrote it
             // (compute) - order the edge (same freshness contract as the

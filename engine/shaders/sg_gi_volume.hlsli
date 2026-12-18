@@ -124,43 +124,18 @@ uint SgGiVolumeTileMask(GPU_PTR(FrameUniforms) frame, float2 pix)
 // on each axis. dist 0 = BLOCKED (the probe is inside solid).
 // Per-axis product — the CPU twin is GiVolume::Sample; the bake's
 // same-side gate (sameSide, source-only) uses a paired threshold.
-float SgGiVolumeVisAxis(float along, float dist)
-{
-    // HYBRID REACH (the black-shadow fix): proportional for large
-    // dist (tight isolation), floor-clamped for small dist (wall-
-    // pixel coverage). The pure proportional (dist * 1.5) went to
-    // ~zero for near-surface probes — wall-adjacent pixels lost
-    // their nearest probes (all 8 corners rejected, wSum < the
-    // threshold, amps = 0) and rendered as hard black shadows
-    // along walls (the sponza report: one-sided, the side whose
-    // cell corners were mostly inside the wall or near-surface).
-    // The floor (max(dist * 1.5, 0.5)) ensures near-surface probes
-    // always reach at least 0.5 spacing units (0.25 m at 0.5 m
-    // spacing) — enough for same-side wall pixels to read them.
-    // The minimum reach can bleed across thin walls: a tap exactly at
-    // the reach boundary still has full weight. Widening the falloff
-    // avoids lattice-aligned dark cliffs at the cost of a larger
-    // partially-visible region; compare thin-wall leakage in captures.
-    // Near-surface probes ramp over at least 0.45 spacing units.
-    const float reach = max(dist * 1.5, 0.5);
-    if (along > reach)
-        return max(0.0, 1.0 - (along - reach) / max(0.5 * dist, 0.45));
-    return 1.0;
-}
-
 float SgGiVolumeVisFactor(float3 dRel, float4 visA, float4 visB)
 {
-    // visA = +x,-x,+y,-y; visB = +z,-z (the .zw tail is the flag pool).
-    // dRel is the tap offset in SPACING UNITS (pos - corner, /spacing).
-    const float kFull = 15.0;
-    float w = 1.0;
-    w *= SgGiVolumeVisAxis(+dRel.x, visA.x * kFull);
-    w *= SgGiVolumeVisAxis(-dRel.x, visA.y * kFull);
-    w *= SgGiVolumeVisAxis(+dRel.y, visA.z * kFull);
-    w *= SgGiVolumeVisAxis(-dRel.y, visA.w * kFull);
-    w *= SgGiVolumeVisAxis(+dRel.z, visB.x * kFull);
-    w *= SgGiVolumeVisAxis(-dRel.z, visB.y * kFull);
-    return w;
+    // visA = +x,-x,+y,-y and visB = +z,-z. Only the side toward
+    // the sample can attenuate a tap. The opposite projection is
+    // nonpositive and therefore always inside the 0.5 minimum reach.
+    // Keep the CPU GiVolume::Sample reach and falloff in spacing units.
+    const float3 dist = float3(dRel.x >= 0.0 ? visA.x : visA.y,
+                               dRel.y >= 0.0 ? visA.z : visA.w,
+                               dRel.z >= 0.0 ? visB.x : visB.y) * 15.0;
+    const float3 reach = max(dist * 1.5, 0.5);
+    const float3 v = saturate(1.0 - (abs(dRel) - reach) / max(0.5 * dist, 0.45));
+    return v.x * v.y * v.z;
 }
 
 // ---- Debug: the nearest probe's minimum axis distance ----
@@ -674,6 +649,46 @@ struct GiVolumeRayPrep
     bool rayMeanValid[SG_GI_VOLUME_MAX_RAY];
 };
 
+float2 SgGiVolumeRayInterval(GiVolumeGpu vol, float3 camPos, float3 rayDir, float rayLen)
+{
+    // Fade-expanded AABB slab test (a superset of the weight>0
+    // region — a miss is an exact weight-0 verdict for the whole
+    // ray). Division by a ~0 ray component yields ±inf, which the
+    // min/max below propagate correctly (parallel axis: no
+    // constraint when inside, reject when outside) — EXCEPT the
+    // 0/0 corner: an origin exactly ON a slab plane with a zero
+    // direction component divides 0/0 -> NaN, and NaN survives the
+    // min/max chain (NaN comparisons are false on this hardware,
+    // so enter/exit go unpredictable — same class as the
+    // SpecularAARoughness NaN guard). Resolve degenerate axes
+    // explicitly the way the ±inf arithmetic intends: inside ->
+    // unbounded, outside -> reject. ±1e30 stands in for ±inf (the
+    // later min/max stays finite); the 1e-8 threshold only
+    // reclassifies rays whose axis interval is beyond |t| ~1e8 —
+    // far past any march range, i.e. the same verdict.
+    float3 t0 = (vol.aabbMin.xyz - camPos) / rayDir;
+    float3 t1 = (vol.aabbMax.xyz - camPos) / rayDir;
+    [unroll]
+    for (int a = 0; a < 3; ++a)
+    {
+        if (abs(rayDir[a]) < 1e-8f)
+        {
+            const bool inside = camPos[a] >= vol.aabbMin[a]
+                && camPos[a] <= vol.aabbMax[a];
+            // inside: (-inf, +inf) — the axis constrains nothing.
+            // outside: (+inf, +inf) — tmin = +inf drives enter past
+            // any exit, rejecting the volume for the whole ray.
+            t0[a] = inside ? -1e30f : 1e30f;
+            t1[a] = 1e30f;
+        }
+    }
+    const float3 tmin = min(t0, t1);
+    const float3 tmax = max(t0, t1);
+    const float enter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    const float exit = min(min(tmax.x, tmax.y), rayLen);
+    return float2(enter, exit);
+}
+
 // Per-pixel ray-space prep for the fog march: tile mask -> per-volume
 // fade-expanded-AABB slab test vs the march ray (headers only, no plane
 // traffic) -> ray-interval table for the overlapping volumes (priority
@@ -693,41 +708,9 @@ void SgGiVolumeRayPrep(GPU_PTR(FrameUniforms) frame, uint volMask, float3 camPos
         if ((volMask & (1u << uint(v))) == 0u)
             continue;
         const GiVolumeGpu vol = frame.Get().giVolumes.Get().volumes[uint(v)];
-        // Fade-expanded AABB slab test (a superset of the weight>0
-        // region — a miss is an exact weight-0 verdict for the whole
-        // ray). Division by a ~0 ray component yields ±inf, which the
-        // min/max below propagate correctly (parallel axis: no
-        // constraint when inside, reject when outside) — EXCEPT the
-        // 0/0 corner: an origin exactly ON a slab plane with a zero
-        // direction component divides 0/0 -> NaN, and NaN survives the
-        // min/max chain (NaN comparisons are false on this hardware,
-        // so enter/exit go unpredictable — same class as the
-        // SpecularAARoughness NaN guard). Resolve degenerate axes
-        // explicitly the way the ±inf arithmetic intends: inside ->
-        // unbounded, outside -> reject. ±1e30 stands in for ±inf (the
-        // later min/max stays finite); the 1e-8 threshold only
-        // reclassifies rays whose axis interval is beyond |t| ~1e8 —
-        // far past any march range, i.e. the same verdict.
-        float3 t0 = (vol.aabbMin.xyz - camPos) / rayDir;
-        float3 t1 = (vol.aabbMax.xyz - camPos) / rayDir;
-        [unroll]
-        for (int a = 0; a < 3; ++a)
-        {
-            if (abs(rayDir[a]) < 1e-8f)
-            {
-                const bool inside = camPos[a] >= vol.aabbMin[a]
-                    && camPos[a] <= vol.aabbMax[a];
-                // inside: (-inf, +inf) — the axis constrains nothing.
-                // outside: (+inf, +inf) — tmin = +inf drives enter past
-                // any exit, rejecting the volume for the whole ray.
-                t0[a] = inside ? -1e30f : 1e30f;
-                t1[a] = 1e30f;
-            }
-        }
-        const float3 tmin = min(t0, t1);
-        const float3 tmax = max(t0, t1);
-        const float enter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
-        const float exit = min(min(tmax.x, tmax.y), rayLen);
+        const float2 interval = SgGiVolumeRayInterval(vol, camPos, rayDir, rayLen);
+        const float enter = interval.x;
+        const float exit = interval.y;
         if (exit < enter)
             continue; // ray misses the volume: zero weight everywhere
         if (prep.rayCount < (uint)SG_GI_VOLUME_MAX_RAY)
@@ -1298,23 +1281,9 @@ void SgGiVolumeRayPrepB(GPU_PTR(FrameUniforms) frame, float3 camPos,
     for (int v = int(volCount) - 1; v >= 0; --v)
     {
         const GiVolumeGpu vol = frame.Get().giVolumesB.Get().volumes[uint(v)];
-        float3 t0 = (vol.aabbMin.xyz - camPos) / rayDir;
-        float3 t1 = (vol.aabbMax.xyz - camPos) / rayDir;
-        [unroll]
-        for (int a = 0; a < 3; ++a)
-        {
-            if (abs(rayDir[a]) < 1e-8f)
-            {
-                const bool inside = camPos[a] >= vol.aabbMin[a]
-                    && camPos[a] <= vol.aabbMax[a];
-                t0[a] = inside ? -1e30f : 1e30f;
-                t1[a] = 1e30f;
-            }
-        }
-        const float3 tmin = min(t0, t1);
-        const float3 tmax = max(t0, t1);
-        const float enter = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
-        const float exit = min(min(tmax.x, tmax.y), rayLen);
+        const float2 interval = SgGiVolumeRayInterval(vol, camPos, rayDir, rayLen);
+        const float enter = interval.x;
+        const float exit = interval.y;
         if (exit < enter)
             continue;
         if (prep.rayCount < (uint)SG_GI_VOLUME_MAX_RAY)

@@ -54,9 +54,29 @@ inline bool LightReachesFog(glm::vec3 toLight, float range, float distance) {
 
 // Specialization 34 in volumetric_integrate.frag.hlsl. Local lights use
 // Forward+ lists independently of density fields and convex GI volumes.
-enum class FogIntegration : uint32_t { Full = 0, SunSky = 1, SunSkyLights = 2 };
+enum class FogIntegration : uint32_t { Full = 0, SunSky = 1, SunSkyLights = 2, Compact = 3 };
 
-constexpr FogIntegration SelectFogIntegration(uint32_t fields, bool volumes, uint32_t lights) {
+// The compact march keeps intervals and means for two hulls and
+// recomputes up to six ramps per hull. Blended sets and larger stacks
+// retain the general ray table and its overflow handling.
+constexpr bool FogSupportsCompactStack(uint32_t count,
+                                       uint32_t maxPlanes,
+                                       bool blend,
+                                       uint32_t zoneCount,
+                                       uint32_t zoneFlags) {
+    // Match the completeList gate in the shader. Paged lists, masked faces
+    // and larger worlds still resolve the containing tile per segment.
+    const bool tiled = zoneCount && (zoneFlags & 1u) && (!(zoneFlags & 4u) || zoneCount > 9);
+    return !tiled && !blend && count <= 2 && maxPlanes <= 6;
+}
+
+constexpr FogIntegration SelectFogIntegration(uint32_t fields,
+                                              bool volumes,
+                                              uint32_t lights,
+                                              bool compactStack = false) {
+    // Field 0 is density. Additional fields can supply radiance and coverage.
+    if (fields <= 1 && (fields || volumes) && compactStack)
+        return FogIntegration::Compact;
     if (fields != 0 || volumes)
         return FogIntegration::Full;
     return lights != 0 ? FogIntegration::SunSkyLights : FogIntegration::SunSky;
@@ -296,6 +316,7 @@ struct VolumetricFog {
     ShaderProgram integrateProgram{};
     ShaderProgram sunSkyProgram{};
     ShaderProgram sunSkyLightsProgram{};
+    ShaderProgram compactProgram{};
     ShaderProgram compositeProgram{};
     VolumetricDesc desc{};
 
@@ -333,8 +354,9 @@ struct VolumetricFog {
     }
     [[nodiscard]] bool ShadersValid() const {
         return integrateProgram.shaderCount != 0 && sunSkyProgram.shaderCount != 0 &&
-               sunSkyLightsProgram.shaderCount != 0 && compositeProgram.shaderCount != 0 &&
-               !vsModule.empty() && !integrateFragModule.empty() && !compositeFragModule.empty();
+               sunSkyLightsProgram.shaderCount != 0 && compactProgram.shaderCount != 0 &&
+               compositeProgram.shaderCount != 0 && !vsModule.empty() &&
+               !integrateFragModule.empty() && !compositeFragModule.empty();
     }
     [[nodiscard]] bool Valid() const {
         return TargetValid() && ShadersValid();
@@ -401,6 +423,7 @@ struct VolumetricFog {
         };
         sunSkyProgram = specialized(tour::FogIntegration::SunSky);
         sunSkyLightsProgram = specialized(tour::FogIntegration::SunSkyLights);
+        compactProgram = specialized(tour::FogIntegration::Compact);
         compositeProgram = {.shaders = {vs, compositePS}, .shaderCount = 2};
         return true;
     }
@@ -411,6 +434,7 @@ struct VolumetricFog {
         integrateProgram = ShaderProgram();
         sunSkyProgram = ShaderProgram();
         sunSkyLightsProgram = ShaderProgram();
+        compactProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         vsModule = {};
         integrateFragModule = {};
@@ -444,6 +468,7 @@ struct VolumetricFog {
         integrateProgram = ShaderProgram();
         sunSkyProgram = ShaderProgram();
         sunSkyLightsProgram = ShaderProgram();
+        compactProgram = ShaderProgram();
         compositeProgram = ShaderProgram();
         EnsureShaders(ctx);
         return true;
@@ -717,7 +742,8 @@ struct VolumetricFog {
                                   float terrainBase = 0,
                                   float terrainRange = 0,
                                   uint32_t worldFieldCount = UINT32_MAX,
-                                  bool giVolumesEnabled = true) const {
+                                  bool giVolumesEnabled = true,
+                                  bool compactStack = false) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
         assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
@@ -832,13 +858,17 @@ struct VolumetricFog {
             {fogLogical, fogDepthLogical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
         {
             Frame<VolumetricPush>& frame = rg.PassFrameData<Frame<VolumetricPush>>(pass);
-            const auto mode = tour::SelectFogIntegration(
-                worldFieldCount, giVolumesEnabled && push.useGiVolumes, push.fpLightCount);
+            const auto mode = tour::SelectFogIntegration(worldFieldCount,
+                                                         giVolumesEnabled && push.useGiVolumes,
+                                                         push.fpLightCount,
+                                                         compactStack);
             const ShaderProgram* program = &integrateProgram;
             if (mode == tour::FogIntegration::SunSky)
                 program = &sunSkyProgram;
             else if (mode == tour::FogIntegration::SunSkyLights)
                 program = &sunSkyLightsProgram;
+            else if (mode == tour::FogIntegration::Compact)
+                program = &compactProgram;
             frame.program = const_cast<ShaderProgram*>(program);
             frame.push = push;
             pass.SetRecordFn(&Record<VolumetricPush>);

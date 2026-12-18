@@ -129,27 +129,11 @@ float4 WorldFieldDecode(float4 encoded, const WorldFieldGpu f)
     return f.decodeScale * encoded + f.decodeBias; // Linear + SignedNormalized
 }
 
-// The resolve half of a level attempt: window bounds -> toroidal
-// lookup -> stale/absent guard -> slot decode -> halo-padded atlas UVW.
-// false = miss (outside the window, page not resident, stale toroidal
-// tag, or no atlas). The SAMPLE half lives in WorldFieldTryLevel; the
-// split lets a caller distinguish "brick not resident" from a sampled
-// value (the fog-GI coverage pair streams its two fields' pages
-// independently — see SampleFogGi).
-bool WorldFieldResolveUvw(uint64_t tableBda, const WorldFieldGpu f,
-    const WorldLevelGpu lv, float3 worldPos, out float3 uvw)
+// Shared by random-access lookups and ray-local page caching.
+bool WorldFieldResolveBrick(uint64_t tableBda, const WorldFieldGpu f,
+    const WorldLevelGpu lv, int3 brick, out float3 slotOrigin)
 {
-    uvw = float3(0.0, 0.0, 0.0);
-    if (f.meta.x == 0xffffffffu)
-        return false; // no physical atlas (creation degraded)
-
-    // Continuous voxel cell. floor() everywhere: negative world coords
-    // map to NEGATIVE bricks (truncation puts every negative cell one
-    // brick off — the classic sparse-paging bug).
-    const float3 cell = (worldPos - f.originMeters.xyz) / lv.voxelSizeMeters;
-    const int3 brick = int3(floor(cell / 64.0)); // exact: floor made integers
-    const float3 local = cell - float3(brick) * 64.0;
-
+    slotOrigin = 0.0;
     // Inside this level's window?
     const int3 rel = brick - lv.windowMinBrick.xyz;
     if (any(rel < 0) || any(rel >= int3(lv.windowDim.xyz)))
@@ -174,11 +158,40 @@ bool WorldFieldResolveUvw(uint64_t tableBda, const WorldFieldGpu f,
     const uint sy = (s / f.atlasSlots.x) % f.atlasSlots.y;
     const uint sz = s / (f.atlasSlots.x * f.atlasSlots.y);
 
+    slotOrigin = float3(sx, sy, sz) * 68.0;
+    return true;
+}
+
+// The resolve half of a level attempt: window bounds -> toroidal
+// lookup -> stale/absent guard -> slot decode -> halo-padded atlas UVW.
+// false = miss (outside the window, page not resident, stale toroidal
+// tag, or no atlas). The SAMPLE half lives in WorldFieldTryLevel; the
+// split lets a caller distinguish "brick not resident" from a sampled
+// value (the fog-GI coverage pair streams its two fields' pages
+// independently — see SampleFogGi).
+bool WorldFieldResolveUvw(uint64_t tableBda, const WorldFieldGpu f,
+    const WorldLevelGpu lv, float3 worldPos, out float3 uvw)
+{
+    uvw = float3(0.0, 0.0, 0.0);
+    if (f.meta.x == 0xffffffffu)
+        return false; // no physical atlas (creation degraded)
+
+    // Continuous voxel cell. floor() everywhere: negative world coords
+    // map to NEGATIVE bricks (truncation puts every negative cell one
+    // brick off — the classic sparse-paging bug).
+    const float3 cell = (worldPos - f.originMeters.xyz) / lv.voxelSizeMeters;
+    const int3 brick = int3(floor(cell / 64.0)); // exact: floor made integers
+    const float3 local = cell - float3(brick) * 64.0;
+
+    float3 slotOrigin;
+    if (!WorldFieldResolveBrick(tableBda, f, lv, brick, slotOrigin))
+        return false;
+
     // Stored-texel position: slot origin (stored units) + interior local
     // + halo skip. The 2-texel halo means edge-filtered samples read the
     // NEIGHBOR brick's data as stored INSIDE this slot — correct
     // world-space filtering with zero slot-to-slot atlas bleed.
-    const float3 atlasVoxel = float3(sx, sy, sz) * 68.0 + local + 2.0;
+    const float3 atlasVoxel = slotOrigin + local + 2.0;
     uvw = atlasVoxel / (f.atlasSlots.xyz * 68.0);
     return true;
 }
@@ -203,6 +216,54 @@ bool WorldFieldTryLevel(uint64_t tableBda, const WorldFieldGpu f, const WorldLev
 
     result = WorldFieldDecode(encoded, f);
     return true;
+}
+
+// Page tables are immutable for this march. Coarser bricks align to
+// whole groups of fine bricks, so a resolved slot (including a miss)
+// stays valid until the LOD-0 key changes. Never cache filtered density.
+struct WorldFieldRayCache
+{
+    int3 brick;
+    float3 offset;
+    float voxelSize; // negative = uninitialized, zero = missing
+};
+
+float SampleWorldFogDensity(const FrameUniforms frame, float3 pos, inout WorldFieldRayCache cache)
+{
+    if (frame.worldFields == 0u || frame.worldFieldCount == 0u)
+        return 0.0;
+    // Density is the first record, independent of the table stride.
+    const WorldFieldGpu f = WorldFieldLoadField(frame.worldFields, WORLD_FIELD_ID_FOG, 0u);
+    if (f.meta.x == 0xffffffffu)
+        return f.fallbackValue.r;
+    const float3 relative = pos - f.originMeters.xyz;
+    const int3 key = int3(floor((relative / f.levels[0].voxelSizeMeters) / 64.0));
+    if (cache.voxelSize < 0.0 || any(key != cache.brick))
+    {
+        cache.brick = key;
+        cache.voxelSize = 0.0;
+        [loop]
+        for (uint lod = 0; lod < f.meta.z; ++lod)
+        {
+            // Read only this level through its BDA. Dynamically indexing
+            // the four inline levels would spill the array to local memory.
+            const uint address = 16u + 96u + lod * 48u; // header + levels offset + stride
+            const WorldLevelGpu lv = GPU_PTR(WorldLevelGpu)(frame.worldFields + uint64_t(address)).Get();
+            const int3 brick = key >> lod; // signed floor division, including negative cells
+            float3 slotOrigin;
+            if (WorldFieldResolveBrick(frame.worldFields, f, lv, brick, slotOrigin))
+            {
+                cache.offset = slotOrigin - float3(brick) * 64.0 + 2.0;
+                cache.voxelSize = lv.voxelSizeMeters;
+                break;
+            }
+        }
+    }
+    if (cache.voxelSize == 0.0)
+        return f.fallbackValue.r;
+    const float3 uvw = (cache.offset + relative / cache.voxelSize) / (f.atlasSlots.xyz * 68.0);
+    // All pixels sample the same field and atlas, even on different LODs.
+    return WorldFieldDecode(volumeTextures[f.meta.x].SampleLevel(samplers[2], uvw, 0.0), f).r;
 }
 
 // Sample a field at a specific LOD; walk coarser on misses; the decoded

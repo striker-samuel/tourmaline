@@ -190,7 +190,26 @@ int main() {
                   !FogUsesSunAndSkyOnly(0, true, 0) && !FogUsesSunAndSkyOnly(0, false, 1),
               "fog.sun-sky-only");
         using tour::FogIntegration;
+        using tour::FogSupportsCompactStack;
         using tour::SelectFogIntegration;
+        Check(FogSupportsCompactStack(2, 6, false, 6, 7) &&
+                  FogSupportsCompactStack(1, 4, false, 6, 7) &&
+                  !FogSupportsCompactStack(3, 6, false, 6, 7) &&
+                  !FogSupportsCompactStack(1, 7, false, 6, 7) &&
+                  !FogSupportsCompactStack(2, 6, true, 6, 7) &&
+                  FogSupportsCompactStack(0, 0, false, 0, 0) &&
+                  FogSupportsCompactStack(2, 6, false, 9, 5) &&
+                  !FogSupportsCompactStack(2, 6, false, 10, 5) &&
+                  !FogSupportsCompactStack(2, 6, false, 6, 3),
+              "fog.compact-stack-capacity");
+        Check(SelectFogIntegration(1, true, 18, true) == FogIntegration::Compact &&
+                  SelectFogIntegration(1, false, 0, true) == FogIntegration::Compact &&
+                  SelectFogIntegration(0, true, 0, true) == FogIntegration::Compact &&
+                  SelectFogIntegration(0, false, 18, true) == FogIntegration::SunSkyLights &&
+                  SelectFogIntegration(0, false, 0, true) == FogIntegration::SunSky &&
+                  SelectFogIntegration(2, true, 18, true) == FogIntegration::Full &&
+                  SelectFogIntegration(UINT32_MAX, false, 0, true) == FogIntegration::Full,
+              "fog.compact-preserves-density-volumes-and-analytic-paths");
         Check(SelectFogIntegration(0, false, 0) == FogIntegration::SunSky &&
                   SelectFogIntegration(0, false, 18) == FogIntegration::SunSkyLights,
               "fog.analytic-keeps-local-lights");
