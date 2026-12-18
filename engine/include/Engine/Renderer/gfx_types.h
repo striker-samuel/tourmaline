@@ -640,6 +640,15 @@ void Destroy(State& s, smvk::RenderGraph& rg);
 }
 
 void BeginFrame(State& s);
+// Claim CPU view metadata and select the in-flight Hi-Z slice. This path
+// needs no index heap, draw rings or geometry-filter allocations.
+[[nodiscard]] uint32_t BeginVisibilityView(State& s,
+                                           const smvk::RenderView& renderView,
+                                           const glm::vec3& eye,
+                                           CullFlags cullFlags,
+                                           uint32_t flight,
+                                           uint32_t width,
+                                           uint32_t height);
 // Starts one filtered view bound to an allocated RenderView (frustum planes
 // come from it; eye = camera world position for the cone test).
 // Returns the view slot, UINT32_MAX on failure.

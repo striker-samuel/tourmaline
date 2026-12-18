@@ -148,7 +148,8 @@ struct ForwardPlusRenderer : public smvk::IFrameRenderer {
                                                  bool hasMaskedDoubleSided,
                                                  bool hizOccluder = false,
                                                  smvk::LogicalBufferHandle historyCurrent = {},
-                                                 smvk::LogicalBufferHandle historyPrevious = {});
+                                                 smvk::LogicalBufferHandle historyPrevious = {},
+                                                 smvk::LogicalBufferHandle hiz = {});
     // lightCountOverride: UINT32_MAX (default) = cull fc.fpLightCount
     // lights; any other value limits the light leg (the deferred-shadow
     // pipeline passes 0 — its shading consumes the DS lists, but the decal

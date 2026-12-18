@@ -996,14 +996,11 @@ void BeginFrame(State& s) {
     ++s.frameCounter;
 }
 
-static bool EnsureViewSlots(State& s, ResourceManager& ctx, RenderGraph& rg, uint32_t count) {
-    if (count > kMaxViews)
+static bool EnsureViewSlot(State& s) {
+    if (s.viewCount >= kMaxViews)
         return false;
-    while ((uint32_t)s.views.size() < count) {
-        View slot{};
-        if (!CreateSlotBuffers(ctx, rg, slot))
-            return false;
-        s.views.push_back(std::move(slot));
+    if (s.viewCount == s.views.size()) {
+        s.views.emplace_back();
         s.temporals.emplace_back();
     }
     return true;
@@ -1017,11 +1014,33 @@ uint32_t BeginView(State& s,
                    CullFlags cullFlags,
                    uint32_t width,
                    uint32_t height) {
-    GfxProbeReport(); // TMP-PROBE: reports previous 240 frames
-    const uint32_t slot = s.viewCount;
-    if (!EnsureViewSlots(s, ctx, rg, slot + 1))
+    GfxProbeReport();
+    if (!EnsureViewSlot(s))
         return UINT32_MAX;
+    // A previous visibility-only frame may already own this slot's Hi-Z.
+    // Allocate filter rings transactionally without disturbing its pyramid.
+    View& v = s.views[s.viewCount];
+    if (v.batchBuffers[0].empty()) {
+        View filtered{};
+        if (!CreateSlotBuffers(ctx, rg, filtered))
+            return UINT32_MAX;
+        v = std::move(filtered);
+    }
+    return BeginVisibilityView(s, renderView, eye, cullFlags, v.frameIndex, width, height);
+}
+
+uint32_t BeginVisibilityView(State& s,
+                             const RenderView& renderView,
+                             const glm::vec3& eye,
+                             CullFlags cullFlags,
+                             uint32_t flight,
+                             uint32_t width,
+                             uint32_t height) {
+    if (flight >= smvk::limits::MaxFramesInFlight || !EnsureViewSlot(s))
+        return UINT32_MAX;
+    const uint32_t slot = s.viewCount;
     View& v = s.views[slot];
+    v.frameIndex = flight;
     v.eye = eye;
     v.cullFlags = cullFlags;
     v.width = width;

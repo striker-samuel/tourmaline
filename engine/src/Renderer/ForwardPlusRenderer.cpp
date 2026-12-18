@@ -721,9 +721,8 @@ bool ForwardPlusRenderer::AppendGpuScenePrepass(smvk::FrameContext& base,
     AppFrameContext& fc = static_cast<AppFrameContext&>(base);
     if (!fp || (rasterDepth.shaderCount != 1 && rasterDepth.shaderCount != 2))
         return false;
-    // A temporal seed must be VS-only and must NEVER write the Main
-    // depth/G-buffer attachments: its pyramid represents the proven
-    // previous-visible subset, not the complete set of current draws.
+    // Without a camera prepass the isolated target only needs depth.
+    // Otherwise the seed primes camera depth and any G-buffer attachments.
     if (hizOccluder && (rasterDepth.shaderCount != 1 || fc.hizDepthView.empty()))
         return false;
     const bool gbufferOn = !hizOccluder && fc.ssrGbufferWanted && rasterDepth.shaderCount == 2 &&
@@ -891,7 +890,8 @@ bool ForwardPlusRenderer::AppendGpuSceneTaskPrepass(smvk::FrameContext& base,
                                                     bool hasMaskedDoubleSided,
                                                     bool hizOccluder,
                                                     smvk::LogicalBufferHandle historyCurrent,
-                                                    smvk::LogicalBufferHandle historyPrevious) {
+                                                    smvk::LogicalBufferHandle historyPrevious,
+                                                    smvk::LogicalBufferHandle hiz) {
     SMVK_PROFILE_CATEGORY("GpuSceneTaskMesh", Optick::Category::Rendering);
     AppFrameContext& fc = static_cast<AppFrameContext&>(base);
     if (!fp || taskDepth.shaderCount != 2 || indirect.empty() || indirectLogical.empty() ||
@@ -917,16 +917,16 @@ bool ForwardPlusRenderer::AppendGpuSceneTaskPrepass(smvk::FrameContext& base,
                                : smvk::AttachmentLoadOp::Clear;
     const auto load = !hizOccluder && fc.GbufferPrimed() ? smvk::AttachmentLoadOp::Load
                                                          : smvk::AttachmentLoadOp::Clear;
-    auto& pass =
-        fp->AddDepthPrepass(rg,
-                            depthTarget,
-                            {fc.extent.width, fc.extent.height},
-                            hizOccluder ? "GpuSceneTaskTemporalSeed" : "GpuSceneTaskMeshDepth",
-                            depthLoad,
-                            gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{},
-                            load,
-                            gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
-                            load);
+    auto& pass = fp->AddDepthPrepass(rg,
+                                     depthTarget,
+                                     {fc.extent.width, fc.extent.height},
+                                     tail.temporalPhase == 1u ? "GpuSceneTaskTemporalSeed"
+                                                              : "GpuSceneTaskMeshDepth",
+                                     depthLoad,
+                                     gbufferOn ? fc.gbufferView : smvk::LogicalImageViewHandle{},
+                                     load,
+                                     gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
+                                     load);
     smvk::BufferSyncRequest indirectRead{};
     indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
     indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
@@ -937,6 +937,8 @@ bool ForwardPlusRenderer::AppendGpuSceneTaskPrepass(smvk::FrameContext& base,
     pass.AddBufferHint(groupsLogical, shaderRead);
     pass.AddBufferHint(offsetsLogical, shaderRead);
     pass.AddBufferHint(workLogical, shaderRead);
+    if (!hiz.empty())
+        pass.AddBufferHint(hiz, shaderRead);
     if (!historyPrevious.empty())
         pass.AddBufferHint(historyPrevious, shaderRead);
     if (!historyCurrent.empty()) {

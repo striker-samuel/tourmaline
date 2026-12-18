@@ -502,14 +502,14 @@ bool GfxRenderer::PrepareGpuSceneHiz(smvk::ResourceManager& ctx,
                                      uint32_t width,
                                      uint32_t height) {
     lastSlot_ = UINT32_MAX;
-    tour::BeginFrame(gfx);
-    const uint32_t slot = tour::BeginView(gfx, ctx, rg, view, eye, config.cullFlags, width, height);
-    if (slot == UINT32_MAX)
+    if (!width || !height || flight >= smvk::limits::MaxFramesInFlight ||
+        !tour::EnsureHizShaders(gfx, ctx))
         return false;
-    // BeginView has no flight argument; FinalizeView normally stamps it
-    // for GfxFilter. The GPU-only path skips FinalizeView entirely.
-    gfx.views[slot].frameIndex = flight;
-    if (!tour::EnsureHiz(gfx, ctx, rg, slot, width, height))
+    tour::BeginFrame(gfx);
+    const uint32_t slot =
+        tour::BeginVisibilityView(gfx, view, eye, config.cullFlags, flight, width, height);
+    if (slot == UINT32_MAX || !tour::EnsureHiz(gfx, ctx, rg, slot, width, height) ||
+        !tour::HizAddress(gfx, ctx, slot))
         return false;
     lastSlot_ = slot;
     return true;

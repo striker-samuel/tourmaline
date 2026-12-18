@@ -52,14 +52,13 @@ static_assert(sizeof(LineDebugPush) == 80, "LineDebugPush must be 80 bytes");
 // Per-view filter config (persistent resource-side config lives on the
 // renderer; per-frame inputs arrive via FrameContext).
 struct GfxConfig {
-    tour::CullFlags cullFlags =
-        tour::CullFlagBit_Backface | tour::CullFlagBit_Frustum |
-        tour::CullFlagBit_Degenerate |
-        tour::CullFlagBit_HzbOcclusion
-        // MASK draws stay out of the HZB occlusion test by default: the
-        // cutout pyramid poison over-culls foliage visible through its own
-        // holes (sky-through flicker). Checkbox in the culling panel.
-        | tour::CullFlagBit_HzbSkipMasked;
+    tour::CullFlags cullFlags = tour::CullFlagBit_Backface | tour::CullFlagBit_Frustum |
+                                tour::CullFlagBit_Degenerate |
+                                tour::CullFlagBit_HzbOcclusion
+                                // MASK draws stay out of the HZB occlusion test by default: the
+                                // cutout pyramid poison over-culls foliage visible through its own
+                                // holes (sky-through flicker). Checkbox in the culling panel.
+                                | tour::CullFlagBit_HzbSkipMasked;
 };
 
 // Depth-phase raster state per material, resolved at RECORD time (the
@@ -166,9 +165,8 @@ struct GfxRenderer : public smvk::IFrameRenderer {
                          smvk::LogicalImageViewHandle depthLogical,
                          uint32_t depthBindlessIndex,
                          const char* passName = "GfxHiz");
-    // GPU-scene-only frames still need a flight-safe HZB slot, without
-    // spending CPU time expanding any GfxFilter draws or seed lists.
-    // Called only when the regular GfxFilter AppendPasses was skipped.
+    // Select the current flight and import only the pyramid before publishing
+    // GPU Scene parameters. AppendHizPasses declares its graph producers.
     [[nodiscard]] bool PrepareGpuSceneHiz(smvk::ResourceManager& ctx,
                                           smvk::RenderGraph& rg,
                                           const smvk::RenderView& view,

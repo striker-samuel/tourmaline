@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include <Engine/Renderer/gfx_types.h>
+#include <Engine/Renderer/gpu_scene_meshlet_temporal.h>
+#include <Engine/Renderer/gpu_scene_render_route.h>
 #include <Engine/Renderer/gpu_scene_task_mesh.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_abi.h>
-#include <Engine/Renderer/gpu_scene_render_route.h>
-#include <Engine/Renderer/gpu_scene_meshlet_temporal.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -16,7 +17,36 @@
         }                                                                                          \
     } while (false)
 
+// This must work without an RHI or a single byte left in the index heap.
+static void TestVisibilityOnlyFlights() {
+    tour::State state{};
+    smvk::RenderView view{};
+    constexpr uint32_t flights = smvk::limits::MaxFramesInFlight;
+    const auto begin = [&](uint32_t flight, uint32_t extent) {
+        return tour::BeginVisibilityView(
+            state, view, glm::vec3(0), tour::CullFlagBit_HzbOcclusion, flight, extent, extent);
+    };
+    for (uint32_t i = 0; i < 2 * flights; ++i) {
+        const uint32_t flight = i % flights;
+        tour::BeginFrame(state);
+        CHECK(begin(flights, 128) == UINT32_MAX);
+        CHECK(tour::ViewCount(state) == 0);
+        CHECK(begin(flight, 128 + i) == 0);
+        CHECK(state.views.size() == 1 && state.temporals.size() == 1);
+        CHECK(state.views[0].width == 128 + i);
+        auto& current = tour::Hiz(state, 0);
+        CHECK(&current == &state.temporals[0].hiz[flight]);
+        CHECK(current.width == (i < flights ? 0u : 128u + i - flights));
+        current.width = 128 + i;
+        CHECK(state.views[0].filteredAllocBits[flight] == 0);
+        CHECK(state.views[0].batchBuffers[flight].empty());
+        CHECK(state.views[0].indirectBuffers[flight].empty());
+        CHECK(state.views[0].keptBuffers[flight].empty());
+    }
+}
+
 int main() {
+    TestVisibilityOnlyFlights();
     using namespace tour::gpu_scene;
     TaskMeshGpuPush packet{};
     packet.prefix = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -103,21 +133,15 @@ int main() {
     constexpr MeshletTemporalKey first{42u, 7u, 120u};
     constexpr MeshletTemporalKey nextGeneration{42u, 8u, 120u};
     CHECK(!(first == nextGeneration));
-    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Seed,
-                                 true,false,true,false));
-    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Remainder,
-                                  true,false,true,false));
-    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Seed,
-                                  false,false,true,false));
-    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Remainder,
-                                 false,false,true,false));
-    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Remainder,
-                                  false,false,true,true));
-    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main,
-                                 true,true,true,true));
-    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main,
-                                  false,false,true,false));
-    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main,
-                                 false,false,true,false,true));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Seed, true, false, true, false));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Remainder, true, false, true, false));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Seed, false, false, true, false));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Remainder, false, false, true, false));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Remainder, false, false, true, true));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::None, false, false, true, true));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, true, true, false));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, true, true, true));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main, false, false, true, false));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, false, false, true, false, true));
     return 0;
 }

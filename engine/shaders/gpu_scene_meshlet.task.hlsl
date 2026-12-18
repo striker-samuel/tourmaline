@@ -145,7 +145,7 @@ void mainAS(uint3 groupId : SV_GroupID,
                 // Never dereference the previous-history BDA on the first
                 // frame or after topology invalidation (it may be null).
                 bool prior=false;
-                if (p.historyValid!=0u)
+                if (pc.temporalPhase!=3u && p.historyValid!=0u)
                     prior=MeshletHistoryContains(p.historyPrevious,p.historyCapacity,
                                                  work.identity.x,work.identity.y,clusterId);
                 if (pc.temporalPhase==1u) {
@@ -171,9 +171,9 @@ void mainAS(uint3 groupId : SV_GroupID,
                     if (keep && p.hizValid!=0u)
                         keep=!MeshletOccluded(c.b,inst,p);
                 }
-            } else if(keep && p.hizValid!=0u) {
-                keep=!MeshletOccluded(c.b,inst,p);
             }
+            // Phase zero is also the fallback when seed recording fails.
+            // No current pyramid is guaranteed on that path.
         }
         if (keep && temporal && pc.temporalPhase<=2u)
             MeshletHistoryRecord(p.historyCurrent,p.historyCapacity,

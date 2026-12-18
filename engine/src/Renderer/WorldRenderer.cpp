@@ -1201,10 +1201,8 @@ bool WorldRenderer::onAttach() {
         return v;
     };
 
-    // Headless HZB-cull kill (TOURMALINE_HIZ=0): clears the filter's
-    // occlusion-cull flag - the occluder-depth fill + the pyramid are a
-    // FIXED COST (always built over hizDepth; see the fc.hizDepthView
-    // note). TOURMALINE_CULLFLAGS stays the full-flags override.
+    // TOURMALINE_HIZ=0 skips GPU Scene pyramid preparation and temporal
+    // splitting. TOURMALINE_CULLFLAGS can override the full mask below.
     if (const char* hizEnv = std::getenv("TOURMALINE_HIZ")) {
         if (std::atoi(hizEnv) == 0)
             m_gfxRenderer.config.cullFlags =
@@ -18311,6 +18309,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     m_gpuSceneRasterDrawActive = false;
     m_gpuSceneMeshletCompactActive = false;
+    m_gpuSceneMeshletTemporalActive = false;
+    // FrameDataTable stores each pass record in the frame arena. Keep the
+    // full-list scatter until we know its seed pass can actually be recorded.
+    tour::gpu_scene::MeshletCandidateScatterPush* compactScatter = nullptr;
     const bool hierarchyWasActive = m_hierarchyRenderActive;
     m_hierarchyRenderActive = false;
     m_hierarchyExpandedCount = 0;
@@ -19454,6 +19456,41 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                      "using persistent geometry only\n",
                      placementCount);
     m_hierarchyFallbackWarned = hierarchyFallback;
+
+    // Bind exactly one pyramid for this flight before uploading any BDA
+    // consumers. The graph orders builds and reads via the matching logical.
+    const bool hizOcclusion =
+        (uint32_t(m_gfxRenderer.config.cullFlags) & uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
+    const bool seedDepthAvailable = !m_viewportResources.hizDepth.logicalView.empty() &&
+                                    m_viewportResources.hizDepth.bindlessIndex != UINT32_MAX;
+    const bool sharedSeedAvailable = m_passes.forwardPlusPrepass &&
+                                     !m_viewportResources.renderDepth.logicalView.empty() &&
+                                     m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
+    bool hizAttempted = false;
+    uint32_t hizSlot = UINT32_MAX;
+    const auto prepareHiz = [&]() {
+        if (!hizAttempted) {
+            hizAttempted = true;
+            if (hizOcclusion && mainRenderView != smvk::RenderViewSet::kInvalidIndex &&
+                m_gfxRenderer.PrepareGpuSceneHiz(*m_context,
+                                                 *m_rendergraph,
+                                                 m_renderViews.Get(mainRenderView),
+                                                 m_cameraPositioner.cameraPosition_,
+                                                 fb.frameIndex,
+                                                 renderExtent.width,
+                                                 renderExtent.height))
+                hizSlot = m_gfxRenderer.LastSlot();
+        }
+        return hizSlot != UINT32_MAX;
+    };
+    const auto bindMeshletHiz = [&](auto& params) {
+        const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
+        params.hiz = tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot);
+        params.hizWidth = hz.width;
+        params.hizHeight = hz.height;
+        params.hizMips = hz.mipCount;
+        params.hizValid = 1u;
+    };
     if ((s_gpuSceneValidate || gpuSceneRasterMode) && !specializedDispatch && m_world &&
         m_gpuSceneDatabaseReady && mainRenderView != smvk::RenderViewSet::kInvalidIndex &&
         (gpuSceneRasterMode || (m_frameCounter % 120u) == 0u)) {
@@ -20194,72 +20231,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 }();
                                 inputs.coneEnabled = (m_wireframe || s_taskNoCone) ? 0u : 1u;
                                 inputs.viewValid = s_taskNoFrustum ? 0u : 1u;
-                                // Meshlet-level Hi-Z occlusion: reuse the
-                                // visibility view's reversed-Z MIN pyramid
-                                // (the same buffer the GPU-scene raster Hi-Z
-                                // gate reads). The task shader runs after the
-                                // HZB build, so it reads the current frame's
-                                // pyramid; when the buffer is unallocated (or
-                                // occlusion is cull-flag-disabled) the test
-                                // falls back to frustum + cone only.
-                                {
-                                    const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-                                    // The gfx visibility view is set up during
-                                    // render-pass recording (later in the
-                                    // frame); on the first frame LastSlot() is
-                                    // still UINT32_MAX and there is no HZB yet.
-                                    const bool hizReady =
-                                        hizSlot != UINT32_MAX &&
-                                        hizSlot < m_gfxRenderer.gfx.temporals.size() &&
-                                        hizSlot < m_gfxRenderer.gfx.views.size();
-                                    if (hizReady) {
-                                        const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
-                                        inputs.hiz = tour::HizAddress(
-                                            m_gfxRenderer.gfx, *m_context, hizSlot);
-                                        inputs.hizWidth = hz.width;
-                                        inputs.hizHeight = hz.height;
-                                        inputs.hizMips = hz.mipCount;
-                                        const bool hizOcclusion =
-                                            (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
-                                        inputs.hizValid = (!s_taskNoHiz && inputs.hiz != 0u &&
-                                                           hz.mipCount != 0u && hizOcclusion)
-                                                              ? 1u
-                                                              : 0u;
-                                    }
-                                }
-                                {
-                                    static bool s_taskHizDiag = false;
-                                    if (!s_taskHizDiag && m_frameCounter == 30u) {
-                                        s_taskHizDiag = true;
-                                        const uint32_t hzSlot = m_gfxRenderer.LastSlot();
-                                        const bool hizOcclusion =
-                                            (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
-                                        std::fprintf(
-                                            stderr,
-                                            "[TaskMeshDiag] frame%llu hizValid=%u hiz=%llu "
-                                            "mips=%u hizOcclusion=%d slot=%u\n",
-                                            (unsigned long long)m_frameCounter,
-                                            inputs.hizValid,
-                                            (unsigned long long)inputs.hiz,
-                                            inputs.hizMips,
-                                            hizOcclusion ? 1 : 0,
-                                            hzSlot == UINT32_MAX ? 0xffffffffu : hzSlot);
-                                    }
-                                }
-                                // Match legacy temporal seed/remainder with one keyed
-                                // meshlet-survivor cache. Never add a second scene DB.
-                                // The first frame can run non-temporal until a valid
-                                // previous pyramid and completed survivor table exist.
+                                // A cold history seeds nothing. The remainder sees a
+                                // cleared pyramid and records every visible meshlet.
                                 static const bool s_taskTemporal = [] {
                                     const char* env =
                                         std::getenv("TOURMALINE_GPU_SCENE_TASK_TEMPORAL");
                                     return !env || std::strcmp(env, "0") != 0;
                                 }();
-                                if (s_taskTemporal && m_passes.forwardPlusPrepass &&
+                                if (s_taskTemporal && !s_taskNoHiz && inputs.viewValid &&
+                                    sharedSeedAvailable &&
                                     m_gpuSceneTaskTemporalClearProgram.shaderCount == 1 &&
-                                    inputs.hizValid != 0u &&
+                                    prepareHiz() &&
                                     m_gpuSceneTaskMeshRuntime.PrepareTemporal(
                                         *m_context,
                                         *m_rendergraph,
@@ -20268,12 +20250,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         uint64_t(m_gpuSceneGeometryRevision) ^
                                             (uint64_t(m_world->gpuSceneTopologyRevision) << 1u),
                                         temporalTaskPlan)) {
+                                    bindMeshletHiz(inputs);
                                     temporalTaskPrepared = true;
                                     inputs.historyPrevious = temporalTaskPlan.previous;
                                     inputs.historyCurrent = temporalTaskPlan.current;
                                     inputs.historyCapacity = temporalTaskPlan.capacity;
                                     inputs.historyValid = temporalTaskPlan.previousValid;
                                 }
+                                if (m_frameCounter == 30u)
+                                    std::fprintf(stderr,
+                                                 "[TaskMeshDiag] frame%llu hizValid=%u hiz=%llu "
+                                                 "mips=%u hizOcclusion=%d slot=%u flight=%u\n",
+                                                 (unsigned long long)m_frameCounter,
+                                                 inputs.hizValid,
+                                                 (unsigned long long)inputs.hiz,
+                                                 inputs.hizMips,
+                                                 hizOcclusion ? 1 : 0,
+                                                 hizSlot,
+                                                 fb.frameIndex);
                                 // Publish the previous-frame instance transforms + view
                                 // for the batched motion mesh shader (the same buffers the
                                 // raster motion VS consumed). Uploaded here, before the
@@ -20547,7 +20541,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         }();
                         bool meshletTemporalActive = false;
                         if (meshletCompactReady && s_meshletTemporal && !m_wireframe &&
-                            m_gpuSceneTaskTemporalClearProgram.shaderCount == 1) {
+                            m_gpuSceneTaskTemporalClearProgram.shaderCount == 1 &&
+                            seedDepthAvailable && prepareHiz()) {
                             const uint64_t revision =
                                 uint64_t(m_gpuSceneGeometryRevision) ^
                                 (uint64_t(m_world->gpuSceneTopologyRevision) << 1u);
@@ -20561,26 +20556,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     temporal)) {
                                 scatterParams.rasterView =
                                     m_gpuSceneRasterView.DeviceAddress(*m_context, fb.frameIndex);
-                                // HZB (the same reversed-Z MIN pyramid the
-                                // task/mesh occlusion and raster Hi-Z gate read).
-                                const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-                                if (hizSlot != UINT32_MAX &&
-                                    hizSlot < m_gfxRenderer.gfx.temporals.size() &&
-                                    hizSlot < m_gfxRenderer.gfx.views.size()) {
-                                    const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
-                                    scatterParams.hiz =
-                                        tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot);
-                                    scatterParams.hizWidth = hz.width;
-                                    scatterParams.hizHeight = hz.height;
-                                    scatterParams.hizMips = hz.mipCount;
-                                    const bool hizOcclusion =
-                                        (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                         uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u;
-                                    scatterParams.hizValid = (scatterParams.hiz != 0u &&
-                                                              hz.mipCount != 0u && hizOcclusion)
-                                                                 ? 1u
-                                                                 : 0u;
-                                }
+                                bindMeshletHiz(scatterParams);
                                 scatterParams.historyPrevious = temporal.previous;
                                 scatterParams.historyCurrent = temporal.current;
                                 scatterParams.historyCapacity = temporal.capacity;
@@ -20607,7 +20583,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     scatterParams,
                                     meshletPlan);
                                 if (meshletCompactReady) {
-                                    meshletPlan.scatter.temporalPhase = 1u;
                                     m_gpuSceneMeshletTemporalFrame = temporal;
                                     meshletTemporalActive = true;
                                 }
@@ -20921,6 +20896,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     chainFrame.meshletCompactReady = meshletCompactReady;
                     chainFrame.indirectReady = indirectReady;
                     chainFrame.meshletPlan = meshletPlan;
+                    if (m_gpuSceneMeshletTemporalActive && m_gpuSceneMeshletCompactActive) {
+                        compactScatter = &chainFrame.meshletPlan.scatter;
+                        const auto& history = m_gpuSceneMeshletTemporalFrame;
+                        smvk::BufferSyncRequest read{};
+                        read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                        read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                        if (history.previousValid)
+                            pass.AddBufferHint(history.previousLogical, read);
+                        auto rw = read;
+                        rw.barrierMasks.accessMask |= smvk::AccessFlags::ShaderWrite;
+                        pass.AddBufferHint(history.currentLogical, rw);
+                    }
                     pass.SetRecordFn(&RecordGpuSceneCullChain);
                     m_gpuSceneValidator.MarkDispatched(fb.frameIndex);
                     if (dumpCull)
@@ -22003,8 +21990,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     fc.pc = pc;
     fc.depthView = m_viewportResources.renderDepth.logicalView;
     fc.depthViewHandle = m_viewportResources.renderDepth.view;
-    // GPU Scene uses dedicated seed depth. The earlier placement cull
-    // can also build a terrain-only pyramid from the 1x depth prepass.
+    // Task and indexed seeds share camera depth when the prepass is on.
+    // Compact meshlets and prepass-disabled draws use the separate target.
     fc.hizDepthView = m_viewportResources.hizDepth.logicalView;
     fc.hizDepthViewHandle = m_viewportResources.hizDepth.view;
     fc.hizDepthBindless = m_viewportResources.hizDepth.bindlessIndex;
@@ -22087,17 +22074,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          temporalCommands,
                          temporalSlots);
     }
-    // Cooperative temporal: the raster seed/remainder/Hi-Z chain runs for the
-    // indexed (native-suffix) subset even while the task/mesh mesh shader owns
-    // the meshleted ids — the two backends share one occluder depth + HZB
-    // instead of the raster temporal being a pure fallback gated off by the
-    // task path. (The dense-meshlet compact fallback still excludes: it has
-    // its own Hi-Z with no temporal remainder/history.)
+    // Task-only views have no indexed commands to split. Mixed views add
+    // their native suffix to the same seed. Compact meshlets own their split.
     if (s_gpuSceneTemporal && !m_gpuSceneMeshletCompactActive && m_gpuSceneRasterDrawActive &&
         temporalProgramsReady && !m_gpuScenePhysicalIndexedRanges.empty() &&
         temporalCommands != 0 && temporalSlots != 0 &&
         temporalCommands <= tour::gpu_scene::kRasterPipelineClassCount * 1048576u &&
-        temporalSlots <= 4194304u) {
+        temporalSlots <= 4194304u && (!m_gpuSceneTaskMeshActive || m_gpuSceneNativeSuffixPresent) &&
+        (m_passes.forwardPlusPrepass ? sharedSeedAvailable : seedDepthAvailable) && prepareHiz()) {
         const uint32_t previousFlight = m_gpuSceneRasterLastHistoryFlight;
         gpuHistoryValid =
             previousFlight < smvk::limits::MaxFramesInFlight &&
@@ -22186,43 +22170,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // below never run. The GPU-scene backends schedule Hi-Z through
     // PrepareGpuSceneHiz.
     const bool gfxFilterOn = false;
-    // Allocate one pyramid per flight. Camera placements can consume
-    // terrain depth first. A subsequent GPU Scene build reuses the storage
-    // after the graph has completed the placement reads.
+    // Camera placements may consume terrain depth first. Graph dependencies
+    // order any subsequent GPU Scene build after those placement reads.
     const bool terrainHizWanted = terrainDepth && m_gpuPlacementReady && !cullingFrozen &&
                                   m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-                                  (uint32_t(m_gfxRenderer.config.cullFlags) &
-                                   uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u &&
-                                  tour::EnsureHizShaders(m_gfxRenderer.gfx, *m_context);
-    bool hizPrepared = false;
-    if ((gpuTemporalReady || m_gpuSceneTaskMeshActive || terrainHizWanted) && !gfxFilterOn) {
-        hizPrepared = m_gfxRenderer.PrepareGpuSceneHiz(*m_context,
-                                                       *m_rendergraph,
-                                                       m_renderViews.Get(mainRenderView),
-                                                       m_cameraPositioner.cameraPosition_,
-                                                       temporalFlight,
-                                                       renderExtent.width,
-                                                       renderExtent.height);
-        // Preparing an HZB for task/mesh MUST NOT turn on indexed-command
-        // temporal mode (its seed/remainder command buffers do not exist).
-        if (gpuTemporalReady)
-            gpuTemporalReady = hizPrepared;
-        if (!hizPrepared && m_gpuSceneTaskTemporalReady) {
-            m_gpuSceneTaskTemporalReady = false;
-            m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
-        }
-    }
-    if (gpuTemporalReady && (m_gfxRenderer.LastSlot() == UINT32_MAX || cullingFrozen))
+                                  prepareHiz();
+    if (cullingFrozen)
         gpuTemporalReady = false;
-    // The source pyramid must exist before the seed draws and Hi-Z
-    // compute passes can be scheduled. An allocation/shader failure is
-    // fail-open: keep the original GPU-scene indirect commands.
-    if (gpuTemporalReady) {
-        const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-        const auto& h = tour::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
-        gpuTemporalReady = h.mipCount != 0 && !h.logical.empty() &&
-                           tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot) != 0;
-    }
     if (gpuTemporalReady) {
         const uint64_t rawBda = m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect);
         const uint64_t seedBda = m_context->GetBufferDeviceAddress(gpuSeedCommands);
@@ -22359,11 +22313,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             smvk::LogicalBufferHandle logical{};
             uint64_t address = 0;
             uint32_t info = 0;
-            if (terrainHizWanted && hizPrepared) {
-                const auto slot = m_gfxRenderer.LastSlot();
-                const auto& hz = tour::Hiz(m_gfxRenderer.gfx, slot);
+            if (terrainHizWanted) {
+                const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
                 logical = hz.logical;
-                address = tour::HizAddress(m_gfxRenderer.gfx, *m_context, slot);
+                address = tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot);
                 info = tour::PlacementHizInfo(hz.width, hz.height, hz.mipCount);
                 if (info && address && !logical.empty())
                     m_gfxRenderer.AppendHizPasses(fc,
@@ -22482,22 +22435,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          counts[3]);
         }
     }
-    // The occluder prepass fills hizDepth (Clear, independent of the
-    // seed) for the HZB build below - UNCONDITIONAL now: the
-    // occluder-depth fill + the pyramid are a FIXED COST of the
-    // renderer (the fill is the pyramid's only source; skipping it
-    // left the filter culling against a never-built pyramid - the
-    // "hzb cull broken + foliage opaque" regression). The lever for
-    // turning HZB CULLING off is the filter's occlusion cull flag
-    // (CullFlagBit_HzbOcclusion: TOURMALINE_CULLFLAGS without 0x40, or
-    // TOURMALINE_HIZ=0 / the UI checkbox) - never the fill. Skipped
-    // only while the culling view is frozen (the held pyramid must
-    // not be rebuilt).
-    // Check both depth variants BEFORE suppressing the legacy occluder
-    // pass. A missing seed/SSR program must not leave mixed GfxFilter
-    // culling reading an uninitialized dedicated Hi-Z depth target.
+    // Check both variants before splitting commands. A failed seed must
+    // leave the complete indirect list available for the regular prepass.
     if (gpuTemporalReady &&
-        (m_gpuSceneRasterDepthProgram.shaderCount != 1 || fc.hizDepthView.empty() ||
+        (m_gpuSceneRasterDepthProgram.shaderCount != 1 ||
          (fc.ssrGbufferWanted && m_gpuSceneRasterGbufferProgram.shaderCount != 2) ||
          ((m_gpuSceneRasterMaskedBackCount + m_gpuSceneRasterMaskedDoubleSidedCount) != 0 &&
           (m_gpuSceneRasterMaskedDepthProgram.shaderCount != 2 ||
@@ -22574,7 +22515,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              UINT32_MAX;
                   })
             : std::function<bool(::tour::NodeId, uint32_t, uint32_t, uint32_t)>{};
-    // GPU Scene's temporal seed is a separate depth image. Add terrain
+    // Compact and prepass-disabled paths use a separate depth target. Add terrain
     // without clearing the seed or introducing any remainder geometry.
     auto appendHizPasses = [&]() {
         if (terrainDepth)
@@ -22583,19 +22524,65 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_viewportResources.hizDepth.logicalView,
                                       m_viewportResources.hizDepth.bindlessIndex);
     };
-    // The SAME seed-depth / Hi-Z / remainder flow now also accepts the
-    // task/mesh backend. No gfx-filter candidates or temporal history are
-    // allocated: work and exact meshlet identity come from GPU Scene.
+    // Both backends draw their seeds once into the real depth/G-buffer.
+    // Build one shared pyramid before either remainder. Rebuilding for an
+    // indexed suffix would replace meshlet occluders before Motion and Main.
+    if (gpuTemporalReady) {
+        const tour::gpu_scene::RasterVsPush seedVsPush{
+            m_gpuSceneRasterWorkBda,
+            m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).instances,
+            m_gpuSceneRasterView.DeviceAddress(*m_context, temporalFlight),
+            temporalSlots,
+            temporalCommands};
+        gpuTemporalReady = m_fpRenderer.AppendGpuScenePrepass(
+            fc,
+            sharedSeedAvailable && fc.ssrGbufferWanted ? m_gpuSceneRasterGbufferProgram
+                                                       : m_gpuSceneRasterDepthProgram,
+            gpuSeedCommands,
+            m_gpuSceneRasterSeedLogicals[temporalFlight],
+            m_gpuSceneRasterWorkLogical[temporalFlight],
+            temporalCommands,
+            seedVsPush,
+            /*hizOccluder=*/!sharedSeedAvailable,
+            m_gpuSceneRasterDoubleSidedCount != 0,
+            m_gpuSceneRasterMaskedDepthProgram,
+            m_gpuSceneRasterMaskedGbufferProgram,
+            m_gpuSceneRasterMaskedBackCount != 0,
+            m_gpuSceneRasterMaskedDoubleSidedCount != 0,
+            m_gpuSceneRasterProjectLitCount != 0);
+        if (!gpuTemporalReady)
+            m_gpuSceneRasterLastHistoryFlight = UINT32_MAX;
+        else if (sharedSeedAvailable)
+            fc.gpuSceneDepthPrimed = true;
+    }
     bool taskTemporalActive = m_gpuSceneTaskMeshActive && m_gpuSceneTaskTemporalReady &&
                               !depthSplit && !gfxFilterOn && !cullingFrozen &&
                               m_gpuSceneTaskTemporalClearProgram.shaderCount == 1;
-    if (m_frameCounter == 30u)
-        std::fprintf(stderr,
-                     "[TaskMeshDiag] frame30 taskTemporalActive=%d temporalReady=%d "
-                     "depthProgram=%zu\n",
-                     taskTemporalActive ? 1 : 0,
-                     m_gpuSceneTaskTemporalReady ? 1 : 0,
-                     m_gpuSceneTaskDepthProgram.shaderCount);
+    const auto submitTaskDepth = [&](uint32_t phase) {
+        const auto& temporal = m_gpuSceneTaskTemporalFrame;
+        auto push = m_gpuSceneTaskMeshPlan.graphics;
+        push.temporalPhase = phase;
+        return m_fpRenderer.AppendGpuSceneTaskPrepass(
+            fc,
+            m_gpuSceneTaskDepthProgram,
+            m_gpuSceneTaskGbufferProgram,
+            m_gpuSceneTaskMaskedDepthProgram,
+            m_gpuSceneTaskMaskedGbufferProgram,
+            m_gpuSceneTaskMeshPlan.indirectHandle,
+            m_gpuSceneTaskMeshPlan.indirectLogical,
+            m_gpuSceneTaskMeshPlan.groupLogical,
+            m_gpuSceneTaskMeshPlan.offsetLogical,
+            m_gpuSceneRasterWorkLogical[fb.frameIndex],
+            push,
+            m_gpuSceneRasterDoubleSidedCount != 0,
+            m_gpuSceneRasterMaskedBackCount != 0,
+            m_gpuSceneRasterMaskedDoubleSidedCount != 0,
+            /*hizOccluder=*/false,
+            temporal.currentLogical,
+            temporal.previousLogical,
+            push.temporalPhase == 2u ? tour::Hiz(m_gfxRenderer.gfx, hizSlot).logical
+                                     : smvk::LogicalBufferHandle{});
+    };
     if (taskTemporalActive) {
         const auto temporal = m_gpuSceneTaskTemporalFrame;
         auto& clear = m_rendergraph->AddComputePass("GpuSceneTaskTemporalClear");
@@ -22608,48 +22595,33 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         clearFrame.program = &m_gpuSceneTaskTemporalClearProgram;
         clearFrame.temporal = temporal;
         clear.SetRecordFn(&RecordTaskTemporalClear);
-        const uint32_t flight = fb.frameIndex;
-        auto seed = m_gpuSceneTaskMeshPlan.graphics;
-        seed.temporalPhase = 1u;
-        const auto submit = [&](const tour::gpu_scene::TaskMeshGpuPush& push, bool toHizDepth) {
-            return m_fpRenderer.AppendGpuSceneTaskPrepass(fc,
-                                                          m_gpuSceneTaskDepthProgram,
-                                                          m_gpuSceneTaskGbufferProgram,
-                                                          m_gpuSceneTaskMaskedDepthProgram,
-                                                          m_gpuSceneTaskMaskedGbufferProgram,
-                                                          m_gpuSceneTaskMeshPlan.indirectHandle,
-                                                          m_gpuSceneTaskMeshPlan.indirectLogical,
-                                                          m_gpuSceneTaskMeshPlan.groupLogical,
-                                                          m_gpuSceneTaskMeshPlan.offsetLogical,
-                                                          m_gpuSceneRasterWorkLogical[flight],
-                                                          push,
-                                                          m_gpuSceneRasterDoubleSidedCount != 0,
-                                                          m_gpuSceneRasterMaskedBackCount != 0,
-                                                          m_gpuSceneRasterMaskedDoubleSidedCount !=
-                                                              0,
-                                                          toHizDepth,
-                                                          temporal.currentLogical,
-                                                          temporal.previousLogical);
-        };
-        const bool seededHiz = submit(seed, true);
-        // Seed the FULL depth/G-buffer as well, then append remainder with
-        // LOAD. Do not run a full prepass before the Hi-Z query: that would
-        // self-occlude every cluster and defeat temporal visibility.
-        const bool seededMain = seededHiz && submit(seed, false);
-        if (seededMain) {
-            fc.gpuSceneDepthPrimed = true;
-            appendHizPasses();
-            auto remainder = m_gpuSceneTaskMeshPlan.graphics;
-            remainder.temporalPhase = 2u;
-            taskTemporalActive = submit(remainder, false);
-        } else {
-            taskTemporalActive = false;
-        }
+        taskTemporalActive = submitTaskDepth(1u);
         if (taskTemporalActive)
-            m_gpuSceneTaskMeshRuntime.CommitTemporal(flight);
+            fc.gpuSceneDepthPrimed = true;
         else
             m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
     }
+    if (taskTemporalActive || gpuTemporalReady) {
+        if (sharedSeedAvailable)
+            m_gfxRenderer.AppendHizPasses(
+                fc, fc.depthView, m_viewportResources.renderDepth.bindlessIndex);
+        else
+            appendHizPasses();
+    }
+    if (taskTemporalActive) {
+        taskTemporalActive = submitTaskDepth(2u);
+        if (taskTemporalActive)
+            m_gpuSceneTaskMeshRuntime.CommitTemporal(fb.frameIndex);
+        else
+            m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
+    }
+    if (m_frameCounter == 30u)
+        std::fprintf(stderr,
+                     "[TaskMeshDiag] frame30 taskTemporalActive=%d temporalReady=%d "
+                     "depthProgram=%zu\n",
+                     taskTemporalActive ? 1 : 0,
+                     m_gpuSceneTaskTemporalReady ? 1 : 0,
+                     m_gpuSceneTaskDepthProgram.shaderCount);
     if (depthSplit) {
         // Seed (prev-visible occluders, current LOD, alpha-tested) ->
         // HZB over that depth -> filter culls the rest.
@@ -22659,67 +22631,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_passes.forwardPlusPrepass)
             m_fpRenderer.AppendPrepass(fc, /*fallbackOnly=*/true);
     } else {
-        // GPU-scene's Northlight equivalent: current-frustum commands
-        // are split using LAST frame's (slot,generation) visibility. The
-        // seed alone rasterizes into hizDepth, the MIN HZB is built from
-        // exactly that subset, then current non-seed commands are tested.
-        // Complete Main depth is drawn only AFTER that verdict. A full
-        // prepass before Hi-Z would self-occlude the query and turn the
-        // occlusion test into a structural no-op.
         if (gpuTemporalReady) {
-            const tour::gpu_scene::RasterVsPush seedVsPush{
-                m_gpuSceneRasterWorkBda,
-                m_gpuSceneUploader.DeviceAddresses(*m_context, temporalFlight).instances,
-                m_gpuSceneRasterView.DeviceAddress(*m_context, temporalFlight),
-                temporalSlots,
-                temporalCommands};
-            const bool seedRecorded =
-                m_fpRenderer.AppendGpuScenePrepass(fc,
-                                                   m_gpuSceneRasterDepthProgram,
-                                                   gpuSeedCommands,
-                                                   m_gpuSceneRasterSeedLogicals[temporalFlight],
-                                                   m_gpuSceneRasterWorkLogical[temporalFlight],
-                                                   temporalCommands,
-                                                   seedVsPush,
-                                                   /*hizOccluder=*/true,
-                                                   m_gpuSceneRasterDoubleSidedCount != 0,
-                                                   m_gpuSceneRasterMaskedDepthProgram,
-                                                   m_gpuSceneRasterMaskedGbufferProgram,
-                                                   m_gpuSceneRasterMaskedBackCount != 0,
-                                                   m_gpuSceneRasterMaskedDoubleSidedCount != 0,
-                                                   m_gpuSceneRasterProjectLitCount != 0);
-            if (!seedRecorded)
-                gpuTemporalReady = false;
-            // Prime MAIN depth/G-buffer with the same prev-visible seed.
-            // The subsequent Hi-Z depth is a separate target. After the
-            // occlusion test, only the current-minus-seed remainder will
-            // append to MAIN depth (Load), matching GfxFilter T3/T5.
-            if (gpuTemporalReady && m_passes.forwardPlusPrepass) {
-                auto depthProgram = fc.ssrGbufferWanted ? m_gpuSceneRasterGbufferProgram
-                                                        : m_gpuSceneRasterDepthProgram;
-                const bool primed =
-                    m_fpRenderer.AppendGpuScenePrepass(fc,
-                                                       depthProgram,
-                                                       gpuSeedCommands,
-                                                       m_gpuSceneRasterSeedLogicals[temporalFlight],
-                                                       m_gpuSceneRasterWorkLogical[temporalFlight],
-                                                       temporalCommands,
-                                                       seedVsPush,
-                                                       /*hizOccluder=*/false,
-                                                       m_gpuSceneRasterDoubleSidedCount != 0,
-                                                       m_gpuSceneRasterMaskedDepthProgram,
-                                                       m_gpuSceneRasterMaskedGbufferProgram,
-                                                       m_gpuSceneRasterMaskedBackCount != 0,
-                                                       m_gpuSceneRasterMaskedDoubleSidedCount != 0,
-                                                       m_gpuSceneRasterProjectLitCount != 0);
-                if (!primed)
-                    gpuTemporalReady = false;
-                else
-                    fc.gpuSceneDepthPrimed = true;
-            }
-        }
-        if (gpuTemporalReady) {
-            const uint32_t hizSlot = m_gfxRenderer.LastSlot();
             const auto& hz = tour::Temporal(m_gfxRenderer.gfx, hizSlot).hiz[temporalFlight];
             // One-shot ENGAGEMENT WITNESS for the capture-based parity
             // gate (tools/gpu_scene_temporal_parity.py): the temporal
@@ -22741,8 +22653,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              hz.width,
                              hz.height,
                              hz.mipCount);
-            // AddHizPasses declares depth/compute read-write dependencies.
-            appendHizPasses();
             const uint64_t prevBda =
                 gpuHistoryValid ? m_context->GetBufferDeviceAddress(gpuHistoryPrevious) : 0u;
             const tour::gpu_scene::RasterHizCullPush hizPush{
@@ -22816,13 +22726,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_gpuSceneRasterHistoryWidth = renderExtent.width;
             m_gpuSceneRasterHistoryHeight = renderExtent.height;
         }
-        // Compact-meshlet fallback Hi-Z occlusion (no mesh shaders): the
-        // compact scatter culls frustum+cone but not Hi-Z. Fill the occluder
-        // depth from the compact commands, build the reversed-Z MIN pyramid,
-        // then zero the occluded meshlet commands (per-instance localSphere,
-        // conservative — never drops visible geometry). Reuses the raster
-        // Hi-Z gate with no temporal remainder/history.
-        if (m_gpuSceneMeshletCompactActive && m_gpuSceneRasterDrawActive) {
+        // Indexed meshlets build from the compact seed. Without temporal
+        // history, fall back to the whole-instance raster occlusion test.
+        if (m_gpuSceneMeshletCompactActive && m_gpuSceneRasterDrawActive && seedDepthAvailable &&
+            prepareHiz()) {
             const uint32_t flight = fb.frameIndex;
             const tour::gpu_scene::RasterVsPush tail{
                 m_gpuSceneRasterWorkBda,
@@ -22850,8 +22757,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 /*hizOccluder=*/true);
             if (seededHiz) {
                 appendHizPasses();
-                const uint32_t hizSlot = m_gfxRenderer.LastSlot();
-                if (m_gpuSceneMeshletTemporalActive) {
+                if (compactScatter) {
+                    compactScatter->temporalPhase = 1u;
                     // Remainder (phase 2, records history) + Main (phase 3,
                     // emits survivors) + PSO compaction, all cluster-granular.
                     // The seed (phase 1) scatter already ran in the cull chain
@@ -22878,16 +22785,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     classWrite.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
                     classWrite.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
                     temporal.AddBufferHint(m_gpuSceneMeshletClassCountsLogical[flight], classWrite);
-                    if (hizSlot != UINT32_MAX && hizSlot < m_gfxRenderer.gfx.temporals.size() &&
-                        hizSlot < m_gfxRenderer.gfx.views.size()) {
-                        const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
-                        if (hz.mipCount != 0u && hz.width != 0u && hz.height != 0u) {
-                            smvk::BufferSyncRequest hizRead{};
-                            hizRead.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                            hizRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                            temporal.AddBufferHint(hz.logical, hizRead);
-                        }
-                    }
+                    smvk::BufferSyncRequest hizRead{};
+                    hizRead.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                    hizRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                    temporal.AddBufferHint(tour::Hiz(m_gfxRenderer.gfx, hizSlot).logical, hizRead);
+                    temporal.AddBufferHint(m_gpuSceneRasterWorkLogical[flight], hizRead);
+                    if (m_gpuSceneMeshletTemporalFrame.previousValid)
+                        temporal.AddBufferHint(m_gpuSceneMeshletTemporalFrame.previousLogical,
+                                               hizRead);
                     GpuSceneMeshletTemporalFrame& tFrame =
                         m_rendergraph->PassFrameData<GpuSceneMeshletTemporalFrame>(temporal);
                     tFrame.scatterProgram = &m_gpuSceneMeshletPrograms[1];
@@ -22897,50 +22802,48 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     tFrame.plan = m_gpuSceneMeshletPlan;
                     temporal.SetRecordFn(&RecordGpuSceneMeshletTemporal);
                     m_gpuSceneTaskMeshRuntime.CommitTemporal(flight);
-                } else if (hizSlot != UINT32_MAX && hizSlot < m_gfxRenderer.gfx.temporals.size() &&
-                           hizSlot < m_gfxRenderer.gfx.views.size()) {
+                } else {
                     const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hizSlot);
-                    if (hz.mipCount != 0u && hz.width != 0u && hz.height != 0u) {
-                        const tour::gpu_scene::RasterHizCullPush hizPush{
-                            m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect),
-                            m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect),
-                            m_gpuSceneRasterWorkBda,
-                            m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
-                            m_gpuSceneUploader.DeviceAddresses(*m_context, flight).meshes,
-                            m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
-                            tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
-                            0u, // previous (no temporal)
-                            m_gpuSceneRasterDrawCapacity,
-                            uint32_t(m_gpuSceneDatabase.instances.Size()),
-                            uint32_t(m_gpuSceneDatabase.meshes.Size()),
-                            hz.width,
-                            hz.height,
-                            hz.mipCount,
-                            0u, // historySlots (no temporal)
-                            0u, // historyValid (no temporal)
-                            (uint32_t(m_gfxRenderer.config.cullFlags) &
-                             uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u
-                                ? 1u
-                                : 0u};
-                        auto& gate = m_rendergraph->AddComputePass("GpuSceneMeshletHizCull");
-                        smvk::BufferSyncRequest indirectRW{};
-                        indirectRW.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                        indirectRW.barrierMasks.accessMask =
-                            smvk::AccessFlags::ShaderRead | smvk::AccessFlags::ShaderWrite;
-                        gate.AddBufferHint(m_gpuSceneRasterIndirectLogical[flight], indirectRW);
-                        smvk::BufferSyncRequest hizRead{};
-                        hizRead.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-                        hizRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-                        gate.AddBufferHint(hz.logical, hizRead);
-                        gate.AddBufferHint(m_gpuSceneRasterWorkLogical[flight], hizRead);
-                        HizGateFrame& gateFrame = m_rendergraph->PassFrameData<HizGateFrame>(gate);
-                        gateFrame.program = &m_gpuSceneRasterHizCullProgram;
-                        gateFrame.push = hizPush;
-                        gateFrame.timestamp = false;
-                        gate.SetRecordFn(&RecordHizGate);
-                    }
+                    const tour::gpu_scene::RasterHizCullPush hizPush{
+                        m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect),
+                        m_context->GetBufferDeviceAddress(m_gpuSceneRasterIndirect),
+                        m_gpuSceneRasterWorkBda,
+                        m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances,
+                        m_gpuSceneUploader.DeviceAddresses(*m_context, flight).meshes,
+                        m_gpuSceneRasterView.DeviceAddress(*m_context, flight),
+                        tour::HizAddress(m_gfxRenderer.gfx, *m_context, hizSlot),
+                        0u, // previous (no temporal)
+                        m_gpuSceneRasterDrawCapacity,
+                        uint32_t(m_gpuSceneDatabase.instances.Size()),
+                        uint32_t(m_gpuSceneDatabase.meshes.Size()),
+                        hz.width,
+                        hz.height,
+                        hz.mipCount,
+                        0u, // historySlots (no temporal)
+                        0u, // historyValid (no temporal)
+                        (uint32_t(m_gfxRenderer.config.cullFlags) &
+                         uint32_t(tour::CullFlagBit_HzbOcclusion)) != 0u
+                            ? 1u
+                            : 0u};
+                    auto& gate = m_rendergraph->AddComputePass("GpuSceneMeshletHizCull");
+                    smvk::BufferSyncRequest indirectRW{};
+                    indirectRW.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                    indirectRW.barrierMasks.accessMask =
+                        smvk::AccessFlags::ShaderRead | smvk::AccessFlags::ShaderWrite;
+                    gate.AddBufferHint(m_gpuSceneRasterIndirectLogical[flight], indirectRW);
+                    smvk::BufferSyncRequest hizRead{};
+                    hizRead.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                    hizRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                    gate.AddBufferHint(hz.logical, hizRead);
+                    gate.AddBufferHint(m_gpuSceneRasterWorkLogical[flight], hizRead);
+                    HizGateFrame& gateFrame = m_rendergraph->PassFrameData<HizGateFrame>(gate);
+                    gateFrame.program = &m_gpuSceneRasterHizCullProgram;
+                    gateFrame.push = hizPush;
+                    gateFrame.timestamp = false;
+                    gate.SetRecordFn(&RecordHizGate);
                 }
-            } else if (m_gpuSceneMeshletTemporalActive) {
+            } else if (compactScatter) {
+                // Leave phase zero intact so Main receives all candidates.
                 m_gpuSceneTaskMeshRuntime.InvalidateTemporal();
             }
         }
@@ -22977,9 +22880,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     gpuTemporalReady ? gpuRemainderCommands : m_gpuSceneRasterIndirect;
                 const auto logical = gpuTemporalReady ? m_gpuSceneRasterRemainderLogicals[flight]
                                                       : m_gpuSceneRasterIndirectLogical[flight];
-                // Compact-meshlet frames draw the depth/G-buffer lane with
-                // device-read per-class counts (the temporal seed lane
-                // never runs compact v1, so this is always the full list).
+                // Compact meshlets already emitted the final per-class bins.
                 bool remainderPrimed =
                     taskTemporalActive         ? true
                     : m_gpuSceneTaskMeshActive ? m_fpRenderer.AppendGpuSceneTaskPrepass(
@@ -23313,6 +23214,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.groupLogical, taskRead);
                 motionPass.AddBufferHint(m_gpuSceneTaskMeshPlan.offsetLogical, taskRead);
                 motionPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], taskRead);
+                if (taskTemporalActive) {
+                    motionPass.AddBufferHint(m_gpuSceneTaskTemporalFrame.currentLogical, taskRead);
+                    motionPass.AddBufferHint(tour::Hiz(m_gfxRenderer.gfx, hizSlot).logical,
+                                             taskRead);
+                }
                 // The prev-frame transform + view buffers are motion-unique reads:
                 // without these hints the graph inserts no write->read barrier and
                 // the motion mesh shader can sample a stale/partial snapshot (the
@@ -24114,14 +24020,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         mainPass.AddBufferHint(m_gpuSceneTaskMeshPlan.groupLogical, taskRead);
         mainPass.AddBufferHint(m_gpuSceneTaskMeshPlan.offsetLogical, taskRead);
         mainPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], taskRead);
-        // Meshlet-level Hi-Z occlusion: the task shader samples the
-        // reversed-Z MIN pyramid the gfx HZB passes wrote earlier this
-        // frame (compute write -> task/mesh read edge).
-        if (const uint32_t hzSlot = m_gfxRenderer.LastSlot();
-            hzSlot != UINT32_MAX && hzSlot < m_gfxRenderer.gfx.temporals.size()) {
-            const auto& hz = tour::Hiz(m_gfxRenderer.gfx, hzSlot);
-            if (!hz.logical.empty())
-                mainPass.AddBufferHint(hz.logical, taskRead);
+        if (taskTemporalActive) {
+            mainPass.AddBufferHint(m_gpuSceneTaskTemporalFrame.currentLogical, taskRead);
+            mainPass.AddBufferHint(tour::Hiz(m_gfxRenderer.gfx, hizSlot).logical, taskRead);
         }
         // Mixed path: the indexed-raster leg also consumes its own indirect
         // command buffer for the native-suffix (non-meshleted) subset.
@@ -24143,12 +24044,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         mainPass.AddBufferHint(m_gpuSceneRasterWorkLogical[fb.frameIndex], vertexRead);
         if (m_hierarchyRenderActive)
             mainPass.AddBufferHint(hierarchy.expandedLogical, vertexRead);
-    }
-    if (taskTemporalActive) {
-        smvk::BufferSyncRequest historyRead{};
-        historyRead.barrierMasks.stageMask = smvk::PipelineStageBit_Task;
-        historyRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-        mainPass.AddBufferHint(m_gpuSceneTaskTemporalFrame.currentLogical, historyRead);
     }
     const bool sceneRasterActive = m_gpuSceneRasterDrawActive;
     const bool sceneTaskActive = m_gpuSceneTaskMeshActive;
