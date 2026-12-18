@@ -932,7 +932,9 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
 namespace {
 struct SsProbesPush {
     uint64_t frameUniforms = 0;
-    uint64_t rayMaterials = 0; // RT backend material buffer
+    uint64_t rayMaterials = 0;
+    uint64_t positions = 0;
+    uint64_t indices = 0;
     uint32_t depthTextureIndex = 0;
     uint32_t prevImageIndex = 0;    // history[writeSlot ^ 1] (sampled read)
     uint32_t outImageIndex = 0;     // history[writeSlot] (storage write)
@@ -941,11 +943,11 @@ struct SsProbesPush {
     uint32_t outWidth = 0;
     uint32_t outHeight = 0;
     float invDepthW = 0, invDepthH = 0;
-    uint32_t rays = 0, updateIndex = 0, samplerIndex = 0;
-    float blendAlpha = 0;       // EMA blend factor (1 = full replace, reset)
-    uint32_t tilePx = 0;        // tile size in pixels (normal derivative span)
-    uint32_t updateDivisor = 0; // 1/N probes traced per frame (power of two)
+    uint32_t bounces = 0, updateIndex = 0, updateDivisor = 0;
+    float indirectScale = 1.0f, sunScale = 1.0f;
 };
+static_assert(sizeof(SsProbesPush) == 88 && offsetof(SsProbesPush, depthTextureIndex) == 32 &&
+              offsetof(SsProbesPush, sunScale) == 84);
 struct SsProbesFrame {
     smvk::ShaderProgram* program = nullptr;
     SsProbesPush push{};
@@ -957,15 +959,16 @@ void RecordSsProbes(smvk::CommandBuffer& cmd,
     const auto& f = fc.rg->FrameData().Get<SsProbesFrame>(pd.frameSlot);
     cmd.BindComputePipeline(*f.program);
     cmd.PushConstants(0, sizeof(SsProbesPush), &f.push, smvk::ShaderStage::Compute);
-    cmd.Dispatch((f.w + 7u) / 8u, (f.h + 7u) / 8u, 1u);
+    cmd.Dispatch(f.w, f.h, 1u); // one ray group per probe
 }
 struct SsProbesBlurPush {
+    uint64_t frameUniforms = 0;
     uint32_t srcImageIndex = 0; // history[writeSlot] (sampled read)
     uint32_t outImageIndex = 0; // smoothed output (storage write)
     uint32_t outWidth = 0, outHeight = 0;
-    uint32_t depthTextureIndex = 0; // full-res depth (bilateral guide)
-    uint32_t samplerIndex = 0, pad0 = 0, pad1 = 0;
+    uint32_t worldPosIndex = 0, pad = 0;
 };
+static_assert(sizeof(SsProbesBlurPush) == 32 && offsetof(SsProbesBlurPush, worldPosIndex) == 24);
 struct SsProbesBlurFrame {
     smvk::ShaderProgram* program = nullptr;
     SsProbesBlurPush push{};
@@ -1097,7 +1100,7 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << *pins.ambient
-                      << " (all|baked|lightmaps|probes|skyibl|off)\n";
+                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes)\n";
     }
     // Legacy TOURMALINE_GI overlap (1/on -> All; 0/off demotes the
     // baked modes to SkyIbl).
@@ -1668,7 +1671,7 @@ bool WorldRenderer::onAttach() {
     }
     // Ambient / GI source override for headless runs (same states the
     // N key cycles; the runtime cycle stays live after):
-    //   TOURMALINE_AMBIENT=all|baked|lightmaps|probes|skyibl|off
+    //   TOURMALINE_AMBIENT=all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes
     // (Spellings shared with ApplyHeadlessPostfxOverrides via
     // AmbientModeFromPin — the pin re-applies after every scene seed
     // now that the render config seeds m_ambientMode.)
@@ -1678,7 +1681,7 @@ bool WorldRenderer::onAttach() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << a
-                      << " (all|baked|lightmaps|probes|skyibl|off)\n";
+                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes)\n";
         std::cerr << "[WorldRenderer] ambient source: " << AmbientModeName(m_ambientMode) << "\n";
     }
     // Screen-space probes quality: power-of-two tile size, via a named preset
@@ -3587,6 +3590,11 @@ void WorldRenderer::onDetach() {
     m_ddgiCachedWorld = nullptr;
     m_ddgiReset = true;
     m_ddgiProbesDirty = true;
+    ReleaseScreenSpaceProbeImages();
+    m_ssProbesProgram = smvk::ShaderProgram();
+    m_ssProbesModule = {};
+    m_ssProbesBlurProgram = smvk::ShaderProgram();
+    m_ssProbesBlurModule = {};
     if (m_terrain.detail) {
         m_terrain.ReleasePatchBindings(*m_rendergraph);
         m_terrain.Destroy();
@@ -6033,8 +6041,9 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
         ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
         ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
     }
+    // Screen-space probes share DDGI's shadow response even without a volume.
+    ddgiParams.shadowLift = m_settings.DdgiShadowLift();
     if (ddgiParams.enabled || ddgiParams.bakedPageCount) {
-        ddgiParams.shadowLift = m_settings.DdgiShadowLift();
         ddgiParams.strength = m_ddgiStrength;
         ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
                            : (m_debugView == ViewMode::DdgiCascades)        ? 2u
@@ -6382,41 +6391,55 @@ static constexpr smvk::PipelineStage kFrameUploadStages =
     smvk::PipelineStage(smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment |
                         smvk::PipelineStageBit_Compute);
 
+void WorldRenderer::ReleaseScreenSpaceProbeImages() {
+    for (uint32_t slot = 0; slot < 2; ++slot) {
+        if (!m_ssProbesLogical[slot].empty())
+            m_rendergraph->FreeImageView(m_ssProbesLogical[slot]);
+        m_ssProbesBindless[slot] = {};
+        m_ssProbesView[slot] = {};
+        m_ssProbesImage[slot] = {};
+        m_ssProbesImageIndex[slot] = UINT32_MAX;
+        m_ssProbesLogical[slot] = {};
+        if (!m_ssProbesWorldPosLogical[slot].empty())
+            m_rendergraph->FreeImageView(m_ssProbesWorldPosLogical[slot]);
+        m_ssProbesWorldPosBindless[slot] = {};
+        m_ssProbesWorldPosView[slot] = {};
+        m_ssProbesWorldPos[slot] = {};
+        m_ssProbesWorldPosIndex[slot] = UINT32_MAX;
+        m_ssProbesWorldPosLogical[slot] = {};
+    }
+    if (!m_ssProbesBlurLogical.empty())
+        m_rendergraph->FreeImageView(m_ssProbesBlurLogical);
+    m_ssProbesBlurBindless = {};
+    m_ssProbesBlurView = {};
+    m_ssProbesBlurImage = {};
+    m_ssProbesBlurIndex = UINT32_MAX;
+    m_ssProbesBlurLogical = {};
+    m_ssProbesTileCountX = m_ssProbesTileCountY = 0;
+    m_ssProbesWriteSlot = m_ssProbesUpdateIndex = 0;
+}
+
 // Build the images and indices before publishing this flight's uniforms.
 // Only the hardware ray-query backend is available.
 void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent) {
-    if (m_ambientMode != AmbientMode::SsProbes || !m_world || !m_context->SupportsRayQueries() ||
-        !m_context->RayTracingWorldReady() || !m_context->RayTracingMaterialAddress() ||
-        !renderExtent.width || !renderExtent.height)
+    if (m_ambientMode != AmbientMode::SsProbes || !m_world || !m_passes.forwardPlusPrepass ||
+        !m_context->SupportsRayQueries() || !m_context->RayTracingWorldReady() ||
+        !m_context->RayTracingMaterialAddress() ||
+        !m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer) ||
+        !m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer) ||
+        m_viewportResources.renderDepth.bindlessIndex == UINT32_MAX || !renderExtent.width ||
+        !renderExtent.height) {
+        m_ssProbesUpdateIndex = 0;
         return;
+    }
+    if (m_cameraCutThisFrame || !m_prevViewProjValid)
+        m_ssProbesUpdateIndex = 0;
 
     const uint32_t tileGridX = (renderExtent.width + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
     const uint32_t tileGridY = (renderExtent.height + m_ssProbesTilePx - 1u) / m_ssProbesTilePx;
     if (m_ssProbesImage[0].empty() || m_ssProbesTileCountX != tileGridX ||
         m_ssProbesTileCountY != tileGridY) {
-        for (uint32_t slot = 0; slot < 2; ++slot) {
-            if (!m_ssProbesLogical[slot].empty())
-                m_rendergraph->FreeImageView(m_ssProbesLogical[slot]);
-            m_ssProbesImage[slot] = {};
-            m_ssProbesView[slot] = {};
-            m_ssProbesBindless[slot] = {};
-            m_ssProbesImageIndex[slot] = UINT32_MAX;
-            m_ssProbesLogical[slot] = {};
-            if (!m_ssProbesWorldPosLogical[slot].empty())
-                m_rendergraph->FreeImageView(m_ssProbesWorldPosLogical[slot]);
-            m_ssProbesWorldPos[slot] = {};
-            m_ssProbesWorldPosView[slot] = {};
-            m_ssProbesWorldPosBindless[slot] = {};
-            m_ssProbesWorldPosIndex[slot] = UINT32_MAX;
-            m_ssProbesWorldPosLogical[slot] = {};
-        }
-        if (!m_ssProbesBlurLogical.empty())
-            m_rendergraph->FreeImageView(m_ssProbesBlurLogical);
-        m_ssProbesBlurImage = {};
-        m_ssProbesBlurView = {};
-        m_ssProbesBlurBindless = {};
-        m_ssProbesBlurIndex = UINT32_MAX;
-        m_ssProbesBlurLogical = {};
+        ReleaseScreenSpaceProbeImages();
         for (uint32_t slot = 0; slot < 2; ++slot) {
             smvk::ImageCreateInfo ci{};
             ci.extent = {tileGridX, tileGridY, 1};
@@ -6510,7 +6533,6 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
         }
         m_ssProbesTileCountX = tileGridX;
         m_ssProbesTileCountY = tileGridY;
-        m_ssProbesUpdateIndex = 0;
     }
     if (m_ssProbesModule.empty()) {
         m_ssProbesModule = {};
@@ -6548,6 +6570,10 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
         m_ssProbesTileCountX = 0; // retry partial allocations next frame
         return;
     }
+    if (m_ssProbesUpdateIndex == 0)
+        std::cerr << "[SsProbes] " << tileGridX << "x" << tileGridY << ", 32 rays per update, "
+                  << m_headlessPins.ddgiBounces << " continuations, cadence 1/"
+                  << m_ssProbesUpdateDivisor << "\n";
     data.ssProbesEnabled = 1u;
     data.ssProbesImageIndex = m_ssProbesBlurIndex;
     data.ssProbesTileGrid = tileGridX | (tileGridY << 16);
@@ -17029,8 +17055,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          (std::abs(lighting.daylight - m_clockLighting.daylight) > .3f ||
           std::abs(lighting.sun.elevation - m_clockLighting.sun.elevation) > 10.f ||
           std::abs(std::remainder(lighting.sun.azimuth - m_clockLighting.sun.azimuth, 360.f)) >
-              20.f)))
+              20.f))) {
         m_ddgiReset = true;
+        m_ssProbesUpdateIndex = 0;
+    }
     m_clockLighting = lighting;
     smvk::EnvironmentSettings frameEnv =
         m_world ? MapSceneEnv(daynight::Resolve(m_world->m_hierarchy.environment, lighting),
@@ -17099,7 +17127,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
     if ((m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
-         m_ambientMode == AmbientMode::SsProbes) &&
+         (m_ambientMode == AmbientMode::SsProbes && m_passes.forwardPlusPrepass)) &&
         m_context->SupportsRayQueries() && m_world) {
         // Impostor RT-proxy swap (experimental, opt-in): TOURMALINE_IMPOSTOR=1
         // swaps distant shadow casters onto their six-view depth proxy BLAS
@@ -23522,6 +23550,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         SsProbesPush push{};
         push.frameUniforms = frameUniformsAddress;
         push.rayMaterials = m_context->RayTracingMaterialAddress();
+        push.positions =
+            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
+        push.indices =
+            m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
         push.depthTextureIndex = depthIndex;
         push.prevImageIndex = m_ssProbesImageIndex[prev];
         push.outImageIndex = m_ssProbesImageIndex[cur];
@@ -23531,26 +23563,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         push.outHeight = tileGridY;
         push.invDepthW = 1.0f / float(std::max(1u, renderExtent.width));
         push.invDepthH = 1.0f / float(std::max(1u, renderExtent.height));
-        push.rays = 6u;
-        const uint32_t updateIndex = m_ssProbesUpdateIndex++;
-        push.updateIndex = updateIndex;
-        push.samplerIndex = pointSampler;
-        // First `updateDivisor` frames full-replace (the history starts
-        // uninitialized and the rotating subset covers every tile exactly
-        // once), then EMA. Based on the pre-increment updateIndex so ALL
-        // subsets get a full-replace pass (the post-increment value would
-        // demote the last subset to an EMA blend against garbage history).
-        push.blendAlpha = (updateIndex < m_ssProbesUpdateDivisor) ? 1.0f : 0.25f;
-        push.tilePx = m_ssProbesTilePx;
+        push.bounces = m_headlessPins.ddgiBounces;
+        push.indirectScale = m_ddgiIndirectScale;
+        push.sunScale = m_ddgiSunScale;
+        push.updateIndex = m_ssProbesUpdateIndex++;
         push.updateDivisor = m_ssProbesUpdateDivisor;
         SsProbesFrame frame{&m_ssProbesProgram, push, tileGridX, tileGridY};
         m_rendergraph->PassFrameData<SsProbesFrame>(pass) = frame;
         pass.SetRecordFn(&RecordSsProbes);
         m_ssProbesWriteSlot = cur ^ 1u;
 
-        // Spatial resolve: depth-aware 5x5 box blur of the just-written
-        // history so the Monte-Carlo tile noise doesn't read as surface
-        // detail, without bleeding across silhouettes.
+        // Spatial resolve reads both freshly written surface records.
         auto& blurPass = m_rendergraph->AddComputePass("SsProbesBlur");
         {
             smvk::ImageSyncRequest readReq{};
@@ -23558,14 +23581,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             readReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
             readReq.layout = smvk::ImageLayout::General;
             blurPass.AddImageHint(m_ssProbesLogical[cur], readReq);
-        }
-        {
-            // The full-res depth, sampled as the bilateral guide.
-            smvk::ImageSyncRequest depthReq{};
-            depthReq.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            depthReq.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
-            depthReq.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
-            blurPass.AddImageHint(m_viewportResources.renderDepth.logicalView, depthReq);
+            blurPass.AddImageHint(m_ssProbesWorldPosLogical[cur], readReq);
         }
         {
             smvk::ImageSyncRequest writeReq{};
@@ -23579,8 +23595,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         blurPush.outImageIndex = m_ssProbesBlurIndex;
         blurPush.outWidth = tileGridX;
         blurPush.outHeight = tileGridY;
-        blurPush.depthTextureIndex = depthIndex;
-        blurPush.samplerIndex = pointSampler;
+        blurPush.frameUniforms = frameUniformsAddress;
+        blurPush.worldPosIndex = m_ssProbesWorldPosIndex[cur];
         SsProbesBlurFrame blurFrame{&m_ssProbesBlurProgram, blurPush, tileGridX, tileGridY};
         m_rendergraph->PassFrameData<SsProbesBlurFrame>(blurPass) = blurFrame;
         blurPass.SetRecordFn(&RecordSsProbesBlur);
@@ -23669,8 +23685,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         ssProbesRead.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
         ssProbesRead.layout = smvk::ImageLayout::General;
         mainPass.AddImageHint(m_ssProbesBlurLogical, ssProbesRead);
-        if (frameData.ssProbesDebug == 2u)
-            mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot], ssProbesRead);
+        mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot], ssProbesRead);
     }
     // Shader failure and missing multisample sampling support degrade to hardware AVERAGE.
     const bool customMsaaResolve = useMsaa && m_aaMode == AaMode::Msaa2xCustom &&

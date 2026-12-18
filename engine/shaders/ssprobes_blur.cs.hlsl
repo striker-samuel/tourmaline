@@ -1,74 +1,59 @@
 // SPDX-License-Identifier: MIT
 #define CONTACT_SHADOW_PASS
 #include "common.hlsli"
-#include "dof.hlsli"
-
-// Screen-adaptive screen-space probes (#410) spatial resolve: a depth-aware 5x5 box blur
-// over the tile-grid irradiance history. The per-tile cosine-weighted
-// estimate is Monte-Carlo noisy (~15% at 6 rays/tile even after the EMA),
-// and diffuse irradiance is inherently low-frequency, so a spatial smooth
-// removes the tile-to-tile variance before Main samples it.
-//
-// The blur is depth-aware (a bilateral weight): taps whose depth differs
-// from the centre by more than a threshold are dropped, so foreground light
-// does not bleed onto the background across a silhouette, through thin
-// geometry, or across a foreground/background step. Reads history[slot]
-// (the raw field the trace just wrote) and writes a transient smoothed copy.
+#include "ssprobes_common.hlsli"
 
 [[vk::binding(2, 0)]]
 RWTexture2D<float4> ssProbesBlurStorage[];
 
 struct SsProbesBlurPush {
-    uint srcImageIndex; // history[writeSlot] (sampled read)
-    uint outImageIndex; // smoothed output (storage write)
+    GPU_PTR_READ(FrameUniforms) frameUniforms;
+    uint srcImageIndex;
+    uint outImageIndex;
     uint outWidth;
     uint outHeight;
-    uint depthTextureIndex; // full-res opaque depth (bilateral guide)
-    uint samplerIndex;
-    uint pad0, pad1;
+    uint worldPosIndex;
+    uint pad;
 };
 GPU_PUSH(SsProbesBlurPush, sp);
 
+// Filter in the tangent plane. Normal and world-space distance reject
+// corners and silhouettes, including distant surfaces at similar NDC Z.
 [numthreads(8, 8, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= sp.outWidth || tid.y >= sp.outHeight)
         return;
 
-    const float2 uv = (float2(tid.xy) + 0.5f) /
-                      float2(float(sp.outWidth), float(sp.outHeight));
     Texture2D src = textures[NonUniformResourceIndex(sp.srcImageIndex)];
-    SamplerState smp = samplers[NonUniformResourceIndex(sp.samplerIndex)];
-
-    const float3 raw = src.SampleLevel(smp, uv, 0).rgb;
-    const float3 centre = all(isfinite(raw)) ? raw : float3(0.0f, 0.0f, 0.0f);
-
-    // Depth guide: sample the full-res depth at the tile centre and, for each
-    // tap, drop the tap if it crosses a depth discontinuity (relative to the
-    // reversed-Z depth value, so near and far surfaces get scale-appropriate
-    // thresholds).
-    Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
-    const float ndcC = depthTex.SampleLevel(smp, uv, 0).r;
-    const float discThreshold = max(0.05f, ndcC * 0.2f);
-    const float2 texel = 1.0f / float2(float(sp.outWidth), float(sp.outHeight));
-
-    float3 sum = centre;
-    float wsum = 1.0f;
-    [unroll] for (int dy = -2; dy <= 2; ++dy) {
-        [unroll] for (int dx = -2; dx <= 2; ++dx) {
-            if (dx == 0 && dy == 0)
+    Texture2D positions = textures[NonUniformResourceIndex(sp.worldPosIndex)];
+    const float4 centre = src.Load(int3(tid.xy, 0));
+    if (centre.a == 0.0f) {
+        ssProbesBlurStorage[sp.outImageIndex][tid.xy] = 0.0f;
+        return;
+    }
+    const FrameUniforms frame = sp.frameUniforms.Get();
+    const float3 p = positions.Load(int3(tid.xy, 0)).xyz;
+    const float3 n = SsUnpackNormal(centre.a);
+    const float clipW = mul(frame.viewProj, float4(p, 1.0f)).w;
+    const float step = SsFootprint(clipW, frame.proj[1][1], float(sp.outHeight));
+    float3 sum = centre.rgb;
+    float total = 1.0f;
+    [loop] for (int dy = -2; dy <= 2; ++dy) {
+        [loop] for (int dx = -2; dx <= 2; ++dx) {
+            const int2 t = int2(tid.xy) + int2(dx, dy);
+            if ((dx == 0 && dy == 0) || any(t < 0) || any(t >= int2(sp.outWidth, sp.outHeight)))
                 continue;
-            const float2 t = uv + float2(dx, dy) * texel;
-            const float2 tc = clamp(t, texel * 0.5f, 1.0f - texel * 0.5f);
-            // Depth-aware rejection: skip taps on a different surface.
-            const float ndcT = depthTex.SampleLevel(smp, tc, 0).r;
-            if (DofIsBackgroundOrGarbage(ndcT) || abs(ndcT - ndcC) >= discThreshold)
+            const float4 tap = src.Load(int3(t, 0));
+            if (tap.a == 0.0f)
                 continue;
-            const float3 v = src.SampleLevel(smp, tc, 0).rgb;
-            if (!all(isfinite(v)))
-                continue;
-            sum += v;
-            wsum += 1.0f;
+            const float3 delta = positions.Load(int3(t, 0)).xyz - p;
+            const float facing = saturate((dot(n, SsUnpackNormal(tap.a)) - 0.65f) / 0.35f);
+            const float plane = dot(delta, n) / (0.008f + step * 0.20f);
+            const float w = facing * exp2(-0.25f * float(dx * dx + dy * dy)
+                - 0.05f * dot(delta, delta) / (step * step) - plane * plane);
+            sum += tap.rgb * w;
+            total += w;
         }
     }
-    ssProbesBlurStorage[sp.outImageIndex][tid.xy] = float4(sum / max(wsum, 1e-6f), 1.0f);
+    ssProbesBlurStorage[sp.outImageIndex][tid.xy] = float4(sum / total, centre.a);
 }

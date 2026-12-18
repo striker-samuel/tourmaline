@@ -82,10 +82,94 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("metallic *= MaterialChannelSample(sampleMR, int(mr & 3u))", shared)
         self.assertIn("NonUniformResourceIndex((mr >> 2u) - 1u)", shared)
         self.assertIn("NonUniformResourceIndex(base - 1u)", shared)
-        for name in ("ddgi_trace.cs.hlsl", "ssprobes_trace.hlsli"):
+        self.assertIn("RayHitMaterial(mat, baseColor, metallic)", shared)
+        self.assertNotIn("saturate(mat.pbr.x)", shared)
+        for name in ("ddgi_trace.cs.hlsl", "ssprobes_main.hlsli"):
             trace = (SHADERS / name).read_text(encoding="utf-8")
-            self.assertIn("RayHitMaterial(", trace)
-            self.assertNotIn("saturate(mat.pbr.x)", trace)
+            self.assertIn("TraceProbePath(", trace)
+
+    def test_screen_probe_centres_and_clamped_gather(self):
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        resolve = lit.split("if (frame.ssProbesEnabled", 1)[1].split("// GI baked debug", 1)[0]
+        self.assertIn("clipPos.xy * frame.invViewportSize", resolve)
+        self.assertNotIn("IN.uv", resolve)
+        self.assertIn("clamp(base + offset, 0, grid - 1)", resolve)
+        self.assertIn("giScale", resolve)
+        # Odd extents must use the same normalized centres as the receiver.
+        for extent in (1, 17, 1620, 2880, 3841):
+            for tile in (8, 16, 32, 64, 128):
+                cells = math.ceil(extent / tile)
+                for i in range(cells):
+                    pixel = math.floor((i + 0.5) * extent / cells)
+                    coord = (pixel + 0.5) * cells / extent
+                    self.assertEqual(math.floor(coord), i)
+                    self.assertLessEqual(abs(coord - i - 0.5), 0.5 * cells / extent + 1e-12)
+
+    def test_screen_probe_support_is_continuous_across_tiles(self):
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        resolve = lit.split("if (frame.ssProbesEnabled", 1)[1].split("// GI baked debug", 1)[0]
+        self.assertIn("SsSpline(frac(tileUV.x))", resolve)
+        self.assertIn("SsSpline(frac(tileUV.y))", resolve)
+        self.assertIn("smoothstep(0.0f, 0.12f, coverage)", resolve)
+        self.assertIn("ambient = lerp(ambient,", resolve)
+        self.assertIn("envVis = lerp(envVis,", resolve)
+
+        def weights(x):
+            cell = math.floor(x)
+            f = x - cell
+            return {cell - 1: 0.5 * (1 - f) ** 2,
+                    cell: 0.5 + f * (1 - f), cell + 1: 0.5 * f ** 2}
+
+        # One bright probe amid rejected neighbours used to switch to
+        # unoccluded sky when the last compatible tap left the 2x2 gather.
+        def resolve_line(x):
+            w = weights(x)
+            self.assertAlmostEqual(sum(w.values()), 1)
+            coverage = w.get(0, 0)
+            t = min(1, coverage / 0.12)
+            return 1 - t * t * (3 - 2 * t)
+
+        for x in (-1, -0.5, 0, 0.5, 1, 1.5, 2):
+            self.assertAlmostEqual(resolve_line(x - 1e-6), resolve_line(x + 1e-6), places=5)
+        self.assertEqual(resolve_line(0.5), 0)
+        self.assertEqual(resolve_line(2), 1)
+
+    def test_screen_probe_age_is_bounded_even_across_subset_changes(self):
+        trace = (SHADERS / "ssprobes_main.hlsli").read_text(encoding="utf-8")
+        self.assertIn("sp.updateIndex != 0u", trace)
+        self.assertIn("age >= 0.0f && !scheduled && age < float(mask)", trace)
+        self.assertIn("dot(normal, SsUnpackNormal(old.a))", trace)
+        self.assertIn("abs(dot(delta, normal))", trace)
+        self.assertNotIn("SampleLevel", trace)
+        for divisor in (1, 2, 4, 8, 16, 32, 64):
+            mask = divisor - 1
+            for moving in (False, True):
+                age = -1
+                traced = []
+                for frame in range(3 * divisor + 1):
+                    # An adversarial camera can keep a tile off the update list.
+                    x = 1 - frame if moving else 0
+                    scheduled = ((x + frame) & mask) == 0
+                    reuse = age >= 0 and not scheduled and age < mask
+                    age = age + 1 if reuse else 0
+                    if not reuse:
+                        traced.append(frame)
+                self.assertEqual(traced, [0, divisor, 2 * divisor, 3 * divisor])
+
+    def test_screen_probe_dependencies_and_fallback(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        prepare = renderer.split("void WorldRenderer::PrepareScreenSpaceProbes(", 1)[1]
+        prepare = prepare.split("data.ssProbesEnabled = 1u;", 1)[0]
+        for requirement in ("m_passes.forwardPlusPrepass", "SupportsRayQueries()",
+                            "RayTracingWorldReady()", "RayTracingMaterialAddress()",
+                            "m_staticVertexPosBuffer", "m_staticIndexBuffer"):
+            self.assertIn(requirement, prepare)
+        self.assertIn("m_cameraCutThisFrame || !m_prevViewProjValid", prepare)
+        self.assertIn("blurPass.AddImageHint(m_ssProbesWorldPosLogical[cur]", renderer)
+        self.assertIn("mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot]", renderer)
+        self.assertNotIn("if (frameData.ssProbesDebug == 2u)", renderer)
+        header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(encoding="utf-8")
+        self.assertIn("AmbientMode::SsProbes", header.split("bool IblWanted()", 1)[1].split("}", 1)[0])
 
     def test_history_offset_contract(self):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
@@ -189,8 +273,11 @@ class DdgiContractTests(unittest.TestCase):
         self.assertEqual(values, sorted(values))
 
     def test_diffuse_paths_can_leave_a_page(self):
-        trace = (SHADERS / "ddgi_trace.cs.hlsl").read_text(encoding="utf-8")
-        self.assertIn("depth <= sp.bounces", trace)
+        trace = (SHADERS / "ddgi_trace_shared.hlsli").read_text(encoding="utf-8")
+        trace = trace.split("DdgiRay TraceProbePath(", 1)[1]
+        self.assertIn("depth <= bounces", trace)
+        ddgi = (SHADERS / "ddgi_trace.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("sp.maxDistance, seed, sp.bounces", ddgi)
         self.assertNotIn("DdgiSampleEIndirect", trace)
         self.assertIn("throughput * DdgiSkyRadiance(frame, ray.Direction)", trace)
         self.assertIn("throughput *= saturate(diffuse)", trace)

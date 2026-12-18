@@ -12,6 +12,7 @@
 
 #include "material_coverage.hlsli"
 #include "ddgi_sample.hlsli"
+#include "ssprobes_common.hlsli"
 
 // Material fetch override (mesh-shader path): the mesh FS twin feeds
 // per-draw material through a flat varying (one dispatch covers many
@@ -101,6 +102,14 @@ struct PSOut
 #include "lit_hooks_api.hlsli"
 
 static const float PI = 3.14159265359f;
+
+// Color-preserving shadow compression below 10% of open sky.
+// Zero energy stays black. Cap gain to limit noise in deep shade.
+float ProbeShadowGain(float3 E, float skyIntensity) {
+    const float luma = dot(E, float3(0.2126f, 0.7152f, 0.0722f));
+    const float pivot = 0.1f * PI * max(0.0f, skyIntensity);
+    return clamp(sqrt(pivot / max(luma, 1e-5f)), 1.0f, 16.0f);
+}
 
 // -------------------------------------------------------------------------
 // Nsight diagnostic switch: compile the entire baked-GI family out to test
@@ -1847,11 +1856,7 @@ float envVis = 1.0f;
             const float coverage = page.valid > 0.0f ? 1.0f : live;
             float3 E = page.valid > 0.0f ? lerp(page.irradiance, ddgi.irradiance, live)
                                          : ddgi.irradiance;
-            // Color-preserving shadow compression below 10% of open sky.
-            // Zero energy stays black. Cap gain to limit noise in deep shade.
-            const float luma = dot(E, float3(0.2126f, 0.7152f, 0.0722f));
-            const float pivot = 0.1f * PI * max(0.0f, frame.env.ground.w);
-            const float gain = clamp(sqrt(pivot / max(luma, 1e-5f)), 1.0f, 16.0f);
+            const float gain = ProbeShadowGain(E, frame.env.ground.w);
             E *= lerp(1.0f, gain, ddgiParams.shadowLift);
             const float3 ddgiTarget = kD * baseColor * (E / PI) * occlusion;
             if (live > 0.0f)
@@ -1877,59 +1882,80 @@ float envVis = 1.0f;
     }
 
     // ---------------------------------------------------------------
-    // Screen-adaptive screen-space probes (#410): the lit body samples the tile-grid
-    // irradiance image traced with hardware ray queries as the diffuse ambient owner.
-    // The image stores E (the cosine-weighted hemispherical irradiance), so
-    // the diffuse term is kD * baseColor * E/pi, the DDGI convention.
-    // ssProbesDebug = 1 renders the raw field (HDR, no albedo), the DDGI debug
-    // convention: E/pi is the diffuse radiance, normalized by the sky scale
-    // so sky-lit ≈ 1.0 and occluded ≈ 0 regardless of the sky intensity.
-    // ---------------------------------------------------------------
-    if (frame.ssProbesEnabled != 0u && !isBlendMat)
+    // Screen-space irradiance belongs to the opaque receiver at this
+    // raster pixel. Material UVs can wrap, be mirrored or be absent.
+    [branch] if (frame.ssProbesEnabled != 0u && !isBlendMat)
     {
-        Texture2D ssProbesTex = textures[NonUniformResourceIndex(frame.ssProbesImageIndex)];
-        const float3 e = ssProbesTex.SampleLevel(samplers[0], IN.uv, 0).rgb;
-        if (frame.ssProbesDebug == 1u)
-        {
-            OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            const float ssProbesNorm = max(frame.env.ground.w, 1e-4f);
-            OUT.outColor = float4(SanitizeHdr(e / PI / ssProbesNorm * 1000.0f), 1.0f);
-            return OUT;
-        }
+        Texture2D field = textures[NonUniformResourceIndex(frame.ssProbesImageIndex)];
+        Texture2D positions = textures[NonUniformResourceIndex(frame.ssProbesWorldPosIndex)];
+        const int2 grid = int2(frame.ssProbesTileGrid & 0xffffu, frame.ssProbesTileGrid >> 16u);
+        const float2 tileUV = clipPos.xy * frame.invViewportSize * float2(grid);
         if (frame.ssProbesDebug == 2u)
         {
-            // Probe lattice + age: flat per-tile age heatmap over the tile grid
-            // (the probe layout), with a magenta lattice marking the probe
-            // locations. A probe's affected pixels are its flat tile footprint.
-            OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            OUT.outEnvSpec = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            Texture2D ssProbesPosTex =
-                textures[NonUniformResourceIndex(frame.ssProbesWorldPosIndex)];
-            const float2 grid = float2(float(frame.ssProbesTileGrid & 0xffffu),
-                                       float(frame.ssProbesTileGrid >> 16u));
-            const float2 tileUV = IN.uv * grid;
-            const float2 cell = floor(tileUV);
-            const float4 pos4 = ssProbesPosTex.SampleLevel(samplers[0], (cell + 0.5f) / grid, 0);
-            const float age = pos4.w;
-            const bool sky = dot(pos4.xyz, pos4.xyz) > 1e10f; // the 1e30 sky sentinel
-            float3 col;
-            if (sky) {
-                col = float3(0.02f, 0.02f, 0.12f); // no probe (sky/background)
-            } else {
-                // Age heatmap: green (fresh) -> yellow -> red (stale, 4+ frames).
-                const float t = saturate(age / 4.0f);
-                col = lerp(float3(0.10f, 0.85f, 0.15f), float3(0.90f, 0.10f, 0.10f), t);
-            }
-            // Probe-location lattice (magenta grid lines at the tile edges).
-            const float2 f = tileUV - cell;
-            const float edge = 0.10f;
-            if (min(f.x, f.y) < edge || min(1.0f - f.x, 1.0f - f.y) < edge)
+            OUT.outAoTerm = 0.0f;
+            OUT.outEnvSpec = 0.0f;
+            const int2 cell = clamp(int2(tileUV), 0, grid - 1);
+            const float age = positions.Load(int3(cell, 0)).w;
+            float3 col = age < 0.0f ? float3(0.02f, 0.02f, 0.12f) :
+                lerp(float3(0.10f, 0.85f, 0.15f), float3(0.90f, 0.10f, 0.10f), saturate(age / 4.0f));
+            const float2 edge = min(frac(tileUV), 1.0f - frac(tileUV));
+            if (min(edge.x, edge.y) < 0.04f)
                 col = float3(1.0f, 0.0f, 1.0f);
-            OUT.outColor = float4(SanitizeHdr(col * 1000.0f), 1.0f);
+            OUT.outColor = float4(SanitizeHdr(col * (0.18f / max(frame.exposure, 1e-6f))), 1.0f);
             return OUT;
         }
-        ambient = kD * baseColor * (e / PI) * occlusion;
+
+        // A 2x2 gather can lose its only matching sample at a grid line.
+        // Overlap three centres per axis and fade continuously to a local
+        // estimate when thin surfaces miss all the well-aligned samples.
+        const int2 base = int2(floor(tileUV));
+        const float3 wx = SsSpline(frac(tileUV.x));
+        const float3 wy = SsSpline(frac(tileUV.y));
+        const float step = SsFootprint(rcp(max(clipPos.w, 1e-6f)), frame.proj[1][1], float(grid.y));
+        const float invStep = rcp(step);
+        const float invPlane = rcp(0.01f + 0.32f * step);
+        float3 sum = 0.0f;
+        float total = 0.0f;
+        float coverage = 0.0f;
+        [unroll] for (int i = 0; i < 9; ++i)
+        {
+            const int2 offset = int2(i % 3, i / 3) - 1;
+            const int3 tap = int3(clamp(base + offset, 0, grid - 1), 0);
+            const float4 E = field.Load(tap);
+            const float3 delta = positions.Load(tap).xyz - IN.worldPos;
+            const float3 n = SsUnpackNormal(E.a);
+            const float facing = saturate((dot(n, geomN) - 0.25f) * 2.0f);
+            const float plane = dot(delta, n) * invPlane;
+            const float d2 = dot(delta, delta) * invStep * invStep;
+            const float spatial = E.a > 0.0f ? wx[i % 3] * wy[i / 3] : 0.0f;
+            // Keep a small, short-range prior across folds. A distant wall
+            // or sky must not win when a foreground sample loses support.
+            const float nearWeight = spatial * rcp(1.0f + 0.12f * d2);
+            const float surface = facing * rcp(1.0f + plane * plane);
+            const float w = nearWeight * (surface * surface + 0.02f);
+            sum += w * E.rgb;
+            total += w;
+            coverage += nearWeight;
+        }
+        // A continuous handoff also matters for specular occlusion. A hard
+        // cut here exposes unoccluded sky along the edges of the grid.
+        const float support = smoothstep(0.0f, 0.12f, coverage);
+        const float3 raw = sum / max(total, 1e-6f);
+        const float gain = ProbeShadowGain(raw, frame.env.ground.w);
+        bakedE = raw * lerp(1.0f, gain, ddgiParams.shadowLift) * giScale;
+        giSource = support > 0.0f ? 5u : 0u;
+        ambient = lerp(ambient, kD * baseColor * (bakedE / PI) * occlusion, support);
+        if (!envCovered)
+            envVis = lerp(envVis, SpecularOcclusionFromGI(bakedE, giScale, geomN, frame.env,
+                                                         shadingRoughness), support);
+        ambientSpec = envSpec * envVis;
+        if (frame.ssProbesDebug == 1u)
+        {
+            OUT.outAoTerm = 0.0f;
+            OUT.outEnvSpec = 0.0f;
+            OUT.outColor = float4(SanitizeHdr(raw * support), 1.0f);
+            return OUT;
+        }
     }
 
     // ---------------------------------------------------------------
@@ -1938,7 +1964,7 @@ float envVis = 1.0f;
     //       albedo, exposure-scaled) — coverage + brightness at a glance.
     //   2 = source palette (the static/dynamic separation): red =
     //       lightmap (deprecated), green = regular grid (legacy), blue =
-    //       octree world field, cyan = convex volume blended in.
+    //       octree world field, cyan = convex volume, gold = screen probes.
     //   3 = isolated-level flat (the octree walk gathers ONLY the level
     //       in the frame's giDebug level byte — per-level captures: what
     //       each octave contributes alone; the full-volume fast path
@@ -2080,6 +2106,7 @@ float envVis = 1.0f;
         float3 pal = (giSource == 1u) ? float3(1.0f, 0.0f, 0.0f)
             : (giSource == 2u) ? float3(0.0f, 1.0f, 0.0f)
             : (giSource == 4u) ? float3(0.0f, 1.0f, 1.0f)
+            : (giSource == 5u) ? float3(1.0f, 0.65f, 0.0f)
             : float3(0.0f, 0.25f, 1.0f);
         OUT.outColor = float4(SanitizeHdr(pal
             * (0.18f / max(frame.exposure, 1e-6f))), 1.0f);

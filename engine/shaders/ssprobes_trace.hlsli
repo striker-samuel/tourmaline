@@ -1,42 +1,33 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "ddgi_trace_shared.hlsli"
+#include "dof.hlsli"
 
-// Screen-space probe trace adapter: one unified hit result, hardware TLAS/BLAS
-// inline ray query only (the SDF octree backend was removed).
+float3 SsUnproject(float4x4 invVP, int2 pixel, float2 invExtent, float depth) {
+    const float2 ndc = (float2(pixel) + 0.5f) * invExtent * 2.0f - 1.0f;
+    const float4 p = mul(invVP, float4(ndc, depth, 1.0f));
+    return p.xyz / max(p.w, 1e-9f);
+}
 
-struct SsProbeHit {
-    bool valid;
-    float3 baseColor;
-    float emissive;
-    float metallic;
-    float3 normal;
-};
+// Use the closer depth on either side of the centre pixel. A fixed NDC
+// threshold on reversed Z would happily cross a wall several metres away.
+float3 SsDerivative(Texture2D depthTex, int2 p, int2 axis, float d, float3 centre,
+                    float2 invExtent, float4x4 invVP) {
+    const float a = depthTex.Load(int3(p - axis, 0)).r;
+    const float b = depthTex.Load(int3(p + axis, 0)).r;
+    const bool left = abs(a - d) < abs(b - d);
+    const float tap = left ? a : b;
+    if (DofIsBackgroundOrGarbage(tap) || abs(tap - d) > 0.05f * d)
+        return 0.0f;
+    const int side = left ? -1 : 1;
+    return side * (SsUnproject(invVP, p + side * axis, invExtent, tap) - centre);
+}
 
-[[vk::binding(8, 0)]]
-RaytracingAccelerationStructure rayScene;
-
-// Hardware RT backend: inline ray query against the shared TLAS/BLAS with the
-// per-TLAS-instance compact material. No per-hit normal is exposed by the
-// inline query (CommittedTriangleVertexPositions is unavailable), so the
-// up-facing sky is the screen-space adapter's ambient normal proxy.
-SsProbeHit SsProbeTrace(GPU_PTR_READ(RayMaterialBuffer) rayMaterials,
-                        float3 origin, float3 dir, float maxDist) {
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = dir;
-    ray.TMin = 0.001f;
-    ray.TMax = maxDist;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xff, ray);
-    while (q.Proceed()) {}
-    SsProbeHit result = (SsProbeHit)0;
-    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-        const RayMaterial m = rayMaterials.Get().items[q.CommittedInstanceIndex()];
-        result.valid = true;
-        RayHitMaterial(m, result.baseColor, result.metallic);
-        result.emissive = max(m.albedoEmissive.w, 0.0f);
-        result.normal = float3(0.0f, 1.0f, 0.0f);
-    }
-    return result;
+// Stratify both the hemisphere and the per-tile phase. Hash the update
+// number too, so a four-frame cadence cannot lock onto a single rotation.
+float3 SsDirection(float3 n, float2 phase, uint ray, uint count) {
+    const float u = (float(ray) + phase.x) / float(count);
+    const float phi = 2.0f * DDGI_PI * frac(float(ray) * 0.61803398875f + phase.y);
+    const float3 t = normalize(cross(abs(n.y) < 0.99f ? float3(0,1,0) : float3(1,0,0), n));
+    return n * sqrt(u) + sqrt(1.0f - u) * (t * cos(phi) + cross(n, t) * sin(phi));
 }

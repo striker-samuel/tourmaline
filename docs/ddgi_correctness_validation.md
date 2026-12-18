@@ -51,6 +51,50 @@ across the whole surface and cannot reproduce spatial detail within it.
 The transport fingerprint changed to `ddgi-transport-v2`. Rebake old pages
 before comparing live and baked lighting. The page format is unchanged.
 
+## Screen-space probes
+
+Select **Dynamic (screen-space probes)** in the ambient menu or set
+`TOURMALINE_AMBIENT=ssprobes`. This mode places probes on visible opaque
+surfaces using the depth prepass. Rays can hit geometry outside the view
+through the same acceleration structure as DDGI. The probe count depends
+on render resolution and tile size. Baked volume dimensions have no effect
+on this grid. The renderer keeps analytic sky lighting available when
+ray queries, depth or a matching surface sample are missing.
+
+| Setting | Meaning |
+| --- | --- |
+| `TOURMALINE_SSPROBES_PRESET` | `ultra`, `high`, `medium` (default), `low`, `vlow` use 8, 16, 32, 64, 128 render pixels per tile respectively |
+| `TOURMALINE_SSPROBES_TILE` | Explicit tile size from the same list, overrides the preset |
+| `TOURMALINE_SSPROBES_UPDATES` | Update one of N subsets per frame, N a power of two from 1 to 64, default 4 |
+| `TOURMALINE_DDGI_BOUNCES` | Diffuse continuations after the first hit, 0 to 6, default 3 |
+| `TOURMALINE_DDGI_SHADOW_LIFT` | Shared shadow response after filtering, 0 to 1, default 0.65 |
+
+At 3840 × 2160 output and 0.75 render scale, the default grid is
+90 × 51. Five RGBA32F images occupy about 359 KiB before alignment.
+Each refreshed probe traces 32 cosine-weighted paths with a 512 m ray
+limit. Hits contribute emission and shadowed sunlight. Misses sample
+the sky. The path uses the compact material approximation described above.
+Local analytic lights still contribute through direct shading.
+
+The trace reprojects four previous samples and rejects incompatible position
+or normal data. The strongest match supplies the age. Newly visible surfaces
+trace immediately. The first frame
+after a camera cut, grid change or large sun jump also refreshes all visible
+probes. These frames can exceed the usual one-in-four tracing workload.
+A 5 × 5 surface-aware filter smooths the estimate. The forward pass gathers
+a 3 × 3 neighborhood at each raster pixel with quadratic B-spline weights.
+World position and normal guide the estimate. A small contribution from
+nearby samples helps on folds, and diffuse and specular occlusion fade
+smoothly to the sky fallback as coverage drops. Thin features can still
+fall between probes. Use a smaller tile size to improve coverage.
+
+Check `TOURMALINE_DEBUGVIEW=ssprobes_grid` while moving past textured
+columns. The lattice should stay fixed to the screen. Green shows recent
+updates, red shows older samples and dark blue marks background tiles.
+Use `TOURMALINE_DEBUGVIEW=ssprobes` for raw irradiance before shadow lift,
+GI intensity and surface color. Compare the lit view to `TOURMALINE_AMBIENT=ddgi`
+from the same camera with identical exposure and sun settings.
+
 ## Validation
 
 Run `python -m unittest discover -s tests -p test_ddgi_contract.py` for CPU contract checks. Build shader assets and run the normal engine tests on both supported platforms. These tests do not replace rendering on a ray-query capable GPU.

@@ -1273,7 +1273,7 @@ struct FrameUniforms {
     // the lit body samples when AmbientMode::SsProbes is active.
     uint32_t ssProbesEnabled = 0;    // 3520 1 = sample the screen-space probes irradiance
     uint32_t ssProbesImageIndex = 0; // 3524 bindless sampled-image index
-    uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid (pixels = grid * 16)
+    uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid at the selected quality
     uint32_t ssProbesDebug = 0; // 3532 1 = raw irradiance, 2 = probe lattice + age (debug view)
     uint32_t ssProbesWorldPosIndex =
         0; // 3536 current-slot world-position image (probe age + sky detection)
@@ -4877,12 +4877,12 @@ class WorldRenderer : public IRenderer {
     // Ambient-source gating (see AmbientMode): the per-source "wanted"
     // helpers drive the FrameUniforms enable flags; the *Active() gates
     // additionally require the content to be loaded. Sky IBL rides the
-    // env flag (All + SkyIbl) — Baked deliberately EXCLUDES it (the
+    // env flag (All, SkyIbl and dynamic probe fallback) — Baked deliberately EXCLUDES it (the
     // isolation: the sky flag also gates the GI-volume composite's sky
     // base in the lit shader).
     bool IblWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
-               m_ambientMode == AmbientMode::Ddgi;
+               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::SsProbes;
     }
     // The last DDGI cascade is the resident, world-space baked field.
     // Keep it available even when ray queries or the dynamic volume fail.
@@ -5661,6 +5661,7 @@ class WorldRenderer : public IRenderer {
     uint32_t m_ssProbesBlurIndex = UINT32_MAX;
     uint32_t m_ssProbesTileCountX = 0, m_ssProbesTileCountY = 0;
     uint32_t m_ssProbesUpdateIndex = 0;
+    void ReleaseScreenSpaceProbeImages();
     void PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent);
     // Quality knobs: power-of-two tile size (8/16/32/64/128) and the amortized
     // per-frame update divisor (1 = full every frame, 4 = a quarter per frame).
