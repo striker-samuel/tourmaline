@@ -507,11 +507,25 @@ does a light with unlimited range. If any light qualifies, fog uses the
 original sorted list and tile indices. Surface lighting always keeps the
 full list.
 
-When no local light reaches the fog, no world fields are bound and no GI
-volumes are enabled for the march, the Vulkan pipeline specializes the
-integrator for sky and sun. Both paths use the same zone falloff, segment
-count, jitter, terrain shadow ceiling, directional shadows and extinction.
-The first use of either pipeline can incur a driver compilation cost.
+The integration pass uses Vulkan specialization constant 34 to match
+the lighting inputs published for that frame.
+
+| Available inputs | Fog integration |
+| --- | --- |
+| Any world field, enabled GI volume or unknown field count | Full march with field sampling and volume blending |
+| No fields or GI volumes, local lights in range | Sun, sky and the original Forward+ fog lists |
+| No fields or GI volumes, no local lights in range | Sun and sky |
+
+All three keep the same zone falloff, segment count, jitter, terrain
+shadow ceiling, directional shadows and extinction. Local lights keep
+their existing sampling cadence. The first use of each pipeline can
+incur a driver compilation cost.
+
+To check the specialization, compare the lit image with matched
+`TOURMALINE_FOG_GI_DEBUG=2` (transmittance) and `=3` (cascade visibility)
+captures before and after a shader change. Use a fixed camera, seed and
+exposure. A live DDGI surface field is independent of the fog volume
+bindings.
 
 ### Terrain shadows in fog
 

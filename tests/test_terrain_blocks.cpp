@@ -188,7 +188,18 @@ int main() {
               "fog.unlimited-range");
         Check(FogUsesSunAndSkyOnly(0, false, 0) && !FogUsesSunAndSkyOnly(1, false, 0) &&
                   !FogUsesSunAndSkyOnly(0, true, 0) && !FogUsesSunAndSkyOnly(0, false, 1),
-              "fog.local-lighting-requires-full-march");
+              "fog.sun-sky-only");
+        using tour::FogIntegration;
+        using tour::SelectFogIntegration;
+        Check(SelectFogIntegration(0, false, 0) == FogIntegration::SunSky &&
+                  SelectFogIntegration(0, false, 18) == FogIntegration::SunSkyLights,
+              "fog.analytic-keeps-local-lights");
+        Check(SelectFogIntegration(1, false, 0) == FogIntegration::Full &&
+                  SelectFogIntegration(1, false, 18) == FogIntegration::Full &&
+                  SelectFogIntegration(0, true, 0) == FogIntegration::Full &&
+                  SelectFogIntegration(0, true, 18) == FogIntegration::Full &&
+                  SelectFogIntegration(UINT32_MAX, false, 0) == FogIntegration::Full,
+              "fog.fields-volumes-or-unknown-require-full-march");
     }
     {
         const auto make = [](float x, float y, float z, float eye, int steps = 64) {
