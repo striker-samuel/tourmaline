@@ -151,10 +151,21 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("ambient = lerp(ambient, ddgiTarget, strength)", lit)
         self.assertNotIn("ambient = pageAmbient;", lit)
         debug = sample.split("DdgiCascadeDebug DdgiSampleCascades(", 1)[1]
-        self.assertLess(debug.index("d.bakedW = baked.valid;"), debug.index("return d;"))
+        self.assertLess(debug.index("d.bakedW = baked.valid * DdgiPageWeight("), debug.index("return d;"))
         # The baked pages are the far-cascade base the dynamic field fades into.
         self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
         self.assertIn("ddgiParams.bakedEnabled != 0u", lit)
+
+    def test_near_pages_replace_missing_live_samples_and_preserve_far_sh9(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        weight = sample.split("float DdgiPageWeight(", 1)[1].split("}", 1)[0]
+        self.assertIn("params.bakedNearInvExtent.x == 0.0f", weight)
+        self.assertIn("liveValid > 0.0f", weight)
+        self.assertIn("1.0f - smoothstep(", weight)
+        self.assertIn("DdgiPageWeight(ddgiParams, frame.cameraPos, IN.worldPos, ddgi.valid)", lit)
+        self.assertIn("lerp(ddgiTarget, pageAmbient, pageWeight)", lit)
+        self.assertIn("float2 bakedNearInvExtent;", (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8"))
 
     def test_full_trace_blends_all_probes(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

@@ -51,6 +51,19 @@ void UnsetVar(const char* n) {
 int main() {
     {
         tour::WorldRendererSettings settings;
+        Check(settings.NearDdgiEnabled(), "settings.sh9-near-ddgi-default");
+        settings.SetNearDdgiEnabled(false);
+        Check(!settings.NearDdgiEnabled() && settings.DiffuseProbesEnabled(),
+              "settings.near-ddgi-independent-of-sh9");
+        SetVar("TOURMALINE_DDGI", " baked ");
+        const auto pages = tour::RunConfig::Parse();
+        Check(pages.ddgiBakedOnly && !pages.ddgi, "settings.ddgi-pages-only");
+        SetVar("TOURMALINE_DDGI", "1");
+        const auto full = tour::RunConfig::Parse();
+        Check(!full.ddgiBakedOnly && full.ddgi == tour::OnOffPin::On, "settings.ddgi-full");
+        SetVar("TOURMALINE_DDGI", "0");
+        Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
+        UnsetVar("TOURMALINE_DDGI");
         auto& water = settings.Water();
         const tour::RiverPoint channel[] = {{0, 35, 0, 4}, {12, 33, 2, 6}, {25, 29, 8, 9}};
         const tour::RiverPoint flat[] = {{0, 10, 0, 2}, {0, 10, 12, 4}};

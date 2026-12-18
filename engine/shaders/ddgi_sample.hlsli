@@ -210,6 +210,23 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
 }
 
+// Automatic SH9 mode uses a single near field. Use the same fade for
+// pages on devices without ray queries and for holes in live history.
+// Full DDGI keeps pages as its far field.
+float DdgiPageWeight(DdgiParams params, float3 cameraPos, float3 worldPos, float liveValid)
+{
+    if (params.bakedEnabled == 0u)
+        return 0.0f;
+    if (params.bakedNearInvExtent.x == 0.0f)
+        return 1.0f;
+    if (liveValid > 0.0f)
+        return 0.0f;
+    const float3 delta = worldPos - cameraPos;
+    const float reach = max(length(delta) * params.bakedNearInvExtent.x,
+                            abs(delta.y) * params.bakedNearInvExtent.y);
+    return 1.0f - smoothstep(0.55f * min(saturate(params.crossFade), 0.8f), 1.0f, reach);
+}
+
 DdgiSampleResult DdgiCombineSamples(DdgiSampleResult fine, DdgiSampleResult coarse, float t)
 {
     if (fine.valid <= 0.0f)
@@ -320,7 +337,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     DdgiCascadeDebug d = (DdgiCascadeDebug)0;
     const DdgiSampleResult baked = DdgiSampleBakedPages(params, worldPos, geomN, N);
     d.baked = baked.irradiance;
-    d.bakedW = baked.valid;
+    d.bakedW = baked.valid * DdgiPageWeight(params, cameraPos, worldPos, 0.0f);
     if (params.enabled == 0u || params.volumeCount == 0u)
         return d;
 
@@ -355,7 +372,8 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
     // Match the live walk, including fallback when a coarse sample is missing.
     d.fineW = (params.volumeCount > 1u ? 1.0f - t : 1.0f) * outerW * fine.valid;
     d.coarseW = (fine.valid > 0.0f ? t : 1.0f) * outerW * coarse.valid;
-    d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid;
+    d.bakedW = saturate(1.0f - d.fineW - d.coarseW) * baked.valid *
+               DdgiPageWeight(params, cameraPos, worldPos, fine.valid);
     return d;
 }
 

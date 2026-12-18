@@ -2,7 +2,7 @@
 // CPU-only round-trip + validation contract for the DDGI baked-page payload
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
-#include <Engine/Rendergraph/ddgi_bake_page.h>
+#include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
 #include <cstring>
@@ -105,5 +105,28 @@ int main() {
     bad.distanceBytes += irrBytes + 1;
     reject(bad);
 
+    // Runtime and pak assembly require the production grid, even for
+    // structurally valid blobs such as the small round-trip above.
+    assert(!tour::gi::DdgiPageLayoutMatches(h));
+    assert(tour::gi::DdgiPageName(h) == "2_-1_5.ddgipage");
+    for (auto& dim : h.dims)
+        dim = 8;
+    h.probeCount = 512;
+    h.origin[0] = 28;
+    h.origin[1] = -14;
+    h.origin[2] = 70;
+    h.irradianceBytes = 512 * kIrrStride * sizeof(Irradiance);
+    h.distanceBytes = 512 * kDistanceBins * sizeof(DistanceMoments);
+    h.offsetBytes = 0;
+    assert(tour::gi::DdgiPageLayoutMatches(h));
+    bad = h;
+    bad.origin[1] = 0;
+    assert(!tour::gi::DdgiPageLayoutMatches(bad));
+    bad = h;
+    --bad.distanceBytes;
+    assert(!tour::gi::DdgiPageLayoutMatches(bad));
+    bad = h;
+    bad.offsetBytes = 4;
+    assert(!tour::gi::DdgiPageLayoutMatches(bad));
     return 0;
 }

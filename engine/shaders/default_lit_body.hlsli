@@ -1756,6 +1756,7 @@ float envVis = 1.0f;
                                          N, R, wantSpecular);
         const DdgiSampleResult ddgi = field.diffuse;
         const float dynamicWeight = outerWeight * ddgi.valid;
+        const float pageWeight = DdgiPageWeight(ddgiParams, frame.cameraPos, IN.worldPos, ddgi.valid);
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1780,7 +1781,7 @@ float envVis = 1.0f;
             // field wins, beyond the coarse cascade the baked field is the owner.
             float3 E = float3(0.0f, 0.0f, 0.0f);
             float valid = 0.0f;
-            if (ddgiParams.bakedEnabled != 0u)
+            if (pageWeight > 0.0f)
             {
                 const DdgiSampleResult page =
                     DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
@@ -1840,14 +1841,14 @@ float envVis = 1.0f;
             // dynamic field fades into at the coarse cascade's outer faces.
             // Near the camera dynamicWeight -> 1 and the dynamic field wins;
             // beyond the coarse cascade the baked-page field is the owner.
-            if (ddgiParams.bakedEnabled != 0u)
+            if (pageWeight > 0.0f)
             {
                 const DdgiSampleResult page =
                     DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
                 if (page.valid > 0.0f)
                 {
                     const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
-                    ddgiTarget = pageAmbient;
+                    ddgiTarget = lerp(ddgiTarget, pageAmbient, pageWeight);
                 }
             }
             // debug==4 (DdgiBakedOnly): force the baked field to be the SOLE

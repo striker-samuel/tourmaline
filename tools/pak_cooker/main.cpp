@@ -71,6 +71,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -98,6 +99,7 @@
 #include <Engine/GI/bake.h>
 #include <Engine/GI/bake_inputs.h> // the invalidation model (the pak gate)
 #include <Engine/GI/cubemap_volume.h>
+#include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
@@ -169,6 +171,7 @@ struct Args {
     // registers gi/<name>.sggi names into the clusters (bake the matching
     // volumes with GiBaker --out). ::tour::config::Runtime resolves by name.
     std::vector<std::string> giProbes;
+    std::string ddgiPages; // explicit GPU bake directory containing ddgimanifest
     // ---- the multi-pak content-set surface (the recipe build) ----
     // VFS paths to embed directly as Texture-kind blobs (an ASSET-ONLY
     // pak: no scene, no clusters — e.g. shared textures another pak's
@@ -354,6 +357,55 @@ std::vector<uint8_t> ReadLooseBakeFile(const std::string& contentDir, const std:
                                 std::istreambuf_iterator<char>());
 }
 
+// Only accept files listed by the GPU baker. Rebase its flat filenames
+// to the same gi/<pak-stem>.* keys the runtime world loader uses.
+bool StageDdgiPages(const std::string& dir,
+                    const std::string& stem,
+                    std::vector<std::pair<std::string, std::vector<uint8_t>>>& blobs) {
+    namespace fs = std::filesystem;
+    const std::string prefix = "gi/" + stem + ".";
+    std::ifstream input(fs::path(dir) / "ddgimanifest");
+    std::string name, manifest;
+    std::set<std::string> seen;
+    uint64_t env = 0, lights = 0;
+    while (std::getline(input, name)) {
+        if (!name.empty() && name.back() == '\r')
+            name.pop_back();
+        std::error_code ec;
+        constexpr std::string_view suffix = ".ddgipage";
+        // Three signed int32 coordinates and two separators. Never use a
+        // directory component from the manifest, even for a missing page.
+        if (name.size() > 3 * 11 + 2 + suffix.size() || !name.ends_with(suffix) ||
+            name.find_first_not_of("-0123456789_") != name.size() - suffix.size() ||
+            !seen.insert(name).second || seen.size() > smvk::ddgi::kDdgiMaxBakedPages ||
+            fs::is_symlink(fs::path(dir) / name, ec) || ec) {
+            tool::err() << "Invalid or duplicate DDGI page name '" << name << "'\n";
+            return false;
+        }
+        auto bytes = ReadLooseBakeFile(dir, name);
+        smvk::ddgi::BakePageHeader h;
+        const uint8_t *irr, *dist, *off;
+        if (!smvk::ddgi::UnpackBakePage(bytes.data(), bytes.size(), h, irr, dist, off) ||
+            !tour::gi::DdgiPageLayoutMatches(h) || tour::gi::DdgiPageName(h) != name ||
+            !h.sceneHash || !h.configHash || !h.envHash || !h.lightsHash ||
+            (env && (env != h.envHash || lights != h.lightsHash))) {
+            tool::err() << "Invalid or inconsistent DDGI page '" << name << "'\n";
+            return false;
+        }
+        env = h.envHash;
+        lights = h.lightsHash;
+        blobs.emplace_back(prefix + name, std::move(bytes));
+        manifest += prefix + name + "\n";
+    }
+    if (!input.eof() || input.bad() || manifest.empty()) {
+        tool::err() << "Missing, empty or unreadable DDGI manifest in '" << dir << "'\n";
+        return false;
+    }
+    blobs.emplace_back(prefix + "ddgimanifest",
+                       std::vector<uint8_t>(manifest.begin(), manifest.end()));
+    return true;
+}
+
 // Bake-file name stems (the REGULAR-volume manifest discovery only
 // — the convex/probe families ride the scene's HARD giAsset
 // bindings now): the pak stem first (the legacy regular-manifest
@@ -531,6 +583,9 @@ bool ParseArgs(int argc, char** argv, Args& out) {
                 return false;
             }
             out.explicitSet.insert("sunColor");
+        } else if (a == "--ddgi-pages") {
+            if (!need(out.ddgiPages))
+                return false;
         } else if (a == "--gi-probe") {
             std::string v;
             if (!need(v))
@@ -663,6 +718,7 @@ void Usage() {
                 << "           --sun-intensity 10000 --sky-intensity 6000\n"
                 << "           --sun-color 1,0.95,0.9]\n"
                 << "          [--gi-probe <name> ...] [--compress on|off]\n"
+                << "          [--ddgi-pages <GPU bake directory>]\n"
                 << "          [--lz4-accel 1]\n"
                 << "          [--terrain <terrain_src dir>]\n"
                 << "          [--shaders <compiled .spv dir>] (SHADER PACK:"
@@ -1623,6 +1679,11 @@ int Run(const PakArgs& c) {
     args.skyIntensity = c.skyIntensity;
     args.sunColor = c.sunColor;
     args.giProbes = c.giProbes;
+    args.ddgiPages = c.ddgiPages;
+    if (!args.ddgiPages.empty() && args.tour.empty() && args.inVfsList.empty()) {
+        tool::err() << "--ddgi-pages requires scene geometry or --tour\n";
+        return 1;
+    }
     args.contentSet = c.contentSet;
     args.excludeVfsPaths = c.excludeVfsPaths;
     args.soundIds = c.soundIds;
@@ -2460,6 +2521,10 @@ int Run(const PakArgs& c) {
     tour::WorldPage* cluster = scenePages.empty() ? nullptr : scenePages.front().get();
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
+    if (!args.ddgiPages.empty() &&
+        !StageDdgiPages(
+            args.ddgiPages, std::filesystem::path(args.outPak).stem().generic_string(), giBlobs))
+        return 1;
 
     // THE PAK GATE + the record-bound GI embed (Engine/GI/bake_inputs.h —
     // the invalidation model). Every baked-GI artifact the scene binds
@@ -3600,6 +3665,7 @@ int main(int argc, char** argv) {
     c.skyIntensity = args.skyIntensity;
     c.sunColor = args.sunColor;
     c.giProbes = args.giProbes;
+    c.ddgiPages = args.ddgiPages;
     c.contentSet = args.contentSet;
     c.excludeVfsPaths = args.excludeVfsPaths;
     c.soundIds = args.soundIds;

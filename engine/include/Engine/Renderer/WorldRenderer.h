@@ -115,6 +115,7 @@
 #include <Engine/WorldPartition/WorldPartition.h>
 
 #include <Engine/App/Element.h>
+#include <Engine/GI/ddgi_page.h>
 #include <Engine/Renderer/GameUiRenderer.h>
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/Renderer.h>
@@ -124,7 +125,6 @@
 #include <Engine/Rendergraph/FrameContext.h>
 #include <Engine/Rendergraph/contact_shadow.h>
 #include <Engine/Rendergraph/ddgi.h>
-#include <Engine/Rendergraph/ddgi_bake_page.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <Engine/Rendergraph/godrays.h>
 
@@ -262,9 +262,8 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 // single GI contribution for bisection. The ambient is the only thing
 // this drives; the visible sky dome (K) and the direct sun / cascaded
 // shadows are unaffected (Off = direct light only).
-//   All:        every baked source (per-pixel priority: lightmap >
-//               regular grid > probe volume); the sky IBL is the
-//               FALLBACK for uncovered pixels only, never additive
+//   All:        baked lighting with SH9 and sky for uncovered pixels.
+//               SH9 scenes also blend in a near DDGI field by default.
 //   Lightmaps:  baked 2D SG lightmaps ONLY (static draws)
 //   Probes:     baked 3D probes ONLY (regular grids + octree volume —
 //               the palette view splits grid vs volume per pixel)
@@ -277,21 +276,20 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //               ambient)
 // ---------------------------------------------------------------------------
 enum class AmbientMode : int {
-    All = 0,       // baked GI; sky IBL fallback for uncovered pixels
+    All = 0,       // automatic near DDGI, baked GI, SH9 and sky fallback
     Lightmaps = 1, // baked lightmaps only
     Probes = 2,    // baked probe systems only (grids + volume)
     SkyIbl = 3,    // analytic sky IBL only
     Off = 4,       // direct light only
     Baked = 5,     // All minus the sky fallback (baked GI isolation)
-    Ddgi = 6,      // dynamic diffuse GI (probe grid, ray-query updates) — the
-                   // diffuse ambient owner; baked GI + sky IBL diffuse are off
+    Ddgi = 6,      // two live cascades with baked pages and ambient fallback
     SsProbes = 7,  // screen-space probes (#410): a screen-tile surface irradiance
                    // cache with temporal accumulation — the diffuse ambient owner
 };
 inline const char* AmbientModeName(AmbientMode m) {
     switch (m) {
     case AmbientMode::All:
-        return "Baked (sky fallback)";
+        return "Automatic GI";
     case AmbientMode::Lightmaps:
         return "Lightmaps only";
     case AmbientMode::Probes:
@@ -2177,11 +2175,20 @@ class WorldRenderer : public IRenderer {
     // toggles the raw probe field; screen-space probes cycle irradiance ->
     // lattice/age -> off. Sky IBL / off have no GI debug views.
     void CycleGiDebugView() {
-        switch (m_ambientMode) {
+        // Keep the baked-source debug cycle accessible in automatic mode.
+        const bool nearDebug = m_ambientMode == AmbientMode::All && DdgiRequested() &&
+                               (DdgiActive() || BakedDdgiAvailable()) && !m_giDebug;
+        switch (nearDebug ? AmbientMode::Ddgi : m_ambientMode) {
         case AmbientMode::Ddgi:
             if (m_debugView == ViewMode::DdgiIrradiance)
                 m_debugView = ViewMode::DdgiCascades;
-            else if (m_debugView == ViewMode::DdgiCascades)
+            else if (nearDebug &&
+                     (m_debugView == ViewMode::DdgiBakedOnly ||
+                      (m_debugView == ViewMode::DdgiCascades && !BakedDdgiAvailable()))) {
+                m_debugView = ViewMode::Lit;
+                m_giDebug = 1;
+                return;
+            } else if (m_debugView == ViewMode::DdgiCascades)
                 m_debugView = ViewMode::DdgiBakedIrradiance;
             else if (m_debugView == ViewMode::DdgiBakedIrradiance)
                 m_debugView = ViewMode::DdgiBakedOnly;
@@ -4512,14 +4519,23 @@ class WorldRenderer : public IRenderer {
                !m_viewportResources.renderDepth.logicalView.empty() &&
                (!DebugVisualizationActive() || m_debugView == ViewMode::ContactShadows);
     }
-    // DDGI: the shared publish + emission gate (the contact-shadows lesson:
-    // the frame-uniform publish and the pass emission MUST agree or Main
-    // samples a stale/unwritten probe field). Requires the opt-in pin, a
-    // ray-query device, a ready TLAS, a world, and a successfully created
-    // Volume (shaders + buffers). Disabled/unsupported -> everything reads
-    // the existing baked/sky ambient exactly as before.
+    // The TLAS, tracing passes and lit bindings share the same selection.
+    // Automatic GI only opts into live tracing for scenes with an SH9 field.
+    bool BakedDdgiAvailable() const;
+    bool NearDdgiRequested() const {
+        return m_ambientMode == AmbientMode::All && m_diffuseGrid &&
+               m_settings.DiffuseProbesEnabled() && m_settings.NearDdgiEnabled() &&
+               m_headlessPins.ddgi != OnOffPin::Off;
+    }
+    bool DdgiRequested() const {
+        return m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
+               (m_ambientMode == AmbientMode::All && m_headlessPins.ddgiBakedOnly);
+    }
+    bool LiveDdgiRequested() const {
+        return DdgiRequested() && !m_headlessPins.ddgiBakedOnly;
+    }
     bool DdgiActive() const {
-        return m_ambientMode == AmbientMode::Ddgi && m_context && m_context->SupportsRayQueries() &&
+        return LiveDdgiRequested() && m_context && m_context->SupportsRayQueries() &&
                m_context->RayTracingWorldReady() && m_world != nullptr && !m_ddgiVolumes.empty() &&
                m_ddgiVolumes.front().ready;
     }
@@ -5163,7 +5179,7 @@ class WorldRenderer : public IRenderer {
     // volumes (fine + coarse) and publishes the GPU VolumeDesc list. Called
     // on world change. The volumes no longer bake world subcells — they
     // scroll with the camera (see UpdateDdgiCascades).
-    void RebuildDdgiVolumes();
+    void RebuildDdgiVolumes(uint32_t count);
     // Per-frame camera-following update: fits the coarse-cascade spacing to
     // the estimated far depth (SDSM-style slow hysteresis), snaps each
     // cascade's grid to the camera, and re-uploads the VolumeDesc origins.
@@ -5439,7 +5455,7 @@ class WorldRenderer : public IRenderer {
     bool m_rayTracedSunShadowsEnabled = false;
     bool m_opacityMicromapsEnabled = true;
     // ---- DDGI runtime state (the mode switch + update bookkeeping).
-    // DDGI is selected through AmbientMode::Ddgi. Dynamic probes replace
+    // All adds near DDGI to SH9. Ddgi requests both cascades. Dynamic probes replace
     // the resident baked far field where valid, never add to it.
     // m_ddgiWriteSlot ping-pongs the history buffers, m_ddgiUpdateIndex
     // rotates the ray set, m_ddgiReset clears history on the first frame
@@ -5461,6 +5477,7 @@ class WorldRenderer : public IRenderer {
     uint32_t m_ddgiWriteSlot = 0;
     uint32_t m_ddgiUpdateIndex = 0;
     bool m_ddgiReset = true;
+    uint32_t m_ddgiBuiltCascadeCount = 0;
     const void* m_ddgiCachedWorld = nullptr;
     // Camera-following distance fit (SDSM-style, SLOW hysteresis): the far
     // depth the coarse cascade must reach, driving its spacing ladder. Expands
@@ -5506,6 +5523,10 @@ class WorldRenderer : public IRenderer {
     smvk::Holder<smvk::BufferHandle> m_ddgiBakedPageDescBuf;
     uint64_t m_ddgiBakedPageDescBda = 0;
     bool m_ddgiBakedPagesLoaded = false;
+    // A published bake represents a single fixed sun. Keep it resident but
+    // stop sampling it while the clock is moving or the sun has changed.
+    uint64_t m_ddgiPageSun = 0;
+    uint64_t m_ddgiBakeSun = 0;
     bool m_ddgiBakedPagesEnabled = true;
     void LoadBakedDdgiPages();
     void FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& header);
@@ -5522,10 +5543,12 @@ class WorldRenderer : public IRenderer {
     // published as an immutable snapshot (never sampled mid-write). ----
     smvk::ddgi::BakePageQueue m_ddgiBakeQueue;
     bool m_ddgiBakeEnabled = false;
-    uint32_t m_ddgiBakeIterations = 16;     // iterations until a page converges
-    float m_ddgiBakeSpacing = 2.0f;         // probe spacing (m) per page
-    uint32_t m_ddgiBakeDims[3] = {8, 8, 8}; // probes per page
-    uint32_t m_ddgiBakeRays = 64;           // rays per probe iteration
+    uint32_t m_ddgiBakeIterations = 16; // iterations until a page converges
+    static constexpr float m_ddgiBakeSpacing = gi::kDdgiPageSpacing;
+    static constexpr uint32_t m_ddgiBakeDims[3] = {gi::kDdgiPageDim,
+                                                   gi::kDdgiPageDim,
+                                                   gi::kDdgiPageDim};
+    uint32_t m_ddgiBakeRays = 64; // rays per probe iteration
     float m_ddgiBakeMaxDistance =
         60.0f; // probe trace max distance (m) — must match the coarse cascade (60 m) or the bake's
                // short rays miss the geometry and read sky-blue vs the live field's sun/warm

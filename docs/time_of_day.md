@@ -131,20 +131,26 @@ nearest covering probes per node. The outer spacing is four times the
 inner spacing. The GPU reads a fixed 193,568 bytes of grid storage per
 flight and interpolates four nodes per level. Grid cells outside the
 field fade back to the sky. Thin walls can still leak light because
-SH9 stores no depth. Use local GI or DDGI for tighter visibility.
+SH9 stores no depth.
 
-Default lit surfaces use SH9 where lightmaps and baked volumes leave
-a gap. DDGI retains its existing blend over the resulting ambient.
-Terrain and placement surfaces use the same field. Game code can
+Default-lit meshes use SH9 where lightmaps and baked volumes leave a gap.
+Automatic GI blends in one camera-following DDGI grid at close range.
+The fine grid uses 1.5 m spacing and fades out by about 10 m horizontally.
+On devices without ray queries, a matching fixed-light DDGI bake can
+supply near lighting. See [baking and packaging](ddgi_interactive_baking.md)
+for the clock restrictions and the two-cascade override.
+Terrain and placement surfaces use the SH9 field. Game code can
 disable it per view or adjust the reach.
 
 ```cpp
 auto& settings = context.renderSettings();
 settings.SetDiffuseProbesEnabled(true);
+settings.SetNearDdgiEnabled(true); // default in Automatic GI
 settings.SetDiffuseProbeSpacing(0.f); // automatic, half the median influence radius
 ```
 
-Use `TOURMALINE_SH9=0` for an A/B comparison with sky diffuse.
+Use `TOURMALINE_DDGI=0` to compare against SH9 alone. Setting
+`TOURMALINE_SH9=0` disables SH9 and its automatic near DDGI layer.
 `TOURMALINE_CUBEMAP=0` disables the reflection contribution independently.
 
 ## Reflection world channel

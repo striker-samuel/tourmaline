@@ -53,6 +53,15 @@ class WorldRendererSettings {
         return diffuseProbes_;
     }
 
+    // Layer one camera-following DDGI cascade over the scene's SH9 field.
+    // The explicit DDGI lighting mode still requests both cascades.
+    void SetNearDdgiEnabled(bool on) noexcept {
+        nearDdgi_ = on;
+    }
+    bool NearDdgiEnabled() const noexcept {
+        return nearDdgi_;
+    }
+
     [[nodiscard]] float DetailRadius() const noexcept {
         return detailRadius_;
     }
@@ -93,6 +102,7 @@ class WorldRendererSettings {
     TextureWarmup warmup_{};
     float diffuseProbeSpacing_ = 0;
     bool diffuseProbes_ = true;
+    bool nearDdgi_ = true;
     float detailRadius_ = 100.0f;
 };
 

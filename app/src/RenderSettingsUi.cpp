@@ -254,7 +254,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // one diffuse-ambient owner at a time.
                     static const char* const kGiSourceNames[8] = {
                         "Off (direct only)",
-                        "Baked (sky fallback)",
+                        "Automatic GI",
                         "Baked (no fallback)",
                         "Lightmaps only",
                         "Probes only",
@@ -278,12 +278,21 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             giSrc = i;
                     if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, 8))
                         m_ambientMode = kGiSourceModes[giSrc];
-                    if (m_ambientMode == AmbientMode::Ddgi) {
-                        // Dynamic near/coarse, resident baked probes at distance.
-                        if (!(m_context && m_context->SupportsRayQueries()))
-                            ImGui::TextDisabled("No ray queries: baked probes / sky fallback");
+                    if (m_ambientMode == AmbientMode::All && m_diffuseGrid &&
+                        m_settings.DiffuseProbesEnabled() && !m_headlessPins.ddgi.has_value() &&
+                        !m_headlessPins.ddgiBakedOnly) {
+                        bool nearEnabled = m_settings.NearDdgiEnabled();
+                        if (ImGui::Checkbox("Near DDGI over SH9", &nearEnabled))
+                            m_settings.SetNearDdgiEnabled(nearEnabled);
+                    }
+                    if (DdgiRequested()) {
+                        if (!LiveDdgiRequested() || !(m_context && m_context->SupportsRayQueries()))
+                            ImGui::TextDisabled(BakedDdgiAvailable() ? "Baked DDGI pages"
+                                                                     : "No matching DDGI pages");
+                        else if (NearDdgiRequested())
+                            ImGui::TextDisabled("Near DDGI blends into distant SH9");
                         else
-                            ImGui::TextDisabled("Far cascade: baked probes / sky fallback");
+                            ImGui::TextDisabled("Far cascade blends into baked probes or sky");
                         if (m_giVolumesLoaded)
                             ImGui::Checkbox("Baked far volumes", &m_giVolumesEnabled);
                         if (m_regLoaded)
@@ -293,6 +302,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip(
                                 "Blend toward the DDGI diffuse ambient (0 = baked/sky fallback, "
                                 "1 = full DDGI).");
+                        ImGui::BeginDisabled(!LiveDdgiRequested() ||
+                                             !(m_context && m_context->SupportsRayQueries()));
                         ImGui::SliderFloat("DDGI indirect", &m_ddgiIndirectScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
@@ -314,7 +325,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::Checkbox("DDGI freeze cascade", &m_ddgiFreeze);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip("Freeze the camera-following grid (diagnostic).");
-                        if (!m_ddgiVolumes.empty()) {
+                        ImGui::EndDisabled();
+                        if (DdgiActive()) {
                             uint64_t total = 0;
                             for (const auto& vol : m_ddgiVolumes)
                                 total += uint64_t(vol.grid.dims[0]) * vol.grid.dims[1] *
@@ -1212,12 +1224,14 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // Rebuild is picked up by the update loop's compare
                         // against m_ddgiBuiltFineSpacing.
                     }
-                    bool autoReach = m_ddgiFarOverride < 0.0f;
-                    if (ImGui::Checkbox("Auto coarse reach (SDSM)", &autoReach))
-                        m_ddgiFarOverride = autoReach ? -1.0f : 40.0f;
-                    if (!autoReach)
-                        ImGui::SliderFloat(
-                            "Coarse reach (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
+                    if (!NearDdgiRequested()) {
+                        bool autoReach = m_ddgiFarOverride < 0.0f;
+                        if (ImGui::Checkbox("Auto coarse reach (SDSM)", &autoReach))
+                            m_ddgiFarOverride = autoReach ? -1.0f : 40.0f;
+                        if (!autoReach)
+                            ImGui::SliderFloat(
+                                "Coarse reach (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
+                    }
                     ImGui::SliderFloat("Cascade cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
                     if (m_regLoaded || m_giVolumesLoaded) {
                         // All R / F8 stops (including off).

@@ -267,10 +267,14 @@ RunConfig RunConfig::Parse() {
     }
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
         bool on = true;
-        if (IsOnOff(Trimmed(v), on))
+        const auto value = Trimmed(v);
+        if (StrCaseCmp(value.c_str(), "baked") == 0)
+            c.ddgiBakedOnly = true;
+        else if (IsOnOff(value, on))
             c.ddgi = on ? OnOffPin::On : OnOffPin::Off;
         else
-            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI (want 1|on|0|off): %s\n", v);
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_DDGI (want 1|on|0|off|baked): %s\n", v);
     }
     if ((v = Get("TOURMALINE_BLOOM_THRESHOLD")) != nullptr) {
         const float bt = static_cast<float>(std::strtod(v, nullptr));
@@ -911,6 +915,10 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
+    if (ddgiBakedOnly)
+        std::fprintf(stderr, " DDGI=baked");
+    else if (ddgi)
+        std::fprintf(stderr, " DDGI=%s", onOffStr(*ddgi));
     if (ao)
         std::fprintf(stderr, " AO=%s", aoStr(*ao));
     if (volumetric)
