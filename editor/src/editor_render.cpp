@@ -2684,7 +2684,7 @@ void EditorApp::LaunchWysiwyg() {
     tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
     cfg.ui = false;
     m_wysiwyg = tour::MakeProcess<tour::WorldRenderer>(*this);
-    m_wysiwyg->Configure(cfg);
+    m_wysiwyg->Configure(cfg, m_runConfig);
     // Build the same axis/ring/marker geometry as the legacy editor
     // path, but draw it in the live renderer's HDR/depth pass. The
     // editor still owns gizmo picking, dragging and undo.

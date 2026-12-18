@@ -327,7 +327,7 @@ namespace {
 void PrintUsage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Editor")
               << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--strict]\n"
+                 " [--content-dir <dir>] [--strict]\n"
               << "  --project is REQUIRED: the editor never picks a project\n"
               << "  itself — EditorLauncher.exe owns selection (recents +\n"
               << "  New/Browse) and spawns this exe with --project.\n"
@@ -398,6 +398,7 @@ int main(int argc, const char* argv[]) {
     // Crash stack writer (see the comment blocks above): FIRST, before any
     // subsystem init, so any boot-time fault is captured too.
     InstallCrashHandler();
+    std::string contentDir;
     const char* scenePath = nullptr;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
@@ -416,6 +417,14 @@ int main(int argc, const char* argv[]) {
             projectDir = argv[++i];
         } else if (std::strncmp(a, "--project=", 10) == 0) {
             projectDir = a + 10;
+        } else if (std::strcmp(a, "--content-dir") == 0 ||
+                   std::strncmp(a, "--content-dir=", 14) == 0) {
+            const char* dir = a[13] == '=' ? a + 14 : (i + 1 < argc ? argv[++i] : nullptr);
+            if (!dir || !*dir || std::strncmp(dir, "--", 2) == 0) {
+                std::cerr << "--content-dir requires a directory.\n";
+                return EXIT_FAILURE;
+            }
+            contentDir = dir;
         } else if (std::strcmp(a, "--out-pak") == 0 && i + 1 < argc) {
             outPak = argv[++i];
         } else if (std::strncmp(a, "--out-pak=", 10) == 0) {
@@ -450,6 +459,10 @@ int main(int argc, const char* argv[]) {
         std::cerr << "[STRICT] resources: pool exhaustion will abort "
                      "with a diagnostic (see AGENTS.md)\n";
     }
+
+    auto run = tour::RunConfig::Parse();
+    if (!run.PrepareContentDir(contentDir))
+        return EXIT_FAILURE;
 
     // NO NVIDIA Streamline in the editor (DLSS + Reflex/PCL): the editor is
     // the authoring tool, not a latency-sensitive game — it never loads the
@@ -488,13 +501,14 @@ int main(int argc, const char* argv[]) {
     editor::EditorApp app;
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
-    app.SetBootProject(projectDir);
+    app.SetBootProject(projectDir, run);
     if (scenePath) {
         // Same dispatch as the open dialog (OpenAnySceneFile): .tour
         // files replay through the tour-open path instead of failing the
         // glTF import; also gives headless smoke runs the exact dialog
         // flow (crash repros must not diverge by entry point).
-        if (!app.OpenAnySceneFile(scenePath)) {
+        const std::string entry = run.ResolveContentPath(scenePath);
+        if (!app.OpenAnySceneFile(entry.c_str())) {
             std::cerr << "Editor: failed to queue scene '" << scenePath << "'\n";
             return EXIT_FAILURE;
         }

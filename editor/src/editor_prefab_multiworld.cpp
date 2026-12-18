@@ -694,7 +694,7 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         auto renderer = tour::MakeProcess<tour::WorldRenderer>(*this);
         tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
         cfg.ui = false;
-        renderer->Configure(cfg);
+        renderer->Configure(cfg, m_runConfig);
         renderer->SetBorrowedWorld(m_prefab.world.get());
         renderer->SetInlineOutput(true);
         if (!renderer->onAttach()) {

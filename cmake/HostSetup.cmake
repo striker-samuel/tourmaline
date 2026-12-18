@@ -129,9 +129,8 @@ function(tourmaline_host_setup TGT)
     # dir (knight/asteroids/banner paks that had nothing to do with the
     # tree being built). The resources live IN THE REPO
     # (app/content/fonts + app/content/luts — small, tracked, licensed
-    # — see THIRD_PARTY_NOTICES.md); there is no external content-root
-    # knob anymore (TOURMALINE_CONTENT_DIR is gone: it only ever fed
-    # this sync, and the store never carried fonts/luts anyway).
+    # — see THIRD_PARTY_NOTICES.md). TOURMALINE_CONTENT_DIR selects a
+    # runtime mount and demo destination only. Never copy that tree.
     # copy_directory creates the destination.
     foreach(_CONTENT_SUB IN ITEMS fonts luts)
         if(EXISTS "${TOURMALINE_SOURCE_DIR}/app/content/${_CONTENT_SUB}")

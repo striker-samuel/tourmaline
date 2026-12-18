@@ -46,6 +46,15 @@ enum class AaPin { Off, Msaa2x, Smaa1x, SmaaT2x, Msaa2xCustom };
 enum class AoPin { None, Ssao, Sao, Cortao };
 
 struct RunConfig {
+    // Empty preserves the working-directory layout. Only launch paths and loose
+    // asset discovery use this root. Manifest members stay manifest-relative.
+    std::string contentDir;
+    bool PrepareContentDir(const std::string& cliOverride);
+    std::string ResolveContentPath(const std::string& path) const;
+    const char* LooseContentRoot() const {
+        return contentDir.empty() ? "content" : contentDir.c_str();
+    }
+
     // Optional repeatable gameplay seed, from TOURMALINE_RNG_SEED.
     std::optional<uint64_t> rngSeed;
     // ---- camera (WorldRenderer.cpp Configure) ----

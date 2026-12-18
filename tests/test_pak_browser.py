@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 import zlib
+import zipfile
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
@@ -44,6 +45,46 @@ def ids_blob(scene="main"):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_pack_content(self):
+        spec = importlib.util.spec_from_file_location(
+            "pack_content", Path(browser.__file__).with_name("pack_content.py"))
+        packer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packer)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "shared assets"
+            paks = store / "paks"
+            paks.mkdir(parents=True)
+            app = root / "App.exe"
+            app.write_bytes(b"app")
+            (root / "tourmaline-content-dir.txt").write_text(str(store))
+            (root / "unrelated.dll").touch()
+            (store / "raw.gltf").touch()
+            (paks / "engine-shaders.pak").write_bytes(b"stale")
+            data = pak_bytes([(browser.KIND_BY_NAME["Scene"], "world", b"scene")])
+            (root / "engine-shaders.pak").write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "No cooked"):
+                packer.pack(app, store)
+            (paks / "world.pak").write_bytes(data)
+            (paks / "game.tapp").write_text("appmanifest 2\nentry world.pak main\n[paks]\nworld.pak\n")
+            archive = packer.pack(app, store)
+            with zipfile.ZipFile(archive) as z:
+                self.assertEqual(z.read("content/paks/world.pak"), data)
+                self.assertEqual(z.read("engine-shaders.pak"), data)
+                self.assertIn("content/paks/game.tapp", z.namelist())
+                self.assertNotIn("tourmaline-content-dir.txt", z.namelist())
+                self.assertNotIn("content/paks/engine-shaders.pak", z.namelist())
+                self.assertNotIn("unrelated.dll", z.namelist())
+                self.assertNotIn("raw.gltf", z.namelist())
+            original = archive.read_bytes()
+            (paks / "world.pak").write_bytes(data[:32] + b"!" + data[33:])
+            with self.assertRaisesRegex(ValueError, "CRC mismatch"):
+                packer.pack(app, store)
+            self.assertEqual(archive.read_bytes(), original)
+            (paks / "world.pak").rename(paks / "other.pak")
+            with self.assertRaisesRegex(ValueError, "missing packaged member"):
+                packer.pack(app, store)
+
     def test_smpa_and_lazy_crc(self):
         data = pak_bytes([(browser.KIND_BY_NAME["Sound"], "audio/example.wav", b"RIFFtest"),
                           (browser.KIND_BY_NAME["Identity"], "#ids", ids_blob())])

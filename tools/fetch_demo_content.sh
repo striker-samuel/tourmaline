@@ -96,6 +96,7 @@ cp "$credits" "$DEST/THIRD_PARTY_NOTICES.md"
 # Drop stale demo paks from earlier fetches whose content-addressed
 # names are no longer current (the .tapp only ever names the newest).
 for old in "$DEST"/sponza_10-*.pak; do
+  [ "${2:-}" != "--keep-old" ] || break
   [ -e "$old" ] || continue
   base="$(basename "$old")"
   if [ ! -f "$tmp/$base" ]; then

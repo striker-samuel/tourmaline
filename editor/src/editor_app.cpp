@@ -1179,7 +1179,7 @@ bool EditorApp::TryLoadSceneSglm() {
     std::vector<std::string> roots;
     if (!m_projectRoot.empty())
         roots.push_back(m_projectRoot);
-    roots.push_back("content");
+    roots.push_back(m_runConfig.LooseContentRoot());
     std::vector<std::string> candidates;
     for (const std::string& r : roots) {
         for (const std::string& s : stems)

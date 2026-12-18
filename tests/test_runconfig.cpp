@@ -343,6 +343,10 @@ int main() {
     UnsetVar("TOURMALINE_TERRAIN_HFSHADOW");
     UnsetVar("TOURMALINE_TERRAIN_HFSHADOW_STEPS");
 
+    SetVar("TOURMALINE_CONTENT_DIR", "shared folder");
+    Check(tour::RunConfig::Parse().contentDir == "shared folder", "runconfig.content-directory");
+    UnsetVar("TOURMALINE_CONTENT_DIR");
+
     // The gameplay seed is a strict unsigned 64-bit decimal, including zero.
     UnsetVar("TOURMALINE_RNG_SEED");
     Check(!tour::RunConfig::Parse().rngSeed.has_value(), "runconfig.default-rng-seed-unset");

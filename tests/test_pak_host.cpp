@@ -222,6 +222,19 @@ void TestEcotopeLighting() {
 
 void TestCliParse() {
     app::ViewerOptions opts;
+    Check(ParseOk(
+              {"App", "--content-dir", "shared tree", "--pak=a.pak", "--pak", "b.pak", "--no-vfs"},
+              opts) &&
+              opts.contentDir == "shared tree" && opts.noVfs && opts.pakPaths.size() == 2,
+          "cli.content-dir.multi-pak-no-vfs");
+    Check(ParseOk({"App", "--project=demo.tapp", "--content-dir=store"}, opts) &&
+              opts.contentDir == "store",
+          "cli.content-dir.manifest");
+    int dirExit = 0;
+    Check(ParseFails({"App", "--pak=x.pak", "--content-dir"}, dirExit) && dirExit == EXIT_FAILURE &&
+              ParseFails({"App", "--content-dir=", "--pak=x.pak"}, dirExit) &&
+              ParseFails({"App", "--content-dir", "--no-vfs", "--pak=x.pak"}, dirExit),
+          "cli.content-dir.requires-value");
     Check(ParseOk({"App", "--pak", "x.pak"}, opts) && opts.pakPath == "x.pak" && !opts.leanStartup,
           "cli.pak.required-value");
     Check(ParseOk({"App", "--pak", "x.pak", "--lean"}, opts) && opts.leanStartup && !opts.capture &&
@@ -461,6 +474,36 @@ void TestPakPathResolution() {
     // where the pak does NOT exist.
     const fs::path cwdSave = fs::current_path(ec);
     fs::current_path(tmp, ec);
+    {
+        const auto store = tmp / "common assets";
+        fs::create_directories(store / "paks");
+        fs::create_directories("content/paks");
+        std::ofstream("content/paks/level.pak") << "stale";
+        std::ofstream(store / "paks/level.pak") << "shared";
+        std::ofstream(store / "paks/game.tapp") << "manifest";
+        tour::RunConfig run;
+        Check(run.ResolveContentPath("content/paks/level.pak") == "content/paks/level.pak" &&
+                  std::string(run.LooseContentRoot()) == "content",
+              "content.default-layout");
+        run.contentDir = "overridden";
+        Check(run.PrepareContentDir("common assets") &&
+                  fs::equivalent(run.LooseContentRoot(), store),
+              "content.cli-precedes-config");
+        for (const char* path : {"level.pak", "paks/level.pak", "content/paks/level.pak"})
+            Check(fs::equivalent(run.ResolveContentPath(path), store / "paks/level.pak"),
+                  "content.shared-pak");
+        Check(fs::equivalent(run.ResolveContentPath("game.tapp"), store / "paks/game.tapp"),
+              "content.shared-manifest");
+        Check(run.ResolveContentPath(exePak.string()) == exePak.string() &&
+                  run.ResolveContentPath("./content/paks/level.pak") ==
+                      "./content/paks/level.pak" &&
+                  run.ResolveContentPath("../demo.tapp") == "../demo.tapp",
+              "content.explicit-paths-preserved");
+        std::ofstream("game.tapp") << "packaged";
+        Check(run.ResolveContentPath("game.tapp") == "game.tapp", "content.packaged-game");
+        Check(!run.PrepareContentDir("does-not-exist") && !run.PrepareContentDir("game.tapp"),
+              "content.invalid-root");
+    }
     {
         const std::string resolved = app::ResolvePakOpenPath("pakhost_test_content/relative.pak");
         Check(!resolved.empty() && fs::path(resolved) == fs::absolute(exePak),

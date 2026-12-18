@@ -30,6 +30,7 @@ void PrintUsage(const char* prog) {
            " [--scene <name>] [--scene-index N]\n"
         << "  " << (prog ? prog : "App")
         << " --project <path.tapp> (the generated appmanifest launch)\n"
+        << "  [--content-dir <dir>] shared root for paks/ and loose assets\n"
         << "  [--minimal] [--filter-only] [--with <csv>] [--without <csv>]\n"
         << "  [--bench <frames>] [--bench_move <m/s>] [--bench_turn <deg/s>] [--present "
            "<fifo|mailbox|immediate>] [--vsync on|off] [--vrr] [--max-fps N] [--disable_control] "
@@ -146,7 +147,15 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
     opts = ViewerOptions{};
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
-        if ((std::strcmp(a, "--pak") == 0) && i + 1 < argc) {
+        if (std::strcmp(a, "--content-dir") == 0 || std::strncmp(a, "--content-dir=", 14) == 0) {
+            const char* dir = a[13] == '=' ? a + 14 : (i + 1 < argc ? argv[++i] : nullptr);
+            if (!dir || !*dir || std::strncmp(dir, "--", 2) == 0) {
+                std::cerr << "--content-dir requires a directory.\n";
+                exitCode = EXIT_FAILURE;
+                return false;
+            }
+            opts.contentDir = dir;
+        } else if ((std::strcmp(a, "--pak") == 0) && i + 1 < argc) {
             opts.pakPaths.emplace_back(argv[++i]);
         } else if (std::strncmp(a, "--pak=", 6) == 0) {
             opts.pakPaths.emplace_back(a + 6);

@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 
@@ -11,6 +12,28 @@ SPEC.loader.exec_module(mod)
 
 
 class HarnessTests(unittest.TestCase):
+    def test_shared_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            build = Path(d)
+            root = build / "shared assets"
+            (root / "paks").mkdir(parents=True)
+            (build / "content/paks").mkdir(parents=True)
+            (build / "content/paks/demo.pak").touch()
+            args = SimpleNamespace(content_dir=None, app_arg=[], exe=build / "Benchmark")
+            self.assertIsNone(mod.content_root(args, build, {}))
+            (build / "tourmaline-content-dir.txt").write_text(f"{root}\n")
+            self.assertEqual(mod.content_root(args, build, {}), root)
+            pins = {"TOURMALINE_CONTENT_DIR": "env"}
+            self.assertEqual(mod.content_root(args, build, pins), build / "env")
+            args.content_dir = root
+            self.assertEqual(mod.content_root(args, build, pins), root)
+            self.assertEqual(args.app_arg, [f"--content-dir={root}"])
+            for name in ("demo.pak", "paks/demo.pak", "content/paks/demo.pak"):
+                self.assertEqual(mod.scene_input(name, build, root), root / "paks/demo.pak")
+            self.assertEqual(mod.scene_input("demo.tapp", build, root), root / "paks/demo.tapp")
+            self.assertEqual(mod.scene_input("./content/paks/demo.pak", build, root),
+                             build / "content/paks/demo.pak")
+
     def test_positive_frames(self):
         self.assertEqual(mod.positive("12"), 12)
         with self.assertRaises(Exception):

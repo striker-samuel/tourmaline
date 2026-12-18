@@ -35,7 +35,8 @@
 param(
   [string]$Dest = "",
   [string]$Repo = "striker-samuel/tourmaline",
-  [string]$Tag = "demo-content"
+  [string]$Tag = "demo-content",
+  [switch]$KeepOld
 )
 
 $ErrorActionPreference = "Stop"
@@ -115,7 +116,7 @@ try {
   }
   Copy-Item -LiteralPath $creditsSource -Destination (Join-Path $Dest "THIRD_PARTY_NOTICES.md") -Force
   foreach ($stale in (Get-ChildItem $Dest -Filter "sponza_10-*.pak" -File)) {
-    if ($keep -notcontains $stale.Name) {
+    if (-not $KeepOld -and $keep -notcontains $stale.Name) {
       Write-Host "  removing stale demo pak: $($stale.Name)"
       Remove-Item $stale.FullName -Force
     }

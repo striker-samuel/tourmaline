@@ -215,12 +215,13 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
     // destination the completion handler + Bake GI derive the bake
     // gi/ dir from, so it must be resolved on the MEMBER, not the local
     // copy): the project paks dir when a project is open, else
-    // content/paks/<stem>.pak relative to the editor.
+    // paks/<stem>.pak under the selected content root.
     if (m_cook.outPak.empty() && !m_gltfPath.empty()) {
         const std::string stem = std::filesystem::path(m_gltfPath).stem().string();
         std::string def = ProjectCookOutPak(stem);
         if (def.empty())
-            def = ("content/paks/" + stem + ".pak");
+            def = (std::filesystem::path(m_runConfig.LooseContentRoot()) / "paks" / (stem + ".pak"))
+                      .generic_string();
         m_cook.outPak = def;
         std::snprintf(m_cookOutPakBuf, sizeof(m_cookOutPakBuf), "%s", def.c_str());
     }

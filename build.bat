@@ -12,6 +12,8 @@ rem                               "edit one file, rebuild" path)
 rem   build.bat App             - one target (App / Editor / Project /
 rem                               Import / Cook / Pak / GiBaker / ...)
 rem   build.bat App x64-Debug   - target + config (x64-Release default)
+rem   build.bat App --content-dir F:\content  - remember a shared asset root
+rem   build.bat App --pack-content            - also produce Tourmaline.zip
 rem
 rem MSVC (NO hardcoded install path): an already-initialized environment
 rem wins (the "Developer PowerShell for Visual Studio", or any shell that
@@ -31,9 +33,44 @@ rem configure.
 setlocal
 pushd "%~dp0"
 
-set "TARGET=%~1"
-set "CONFIG=%~2"
-if "%CONFIG%"=="" set "CONFIG=x64-Release"
+set "TARGET="
+set "CONFIG="
+set "CONTENT_ARG="
+set "PACK_CONTENT="
+:parse
+if "%~1"=="" goto parsed
+if /I "%~1"=="--pack-content" (
+  set "PACK_CONTENT=1"
+  shift
+  goto parse
+)
+if /I "%~1"=="--content-dir" (
+  if "%~2"=="" goto usage
+  if not exist "%~2\." goto usage
+  set "CONTENT_ARG=%~f2"
+  shift
+  shift
+  goto parse
+)
+set "ARG=%~1"
+if "%ARG:~0,2%"=="--" goto usage
+if not defined TARGET (
+  set "TARGET=%~1"
+) else if not defined CONFIG (
+  set "CONFIG=%~1"
+) else (
+  goto usage
+)
+shift
+goto parse
+:usage
+echo Usage: build.bat [target] [configuration] [--content-dir folder] [--pack-content]
+popd
+exit /b 1
+:parsed
+if not defined CONFIG set "CONFIG=x64-Release"
+if defined PACK_CONTENT if not defined TARGET set "TARGET=App"
+if defined CONTENT_ARG set "CONTENT_ARG=%CONTENT_ARG:\=/%"
 
 rem --- MSVC environment: reuse an initialized shell, else discover VS ----
 where cl.exe >nul 2>&1
@@ -58,8 +95,14 @@ if not defined EMBREE_DIR if exist "C:\embree\lib\cmake" set "EMBREE_DIR=C:/embr
 rem Auto-configure a missing build dir (fresh clone / wiped out/).
 rem CMAKE_BUILD_TYPE derives from the config dir name (x64-Release ->
 rem Release, x64-Debug -> Debug).
-if not exist "out\build\%CONFIG%\CMakeCache.txt" (
+if exist "out\build\%CONFIG%\CMakeCache.txt" (
+  if defined CONTENT_ARG (
+    cmake -B "out/build/%CONFIG%" -G Ninja "-DTOURMALINE_CONTENT_DIR:PATH=%CONTENT_ARG%" .
+    if errorlevel 1 goto failcfg
+  )
+) else (
   set "TYPE=%CONFIG:x64-=%"
+  if defined CONTENT_ARG set "TOURMALINE_CONTENT_DIR=%CONTENT_ARG%"
   call :configure
   if errorlevel 1 goto failcfg
 )
@@ -67,12 +110,16 @@ if not exist "out\build\%CONFIG%\CMakeCache.txt" (
 rem The build itself: full tree by default (ninja skips what is unchanged
 rem - the fast path), or the one requested target.
 if "%TARGET%"=="" (
-  cmake --build out/build/%CONFIG%
+  cmake --build "out/build/%CONFIG%"
 ) else (
   echo build.bat: target %TARGET% (%CONFIG%^)
-  cmake --build out/build/%CONFIG% --target %TARGET%
+  cmake --build "out/build/%CONFIG%" --target "%TARGET%"
 )
 if errorlevel 1 goto fail
+if defined PACK_CONTENT (
+  cmake --build "out/build/%CONFIG%" --target pack_content
+  if errorlevel 1 goto fail
+)
 
 echo build.bat: OK (%CONFIG%, target: %TARGET%)
 popd

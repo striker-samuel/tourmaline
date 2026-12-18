@@ -586,6 +586,15 @@ add_subdirectory(external/JoltPhysics/Build)
 
 add_subdirectory(external/imgui)
 add_subdirectory(core)
+# Opt in to one development asset store across build configurations.
+# Never stage the store or mix build-specific shader packages into it.
+set(TOURMALINE_CONTENT_DIR "$ENV{TOURMALINE_CONTENT_DIR}" CACHE PATH "Shared runtime content root (contains paks/, models/, gi/)")
+if(TOURMALINE_CONTENT_DIR)
+  get_filename_component(TOURMALINE_CONTENT_DIR "${TOURMALINE_CONTENT_DIR}" ABSOLUTE)
+endif()
+# The development path stays with the build, never in shipped binaries.
+file(GENERATE OUTPUT "${TOURMALINE_RUNTIME_DIR}/tourmaline-content-dir.txt"
+     CONTENT "${TOURMALINE_CONTENT_DIR}\n")
 add_subdirectory(engine)
 # Embree backend wiring (see the options block above): the engine links
 # the static lib — Embree is the ONLY bake-transport backend (a hard
@@ -626,8 +635,8 @@ if(TOURMALINE_IS_TOP_LEVEL)
   # Demo content fetch: downloads the rolling 'demo-content' GitHub
   # release (the cooked sponza_10 project - .tapp manifest + its
   # content-addressed pak - and the Animated Knight's knight.pak,
-  # SHA-256 verified, stale paks cleaned up) into THIS build's
-  # content/paks so the viewer can launch the demos right after a fresh
+  # SHA-256 verified) into the selected store's paks/ directory
+  # so the viewer can launch the demos right after a fresh
   # checkout + build:
   #   cmake --build <build-dir> --target demo_content
   #   App --project content/paks/sponza_10.tapp   (from the build dir)
@@ -635,19 +644,35 @@ if(TOURMALINE_IS_TOP_LEVEL)
   # The ~100 MB cooked pak lives in the release, not the git tree (its
   # content-addressed name changes on every recook anyway - see
   # tools/fetch_demo_content.ps1 / .sh for the download + verify logic).
+  set(_demo_root "${CMAKE_BINARY_DIR}/content")
+  if(TOURMALINE_CONTENT_DIR)
+    set(_demo_root "${TOURMALINE_CONTENT_DIR}")
+    # Other manifests may still reference older content-addressed paks.
+    set(_demo_keep_ps -KeepOld)
+    set(_demo_keep_sh --keep-old)
+  endif()
   if(WIN32)
     add_custom_target(demo_content
       COMMAND powershell -NoProfile -ExecutionPolicy Bypass
               -File ${CMAKE_SOURCE_DIR}/tools/fetch_demo_content.ps1
-              -Dest ${CMAKE_BINARY_DIR}/content/paks
+              -Dest "${_demo_root}/paks" ${_demo_keep_ps}
       VERBATIM)
   else()
     add_custom_target(demo_content
       COMMAND bash ${CMAKE_SOURCE_DIR}/tools/fetch_demo_content.sh
-              ${CMAKE_BINARY_DIR}/content/paks
+              "${_demo_root}/paks" ${_demo_keep_sh}
       VERBATIM)
   endif()
   add_subdirectory(tools/pager_bench) # standalone synthetic CPU/disk/Vulkan hardware baseline
+  # Only an explicit packaging request materializes a standalone copy.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_custom_target(pack_content
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/pack_content.py"
+              --content-dir "${_demo_root}" --app "$<TARGET_FILE:App>"
+      DEPENDS App
+      VERBATIM)
+  endif()
   add_subdirectory(editor)
   # (tools/gi_baker moved into the shared game-host block above: embedded
   # game projects need the GiBaker stage tool for 'bake gi' recipes.)

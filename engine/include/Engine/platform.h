@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <Engine/Utils/shader_library.h>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -16,8 +17,13 @@
 #include <unistd.h> // readlink (/proc/self/exe)
 #endif
 
-// Read file with exe-relative fallback (for shader loading when CWD != exe dir)
+// Legacy render passes still call readFile for logical shader paths. Route
+// those through the same validated package and dev override as tour::Read.
+// Ordinary host files (including loose bake inputs) retain their OS lookup.
 static std::vector<char> readFile(const std::string& filename) {
+    if (filename.rfind("content/shaders/", 0) == 0)
+        return tour::Read(filename);
+
     // First try the path as-is (CWD-relative)
     std::ifstream file(filename, std::ios::ate | std::ios::binary);
     if (file.is_open()) {

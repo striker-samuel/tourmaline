@@ -224,6 +224,42 @@ def select_scenario(catalog, scenario_id):
     return item
 
 
+def content_root(args, workdir, pins):
+    """Match the host's CLI > pinned environment > configured build default."""
+    if args.content_dir:
+        args.app_arg.append(f"--content-dir={args.content_dir.absolute()}")
+    selected = pins.get("TOURMALINE_CONTENT_DIR", "").strip()
+    for i, flag in enumerate(args.app_arg):
+        if flag.startswith("--content-dir="):
+            selected = flag.split("=", 1)[1]
+        elif flag == "--content-dir" and i + 1 < len(args.app_arg):
+            selected = args.app_arg[i + 1]
+    if not selected:
+        hint = args.exe.parent / "tourmaline-content-dir.txt"
+        if hint.is_file():
+            selected = hint.read_text(encoding="utf-8").strip()
+    return workdir / selected if selected else None
+
+
+def scene_input(name, base, root):
+    """Validate shared sources before starting the renderer, including saved scenarios."""
+    path = Path(name)
+    local = base / path
+    if not root or path.anchor or not path.parts or str(name).startswith(("./", ".\\", "../", "..\\")):
+        return local
+    if path.parts[0] == "content":
+        return root.joinpath(*path.parts[1:])
+    if path.parts[0] == "paks":
+        return root / path
+    if local.exists():
+        return local
+    if (root / path).exists():
+        return root / path
+    if len(path.parts) == 1 and path.suffix in (".pak", ".tapp"):
+        return root / "paks" / path
+    return local
+
+
 def command(args):
     # The exe requires its working directory to be the build root.
     source = getattr(args, "source_args", []) or (["--project", str(args.project.resolve())] if args.project else
@@ -246,9 +282,11 @@ def main(argv=None):
     parser.add_argument("--exe", type=Path, help="Viewer App or dedicated Benchmark binary")
     parser.add_argument("--catalog", type=Path, default=Path(__file__).resolve().parents[1] / "benchmarks/scenarios.json")
     parser.add_argument("--scenario", help="Named source-controlled benchmark scenario id")
+    parser.add_argument("--content-dir", type=Path, help="Shared asset directory containing paks/")
     scene = parser.add_mutually_exclusive_group()
-    scene.add_argument("--pak", type=Path)
-    scene.add_argument("--project", type=Path)
+    # Preserve an explicit ./ until scene_input has determined the lookup root.
+    scene.add_argument("--pak")
+    scene.add_argument("--project")
     parser.add_argument("--workdir", type=Path, help="App working directory (defaults to exe directory)")
     parser.add_argument("--output", type=Path, default=Path("out/perf"), help="Run logs and result.json")
     parser.add_argument("--capture-dir", type=Path, help="Root folder for Nsight exports (overrides saved preference)")
@@ -401,16 +439,6 @@ def main(argv=None):
     workdir = (args.workdir or args.exe.parent).resolve()
     if not workdir.is_dir():
         parser.error(f"working directory does not exist: {workdir}")
-    if scenario:
-        for i, flag in enumerate(args.source_args[:-1]):
-            if flag in ("--pak", "--project"):
-                source = Path(args.source_args[i + 1])
-                if not (source if source.is_absolute() else workdir / source).is_file():
-                    parser.error(f"scenario scene input missing relative to {workdir}: {source}")
-    else:
-        source = args.project or args.pak
-        if not source.is_file():
-            parser.error(f"scene input does not exist: {source}")
     if args.warmup != 10:
         parser.error("App currently has exactly 10 internal warmup frames")
     if args.mode == "capture" and (args.capture_frame < 2 or args.capture_frame >= args.frames + args.warmup):
@@ -430,6 +458,25 @@ def main(argv=None):
             parser.error("--env requires TOURMALINE_NAME=value")
         pins[key] = val
         user_keys.add(key)
+    root = content_root(args, workdir, pins)
+    if root and not root.is_dir():
+        parser.error(f"content directory does not exist: {root}")
+    if scenario:
+        for i in range(0, len(args.source_args), 2):
+            if args.source_args[i] in ("--pak", "--project"):
+                source = scene_input(args.source_args[i + 1], workdir, root)
+                if not source.is_file():
+                    parser.error(f"scenario scene input missing: {source}")
+                if root:
+                    args.source_args[i + 1] = str(source)
+    else:
+        source = scene_input(args.project or args.pak, Path.cwd(), root)
+        if not source.is_file():
+            parser.error(f"scene input does not exist: {source}")
+        if args.project:
+            args.project = source
+        else:
+            args.pak = source
     if resolutions and "TOURMALINE_AA" not in user_keys:
         # The scaling study's canonical load is MSAA 2x: it deliberately
         # overrides a scenario's AA pin (the sponza-atrium canon pins AA=off

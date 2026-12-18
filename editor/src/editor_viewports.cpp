@@ -1073,7 +1073,7 @@ bool EditorApp::CubemapProbeRowsFromFile(std::vector<CubemapProbeRow>& out) cons
     std::vector<std::string> roots;
     if (!m_projectRoot.empty())
         roots.push_back(m_projectRoot);
-    roots.push_back("content");
+    roots.push_back(m_runConfig.LooseContentRoot());
     for (const auto& root : roots) {
         const fs::path host = fs::path(root) / fs::path(rel);
         std::ifstream f(host, std::ios::binary | std::ios::ate);

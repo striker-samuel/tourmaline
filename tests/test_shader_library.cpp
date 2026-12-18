@@ -21,6 +21,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Utils/shader_library.h>
 #include <Engine/Vfs/vfs.h>
+#include <Engine/platform.h>
 
 namespace {
 
@@ -81,20 +82,15 @@ void WritePak(const fs::path& pakPath,
 
 void TestDetect() {
     const std::vector<uint8_t> spirv = SpirvPayload();
-    Check(tour::DetectBytecode(spirv.data(), spirv.size()) ==
-              tour::Bytecode::Spirv,
+    Check(tour::DetectBytecode(spirv.data(), spirv.size()) == tour::Bytecode::Spirv,
           "detect.spirv");
     const std::vector<uint8_t> dxbc{'D', 'X', 'B', 'C', 0, 0, 0, 0};
-    Check(tour::DetectBytecode(dxbc.data(), dxbc.size()) == tour::Bytecode::Dxil,
-          "detect.dxil");
+    Check(tour::DetectBytecode(dxbc.data(), dxbc.size()) == tour::Bytecode::Dxil, "detect.dxil");
     const std::vector<uint8_t> garbage{1, 2, 3, 4, 5};
-    Check(tour::DetectBytecode(garbage.data(), garbage.size()) ==
-              tour::Bytecode::Unknown,
+    Check(tour::DetectBytecode(garbage.data(), garbage.size()) == tour::Bytecode::Unknown,
           "detect.garbage");
-    Check(tour::DetectBytecode(spirv.data(), 2) == tour::Bytecode::Unknown,
-          "detect.truncated");
-    Check(tour::DetectBytecode(nullptr, 0) == tour::Bytecode::Unknown,
-          "detect.empty");
+    Check(tour::DetectBytecode(spirv.data(), 2) == tour::Bytecode::Unknown, "detect.truncated");
+    Check(tour::DetectBytecode(nullptr, 0) == tour::Bytecode::Unknown, "detect.empty");
 }
 
 void TestPakKind() {
@@ -181,6 +177,7 @@ void TestLibrary() {
         bool threw = false;
         try {
             const std::vector<char> code = tour::Read(kSpirvPath2);
+            Check(readFile(kSpirvPath2) == code, "lib.legacy-pass-reads-pak-without-loose-shader");
             threw = code.size() != spirv2.size();
         } catch (const std::runtime_error&) {
             threw = true;
@@ -258,8 +255,7 @@ void TestLibrary() {
         std::string provider, err;
         // A read after shutdown lazily re-initializes (exe-relative
         // discovery only — no test mounts) and misses cleanly.
-        Check(!tour::TryRead(kSpirvPath, out, provider, err),
-              "lib.post-shutdown-misses-cleanly");
+        Check(!tour::TryRead(kSpirvPath, out, provider, err), "lib.post-shutdown-misses-cleanly");
     }
 }
 
@@ -327,15 +323,12 @@ void TestCookerPack() {
         Check(tour::MountPak(pak.generic_string(), merr), "cook.mounts-package");
         std::vector<uint8_t> out;
         std::string provider, err;
-        Check(tour::TryRead(
-                  "content/shaders/testonly.a.vert.hlsl.spv", out, provider, err) &&
+        Check(tour::TryRead("content/shaders/testonly.a.vert.hlsl.spv", out, provider, err) &&
                   out.size() == 32,
               "cook.reads-declared-a");
-        Check(
-            tour::TryRead("content/shaders/testonly.b.frag.hlsl.spv", out, provider, err),
-            "cook.reads-declared-b");
-        Check(!tour::TryRead(
-                  "content/shaders/testonly.stale.frag.hlsl.spv", out, provider, err),
+        Check(tour::TryRead("content/shaders/testonly.b.frag.hlsl.spv", out, provider, err),
+              "cook.reads-declared-b");
+        Check(!tour::TryRead("content/shaders/testonly.stale.frag.hlsl.spv", out, provider, err),
               "cook.stale-never-shipped");
         tour::Shutdown();
     }

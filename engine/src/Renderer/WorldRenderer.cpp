@@ -575,7 +575,7 @@ bool WorldRenderer::ReloadBuilderShaders() {
 
 void WorldRenderer::Configure(WorldRendererConfig passes) {
     // Compat path for hosts that have not migrated to parse-once yet
-    // (editor): parse locally. Prefer Configure(passes, run).
+    // parse locally. Prefer Configure(passes, run).
     Configure(passes, RunConfig::Parse());
 }
 void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) {
@@ -16203,8 +16203,9 @@ void WorldRenderer::MountContentVfs(smvk::OverlayVfs& vfs) const {
     // where the cooker wrote them.
     if (!m_projectRoot.empty())
         vfs.Mount(std::make_shared<smvk::LooseBackend>(m_projectRoot), -10, "project");
-    vfs.Mount(std::make_shared<smvk::LooseBackend>("content"), 0, "content");
-    std::cerr << "[VFS] loose mounts: content/ (0)"
+    const char* root = m_headlessPins.LooseContentRoot();
+    vfs.Mount(std::make_shared<smvk::LooseBackend>(root), 0, "content");
+    std::cerr << "[VFS] loose mounts: " << root << " (0)"
               << (m_projectRoot.empty() ? "" : " + project root (-10)") << "\n";
 }
 // GPU-scene indexed raster reads the ::tour::World-owned physical index/vertex

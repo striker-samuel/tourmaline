@@ -55,6 +55,7 @@ class ProjectRuntime; // the content session (ProjectRuntime.h)
 // The viewer's CLI options (one field per CLI flag; ParsePakAppArgs fills
 // this object and nothing else — see the layer note above).
 struct ViewerOptions {
+    std::string contentDir;
     // The entry-point pak(s) — REQUIRED, no default: a bare App.exe must
     // refuse instead of silently running whatever pak happens to sit at
     // some hard-coded path (the old default content/paks/sponza.pak

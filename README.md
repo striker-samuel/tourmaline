@@ -211,6 +211,37 @@ try { .\App.exe --project content\paks\sponza_10.tapp } finally { Pop-Location }
 
 If you already cloned the repository or installed KTX/Embree, skip those acquisition steps and supply your existing paths to `-DKTX_ROOT` and `-DEMBREE_PREBUILT_DIR`. The standard Visual Studio **CMake generator is not supported** here; use `-G Ninja` inside the MSVC developer environment.
 
+### Shared content and portable builds
+
+Point each development build at the same directory containing `paks/`, `models/`, `textures/` and `gi/`.
+The build remembers this setting. `demo_content` downloads directly to that store's `paks/`.
+Shaders, fonts and LUTs stay with the build.
+
+```powershell
+.\build.bat App x64-Release --content-dir F:\content
+.\build.bat App x64-Debug --content-dir F:\content
+.\out\build\x64-Release\App.exe --content-dir F:\content --pak SponzaV2.pak --no-vfs
+.\build.bat App --pack-content
+```
+
+App, Benchmark, game hosts and Editor use `--content-dir` first, then the
+`TOURMALINE_CONTENT_DIR` environment variable, then the Ninja build setting
+(`-DTOURMALINE_CONTENT_DIR:PATH=/path/to/content`). Leave these unset for the usual
+working-directory layout. The performance harness also accepts `--content-dir`.
+With a shared root, `content/paks/X.pak` and `paks/X.pak` select its copy. Bare
+pak and manifest names check the working directory, the root and then its
+`paks/` directory. Absolute paths and explicit `./` and `../` paths keep their
+meaning. Manifest members remain relative to their manifest. `--no-vfs`
+disables loose overrides while keeping entry-point lookup.
+
+`--pack-content` (Ninja target `pack_content`, Python 3 required) builds App and
+writes `Tourmaline.zip` in the build directory. It includes the runtime,
+engine shaders and **all** cooked .pak and .tapp files under the selected
+`paks/` tree. Use a dedicated store for a smaller distribution. The packer
+checks manifests and SMPA page CRCs before replacing the archive. It skips
+loose sources and the development directory hint. Extract the archive and run
+`App --pak content/paks/X.pak` from its root. Cook source changes separately.
+
 ### Linux — Ubuntu 24.04/GCC 14: build, install demo content, run
 
 Run in **Bash** on Ubuntu 24.04 (a local desktop session is needed to display the demo). The package list and dependency versions match the build CI configuration.

@@ -188,6 +188,17 @@ void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
 } // namespace
 
 int RunPakApp(PakAppConfig cfg) {
+    if (!cfg.run.PrepareContentDir(cfg.cli.contentDir))
+        return EXIT_FAILURE;
+    if (!cfg.run.contentDir.empty()) {
+        std::cerr << "[App] Content directory: " << cfg.run.contentDir << "\n";
+        for (auto& pak : cfg.cli.pakPaths)
+            pak = cfg.run.ResolveContentPath(pak);
+        cfg.cli.pakPath = cfg.cli.pakPaths.empty() ? cfg.run.ResolveContentPath(cfg.cli.pakPath)
+                                                   : cfg.cli.pakPaths.front();
+        cfg.cli.project = cfg.run.ResolveContentPath(cfg.cli.project);
+    }
+
     // The process exit code (App::Run()'s bool PROPAGATES: a renderer
     // failure used to exit 0, so launch scripts read success on a
     // dead viewer).
@@ -290,7 +301,7 @@ int RunPakApp(PakAppConfig cfg) {
             // then the ONLY providers.
             if (!cfg.cli.noVfs) {
                 std::string oErr;
-                (void)session->AddLooseOverride("content", "content", oErr);
+                (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
             }
         } else {
             std::cerr << "[App] the content session failed: " << sErr << "\n";
@@ -381,7 +392,7 @@ int RunPakApp(PakAppConfig cfg) {
                 session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
                 if (!cfg.cli.noVfs) {
                     std::string oErr;
-                    (void)session->AddLooseOverride("content", "content", oErr);
+                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
                 }
             } else {
                 std::cerr << "[App] the content session failed: " << dErr << "\n";
@@ -437,7 +448,7 @@ int RunPakApp(PakAppConfig cfg) {
                 session = std::make_shared<app::ProjectRuntime>(std::move(*rt));
                 if (!cfg.cli.noVfs) {
                     std::string oErr;
-                    (void)session->AddLooseOverride("content", "content", oErr);
+                    (void)session->AddLooseOverride("content", cfg.run.LooseContentRoot(), oErr);
                 }
             } else {
                 std::cerr << "[App] the content session failed: " << dErr << "\n";
@@ -551,6 +562,8 @@ int RunPakApp(PakAppConfig cfg) {
         }
         renderer.SetBenchmarkSourceArgs(std::move(benchmarkSourceArgs));
         std::vector<std::string> benchmarkHostArgs;
+        if (!cfg.run.contentDir.empty())
+            benchmarkHostArgs.emplace_back("--content-dir=" + cfg.run.contentDir);
         if (cfg.cli.minimal)
             benchmarkHostArgs.emplace_back("--minimal");
         if (cfg.cli.filterOnly)
@@ -567,8 +580,8 @@ int RunPakApp(PakAppConfig cfg) {
         // content/) so the pak backend mounted at load is the only
         // scene-content source (proves the pak is self-contained).
         // (The --project mode printed its own message above.)
+        renderer.SetNoVfs(cfg.cli.noVfs);
         if (cfg.cli.noVfs && cfg.cli.project.empty()) {
-            renderer.SetNoVfs(true);
             std::cerr << "[Scene] --no-vfs: only pak '" << cfg.cli.pakPath
                       << "' serves scene content\n";
         }

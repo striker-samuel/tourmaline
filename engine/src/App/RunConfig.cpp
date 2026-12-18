@@ -7,12 +7,15 @@
 
 #include <Engine/App/RunConfig.h>
 
+#include <SDL3/SDL_filesystem.h>
 #include <algorithm> // std::clamp (the giIntensity pin bound)
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #ifndef _WIN32
@@ -95,8 +98,62 @@ bool ParseVec3(const char* v, float& x, float& y, float& z) {
     return v && std::sscanf(v, "%f,%f,%f", &x, &y, &z) == 3;
 }
 
+bool RunConfig::PrepareContentDir(const std::string& cliOverride) {
+    namespace fs = std::filesystem;
+    if (!cliOverride.empty())
+        contentDir = cliOverride;
+    if (contentDir.empty())
+        return true;
+    std::error_code ec;
+    const auto root = fs::absolute(contentDir, ec);
+    if (ec || !fs::is_directory(root, ec)) {
+        std::fprintf(
+            stderr, "Invalid --content-dir '%s' (expected a directory)\n", contentDir.c_str());
+        return false;
+    }
+    contentDir = root.generic_string();
+    return true;
+}
+
+std::string RunConfig::ResolveContentPath(const std::string& path) const {
+    namespace fs = std::filesystem;
+    if (contentDir.empty() || path.empty())
+        return path;
+    const fs::path entry(path);
+    if (entry.has_root_path())
+        return path;
+    const auto first = *entry.begin();
+    if (first == "." || first == "..")
+        return path;
+
+    const fs::path root(contentDir);
+    // Explicit store-relative spellings take precedence over stale build copies.
+    if (first == "content")
+        return (root / entry.lexically_relative("content")).generic_string();
+    if (first == "paks")
+        return (root / entry).generic_string();
+
+    // Keep existing working-directory and packaged game launches intact.
+    std::error_code ec;
+    if (fs::exists(entry, ec))
+        return path;
+    if (fs::exists(root / entry, ec))
+        return (root / entry).generic_string();
+    if (!entry.has_parent_path() && (entry.extension() == ".pak" || entry.extension() == ".tapp"))
+        return (root / "paks" / entry).generic_string();
+    return path;
+}
+
 RunConfig RunConfig::Parse() {
     RunConfig c;
+    c.contentDir = Trimmed(Get("TOURMALINE_CONTENT_DIR"));
+    // The local Ninja configuration is deliberately excluded from portable packs.
+    if (c.contentDir.empty()) {
+        if (const char* base = SDL_GetBasePath()) {
+            std::ifstream hint(std::filesystem::path(base) / "tourmaline-content-dir.txt");
+            std::getline(hint, c.contentDir);
+        }
+    }
     const char* v = nullptr;
 
     // Strict unsigned-decimal seed. 0 is valid, unlike a truthy/falsey pin.
@@ -1031,6 +1088,7 @@ void RunConfig::WarnUnknown() {
     // names that are legitimately unset at runtime, plus the dead #if 0
     // TMP-DIAG names (warn would be noise; they stay out of Parse).
     static const char* kKnown[] = {
+        "TOURMALINE_CONTENT_DIR",
         "TOURMALINE_RNG_SEED",
         "TOURMALINE_AA",
         "TOURMALINE_A2C",
@@ -1248,7 +1306,6 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_MEM_STATIC_LIGHTMAP_MB",
         "TOURMALINE_MEM_TARGET_BLOCK_MB",
         // Build-time / CMake-only (legit in env, not runtime knobs):
-        "TOURMALINE_CONTENT_DIR",
         "TOURMALINE_PCH",
         "TOURMALINE_DS_VIZ",
         "TOURMALINE_SHADER_DEBUG",

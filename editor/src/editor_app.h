@@ -4,6 +4,7 @@
 #pragma once
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
+#include <Engine/App/RunConfig.h>
 #include <Engine/Scene/atmosphere_settings.h>
 // GltfEditor: inspect + cook glTF scenes with a .tour overlay.
 //
@@ -410,7 +411,8 @@ class EditorApp : public tour::App {
     }
     // The REQUIRED --project pick (EditorLauncher's): set before Run,
     // opened at Initialize (see m_bootProject's block below).
-    void SetBootProject(const std::string& dir) {
+    void SetBootProject(const std::string& dir, const tour::RunConfig& run) {
+        m_runConfig = run;
         m_bootProject = dir;
     }
 
@@ -2497,6 +2499,7 @@ class EditorApp : public tour::App {
     // CLI before Run; Initialize opens it (a failed open fails the
     // launch — the editor cannot run project-less).
     std::string m_bootProject;
+    tour::RunConfig m_runConfig;
     // Creates the project tree when the marker is missing, then opens
     // it (an existing project dir just opens).
     bool NewProjectOrOpen(const std::string& dir);
