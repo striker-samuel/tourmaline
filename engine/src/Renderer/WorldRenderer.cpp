@@ -4012,10 +4012,13 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
     const bool priming = !m_cubemapStreamPrimed;
     if (priming) {
         m_cubemapStreamPrimed = true;
-    } else if ((static_cast<uint32_t>(m_frameCounter) & 3u) != 0u) {
-        return; // throttle like texture streaming (loads hitch)
+    } else if ((static_cast<uint32_t>(m_frameCounter) & 1u) != 0u) {
+        return; // spread transfers across the flight
     }
     SMVK_PROFILE_STREAM("CubemapStreaming_Update");
+    using Clock = std::chrono::steady_clock;
+    const bool trace = m_headlessPins.hitchLogMs > 0;
+    const auto start = trace ? Clock::now() : Clock::time_point{};
     auto& resident = m_cubemapResidents;
     const auto rows = m_cubemapField->Rows();
     constexpr uint32_t capacity = smvk::kForwardPlusMaxProbes;
@@ -4040,6 +4043,7 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
         std::max<size_t>(budget, std::count_if(hits.begin(), hits.end(), [](const auto& h) {
                              return h.covers;
                          })));
+    const auto ranked = trace ? Clock::now() : start;
     const size_t before = resident.size();
     std::erase_if(resident, [&](const ResidentCubemap& r) {
         const auto& row = rows[r.row];
@@ -4049,6 +4053,8 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
                row.influenceRadius + row.fadeRadius + m_cubemapStreamEvictRangeMargin;
     });
     uint32_t loads = 0;
+    double loadedMs = 0;
+    using DurationMs = std::chrono::duration<double, std::milli>;
     uint32_t attempts = priming ? capacity : m_cubemapStreamLoadsPerUpdate;
     for (const auto& hit : hits.first(wanted)) {
         if (!attempts)
@@ -4057,7 +4063,11 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
                 resident.begin(), resident.end(), [&](const auto& r) { return r.row == hit.row; }))
             continue;
         --attempts;
-        if (!LoadCubemapRow(hit.row))
+        const auto loadStart = trace ? Clock::now() : start;
+        const bool ok = LoadCubemapRow(hit.row);
+        if (trace)
+            loadedMs += DurationMs(Clock::now() - loadStart).count();
+        if (!ok)
             continue;
         ++loads;
         if (resident.size() > capacity) {
@@ -4074,9 +4084,17 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
             }
             // At most capacity - pinned rows were requested.
             assert(victim != resident.end());
+            // Releasing a texture during an open transfer batch forces a synchronous
+            // drain, even when the victim is unrelated to the new upload.
+            m_retiringCubemaps.push_back(std::move(*victim));
             resident.erase(victim);
         }
     }
+    // Submit as one transfer batch before releasing victims. Otherwise Vulkan
+    // must synchronously drain pending uploads at the first texture destruction.
+    if (loads)
+        m_context->FlushUploads();
+    m_retiringCubemaps.clear();
     const size_t evicts = before + loads - resident.size();
     SMVK_PROFILE_TAG("loads", loads);
     SMVK_PROFILE_TAG("evicts", evicts);
@@ -4084,6 +4102,20 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
         RebuildCubemapProbeRows();
         std::cerr << "[Cubemap] streaming: +" << loads << "/-" << evicts << " -> "
                   << resident.size() << " resident probe rows\n";
+    }
+    if (trace) {
+        const double total = DurationMs(Clock::now() - start).count();
+        if (total >= m_headlessPins.hitchLogMs)
+            std::fprintf(stderr,
+                         "[CubemapTiming] f%llu cubes %.3f rank %.3f stage %.3f tested %zu loads "
+                         "%u evicts %zu\n",
+                         (unsigned long long)m_frameCounter,
+                         total,
+                         DurationMs(ranked - start).count(),
+                         loadedMs,
+                         tested,
+                         loads,
+                         evicts);
     }
 }
 
@@ -14078,6 +14110,7 @@ bool WorldRenderer::ConfigureSnapshotSequence(const std::filesystem::path& direc
 }
 
 std::string WorldRenderer::FinishSnapshotSequence() {
+    m_deferBenchmarkCapture = false;
     PollCaptureReadback(); // final presented frame has no following update
     if (m_scopedCapture && !m_scopedFrames.empty()) {
         m_host.WaitForDeviceIdle();
@@ -14210,6 +14243,7 @@ void WorldRenderer::ExportScreenshot(smvk::Extent2D extent) {
         std::cerr << "[WorldRenderer] capture target unavailable - screenshot skipped\n";
         return;
     }
+    const auto started = std::chrono::steady_clock::now();
     std::vector<uint8_t> px(static_cast<size_t>(extent.width) * extent.height * 4);
     // The capture pass leaves the image in COLOR_ATTACHMENT_OPTIMAL (the
     // rendergraph does not write sync states back, so the layout is
@@ -14219,6 +14253,7 @@ void WorldRenderer::ExportScreenshot(smvk::Extent2D extent) {
         std::cerr << "[WorldRenderer] screenshot readback failed\n";
         return;
     }
+    const auto read = std::chrono::steady_clock::now();
     const std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm tmv{};
 #ifdef _WIN32
@@ -14235,6 +14270,14 @@ void WorldRenderer::ExportScreenshot(smvk::Extent2D extent) {
         std::cout << "[WorldRenderer] screenshot exported: " << path << "\n";
     else
         std::cerr << "[WorldRenderer] screenshot write failed (" << path << ")\n";
+    if (m_headlessPins.hitchLogMs > 0) {
+        using Ms = std::chrono::duration<double, std::milli>;
+        std::fprintf(stderr,
+                     "[CaptureTiming] f%llu readback %.2f png %.2f ms\n",
+                     (unsigned long long)m_frameCounter,
+                     Ms(read - started).count(),
+                     Ms(std::chrono::steady_clock::now() - read).count());
+    }
 }
 
 void WorldRenderer::ExportIrradianceCapture(smvk::Extent2D extent) {
@@ -15428,6 +15471,12 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
 
 void WorldRenderer::PollCaptureReadback() {
     if (!m_captureReadbackPending)
+        return;
+    if (m_deferBenchmarkCapture && m_captureAtFrame >= 0 &&
+        m_frameCounter >= uint64_t(m_captureAtFrame) && !m_snapshotSequence.Enabled() &&
+        !m_giExportIrradianceArmed && !m_giExportSpecularArmed && !m_giExportConstantArmed &&
+        !m_giExportEnvSpecArmed && !m_giExportRawEnvSpecArmed && !m_giExportInitSpecArmed &&
+        !m_giExportDiagArmed)
         return;
     // The previous frame's submit (its TonemapCapture included) has
     // landed - safe to stall for the readback.
@@ -16712,6 +16761,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (!volRuns)
             frameEnv.fogMode = 1; // exp2 analytic fallback
     }
+    // Publish the same resident set to the frame fallback, tile cull and light buffer.
+    UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
     const auto hitchUniforms = hitchTick();
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
@@ -17848,9 +17899,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     m_gpuSceneTaskMeshPlan = {};
     m_gpuSceneTaskTemporalReady = false;
     m_gpuSceneTaskTemporalFrame = {};
-    // Probe residency for this frame's eye (throttled inside; the
-    // FP upload below reads the rebuilt rows - see m_cubemapField).
-    UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
     const auto rfT0c = bench_clk::now();
     bool lightsReachFog = false;
     const uint32_t fpLightCount = UpdateForwardPlusLights(fb.frameIndex, frameData, lightsReachFog);
@@ -25789,6 +25837,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             (void)ReloadGiVolumesHotSwap();
         }
         if (m_captureQueued) {
+            if (m_captureReadbackPending) {
+                m_deferBenchmarkCapture = false;
+                PollCaptureReadback();
+            }
             EnsureCaptureTarget(outExtent);
             captureThisFrame = !m_captureLogical.empty();
         }

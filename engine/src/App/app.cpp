@@ -452,6 +452,14 @@ void tour::App::MainLoop() {
             benchDrawMs += ms(t3 - t2).count();
             // Same-frame wall clock, including the final measured draw.
             benchLoopMs.push_back(ms(t3 - t0).count());
+            if (m_hitchLogMs > 0 && benchLoopMs.back() > m_hitchLogMs)
+                std::fprintf(stderr,
+                             "[FrameTiming] f%llu loop %.3f poll %.3f game %.3f draw %.3f\n",
+                             (unsigned long long)(m_inputTapeFrame + 1),
+                             benchLoopMs.back(),
+                             ms(t1 - t0).count(),
+                             ms(t2 - t1).count(),
+                             ms(t3 - t2).count());
         }
         ++m_inputTapeFrame;
         if (m_totalFrameLimit != 0 && m_inputTapeFrame >= m_totalFrameLimit)

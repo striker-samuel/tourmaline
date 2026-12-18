@@ -2121,6 +2121,10 @@ class WorldRenderer : public IRenderer {
     // acquire); it stalls (device idle) and exports the PNG only on the
     // pending frame.
     void PollCaptureReadback();
+    // Only a host that guarantees FinishSnapshotSequence may defer a benchmark PNG.
+    void DeferBenchmarkCapture() {
+        m_deferBenchmarkCapture = true;
+    }
     // Optional logical state exported by a BYOC host or an allocator-aware
     // provider. Never dumps/executes the game's code or raw pointer memory.
     void SetSnapshotStateExtension(std::function<tour::Json()> provider) {
@@ -4004,6 +4008,7 @@ class WorldRenderer : public IRenderer {
     };
     std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
     std::vector<ResidentCubemap> m_cubemapResidents;
+    std::vector<ResidentCubemap> m_retiringCubemaps;
     std::vector<uint8_t> m_cubemapFailed;
     size_t m_cubemapFailureCount = 0;
     bool LoadCubemapRow(uint32_t row);
@@ -4013,7 +4018,7 @@ class WorldRenderer : public IRenderer {
                    : 0.0f;
     }
     uint32_t m_cubemapStreamBudget = 48; // resident non-pinned rows (UI)
-    uint32_t m_cubemapStreamLoadsPerUpdate = 2;
+    uint32_t m_cubemapStreamLoadsPerUpdate = 1;
     float m_cubemapStreamEvictRankSlack = 8.0f;
     float m_cubemapStreamEvictRangeMargin = 4.0f; // meters past fade
     bool m_cubemapStreamPrimed = false;           // first update fills synchronously
@@ -5686,7 +5691,8 @@ class WorldRenderer : public IRenderer {
     // else transitions a per-frame-written image for off-graph
     // sampling).
     bool EnsureInlineTarget(smvk::Extent2D extent);
-    bool m_captureQueued = false;          // emit the capture pass this frame
+    bool m_captureQueued = false; // emit the capture pass this frame
+    bool m_deferBenchmarkCapture = false;
     bool m_captureReadbackPending = false; // read back after the submit (DrawFrame)
     // Sequence data is sampled while the captured frame is being built,
     // then paired with the GPU readback at the next frame boundary.
