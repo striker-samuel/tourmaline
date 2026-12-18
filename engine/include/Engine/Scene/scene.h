@@ -264,6 +264,9 @@ struct TransformHierarchy {
     // Final global-transform writes, consumed by the GPU scene after
     // recalculation has cleared changedAtThisFrame. Single reader.
     std::vector<::tour::NodeId> gpuSceneGlobalChanges;
+    // Multiple consumers can observe a write, even if the single-reader
+    // GPU journal was already drained or coalesced this node.
+    uint64_t globalTransformRevision = 0;
     // One pending bit per node, preventing unbounded journal growth if
     // multiple recalculations occur before the renderer consumes changes.
     std::vector<uint8_t> gpuSceneGlobalQueued;
@@ -507,7 +510,9 @@ inline bool IsNodeAlive(const TransformHierarchy& scene, ::tour::NodeId node) {
 }
 // The slot's current generation (0 when untracked — matches a fresh slot).
 inline uint32_t NodeGenerationOf(const TransformHierarchy& scene, ::tour::NodeId node) {
-    return (node < scene.nodeGeneration.size()) ? (scene.nodeGeneration[node] & ::tour::kNodeGenMask) : 0u;
+    return (node < scene.nodeGeneration.size())
+               ? (scene.nodeGeneration[node] & ::tour::kNodeGenMask)
+               : 0u;
 }
 // Live node count (slots minus holes; O(n) — writers/validators, not
 // hot paths).
@@ -526,7 +531,8 @@ inline bool NodeHandleValid(const TransformHierarchy& scene, ::tour::NodeHandle 
     if (handle == ::tour::kNodeInvalidHandle)
         return false;
     const uint32_t slot = ::tour::NodeHandleSlot(handle);
-    return IsLiveSlot(scene, slot) && NodeGenerationOf(scene, slot) == ::tour::NodeHandleGen(handle);
+    return IsLiveSlot(scene, slot) &&
+           NodeGenerationOf(scene, slot) == ::tour::NodeHandleGen(handle);
 }
 
 // Slot-id compaction map for the serializers (the cooked format stays
@@ -564,8 +570,12 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName = tr
 // Generation-checked scene transform mutation. The setter marks affected
 // descendants for the GPU-scene journal via the existing recalc path.
 // Returns false for a retired/stale handle without writing the new slot.
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::mat4& transform);
-bool SetLocalTransform(TransformHierarchy& scene, ::tour::NodeHandle handle, const glm::dmat4& transform);
+bool SetLocalTransform(TransformHierarchy& scene,
+                       ::tour::NodeHandle handle,
+                       const glm::mat4& transform);
+bool SetLocalTransform(TransformHierarchy& scene,
+                       ::tour::NodeHandle handle,
+                       const glm::dmat4& transform);
 glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::NodeId node);
 
 void markAsChanged(TransformHierarchy& scene, int node);

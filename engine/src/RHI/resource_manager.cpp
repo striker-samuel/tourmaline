@@ -38,6 +38,7 @@ bool DebugImageDumpArmed() {
 struct ResourceManager::Impl {
     std::atomic<uint64_t> textureBindingRevision{1};
     std::atomic<uint64_t> nonCubeTextureBindingRevision{1};
+    uint64_t rayTracingWorldRevision = 0;
     void BindingChanged(bool cube) {
         if (!cube)
             nonCubeTextureBindingRevision.fetch_add(1, std::memory_order_release);
@@ -126,9 +127,23 @@ void ResourceManager::RetargetStreamingTexture(TextureHandle handle,
                                                uint32_t firstMip,
                                                uint32_t mipCount,
                                                const char* debugName) {
+    StreamingTextureUpload upload;
+    StreamingCopyBudget unlimited{UINT64_MAX, UINT64_MAX};
+    StageStreamingTexture(handle, texture, firstMip, mipCount, debugName, upload, unlimited);
+}
+bool ResourceManager::StageStreamingTexture(TextureHandle handle,
+                                            ktxTexture2& texture,
+                                            uint32_t firstMip,
+                                            uint32_t mipCount,
+                                            const char* debugName,
+                                            StreamingTextureUpload& upload,
+                                            StreamingCopyBudget& budget) {
     const bool wasCube = impl_->vulkan.IsCubemapTexture(handle);
-    impl_->vulkan.RetargetStreamingTexture(handle, texture, firstMip, mipCount, debugName);
+    if (!impl_->vulkan.StageStreamingTexture(
+            handle, texture, firstMip, mipCount, debugName, upload, budget))
+        return false;
     impl_->BindingChanged(wasCube && impl_->vulkan.IsCubemapTexture(handle));
+    return true;
 }
 Holder<BindlessImageHandle> ResourceManager::CreateBindlessImage(ImageViewHandle viewHandle,
                                                                  ImageLayout readLayout) {
@@ -562,6 +577,7 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
         return false;
     // The build reads the static monoblocks, which may still be uploading.
     impl_->vulkan.WaitForUploads();
+    ++impl_->rayTracingWorldRevision;
     return impl_->vulkan.BuildRayTracingWorld(
         instances, allowTlasRefit, NonCubeTextureBindingRevision());
 }
@@ -571,7 +587,11 @@ uint64_t ResourceManager::RayTracingMaterialAddress() const {
 bool ResourceManager::RayTracingWorldReady() const {
     return impl_->vulkan.RayTracingWorldReady();
 }
+uint64_t ResourceManager::RayTracingWorldRevision() const {
+    return impl_->rayTracingWorldRevision;
+}
 void ResourceManager::ClearRayTracingWorld() {
+    ++impl_->rayTracingWorldRevision;
     impl_->vulkan.ClearRayTracingWorld();
 }
 void ResourceManager::WaitForUploads() {

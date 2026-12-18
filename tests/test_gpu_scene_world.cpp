@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // Headless contracts for the GPUIR World -> GPU scene bridge.
+#include <Engine/Renderer/gpu_scene_blend_order.h>
 #include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_instancing.h>
 #include <Engine/Renderer/gpu_scene_pages.h>
@@ -36,6 +37,36 @@ int g_failures = 0;
 using namespace tour::gpu_scene;
 
 int main() {
+    {
+        CHECK(BlendScratch(0).bytes == 0);
+        CHECK(BlendScratch(1).blocks == 1);
+        CHECK(BlendScratch(1).bytes == BlendScratch(256).bytes);
+        const auto tail = BlendScratch(257);
+        CHECK(tail.blocks == 2);
+        CHECK(tail.keysB == 512 * 8 && tail.ranks == 512 * 16);
+        CHECK(tail.histogram == 512 * 20 && tail.bytes == tail.histogram + 2 * 16 * 4);
+        const auto full = BlendScratch(MaxPassedInstanceCandidates);
+        CHECK(full.blocks == 4096 && full.bytes == 4096 * (256 * 20 + 64));
+    }
+    {
+        const smvk::RasterSettings back{};
+        auto twoSided = back;
+        twoSided.cullMode = smvk::CullMode::None;
+        const auto pane = ResolveSortedBlendRaster(back, true, false);
+        const auto glass = ResolveSortedBlendRaster(twoSided, true, false);
+        CHECK(pane.rejectBack && !glass.rejectBack);
+        const auto blend = smvk::BlendSettings::Mixed();
+        CHECK(SameSortedBlendPipeline(pane.raster, blend, glass.raster, blend));
+        CHECK(ResolveSortedBlendRaster(back, false, false).raster.cullMode == smvk::CullMode::Back);
+        CHECK(!ResolveSortedBlendRaster(back, true, true).rejectBack);
+        auto other = blend;
+        other.blendState.attachment[0].colorWriteMask = 0;
+        CHECK(!SameSortedBlendPipeline(pane.raster, blend, glass.raster, other));
+        CHECK(!SameSortedBlendPipeline(
+            pane.raster, blend, glass.raster, smvk::BlendSettings::Opaque()));
+        twoSided.frontFace = smvk::FrontFace::Clockwise;
+        CHECK(!SameSortedBlendPipeline(pane.raster, blend, twoSided, blend));
+    }
     // GPU-scene's full lit FS uses vertex RGBA as normalized weights for
     // two-to-four layer materials. Only opaque layered materials are admitted:
     // masked/transparent variants require consistent layered coverage in
@@ -1283,15 +1314,19 @@ int main() {
     }
     CHECK(sawParent && sawChild);
     const size_t pendingBefore = scene.gpuSceneGlobalChanges.size();
+    const auto previousRevision = scene.globalTransformRevision;
     ::tour::markAsChanged(scene, parent);
     CHECK(::tour::recalculateGlobalTransforms(scene));
     CHECK(scene.gpuSceneGlobalChanges.size() == pendingBefore);
+    CHECK(scene.globalTransformRevision != previousRevision);
     // Mutable material access is conservatively journaled; duplicate
     // marks coalesce and the renderer consumes the list only once.
     tour::World dirtyWorld;
     dirtyWorld.materialLocations.resize(3);
     dirtyWorld.MarkMaterialDirty(2);
+    const auto materialRevision = dirtyWorld.materialValueRevision;
     dirtyWorld.MarkMaterialDirty(2);
+    CHECK(dirtyWorld.materialValueRevision != materialRevision);
     dirtyWorld.MarkMaterialDirty(0);
     auto dirty = dirtyWorld.TakeMaterialDirtySlots();
     CHECK(dirty.size() == 2 && dirty[0] == 2u && dirty[1] == 0u);

@@ -2647,6 +2647,7 @@ const ImpostorProxy* World::GetImpostorProxy(uint32_t meshIndex) const {
 void World::MarkMaterialDirty(uint32_t materialIndex) {
     if (materialIndex >= materialLocations.size())
         return;
+    ++materialValueRevision;
     if (dirtyMaterialFlags_.size() < materialLocations.size())
         dirtyMaterialFlags_.resize(materialLocations.size(), uint8_t(0));
     if (!dirtyMaterialFlags_[materialIndex]) {

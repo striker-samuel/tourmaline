@@ -8,7 +8,6 @@
 #define GPU_SCENE_RASTER_HIZCULL_PASS // common.hlsli: declare MaterialsBuffer, skip the scene pc
 #include "common.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
-#include "gpu_scene_meshlet_temporal.hlsli"
 #include "gfxfilter.hlsli" // GfxHzbCtx / ProjectBound / BoundHzbOccluded (meshlet Hi-Z)
 
 GPU_PUSH(GsTaskMeshPush, pc);
@@ -101,6 +100,19 @@ void mainAS(uint3 groupId : SV_GroupID,
         liveGroups<=GS_MAX_TASK_GROUPS && pc.groupBase<=GS_MAX_TASK_GROUPS &&
         groupIndex<GS_MAX_TASK_GROUPS-pc.groupBase;
 
+    const uint maskIndex=pc.groupBase+groupIndex;
+    const bool temporal=pc.temporalPhase>=1u && pc.temporalPhase<=3u &&
+        maskIndex<p.historyCapacity && p.historyCapacity<=GS_MAX_TASK_GROUPS;
+    const bool replay=temporal && pc.temporalPhase==3u;
+    uint mask=0u;
+    if (valid && temporal) {
+        if (replay)
+            mask=p.historyCurrent.Get().masks[maskIndex];
+        else if (p.historyValid!=0u)
+            mask=p.historyPrevious.Get().masks[maskIndex];
+        if (pc.temporalPhase!=2u && mask==0u)
+            valid=false;
+    }
     if (valid) {
         group=p.groups.Get().rows[pc.groupBase+groupIndex];
         valid=group.workSlot<p.workCount && group.workSlot<GS_MAX_WORK &&
@@ -109,7 +121,7 @@ void mainAS(uint3 groupId : SV_GroupID,
             group.firstCluster<=p.clusterCount &&
             group.clusterCount<=p.clusterCount-group.firstCluster;
     }
-    if (valid) {
+    if (valid && !replay) {
         work=pc.work.Get().rows[group.workSlot];
         valid=work.identity.y!=0u && work.identity.x<p.instanceCount &&
             work.identity.x<GS_MAX_INSTANCES &&
@@ -121,63 +133,31 @@ void mainAS(uint3 groupId : SV_GroupID,
         }
     }
 
-    const bool temporal=pc.temporalPhase>=1u && pc.temporalPhase<=3u &&
-        p.historyCapacity!=0u && p.historyCapacity<=GS_TEMPORAL_HASH_LIMIT &&
-        (p.historyCapacity&(p.historyCapacity-1u))==0u;
-    bool keep=false;
-    uint clusterId=0u;
-    if (valid && lane<group.clusterCount) {
-        clusterId=group.firstCluster+lane;
-        keep=true;
-        // Skinned instances: the cluster's bind-pose sphere/cone/bounds are
-        // unsafe for an animated pose, so keep every meshlet (conservative —
-        // the pre-GPU-scene "skip cone+HZB for skinned" rule). The deformed-
-        // bounds cull is the documented follow-up.
-        const bool skinned=(inst.refs.w & GPU_SCENE_INSTANCE_SKINNED)!=0u;
-        if (!skinned && p.viewValid!=0u) {
-            const GsView view=p.cullView.Get();
-            const GsCluster c=pc.clusters.Get().rows[clusterId];
-            keep=SphereVisible(c.b,inst,view);
-            if (keep && p.coneEnabled!=0u &&
-                (group.rasterClass&1u)==0u)
-                keep=!ConeCulled(c,inst,view);
-            if (keep && temporal) {
-                // Never dereference the previous-history BDA on the first
-                // frame or after topology invalidation (it may be null).
-                bool prior=false;
-                if (pc.temporalPhase!=3u && p.historyValid!=0u)
-                    prior=MeshletHistoryContains(p.historyPrevious,p.historyCapacity,
-                                                 work.identity.x,work.identity.y,clusterId);
-                if (pc.temporalPhase==1u) {
-                    // Only previously visible meshlets seed the depth target.
-                    keep=prior;
-                } else if (pc.temporalPhase==2u) {
-                    // Only new/disoccluded meshlets test the seed-only HZB.
-                    keep=!prior;
-                    if (keep && p.hizValid!=0u)
-                        keep=!MeshletOccluded(c.b,inst,p);
-                } else {
-                    // Main consumes the EXACT current-frame survivor set.
-                    // Overflow must fail open rather than drop geometry.
-                    keep=p.historyCurrent.Get().overflow!=0u ||
-                         MeshletHistoryContains(p.historyCurrent,p.historyCapacity,
-                                                work.identity.x,work.identity.y,clusterId);
-                    // Steady-state Hi-Z occlusion: the survivor set is temporal
-                    // (disocclusion) only, so a static camera never re-tests
-                    // occluded meshlets (far grid copies behind near occluders
-                    // stay "visible" once seeded). Re-test every survivor
-                    // against the shared HZB each frame. Fails open on
-                    // degenerate bounds / empty pyramid.
-                    if (keep && p.hizValid!=0u)
-                        keep=!MeshletOccluded(c.b,inst,p);
-                }
-            }
-            // Phase zero is also the fallback when seed recording fails.
-            // No current pyramid is guaranteed on that path.
-        }
-        if (keep && temporal && pc.temporalPhase<=2u)
-            MeshletHistoryRecord(p.historyCurrent,p.historyCapacity,
-                                 work.identity.x,work.identity.y,clusterId);
+    // A previous mask only partitions this frame's depth work. Even if a
+    // different instance or LOD now occupies that group, both depth phases
+    // agree on the lane, and the seed always renders the current vertices.
+    const bool marked=(mask & (1u<<lane))!=0u;
+    bool keep=valid && lane<group.clusterCount;
+    const uint clusterId=group.firstCluster+lane;
+    if (replay || (temporal && pc.temporalPhase==1u))
+        keep=keep && marked;
+    if (keep && !replay && (inst.refs.w & GPU_SCENE_INSTANCE_SKINNED)==0u &&
+        p.viewValid!=0u) {
+        const GsView view=p.cullView.Get();
+        const GsCluster c=pc.clusters.Get().rows[clusterId];
+        keep=SphereVisible(c.b,inst,view);
+        if (keep && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
+            keep=!ConeCulled(c,inst,view);
+        if (keep && temporal && pc.temporalPhase==2u && p.hizValid!=0u)
+            keep=!MeshletOccluded(c.b,inst,p);
+    }
+    // One writer per group. Only the matching raster class can publish.
+    // Main and motion read this completed mask without repeating the tests.
+    if (temporal && pc.temporalPhase==2u) {
+        const uint survivors=WaveActiveBallot(keep).x;
+        if (valid && lane==0u)
+            p.historyCurrent.Get().masks[maskIndex]=survivors;
+        keep=keep && !marked;
     }
 
     // Wave-level exclusive prefix + count: GS_TASK_THREADS is 32, exactly

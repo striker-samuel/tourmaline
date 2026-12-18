@@ -7,13 +7,14 @@
 #include <Engine/Utils/ktx_error_texture.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <future>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 #include "ktx.h"
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
@@ -40,8 +41,8 @@ struct KtxGuard {
 } // namespace
 
 // A Zstd KTX can cost tens of milliseconds to inflate, even for a tiny
-// mip tail. Limit decoded scratch to two textures. Jobs capture only the
-// immutable source span, never a renderer, an Entry or a GPU handle.
+// mip tail. Each of two workers owns its decoded KTX through destruction.
+// Only the render thread touches the continuation and the GPU handles.
 struct TextureStreamer::Decodes {
     struct FreeKtx {
         void operator()(ktxTexture2* t) const {
@@ -54,64 +55,109 @@ struct TextureStreamer::Decodes {
         double decodeMs = 0;
     };
     struct Job {
+        // Decode and Release belong to the worker. Ready loans the KTX
+        // exclusively to the renderer across as many frames as staging needs.
+        // Only unregister and teardown wait for work on the calling thread.
+        enum class Phase { Idle, Decode, Ready, Release, Stop };
+        std::atomic<Phase> phase{Phase::Idle};
+        const ktx_uint8_t* data = nullptr;
+        ktx_size_t size = 0;
+        Result decoded;
         uint64_t key = 0;
         uint32_t lastWanted = 0;
-        std::future<Result> pending;
-        bool ready() const {
-            return pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        uint32_t target = 0;
+        smvk::StreamingTextureUpload upload;
+        std::thread worker;
+
+        void signal(Phase next) {
+            phase.store(next);
+            phase.notify_all();
+        }
+        void run() {
+            for (;;) {
+                phase.wait(Phase::Idle);
+                if (phase.load() == Phase::Stop)
+                    return;
+                const auto start = std::chrono::steady_clock::now();
+                ktxTexture2* texture = nullptr;
+                decoded.status = ktxTexture2_CreateFromMemory(
+                    data, size, KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
+                decoded.texture.reset(texture);
+                decoded.decodeMs = std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - start)
+                                       .count();
+                signal(Phase::Ready);
+                phase.wait(Phase::Ready);
+                decoded.texture.reset();
+                signal(Phase::Idle);
+            }
+        }
+        void retire() {
+            upload = {};
+            signal(Phase::Release);
+        }
+        ~Job() {
+            if (!worker.joinable())
+                return;
+            phase.wait(Phase::Decode);
+            if (phase.load() == Phase::Ready)
+                retire();
+            phase.wait(Phase::Release);
+            signal(Phase::Stop);
+            worker.join();
         }
     };
     std::array<Job, 2> jobs;
+    smvk::StreamingCopyBudget budget;
+    uint32_t budgetFrame = 0;
+    void beginFrame(uint32_t frame, uint64_t limit) {
+        if (budgetFrame != frame || budget.limit != limit) {
+            budgetFrame = frame;
+            budget = {limit, limit};
+        }
+    }
 
-    bool poll(const Entry& entry, uint32_t frame, Result& result) {
+    Job* poll(const Entry& entry, uint32_t frame) {
         const auto key = EntryKey(entry.handle);
         Job* freeSlot = nullptr;
         for (auto& job : jobs) {
-            if (!job.pending.valid()) {
+            const auto phase = job.phase.load();
+            if (phase == Job::Phase::Idle) {
                 freeSlot = &job;
-            } else if (job.key == key) {
+            } else if (phase != Job::Phase::Release && job.key == key) {
                 job.lastWanted = frame;
-                if (!job.ready())
-                    return false;
-                result = job.pending.get();
-                return true;
+                return phase == Job::Phase::Ready ? &job : nullptr;
             }
         }
         if (!freeSlot)
-            return false;
+            return nullptr;
+        if (!freeSlot->worker.joinable())
+            freeSlot->worker = std::thread(&Job::run, freeSlot);
         freeSlot->key = key;
         freeSlot->lastWanted = frame;
-        const auto* data = static_cast<const ktx_uint8_t*>(entry.payloadData);
-        const auto size = static_cast<ktx_size_t>(entry.payloadSize);
-        freeSlot->pending = std::async(std::launch::async, [data, size] {
-            const auto start = std::chrono::steady_clock::now();
-            Result decoded;
-            ktxTexture2* texture = nullptr;
-            decoded.status = ktxTexture2_CreateFromMemory(
-                data, size, KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
-            decoded.texture.reset(texture);
-            decoded.decodeMs =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                    .count();
-            return decoded;
-        });
-        return false;
+        freeSlot->data = static_cast<const ktx_uint8_t*>(entry.payloadData);
+        freeSlot->size = static_cast<ktx_size_t>(entry.payloadSize);
+        freeSlot->signal(Job::Phase::Decode);
+        return nullptr;
     }
 
     void discardUnused(uint32_t frame) {
         // A camera cut, a new budget or a cancelled warmup can remove a
         // request. Drop the result without uploading or waiting on the worker.
         for (auto& job : jobs)
-            if (job.pending.valid() && frame - job.lastWanted > 1u && job.ready())
-                job.pending.get();
+            if (job.phase.load() == Job::Phase::Ready && frame - job.lastWanted > 1u)
+                job.retire();
     }
 
     void forget(uint64_t key) {
         // Unregister ends the payload lifetime. This is the one place
         // outside teardown where we have to join an active reader.
         for (auto& job : jobs)
-            if (job.pending.valid() && job.key == key)
-                job.pending.get();
+            if (job.key == key) {
+                job.phase.wait(Job::Phase::Decode);
+                if (job.phase.load() == Job::Phase::Ready)
+                    job.retire();
+            }
     }
 };
 
@@ -555,6 +601,8 @@ uint32_t TextureStreamer::WantedMipForDistance(uint32_t fullMips,
 bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) {
     if (newBase == e.residentBase)
         return true;
+    if (!decodes_->budget.limit)
+        return false;
     // The physical pool includes pending frees and alignment. Don't repeat
     // expensive decodes every frame while waiting for old views to retire.
     if (e.allocationBlocked && frameIndex - e.allocationFailureFrame < 8u)
@@ -572,9 +620,10 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
     }
     // A completed decode contains all levels. Reuse it for the CURRENT
     // target chosen by Update/WarmVisibleMips, never a stale mip request.
-    Decodes::Result decoded;
+    Decodes::Job* job = nullptr;
     try {
-        if (!decodes_->poll(e, frameIndex, decoded))
+        job = decodes_->poll(e, frameIndex);
+        if (!job || !decodes_->budget.remaining)
             return false;
     } catch (const std::exception& ex) {
         // Worker creation can fail under resource pressure. Keep the
@@ -585,6 +634,20 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
         e.allocationFailureFrame = frameIndex;
         return false;
     }
+    // Keep ownership through the final upload, including on cancellation
+    // and failures. A changed target invalidates only the private image.
+    struct Retire {
+        Decodes::Job* job;
+        ~Retire() {
+            if (job)
+                job->retire();
+        }
+    } retire{job};
+    if (job->target != newBase) {
+        job->upload = {};
+        job->target = newBase;
+    }
+    auto& decoded = job->decoded;
     auto* ktxTex = decoded.texture.get();
     if (decoded.status != KTX_SUCCESS || !ktxTex) {
         std::cerr << "TextureStreamer: re-decode failed for " << e.name << " code "
@@ -647,8 +710,26 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
 
     try {
         SMVK_PROFILE_STREAM("TexStreamer_RetargetUpload");
-        ctx_.RetargetStreamingTexture(
-            e.handle, *ktxTex, newBase, e.fullMips - newBase, e.name.c_str());
+        const auto before = decodes_->budget.remaining;
+        const bool complete = ctx_.StageStreamingTexture(e.handle,
+                                                         *ktxTex,
+                                                         newBase,
+                                                         e.fullMips - newBase,
+                                                         e.name.c_str(),
+                                                         job->upload,
+                                                         decodes_->budget);
+        if (texTrace)
+            std::fprintf(stderr,
+                         "[TexStream] frame=%u bytes=%llu remaining=%llu publish=%d '%s'\n",
+                         frameIndex,
+                         static_cast<unsigned long long>(before - decodes_->budget.remaining),
+                         static_cast<unsigned long long>(decodes_->budget.remaining),
+                         int(complete),
+                         e.name.c_str());
+        if (!complete) {
+            retire.job = nullptr;
+            return false;
+        }
     } catch (const std::bad_alloc&) {
         e.allocationBlocked = true;
         e.allocationFailureFrame = frameIndex;
@@ -692,6 +773,7 @@ void TextureStreamer::Update(uint32_t frameIndex) {
         lock.lock();
     }
     SMVK_PROFILE_STREAM("TexStreamer_Update");
+    decodes_->beginFrame(frameIndex, config_.stagingBytesPerFrame);
     decodes_->discardUnused(frameIndex);
     SMVK_PROFILE_TAG("entries", entries_.size());
     // 1. Decay demand for textures nobody asked for recently. Without this
@@ -807,6 +889,7 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
     if (!lock || statsUpgrades_ >= config_.maxUpgradesPerFrame ||
         residentBytes >= config_.budgetBytes)
         return 0;
+    decodes_->beginFrame(frameIndex, config_.stagingBytesPerFrame);
 
     struct Candidate {
         Entry* entry;
@@ -820,7 +903,9 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
         (void)key;
         if ((++scanned & 63u) == 0 && expired())
             return 0;
-        if (e.errorPinned || !e.residentBase)
+        // Don't restart a multi-frame demand upload with a competing
+        // warmup target every tick. Let normal demand publish first.
+        if (e.errorPinned || !e.residentBase || e.desiredBase < e.residentBase)
             continue;
         const auto it = coveragePx.find(ctx_.GetTextureBindlessIndex(e.handle));
         if (it == coveragePx.end())
@@ -860,6 +945,7 @@ TextureStreamingStats TextureStreamer::GetStats() const {
     s.textureCount = static_cast<uint32_t>(entries_.size());
     s.upgradesLastUpdate = statsUpgrades_;
     s.downgradesLastUpdate = statsDowngrades_;
+    s.stagedBytes = decodes_->budget.limit - decodes_->budget.remaining;
     for (const auto& [key, e] : entries_) {
         (void)key;
         s.fullBytes += e.tails.bytes[0];

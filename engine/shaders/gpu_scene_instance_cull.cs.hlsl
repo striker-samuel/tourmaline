@@ -12,6 +12,7 @@
 // This compute stage feeds future visibility/LOD expansion, not GfxDraw.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
+#include "gpu_scene_cull_view.hlsli"
 #include "hzb.hlsli"
 
 #define GPU_SCENE_MAX_PASSED_RANGES   65536u
@@ -52,11 +53,6 @@ struct GpuSceneMeshes {
 struct GpuSceneGroupCounts {
     uint values[GPU_SCENE_MAX_GROUPS];
 };
-// Explicit per-view data buffer instead of 128+ bytes of push constants.
-struct GpuSceneCullView {
-    DoubleFloat3 origin;
-    float4 inwardPlanes[6]; // normal.xyz, d; relative to origin
-};
 // Shadow-caster HZB occlusion context (C++ mirror: GpuSceneShadowHizView).
 struct GpuSceneShadowHizView {
     float4x4 mainViewProj;   // main view, camera-relative VP (Y-flipped)
@@ -86,36 +82,6 @@ struct GpuSceneInstanceCullPush {
     GPU_PTR_WRITE(GpuSceneGroupCounts) groupCounts; // null = don't emit counts
 };
 GPU_PUSH(GpuSceneInstanceCullPush, pcS);
-
-bool GpuSceneSphereVisible(GpuSceneInstance instance, GpuSceneCullView view) {
-    const float3 translation = DoubleFloatRelative(
-        instance.worldPosition, view.origin);
-    const float3 bx = instance.basisX.xyz;
-    const float3 by = instance.basisY.xyz;
-    const float3 bz = instance.basisZ.xyz;
-    const float3 local = instance.localSphere.xyz;
-    const float3 center = translation + bx * local.x
-        + by * local.y + bz * local.z;
-    const float basisSquared = dot(bx, bx) + dot(by, by) + dot(bz, bz);
-    const float radius = sqrt(max(basisSquared, 0.0f))
-                       * instance.localSphere.w;
-    // Non-finite or unknown bounds must never prove invisibility.
-    if (!all(isfinite(center)) || !isfinite(radius) || radius < 0.0f)
-        return true;
-    [unroll]
-    for (uint plane = 0; plane < 6u; ++plane) {
-        float4 p = view.inwardPlanes[plane];
-        const float d = dot(p.xyz, center) + p.w;
-        if (!isfinite(d) || !all(isfinite(p)))
-            return true;
-        // Conservative numeric slack. Deliberately larger for faraway
-        // candidates: large relative float32 positions lose precision.
-        const float slack = 0.02f + 2e-6f * (abs(d) + radius + 1.0f);
-        if (d < -(radius + slack))
-            return false;
-    }
-    return true;
-}
 
 // Swept-shadow-volume occlusion: extrude a caster sphere (center, radius,
 // camera-relative) along the sun direction up to the visible-depth bound,

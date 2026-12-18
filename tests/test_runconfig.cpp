@@ -425,6 +425,15 @@ int main() {
 
     UnsetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES");
     Check(!tour::RunConfig::Parse().shadowCpuCascadeLeaves, "runconfig.shadow-auto");
+    {
+        tour::RunConfig native{};
+        Check(!native.WantsStreamline(true) && native.WantsStreamline(false),
+              "runconfig.native-benchmark-and-interactive-toggle");
+        native.dlss = "quality";
+        Check(native.WantsStreamline(true), "runconfig.bench-explicit-dlss");
+        native.dlss = "off";
+        Check(!native.WantsStreamline(false), "runconfig.native-explicit-off");
+    }
     SetVar("TOURMALINE_SHADOW_CPU_CASCADE_LEAVES", "1");
     Check(tour::RunConfig::Parse().shadowCpuCascadeLeaves == tour::OnOffPin::On,
           "runconfig.shadow-force-per-cascade");

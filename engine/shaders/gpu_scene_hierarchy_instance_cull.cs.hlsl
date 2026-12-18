@@ -6,6 +6,7 @@
 // in the verdict so work selection and raster still address the same row.
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
+#include "gpu_scene_cull_view.hlsli"
 
 #define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_CANDIDATES 1048576u
@@ -19,13 +20,6 @@ struct GpuSceneCullVerdict {
 struct GpuSceneCullVerdicts {
     GpuSceneCullVerdict values[GPU_SCENE_MAX_CANDIDATES];
 };
-struct GpuSceneHierarchyCullView {
-    DoubleFloat3 origin;
-    float4 inwardPlanes[6];
-    float4 receiverPlanes[12];
-    uint4 receiverInfo; // plane count, padding
-};
-
 struct GpuSceneHierarchyViewRanges {
     uint2 values[GPU_SCENE_MAX_CANDIDATES]; // expanded slot, first candidate
 };
@@ -33,49 +27,11 @@ struct GpuSceneHierarchyViewRanges {
 struct GpuSceneHierarchyInstanceCullPush {
     GPU_PTR_READ(GpuSceneExpandedInstances) instances;
     GPU_PTR_WRITE(GpuSceneCullVerdicts) verdicts;
-    GPU_PTR_READ(GpuSceneHierarchyCullView) view;
+    GPU_PTR_READ(GpuSceneCullView) view;
     GPU_PTR_READ(GpuSceneHierarchyViewRanges) ranges;
     uint4 counts; // expanded slots, candidates, shadow filter, run count
 };
 GPU_PUSH(GpuSceneHierarchyInstanceCullPush, pcS);
-
-bool HierarchySphereVisible(GpuSceneInstance instance, GpuSceneHierarchyCullView view) {
-    const float3 translation =
-        instance.worldPosition.high.xyz - view.origin.high.xyz +
-        (instance.worldPosition.low.xyz - view.origin.low.xyz);
-    const float3 bx = instance.basisX.xyz;
-    const float3 by = instance.basisY.xyz;
-    const float3 bz = instance.basisZ.xyz;
-    const float3 local = instance.localSphere.xyz;
-    const float3 center = translation + bx * local.x + by * local.y + bz * local.z;
-    const float basisSquared = dot(bx, bx) + dot(by, by) + dot(bz, bz);
-    const float radius = sqrt(max(basisSquared, 0.0f)) * instance.localSphere.w;
-    if (!all(isfinite(center)) || !isfinite(radius) || radius < 0.0f)
-        return true;
-    [unroll]
-    for (uint plane = 0; plane < 6u; ++plane) {
-        const float4 p = view.inwardPlanes[plane];
-        const float d = dot(p.xyz, center) + p.w;
-        if (!isfinite(d) || !all(isfinite(p)))
-            return true;
-        const float slack = 0.02f + 2e-6f * (abs(d) + radius + 1.0f);
-        if (d < -(radius + slack))
-            return false;
-    }
-    // Additional PCF shadow planes are in the same camera-relative frame.
-    // The local sphere's exact affine support along n is r * |transpose(B) n|.
-    // This also bounds mirrored and sheared meshes without inflating by sqrt(3).
-    for (uint j = 0u; j < view.receiverInfo.x; ++j) {
-        const float4 p = view.receiverPlanes[j];
-        const float d = dot(p.xyz, center) + p.w;
-        const float3 axis = float3(dot(bx, p.xyz), dot(by, p.xyz), dot(bz, p.xyz));
-        const float reach = instance.localSphere.w * length(axis);
-        const float slack = 0.02f + 2e-6f * (abs(d) + reach + 1.0f);
-        if (isfinite(d) && isfinite(reach) && d < -(reach + slack))
-            return false;
-    }
-    return true;
-}
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
@@ -110,7 +66,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
         return;
     }
-    const bool visible = HierarchySphereVisible(row.value, pcS.view.Get());
+    const bool visible = GpuSceneSphereVisible(row.value, pcS.view.Get());
     // The generation must match the row's identity.x so the work-select's
     // `inst.identity.x == verdict.y` admission and the raster VS's
     // `row.identity.x == generation` recheck both pass for copied root rows

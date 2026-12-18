@@ -57,17 +57,8 @@ struct GsMeshletTris { uint tri[GS_MAX_INDEX_WORDS / 3u]; };
 // GfxSkinDeformedHeap so the task/mesh stages stay free of gfxfilter.hlsli.
 struct GsSkinDeformedHeap { uint word[GS_MAX_VERTICES * 5u]; };
 
-// Exact meshlet history key: persistent instance slot + generation + global cluster id.
-// The hash table is a cache, not an authority for topology or residency.
-#define GS_TEMPORAL_HASH_LIMIT 1048576u
-struct GsTemporalEntry { uint state; uint slot; uint generation; uint clusterId; };
-struct GsTemporalHistory {
-    uint overflow;
-    uint reserved0;
-    uint reserved1;
-    uint reserved2;
-    GsTemporalEntry entries[GS_TEMPORAL_HASH_LIMIT];
-};
+// All task passes in a frame address the same group list and lane order.
+struct GsTemporalHistory { uint masks[GS_MAX_TASK_GROUPS]; };
 
 // Previous-frame instance transform (the batched motion mesh shader's
 // history). Indexed by PERSISTENT instance slot; generation matches the

@@ -29,6 +29,10 @@ namespace tour::gpu_scene {
 
 inline constexpr uint32_t MaxPassedLeafRanges = 65536;
 inline constexpr uint32_t MaxPassedInstanceCandidates = 1048576;
+// Keep the same per-dispatch budget for the shared selection and its
+// per-cascade retries. A larger shadow view spans multiple dispatches.
+inline constexpr uint32_t MaxShadowBatchCandidates = 1048560u;
+static_assert(MaxShadowBatchCandidates <= MaxPassedInstanceCandidates);
 
 // Opt-in fused compact-count (candidate B): the cull workgroup publishes the
 // per-64-candidate-group visible counts directly, so the separate
@@ -81,9 +85,9 @@ struct alignas(16) InstanceCullVerdict {
 static_assert(sizeof(PassedInstanceRange) == 32);
 static_assert(sizeof(InstanceCullVerdict) == 16);
 
-// Binary CPU/HLSL ABI. View data lives behind a BDA pointer (128 bytes),
-// not embedded into push constants. Must match the shader's declared
-// GpuSceneCullView and GpuSceneInstanceCullPush exactly.
+// Binary CPU/HLSL ABI. The first 128 bytes of the BDA view hold the
+// frustum. Instance culling appends the PCF receiver planes using
+// HierarchyCullGpuView. The push range stays unchanged.
 //
 // PACKING RULE (the all-zero-verdict bug): DXC packs a
 // [[vk::push_constant]] ConstantBuffer<T> member at the next 8-byte
@@ -353,6 +357,40 @@ struct FrameCandidateSelection {
     }
     out.ranges = std::span<const PassedInstanceRange>(ranges, used);
     return out;
+}
+
+// Retry a validated but oversized view as independent, complete leaf lists.
+// Each dispatch gets a zero-based candidate prefix. Never split one leaf:
+// the GPU checks its member range against the database exactly. Keep the
+// original ticket order and reject duplicate identities even across batches.
+template <typename Batches>
+[[nodiscard]] inline CandidateStatus SelectShadowBatchesFrame(
+    const RenderDatabase& db,
+    std::span<const LeafTicket> tickets,
+    const RelativeFrustum& view,
+    Batches& batches,
+    uint32_t maxRanges = MaxPassedLeafRanges,
+    uint32_t maxCandidates = MaxShadowBatchCandidates) {
+    batches.clear();
+    const auto select = [&](auto&& recurse, std::span<const LeafTicket> span) -> CandidateStatus {
+        const auto part = SelectPassedInstanceRangesFrame(
+            db, span, view, CandidateMode::Frustum, maxRanges, maxCandidates);
+        if (part.Valid()) {
+            if (part.candidateCount)
+                batches.push_back(part);
+            return CandidateStatus::Ok;
+        }
+        // Selection validates all ticket IDs before testing capacity.
+        if (part.status != CandidateStatus::CapacityExceeded || span.size() < 2)
+            return part.status;
+        const size_t middle = span.size() / 2;
+        const auto left = recurse(recurse, span.first(middle));
+        return left == CandidateStatus::Ok ? recurse(recurse, span.subspan(middle)) : left;
+    };
+    const auto status = select(select, tickets);
+    if (status != CandidateStatus::Ok)
+        batches.clear();
+    return status;
 }
 
 // CPU-only per-instance reference oracle for validation of the GPU kernel.

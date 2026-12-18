@@ -7,8 +7,8 @@
 // ranges. ALL commands are written in compute (no transfer seeding).
 //
 // Work count stays GPU-resident in workOffsets[candidateCount]. Zero commands
-// for unused slots make fixed-capacity indirect consumption safe (though a
-// production indirect-count backend can later avoid zero-command overhead).
+// for unused slots make fixed-capacity indirect consumption safe. Counted
+// shadow bins compact in the same shader, preserving the original work slot.
 //
 // Indirect firstInstance = work slot. The raster VS must fetch work[i],
 // then validate the persistent Instance row's slot AND generation.
@@ -51,7 +51,7 @@ struct RasterWorkDrawBuildPush {
     GPU_PTR_READ(WorkBuffer) work;
     GPU_PTR_READ(OffsetBuffer) workOffsets;
     GPU_PTR_READ(GeometryBuffer) indexedGeometry;
-    GPU_PTR_WRITE(IndirectBuffer) indirect;
+    GPU_PTR(IndirectBuffer) indirect;
     uint candidateCount;
     uint geometryCount;
     uint commandCapacity;
@@ -68,6 +68,14 @@ GPU_PUSH(RasterWorkDrawBuildPush, pc);
 [numthreads(256, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint i = tid.x;
+    const bool dense = pc.directionalShadow == 2u;
+    if (pc.directionalShadow == 3u) {
+        if (i < 3u && pc.commandCapacity <= 3u * GS_RASTER_MAX_WORK)
+            pc.indirect.Get().rows[pc.commandCapacity+i].indexCount = 0u;
+        return;
+    }
+    if (dense && (i >= pc.binStride || pc.binStride > GS_RASTER_MAX_WORK))
+        return;
     if (i >= pc.commandCapacity || i >= GS_RASTER_MAX_COMMANDS)
         return;
     RasterIndirectCmd command;
@@ -90,6 +98,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint stride = pc.binStride;
     const bool shadow = pc.directionalShadow != 0u;
     const uint bins = shadow ? 3u : 8u;
+    uint target = 0u;
     if (stride != 0u && stride <= GS_RASTER_MAX_WORK &&
         pc.commandCapacity == bins * stride &&
         pc.candidateCount <= GS_RASTER_MAX_CANDIDATES) {
@@ -103,8 +112,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             // masked (two-sided). ProjectLit uses the same shadow shaders.
             const uint rasterClass = work.detail.z;
             const uint shadowBin = (rasterClass & 2u) ? 1u + (rasterClass & 1u) : 0u;
+            target = shadowBin;
             if (work.identity.x != GS_INVALID && work.identity.y != 0u &&
-                rasterClass < 8u && (shadow ? shadowBin : rasterClass) == bin &&
+                rasterClass < 8u && (dense || (shadow ? shadowBin : rasterClass) == bin) &&
                 transientId >= pc.meshletBoundary &&
                 transientId < pc.aliasCount && transientId < GS_MAX_GEO) {
                 const uint geometry = pc.aliases.Get().slots[transientId];
@@ -126,5 +136,21 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
             }
         }
     }
-    pc.indirect.Get().rows[i] = command;
+    if (!dense) {
+        pc.indirect.Get().rows[i] = command;
+        return;
+    }
+    // Depth-only draws have no ordering dependency. Reserve contiguous
+    // slots per wave, issuing one atomic per nonempty bin in the wave.
+    [unroll] for (uint b=0u; b<3u; ++b) {
+        const bool emit = command.instanceCount != 0u && target == b;
+        const uint n = WaveActiveCountBits(emit);
+        const uint rank = WavePrefixCountBits(emit);
+        uint base = 0u;
+        if (n != 0u && WaveIsFirstLane())
+            InterlockedAdd(pc.indirect.Get().rows[pc.commandCapacity+b].indexCount, n, base);
+        base = WaveReadLaneFirst(base);
+        if (emit && base + rank < stride)
+            pc.indirect.Get().rows[b*stride + base + rank] = command;
+    }
 }

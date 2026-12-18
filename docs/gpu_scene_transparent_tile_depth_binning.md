@@ -1,5 +1,10 @@
 # GPU-driven transparent geometry: coarse tile/depth buckets
 
+The current [sorted indirect path](gpu_scene_task_mesh_raster.md#sorted-transparency)
+uses a stable full-key GPU sort with a CPU fallback. This proposal covers
+approximate GPU ordering. Its historical baseline and rollout gates refer to
+that work.
+
 **Status: DESIGN PR / implementation and integrator validation pending.** No renderer code is changed by this document. The integrator must implement the stages, attach evidence and close the gates below before enabling the path. Proposed knobs and shader names are not existing APIs.
 
 ## Motivation and scope

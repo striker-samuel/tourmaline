@@ -29,6 +29,8 @@ namespace tour::gpu_scene {
 // count, so this is an admission ceiling, not a reservation.
 // HLSL mirror: GS_MAX_GEO (gpu_scene_geometry_limits.hlsli).
 inline constexpr uint32_t kMaxRasterDrawGroups = 524288;
+// Sorted CPU work only. Ordinary raster classes occupy the low bits of detail.z.
+inline constexpr uint32_t kSortedBlendRejectBack = 0x80000000u;
 // Eight fixed PSO classes: bit 0 = double-sided, bit 1 = alpha-mask,
 // bit 2 = material shader family (ProjectLit). Classes 0-3 are StandardLit,
 // classes 4-7 are the same coverage/culling matrix with the ProjectLit
@@ -175,7 +177,8 @@ struct RasterWorkDrawBuildPush {
     // and reads it back after. statsEnabled==0 skips the atomics entirely.
     uint64_t stats = 0;
     uint32_t statsEnabled = 0;
-    uint32_t directionalShadow = 0; // three shadow bins instead of eight lit bins
+    // 0 lit, 1 fixed shadow bins, 2 compact shadow bins, 3 clear shadow counts.
+    uint32_t directionalShadow = 0;
 };
 
 // GPU-side shadow-caster statistics (atomic-accumulated; caller-cleared).

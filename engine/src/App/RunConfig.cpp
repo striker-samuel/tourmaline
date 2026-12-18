@@ -402,7 +402,7 @@ RunConfig RunConfig::Parse() {
     if ((v = Get("TOURMALINE_SH9")) != nullptr)
         c.diffuseProbes = std::atoi(v) != 0;
     if ((v = Get("TOURMALINE_DLSS")) != nullptr)
-        c.dlss = v;
+        c.dlss = Trimmed(v);
     if ((v = Get("TOURMALINE_RENDER_SCALE")) != nullptr)
         c.renderScale = ToFloat(v, 0.0f);
     if ((v = Get("TOURMALINE_SPD")) != nullptr) {

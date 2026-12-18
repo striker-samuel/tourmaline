@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 // Flight-safe GPU Scene task/mesh resources. No GPU readback and no
-// 1024-meshlet-per-submesh gate; bounded by the actual 1M task group limit.
+// 1024-meshlet-per-submesh gate. See MaxTaskGroups below.
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_abi.h>
 #include <Engine/Renderer/gpu_scene_validation.h>
@@ -93,10 +93,10 @@ struct TaskMeshInputs {
     uint32_t prevValid = 0;
     uint32_t prevSlots = 0;
 };
-// Clear once before seed; dispatch ceil(capacity / 256) workgroups.
+// The task path clears four masks per thread. Indexed clears one hash state.
 struct TaskMeshHistoryClearPush {
     uint64_t current = 0;
-    uint32_t capacity = 0, pad0 = 0, pad1 = 0, pad2 = 0;
+    uint32_t capacity = 0, groupMasks = 0, pad1 = 0, pad2 = 0;
 };
 static_assert(sizeof(TaskMeshHistoryClearPush) == 24);
 struct TaskMeshTemporalFrame {
@@ -135,6 +135,12 @@ class TaskMeshRuntime {
     // the full terrain set with headroom. (Tighter per-instance sum is a
     // documented follow-up: the exact total is ~10x smaller.)
     static constexpr uint32_t MaxTaskGroups = 16777216u;
+    [[nodiscard]] static constexpr uint32_t GroupCapacity(const TaskMeshInputs& in) {
+        uint64_t bound = uint64_t(in.workCapacity) * ((uint64_t(in.worstMeshlets) + 31u) / 32u);
+        if (in.totalGroups)
+            bound = std::min(bound, in.totalGroups);
+        return bound <= MaxTaskGroups ? uint32_t(bound) : 0u;
+    }
     static constexpr uint32_t TaskGridX = 1024u;
     struct Flight {
         smvk::Holder<smvk::BufferHandle> counts, offsets, blockSums, blockBases;
@@ -151,14 +157,17 @@ class TaskMeshRuntime {
         smvk::BufferHandle backing{};
         size_t allocatedBytes = 0;
         uint32_t capacity = 0;
+        bool groupMasks = false;
     };
     std::array<TemporalFlight, Flights> temporalFlights{};
     uint32_t previousTemporalFlight = UINT32_MAX;
     uint64_t temporalRevision = 0;
 
     // Caller derives revision from source topology AND meshlet geometry.
-    // No readback and no parallel instance database: only exact meshlet keys.
-    // A saturated table sets overflow and Main fails open, never loses geometry.
+    // Indexed scatter needs exact meshlet keys. Task draws share the same group
+    // list throughout one frame, so each group owns one 32-bit visibility mask.
+    // Across frames that mask is only a prediction of which current geometry
+    // to seed. The remainder tests every lane against the current pyramid.
     // In-flight handoff must be synchronized in the RenderGraph before reading
     // previousLogical and before Main reads the current frame's writes.
     [[nodiscard]] bool PrepareTemporal(smvk::ResourceManager& ctx,
@@ -166,21 +175,24 @@ class TaskMeshRuntime {
                                        uint32_t flight,
                                        uint32_t expectedMeshlets,
                                        uint64_t revision,
-                                       TaskMeshTemporalFrame& out) {
-        if (flight >= Flights || expectedMeshlets == 0u)
+                                       TaskMeshTemporalFrame& out,
+                                       bool groupMasks = false) {
+        if (flight >= Flights || expectedMeshlets == 0u ||
+            (groupMasks && expectedMeshlets > MaxTaskGroups))
             return false;
         if (revision != temporalRevision) {
             previousTemporalFlight = UINT32_MAX;
             temporalRevision = revision;
         }
-        // Keep target occupancy at or below 50% for the common case.
-        // 1M-entry hard cap is safe: overflow costs culling, not geometry.
-        uint32_t capacity = 256u;
-        const uint64_t target = uint64_t(expectedMeshlets) * 2u;
-        while (uint64_t(capacity) < target && capacity < 1048576u)
-            capacity <<= 1u;
+        uint32_t capacity = expectedMeshlets;
+        if (!groupMasks) {
+            capacity = 256u;
+            while (uint64_t(capacity) < uint64_t(expectedMeshlets) * 2u && capacity < 1048576u)
+                capacity <<= 1u;
+        }
         TemporalFlight& f = temporalFlights[flight];
-        const size_t bytes = size_t(16u) + size_t(capacity) * 16u;
+        const size_t bytes =
+            groupMasks ? size_t(capacity) * sizeof(uint32_t) : size_t(16u) + size_t(capacity) * 16u;
         if (f.history.empty() || f.allocatedBytes < bytes) {
             auto buffer =
                 ctx.CreateBuffer(bytes, smvk::BufferType_Storage, "GpuSceneMeshletTemporalHistory");
@@ -200,17 +212,19 @@ class TaskMeshRuntime {
         } else {
             f.capacity = capacity;
         }
+        f.groupMasks = groupMasks;
         TaskMeshTemporalFrame next{};
         next.current = ctx.GetBufferDeviceAddress(f.history);
         next.currentLogical = f.logical;
         next.capacity = capacity;
-        next.clear = {next.current, capacity, 0u, 0u, 0u};
+        next.clear = {next.current, capacity, uint32_t(groupMasks), 0u, 0u};
         if (previousTemporalFlight < Flights && previousTemporalFlight != flight) {
             const auto& previous = temporalFlights[previousTemporalFlight];
             // The hash probe mapping depends on table capacity. A resize
             // invalidates the previous cache, never interprets it through
             // the current frame's different mask.
-            if (!previous.history.empty() && previous.capacity == capacity) {
+            if (!previous.history.empty() && previous.capacity == capacity &&
+                previous.groupMasks == groupMasks) {
                 next.previous = ctx.GetBufferDeviceAddress(previous.history);
                 next.previousLogical = previous.logical;
                 next.previousValid = next.previous != 0u ? 1u : 0u;
@@ -263,22 +277,11 @@ class TaskMeshRuntime {
             in.clusterCount > 4194304u || in.instanceCount > 4194304u ||
             in.indexWordCapacity > 2048u * 1024u * 1024u / 4u || in.vertexCapacity > 44739242u)
             return false;
-        if (in.historyCapacity != 0u &&
-            (in.historyCapacity > 1048576u ||
-             (in.historyCapacity & (in.historyCapacity - 1u)) != 0u || in.historyCurrent == 0u))
+        const uint32_t groupCapacity = GroupCapacity(in);
+        if (!groupCapacity || (in.historyCapacity != 0u &&
+                               (in.historyCapacity != groupCapacity || !in.historyCurrent ||
+                                (in.historyValid && !in.historyPrevious))))
             return false;
-        const uint64_t groupsPerWork = (uint64_t(in.worstMeshlets) + 31u) / 32u;
-        uint64_t upperBound = uint64_t(in.workCapacity) * groupsPerWork;
-        // Tight per-instance group sum: the caller's exact-ish bound is a
-        // valid upper bound too (it sums ceil(clusterCount/32) over every
-        // instance), so min() with the worst-case product stays >= the exact
-        // GPU total while shrinking the buffer ~500x on one-mesh-is-huge
-        // scenes. 0 = caller didn't compute one -> keep the worst case.
-        if (in.totalGroups != 0u && in.totalGroups < upperBound)
-            upperBound = in.totalGroups;
-        if (upperBound == 0 || upperBound > MaxTaskGroups)
-            return false;
-        const uint32_t groupCapacity = uint32_t(upperBound);
         const uint32_t blocks = (in.workCapacity + 255u) / 256u;
         Flight& f = flights[flight];
         const auto ensure = [&](smvk::Holder<smvk::BufferHandle>& h,

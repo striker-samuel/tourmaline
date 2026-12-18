@@ -1,13 +1,20 @@
 # Hybrid depth-reconstructed motion vectors
 
-The renderer supports an opt-in static camera pass. Set
-`TOURMALINE_MOTION_DEPTH_STATIC=1` for a known static scene.
+The renderer reconstructs camera motion from depth automatically when
+the task/mesh prepass covers the static scene and history is valid. Camera
+movement alone is safe. Changes to instance data, global transforms or
+topology, skinning and mixed geometry ownership keep geometry replay enabled.
+For a complete task view, the initial frame and camera cuts use a zero
+motion clear. Set `TOURMALINE_MOTION_DEPTH_STATIC=0` for the geometry
+reference or `=1` to request the existing shortcut for a known static scene.
+The camera snapshot advances every frame. Unchanged instance transforms
+are reused until the instance table revision changes.
+
 Terrain views use the same fullscreen camera pass by default when the
 ground has primed the depth prepass. The pass reads the 1x depth of the
 ground, opaque procedural placements and scene meshes. Geometry replay
 loads that result and overwrites visible mesh pixels with object motion.
-Only the opt-in static shortcut can skip the replay. A smaller replay
-limited to dynamic overrides remains a proposal.
+A smaller replay limited to dynamic overrides remains a proposal.
 
 ## Goal
 

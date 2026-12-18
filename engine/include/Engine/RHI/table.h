@@ -8,12 +8,12 @@
 // Physical GPU allocation, page capacity and deferred retirement are handled
 // separately by the RHI publisher.
 #include <Engine/Memory/arena.h>
-#include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <limits>
 #include <span>
 #include <type_traits>
@@ -58,6 +58,11 @@ template <typename Payload, uint32_t FrameCount> class Table {
     }
     [[nodiscard]] uint32_t LiveCount() const noexcept {
         return liveCount_;
+    }
+    // Independent of the per-flight dirty logs. Publishing drains a log,
+    // while CPU mirrors can still detect edits to an already pending slot.
+    [[nodiscard]] uint64_t Revision() const noexcept {
+        return revision_;
     }
     [[nodiscard]] const std::vector<Entry>& Rows() const noexcept {
         return rows_;
@@ -228,6 +233,7 @@ template <typename Payload, uint32_t FrameCount> class Table {
 
   private:
     void Touch(uint32_t slot) {
+        ++revision_;
         for (uint32_t f = 0; f < FrameCount; ++f) {
             const uint32_t bit = uint32_t(1) << f;
             if (!(pendingMasks_[slot] & bit)) {
@@ -242,7 +248,7 @@ template <typename Payload, uint32_t FrameCount> class Table {
     std::vector<uint32_t> free_;
     std::array<std::vector<uint32_t>, FrameCount> pending_{};
     uint32_t liveCount_ = 0;
+    uint64_t revision_ = 0;
 };
-
 
 } // namespace smvk::table

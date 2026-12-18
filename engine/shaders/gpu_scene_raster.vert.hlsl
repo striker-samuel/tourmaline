@@ -5,8 +5,8 @@
 // NOT a World::drawItems index. Validate the persistent generation and fetch
 // the same material varying ABI as gfxmesh_lit.frag.hlsl (locations 0..10).
 //
-// Static opaque geometry only: skinning, authored lightmap streams,
-// material instance userdata and motion are still fallback-only.
+// Also consumes exact-order blended work. Blends with custom light layers
+// or skinned geometry retain the direct path.
 #define GFXFILTERED_PASS
 #include "common.hlsli"
 #include "vertex_pack.hlsli"
@@ -125,6 +125,9 @@ VSOut mainVS(VSIn IN) {
     OUT.lightmapUv = float2(0.0f, 0.0f);
     OUT.lmChunk = 0xffffffffu;
     OUT.ditherCloseup = (inst.refs.w & GPU_SCENE_INSTANCE_DITHER_CLOSEUP) != 0u ? 1u : 0u;
+    // kSortedBlendRejectBack, outside the ordinary raster class range.
+    if (work.detail.z == 0x80000000u)
+        OUT.ditherCloseup |= 2u;
     OUT.userData = inst.userData;
     OUT.lightLayerMask = 0xffffffffu;
 

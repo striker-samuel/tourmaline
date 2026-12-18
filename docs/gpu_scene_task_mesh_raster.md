@@ -1,38 +1,34 @@
-# GPU Scene task/mesh raster path (draft, not wired)
+# GPU-scene task/mesh raster path
 
-## Goal
+[WorldRenderer](../engine/src/Renderer/WorldRenderer.cpp) uses task and
+mesh shaders for eligible GPU-scene geometry on devices supporting both
+features. This path defaults on. Indexed draws cover the native geometry
+outside the meshlet range.
 
-Replace the dense meshlet candidate scatter + four-class PSO command
-compaction **for mesh-shader-eligible geometry** with task-stage meshlet
-visibility and mesh-stage triangle emission. Retain the indexed indirect
-renderer for fallback geometry and as a parity baseline.
+Set `TOURMALINE_GPU_SCENE_TASK_MESH=0` to opt out. The separate
+`TOURMALINE_GPU_SCENE_INDEXED_MESHLETS=1` option takes precedence and
+requests indexed meshlet compaction. Leave that option unset for a
+whole-submesh comparison. See [geometry path selection](gpu_scene_geometry_paths.md#4-path-selection-and-engagement)
+for the full selection table.
 
-The branch now contains experimental GPU task-group count/scatter, indirect
-mesh-task argument generation, task-stage visibility and mesh-stage vertex
-pulling shaders, a Vulkan RHI indirect mesh-task command, checked C++ ABI
-mirrors, plus a deterministic CPU workgroup oracle. **None of these
-new shaders is wired into WorldRenderer or Vulkan draw submission yet.**
-Do not enable task/mesh raster ownership before ABI validation, shader
-compilation, RHI/pipeline integration, topology validation and raster parity.
+When the renderer attempts task/mesh preparation on supported hardware,
+a failed eligibility check or failed `Prepare` reports
+`[GpuSceneTaskMesh] FATAL` and aborts. Check the reported condition
+before retrying. Unsupported devices use indexed rasterization.
 
-## Proposed dispatch model
+## Dispatch model
 
 After GPU instance culling, LOD selection, and submesh work generation:
 
-1. Resolve the per-flight geometry alias and meshlet range. Route absent,
-   stale, unsupported or malformed registrations to indexed fallback;
-   never turn incomplete geometry into an empty mesh task. A submesh with
-   more than 1,024 meshlets is valid and is split across task groups.
-2. Partition supported per-work meshlet ranges of arbitrary valid size
-   into chunks of at most 32 meshlets. Each chunk carries original **work slot**, first cluster,
-   cluster count, and raster PSO class.
-3. Produce dense task-group records using
-   `gpu_scene_task_group_count.cs.hlsl`, the existing three-stage work
-   prefix scan, then `gpu_scene_task_group_scatter.cs.hlsl`. The initial
-   GPU implementation has ONE shared task-group stream, not PSO-compacted
-   ranges. It submits four raster-class passes and the task shader rejects
-   groups whose class differs (correct but up to 4x task-stage overhead).
-   Per-class task grouping is a follow-up optimization.
+1. Resolve the per-flight geometry alias and meshlet range. The CPU
+   checks geometry compatibility, residency and program availability.
+   A submesh with more than 1,024 meshlets can span multiple groups.
+2. Split each work item's meshlet range into groups of at most 32.
+   Each group carries the original work slot, first cluster, cluster
+   count and raster PSO class.
+3. By default, generate dense task-group records with
+   `gpu_scene_task_group_count.cs.hlsl`, the three-stage prefix scan
+   and `gpu_scene_task_group_scatter.cs.hlsl`.
 4. Generate four 12-byte `VkDrawMeshTasksIndirectCommandEXT` commands
    using `gpu_scene_task_dispatch.cs.hlsl`, with device-supported x/y
    dimensions and a matching flattened group ID in the task shader.
@@ -55,79 +51,73 @@ After GPU instance culling, LOD selection, and submesh work generation:
   clusters, **not** the initial task-stage scheduling cost.
 - A task shader does not dynamically create global Vulkan draw commands.
   The dedicated compute dispatch-args shader generates them beforehand.
-- Local compaction uses a 32-lane shared-memory inclusive scan, which
-  produces stable exclusive ranks without global atomic append. All
-  lanes execute DispatchMesh uniformly.
-- The mesh shader currently emits three vertices per triangle, matching
-  the existing GfxFilter mesh-shader strategy. Indexed metadata/vertex IDs
-  must be validated **before** assigning ownership (shader checks alone
-  are not a complete fallback or bounds proof).
+- The [task shader](../engine/shaders/gpu_scene_meshlet.task.hlsl) uses
+  `WavePrefixCountBits` and `WaveActiveCountBits` to compact survivors.
+  The group synchronizes payload writes before calling `DispatchMesh`
+  uniformly with the survivor count.
+- The [mesh shader](../engine/shaders/gpu_scene_meshlet.mesh.hlsl) pulls
+  unique vertices and decodes local triangle indices. Its
+  [output limits](../engine/shaders/gpu_scene_task_mesh.hlsli) are
+  **64 vertices and 96 triangles per meshlet**.
 - A task group must never cross a material/PSO or instance work boundary.
 - The old indexed-compact path's 1,024-meshlet-per-registration gate is
   not a limit for task work: a 4,096-meshlet submesh requires 128 task
   groups. Enforce a total task-group capacity and check 64-bit prefix
   arithmetic instead of dropping large valid registrations.
-- Mesh output limits are device-specific; split or fall back if a cluster
-  cannot fit the configured mesh shader's vertex/primitive outputs.
-- The existing gfxfilter.mesh.hlsl is a useful varying/vertex-pulling
-  reference, but reads a different CPU-built GfxFilter batch ABI.
-- The existing compact meshlet consumer currently has unresolved Sponza
-  parity issues. Compare against both whole-submesh and indexed-compact
-  paths and validate all four PSO classes, both depth and Main.
-- Temporal seed/remainder and HZB history require an explicit correctness
-  contract before routing ownership to this path.
+- [`TaskMeshRuntime::Prepare`](../engine/include/Engine/Renderer/gpu_scene_task_mesh_runtime.h)
+  sizes the group buffer from `workCapacity * ceil(worstMeshlets / 32)`.
+  It uses a smaller nonzero per-instance bound when available. The final
+  bound must lie between 1 and 16,777,216 groups.
 
-## Runtime integration (opt-in, validation delegated)
+## Runtime integration
 
-The runtime is now connected to GPUSceneWork's selected GPU work rows.
-Set `TOURMALINE_GPU_SCENE_TASK_MESH=1` to opt in on a device supporting
-VK_EXT_mesh_shader (both task and mesh features). Without this pin, the
-original compact/indexed raster path remains the default. If any required
-shader, meshlet metadata, heap address, device feature, GPU-scene ownership
-gate, or capacity bound is missing, the renderer keeps indexed rasterization.
+The default producer counts, scans and scatters groups. The
+[atomic append option](gpu_scene_geometry_paths.md#5-candidate-e--wave-aggregated-atomic-append-taskmesh)
+replaces those steps. Both paths generate indirect arguments on the GPU.
+The four raster classes share the group stream and reject groups of
+other classes in the task shader.
 
-With the pin enabled, the complete planned path is:
+The depth, G-buffer and Main passes consume the prepared graphics data.
+When task/mesh temporal visibility is ready, the seed and remainder
+phases build the current survivor set for Main. Indexed whole-submesh
+commands exclude geometry below the task/mesh boundary to prevent
+duplicate draws.
 
-1. Reuse GPU instance culling and resident-LOD/submesh work generation.
-2. Validate the entire published GfxFilter mesh/cluster/index registration
-   on the CPU before assigning task ownership. All admitted static mesh
-   geometry must fit the 64-triangle-per-meshlet mesh stage; missing,
-   noncontiguous, malformed or out-of-bounds streams retain indexed
-   ownership for the **whole frame** (no partial/double draws).
-3. Allocate per-flight GPU task counts, prefix offsets, block scratch,
-   group descriptors, indirect arguments, and task/mesh parameter buffers.
-   Check the worst-case `workCapacity * ceil(worstMeshlets / 32)` against
-   the one-million-task-group budget; more than 1,024 meshlets in a
-   submesh is legal when the **overall** task budget fits.
-4. Run GPU task count -> three-stage prefix scan -> task group scatter ->
-   GPU Vulkan indirect argument build in the existing raster-build
-   compute pass. Rendergraph dependencies cover the group, offset and
-   indirect outputs. No intermediate CPU readback.
-5. The task shader validates persistent slot/generation, runs conservative
-   sphere/frustum and optional cone visibility, performs group-wide
-   atomics-free prefix compaction, and invokes `DispatchMesh` once per
-   visible cluster. The mesh shader pulls the GfxFilter cluster-ordered
-   global indices and static packed vertex/shading data.
-6. Bind the task/mesh graphics PSOs (opaque/masked x back/two-sided)
-   and issue `vkCmdDrawMeshTasksIndirectEXT` for the depth/G-buffer
-   prepass and the Main pass. The original fragment-shader material
-   interface is retained.
-7. Disable indexed temporal seed/remainder when task raster owns the
-   frame, because that path assumes indexed command buffers were built.
-8. Release graph-owned task buffers on detach.
+## Sorted transparency
 
-This remains **draft until the integrator completes validation**. No
-DXC compilation, CTest, Vulkan validation layers, screenshots, raster
-parity, or GPU performance measurements have been executed here.
-The initial four PSO passes each traverse the shared task-group list,
-with nonmatching classes rejected inside the task shader. This is
-correctly partitioned but can waste up to 4x task-stage work; per-class
-GPU task-list compaction is a future performance refinement.
+The default `TOURMALINE_TRANSPARENCY=gpu_sorted` uses a single compute
+pipeline to cull, compact and sort compatible StandardLit blends. A stable
+radix sort visits all 32 bits of squared camera distance in eight passes.
+Equal keys keep source order. The last pass emits indexed commands and
+instance references for one counted draw with the existing lit shaders.
+The CPU uploads source bounds on revision changes and supplies resident
+LOD overrides for multi-level meshes each frame.
 
-### Integrator validation checklist
+For mixed single- and double-sided glass, the two-sided pipeline uses a
+flat flag to discard single-sided back faces. Different blend equations,
+write masks or other raster state, multi-surface meshes or unavailable
+counted draws route the entire list through the CPU. Set
+`TOURMALINE_TRANSPARENCY=sorted_indirect` for CPU sorting with adjacent
+compatible draws batched, or `direct` for reference submission.
+`TOURMALINE_BLEND_AUDIT=1` synchronously checks the emitted GPU commands
+against the CPU at frame 60. Leave it unset for timing runs.
 
-- Build the task/mesh HLSL and inspect the reflected HLSL/C++ BDA and
-  push-constant layouts (192-byte scene head + 24-byte task/mesh tail).
+## Directional shadow depth
+
+The flat GPU Scene PCF path compacts eligible shadow draws into existing
+depth pipeline bins when counted indirect draws are available. The draw
+builder also clears its counters. Each cascade can reuse a rendered atlas
+tile while its projection, receiver tests, camera, caster revisions,
+texture bindings and atlas resources still match. Changes redraw the
+affected tiles. Skinned, placement, interleaved, shadow Hi-Z and EVSM
+paths bypass reuse. Set `TOURMALINE_SHADOW_CACHE=0` to force fresh depth.
+The `[CascadeDepth]` trace reports reuse and validity as cascade bit masks.
+
+## Validation checklist
+
+- Compare the reflected HLSL layout with the
+  [C++ ABI](../engine/include/Engine/Renderer/gpu_scene_task_mesh_abi.h).
+  The 64-byte prefix starts at byte 0 and the 48-byte tail at byte 192.
 - Run `gpu_scene_task_mesh_tests` and the standard renderer tests.
 - Capture depth/G-buffer/Main pixel parity against the whole-submesh
   indexed reference, including opaque, masked, double-sided and
@@ -135,17 +125,15 @@ GPU task-list compaction is a future performance refinement.
 - Exercise both 32- and 64-lane subgroup hardware; culling-freeze,
   camera-origin precision, large (1,025+/4,096) meshlet submeshes,
   mesh stream republish, and invalid LOD residency.
-- Exercise complete task-capacity overflow and CPU admission failure:
-  no missing geometry, stale indirect commands or duplicate indexed
-  ownership.
-- Capture Vulkan synchronization and task/mesh validation with GPU
-  tools, then benchmark task-stage cost against compact indexed draws
-  on the grid and Sponza scenes. The existing indexed-compact Sponza
-  parity issue is independent of this implementation.
+- Exercise capacity overflow and invalid task/mesh inputs. Confirm the
+  diagnostic identifies the failed check. Verify the separately selected
+  indexed paths for missing or duplicate draws.
+- Capture Vulkan synchronization and task/mesh validation with GPU tools,
+  then benchmark against indexed draws on the grid and Sponza scenes.
 
 ## Initial reference tests
 
-The CPU oracle in gpu_scene_task_mesh.h tests 32/33/1,025/4,096 boundaries,
-class separation, original work-slot identity, whole-submesh fallback,
-and all-or-nothing overflow. It deliberately does not claim that the
-proposed GPU path is implemented or fast.
+The [CPU oracle](../engine/include/Engine/Renderer/gpu_scene_task_mesh.h)
+covers 32/33/1,025/4,096 boundaries, class separation, work-slot identity,
+whole-submesh fallback in the reference model and all-or-nothing overflow.
+GPU image parity and performance require separate measurements.

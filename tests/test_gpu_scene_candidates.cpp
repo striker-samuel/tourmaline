@@ -120,6 +120,33 @@ void CheckCoarse() {
         SelectPassedInstanceRangesFrame(db, frameTickets, view, CandidateMode::PassAll, 2, 8);
     Check(frameOverflow.status == CandidateStatus::CapacityExceeded && frameOverflow.ranges.empty(),
           "cand.frame-arena-overflow-fails");
+    std::vector<FrameCandidateSelection> batches;
+    Check(SelectShadowBatchesFrame(db, frameTickets, view, batches, 2, 1) == CandidateStatus::Ok &&
+              batches.size() == frameSelection.ranges.size(),
+          "cand.shadow-overflow-multiple-dispatches");
+    size_t cursor = 0;
+    for (const auto& batch : batches) {
+        Check(batch.Valid() && batch.candidateCount == 1 && batch.ranges.size() == 1,
+              "cand.shadow-batch-bounded");
+        for (const auto& range : batch.ranges) {
+            Check(cursor < frameSelection.ranges.size() && range.members.z == 0 &&
+                      range.leaf == frameSelection.ranges[cursor].leaf &&
+                      range.members.x == frameSelection.ranges[cursor].members.x,
+                  "cand.shadow-batch-order-and-rebased-prefix");
+            ++cursor;
+        }
+    }
+    Check(cursor == frameSelection.ranges.size(), "cand.shadow-batches-complete");
+    auto repeated = tickets;
+    repeated.push_back(tickets.front());
+    Check(SelectShadowBatchesFrame(db, repeated, view, batches, 2, 1) ==
+                  CandidateStatus::InvalidSnapshot &&
+              batches.empty(),
+          "cand.shadow-batch-reject-cross-batch-duplicate");
+    Check(SelectShadowBatchesFrame(db, frameTickets, view, batches, 2, 0) ==
+                  CandidateStatus::CapacityExceeded &&
+              batches.empty(),
+          "cand.shadow-batch-reject-indivisible-overflow");
     Check(SelectShadowLeavesPerCascade(frameOverflow.status, false, false) &&
               !SelectShadowLeavesPerCascade(frameOverflow.status, false, true) &&
               !SelectShadowLeavesPerCascade(frameSelection.status, false, false) &&

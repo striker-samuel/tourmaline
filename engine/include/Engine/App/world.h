@@ -386,6 +386,7 @@ struct World {
     [[nodiscard]] std::vector<uint32_t> TakeMaterialDirtySlots();
     // URI registrations can change independently of world topology.
     uint64_t materialTextureRegistryRevision = 1;
+    uint64_t materialValueRevision = 1; // also observed after the upload journal is drained
     // Changes only when world material indices/locations are rebuilt,
     // NOT when unrelated GPU-scene instances or userdata mutate.
     uint64_t materialTopologyRevision = 1;

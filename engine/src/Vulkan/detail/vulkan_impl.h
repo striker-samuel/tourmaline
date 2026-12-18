@@ -556,6 +556,7 @@ struct UploadStreamer {
     UploadStreamer& operator=(const UploadStreamer&) = delete;
 
     bool init(VkDeviceSize ringCapacity = ::tour::config::Runtime().streamerTotalBudget);
+    VkExtent3D imageCopyGranularity{1, 1, 1};
     void destroy();
     [[nodiscard]] UploadRequest requestBuffer(BufferHandle dst,
                                               const void* data,
@@ -598,7 +599,9 @@ struct UploadStreamer {
                         const std::vector<VkBufferImageCopy>& regions,
                         VkPipelineStageFlags2 dstStages,
                         VkAccessFlags2 dstAccess,
-                        bool retarget = false);
+                        bool retarget = false,
+                        bool firstChunk = true,
+                        bool lastChunk = true);
     // BATCHED partial copy into a PERSISTENT image: one packed blob
     // (`blob`/`blobBytes`) + a table of {bufferOffset, imageOffset,
     // extent} copies (VkBufferImageCopy2 already is that entry). The
@@ -932,11 +935,13 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
                                                  uint32_t mipCount,
                                                  const char* debugName = "Texture",
                                                  ImageCreateInfo imageCreateInfo = {});
-    void RetargetStreamingTexture(TextureHandle handle,
-                                  ktxTexture2& texture,
-                                  uint32_t firstMip,
-                                  uint32_t mipCount,
-                                  const char* debugName = "Texture");
+    bool StageStreamingTexture(TextureHandle handle,
+                               ktxTexture2& texture,
+                               uint32_t firstMip,
+                               uint32_t mipCount,
+                               const char* debugName,
+                               StreamingTextureUpload& upload,
+                               StreamingCopyBudget& budget);
     Holder<BindlessImageHandle> CreateBindlessImage(ImageViewHandle viewHandle,
                                                     VkImageLayout readLayout);
     Holder<ImageViewHandle> CreateImageView(ImageHandle image,

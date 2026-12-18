@@ -7,8 +7,10 @@ coarse spatial cull down to per-meshlet emission. Snapshot of the
 
 > **Historical branch snapshot.** The API and ownership notes below predate
 > the #356/#358 indexed geometry cutover and the `tour::` namespace
-> flattening. Use the current TODO and `gpu_scene_persistent_geometry.md`
-> status for implementation and validation claims.
+> flattening. For current defaults and the explicit indexed meshlet
+> selector, see [geometry path selection](gpu_scene_geometry_paths.md#4-path-selection-and-engagement).
+> The [persistent geometry status](gpu_scene_persistent_geometry.md)
+> covers the indexed cutover.
 
 ---
 
@@ -105,7 +107,7 @@ taskReady = g_taskMeshOn && g_rasterMode && g_workReady && g_geoIds
 | `counts` / `offsets` / `blockSums` / `blockBases` | task-group prefix scan |
 | `indirect` | 4 × `TaskMeshIndirectCommand` (x,y,z) — one per raster class |
 | `params` | `TaskMeshGpuParams` (232 B) — all the BDA + counts/flags |
-| `history` | meshlet survivor hash table (`historyCurrent` / `historyPrevious`) |
+| `history` | one visibility mask per task group (`historyCurrent` / `historyPrevious`) |
 
 ### View / HiZ
 
@@ -159,17 +161,16 @@ GPU compute chain (task-group production):
 
 Pre-Main (temporal seed / HiZ):
 
-14. **Temporal clear** — clear the survivor hash table.
+14. **Temporal clear** — clear the acquired flight's visibility masks.
 15. **Seed** — `gpu_scene_meshlet.task.hlsl` phase 1 (`keep = prior`) →
     `gpu_scene_meshlet.mesh.hlsl` depth-only, into `hizDepth`.
 16. **HZB build** — `GfxRenderer::AppendHizPasses`: MIN pyramid from `hizDepth`.
-17. **Remainder** — task phase 2 (`keep = !prior`, `MeshletOccluded` against HZB) →
-    mesh depth.
+17. **Remainder** tests all candidates against the seed HZB, publishes visibility
+    and emits depth for new survivors.
 
 Main:
 
-18. **Main opaque** — task phase 3 (survivor set, re-tested every frame by the
-    steady-state `MeshletOccluded`) → mesh shader full lit.
+18. **Main opaque** reads the current masks for full shading.
 19. **Indexed raster** — the native-suffix subset (`!sceneTaskActive || sceneNativeSuffix`).
 20. Lighting / transparent / post.
 
@@ -187,22 +188,25 @@ Main:
 | Meshlet frustum | task shader `SphereVisible` | 6-plane test | `c.b` (bound sphere) |
 | Meshlet cone | task shader `ConeCulled` | normal-cone backface (single-sided only) | `c.c/c.d/c.c.w` |
 | Meshlet HiZ | task shader `MeshletOccluded` | HZB occlusion | `c.b` (bound sphere) |
-| Temporal | task shader seed/remainder/main | disocclusion + steady-state | survivor hash table |
+| Temporal | task shader seed/remainder/main | disocclusion + steady-state | per-group visibility masks |
 | Mesh emission | `gpu_scene_meshlet.mesh.hlsl` | `SetMeshOutputCounts` | cluster `a.w`/`a.y` |
 
 ### The temporal / HiZ flow (seed → HZB → remainder → main)
 
-- **seed** (phase 1): `keep = prior` — previous frame's survivors → occluder depth
-  (`hizDepth`), then the full depth/G-buffer.
-- **HZB**: MIN pyramid built from that seed-only depth.
-- **remainder** (phase 2): `keep = !prior` (newly disoccluded), tested against the HZB.
-- **main** (phase 3): the exact survivor set, **re-tested every frame** against the
-  shared HZB (the steady-state occlusion that makes a static camera still cull
-  occluded far geometry).
+- **Seed** uses the previous mask to choose lanes for early depth. Each
+  selected lane draws its current geometry with its current transform.
+  Cold history selects no lanes.
+- **HZB** builds a reversed-Z MIN pyramid from this frame's seed depth.
+- **Remainder** tests all lanes, including seeds, and publishes one 32-bit
+  ballot per group. Only the matching raster class writes. Surviving lanes
+  that skipped the seed now draw depth.
+- **Main** and any task motion replay consume that completed ballot. A zero
+  mask lets them skip even the group descriptor fetch.
 
-The task shader's `p.hiz` is bound from `m_gfxRenderer.LastSlot()` captured before
-`PrepareGpuSceneHiz` re-arms the slot — i.e. the **previous frame's** pyramid
-(1-frame-late; converges for static scenes).
+Work order and LOD may change between frames. A previous bit predicts only
+which depth phase draws a lane. The current mask is valid only for the
+same work list within this frame. Indexed meshlet visibility still uses a
+separate keyed table.
 
 ---
 

@@ -8,6 +8,11 @@ struct MeshletTemporalKey {
     uint32_t slot, generation, clusterId;
     bool operator==(const MeshletTemporalKey&) const = default;
 };
+// Phase 2 publishes every visible static meshlet, including surviving seeds.
+[[nodiscard]] constexpr bool TaskMeshletEntersHistory(bool frustumConeVisible,
+                                                      bool occludedBySeedHzb) noexcept {
+    return frustumConeVisible && !occludedBySeedHzb;
+}
 [[nodiscard]] constexpr bool TemporalMeshletSurvives(MeshletTemporalPhase phase,
                                                      bool previousVisible,
                                                      bool currentVisible,
@@ -20,10 +25,9 @@ struct MeshletTemporalKey {
     case MeshletTemporalPhase::Seed:
         return previousVisible;
     case MeshletTemporalPhase::Remainder:
-        return !previousVisible && !occludedBySeedHzb;
+        return !previousVisible && TaskMeshletEntersHistory(frustumConeVisible, occludedBySeedHzb);
     case MeshletTemporalPhase::Main:
-        // Sticky survivors are re-tested against this frame's seed depth.
-        return (currentVisible || currentHistoryOverflow) && !occludedBySeedHzb;
+        return currentVisible || currentHistoryOverflow;
     default:
         // No temporal producer was scheduled. The pyramid may be stale.
         return true;

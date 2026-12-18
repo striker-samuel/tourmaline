@@ -927,13 +927,15 @@ int RunPakApp(PakAppConfig cfg) {
         // (VulkanCore gates it on DlssAvailable()) and the PCL marker entry
         // points are silent no-ops without the interposer — no interposer,
         // no low-latency queue state, no markers.
-        if (cfg.cli.noDlss || cfg.cli.capture || leanStartup) {
+        const bool nativeStartup = !cfg.run.WantsStreamline(cfg.cli.benchFrames > 0);
+        if (cfg.cli.noDlss || cfg.cli.capture || leanStartup || nativeStartup) {
             smvk::DlssSetStartupEnabled(false);
             renderer.SetDlssMode(smvk::DlssMode::Off);
             std::cerr << "[DLSS] disabled ("
                       << (leanStartup       ? "lean startup"
                           : cfg.cli.capture ? "--capture implies it"
-                                            : "--no-dlss")
+                          : cfg.cli.noDlss  ? "--no-dlss"
+                                            : "native rendering")
                       << "): Streamline interposer not loaded\n";
         }
         // --capture: the one flag for the full RenderDoc launch configuration.

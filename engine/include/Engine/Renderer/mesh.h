@@ -127,7 +127,7 @@ inline uint32_t MaterialFlagsFromWord(float w) {
 // -------------------------------------------------------------------------
 
 // Runtime transparency technique for AlphaMode::Blend materials.
-// Dithered (default): screen-door discard in shader, opaque pipeline
+// Dithered: screen-door discard in shader, opaque pipeline
 // state (depth write on, blending off) – no sorting, correct depth/MSAA.
 // Blended: classic back-to-front alpha blending (no depth write).
 enum class TransparentMode : uint8_t {
@@ -135,14 +135,14 @@ enum class TransparentMode : uint8_t {
     Blended,
 };
 
-// How blended transparent geometry is ordered and submitted. `Direct` is the
-// existing CPU walk + stable sort; the GPU modes move cull/order/draw
-// publication off the CPU (docs/gpu_scene_transparent_tile_depth_binning.md).
+// Direct and SortedIndirect preserve the CPU order. The GPU modes move
+// cull/order/draw publication off the CPU (see the bucket design doc).
 enum class TransparentSubmitMode : uint8_t {
-    Direct = 0, // CPU collector + stable sort + per-item draws (default)
-    GpuSorted,  // A: GPU global exact sort of the squared-distance key
-    GpuBucket,  // B: GPU global depth buckets (count/prefix/scatter)
-    GpuTiled,   // C: coarse tiled depth buckets
+    Direct = 0,     // CPU collector + sort + per-item draws (reference)
+    GpuSorted,      // Stable full-key GPU sort, with CPU fallback (default)
+    GpuBucket,      // B: GPU global depth buckets (count/prefix/scatter)
+    GpuTiled,       // C: coarse tiled depth buckets
+    SortedIndirect, // CPU order, GPU Scene indexed multi-draw
 };
 
 struct MaterialPipelineState {

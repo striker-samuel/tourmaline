@@ -21,6 +21,7 @@
 #include <iostream>
 #include <ktx.h>
 
+#include <Engine/RHI/streaming_copy.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_warmup.h>
 
@@ -37,6 +38,25 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestStreamingCopyBudget() {
+    constexpr uint64_t mib = 1024 * 1024;
+    smvk::StreamingCopyBudget budget{12 * mib, 12 * mib};
+    Check(budget.rows(4096 * 4, 4096, 1) == 768, "4K RGBA uploads span frames");
+    budget.charge(10 * mib);
+    Check(budget.rows(4096 * 4, 4096, 1) == 128, "warmup shares remaining bytes");
+    Check(budget.rows(4096 * 4, 4096, 0) == 0, "whole-level queue defers on a busy frame");
+    budget.charge(2 * mib);
+    Check(!budget.rows(4, 1, 1), "exhausted frame cannot stage another row");
+    budget = {1024, 1024};
+    Check(budget.rows(16, 5, 4) == 5, "unaligned last block row is legal at the edge");
+    Check(budget.rows(80, 16, 8) == 8, "queue granularity rounds down");
+    Check(budget.rows(2048, 16, 2) == 2, "indivisible unit makes progress once");
+    budget.charge(4096);
+    Check(budget.remaining == 0, "indivisible unit saturates without underflow");
+    budget = {0, 0};
+    Check(!budget.rows(16, 1, 0), "zero budget pauses copies");
 }
 
 void TestResidentBytes() {
@@ -211,6 +231,7 @@ void TestResolveFullMip() {
 } // namespace
 
 int main() {
+    TestStreamingCopyBudget();
     TestResidentBytes();
     TestNativeMipTails();
     TestAdmission();

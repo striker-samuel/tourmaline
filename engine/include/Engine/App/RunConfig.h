@@ -115,6 +115,11 @@ struct RunConfig {
     std::optional<bool> diffuseProbes;
     // dlss: off|ultraperf|perf|balanced|quality|ultraquality|dlaa
     std::optional<std::string> dlss;
+    // Interactive viewers can enable DLSS after launch. A fixed benchmark
+    // only needs the Vulkan interposer when an upscaler was requested.
+    [[nodiscard]] bool WantsStreamline(bool benchmark) const {
+        return dlss ? !dlss->empty() && *dlss != "off" : !benchmark;
+    }
     float renderScale = 0.0f; // <=0 = default
     bool spdSet = false;
     bool spd = false;

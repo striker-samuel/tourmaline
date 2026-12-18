@@ -87,6 +87,33 @@ enum class RasterOwner : uint8_t { Legacy, Gpu };
 // Held is waiting for publication and must not read stale geometry.
 enum class TransparentRoute : uint8_t { Direct, Stream, Held };
 
+// Sorted transparency can combine adjacent back-culled and two-sided panes
+// without sorting by material. The per-row flag preserves their different
+// coverage rules in the shared lit shader.
+struct SortedBlendRaster {
+    smvk::RasterSettings raster;
+    bool rejectBack;
+};
+
+[[nodiscard]] inline SortedBlendRaster ResolveSortedBlendRaster(smvk::RasterSettings raster,
+                                                                bool mixedSides,
+                                                                bool noCull) noexcept {
+    const bool reject = !noCull && mixedSides && raster.cullMode == smvk::CullMode::Back;
+    if (reject || noCull)
+        raster.cullMode = smvk::CullMode::None;
+    return {raster, reject};
+}
+
+[[nodiscard]] inline bool SameSortedBlendPipeline(const smvk::RasterSettings& a,
+                                                  const smvk::BlendSettings& blendA,
+                                                  const smvk::RasterSettings& b,
+                                                  const smvk::BlendSettings& blendB) noexcept {
+    // BlendSettings ordering excludes the color write mask.
+    return !(a < b || b < a || blendA < blendB || blendB < blendA) &&
+           blendA.blendState.attachment[0].colorWriteMask ==
+               blendB.blendState.attachment[0].colorWriteMask;
+}
+
 struct RasterOwnershipEntry {
     SourceKey source{};
     // Compatibility is an admission *candidate*, never an ownership grant.

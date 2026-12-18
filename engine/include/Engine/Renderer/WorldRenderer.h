@@ -55,6 +55,7 @@
 #include <Engine/Renderer/WorldRendererSettings.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
+#include <Engine/Renderer/gpu_scene_blend_order.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
 #include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_raster_geometry.h>
@@ -2790,8 +2791,8 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight>
         m_gpuSceneMeshletViewBuffers{};
     // Indexed-meshlet temporal visibility (seed/remainder/Main at cluster
-    // granularity). Reuses the task/mesh GsTemporalHistory format and clear
-    // program (the two backends are mutually exclusive).
+    // granularity). Shares the clear program with task/mesh but keeps its
+    // keyed history separate from the task group's visibility mask format.
     bool m_gpuSceneMeshletTemporalActive = false;
     tour::gpu_scene::TaskMeshTemporalFrame m_gpuSceneMeshletTemporalFrame{};
     tour::gpu_scene::CandidateValidator::MeshletCompactPlan m_gpuSceneMeshletPlan{};
@@ -2845,6 +2846,33 @@ class WorldRenderer : public IRenderer {
     std::array<std::array<GpuSceneCascadeFlight, smvk::limits::MaxFramesInFlight>,
                smvk::kMaxCascades>
         m_gpuSceneCascadeFlights{};
+    // PCF depth survives across frames in the persistent atlas. A tile is
+    // reusable only with identical raster, culling and material inputs.
+    struct CascadeDepthInputs {
+        const tour::World* world = nullptr;
+        smvk::ImageHandle atlas{};
+        smvk::ShaderModuleHandle vs{}, fs{};
+        uint64_t topology = 0, geometry = 0, transforms = 0, instances = 0;
+        uint64_t meshes = 0, lods = 0, submeshes = 0;
+        uint64_t materials = 0, materialTopology = 0, registry = 0, textures = 0;
+        glm::mat4 lightVP{1.0f};
+        glm::vec3 eye{}, sun{};
+        glm::vec4 depthCull{};
+        std::array<glm::vec4, 12> receiverPlanes{};
+        uint32_t receiverCount = 0, viewportHeight = 0;
+        float lodBudget = 0, density = 0, minTexels = 0, farSplit = 0;
+        bool lodEnabled = false;
+        bool operator==(const CascadeDepthInputs&) const = default;
+    };
+    std::array<CascadeDepthInputs, smvk::kMaxCascades> m_cascadeDepthInputs{};
+    uint32_t m_validCascadeDepth = 0;
+    // A dense cascade can span several independent compute dispatches. Keep
+    // scratch alive until its own flight fence, just like the first dispatch.
+    struct CascadeOverflowBatch {
+        tour::gpu_scene::CandidateValidator validator;
+        std::array<GpuSceneCascadeFlight, smvk::limits::MaxFramesInFlight> flights{};
+    };
+    std::vector<std::unique_ptr<CascadeOverflowBatch>> m_cascadeOverflowBatches;
     // Per-cascade shadow-caster statistics buffers (benchmark): the draw-build
     // atomically accumulates submitted triangles + casters; the CPU zeroes
     // them before each cascade and reads them back for TOURMALINE_SHADOW_CASTERS_DIAG.
@@ -2879,6 +2907,12 @@ class WorldRenderer : public IRenderer {
     tour::gpu_scene::GpuScenePrevTransform* m_prevGpuSceneTransforms = nullptr;
     size_t m_prevGpuSceneTransformCapacity = 0;
     uint32_t m_prevGpuSceneTransformCount = 0;
+    const tour::World* m_motionSnapshotWorld = nullptr;
+    uint64_t m_motionSnapshotTopology = 0;
+    uint64_t m_motionSnapshotGlobals = 0;
+    uint64_t m_motionSnapshotInstances = 0;
+    uint64_t m_motionSnapshotSerial = 0;
+    std::array<uint64_t, smvk::limits::MaxFramesInFlight> m_motionUploadedSerial{};
     tour::gpu_scene::RasterViewData m_prevGpuSceneViewData{};
     bool m_prevGpuSceneViewValid = false;
     // Terrain seeds camera motion from opaque depth before mesh replay.
@@ -2933,6 +2967,37 @@ class WorldRenderer : public IRenderer {
     };
     static_assert(sizeof(GpuSceneTransparentSource) == 24);
     GpuSceneTransparentSource* m_gpuSceneTransparentSources = nullptr;
+    // The front of the snapshot contains bucket-compatible sources. The
+    // remaining sorted-only blends fill its unused tail, in drawItems order.
+    uint32_t m_sortedOnlyBlendCount = 0;
+    struct SortedBlendFlight {
+        smvk::Holder<smvk::BufferHandle> commands, work, scratch, overrides;
+        smvk::LogicalBufferHandle commandsLogical{}, workLogical{}, scratchLogical{},
+            overridesLogical{};
+        size_t commandCapacity = 0, workCapacity = 0, scratchBytes = 0, overrideBytes = 0;
+    };
+    std::array<SortedBlendFlight, smvk::limits::MaxFramesInFlight> m_sortedBlendFlights{};
+    struct SortedBlendRun {
+        // Keep the pipeline key alongside the range for rebinds.
+        uint32_t first, count, material;
+        smvk::CullMode cull;
+    };
+    struct BlendSourceKey {
+        const tour::World* world = nullptr;
+        uint64_t topology = 0, geometry = 0, transforms = 0, instances = 0;
+        uint64_t materials = 0, materialTopology = 0;
+        uint32_t count = 0, stream = 0;
+        bool operator==(const BlendSourceKey&) const = default;
+    };
+    BlendSourceKey m_blendSourceKey{};
+    SortedBlendRun m_blendRun{};
+    smvk::ShaderProgram m_blendOrderProgram;
+    smvk::Holder<smvk::ShaderModuleHandle> m_blendOrderModule;
+    smvk::Holder<smvk::BufferHandle> m_blendSources;
+    smvk::LogicalBufferHandle m_blendSourcesLogical{};
+    // Persistent ordinals. Only LOD selection needs the CPU streaming journal.
+    std::vector<uint32_t> m_blendLodSources;
+    std::function<void()> m_pendingBlendAudit;
     uint32_t m_gpuSceneTransparentSourceCount = 0;
     size_t m_gpuSceneTransparentSourceCapacity = 0;
     // Stage B (gpu_scene_transparent_{bin,count,scan,scatter}): the uploaded
@@ -3583,6 +3648,8 @@ class WorldRenderer : public IRenderer {
         uint32_t meshId;
         uint32_t materialId;
         float dist2;
+        uint32_t slot = UINT32_MAX;
+        uint32_t generation = 0;
     };
     tour::FrameVector<TransparentDrawItem> CollectTransparentDraws(
         const smvk::RenderView& cullView,
@@ -3596,7 +3663,8 @@ class WorldRenderer : public IRenderer {
     tour::FrameVector<TransparentDrawItem> CollectGpuSceneTransparentDraws(
         const smvk::RenderView& cullView,
         bool sortBackToFront,
-        const glm::vec3& sortCamPos);
+        const glm::vec3& sortCamPos,
+        bool sortedOnly = false);
 
     void ResetLodStats();
     // ---- Shader LODs (per-level shading programs) -------------------
@@ -4308,11 +4376,13 @@ class WorldRenderer : public IRenderer {
     // so the shadow record functions can reach it as a member).
     struct GpuCascadeSubmission {
         bool ready = false;
+        bool counted = false;
         smvk::BufferHandle commands{};
         tour::gpu_scene::RasterVsPush vs{};
         uint32_t capacity = 0;
         smvk::LogicalBufferHandle indirectLogical{}, workLogical{}, viewLogical{};
         smvk::LogicalBufferHandle expandedLogical{};
+        std::span<const GpuCascadeSubmission> additional{}; // frame arena, same cascade
     };
     void RecordGpuCascade(smvk::CommandBuffer& cmd,
                           const IRenderer::PushConstants& scenePC,
@@ -4390,6 +4460,15 @@ class WorldRenderer : public IRenderer {
         tour::DebugDepthMode depth = tour::DebugDepthMode::Tested;
         smvk::PrimitiveTopology topology = smvk::PrimitiveTopology::LineList;
     };
+    struct MainFrame;
+    bool PrepareGpuBlendOrder(uint32_t flight, const smvk::RenderView& view, uint32_t giVariant);
+    void AuditGpuBlendOrder(uint32_t flight, const smvk::RenderView& view);
+    bool EnsureBlendOutput(uint32_t flight,
+                           size_t commandBytes,
+                           size_t workBytes,
+                           size_t scratchBytes = 0,
+                           size_t overrideBytes = 0);
+    bool PrepareSortedBlends(uint32_t flight, smvk::RenderPass& pass, MainFrame& frame);
     struct MainFrame {
         IRenderer::PushConstants pc{};
         uint32_t waterReflection = UINT32_MAX;
@@ -4413,6 +4492,10 @@ class WorldRenderer : public IRenderer {
         // the raster VS. The count is consumed by DrawIndexedIndirectCount (no
         // host readback).
         bool sceneTransparentActive = false;
+        bool sortedBlends = false;
+        bool countedBlends = false;
+        uint32_t sortedBlendLimit = 0;
+        std::span<const SortedBlendRun> sortedBlendRuns{};
         smvk::BufferHandle sceneTransparentCommands{};
         smvk::BufferHandle sceneTransparentCountBuffer{};
         uint64_t sceneTransparentCountOffset = 0;
@@ -4680,9 +4763,8 @@ class WorldRenderer : public IRenderer {
     bool m_wireframe = false;
     tour::TransparentMode m_transparentMode = tour::TransparentMode::Blended;
     // How blended transparent geometry is ordered/submitted (TOURMALINE_TRANSPARENCY).
-    // Direct = the existing CPU walk; the GPU modes are staged in
-    // docs/gpu_scene_transparent_tile_depth_binning.md and not yet implemented.
-    tour::TransparentSubmitMode m_transparentSubmitMode = tour::TransparentSubmitMode::Direct;
+    // Both exact modes preserve CPU ordering. Bucket sorting is opt-in.
+    tour::TransparentSubmitMode m_transparentSubmitMode = tour::TransparentSubmitMode::GpuSorted;
     bool m_dumpIndirectAudit = false; // one-shot: dump GPU indirect cmds (stderr)
     // Opt-in EVSM atlas debug dump (TOURMALINE_EVSM_DUMP=<frame>): one-shot
     // after Execute — per-stage stats (moments/temp/blurred) + a log-encoded
@@ -5665,9 +5747,16 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::RayTracingInstance> m_rayTracingCachedInstances;
     // Derived only when RT caster candidates change; editor inspection is free per frame.
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
-    const tour::World* m_rayTracingCachedWorld = nullptr;
-    uint64_t m_rayTracingCachedTopologyRevision = 0;
-    uint64_t m_rayTracingCachedTextureRevision = 0;
+    struct RaySceneInputs {
+        const tour::World* world = nullptr;
+        uint64_t topology = 0, geometry = 0, transforms = 0;
+        uint64_t materials = 0, materialTopology = 0, registry = 0, textures = 0;
+        bool micromaps = false;
+        uint64_t acceleration = 0;
+        bool operator==(const RaySceneInputs&) const = default;
+    };
+    RaySceneInputs m_rayTracingInputs{};
+    bool m_rayTracingCachedMasked = false;
     bool m_rayTracingCacheValid = false;
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system). World-space (NOT viewport-scoped):

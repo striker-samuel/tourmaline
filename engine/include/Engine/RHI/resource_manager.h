@@ -3,6 +3,7 @@
 
 #pragma once
 #include <Engine/RHI/gpu_memory_spill.h>
+#include <Engine/RHI/streaming_copy.h>
 #include <Engine/RHI/upload_ticket.h>
 #include <Engine/smvk.h>
 // Windowing is SDL3 (see App/app.h). Forward-declared so RHI headers stay
@@ -19,6 +20,14 @@ struct SDL_Window;
 struct ktxTexture2;
 
 namespace smvk {
+
+// Render-thread continuation for a private replacement. Dropping the
+// continuation cancels the upload without changing the sampled texture.
+struct StreamingTextureUpload {
+    Holder<ImageHandle> image;
+    uint32_t region = 0;
+    uint32_t row = 0;
+};
 
 // True when an opt-in debug image dump is armed via env: TOURMALINE_SSR_DUMP
 // or TOURMALINE_EVSM_DUMP present with a frame number >= 0 (the same arm
@@ -56,6 +65,12 @@ static_assert(sizeof(RayTracingInstance) == 112);
 // mesh-shader gfx filter path; the compute+indexed CPU fallback stays
 // otherwise. Also settable off at device level via TOURMALINE_MESH=0.
 bool SupportsMeshShaders();
+
+// Maximum commands per indirect call with a nonzero first instance.
+// Zero means the device cannot address a work row through firstInstance.
+uint32_t IndirectFirstInstanceLimit();
+// Zero unless a GPU-written draw count and nonzero firstInstance are legal.
+uint32_t CountedIndirectLimit();
 
 // VK_EXT_mesh_shader device limits, queried from
 // VkPhysicalDeviceMeshShaderPropertiesEXT at device creation (all zeros when
@@ -124,6 +139,16 @@ class ResourceManager {
                                   uint32_t firstMip,
                                   uint32_t mipCount,
                                   const char* debugName = "Texture");
+    // Resume with the same handle, decoded texture and mip range. Returns
+    // true only when the replacement has been published. Charges staged
+    // bytes against the caller's shared frame budget.
+    bool StageStreamingTexture(TextureHandle handle,
+                               ktxTexture2& texture,
+                               uint32_t firstMip,
+                               uint32_t mipCount,
+                               const char* debugName,
+                               StreamingTextureUpload& upload,
+                               StreamingCopyBudget& budget);
     Holder<BindlessImageHandle> CreateBindlessImage(ImageViewHandle viewHandle,
                                                     ImageLayout readLayout);
     Holder<ImageViewHandle> CreateImageView(ImageHandle image, const ImageViewCreateInfo& ci);
@@ -360,6 +385,9 @@ class ResourceManager {
     bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
                               bool allowTlasRefit = false);
     bool RayTracingWorldReady() const;
+    // The acceleration structure is shared by renderers using this device.
+    // Read on the render thread to detect replacement by another viewport.
+    [[nodiscard]] uint64_t RayTracingWorldRevision() const;
     // Per-TLAS-instance compact material (albedo/emissive/metallic) BDA,
     // indexed by the TLAS instance custom index. 0 when not built.
     uint64_t RayTracingMaterialAddress() const;

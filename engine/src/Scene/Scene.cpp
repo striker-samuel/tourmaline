@@ -531,6 +531,7 @@ void fprintfMat4(FILE* f, const glm::mat4& m);
 // Defer one notification per node until the renderer consumes the journal.
 // This bounds pending entries even in long-running headless worlds.
 static void QueueGpuSceneGlobalChange(TransformHierarchy& scene, uint32_t node) {
+    ++scene.globalTransformRevision;
     if (scene.skipGpuSceneChangeJournal)
         return;
     if (scene.gpuSceneGlobalQueued.size() <= node)

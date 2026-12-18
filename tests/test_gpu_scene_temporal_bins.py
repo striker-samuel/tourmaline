@@ -7,6 +7,21 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class IndexedTemporalBinContract(unittest.TestCase):
+    def test_blend_sort_capacity_and_count_slot(self):
+        headers = ROOT / "engine/include/Engine/Renderer"
+        candidates = (headers / "gpu_scene_candidates.h").read_text(encoding="utf-8")
+        shader = (ROOT / "engine/shaders/gpu_scene_blend_order.cs.hlsl").read_text(
+            encoding="utf-8"
+        )
+        maximum = int(re.search(r"MaxPassedInstanceCandidates\s*=\s*(\d+)", candidates)[1])
+        capacity = int(re.search(r"#define MAX_BLEND (\d+)u", shader)[1])
+        block = int(re.search(r"#define BLOCK (\d+)u", shader)[1])
+        self.assertEqual(maximum, capacity)
+        self.assertEqual(block, 256)  # BlendScratch and the eight 32-bit rank masks.
+        self.assertEqual(capacity % block, 0)
+        self.assertRegex(shader, r"Draw rows\[MAX_BLEND\s*\+\s*1u\]")
+        self.assertIn("rows[pc.count].indexCount = offset", shader)
+
     def test_visibility_scratch_reserved_for_all_flights_before_uploads(self):
         source = (ROOT / "engine/src/Renderer/gfx_types.cpp").read_text(encoding="utf-8")
         create = source.split("static bool CreateSlotBuffers(", 1)[1].split("\n}", 1)[0]
@@ -61,6 +76,12 @@ class IndexedTemporalBinContract(unittest.TestCase):
         bins = re.search(r"bins\s*=\s*shadow\s*\?\s*(\d+)u\s*:\s*(\d+)u", shader)
         self.assertIsNotNone(bins)
         self.assertEqual(list(map(int, bins.groups())), classes)
+        # Dense mode reserves one tail counter per depth class. The shader
+        # array has to address those even at maximum shadow occupancy.
+        self.assertGreater(classes[1], classes[0])
+        self.assertRegex(shader, rf"i < {classes[0]}u && pc.commandCapacity <=")
+        self.assertRegex(shader, rf"b\s*<\s*{classes[0]}u;")
+        self.assertRegex(shader, r"rows\[pc.commandCapacity\s*\+\s*b\]\.indexCount")
 
     def test_command_capacity_matches_raster_classes(self):
         raster = (ROOT / "engine/include/Engine/Renderer/gpu_scene_raster.h").read_text(

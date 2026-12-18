@@ -129,6 +129,8 @@ static bool g_multiDrawIndirect = false;
 // (the gfx filter packs cluster ids there). Without it the filter's
 // commands are invalid — see the feature gate in VulkanCore init.
 static bool g_multiDrawIndirectFirstInstance = false;
+static uint32_t g_maxDrawIndirectCount = 0;
+static bool g_drawIndirectCount = false;
 // True when the device supports shaderDemoteToHelperInvocation (the MASK
 // alpha-test shaders compile clip/discard to OpDemoteToHelperInvocation).
 static bool g_shaderDemoteToHelperInvocation = false;
@@ -2587,6 +2589,7 @@ bool smvk::VulkanCore::Init() {
                 continue;
             selected = std::move(candidate);
             physicalDevice_ = device;
+            g_maxDrawIndirectCount = props.limits.maxDrawIndirectCount;
             bestScore = score;
             if (bestScore == 2)
                 break;
@@ -2760,6 +2763,13 @@ bool smvk::VulkanCore::Init() {
             VkPhysicalDeviceVulkan12Features deviceFeatures12{};
             deviceFeatures12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
             deviceFeatures12.pNext = &deviceFeatures11;
+            VkPhysicalDeviceVulkan12Features available12{};
+            available12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            VkPhysicalDeviceFeatures2 countFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                                    &available12};
+            vkGetPhysicalDeviceFeatures2(physicalDevice_, &countFeatures);
+            deviceFeatures12.drawIndirectCount = available12.drawIndirectCount;
+            g_drawIndirectCount = available12.drawIndirectCount != VK_FALSE;
             deviceFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
             deviceFeatures12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
             deviceFeatures12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
@@ -3287,6 +3297,8 @@ inline smvk::VulkanCore::~VulkanCore() {
     g_opacityMicromapsSupported = false;
     g_multiDrawIndirect = false;
     g_multiDrawIndirectFirstInstance = false;
+    g_maxDrawIndirectCount = 0;
+    g_drawIndirectCount = false;
     g_shaderDemoteToHelperInvocation = false;
     g_fillModeNonSolid = false;
     std::strcpy(g_activeDeviceName, "unknown");
@@ -3995,6 +4007,11 @@ smvk::UploadStreamer::~UploadStreamer() {
     destroy();
 }
 bool smvk::UploadStreamer::init(VkDeviceSize ringCapacity) {
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &count, families.data());
+    imageCopyGranularity = families.at(m_transfer->queueFamilyIndex()).minImageTransferGranularity;
     // Total budget split across shards; each thread lazily creates its own
     // ring on first upload so unused shards cost nothing.
     ringCapacityPerThread_ = ringCapacity / 8;
@@ -5252,7 +5269,9 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
                                           const std::vector<VkBufferImageCopy>& regions,
                                           VkPipelineStageFlags2 dstStages,
                                           VkAccessFlags2 dstAccess,
-                                          bool retarget) {
+                                          bool retarget,
+                                          bool firstChunk,
+                                          bool lastChunk) {
     if (!data || imageHandle.empty() || regions.empty())
         return;
     Image* img = m_rm->images_.get(imageHandle);
@@ -5409,18 +5428,15 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
     const bool needOwnership = crossQueue && !img->isConcurrent;
     const uint32_t relSrcF = needOwnership ? srcF : VK_QUEUE_FAMILY_IGNORED;
     const uint32_t acqDstF = needOwnership ? dstF : VK_QUEUE_FAMILY_IGNORED;
-    // UNDEFINED or TRANSFER_DST -> TRANSFER_DST (handle host fallback case where image already in
-    // TRANSFER_DST) If host fallback transitioned to TRANSFER_DST, oldLayout should be
-    // TRANSFER_DST, not UNDEFINED. Check current layout via host transition? For simplicity, use
-    // UNDEFINED->TRANSFER_DST with IGNORED, driver will handle if already TRANSFER_DST (validation
-    // may warn but not fault for fallback)
+    // A private replacement stays on this transfer queue in TRANSFER_DST
+    // across frames. Discard its contents only for the first chunk.
     ImageBarrier(ust.curCmd,
                  img->vkImage,
-                 VK_IMAGE_LAYOUT_UNDEFINED,
+                 firstChunk ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                  fullRange,
-                 VK_PIPELINE_STAGE_2_NONE,
-                 VK_ACCESS_2_NONE,
+                 firstChunk ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                 firstChunk ? VK_ACCESS_2_NONE : VK_ACCESS_2_TRANSFER_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
                  VK_QUEUE_FAMILY_IGNORED,
@@ -5449,7 +5465,10 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
                                       (uint32_t)regs2.size(),
                                       regs2.data()};
     vkCmdCopyBufferToImage2(ust.curCmd, &copyInfo);
-    if (!remainTransfer) {
+    if (!lastChunk) {
+        // No ownership release or graphics acquire until the complete
+        // image is ready. Ring retirement below still covers each copy.
+    } else if (!remainTransfer) {
         if (crossQueue) {
             if (needOwnership) {
                 VkImageMemoryBarrier2 rel{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -5553,7 +5572,8 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
         remainTransfer ? ImageLayout::TransferDstOptimal : ImageLayout::ShaderReadOnlyOptimal;
     if (remainTransfer)
         st.masks.stageMask = PipelineStageBit_Transfer;
-    m_rm->SetImageSyncState(imageHandle, st);
+    if (lastChunk)
+        m_rm->SetImageSyncState(imageHandle, st);
     if (texTrace) {
         using msd = std::chrono::duration<double, std::milli>;
         const auto texT3 = std::chrono::steady_clock::now();
@@ -8297,6 +8317,69 @@ KtxStreamPlan PrepareKtxStreamPlan(ktxTexture2& texture, uint32_t firstMip, uint
     return plan;
 }
 
+// Select a contiguous window of the decoded KTX. Smaller mips normally
+// precede the large ones in memory. Keep alignment gaps inside the window,
+// rebase source offsets and split large levels on complete block rows.
+// A 3D level remains one copy. No partially filled level is ever sampled.
+bool NextKtxWindow(KtxStreamPlan& plan,
+                   smvk::StreamingTextureUpload& upload,
+                   smvk::StreamingCopyBudget& budget,
+                   uint32_t granularity) {
+    if (upload.image.empty() && plan.dataSize <= budget.remaining) {
+        budget.charge(plan.dataSize);
+        return true;
+    }
+    const auto fmt = getFormatInfo(plan.vkFormat);
+    auto& regions = plan.regions;
+    std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+        return a.bufferOffset < b.bufferOffset;
+    });
+    uint64_t start = 0, end = 0;
+    size_t written = 0;
+    while (upload.region < regions.size()) {
+        auto r = regions[upload.region];
+        const auto extent = r.imageExtent;
+        const uint64_t stride = uint64_t((extent.width + fmt.blockWidth - 1) / fmt.blockWidth) *
+                                fmt.bytesPerBlock * extent.depth;
+        const uint32_t rows = (extent.height + fmt.blockHeight - 1) / fmt.blockHeight;
+        if (upload.row >= rows || r.bufferOffset > plan.dataSize ||
+            stride > (plan.dataSize - r.bufferOffset) / rows)
+            throw std::runtime_error("KTX copy outside decoded payload");
+        const uint64_t offset = r.bufferOffset + upload.row * stride;
+        if (!written)
+            start = end = offset;
+        if (offset < end)
+            throw std::runtime_error("Overlapping KTX copy regions");
+        // A narrow R8/RG8 strip can start between four-byte boundaries.
+        // Keep the next level in a fresh window if rebasing would break
+        // the transfer queue's buffer offset alignment.
+        if ((offset - start) % 4 != 0)
+            break;
+        auto available = budget;
+        available.charge(offset - end);
+        const uint32_t n = available.rows(stride, rows - upload.row, plan.is3D ? 0 : granularity);
+        if (!n)
+            break;
+        r.bufferOffset = offset - start;
+        r.imageOffset.y = static_cast<int32_t>(upload.row * fmt.blockHeight);
+        r.imageExtent.height = std::min(extent.height - r.imageOffset.y, n * fmt.blockHeight);
+        regions[written++] = r;
+        end = offset + n * stride;
+        available.charge(n * stride);
+        budget = available;
+        upload.row += n;
+        if (upload.row != rows)
+            break;
+        upload.row = 0;
+        ++upload.region;
+    }
+    const bool complete = upload.region == regions.size();
+    regions.resize(written);
+    plan.data += start;
+    plan.dataSize = end - start;
+    return complete;
+}
+
 // VkImageCreateInfo shared by the streaming create + retarget paths.
 // Matches the fixed-function choices of CreateTexture(ktx...).
 VkImageCreateInfo KtxStreamVkImageCI(const KtxStreamPlan& plan, bool hostTransfer) {
@@ -8469,11 +8552,13 @@ VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo&
     return Holder<TextureHandle>{this, textures_.create(std::move(textureResource))};
 }
 
-void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
-                                                           ktxTexture2& texture,
-                                                           uint32_t firstMip,
-                                                           uint32_t mipCount,
-                                                           const char* debugName) {
+bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
+                                                        ktxTexture2& texture,
+                                                        uint32_t firstMip,
+                                                        uint32_t mipCount,
+                                                        const char* debugName,
+                                                        StreamingTextureUpload& upload,
+                                                        StreamingCopyBudget& budget) {
     // Retarget is a RENDER-THREAD hot path (streaming demand upgrades +
     // budget downgrades, per frame). A Basis-family payload here pays a
     // full synchronous transcode (tens to ~150 ms for 2-4K textures) —
@@ -8488,6 +8573,8 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     // with Basis means either the authoring path (transcoded by
     // PrepareKtxStreamPlan, like the first load) or a direct caller
     // with a stale/foreign payload (same transcode; recook the pak).
+    if (!budget.remaining)
+        return false;
     Texture* rec = textures_.get(handle);
     if (!rec) {
         throw std::runtime_error("RetargetStreamingTexture: invalid texture handle.");
@@ -8500,6 +8587,12 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     }
 
     KtxStreamPlan plan = PrepareKtxStreamPlan(texture, firstMip, mipCount);
+
+    const bool firstChunk = upload.image.empty();
+    const bool complete =
+        NextKtxWindow(plan, upload, budget, m_streamer->imageCopyGranularity.height);
+    if (plan.regions.empty())
+        return false;
 
     // Streaming textures always come through the KTX path with host
     // transfer enabled (see texture_loader.cpp); keep the usage bit when
@@ -8521,11 +8614,48 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     // Allocation ledger: the retarget swaps the backing - capture the NEW
     // allocation's exact bytes for the entry update below.
     VmaAllocationInfo ledgerInfo{};
-    const VkResult allocated =
-        vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo);
-    if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-        throw std::bad_alloc{}; // caller can retain the old mip range or retry a smaller tail
-    VK_CHECK(allocated);
+    if (firstChunk) {
+        const VkResult allocated =
+            vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo);
+        if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+            throw std::bad_alloc{};
+        VK_CHECK(allocated);
+        if (!complete) {
+            Image pending{};
+            pending.vkImage = newImage;
+            pending.allocation = newAlloc;
+            pending.allocBytes = ledgerInfo.size;
+            pending.mipLevels = plan.residentMips;
+            pending.arrayLayers = imageCI.arrayLayers;
+            pending.extent = {plan.width, plan.height, plan.depth};
+            pending.format = plan.format;
+            pending.usage = plan.usage;
+            pending.ownership = ResourceOwnership::Owned;
+            upload.image = Holder<ImageHandle>{this, images_.create(std::move(pending))};
+        }
+    } else {
+        const auto* pending = images_.get(upload.image);
+        if (!pending || pending->mipLevels != plan.residentMips ||
+            pending->arrayLayers != imageCI.arrayLayers || pending->format != plan.format ||
+            pending->extent.width != plan.width || pending->extent.height != plan.height ||
+            pending->extent.depth != plan.depth)
+            throw std::runtime_error("Streaming texture changed during staged upload");
+        newImage = pending->vkImage;
+        newAlloc = pending->allocation;
+        ledgerInfo.size = pending->allocBytes;
+    }
+    if (!complete) {
+        m_streamer->uploadImageKtx(upload.image,
+                                   plan.data,
+                                   plan.dataSize,
+                                   plan.regions,
+                                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                   VK_ACCESS_2_SHADER_READ_BIT,
+                                   /*retarget=*/true,
+                                   firstChunk,
+                                   /*lastChunk=*/false);
+        return false;
+    }
     const auto texT1 = std::chrono::steady_clock::now();
 
     // The render-thread retarget runs after upload producers have joined.
@@ -8552,6 +8682,12 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
         }));
     }
 
+    if (!firstChunk) {
+        // Move the backing into the stable public slot. No view or descriptor
+        // ever referenced the temporary slot. Recorded copies use raw images.
+        images_.destroy(upload.image.release());
+        upload = {};
+    }
     img->vkImage = newImage;
     img->allocation = newAlloc;
     // Ledger: the entry's exact bytes follow the swap (the old backing's
@@ -8566,6 +8702,7 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     img->mipLevels = plan.residentMips;
     img->arrayLayers = imageCI.arrayLayers;
     img->isCubemap = plan.isCubemap;
+    img->isConcurrent = false; // KtxStreamVkImageCI always creates exclusive images.
     SetImageSyncState(rec->image, ImageGlobalSyncState{});
 
 #if defined(_DEBUG)
@@ -8640,7 +8777,8 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
                                plan.regions,
                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                                VK_ACCESS_2_SHADER_READ_BIT,
-                               /*retarget=*/true);
+                               /*retarget=*/true,
+                               firstChunk);
     const auto texT3 = std::chrono::steady_clock::now();
     if (texTrace) {
         using msd = std::chrono::duration<double, std::milli>;
@@ -8659,6 +8797,7 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
     // Bindless slot content changed (new VkImageView): refresh the
     // descriptor arrays on the next UpdateDescriptors() before use.
     m_needToUpdateTextures = true;
+    return true;
 }
 [[nodiscard]] smvk::Holder<smvk::ImageViewHandle> smvk::VulkanResourceManager::CreateImageView(
     ImageHandle imageHandle,
@@ -16283,6 +16422,12 @@ VkDevice smvk::GetVkDevice() {
 }
 bool smvk::SupportsMultiDrawIndirect() {
     return g_multiDrawIndirect;
+}
+uint32_t smvk::IndirectFirstInstanceLimit() {
+    return g_multiDrawIndirectFirstInstance ? g_maxDrawIndirectCount : 0u;
+}
+uint32_t smvk::CountedIndirectLimit() {
+    return g_drawIndirectCount && g_multiDrawIndirect ? IndirectFirstInstanceLimit() : 0u;
 }
 bool smvk::SupportsMeshShaders() {
     return g_meshShaderSupported;

@@ -523,12 +523,18 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // geometry solid. The A2C variant expresses the fade through the
     // output coverage instead (no OpKill — see the remap at the output).
 #if !defined(ALPHA_TO_COVERAGE)
+#ifdef GFX_MESH_PSIN
+    // Only the sorted indexed VS sets bit 1. This keeps mixed-sided
+    // transparent surfaces in depth order with one two-sided pipeline.
+    if ((IN.ditherCloseup & 2u) != 0u && !IN.isFrontFace)
+        discard;
+#endif
 #ifdef GPU_SCENE_DITHER_RELATIVE
-    if (IN.ditherCloseup != 0u
+    if ((IN.ditherCloseup & 1u) != 0u
         && !CloseupDitherKeepCameraRelative(IN.cameraRelativePos, clipPos.xy))
         discard;
 #else
-    if (IN.ditherCloseup != 0u
+    if ((IN.ditherCloseup & 1u) != 0u
         && !CloseupDitherKeep(IN.worldPos, hot.cameraPos, clipPos.xy))
         discard;
 #endif

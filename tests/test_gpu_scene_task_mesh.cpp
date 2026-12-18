@@ -5,6 +5,7 @@
 #include <Engine/Renderer/gpu_scene_render_route.h>
 #include <Engine/Renderer/gpu_scene_task_mesh.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_abi.h>
+#include <Engine/Renderer/gpu_scene_task_mesh_runtime.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +49,43 @@ static void TestVisibilityOnlyFlights() {
 int main() {
     TestVisibilityOnlyFlights();
     using namespace tour::gpu_scene;
+    {
+        TaskMeshInputs inputs{};
+        inputs.workCapacity = 699839;
+        inputs.worstMeshlets = 1024;
+        CHECK(TaskMeshRuntime::GroupCapacity(inputs) == 0);
+        inputs.totalGroups = 6152050; // 32x32 Bistro, beyond the old key table
+        CHECK(TaskMeshRuntime::GroupCapacity(inputs) == inputs.totalGroups);
+        inputs.totalGroups = TaskMeshRuntime::MaxTaskGroups;
+        CHECK(TaskMeshRuntime::GroupCapacity(inputs) == TaskMeshRuntime::MaxTaskGroups);
+        ++inputs.totalGroups;
+        CHECK(TaskMeshRuntime::GroupCapacity(inputs) == 0);
+        inputs.worstMeshlets = 33;
+        CHECK(TaskMeshRuntime::GroupCapacity(inputs) == 2 * inputs.workCapacity);
+        // A reordered group's previous mask predicts depth work only.
+        // Every newly visible bit still reaches Main and motion this frame.
+        constexpr uint32_t previous = 0x80000005u, candidates = 0x8000000eu;
+        using Phase = MeshletTemporalPhase;
+        uint32_t seed = 0, remainder = 0, replay = 0;
+        for (uint32_t lane = 0; lane < 32; ++lane) {
+            const uint32_t bit = 1u << lane;
+            const bool marked = (previous & bit) != 0;
+            const bool candidate = (candidates & bit) != 0;
+            const bool hidden = lane == 2;
+            const bool visible = TaskMeshletEntersHistory(candidate, hidden);
+            auto emit = [&](Phase phase) {
+                return TemporalMeshletSurvives(phase, marked, visible, candidate, hidden) ? bit
+                                                                                          : 0u;
+            };
+            seed |= emit(Phase::Seed);
+            remainder |= emit(Phase::Remainder);
+            replay |= emit(Phase::Main);
+        }
+        CHECK(seed == 0x80000004u && remainder == 0xau);
+        CHECK((seed & remainder) == 0);
+        CHECK(((seed | remainder) & replay) == replay);
+        CHECK(replay == 0x8000000au);
+    }
     TaskMeshGpuPush packet{};
     packet.prefix = {1, 2, 3, 4, 5, 6, 7, 8};
     CHECK(kTaskMeshPrefixOffset == 0u);
@@ -140,7 +178,19 @@ int main() {
     CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Remainder, false, false, true, true));
     CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::None, false, false, true, true));
     CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, true, true, false));
-    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, true, true, true));
+    // A seed hidden this frame leaves history, then can reappear immediately
+    // via the remainder. Neither Main nor motion needs to read Hi-Z again.
+    const bool hidden = TaskMeshletEntersHistory(true, true);
+    CHECK(!hidden);
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, hidden, true, true));
+    CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Seed, hidden, false, true, false));
+    const bool exposed = TaskMeshletEntersHistory(true, false);
+    CHECK(exposed);
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Remainder, hidden, exposed, true, false));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, hidden, exposed, true, false));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Seed, exposed, false, true, false));
+    CHECK(!TaskMeshletEntersHistory(false, false));
+    CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, true, false, true, true, true));
     CHECK(!TemporalMeshletSurvives(MeshletTemporalPhase::Main, false, false, true, false));
     CHECK(TemporalMeshletSurvives(MeshletTemporalPhase::Main, false, false, true, false, true));
     return 0;

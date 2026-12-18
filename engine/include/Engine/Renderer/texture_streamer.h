@@ -86,6 +86,9 @@ struct TextureStreamerConfig {
     //     legitimately-sourced texture on its first demand upgrade —
     //     correctness over frame cost in the editor.
     bool allowRetargetTranscode = false;
+    // Shared between upgrades, evictions and camera warmup. Zero pauses
+    // retarget copies. Initial creation is part of the load, outside Update.
+    uint64_t stagingBytesPerFrame = 12ull * 1024 * 1024;
 };
 
 struct TextureStreamingStats {
@@ -95,6 +98,7 @@ struct TextureStreamingStats {
     uint32_t fullResidentCount = 0; // textures currently at base 0
     uint32_t upgradesLastUpdate = 0;
     uint32_t downgradesLastUpdate = 0;
+    uint64_t stagedBytes = 0; // includes unpublished replacement chunks
 };
 
 struct TextureStreamEntryDebug {

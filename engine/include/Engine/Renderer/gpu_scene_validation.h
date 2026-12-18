@@ -9,6 +9,7 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gpu_scene_candidates.h>
+#include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_meshlet_compact_abi.h>
 #include <Engine/Renderer/gpu_scene_meshlet_prefix.h>
 #include <Engine/Renderer/gpu_scene_pso_prefix.h>
@@ -572,7 +573,8 @@ class CandidateValidator {
                                const Selection& selected,
                                const RelativeFrustum& view,
                                InstanceCullGpuPush& push,
-                               bool validate = true) {
+                               bool validate = true,
+                               const HierarchyReceiverHull& receivers = {}) {
         if (flight >= Flights || !selected.Valid() || selected.candidateCount == 0 ||
             selected.candidateCount > MaxPassedInstanceCandidates ||
             selected.ranges.size() > MaxPassedLeafRanges || db.leaves.Size() > MaxShaderRowSlots ||
@@ -586,9 +588,12 @@ class CandidateValidator {
         f.prepared = false;
         f.validate = validate;
         f.candidateCount = selected.candidateCount;
-        InstanceCullGpuView viewData{};
-        if (!PackInstanceCullView(view, viewData))
+        HierarchyCullGpuView viewData{};
+        if (!PackInstanceCullView(view, viewData.frustum))
             return false;
+        // The validation oracle and main view only use the six frustum planes.
+        if (!validate)
+            viewData.receivers = receivers;
         const size_t bytes = selected.ranges.size() * sizeof(PassedInstanceRange);
         const size_t outBytes = size_t(selected.candidateCount) * sizeof(InstanceCullVerdict);
         // Fused compact-count: the cull workgroup publishes per-group counts,
@@ -604,8 +609,8 @@ class CandidateValidator {
                     "scene compact counts"))
             return false;
         if (f.view.empty()) {
-            f.view = ctx.CreateBuffer(
-                sizeof(InstanceCullGpuView), smvk::BufferType_Storage, "scene cull view");
+            f.view =
+                ctx.CreateBuffer(sizeof(viewData), smvk::BufferType_Storage, "scene cull view");
             if (f.view.empty())
                 return false;
         }
@@ -952,7 +957,10 @@ class CandidateValidator {
         if (!Ensure(ctx,
                     f.rasterCommands,
                     f.rasterSize,
-                    size_t(maxCommands) * sizeof(RasterIndirectCommand),
+                    // A count word per shadow class in the indexCount field
+                    // of three trailing rows, outside all drawable ranges.
+                    size_t(maxCommands + (directionalShadow ? bins : 0u)) *
+                        sizeof(RasterIndirectCommand),
                     "GPU scene raster indirect commands"))
             return false;
         const uint64_t work = ctx.GetBufferDeviceAddress(f.workOutput);

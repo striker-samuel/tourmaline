@@ -24,9 +24,9 @@ struct TaskMeshGpuParams {
     uint32_t hizWidth, hizHeight, hizMips, hizValid;
     uint64_t meshletVertices;  // indexed-meshlet unique vertex windows (0 = none)
     uint64_t meshletTriangles; // indexed-meshlet local triangle ids (3 u8/uint)
-    uint64_t historyPrevious;  // completed previous-frame keyed meshlet survivors
-    uint64_t historyCurrent;   // cleared current-frame keyed survivor table
-    uint32_t historyCapacity;  // power of two, <= 1048576 slots
+    uint64_t historyPrevious;  // previous group masks predict this frame's depth seed
+    uint64_t historyCurrent;   // current group masks for Main and motion
+    uint32_t historyCapacity;  // one uint32_t per task group, zero disables temporal culling
     uint32_t historyValid;     // previous history matches scene/geometry revision
     // Motion tail (batched motion mesh shader): the previous camera-relative
     // view + previous instance transforms. 0 = no history (first frame /
