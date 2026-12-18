@@ -337,11 +337,9 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
             const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
             const uint32_t layers =
                 std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
-            if (streamer && firstMip < floor) {
-                const auto fit = tour::TextureStreamer::AffordableBase(
-                    baseW, baseH, layers, fullMips, firstMip, tailShare);
-                firstMip = std::min(fit, floor);
-            }
+            const auto tails = tour::TextureStreamer::MipTails::FromKtx(*ktxTex);
+            if (streamer && firstMip < floor)
+                firstMip = std::min(tails.Fit(fullMips, firstMip, tailShare), floor);
             for (;;) {
                 try {
                     holder = ctx.CreateStreamingTexture(
@@ -363,7 +361,8 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
                                            baseW,
                                            baseH,
                                            layers,
-                                           firstMip);
+                                           firstMip,
+                                           &tails);
             }
             return holder;
         } catch (const std::exception& e) {

@@ -11,7 +11,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <iostream>
+#include <stdexcept>
 
 #include "ktx.h"
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
@@ -37,8 +39,84 @@ struct KtxGuard {
 
 } // namespace
 
+// A Zstd KTX can cost tens of milliseconds to inflate, even for a tiny
+// mip tail. Limit decoded scratch to two textures. Jobs capture only the
+// immutable source span, never a renderer, an Entry or a GPU handle.
+struct TextureStreamer::Decodes {
+    struct FreeKtx {
+        void operator()(ktxTexture2* t) const {
+            ktxTexture2_Destroy(t);
+        }
+    };
+    struct Result {
+        std::unique_ptr<ktxTexture2, FreeKtx> texture;
+        KTX_error_code status = KTX_SUCCESS;
+        double decodeMs = 0;
+    };
+    struct Job {
+        uint64_t key = 0;
+        uint32_t lastWanted = 0;
+        std::future<Result> pending;
+        bool ready() const {
+            return pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        }
+    };
+    std::array<Job, 2> jobs;
+
+    bool poll(const Entry& entry, uint32_t frame, Result& result) {
+        const auto key = EntryKey(entry.handle);
+        Job* freeSlot = nullptr;
+        for (auto& job : jobs) {
+            if (!job.pending.valid()) {
+                freeSlot = &job;
+            } else if (job.key == key) {
+                job.lastWanted = frame;
+                if (!job.ready())
+                    return false;
+                result = job.pending.get();
+                return true;
+            }
+        }
+        if (!freeSlot)
+            return false;
+        freeSlot->key = key;
+        freeSlot->lastWanted = frame;
+        const auto* data = static_cast<const ktx_uint8_t*>(entry.payloadData);
+        const auto size = static_cast<ktx_size_t>(entry.payloadSize);
+        freeSlot->pending = std::async(std::launch::async, [data, size] {
+            const auto start = std::chrono::steady_clock::now();
+            Result decoded;
+            ktxTexture2* texture = nullptr;
+            decoded.status = ktxTexture2_CreateFromMemory(
+                data, size, KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &texture);
+            decoded.texture.reset(texture);
+            decoded.decodeMs =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                    .count();
+            return decoded;
+        });
+        return false;
+    }
+
+    void discardUnused(uint32_t frame) {
+        // A camera cut, a new budget or a cancelled warmup can remove a
+        // request. Drop the result without uploading or waiting on the worker.
+        for (auto& job : jobs)
+            if (job.pending.valid() && frame - job.lastWanted > 1u && job.ready())
+                job.pending.get();
+    }
+
+    void forget(uint64_t key) {
+        // Unregister ends the payload lifetime. This is the one place
+        // outside teardown where we have to join an active reader.
+        for (auto& job : jobs)
+            if (job.pending.valid() && job.key == key)
+                job.pending.get();
+    }
+};
+
 TextureStreamer::TextureStreamer(smvk::ResourceManager& ctx, TextureStreamerConfig config)
-    : ctx_(ctx), config_(config) {}
+    : ctx_(ctx), config_(config), decodes_(std::make_unique<Decodes>()) {}
 
 TextureStreamer::~TextureStreamer() = default;
 
@@ -75,15 +153,43 @@ uint32_t TextureStreamer::AffordableBase(uint32_t width,
     return current;
 }
 
+TextureStreamer::MipTails TextureStreamer::MipTails::FromKtx(ktxTexture2& texture) {
+    MipTails tails;
+    const auto levels = std::max(1u, texture.numLevels);
+    if (levels >= tails.bytes.size())
+        throw std::runtime_error("Invalid KTX mip count");
+    const auto layers = std::max(1u, texture.numLayers) * std::max(1u, texture.numFaces);
+    // Basis uploads transcode to BC7 in PrepareKtxStreamPlan. The remaining
+    // formats (including Zstd-compressed RGBA) upload directly.
+    const bool basis = ktxTexture2_NeedsTranscoding(&texture);
+    for (uint32_t i = levels; i > 0; --i) {
+        const auto m = i - 1;
+        const uint64_t size =
+            basis ? EstimateResidentBytes(texture.baseWidth, texture.baseHeight, m, 1, layers)
+                  : ktxTexture_GetImageSize(ktxTexture(&texture), m) * uint64_t(layers);
+        const uint64_t slices = std::max(1u, texture.baseDepth >> m);
+        tails.bytes[m] = tails.bytes[i] + size * slices;
+    }
+    return tails;
+}
+
+uint32_t TextureStreamer::MipTails::Fit(uint32_t current, uint32_t wanted, uint64_t spare) const {
+    if (current >= bytes.size())
+        return current;
+    const auto before = bytes[current];
+    while (current > wanted && bytes[current - 1] - before <= spare)
+        --current;
+    return current;
+}
+
 bool TextureStreamer::upgrade(Entry& e, uint32_t target, uint32_t frame, uint64_t& total) {
     if (total >= config_.budgetBytes)
         return false;
     const auto old = e.residentBase;
-    const auto base = AffordableBase(
-        e.baseWidth, e.baseHeight, e.arrayLayers, old, target, config_.budgetBytes - total);
+    const auto base = e.tails.Fit(old, target, config_.budgetBytes - total);
     if (base == old || !retarget(e, base, frame))
         return false;
-    total += EstimateResidentBytes(e.baseWidth, e.baseHeight, base, old - base, e.arrayLayers);
+    total += e.tails.bytes[base] - e.tails.bytes[old];
     return true;
 }
 
@@ -149,7 +255,6 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
     const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
     const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
     const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
-    const uint32_t layers = std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
     uint32_t base = initialBaseFor(fullMips, std::max(baseW, baseH));
 
     try {
@@ -178,7 +283,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         e.fullMips = fullMips;
         e.baseWidth = baseW;
         e.baseHeight = baseH;
-        e.arrayLayers = layers;
+        e.tails = MipTails::FromKtx(*ktxTex);
         e.residentBase = base;
         e.desiredBase = base;
         e.lastRequestFrame = 0;
@@ -195,6 +300,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
 
 void TextureStreamer::Unregister(smvk::TextureHandle handle) {
     std::lock_guard<std::mutex> lock(mutex_);
+    decodes_->forget(EntryKey(handle));
     entries_.erase(EntryKey(handle));
     ++slotMetaEpoch_; // slot content gone: gfx meta table re-upload
 }
@@ -207,9 +313,11 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
                                        uint32_t baseWidth,
                                        uint32_t baseHeight,
                                        uint32_t arrayLayers,
-                                       uint32_t residentBase) {
+                                       uint32_t residentBase,
+                                       const MipTails* tails) {
     if (handle.empty() || payloadData == nullptr || payloadSize == 0 || fullMips == 0 ||
-        baseWidth == 0 || baseHeight == 0 || arrayLayers == 0 || residentBase >= fullMips)
+        baseWidth == 0 || baseHeight == 0 || arrayLayers == 0 || residentBase >= fullMips ||
+        fullMips >= MipTails{}.bytes.size())
         return false;
     std::lock_guard<std::mutex> lock(mutex_);
     if (entries_.find(EntryKey(handle)) != entries_.end())
@@ -222,7 +330,14 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
     e.fullMips = fullMips;
     e.baseWidth = baseWidth;
     e.baseHeight = baseHeight;
-    e.arrayLayers = arrayLayers;
+    if (tails) {
+        e.tails = *tails;
+    } else {
+        for (uint32_t i = fullMips; i > 0; --i)
+            e.tails.bytes[i - 1] =
+                e.tails.bytes[i] +
+                EstimateResidentBytes(baseWidth, baseHeight, i - 1, 1, arrayLayers);
+    }
     e.residentBase = residentBase;
     e.desiredBase = residentBase;
     e.lastRequestFrame = 0;
@@ -450,35 +565,38 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
     SMVK_PROFILE_TAG("payloadKB", e.payloadSize / 1024);
     SMVK_PROFILE_TAG("oldBase", e.residentBase);
     SMVK_PROFILE_TAG("newBase", newBase);
-    // Hitch-path tracing (TOURMALINE_TEXSTREAM_TRACE): retargets are the
-    // steady-state hitch source (hitch frames correlate 1:1 with upgrade
-    // counts) — one line per retarget splits KTX decode vs GPU upload so
-    // the culprit names itself without opening the Optick capture.
-    const bool texTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
-    const auto traceT0 = std::chrono::steady_clock::now();
-
     if (!IsKtx2Magic(static_cast<const uint8_t*>(e.payloadData), e.payloadSize)) {
         std::cerr << "TextureStreamer: re-decode failed for " << e.name << " (bad magic)"
                   << std::endl;
         return false;
     }
-    ktxTexture2* ktxTex = nullptr;
-    const KTX_error_code loadRes =
-        ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(e.payloadData),
-                                     static_cast<ktx_size_t>(e.payloadSize),
-                                     KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
-                                     &ktxTex);
-    if (loadRes != KTX_SUCCESS) {
-        std::cerr << "TextureStreamer: re-decode failed for " << e.name << " code " << loadRes
-                  << std::endl;
+    // A completed decode contains all levels. Reuse it for the CURRENT
+    // target chosen by Update/WarmVisibleMips, never a stale mip request.
+    Decodes::Result decoded;
+    try {
+        if (!decodes_->poll(e, frameIndex, decoded))
+            return false;
+    } catch (const std::exception& ex) {
+        // Worker creation can fail under resource pressure. Keep the
+        // previous image and apply the same backoff as a pool miss.
+        std::fprintf(
+            stderr, "[TexStream] decode unavailable for '%s': %s\n", e.name.c_str(), ex.what());
+        e.allocationBlocked = true;
+        e.allocationFailureFrame = frameIndex;
         return false;
     }
-    KtxGuard guard(ktxTex);
+    auto* ktxTex = decoded.texture.get();
+    if (decoded.status != KTX_SUCCESS || !ktxTex) {
+        std::cerr << "TextureStreamer: re-decode failed for " << e.name << " code "
+                  << decoded.status << std::endl;
+        return false;
+    }
+    const bool texTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
     const auto traceT1 = std::chrono::steady_clock::now();
 
     // Render-thread transcode POLICY (see TextureStreamerConfig): a
     // Basis-family payload re-decoded at a demand upgrade/downgrade.
-    // The v4 cook contract (streaming paks embed GPU-ready BCn) means a
+    // The cook contract (streaming paks embed GPU-ready texels) means a
     // shipped App never legitimately sees one — REFUSE loudly and swap
     // the entry's backing to the solid-pink error texture
     // (structure-mirrored, so the handle/view/bindless slot all keep
@@ -552,7 +670,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
                      e.fullMips,
                      e.residentBase,
                      newBase,
-                     msd(traceT1 - traceT0).count(),
+                     decoded.decodeMs,
                      msd(traceT2 - traceT1).count(),
                      static_cast<double>(e.payloadSize) / (1024.0 * 1024.0));
         std::fflush(stderr);
@@ -574,6 +692,7 @@ void TextureStreamer::Update(uint32_t frameIndex) {
         lock.lock();
     }
     SMVK_PROFILE_STREAM("TexStreamer_Update");
+    decodes_->discardUnused(frameIndex);
     SMVK_PROFILE_TAG("entries", entries_.size());
     // 1. Decay demand for textures nobody asked for recently. Without this
     //    the first close-up would pin full res forever. Pinned (pink error)
@@ -608,25 +727,12 @@ void TextureStreamer::Update(uint32_t frameIndex) {
     std::sort(upgrades.begin(), upgrades.end(), [](const Candidate& a, const Candidate& b) {
         if (a.deficit != b.deficit)
             return a.deficit > b.deficit;
-        const uint64_t aBytes = EstimateResidentBytes(a.e->baseWidth,
-                                                      a.e->baseHeight,
-                                                      a.e->desiredBase,
-                                                      a.e->fullMips - a.e->desiredBase,
-                                                      a.e->arrayLayers);
-        const uint64_t bBytes = EstimateResidentBytes(b.e->baseWidth,
-                                                      b.e->baseHeight,
-                                                      b.e->desiredBase,
-                                                      b.e->fullMips - b.e->desiredBase,
-                                                      b.e->arrayLayers);
-        return aBytes < bBytes;
+        return a.e->tails.bytes[a.e->desiredBase] < b.e->tails.bytes[b.e->desiredBase];
     });
 
     // Make room before promoting. With strict admission a policy that
     // waits for oversubscription would never release stale mips at capacity.
-    const auto bytes = [](const Entry& e, uint32_t base) {
-        return EstimateResidentBytes(
-            e.baseWidth, e.baseHeight, base, e.fullMips - base, e.arrayLayers);
-    };
+    const auto bytes = [](const Entry& e, uint32_t base) { return e.tails.bytes[base]; };
     uint64_t total = 0;
     for (const auto& pair : entries_)
         total += bytes(pair.second, pair.second.residentBase);
@@ -756,10 +862,8 @@ TextureStreamingStats TextureStreamer::GetStats() const {
     s.downgradesLastUpdate = statsDowngrades_;
     for (const auto& [key, e] : entries_) {
         (void)key;
-        s.fullBytes +=
-            EstimateResidentBytes(e.baseWidth, e.baseHeight, 0, e.fullMips, e.arrayLayers);
-        s.residentBytes += EstimateResidentBytes(
-            e.baseWidth, e.baseHeight, e.residentBase, e.fullMips - e.residentBase, e.arrayLayers);
+        s.fullBytes += e.tails.bytes[0];
+        s.residentBytes += e.tails.bytes[e.residentBase];
         if (e.residentBase == 0)
             ++s.fullResidentCount;
     }
@@ -781,10 +885,8 @@ std::vector<TextureStreamEntryDebug> TextureStreamer::GetEntriesDebug() const {
         d.desiredBase = e.desiredBase;
         d.residentWidth = std::max(1u, e.baseWidth >> e.residentBase);
         d.residentHeight = std::max(1u, e.baseHeight >> e.residentBase);
-        d.residentBytes = EstimateResidentBytes(
-            e.baseWidth, e.baseHeight, e.residentBase, e.fullMips - e.residentBase, e.arrayLayers);
-        d.fullBytes =
-            EstimateResidentBytes(e.baseWidth, e.baseHeight, 0, e.fullMips, e.arrayLayers);
+        d.residentBytes = e.tails.bytes[e.residentBase];
+        d.fullBytes = e.tails.bytes[0];
         d.lastRequestFrame = e.lastRequestFrame;
         out.push_back(std::move(d));
     }

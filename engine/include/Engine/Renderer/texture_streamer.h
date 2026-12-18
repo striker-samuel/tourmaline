@@ -29,21 +29,25 @@
 // (bind physical tiles instead of reallocating); this manager, the budget
 // and the feedback inputs stay identical.
 //
-// Threading: render thread only. Update() must run between frames, followed
-// by ResourceManager::FlushUploads() to kick the re-uploads.
+// Update runs between frames on the render thread. CPU decodes may finish
+// later. Only this thread can publish a replacement and flush its uploads.
 
 #include <Core/Memory/alloc_config.h>
 #include <Engine/Memory/linear_vector.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/smvk.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+struct ktxTexture2;
 
 // (namespace/RHI boundary audit, todo 8.4) the texture streaming
 // POLICY layer (budget, feedback, tail residency) is ENGINE-OWNED:
@@ -133,6 +137,15 @@ class TextureStreamer {
                                    uint32_t wanted,
                                    uint64_t spare);
 
+    // Logical bytes for each resident mip tail. KTX supercompression only
+    // affects storage on disk. Native formats keep their decoded texel size.
+    struct MipTails {
+        // A 32-bit image extent has at most 32 levels plus the empty tail.
+        std::array<uint64_t, 33> bytes{};
+        static MipTails FromKtx(ktxTexture2& texture);
+        uint32_t Fit(uint32_t current, uint32_t wanted, uint64_t spare) const;
+    };
+
     // Decode + transcode + upload ONLY the initial tail of a KTX2 payload
     // and register it for streaming. The payload bytes must outlive the
     // registration (the glTF path keeps them in WorldPage::textureSources;
@@ -144,9 +157,9 @@ class TextureStreamer {
                                                     const smvk::ImageCreateInfo& imageCI = {});
 
     // Register an ALREADY-UPLOADED tail-resident texture for streaming
-    // upgrades (the pak v4 fast-load path: objects + tail upload happen
-    // through CreateStreamingTextureFromMeta, so no ktx object is parsed
-    // here). payloadData/payloadSize are the FULL embedded ktx bytes the
+    // upgrades. Pass the loaded mip layout for native KTX textures. A
+    // caller without metadata retains the BC7 estimate.
+    // payloadData/payloadSize are the FULL embedded ktx bytes the
     // demand upgrades transcode from — same lifetime contract as
     // StreamTexture (pak path borrows the loaded pak image, pinned by the
     // cluster). residentBase is the full-chain mip backing image level 0.
@@ -159,7 +172,8 @@ class TextureStreamer {
                           uint32_t baseWidth,
                           uint32_t baseHeight,
                           uint32_t arrayLayers,
-                          uint32_t residentBase);
+                          uint32_t residentBase,
+                          const MipTails* tails = nullptr);
 
     // Drop a texture from the budget (call before destroying its holder).
     void Unregister(smvk::TextureHandle handle);
@@ -276,7 +290,7 @@ class TextureStreamer {
     TextureStreamingStats GetStats() const;
     std::vector<TextureStreamEntryDebug> GetEntriesDebug() const;
 
-    // BC7 block estimate (all engine KTX2 transcodes to BC7): 16 bytes per
+    // BC7 block estimate for transcodes and legacy callers: 16 bytes per
     // 4x4 block per mip per layer, summed over [firstMip, firstMip+mipCount).
     static uint64_t EstimateResidentBytes(uint32_t baseWidth,
                                           uint32_t baseHeight,
@@ -293,7 +307,7 @@ class TextureStreamer {
         uint32_t fullMips = 1;
         uint32_t baseWidth = 1;
         uint32_t baseHeight = 1;
-        uint32_t arrayLayers = 1;
+        MipTails tails;
         uint32_t residentBase = 0;
         uint32_t desiredBase = 0; // min demand since last Update
         uint32_t lastRequestFrame = 0;
@@ -329,6 +343,9 @@ class TextureStreamer {
     uint64_t slotMetaEpoch_ = 1; // bumps on register/unregister (see SlotMetaEpoch)
     uint32_t statsUpgrades_ = 0;
     uint32_t statsDowngrades_ = 0;
+    // Destroy before entries_ so workers finish with borrowed source bytes.
+    struct Decodes;
+    std::unique_ptr<Decodes> decodes_;
 };
 
 } // namespace tour

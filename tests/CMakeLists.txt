@@ -407,6 +407,7 @@ add_executable(StreamingTests test_streaming.cpp)
 target_link_libraries(StreamingTests
     PRIVATE
         engine
+        KTX::ktx
 )
 
 set_target_properties(StreamingTests PROPERTIES

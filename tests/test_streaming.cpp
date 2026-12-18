@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <ktx.h>
 
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_warmup.h>
@@ -65,6 +66,35 @@ void TestResidentBytes() {
     // firstMip past the 1x1 level still counts the 1x1 block.
     Check(TextureStreamer::EstimateResidentBytes(1024, 1024, 10, 1) == 16u,
           "resident: 1x1 tail mip is one block");
+}
+
+void TestNativeMipTails() {
+    using tour::TextureStreamer;
+    constexpr uint64_t mib = 1024 * 1024;
+    for (uint32_t format : {37u, 43u, 145u}) { // RGBA8 UNORM, RGBA8 SRGB, BC7 UNORM
+        ktxTextureCreateInfo ci{};
+        ci.vkFormat = format;
+        ci.baseWidth = ci.baseHeight = 4096;
+        ci.baseDepth = 1;
+        ci.numDimensions = 2;
+        ci.numLevels = 13;
+        ci.numFaces = 1;
+        ci.numLayers = 2;
+        ci.isArray = KTX_TRUE;
+        ktxTexture2* texture = nullptr;
+        const auto result = ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_NO_STORAGE, &texture);
+        Check(result == KTX_SUCCESS && texture, "mip budget: create KTX layout");
+        if (!texture)
+            continue;
+        const auto tails = TextureStreamer::MipTails::FromKtx(*texture);
+        ktxTexture2_Destroy(texture);
+        const uint64_t top = (format == 145u ? 16 : 64) * mib * 2;
+        Check(tails.bytes[0] - tails.bytes[1] == top, "mip budget: native top level x layers");
+        Check(tails.bytes[12] == (format == 145u ? 32 : 8), "mip budget: minimum block");
+        Check(tails.Fit(1, 0, top - 1) == 1, "mip budget: no retry when one byte short");
+        Check(tails.Fit(1, 0, top) == 0, "mip budget: promote on exact fit");
+        Check(tails.Fit(13, 0, tails.bytes[2]) == 2, "mip budget: initial share fits tail");
+    }
 }
 
 void TestFutureView() {
@@ -182,6 +212,7 @@ void TestResolveFullMip() {
 
 int main() {
     TestResidentBytes();
+    TestNativeMipTails();
     TestAdmission();
     TestFutureView();
     TestWantedMipCoverage();
