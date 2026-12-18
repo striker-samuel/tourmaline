@@ -57,6 +57,7 @@ void PrintUsage(const char* prog) {
         << "  --bench_move flies forward at constant velocity (default 4 m/s) past warmup\n"
         << "  --bench_turn yaws at a constant rate (default 30 deg/s, negative = left) past "
            "warmup; stacks with --bench_move\n"
+        << "  --bench-passes emits retired GPU frame and pass timings as JSON lines after --bench\n"
         << "  --bench also pins fixed manual exposure (no auto-exposure)\n"
         << "  --bench also forces vsync off (uncapped immediate present; --present wins)\n"
         << "  --geometry-budget-mb N sizes all three static mesh buffers (default 1536 MiB)\n"
@@ -191,6 +192,8 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             opts.withoutCsv = argv[++i];
         } else if (std::strncmp(a, "--without=", 10) == 0) {
             opts.withoutCsv = a + 10;
+        } else if (std::strcmp(a, "--bench-passes") == 0) {
+            opts.benchPasses = true;
         } else if (std::strcmp(a, "--bench") == 0 && i + 1 < argc) {
             const char* v = argv[++i];
             long long n = 0;
@@ -432,6 +435,11 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             exitCode = EXIT_FAILURE;
             return false;
         }
+    }
+    if (opts.benchPasses && opts.benchFrames <= 0) {
+        std::cerr << "--bench-passes requires --bench <frames>.\n";
+        exitCode = EXIT_FAILURE;
+        return false;
     }
     if (opts.snapshotCodeId.size() > 256) {
         std::cerr << "--snapshot-code-id exceeds 256 characters.\n";

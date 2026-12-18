@@ -80,6 +80,7 @@ struct ViewerOptions {
     std::string withCsv;
     std::string withoutCsv;
     int benchFrames = 0;
+    bool benchPasses = false;
     float benchMoveSpeed = 0.0f;
     float benchTurnRate = 0.0f; // --bench_turn <deg/s>: yaw during measured frames
     // --mem-* CLI memory-budget overrides (alloc_config.h's MemCliOverrides;

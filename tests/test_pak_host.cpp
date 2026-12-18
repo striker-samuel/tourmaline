@@ -230,6 +230,13 @@ void TestCliParse() {
     Check(ParseOk({"App", "--project=demo.tapp", "--content-dir=store"}, opts) &&
               opts.contentDir == "store",
           "cli.content-dir.manifest");
+    int benchExit = 0;
+    Check(ParseOk({"App", "--pak=x.pak", "--bench-passes", "--bench=12"}, opts) &&
+              opts.benchPasses && opts.benchFrames == 12,
+          "cli.bench-pass-profile");
+    Check(ParseFails({"App", "--pak=x.pak", "--bench-passes"}, benchExit) &&
+              benchExit == EXIT_FAILURE,
+          "cli.bench-pass-profile.requires-budget");
     int dirExit = 0;
     Check(ParseFails({"App", "--pak=x.pak", "--content-dir"}, dirExit) && dirExit == EXIT_FAILURE &&
               ParseFails({"App", "--content-dir=", "--pak=x.pak"}, dirExit) &&

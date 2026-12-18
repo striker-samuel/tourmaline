@@ -43,6 +43,23 @@ python tools/perf_harness.py list
 python tools/perf_harness.py bench --scenario bistro-ssr-stress --exe out/build/x64-Release/Benchmark.exe --repeat 5 --output out/perf/bistro
 ```
 
+### GPU pass breakdown
+
+Add `--bench-passes` to an App or Benchmark run with a positive `--bench`
+budget. Through the Python harness use `--app-arg=--bench-passes`. Read the
+`[gpu-passes]` JSON lines in each measured run's log after shutdown.
+`frame` is the one-based measured submission index. `gpu_ms` is the GPU
+frame duration. `passes` lists `[name, milliseconds]` pairs in execution order.
+Keep duplicate names when summing work across cascades and mip levels.
+A null duration means the timestamp pair was unavailable.
+
+The recorder buffers samples in memory until shutdown and uses the existing
+Vulkan timestamp queries. It skips warmup and leaves the last submissions in
+flight. Check `[gpu-pass-coverage]` for the number of retired samples.
+Passes on different queues can overlap. Compare whole-frame GPU time and
+`Main` against a matched baseline to include work done inside the lit shader.
+Use the separate `[perf] loop` distribution for end-to-end frame pacing.
+
 **The bundled `bistro-ssr-stress` entry needs a separately cooked `content/paks/bistro.pak` next to the benchmark executable.** It is not provided by the Sponza demo release. In the App viewer, load your cooked scene, select a costly view, press **TAB**, enable UI cursor with **I** if necessary, select the **Benchmarks** tab, enter a label, subsystem and optional notes, and click **Export for benchmark**. The UI derives a stable slug from the label (adding `-2`, `-3`, … to avoid collisions) and appends to tracked `benchmarks/scenarios.json`; it does not let you type an arbitrary ID. Review and commit the catalog entry.
 
 The exporter records the cooked launch identity (`--pak` or `--project`, optionally `--scene` / `--scene-index`), camera position/direction, supported `TOURMALINE_*` renderer values, optional viewer host flags, `--with=<csv>` and `--without=<csv>` pass-graph selections, and a measured-frame budget (120 by default). The exported pass list consolidates each direction into **one** argument because the CLI retains only the last occurrence of each option. It includes SSR, SSGI, volumetric fog, contact shadows, terrain, filtering, and postprocessing where matching startup controls exist; advanced live-only sliders are **not** replayed. Benchmark runs force auto exposure off. Check the JSON for missing settings before treating two exports as equivalent. See the [scenario catalog guide](../benchmarks/README.md) for schema details and source-controlled review practices.

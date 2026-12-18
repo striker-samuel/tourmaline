@@ -49,6 +49,60 @@
 namespace app {
 namespace {
 
+// Acquire retires the previous submission in this flight slot. Remember its
+// measured frame number, so neither warmup nor a repeated last-frame value
+// substitutes for the tail still in flight. No extra queries or GPU waits.
+class BenchPassRecorder final : public tour::IAppElement {
+  public:
+    explicit BenchPassRecorder(tour::App& host) : m_host(host) {}
+    const char* ElementName() const override {
+        return "BenchPassRecorder";
+    }
+    void onResize(smvk::Extent2D) override {
+        m_submitted.clear();
+    }
+    void onRender(tour::ElementFrame& frame) override {
+        if (!m_host.BenchMeasuring())
+            return;
+        auto& swap = *frame.fb->swapchain;
+        const size_t slot = frame.fb->frameIndex;
+        if (slot >= m_submitted.size())
+            m_submitted.resize(slot + 1);
+        if (m_submitted[slot] && swap.HasGpuTiming()) {
+            auto passes = swap.GetGpuPassTimings();
+            if (!passes.empty())
+                m_frames.push_back({m_submitted[slot], swap.GetGpuFrameMs(), std::move(passes)});
+        }
+        m_submitted[slot] = ++m_measured;
+    }
+    void onDetach() override {
+        // Keep formatting and stdout traffic outside the benchmark window.
+        // Preserve repeated names (e.g. cascades), missing data and pass order.
+        for (const auto& frame : m_frames) {
+            auto passes = tour::Json::array();
+            for (const auto& p : frame.passes)
+                passes.push_back(
+                    {p.name, p.valid ? tour::Json(p.milliseconds) : tour::Json(nullptr)});
+            const tour::Json row{
+                {"frame", frame.number}, {"gpu_ms", frame.gpuMs}, {"passes", std::move(passes)}};
+            std::printf("[gpu-passes] %s\n", row.dump().c_str());
+        }
+        std::printf(
+            "[gpu-pass-coverage] %zu/%u measured frames retired\n", m_frames.size(), m_measured);
+    }
+
+  private:
+    struct Sample {
+        uint32_t number;
+        double gpuMs;
+        std::vector<smvk::GpuPassTiming> passes;
+    };
+    tour::App& m_host;
+    uint32_t m_measured = 0;
+    std::vector<uint32_t> m_submitted;
+    std::vector<Sample> m_frames;
+};
+
 // App-only window title stats, like the grass demo. Use wall-clock frame
 // deltas (not benchmark/replay simulation deltas) and refresh periodically
 // rather than doing an OS title update on every frame.
@@ -1101,6 +1155,8 @@ int RunPakApp(PakAppConfig cfg) {
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
         element.reset();
+        if (cfg.cli.benchPasses)
+            app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.
         auto fixtureUi = std::make_shared<app::RuntimeProcedurals>(app, renderer, worldHandle);
         renderer.SetExtraUi(
