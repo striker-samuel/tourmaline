@@ -271,6 +271,9 @@ struct RunConfig {
     std::optional<std::string> debugView;
     float hitchLogMs = 0.0f;  // 0 = off
     bool leanStartup = false; // Pak host skips Streamline and disk pipeline cache I/O
+    // Windowed benchmark output in pixels. Zero leaves the host size alone.
+    uint32_t benchWidth = 0;
+    uint32_t benchHeight = 0;
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool materialCensus = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)

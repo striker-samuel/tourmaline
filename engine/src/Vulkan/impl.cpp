@@ -13078,8 +13078,10 @@ bool tour::App::InitializePlatform() {
             // opened gamepad handles (destroyed before SDL_Quit).
             m_sdlInput = std::make_unique<smvk::SdlInputBackend>();
 
-            int width_ = smvk::limits::WindowDefaultWidth;
-            int height_ = smvk::limits::WindowDefaultHeight;
+            const bool sizedBench =
+                frameBudget_ > 0 && !fullscreenRequested_ && benchWidth_ && benchHeight_;
+            const int width_ = int(sizedBench ? benchWidth_ : smvk::limits::WindowDefaultWidth);
+            const int height_ = int(sizedBench ? benchHeight_ : smvk::limits::WindowDefaultHeight);
             // --fullscreen: exclusive fullscreen on the primary display (the passed
             // size is ignored; SDL sizes the window to the display's current mode).
             // Otherwise the default resizable window.
@@ -13102,6 +13104,14 @@ bool tour::App::InitializePlatform() {
             if (!window) {
                 std::cerr << "Failed to create SDL3 window: " << SDL_GetError() << "\n";
                 return false;
+            }
+            if (sizedBench) {
+                int w = 0, h = 0;
+                if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w != width_ || h != height_) {
+                    std::cerr << "[bench] requested " << width_ << "x" << height_
+                              << " but SDL provided " << w << "x" << h << " pixels\n";
+                    return false;
+                }
             }
             SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
             // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes

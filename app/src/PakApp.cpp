@@ -984,6 +984,7 @@ int RunPakApp(PakAppConfig cfg) {
         int benchFrames = cfg.cli.benchFrames;
         app.SetHitchLogMs(cfg.run.hitchLogMs);
         app.SetBenchmarkHidden(cfg.run.benchHidden);
+        app.SetBenchmarkOutput(cfg.run.benchWidth, cfg.run.benchHeight);
         if (leanStartup) {
             app.SetDiskPipelineCacheEnabled(false);
             std::cerr << "[PipelineCache] lean startup, memory only\n";

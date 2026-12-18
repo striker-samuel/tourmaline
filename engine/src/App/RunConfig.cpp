@@ -766,6 +766,23 @@ RunConfig RunConfig::Parse() {
     if ((v = Get("TOURMALINE_HITCH_LOG")) != nullptr)
         c.hitchLogMs = ToFloat(v, 0.0f);
     c.leanStartup = ToInt(Get("TOURMALINE_LEAN"), 0) == 1;
+    if ((v = Get("TOURMALINE_BENCH_OUTPUT")) != nullptr) {
+        const char* end = v + std::strlen(v);
+        int width = 0, height = 0;
+        const auto w = std::from_chars(v, end, width);
+        if (w.ec == std::errc{} && w.ptr != end && (*w.ptr == 'x' || *w.ptr == 'X')) {
+            const auto h = std::from_chars(w.ptr + 1, end, height);
+            if (h.ec == std::errc{} && h.ptr == end && width > 0 && height > 0) {
+                c.benchWidth = uint32_t(width);
+                c.benchHeight = uint32_t(height);
+            }
+        }
+        if (!c.benchWidth)
+            std::fprintf(
+                stderr,
+                "[RunConfig] TOURMALINE_BENCH_OUTPUT expects WIDTHxHEIGHT, ignoring '%s'\n",
+                v);
+    }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
@@ -956,6 +973,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " WIREFRAME=1");
     if (leanStartup)
         std::fprintf(stderr, " LEAN=1");
+    if (benchWidth)
+        std::fprintf(stderr, " BENCH_OUTPUT=%ux%u", benchWidth, benchHeight);
     if (benchHidden)
         std::fprintf(stderr, " BENCH_HIDDEN=1");
     if (hitchLogMs > 0)
@@ -1114,6 +1133,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_GI_EXPORT_SPECULAR",
         "TOURMALINE_HITCH_LOG",
         "TOURMALINE_LEAN",
+        "TOURMALINE_BENCH_OUTPUT",
         "TOURMALINE_BENCH_HIDDEN",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",

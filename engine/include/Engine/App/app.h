@@ -153,6 +153,11 @@ class App {
     void SetBenchmarkHidden(bool hidden) {
         benchHidden_ = hidden;
     }
+    // Applied only at window creation for a windowed benchmark.
+    void SetBenchmarkOutput(uint32_t width, uint32_t height) {
+        benchWidth_ = width;
+        benchHeight_ = height;
+    }
     // Set before graphics initialization. The in-memory cache stays enabled.
     void SetDiskPipelineCacheEnabled(bool enabled) {
         diskPipelineCacheEnabled_ = enabled;
@@ -337,6 +342,8 @@ class App {
     bool m_replayOsClose = false;
     bool windowShouldClose_ = false;
     bool relativeMouseMode_ = false;
+    uint32_t benchWidth_ = 0;
+    uint32_t benchHeight_ = 0;
     bool benchHidden_ = false;
     bool diskPipelineCacheEnabled_ = true;
     bool fullscreenRequested_ = false; // SDL_WINDOW_FULLSCREEN at window creation

@@ -200,6 +200,7 @@ int main() {
     // Defaults with a clean slate for the touched vars.
     const char* kTouched[] = {"TOURMALINE_AA",
                               "TOURMALINE_LEAN",
+                              "TOURMALINE_BENCH_OUTPUT",
                               "TOURMALINE_BENCH_HIDDEN",
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
@@ -229,6 +230,16 @@ int main() {
     SetVar("TOURMALINE_LEAN", "0");
     Check(!tour::RunConfig::Parse().leanStartup, "lean.zero");
     UnsetVar("TOURMALINE_LEAN");
+    Check(tour::RunConfig::Parse().benchWidth == 0, "bench.default-output");
+    SetVar("TOURMALINE_BENCH_OUTPUT", "3840x2160");
+    const auto output = tour::RunConfig::Parse();
+    Check(output.benchWidth == 3840 && output.benchHeight == 2160, "bench.4k-output");
+    for (const char* bad : {"-1x720", "1280x0", "800x", "1920x1080p", "99999999999x1"}) {
+        SetVar("TOURMALINE_BENCH_OUTPUT", bad);
+        const auto invalid = tour::RunConfig::Parse();
+        Check(invalid.benchWidth == 0 && invalid.benchHeight == 0, "bench.invalid-output");
+    }
+    UnsetVar("TOURMALINE_BENCH_OUTPUT");
     Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-default");
     SetVar("TOURMALINE_BENCH_HIDDEN", "1");
     Check(tour::RunConfig::Parse().benchHidden, "bench.hidden-opt-in");
