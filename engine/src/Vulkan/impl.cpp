@@ -5251,7 +5251,8 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
                                           size_t dataSize,
                                           const std::vector<VkBufferImageCopy>& regions,
                                           VkPipelineStageFlags2 dstStages,
-                                          VkAccessFlags2 dstAccess) {
+                                          VkAccessFlags2 dstAccess,
+                                          bool retarget) {
     if (!data || imageHandle.empty() || regions.empty())
         return;
     Image* img = m_rm->images_.get(imageHandle);
@@ -5354,7 +5355,15 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
     // batch) vs mapped write+flush vs command record/submit.
     const bool texTrace = std::getenv("TOURMALINE_TEXSTREAM_TRACE") != nullptr;
     const auto texT0 = std::chrono::steady_clock::now();
-    ThreadUploadState& ust = states_[CurrentPoolShard()];
+    // A replacement image starts from undefined layout. Large replacements
+    // can wrap the frame upload ring twice in one frame, forcing a GPU wait.
+    // Reuse this producer's existing bulk staging space when available. Both
+    // rings use the same transfer timeline and retirement tracking.
+    const auto shard = CurrentPoolShard();
+    auto& bulk = bulk_[shard];
+    const bool useBulk =
+        retarget && dataSize > ringCapacityPerThread_ / 2 && dataSize <= bulk.ring.capacity;
+    ThreadUploadState& ust = useBulk ? bulk : states_[shard];
     UploadShardActiveGuard shardGuard{ust.active};
     VkDeviceSize ringOff = allocFromRing(ust, dataSize, 16);
     const auto texT1 = std::chrono::steady_clock::now();
@@ -5550,14 +5559,15 @@ void smvk::UploadStreamer::uploadImageKtx(ImageHandle imageHandle,
         const auto texT3 = std::chrono::steady_clock::now();
         std::fprintf(stderr,
                      "[TexStream]   uploadKtx %ux%u mips %u (%.1f MB staged): ring %.1f "
-                     "write+flush %.1f record+submit %.1f ms\n",
+                     "write+flush %.1f record+submit %.1f ms%s\n",
                      img->extent.width,
                      img->extent.height,
                      img->mipLevels,
                      static_cast<double>(dataSize) / (1024.0 * 1024.0),
                      msd(texT1 - texT0).count(),
                      msd(texT2 - texT1).count(),
-                     msd(texT3 - texT2).count());
+                     msd(texT3 - texT2).count(),
+                     useBulk ? " (bulk)" : "");
         std::fflush(stderr);
     }
 }
@@ -8629,7 +8639,8 @@ void smvk::VulkanResourceManager::RetargetStreamingTexture(TextureHandle handle,
                                plan.dataSize,
                                plan.regions,
                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                               VK_ACCESS_2_SHADER_READ_BIT);
+                               VK_ACCESS_2_SHADER_READ_BIT,
+                               /*retarget=*/true);
     const auto texT3 = std::chrono::steady_clock::now();
     if (texTrace) {
         using msd = std::chrono::duration<double, std::milli>;

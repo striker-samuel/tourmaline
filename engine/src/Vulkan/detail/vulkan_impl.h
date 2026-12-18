@@ -597,7 +597,8 @@ struct UploadStreamer {
                         size_t dataSize,
                         const std::vector<VkBufferImageCopy>& regions,
                         VkPipelineStageFlags2 dstStages,
-                        VkAccessFlags2 dstAccess);
+                        VkAccessFlags2 dstAccess,
+                        bool retarget = false);
     // BATCHED partial copy into a PERSISTENT image: one packed blob
     // (`blob`/`blobBytes`) + a table of {bufferOffset, imageOffset,
     // extent} copies (VkBufferImageCopy2 already is that entry). The
