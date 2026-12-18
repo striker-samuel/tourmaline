@@ -227,6 +227,41 @@ works. Copy its `.geometry`, `.gltf.meta`, material, PNG and KTX2 sidecars
 together before the Cook and Pak steps. Check that the pak reports one
 material, one texture and 1,634 terrain entries.
 
+## Optional tree impostors for the detailed Bistro
+
+For a separate model with cheaper foliage, run the baker on the static
+Bistro glTF with its local binary buffers and KTX2 textures. Install
+NumPy, Pillow and KTX-Software (`ktx` and `toktx` on PATH). Choose a fresh
+destination outside the source model. The tool leaves the source untouched.
+
+```powershell
+$build = "out/build/x64-Release"
+$source = "path/to/bistro_static.gltf"
+$content = "out/perf/BistroTrees/content"
+$model = "$content/models/bistro_static"
+python tools/bistro_tree_impostors.py $source $model
+& "$build/Import.exe" "$model/bistro_static.gltf"
+& "$build/Cook.exe" $content models/bistro_static/bistro_static.geometry --lods on --meshlets on --lightmap off
+```
+
+For a terrain scene that references the detailed Bistro, copy its cooked
+shell into the same content root and pack the existing tour and terrain
+with a new output pak name. Keep the original pak for close views. The
+shell-only terrain flight does not reference these meshes.
+
+The alternate model replaces the Italian cypress and both linden leaf
+materials with alpha-tested slices along three axes. The baker assigns
+each triangle to one slice, fits a shallow surface to the branch depths
+and trims empty patches. Trunks, branches, ivy, hedges and transforms stay
+in place. The normal depth, shadow and motion passes draw the cards.
+The `--size` option sets pixels per slice, with 512 as the default. Each
+of the three resulting texture atlases is four tiles wide and high.
+
+This is a fixed asset choice. It does not switch at a camera distance.
+Leaf highlights, the gaps between branches and the outline can change
+up close. Compare against the original from a moving street camera as
+well as from above before using it for a new view.
+
 ## Run
 
 ```powershell
