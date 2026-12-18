@@ -646,7 +646,8 @@ struct UploadStreamer {
     bool hasPending() const {
         return states_[CurrentPoolShard()].hasPending;
     }
-    bool hasAnyPending() const noexcept;
+    // A null filter includes all uploads. Query only with producers quiescent, like flush().
+    bool hasAnyPending(VkBuffer destination = VK_NULL_HANDLE) const noexcept;
     // Newest transfer-batch timeline point across all shards. The
     // swapchain waits it before submitting G1/G2/main command buffers:
     // per spec, same-queue submissions only respect submission (begin)
@@ -724,6 +725,10 @@ struct UploadStreamer {
         // every pendingRanges is empty and m_deferredTasks is empty.
         // See alloc_config.h (single place to resize) and memory.h
         // (reset discipline).
+        // Destinations of the current recording, including same-family copies
+        // which need no pending ownership acquire.
+        ::tour::UploadInFlightVector<VkBuffer> pendingDestinations{
+            ::tour::LinearAllocatorSTL<VkBuffer>{&::tour::TransientAllocator()}};
         ::tour::UploadInFlightVector<VkBufferMemoryBarrier2> pendingBufferAcquires{
             ::tour::LinearAllocatorSTL<VkBufferMemoryBarrier2>{&::tour::TransientAllocator()}};
         ::tour::UploadInFlightVector<VkImageMemoryBarrier2> pendingImageAcquires{
@@ -840,7 +845,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // Queues task until all graphics work submitted so far has retired.
     // Runs it immediately if no graphics submit has ever been recorded
     // (GPU is idle by definition). Render thread only, like AddDeferredTask.
-    void DeferDestroy(std::packaged_task<void()>&& task);
+    void DeferDestroy(std::packaged_task<void()>&& task, VkBuffer retiringBuffer = VK_NULL_HANDLE);
     //
     // Transient-heap image support (the rendergraph's design-B
     // interval packing): create UNBOUND (no VmaAllocation - the object

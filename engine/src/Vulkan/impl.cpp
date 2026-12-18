@@ -4174,6 +4174,7 @@ void smvk::UploadStreamer::ensureCmd(ThreadUploadState& ust) {
     // the Submitter timeline counter takes a brief lock inside.
     ust.curHandle = m_transfer->acquire();
     ust.curCmd = m_transfer->GetCommandBuffer(ust.curHandle);
+    ust.pendingDestinations.clear();
     ust.hasPending = false;
 }
 void smvk::UploadStreamer::recordSubmittedRange(ThreadUploadState& ust) {
@@ -4286,14 +4287,16 @@ void smvk::UploadStreamer::submitState(ThreadUploadState& ust, bool waitOldestIf
     ust.hasPending = false;
     ust.stagedBytesSinceFlush = 0;
 }
-bool smvk::UploadStreamer::hasAnyPending() const noexcept {
-    for (const auto& ust : bulk_)
-        if (ust.hasPending)
-            return true;
-    for (const auto& ust : states_)
-        if (ust.hasPending)
-            return true;
-    return false;
+bool smvk::UploadStreamer::hasAnyPending(VkBuffer destination) const noexcept {
+    const auto pending = [destination](const ThreadUploadState& st) {
+        if (!st.hasPending)
+            return false;
+        const auto& buffers = st.pendingDestinations;
+        return destination == VK_NULL_HANDLE ||
+               std::find(buffers.begin(), buffers.end(), destination) != buffers.end();
+    };
+    return std::any_of(std::begin(bulk_), std::end(bulk_), pending) ||
+           std::any_of(std::begin(states_), std::end(states_), pending);
 }
 // Flush-contract producer guard (see ThreadUploadState::active): marks the
 // shard ACTIVE for the whole recording; the cross-shard drains assert
@@ -4380,6 +4383,8 @@ void smvk::UploadStreamer::finishBufferCopy(ThreadUploadState& st,
                                             VkDeviceSize bytes,
                                             VkPipelineStageFlags2 stages,
                                             VkAccessFlags2 access) {
+    if (st.pendingDestinations.empty() || st.pendingDestinations.back() != dst.vkBuffer)
+        st.pendingDestinations.push_back(dst.vkBuffer);
     constexpr auto transfer = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
     constexpr auto write = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     const uint32_t src = m_transfer->queueFamilyIndex();
@@ -9353,7 +9358,8 @@ VkDevice smvk::VulkanResourceManager::VkDeviceHandle() const {
     // stays file-internal; the retirement fuzzer is the sole consumer.
     return device_;
 }
-void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task) {
+void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task,
+                                               VkBuffer retiringBuffer) {
     // ---------------------------------------------------------------------------
     // RETIRE MARGIN: the retire point below is the last published GRAPHICS
     // timeline point + smvk::limits::MaxFramesInFlight. The swapchain's timeline signals
@@ -9383,18 +9389,16 @@ void smvk::VulkanResourceManager::DeferDestroy(std::packaged_task<void()>&& task
     // needs per-queue tracking at every submit site; take it only if the
     // retention ever shows up as a real cost.
     // ---------------------------------------------------------------------------
-    // Unflushed streamer batches still RECORD (transfer cmd) or hold
-    // pending acquire barriers referencing the resource being destroyed.
-    // They have no timeline point yet, so no retire point could cover
-    // them. Drain synchronously first; this only triggers when destroying
-    // with pending uploads (load / failure paths), never in steady state
-    // where uploads are flushed every frame.
-    if (m_streamer && m_streamer->hasAnyPending()) {
+    // An unsubmitted copy (including its pending acquire) has no timeline
+    // point. Drain it before retiring its destination. With a published
+    // graphics point the margin above already covers submitted work, so
+    // resizing a draw buffer need not wait for unrelated frame uploads.
+    // Keep the full drain for non-buffer resources and inline destruction.
+    const bool inlineDestroy =
+        m_lastGraphicsSemaphore == VK_NULL_HANDLE || m_lastGraphicsValue == 0;
+    if (m_streamer && m_streamer->hasAnyPending(inlineDestroy ? VK_NULL_HANDLE : retiringBuffer))
         m_streamer->waitAll();
-    }
-    // No graphics submit ever recorded -> after the streamer drain above
-    // nothing can be in flight.
-    if (m_lastGraphicsSemaphore == VK_NULL_HANDLE || m_lastGraphicsValue == 0) {
+    if (inlineDestroy) {
         task();
         return;
     }
@@ -10146,7 +10150,7 @@ void smvk::destroy(smvk::VulkanResourceManager* ctx, smvk::BufferHandle handle) 
     // Buffers are referenced by in-flight draws/indirect args; retire on the
     // graphics timeline instead of destroying under the GPU.
     std::packaged_task<void()> task([ctx, handle] { DestroyBufferNow(ctx, handle); });
-    ctx->DeferDestroy(std::move(task));
+    ctx->DeferDestroy(std::move(task), ctx->buffers_.get(handle)->vkBuffer);
 }
 // Target-heap claim release (the Holder deleter - see
 // ClaimTargetHeapRange's contract): drops the slot's live-user count; the

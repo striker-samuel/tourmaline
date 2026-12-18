@@ -353,6 +353,39 @@ int main() {
     // (a zero value would make DeferDestroy run everything inline).
     m.published = 1;
     vctx->NotifyGraphicsSubmit(gpuTimeline, m.published);
+    {
+        VkSemaphoreSignalInfo si{
+            VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, gpuTimeline, m.published};
+        if (vkSignalSemaphore(dev, &si) != VK_SUCCESS)
+            Fail("setup", 0, "publish", "initial signal failed");
+        m.signaled = m.published;
+
+        // Resizing an unrelated draw buffer must leave a pending copy batched.
+        // Destroying the actual destination must still submit and drain it.
+        constexpr uint32_t data = 42;
+        auto dst = rm.CreateBuffer(sizeof(data), smvk::BufferType_Storage, "fuzz upload");
+        auto other = rm.CreateBuffer(sizeof(data), smvk::BufferType_Storage, "fuzz unrelated");
+        if (dst.empty() || other.empty())
+            Fail("setup", 0, "retire", "buffer allocation failed");
+        const auto upload = rm.RequestBufferUpload(dst,
+                                                   &data,
+                                                   sizeof(data),
+                                                   smvk::PipelineStageBit_Compute,
+                                                   smvk::AccessFlags::ShaderRead);
+        if (!upload.accepted())
+            Fail("setup", 0, "retire", "buffer upload rejected");
+        other = {};
+        // Host-visible memory submits immediately and has no pending recording.
+        if (upload.status == smvk::UploadStatus::Recorded) {
+            if (rm.PollUpload(upload.ticket) != smvk::UploadStatus::Recorded)
+                Fail("batching", 0, "retire", "unrelated buffer drained a pending copy");
+            dst = {};
+            if (rm.PollUpload(upload.ticket) != smvk::UploadStatus::Completed)
+                Fail("lifetime", 0, "retire", "destination retired with outstanding copy");
+            g_checks += 2;
+        }
+        rm.WaitForUploads();
+    }
 
     const auto randVerts = [&]() { return uint32_t(1 + rng() % kMaxVerts); };
     // 0 indices = index-free mesh (the no-index-allocation path).
