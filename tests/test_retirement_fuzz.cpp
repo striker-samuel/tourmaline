@@ -579,9 +579,18 @@ int main() {
             ci.format = smvk::Format::RGBA8_UNorm;
             ci.usage = smvk::ImageUsage::Sampled;
             ci.name = "fuzz texture";
+            // Cubes share the descriptor pool, but can never back a masked
+            // material. Exercise allocation and retirement of both kinds.
+            ci.isCubemap = (iter & 1u) != 0;
+            ci.arrayLayers = ci.isCubemap ? 6u : 1u;
+            const auto before = rm.NonCubeTextureBindingRevision();
+            const auto allBefore = rm.TextureBindingRevision();
             auto holder = rm.CreateTexture(ci, nullptr);
             if (holder.empty())
                 Fail("texCreate", iter, op, "texture creation failed");
+            if (rm.TextureBindingRevision() == allBefore ||
+                (rm.NonCubeTextureBindingRevision() == before) != ci.isCubemap)
+                Fail("texCreate", iter, op, "incorrect texture binding revision");
             const uint32_t slot = rm.GetTextureBindlessIndex(holder);
             CheckNewSlot(slot, iter, op);
             m.texSlotsLive.push_back(slot);
@@ -592,7 +601,13 @@ int main() {
             op = "texDestroy";
             const size_t slot = size_t(rng() % m.textures.size());
             const uint32_t bindlessSlot = m.texSlotsLive[slot];
+            const bool cube = rm.IsCubemapTexture(m.textures[slot]);
+            const auto before = rm.NonCubeTextureBindingRevision();
+            const auto allBefore = rm.TextureBindingRevision();
             m.textures.erase(m.textures.begin() + slot);
+            if (rm.TextureBindingRevision() == allBefore ||
+                (rm.NonCubeTextureBindingRevision() == before) != cube)
+                Fail("texDestroy", iter, op, "incorrect texture binding revision");
             m.texSlotsLive.erase(m.texSlotsLive.begin() + slot);
             m.texSlotsRetiring.push_back({bindlessSlot, 1, retireKey()});
         } else if (kind < 92) {

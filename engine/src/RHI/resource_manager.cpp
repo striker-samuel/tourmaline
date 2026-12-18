@@ -37,6 +37,12 @@ bool DebugImageDumpArmed() {
 
 struct ResourceManager::Impl {
     std::atomic<uint64_t> textureBindingRevision{1};
+    std::atomic<uint64_t> nonCubeTextureBindingRevision{1};
+    void BindingChanged(bool cube) {
+        if (!cube)
+            nonCubeTextureBindingRevision.fetch_add(1, std::memory_order_release);
+        textureBindingRevision.fetch_add(1, std::memory_order_release);
+    }
     VulkanResourceManager vulkan;
     Impl(SDL_Window* w, bool useDiskPipelineCache)
         : vulkan({.useDiskPipelineCache = useDiskPipelineCache}, w) {}
@@ -91,7 +97,7 @@ Holder<TextureHandle> ResourceManager::CreateTexture(const ImageCreateInfo& ci, 
     auto h = impl_->vulkan.CreateTexture(ci, data);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->textureBindingRevision.fetch_add(1, std::memory_order_release);
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
@@ -100,7 +106,7 @@ Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
     auto h = impl_->vulkan.CreateTexture(texture, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->textureBindingRevision.fetch_add(1, std::memory_order_release);
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& texture,
@@ -112,7 +118,7 @@ Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& textu
         texture, firstMip, mipCount, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->textureBindingRevision.fetch_add(1, std::memory_order_release);
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
     return Holder<TextureHandle>{this, raw};
 }
 void ResourceManager::RetargetStreamingTexture(TextureHandle handle,
@@ -120,8 +126,9 @@ void ResourceManager::RetargetStreamingTexture(TextureHandle handle,
                                                uint32_t firstMip,
                                                uint32_t mipCount,
                                                const char* debugName) {
+    const bool wasCube = impl_->vulkan.IsCubemapTexture(handle);
     impl_->vulkan.RetargetStreamingTexture(handle, texture, firstMip, mipCount, debugName);
-    impl_->textureBindingRevision.fetch_add(1, std::memory_order_release);
+    impl_->BindingChanged(wasCube && impl_->vulkan.IsCubemapTexture(handle));
 }
 Holder<BindlessImageHandle> ResourceManager::CreateBindlessImage(ImageViewHandle viewHandle,
                                                                  ImageLayout readLayout) {
@@ -339,6 +346,9 @@ uint32_t ResourceManager::GetBindlessIndex(BindlessImageHandle handle) const {
 uint64_t ResourceManager::TextureBindingRevision() const noexcept {
     return impl_->textureBindingRevision.load(std::memory_order_acquire);
 }
+uint64_t ResourceManager::NonCubeTextureBindingRevision() const noexcept {
+    return impl_->nonCubeTextureBindingRevision.load(std::memory_order_acquire);
+}
 uint32_t ResourceManager::GetTextureBindlessIndex(TextureHandle handle) const {
     return impl_->vulkan.GetTextureBindlessIndex(handle);
 }
@@ -535,7 +545,8 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
         return false;
     // The build reads the static monoblocks, which may still be uploading.
     impl_->vulkan.WaitForUploads();
-    return impl_->vulkan.BuildRayTracingWorld(instances, allowTlasRefit, TextureBindingRevision());
+    return impl_->vulkan.BuildRayTracingWorld(
+        instances, allowTlasRefit, NonCubeTextureBindingRevision());
 }
 uint64_t ResourceManager::RayTracingMaterialAddress() const {
     return impl_->vulkan.RayTracingMaterialAddress();
@@ -583,8 +594,9 @@ void ResourceManager::DestroyBuffer(BufferHandle h) {
     destroy(&impl_->vulkan, h);
 }
 void ResourceManager::DestroyTexture(TextureHandle h) {
+    const bool cube = impl_->vulkan.IsCubemapTexture(h);
     destroy(&impl_->vulkan, h);
-    impl_->textureBindingRevision.fetch_add(1, std::memory_order_release);
+    impl_->BindingChanged(cube);
 }
 void ResourceManager::DestroyBindlessImage(BindlessImageHandle h) {
     destroy(&impl_->vulkan, h);

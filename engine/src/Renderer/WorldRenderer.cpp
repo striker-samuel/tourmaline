@@ -17106,7 +17106,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // transforms; topology revisions invalidate byte-identical candidates
         // when pages or bindings are replaced.
         const uint64_t topologyRevision = m_world->gpuSceneTopologyRevision;
-        const uint64_t textureRevision = m_context->TextureBindingRevision();
+        const uint64_t textureRevision = m_context->NonCubeTextureBindingRevision();
         const bool hasMasked = std::any_of(
             rtInstances.begin(), rtInstances.end(), [](const smvk::RayTracingInstance& inst) {
                 return inst.opacityMode == 1u;
