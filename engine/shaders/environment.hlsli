@@ -126,9 +126,15 @@ float4 DiffuseLevel(uint64_t grid, uint level, float3 p, float3 n, float3 eye, o
          + DiffuseNode(base, first+85u, n)*l;
 }
 
-float3 ProbeDiffuseOrSky(FrameUniforms frame, float3 p, float3 n, float3 sky)
+// Sparse SH9 has no visibility. Restrict it to remote heightfield draws.
+// Keep the close terrain, placement meshes, interior surfaces and water on
+// their regular lighting paths. Fade in over a broad band to avoid a ring.
+float3 DistantTerrainDiffuse(FrameUniforms frame, float3 p, float3 n, float3 sky)
 {
     if (frame.diffuseGrid == uint64_t(0) || frame.env.fogEndAndFlags.w <= 0.0f)
+        return sky;
+    const float distanceToEye = length(p - frame.cameraPos.xyz);
+    if (distanceToEye <= 256.0f)
         return sky;
     float nearWeight;
     float4 probe = DiffuseLevel(frame.diffuseGrid,0u,p,n,frame.cameraPos.xyz,nearWeight);
@@ -138,7 +144,8 @@ float3 ProbeDiffuseOrSky(FrameUniforms frame, float3 p, float3 n, float3 sky)
         float4 coarse = DiffuseLevel(frame.diffuseGrid,1u,p,n,frame.cameraPos.xyz,farWeight);
         probe = lerp(coarse * farWeight, probe, nearWeight);
     }
-    return max(probe.rgb,0.0f) + sky * (1.0f - saturate(probe.w));
+    const float3 field = max(probe.rgb, 0.0f) + sky * (1.0f - saturate(probe.w));
+    return lerp(sky, field, smoothstep(256.0f, 512.0f, distanceToEye));
 }
 
 // Box parallax correction for a probe capture (classic box projection):
@@ -868,5 +875,5 @@ float3 EnvSurfaceLighting(float3 position, float3 normal, FrameUniforms frame,
         fogHdr = lerp(fogHdr, localFog, weight);
         fogDensity = lerp(fogDensity, localDensity, weight);
     }
-    return ProbeDiffuseOrSky(frame, position, normal, sky);
+    return sky;
 }

@@ -36,5 +36,6 @@ float4 mainPS(VSOut IN) : SV_Target0 {
     float3 unusedFog;
     float unusedDensity;
     float3 sky = EnvSurfaceLighting(IN.worldPos, N, frame, unusedFog, unusedDensity);
+    sky = DistantTerrainDiffuse(frame, IN.worldPos, N, sky);
     return float4(SanitizeHdr(albedo * (sunE / 3.14159265 + sky)), 1);
 }

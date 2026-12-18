@@ -20,6 +20,11 @@ int main() {
     assert(CalculateSizes(grid, 128u << 20, sizes));
     grid.hysteresis = 1.0f;
     assert(CalculateSizes(grid, 128u << 20, sizes));
+    grid.bounces = 6;
+    assert(CalculateSizes(grid, 128u << 20, sizes));
+    grid.bounces = 7;
+    assert(!CalculateSizes(grid, 128u << 20, sizes));
+    grid.bounces = 0;
     grid.hysteresis = 1.1f;
     assert(!CalculateSizes(grid, 128u << 20, sizes));
 

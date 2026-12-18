@@ -262,8 +262,8 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 // single GI contribution for bisection. The ambient is the only thing
 // this drives; the visible sky dome (K) and the direct sun / cascaded
 // shadows are unaffected (Off = direct light only).
-//   All:        baked lighting with SH9 and sky for uncovered pixels.
-//               SH9 scenes also blend in a near DDGI field by default.
+//   All:        baked lighting and sky for uncovered pixels.
+//               Probe scenes use near DDGI. SH9 is for distant terrain.
 //   Lightmaps:  baked 2D SG lightmaps ONLY (static draws)
 //   Probes:     baked 3D probes ONLY (regular grids + octree volume —
 //               the palette view splits grid vs volume per pixel)
@@ -4021,6 +4021,7 @@ class WorldRenderer : public IRenderer {
     };
     std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
     std::unique_ptr<worldchannels::DiffuseProbeGrid> m_diffuseGrid;
+    bool m_hasDiffuseCaptures = false;
     bool m_solarProbes = false;
     gi::ProbePair CurrentSolarPair() const {
         return m_settings.TimeOfDay().blendProbes ? gi::SolarPair(m_clockLighting)
@@ -4520,12 +4521,14 @@ class WorldRenderer : public IRenderer {
                (!DebugVisualizationActive() || m_debugView == ViewMode::ContactShadows);
     }
     // The TLAS, tracing passes and lit bindings share the same selection.
-    // Automatic GI only opts into live tracing for scenes with an SH9 field.
+    // Capture data opts a scene into near GI independently of terrain SH9.
+    bool HasNearGiSource() const {
+        return m_hasDiffuseCaptures || m_ddgiBakedPagesLoaded;
+    }
     bool BakedDdgiAvailable() const;
     bool NearDdgiRequested() const {
-        return m_ambientMode == AmbientMode::All && m_diffuseGrid &&
-               m_settings.DiffuseProbesEnabled() && m_settings.NearDdgiEnabled() &&
-               m_headlessPins.ddgi != OnOffPin::Off;
+        return m_ambientMode == AmbientMode::All && HasNearGiSource() &&
+               m_settings.NearDdgiEnabled() && m_headlessPins.ddgi != OnOffPin::Off;
     }
     bool DdgiRequested() const {
         return m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
@@ -5455,7 +5458,7 @@ class WorldRenderer : public IRenderer {
     bool m_rayTracedSunShadowsEnabled = false;
     bool m_opacityMicromapsEnabled = true;
     // ---- DDGI runtime state (the mode switch + update bookkeeping).
-    // All adds near DDGI to SH9. Ddgi requests both cascades. Dynamic probes replace
+    // All adds near DDGI in probe scenes. Ddgi requests both cascades. Dynamic probes replace
     // the resident baked far field where valid, never add to it.
     // m_ddgiWriteSlot ping-pongs the history buffers, m_ddgiUpdateIndex
     // rotates the ray set, m_ddgiReset clears history on the first frame
@@ -5464,8 +5467,8 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::ddgi::VolumeDesc> m_ddgiVolumeDescs;
     float m_ddgiStrength = 1.0f; // blend strength (0 = baked/sky, 1 = full DDGI)
     // Live-tunable quality/control knobs (UI sliders/checkboxes, env-seeded):
-    // E_indirect feedback scale, direct-sun scale, trace-all, temporal blend.
-    float m_ddgiIndirectScale = 0.5f;
+    // Secondary path scale, direct-sun scale, trace-all, temporal blend.
+    float m_ddgiIndirectScale = 1.0f;
     float m_ddgiSunScale = 1.0f;
     bool m_ddgiTraceAll = false;
     float m_ddgiHysteresis =

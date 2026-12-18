@@ -64,6 +64,21 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        Check(settings.SetDdgiShadowLift(0.f) && !settings.SetDdgiShadowLift(NAN) &&
+                  !settings.SetDdgiShadowLift(1.1f) && settings.DdgiShadowLift() == 0.f,
+              "settings.ddgi-linear");
+        SetVar("TOURMALINE_DDGI_SHADOW_LIFT", "0.5");
+        Check(tour::RunConfig::Parse().ddgiShadowLift == 0.5f, "settings.ddgi-shadow-lift");
+        SetVar("TOURMALINE_DDGI_SHADOW_LIFT", "0.5x");
+        Check(!tour::RunConfig::Parse().ddgiShadowLift, "settings.ddgi-bad-lift");
+        UnsetVar("TOURMALINE_DDGI_SHADOW_LIFT");
+        SetVar("TOURMALINE_DDGI_BOUNCES", "0");
+        Check(tour::RunConfig::Parse().ddgiBounces == 0, "settings.ddgi-no-secondary");
+        SetVar("TOURMALINE_DDGI_BOUNCES", "6");
+        Check(tour::RunConfig::Parse().ddgiBounces == 6, "settings.ddgi-bounce-limit");
+        SetVar("TOURMALINE_DDGI_BOUNCES", "7");
+        Check(tour::RunConfig::Parse().ddgiBounces == 3, "settings.ddgi-bad-bounce-count");
+        UnsetVar("TOURMALINE_DDGI_BOUNCES");
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");

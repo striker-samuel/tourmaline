@@ -2,19 +2,17 @@
 
 ## Runtime
 
-Automatic GI adds one camera-following DDGI grid to scenes with an enabled
-SH9 field. The default 16 × 8 × 16 grid has 1.5 m spacing. Its contribution
-fades out by about 10 m horizontally or 4 m vertically. Opaque and masked
-default-lit meshes use live irradiance where valid, then matching baked
-pages wherever live lighting fades or has no history. Baked visibility
-keeps covered interiors shaded even beyond the live grid. Where neither
-field covers the surface, the material keeps its existing lightmap,
-volume lighting, SH9 or sky. Scenes without SH9 keep their
-previous lighting selection.
+Automatic GI adds one camera-following DDGI grid in scenes with diffuse
+captures or matching DDGI pages. The default 16 × 8 × 16 grid has 1.5 m
+spacing. Its contribution fades out by about 10 m horizontally or 4 m
+vertically. Opaque and masked default-lit meshes use live irradiance
+where valid, then matching pages wherever live lighting fades or has
+no history. Missing coverage keeps the existing lightmap, volume or sky.
+Only distant heightfield draws sample SH9.
 
 | `TOURMALINE_DDGI` | Behavior |
 | --- | --- |
-| Unset | Automatic GI uses the near grid in SH9 scenes. |
+| Unset | Automatic GI uses the near grid in probe scenes. |
 | `0` | Disable the automatic DDGI layer for a comparison. |
 | `1` | Select full DDGI with fine and coarse cascades and baked pages at distance. |
 | `baked` | Skip DDGI tracing and use matching pages throughout their coverage. |
@@ -28,6 +26,33 @@ The strength slider blends the existing diffuse ambient with the combined
 page and live field. Zero preserves the original ambient on both device
 paths. Raw irradiance and cascade debug views show coverage independently
 of strength, including on devices that can only sample published pages.
+
+## Bounce lighting and comparisons
+
+Live and baked DDGI use the same path tracer. The first ray supplies
+directional visibility and probe classification. At a front face the
+tracer adds emission and shadow-tested sun. It then samples a cosine
+hemisphere direction and carries the diffuse reflectance to the next hit.
+Misses see the sky. Each segment has a 60 m limit and may cross grid
+and page boundaries. The previous probe grid supplies relocation history
+for incremental updates only.
+
+- `TOURMALINE_DDGI_BOUNCES` sets the number of secondary segments from
+  0 through 6, default 3. Zero keeps primary sky, emission and direct sun
+  at the first hit. `TOURMALINE_DDGI_INDIRECT` scales the secondary
+  contribution once from 0 to 1, default 1. Both affect the fingerprint.
+  Rebake earlier transport versions, including solar sets.
+- `TOURMALINE_DDGI_SHADOW_LIFT` or the **DDGI shadow lift** slider adjusts
+  the final diffuse response from 0 to 1. Zero preserves linear lighting.
+  The default is 0.65. Below 10% of open-sky irradiance the control blends
+  toward a square-root response, capped at 16× gain. It preserves black,
+  direct lighting and the stored irradiance. No rebake is needed.
+- For a comparison pin exposure, clock, camera and seed. Use
+  `TOURMALINE_DDGI=baked` on the staged pak and `TOURMALINE_DDGI=1` on
+  the original package without pages. Use `TOURMALINE_DEBUGVIEW=ddgi`
+  for irradiance before shadow lift. Live DDGI uses two adaptive grids
+  in this explicit mode. The coarse cascade can span an entire archway,
+  so check `ddgi_cascades` before interpreting a brighter patch as a bounce.
 
 ## Editor and scheduling
 
@@ -139,8 +164,8 @@ requires an explicit rebake.
 
 ## Open work
 
-- Neighboring pages trace shared border probes independently. Check seams
-  and cross-page feedback before relying on continuity.
+- Neighboring pages trace shared border probes independently. Check shared
+  borders when changing ray sampling or relocation.
 - Measure frame time during readback, convergence, page lookup cost and
   GPU memory use. See [validation](ddgi_correctness_validation.md).
 

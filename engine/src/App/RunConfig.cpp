@@ -265,6 +265,25 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_SSGI (want 1|on|0|off): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DDGI_SHADOW_LIFT")) != nullptr) {
+        const auto text = Trimmed(v);
+        float lift = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, lift);
+        if (result.ec == std::errc{} && result.ptr == end && std::isfinite(lift) && lift >= 0.f &&
+            lift <= 1.f)
+            c.ddgiShadowLift = lift;
+        else
+            std::fprintf(
+                stderr, "[RunConfig] bad TOURMALINE_DDGI_SHADOW_LIFT (want 0..1): %s\n", v);
+    }
+    if ((v = Get("TOURMALINE_DDGI_BOUNCES")) != nullptr) {
+        const auto count = Trimmed(v);
+        if (count.size() == 1 && count[0] >= '0' && count[0] <= '6')
+            c.ddgiBounces = uint32_t(count[0] - '0');
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_BOUNCES (want 0..6): %s\n", v);
+    }
     if ((v = Get("TOURMALINE_DDGI_BAKE_SOLAR")) != nullptr)
         c.ddgiSolarBakeDir = Trimmed(v);
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
@@ -917,6 +936,10 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
+    if (ddgiShadowLift)
+        std::fprintf(stderr, " DDGI_SHADOW_LIFT=%g", *ddgiShadowLift);
+    if (ddgiBounces != 3)
+        std::fprintf(stderr, " DDGI_BOUNCES=%u", ddgiBounces);
     if (ddgiBakedOnly)
         std::fprintf(stderr, " DDGI=baked");
     else if (ddgi)
@@ -1050,6 +1073,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_SSR",
         "TOURMALINE_SSGI",
         "TOURMALINE_DDGI",
+        "TOURMALINE_DDGI_SHADOW_LIFT",
+        "TOURMALINE_DDGI_BOUNCES",
         "TOURMALINE_DDGI_INDIRECT",
         "TOURMALINE_DDGI_SUN",
         "TOURMALINE_DDGI_TRACE_ALL",

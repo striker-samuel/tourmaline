@@ -61,6 +61,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     float3 fogHdr;
     float fogDensity;
     float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
+    skyE = DistantTerrainDiffuse(frame, IN.worldPos, N, skyE);
     float3 color = albedo * (sunE / PI + skyE);
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);

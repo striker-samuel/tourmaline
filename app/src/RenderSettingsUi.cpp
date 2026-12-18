@@ -278,11 +278,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             giSrc = i;
                     if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, 8))
                         m_ambientMode = kGiSourceModes[giSrc];
-                    if (m_ambientMode == AmbientMode::All && m_diffuseGrid &&
-                        m_settings.DiffuseProbesEnabled() && !m_headlessPins.ddgi.has_value() &&
-                        !m_headlessPins.ddgiBakedOnly) {
+                    if (m_ambientMode == AmbientMode::All && HasNearGiSource() &&
+                        !m_headlessPins.ddgi.has_value() && !m_headlessPins.ddgiBakedOnly) {
                         bool nearEnabled = m_settings.NearDdgiEnabled();
-                        if (ImGui::Checkbox("Near DDGI over SH9", &nearEnabled))
+                        if (ImGui::Checkbox("Near DDGI", &nearEnabled))
                             m_settings.SetNearDdgiEnabled(nearEnabled);
                     }
                     if (DdgiRequested()) {
@@ -291,8 +290,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                                                      : "No matching DDGI pages");
                         else if (NearDdgiRequested())
                             ImGui::TextDisabled(BakedDdgiAvailable()
-                                                    ? "Live DDGI blends into baked DDGI, then SH9"
-                                                    : "Near DDGI blends into distant SH9");
+                                                    ? "Live DDGI blends into baked DDGI"
+                                                    : "Near DDGI blends into baked GI or sky");
                         else
                             ImGui::TextDisabled("Far cascade blends into baked probes or sky");
                         if (m_giVolumesLoaded)
@@ -304,12 +303,18 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip(
                                 "Blend toward the DDGI diffuse ambient (0 = baked/sky fallback, "
                                 "1 = full DDGI).");
+                        float lift = m_settings.DdgiShadowLift();
+                        if (ImGui::SliderFloat("DDGI shadow lift", &lift, 0.0f, 1.0f))
+                            m_settings.SetDdgiShadowLift(lift);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("Lift dim indirect diffuse lighting. Zero preserves "
+                                              "linear irradiance.");
                         ImGui::BeginDisabled(!LiveDdgiRequested() ||
                                              !(m_context && m_context->SupportsRayQueries()));
                         ImGui::SliderFloat("DDGI indirect", &m_ddgiIndirectScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "E_indirect multi-bounce feedback (0 = off, single-bounce).");
+                                "Secondary diffuse paths (0 = primary hits and sky only).");
                         ImGui::SliderFloat("DDGI sun", &m_ddgiSunScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip("Direct-sun contribution (0 = off).");

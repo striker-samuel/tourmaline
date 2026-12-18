@@ -83,6 +83,8 @@ struct RunConfig {
     // Baked forces page sampling without building a TLAS for DDGI.
     std::optional<OnOffPin> ddgi;
     bool ddgiBakedOnly = false;
+    std::optional<float> ddgiShadowLift;
+    uint32_t ddgiBounces = 3;     // cosine-weighted rays after the primary hit
     std::string ddgiSolarBakeDir; // render all adaptive solar keys in one bake
     // bloomThreshold: 0..16000 pre-exposure HDR (unset = authored wins)
     std::optional<float> bloomThreshold;

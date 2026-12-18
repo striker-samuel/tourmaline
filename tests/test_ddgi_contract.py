@@ -90,8 +90,7 @@ class DdgiContractTests(unittest.TestCase):
     def test_history_offset_contract(self):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
         self.assertIn("DDGI_IRR_STRIDE = DDGI_IRR_BINS + 1", common)
-        for name in ("ddgi_sample.hlsli", "ddgi_trace_shared.hlsli",
-                     "ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
+        for name in ("ddgi_sample.hlsli", "ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
             source = (SHADERS / name).read_text(encoding="utf-8")
             self.assertIn("DdgiHistoryOffset(", source, name)
         for name in ("ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
@@ -146,15 +145,15 @@ class DdgiContractTests(unittest.TestCase):
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
         self.assertIn("float DdgiOuterWeight(", sample)
         self.assertIn("1.0f - smoothstep(", sample)
-        self.assertIn("ddgiParams.enabled != 0u || ddgiParams.bakedEnabled != 0u", lit)
-        self.assertIn("ddgiTarget = lerp(ddgiTarget, ddgiAmbient, dynamicWeight)", lit)
-        self.assertIn("ambient = lerp(ambient, ddgiTarget, strength)", lit)
+        self.assertIn("ddgiParams.enabled != 0u || ddgiParams.bakedPageCount != 0u", lit)
+        self.assertIn("lerp(page.irradiance, ddgi.irradiance, live)", lit)
+        self.assertIn("ambient = lerp(ambient, ddgiTarget, strength * coverage)", lit)
         self.assertNotIn("ambient = pageAmbient;", lit)
         debug = sample.split("DdgiCascadeDebug DdgiSampleCascades(", 1)[1]
         self.assertLess(debug.index("d.bakedW = baked.valid;"), debug.index("return d;"))
         # The baked pages are the far-cascade base the dynamic field fades into.
         self.assertIn("DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N)", lit)
-        self.assertIn("ddgiParams.bakedEnabled != 0u", lit)
+        self.assertIn("ddgiParams.bakedPageCount != 0u", lit)
 
     def test_solar_keys_share_visibility_and_keep_the_baked_layer_beyond_live_reach(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
@@ -165,14 +164,57 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("float bakedWeight;", common)
         self.assertIn("keys * stride, params.bakedWeight", sample)
         self.assertIn("lerp(value.rgb, other.rgb, keyWeight)", sample)
-        self.assertIn("ddgiParams.bakedEnabled != 0u && dynamicWeight < 1.0f", lit)
-        self.assertIn("ddgiTarget = pageAmbient;", lit)
+        self.assertIn("ddgiParams.bakedPageCount != 0u && dynamicWeight < 1.0f", lit)
+        self.assertIn("const float coverage = page.valid > 0.0f ? 1.0f : live;", lit)
         self.assertNotIn("bakedNearInvExtent", sample)
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         self.assertIn("CurrentSolarPair()", upload)
         self.assertIn("ddgiParams.bakedWeight = pair.weight;", upload)
         self.assertEqual(upload.count("UploadDataToBuffer("), 1)
         self.assertNotIn("ReadBakeBytes(", upload)
+
+    def test_ddgi_shadow_lift_is_after_interpolation_and_preserves_black(self):
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertLess(lit.index("lerp(page.irradiance, ddgi.irradiance, live)"),
+                        lit.index("E *= lerp(1.0f, gain, ddgiParams.shadowLift)"))
+        self.assertLess(lit.index("ddgiParams.debug == 3u"), lit.index("ddgiParams.shadowLift"))
+        def lift(x, amount):
+            gain = min(16, max(1, math.sqrt(100 / max(x, 1e-5))))
+            return x * (1 + (gain - 1) * amount)
+        for x in (0, 0.01, 0.2, 1, 10, 100, 200):
+            self.assertEqual(lift(x, 0), x)
+            self.assertTrue(x <= lift(x, 1) <= 16 * x)
+        self.assertEqual(lift(200, 1), 200)
+        values = [lift(i * .01, .65) for i in range(11000)]
+        self.assertEqual(values, sorted(values))
+
+    def test_diffuse_paths_can_leave_a_page(self):
+        trace = (SHADERS / "ddgi_trace.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("depth <= sp.bounces", trace)
+        self.assertNotIn("DdgiSampleEIndirect", trace)
+        self.assertIn("throughput * DdgiSkyRadiance(frame, ray.Direction)", trace)
+        self.assertIn("throughput *= saturate(diffuse)", trace)
+        self.assertIn("ray.Direction = DdgiCosineDirection", trace)
+        primary = trace.split("if (depth == 0u) {", 1)[1].split("}", 1)[0]
+        for field in ("result.distance =", "result.flags ="):
+            self.assertIn(field, primary)
+            self.assertEqual(trace.count(field), 1)
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        self.assertIn("AppendDdgiHashWord(config, m_headlessPins.ddgiBounces)", renderer)
+        self.assertEqual(renderer.count("grid.bounces = m_headlessPins.ddgiBounces"), 2)
+
+    def test_sh9_is_only_for_distant_heightfield_draws(self):
+        environment = (SHADERS / "environment.hlsli").read_text(encoding="utf-8")
+        self.assertIn("smoothstep(256.0f, 512.0f, distanceToEye)", environment)
+        self.assertLess(environment.index("distanceToEye <= 256.0f"),
+                        environment.index("float4 probe = DiffuseLevel"))
+        for name in ("terrain.frag.hlsl", "planar_terrain.frag.hlsl"):
+            self.assertIn("DistantTerrainDiffuse(", (SHADERS / name).read_text(encoding="utf-8"))
+        for name in ("default_lit_body.hlsli", "terrain_water.frag.hlsl",
+                     "placement_surface.frag.hlsl"):
+            shader = (SHADERS / name).read_text(encoding="utf-8")
+            self.assertNotIn("DistantTerrainDiffuse(", shader)
+            self.assertNotIn("ProbeDiffuseOrSky(", shader)
 
     def test_full_trace_blends_all_probes(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

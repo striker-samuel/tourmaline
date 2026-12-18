@@ -32,7 +32,9 @@ class DiffuseProbeGrid {
         if (!radii.empty()) {
             auto mid = radii.begin() + radii.size() / 2;
             std::nth_element(radii.begin(), mid, radii.end());
-            spacing_ = std::clamp(*mid * 0.5f, 0.5f, 64.f);
+            // Even the smallest automatic grid should reach remote terrain.
+            // Each outer cell spans four inner steps, with five cells to the edge.
+            spacing_ = std::clamp(*mid * 0.5f, 128.f, 4096.f);
         }
     }
 

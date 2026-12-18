@@ -111,6 +111,22 @@ void TestSolarDiffuseProbes() {
               field.QueryDiffuse({0, 0, 0}, scratch).size() == 1,
           "sh9.diffuse-only-does-not-consume-reflection-slots");
     auto grid = std::make_unique<DiffuseProbeGrid>(field);
+    Check(grid->Update(field, {0, 0, 0}, 0, rising, 0) && grid->Data().originStep[0].w >= 128.f &&
+              grid->Data().originStep[1].w >= 512.f,
+          "sh9.automatic-remote-terrain-coverage");
+    // A broad terrain capture at +20.48 km lands four outer cells east
+    // of the camera. It must not be smeared onto the central node.
+    auto distant = e;
+    distant.position = {20480, 0, 0};
+    distant.influenceRadius = 2560;
+    distant.DeriveSymmetricBox();
+    CubemapField terrainField({distant});
+    auto terrainGrid = std::make_unique<DiffuseProbeGrid>(terrainField);
+    constexpr int outerCenter = DiffuseProbeGrid::Count + 5 + 12 * (2 + 6 * 5);
+    Check(terrainGrid->Update(terrainField, {0, 0, 0}, 0, rising, 0) &&
+              terrainGrid->Data().samples[outerCenter].coverage == 0 &&
+              terrainGrid->Data().samples[outerCenter + 4].rgb[0][0] == 3.5f,
+          "sh9.terrain-twenty-kilometres");
     const auto sample = [&](glm::vec3 p, ProbePair pair) {
         const bool active = grid->Update(field, p, 1, pair, 0);
         const auto& center = grid->Data().samples[5 + 12 * (2 + 6 * 5)];

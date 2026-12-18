@@ -75,16 +75,17 @@ struct alignas(16) DdgiParams {
     // Baked DDGI pages (ddgi_bake_page.h): fixed world-space VolumeDesc[].
     // Both history slots point at the same snapshot, replaced only on
     // publication of a completed rebake. Sampled on non-RT
-    // devices (bakedEnabled=1 when the dynamic field can't run) and as the
+    // devices when the dynamic field cannot run and as the
     // far-field base. 0 = none loaded.
     uint64_t bakedPages = 0;     // 152 baked VolumeDesc[] BDA
     uint32_t bakedPageCount = 0; // 160 loaded baked pages
-    uint32_t bakedEnabled = 0;   // 164 1 = sample baked pages (non-RT fallback)
+    float shadowLift = 0;        // 164 display adjustment for dim diffuse GI
     uint32_t bakedKeys = 0;      // 168 packed key A (low byte), B (next byte)
     float bakedWeight = 0;       // 172 interpolation toward B in linear irradiance
 };
 static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152 &&
-              offsetof(DdgiParams, bakedKeys) == 168 && offsetof(DdgiParams, bakedWeight) == 172);
+              offsetof(DdgiParams, shadowLift) == 164 && offsetof(DdgiParams, bakedKeys) == 168 &&
+              offsetof(DdgiParams, bakedWeight) == 172);
 
 struct Grid {
     float origin[3] = {};
@@ -93,12 +94,13 @@ struct Grid {
     uint32_t rays = 128;
     float maxDistance = 20.0f;
     float hysteresis = 0.95f; // 1 keeps valid history, new probes still initialize
-    // Quality/control knobs (TOURMALINE_DDGI_*): E_indirect feedback scale,
+    // Quality/control knobs (TOURMALINE_DDGI_*): secondary path scale,
     // direct-sun scale, and trace-all (1 = re-trace every probe each frame,
     // disabling the rotating 1/4 subset).
-    float indirectScale = 0.5f;
+    float indirectScale = 1.0f;
     float sunScale = 1.0f;
     uint32_t traceAll = 0;
+    uint32_t bounces = 3;
     uint32_t relocate = 1; // 1 = run the TLAS probe relocation pass
 };
 
@@ -128,7 +130,7 @@ inline bool CalculateSizes(const Grid& g, size_t byteBudget, Sizes& out) {
     out = {};
     if (!std::isfinite(g.spacing) || g.spacing <= 0 || !std::isfinite(g.maxDistance) ||
         g.maxDistance <= 0.001f || g.maxDistance > 1.0e8f || !std::isfinite(g.hysteresis) ||
-        g.hysteresis < 0 || g.hysteresis > 1 || g.rays == 0 || g.rays > kMaxRays)
+        g.hysteresis < 0 || g.hysteresis > 1 || g.bounces > 6 || g.rays == 0 || g.rays > kMaxRays)
         return false;
     uint64_t count = 1;
     for (unsigned i = 0; i < 3; ++i) {
@@ -158,41 +160,34 @@ struct TracePush {
     uint32_t dimX = 0, dimY = 0, dimZ = 0, rays = 0;
     float maxDistance = 0;
     uint32_t updateIndex = 0;
-    // E_indirect feedback: the PREVIOUS-frame irradiance field + distance
-    // moments of THIS volume, sampled at surface hit points so the field
-    // gathers multi-bounce color (the lit shader's walk, read-only).
-    uint64_t oldIrr = 0, oldDistance = 0;
+    uint64_t oldIrr = 0; // relocation check on carried probes
     // Per-TLAS-instance compact material (albedo/emissive/metallic) for hit
     // lighting. Each 48-byte entry holds two float4s, geometry offsets
     // and padding. See RayMaterial in ddgi_common.hlsli.
     uint64_t rayMaterials = 0;
     // Per-probe relocation offset (float4, written by the TLAS relocation pass).
     uint64_t relocation = 0;
-    // Previous-frame grid origin (camera-following scroll): the OLD history
-    // was written at the old origin, so E_indirect sampling must map hit
-    // positions through the old grid, not the current one.
-    float oldOriginX = 0, oldOriginY = 0, oldOriginZ = 0;
     // Scroll delta (probe units) + reset flag: the trace SKIPS probes whose
     // history carried across the scroll (coord + delta still in [0, dims))
     // except the rotating subset, so only scrolled-in + a rotating 1/N of
     // carried probes are re-traced each frame (incremental tracing).
     int32_t deltaX = 0, deltaY = 0, deltaZ = 0;
     uint32_t reset = 0;
-    uint32_t pad_ = 0;
     // Static vertex-position + triangle-index monoblock BDAs for the hardware
     // RT hit-normal fetch (the same buffers the BLAS references).
     uint64_t positions = 0, indices = 0;
-    // Tuning knobs: E_indirect feedback scale, direct-sun scale, trace-all.
-    float indirectScale = 0.5f;
+    // Tuning knobs: secondary path scale, direct-sun scale, trace-all.
+    float indirectScale = 1.0f;
     float sunScale = 1.0f;
     uint32_t traceAll = 0;
-    uint32_t pad1 = 0;
+    uint32_t bounces = 3;
 };
 // Fixed choice per volume/dispatch, not a per-ray switch. Hardware RT is the
 // only backend (the SDF octree tracer was removed).
 enum class TraceBackend : uint8_t { HardwareRT };
 
-static_assert(sizeof(TracePush) == 152 && offsetof(TracePush, oldOriginX) == 88);
+static_assert(sizeof(TracePush) == 128 && offsetof(TracePush, positions) == 96 &&
+              offsetof(TracePush, bounces) == 124);
 
 struct BlendPush {
     uint64_t scratch = 0, oldIrr = 0, oldDistance = 0, newIrr = 0, newDistance = 0;
@@ -220,7 +215,7 @@ struct RelocatePush {
     uint32_t relocate = 1; // 1 = push buried probes into open space
 };
 static_assert(sizeof(RelocatePush) == 48 && offsetof(RelocatePush, maxDistance) == 40);
-static_assert(sizeof(TracePush) == 152 && offsetof(TracePush, maxDistance) == 48);
+static_assert(sizeof(TracePush) == 128 && offsetof(TracePush, maxDistance) == 48);
 static_assert(sizeof(BlendPush) == 104 && offsetof(BlendPush, deltaX) == 60 &&
               offsetof(BlendPush, relocation) == 88);
 

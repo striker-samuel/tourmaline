@@ -133,27 +133,31 @@ flight and interpolates four nodes per level. Grid cells outside the
 field fade back to the sky. Thin walls can still leak light because
 SH9 stores no depth.
 
-Default-lit meshes use SH9 where lightmaps and baked volumes leave a gap.
-Automatic GI blends in one camera-following DDGI grid at close range.
-The fine grid uses 1.5 m spacing and fades out by about 10 m horizontally.
-Inside a baked region the live grid fades into visibility-aware DDGI
-pages. SH9 takes over beyond coverage. A device without ray queries uses
+Only distant heightfield terrain and its planar reflection evaluate SH9.
+The shader skips the grid within 256 m of the eye and fades it in through
+512 m. Automatic cell spacing is half the median capture radius clamped
+to 128–4096 m. Even the smallest automatic outer grid extends about
+2.56 km horizontally. Coverage still needs captures with influence
+radii appropriate for that scale. Small interior probes cannot light
+a landscape by enlarging the grid.
+
+Automatic GI uses live DDGI at close range. Inside a baked region it
+fades into visibility-aware pages. Devices without ray queries can use
 the pages directly. Solar DDGI shares its elevation keys, morning and
 evening selection and interpolation weight with solar cubemaps and SH9.
-All DDGI keys stay resident. Fixed-light pages apply only at a matching
-stationary sun. See [baking and packaging](ddgi_interactive_baking.md#solar-ddgi).
-Terrain and placement surfaces use the SH9 field. Game code can
-disable it per view or adjust the reach.
+All DDGI keys stay resident. Fixed pages require a matching stationary sun.
+See [baking and comparisons](ddgi_interactive_baking.md).
 
 ```cpp
 auto& settings = context.renderSettings();
-settings.SetDiffuseProbesEnabled(true);
-settings.SetNearDdgiEnabled(true); // default in Automatic GI
-settings.SetDiffuseProbeSpacing(0.f); // automatic, half the median influence radius
+settings.SetDiffuseProbesEnabled(true); // distant terrain
+settings.SetDiffuseProbeSpacing(0.f);    // automatic
+settings.SetNearDdgiEnabled(true);       // automatic near mesh GI
+settings.SetDdgiShadowLift(0.f);         // linear reference
 ```
 
-Use `TOURMALINE_DDGI=0` to compare against SH9 alone. Setting
-`TOURMALINE_SH9=0` disables SH9 and its automatic near DDGI layer.
+`TOURMALINE_DDGI=0` disables automatic DDGI. `TOURMALINE_SH9=0`
+independently disables the distant terrain field.
 `TOURMALINE_CUBEMAP=0` disables the reflection contribution independently.
 
 ## Reflection world channel

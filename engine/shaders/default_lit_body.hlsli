@@ -1725,7 +1725,7 @@ float envVis = 1.0f;
     // ---------------------------------------------------------------
     if (giSource == 0u && !isBlendMat)
     {
-        ambient = lerp(legacyAmbient, kD * baseColor * ProbeDiffuseOrSky(frame, IN.worldPos, N, irradiance) * occlusion, iblOn) * giScale;
+        ambient = lerp(legacyAmbient, kD * baseColor * irradiance * occlusion, iblOn) * giScale;
     }
 
     // ---------------------------------------------------------------
@@ -1740,7 +1740,7 @@ float envVis = 1.0f;
     // point is outside every volume / no valid probe (sky fallback).
     // ---------------------------------------------------------------
     const DdgiParams ddgiParams = frame.ddgiParams.Get();
-    if (ddgiParams.enabled != 0u || ddgiParams.bakedEnabled != 0u)
+    if (ddgiParams.enabled != 0u || ddgiParams.bakedPageCount != 0u)
     {
         // With no live cascades the guarded samplers return zero coverage.
         // Apply strength once, after choosing the probe field at this pixel.
@@ -1757,8 +1757,8 @@ float envVis = 1.0f;
         const DdgiSampleResult ddgi = field.diffuse;
         const float dynamicWeight = outerWeight * ddgi.valid;
         // Visibility-aware pages own covered interiors beyond the fine grid.
-        // Fading directly to SH9 here would light enclosed arches as the camera recedes.
-        const bool needPage = ddgiParams.bakedEnabled != 0u && dynamicWeight < 1.0f;
+        // Keep the baked visibility as the camera recedes from an enclosed surface.
+        const bool needPage = ddgiParams.bakedPageCount != 0u && dynamicWeight < 1.0f;
         if (ddgiParams.debug == 1u)
         {
             OUT.outAoTerm = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1838,29 +1838,24 @@ float envVis = 1.0f;
         }
         if (!isBlendMat)
         {
-            float3 ddgiTarget = ambient;
-            // Far cascade: the baked pages (when present) are the base the
-            // dynamic field fades into at the coarse cascade's outer faces.
-            // Near the camera dynamicWeight -> 1 and the dynamic field wins;
-            // beyond the coarse cascade the baked-page field is the owner.
+            // Interpolate linear irradiance first so shadow lift is independent
+            // of the current mix of live probes, solar keys and baked pages.
+            DdgiSampleResult page = (DdgiSampleResult)0;
             if (needPage)
+                page = DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
+            const float live = ddgiParams.debug == 4u ? 0.0f : dynamicWeight;
+            const float coverage = page.valid > 0.0f ? 1.0f : live;
+            float3 E = page.valid > 0.0f ? lerp(page.irradiance, ddgi.irradiance, live)
+                                         : ddgi.irradiance;
+            // Color-preserving shadow compression below 10% of open sky.
+            // Zero energy stays black. Cap gain to limit noise in deep shade.
+            const float luma = dot(E, float3(0.2126f, 0.7152f, 0.0722f));
+            const float pivot = 0.1f * PI * max(0.0f, frame.env.ground.w);
+            const float gain = clamp(sqrt(pivot / max(luma, 1e-5f)), 1.0f, 16.0f);
+            E *= lerp(1.0f, gain, ddgiParams.shadowLift);
+            const float3 ddgiTarget = kD * baseColor * (E / PI) * occlusion;
+            if (live > 0.0f)
             {
-                const DdgiSampleResult page =
-                    DdgiSampleBakedPages(ddgiParams, IN.worldPos, geomN, N);
-                if (page.valid > 0.0f)
-                {
-                    const float3 pageAmbient = kD * baseColor * (page.irradiance / PI) * occlusion;
-                    ddgiTarget = pageAmbient;
-                }
-            }
-            // debug==4 (DdgiBakedOnly): force the baked field to be the SOLE
-            // owner — skip the dynamic blend entirely so the lit image shows
-            // exactly what the baked pages contribute, no dynamic field mixed in.
-            if (dynamicWeight > 0.0f && ddgiParams.debug != 4u)
-            {
-                const float3 ddgiAmbient = kD * baseColor * (ddgi.irradiance / PI) * occlusion;
-                ddgiTarget = lerp(ddgiTarget, ddgiAmbient, dynamicWeight);
-
                 // DDGI rough-specular fallback: an uncovered pixel (no cubemap
                 // probe) would mirror the UNOCCLUDED analytic sky — far too bright
                 // inside. Use the OCCLUDED DDGI field toward R as the rough-spec
@@ -1877,7 +1872,7 @@ float envVis = 1.0f;
                     ambientSpec = lerp(ambientSpec, ddgiSpecCol, strength * specWeight * roughW);
                 }
             }
-            ambient = lerp(ambient, ddgiTarget, strength);
+            ambient = lerp(ambient, ddgiTarget, strength * coverage);
         }
     }
 

@@ -1039,6 +1039,8 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_ssgiDiffuseEnabled = (*pins.ssgi == OnOffPin::On);
     // Explicit DDGI requests both cascades. All selects near DDGI once
     // the scene's SH9 field is known. The baked pin suppresses tracing.
+    if (pins.ddgiShadowLift)
+        m_settings.SetDdgiShadowLift(*pins.ddgiShadowLift);
     if (pins.ddgi.has_value() && *pins.ddgi == OnOffPin::On)
         m_ambientMode = AmbientMode::Ddgi;
     // Bloom tuning pins (threshold is pre-exposure HDR, same units as
@@ -3193,7 +3195,7 @@ bool WorldRenderer::onAttach() {
     LoadGiLightmaps();
     // DDGI quality/control knobs (live-tunable from the UI; env overrides the
     // defaults once at startup):
-    //   TOURMALINE_DDGI_INDIRECT   E_indirect feedback scale (0..1, default 0.5)
+    //   TOURMALINE_DDGI_INDIRECT   secondary path scale (0..1, default 1)
     //   TOURMALINE_DDGI_SUN        direct-sun scale (0..1, default 1.0)
     //   TOURMALINE_DDGI_TRACE_ALL  1 = re-trace every probe each frame
     //   TOURMALINE_DDGI_HYSTERESIS temporal blend (0..1, default 0.95)
@@ -3797,6 +3799,7 @@ void WorldRenderer::LoadCubemaps() {
     m_cubemapFailureCount = 0;
     m_cubemapField.reset();
     m_diffuseGrid.reset();
+    m_hasDiffuseCaptures = false;
     m_solarProbes = false;
     if (m_world && m_world->channels) {
         if (auto* channel = m_world->channels->Get<CubemapChannel>(CubemapChannel::Id))
@@ -3865,9 +3868,10 @@ void WorldRenderer::LoadCubemaps() {
             }
             m_solarProbes = std::any_of(
                 field->Rows().begin(), field->Rows().end(), [](const auto& r) { return r.solar; });
-            if (std::any_of(field->Rows().begin(), field->Rows().end(), [](const auto& r) {
-                    return !r.diffuse.empty();
-                }))
+            m_hasDiffuseCaptures = std::any_of(field->Rows().begin(),
+                                               field->Rows().end(),
+                                               [](const auto& r) { return !r.diffuse.empty(); });
+            if (m_hasDiffuseCaptures && m_world && m_world->terrainSource.hasTerrain)
                 m_diffuseGrid = std::make_unique<worldchannels::DiffuseProbeGrid>(*field);
             m_cubemapFailed.resize(field->Rows().size());
             m_cubemapResidents.reserve(smvk::kForwardPlusMaxProbes);
@@ -4566,7 +4570,8 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
 
     // Iteration budget controls convergence quality. A reader can consume
     // the same layout and transport settings at any convergence budget.
-    std::string config = "ddgi-transport-v2;"; // textured ray-hit materials
+    std::string config = "ddgi-transport-v3;"; // explicit diffuse paths
+    AppendDdgiHashWord(config, m_headlessPins.ddgiBounces);
     if (h.Solar()) {
         for (auto angle : gi::SolarElevations)
             AppendDdgiHashWord(config, std::bit_cast<uint32_t>(angle));
@@ -5002,6 +5007,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
     grid.rays = m_ddgiBakeRays;
     grid.maxDistance = m_ddgiBakeMaxDistance;
     grid.hysteresis = 0.95f;
+    grid.bounces = m_headlessPins.ddgiBounces;
     grid.indirectScale = m_ddgiIndirectScale;
     grid.sunScale = m_ddgiSunScale;
     grid.traceAll = 1;
@@ -6026,9 +6032,9 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
         }
         ddgiParams.bakedPages = m_ddgiBakedPageDescBda;
         ddgiParams.bakedPageCount = uint32_t(m_ddgiBakedPages.size());
-        ddgiParams.bakedEnabled = 1u;
     }
-    if (ddgiParams.enabled || ddgiParams.bakedEnabled) {
+    if (ddgiParams.enabled || ddgiParams.bakedPageCount) {
+        ddgiParams.shadowLift = m_settings.DdgiShadowLift();
         ddgiParams.strength = m_ddgiStrength;
         ddgiParams.debug = (m_debugView == ViewMode::DdgiIrradiance)        ? 1u
                            : (m_debugView == ViewMode::DdgiCascades)        ? 2u
@@ -6072,7 +6078,7 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
         float maxDistance;
     };
     const CascadeDef cascades[smvk::ddgi::kDdgiCascadeCount] = {
-        {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, 20.0f},
+        {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, 60.0f},
         {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, 60.0f},
     };
 
@@ -6089,6 +6095,7 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
         grid.rays = 128u;
         grid.maxDistance = cascades[c].maxDistance;
         grid.hysteresis = m_ddgiHysteresis;
+        grid.bounces = m_headlessPins.ddgiBounces;
         grid.indirectScale = m_ddgiIndirectScale;
         grid.sunScale = m_ddgiSunScale;
         grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
@@ -6127,7 +6134,7 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     if (count > 1)
         std::cerr << ", coarse spacing " << m_ddgiCoarseSpacing << " m";
     else
-        std::cerr << (BakedDdgiAvailable() ? ", baked DDGI then SH9" : ", SH9 far field");
+        std::cerr << (BakedDdgiAvailable() ? ", baked DDGI" : ", baked GI or sky beyond the grid");
     std::cerr << "\n";
 }
 
@@ -17290,7 +17297,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
     // uniforms. The frame pointer stays null outside coverage, even with no reflections.
-    if (m_diffuseGrid && m_settings.DiffuseProbesEnabled()) {
+    if (m_diffuseGrid && m_settings.DiffuseProbesEnabled() && m_passes.terrain &&
+        m_terrainEnabled && m_terrain.valid) {
         SMVK_PROFILE_STREAM("DiffuseProbeGrid");
         if (m_diffuseGrid->Update(*m_cubemapField,
                                   m_cameraPositioner.cameraPosition_,

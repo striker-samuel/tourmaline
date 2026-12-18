@@ -108,13 +108,7 @@ struct Volume {
                 history[0].distance.Create(ctx, rg, sizes.distance, "ddgi moments A") &&
                 history[1].irradiance.Create(ctx, rg, sizes.irradiance, "ddgi irradiance B") &&
                 history[1].distance.Create(ctx, rg, sizes.distance, "ddgi moments B")) {
-                // Zero the history: Vulkan buffer memory is UNINITIALIZED, and
-                // the trace pass's E_indirect feedback reads history[slot^1]
-                // on the FIRST frame (before any blend). The blend's reset only
-                // guards its own read; the trace would otherwise sample garbage
-                // and flash frame-to-frame. Zeroing makes the field read as
-                // invalid (irradiance .w == 0) + zero distance, so E_indirect
-                // contributes nothing until the first real blend lands.
+                // Keep both slots invalid until the first blend publishes them.
                 auto zero = [&](const Buffer& b, size_t bytes) {
                     const std::vector<uint8_t> zeros(bytes, 0);
                     ctx.UploadDataToBuffer(b.storage,
@@ -222,8 +216,7 @@ struct Volume {
     // bake reuses ONE working volume across pages instead of re-creating the
     // shader modules/pipelines/buffers per page). The grid shape must match
     // what Create allocated (same dims/rays/spacing -> same buffer sizes);
-    // only the origin changes. Zeroes the history so the new page's first
-    // iteration reads an empty E_indirect field, not the previous page's.
+    // Clear both history slots before reusing them on a new page or sun key.
     void ResetFor(const Grid& desc, ResourceManager& ctx) {
         if (!ready)
             return;
@@ -307,15 +300,8 @@ struct Volume {
             auto& pass = rg.AddComputePass("DDGITrace");
             Hint(pass, scratch, true);
             Hint(pass, relocation, false);
-            // E_indirect feedback: the trace reads the previous frame's field
-            // (and its distance moments) to gather multi-bounce color at hits.
+            // Incremental live traces check the previous relocation offset.
             Hint(pass, old.irradiance, false);
-            Hint(pass, old.distance, false);
-            const float oldOrigin[3] = {
-                grid.origin[0] - float(delta[0]) * grid.spacing,
-                grid.origin[1] - float(delta[1]) * grid.spacing,
-                grid.origin[2] - float(delta[2]) * grid.spacing,
-            };
             const TracePush push{frameAddress,
                                  scratch.address,
                                  grid.origin[0],
@@ -329,23 +315,18 @@ struct Volume {
                                  grid.maxDistance,
                                  updateIndex,
                                  old.irradiance.address,
-                                 old.distance.address,
                                  rayMaterials,
                                  relocation.address,
-                                 oldOrigin[0],
-                                 oldOrigin[1],
-                                 oldOrigin[2],
                                  delta[0],
                                  delta[1],
                                  delta[2],
                                  uint32_t(reset),
-                                 0u,
                                  positions,
                                  indices,
                                  grid.indirectScale,
                                  grid.sunScale,
                                  grid.traceAll,
-                                 0u};
+                                 grid.bounces};
             auto& f = rg.PassFrameData<Frame<TracePush>>(pass);
             f.program = const_cast<ShaderProgram*>(&traceProgram);
             f.push = push;

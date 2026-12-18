@@ -36,7 +36,7 @@ class WorldRendererSettings {
         return clock_;
     }
 
-    // Zero chooses half the median capture radius. Coarser cells extend reach.
+    // Zero fits distant terrain (half the median radius, at least 128 m).
     bool SetDiffuseProbeSpacing(float metres) noexcept {
         if (!std::isfinite(metres) || metres < 0 || metres > 4096 || (metres > 0 && metres < 0.25f))
             return false;
@@ -53,13 +53,24 @@ class WorldRendererSettings {
         return diffuseProbes_;
     }
 
-    // Layer one camera-following DDGI cascade over the scene's SH9 field.
+    // Enable one camera-following DDGI cascade independently of terrain SH9.
     // The explicit DDGI lighting mode still requests both cascades.
     void SetNearDdgiEnabled(bool on) noexcept {
         nearDdgi_ = on;
     }
     bool NearDdgiEnabled() const noexcept {
         return nearDdgi_;
+    }
+
+    // Artistic compression of dark diffuse GI. Zero retains linear transport.
+    bool SetDdgiShadowLift(float amount) noexcept {
+        if (!std::isfinite(amount) || amount < 0.f || amount > 1.f)
+            return false;
+        ddgiShadowLift_ = amount;
+        return true;
+    }
+    float DdgiShadowLift() const noexcept {
+        return ddgiShadowLift_;
     }
 
     [[nodiscard]] float DetailRadius() const noexcept {
@@ -103,6 +114,7 @@ class WorldRendererSettings {
     float diffuseProbeSpacing_ = 0;
     bool diffuseProbes_ = true;
     bool nearDdgi_ = true;
+    float ddgiShadowLift_ = 0.65f;
     float detailRadius_ = 100.0f;
 };
 

@@ -288,7 +288,7 @@ DdgiSampleResult DdgiSampleBakedPages(DdgiParams params, float3 worldPos,
     DdgiSampleResult r;
     r.irradiance = float3(0.0, 0.0, 0.0);
     r.valid = 0.0;
-    if (params.bakedEnabled == 0u || params.bakedPageCount == 0u)
+    if (params.bakedPageCount == 0u)
         return r;
     const uint count = min(params.bakedPageCount, DDGI_MAX_BAKED_PAGES);
     [loop]
