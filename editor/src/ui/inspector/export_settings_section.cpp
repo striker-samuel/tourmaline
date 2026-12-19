@@ -68,10 +68,10 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
     auto it = FindExport(scene, node);
     if (!it)
         return;
-    ImGui::Separator();
-    ImGui::Text("Scene cook defaults: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
-    ImGui::TextDisabled("cook/export knobs (createNode -at "
-                        "exportSettings + setExportAttr; CLI flags still win)");
+
+    attr::Note("Scene cook defaults: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
+    attr::Note("cook/export knobs (createNode -at "
+               "exportSettings + setExportAttr; CLI flags still win)");
 
     auto beginDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetExportAttr ||
@@ -91,7 +91,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
         }
     };
     auto endDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
+        if (attr::Committed() && m_pending.active &&
             m_pending.cmd.verb == EditVerb::SetExportAttr && m_pending.cmd.node == node &&
             m_pending.cmd.exportAttr == attr)
             FinishDrag();
@@ -140,7 +140,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
             "Reorder vertices/indices for GPU cache efficiency.");
     setBool("Generate LODs", "lods", es.lods, "Build mesh LOD chains via meshoptimizer.");
     if (es.lods) {
-        ImGui::Indent();
+
         char ratios[64];
         std::snprintf(ratios, sizeof(ratios), "%s", es.lodRatios.c_str());
         if (attr::Text("LOD ratios",
@@ -150,16 +150,14 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
                        "\"0.5,0.25\")"))
             PushExportAttr(node, "lodRatios", 0.0, false, ratios);
         dragFloat("LOD error", "lodError", es.lodError, 0.001f, 0.0f, 1.0f, "%.3f");
-        ImGui::Unindent();
     }
     setBool("Meshlets", "meshlets", es.meshlets, "Per-meshlet build over the cooked topology.");
     if (es.meshlets) {
-        ImGui::Indent();
+
         dragInt("Max verts", "meshletMaxVerts", int(es.meshletMaxVerts), 1.0f, 3, 255);
         dragInt("Max tris", "meshletMaxTris", int(es.meshletMaxTris), 1.0f, 1, 512);
         dragFloat(
             "Cone weight", "meshletConeWeight", es.meshletConeWeight, 0.01f, 0.0f, 1.0f, "%.2f");
-        ImGui::Unindent();
     }
     setBool("Auto-convert textures (KTX2)",
             "autoKtx",
@@ -174,7 +172,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
 
     setBool("Lightmaps (bake)", "lightmap", es.lightmap, "On-demand lightmap bake (Bake GI).");
     if (es.lightmap) {
-        ImGui::Indent();
+
         dragInt("Voxel proxy resolution", "lmProxyRes", es.lmProxyRes, 1.0f, 0, 256);
         dragFloat("Meters per texel",
                   "lmMetersPerTexel",
@@ -186,7 +184,6 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
         dragInt("Max SG lobes", "lmLobes", int(es.lmLobes), 1.0f, 5, 12);
         dragInt("Atlas width (px)", "lmAtlasWidth", int(es.lmAtlasWidth), 64.0f, 256, 8192);
         dragInt("Rays per texel", "lmRays", int(es.lmRays), 8.0f, 64, 8192);
-        ImGui::Unindent();
     }
 
     setBool("Cubemap captures",
@@ -194,7 +191,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
             es.cubemap,
             "On-demand preconvolved specular capture set (Update cubemaps).");
     if (es.cubemap) {
-        ImGui::Indent();
+
         dragInt("Size", "cubemapSize", int(es.cubemapSize), 32.0f, 64, 2048);
         dragInt("Rays per texel", "cubemapRays", int(es.cubemapRays), 8.0f, 1, 4096);
         setBool("Bake night reflections",
@@ -206,7 +203,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
                 es.cubemapOctree,
                 "Refine near surfaces. Manually placed probes stay resident.");
         if (es.cubemapOctree) {
-            ImGui::Indent();
+
             dragFloat("Max cell (m)",
                       "cubemapOctreeMax",
                       es.cubemapOctreeMax,
@@ -235,19 +232,16 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
                       0.5f,
                       50.0f,
                       "%.1f");
-            ImGui::Unindent();
         }
-        ImGui::Unindent();
     }
 
-    ImGui::Separator();
-    ImGui::Text("GI bakes (on demand — Bake GI in the Cook panel)");
+    attr::Note("GI bakes (on demand — Bake GI in the Cook panel)");
     setBool("GI volumes (bake authored)",
             "giVolumes",
             es.giVolumes,
             "Bake the authored GI volume nodes (gi/<stem>_*.givolume).");
-    ImGui::TextDisabled("the world-field octree bake is retired — convex\n"
-                        "volumes + the sky IBL carry the ambient");
+    attr::Note("the world-field octree bake is retired — convex\n"
+               "volumes + the sky IBL carry the ambient");
 }
 
 } // namespace editor

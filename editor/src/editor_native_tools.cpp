@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 #include "editor_app.h"
+#include "editor_property_form.h"
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 #include <algorithm>
@@ -91,11 +92,12 @@ struct Panel {
             EnableWindow(window, !blocked);
         if (floating != detach) {
             ShowWindow(window, SW_HIDE);
+            const DWORD scrolling = GetWindowLongW(window, GWL_STYLE) & WS_VSCROLL;
             if (detach) {
                 SetParent(window, nullptr);
                 SetWindowLongPtrW(window,
                                   GWL_STYLE,
-                                  WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                                  scrolling | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
                                       WS_CLIPCHILDREN);
                 SetWindowLongPtrW(window, GWLP_HWNDPARENT, LONG_PTR(owner));
                 RECT bounds{};
@@ -108,7 +110,8 @@ struct Panel {
                              540,
                              SWP_FRAMECHANGED | SWP_NOACTIVATE);
             } else {
-                SetWindowLongPtrW(window, GWL_STYLE, WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN);
+                SetWindowLongPtrW(
+                    window, GWL_STYLE, scrolling | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN);
                 SetParent(window, owner);
                 SetWindowPos(window,
                              nullptr,
@@ -156,7 +159,8 @@ struct Panel {
 } // namespace
 struct EditorApp::NativeTools {
     HWND owner = nullptr, tree = nullptr;
-    Panel outliner, console;
+    Panel outliner, console, inspector, material, options;
+    PropertyForm form, materialForm, optionsForm;
     bool updating = false, rebuild = true, openBuild = false, clear = false, toggle = false;
     bool ctrl = false, shift = false;
     Key pending{}, selected{}, drag{}, drop{}, from{};
@@ -201,10 +205,17 @@ struct EditorApp::NativeTools {
             return DefWindowProcW(hwnd, m, w, l);
         auto& t = *self;
         bool hierarchy = hwnd == t.outliner.window || GetDlgCtrlID(hwnd) == 901;
-        auto& panel = hierarchy ? t.outliner : t.console;
+        bool properties = hwnd == t.inspector.window || GetDlgCtrlID(hwnd) == 903;
+        bool material = hwnd == t.material.window || GetDlgCtrlID(hwnd) == 904;
+        bool options = hwnd == t.options.window || GetDlgCtrlID(hwnd) == 905;
+        auto& panel = options      ? t.options
+                      : material   ? t.material
+                      : properties ? t.inspector
+                      : hierarchy  ? t.outliner
+                                   : t.console;
         switch (m) {
         case WM_SIZE:
-            if (panel.window)
+            if (panel.window && !properties && !material && !options)
                 panel.Resize(hierarchy);
             return 0;
         case WM_CLOSE:
@@ -307,7 +318,8 @@ struct EditorApp::NativeTools {
             p.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
                                        PanelClass,
                                        label,
-                                       WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                       WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS |
+                                           (id >= 903 ? WS_VSCROLL : 0),
                                        0,
                                        0,
                                        1,
@@ -318,7 +330,10 @@ struct EditorApp::NativeTools {
                                        this);
             return p.window != nullptr;
         };
-        if (!create(outliner, 901, L"Outliner") || !create(console, 902, L"Console"))
+        if (!create(outliner, 901, L"Outliner") || !create(console, 902, L"Console") ||
+            !create(inspector, 903, L"Inspector") || !form.Attach(inspector.window) ||
+            !create(material, 904, L"Material") || !materialForm.Attach(material.window) ||
+            !create(options, 905, L"Options") || !optionsForm.Attach(options.window))
             return false;
         auto search = outliner.Add(Filter, L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL);
         if (!search || !outliner.Add(NonDag, L"BUTTON", L"Non-DAG", BS_CHECKBOX) ||
@@ -346,6 +361,15 @@ struct EditorApp::NativeTools {
         return true;
     }
     ~NativeTools() {
+        optionsForm = {};
+        if (options.window)
+            DestroyWindow(options.window);
+        materialForm = {};
+        if (material.window)
+            DestroyWindow(material.window);
+        form = {};
+        if (inspector.window)
+            DestroyWindow(inspector.window);
         if (console.window)
             DestroyWindow(console.window);
         if (outliner.window)
@@ -646,7 +670,7 @@ bool EditorApp::InitNativeTools() {
     m_nativeTools = std::make_shared<NativeTools>();
     return m_nativeTools->Attach(GetWindow());
 }
-void EditorApp::UpdateNativeTools(bool show, bool blocked) {
+bool EditorApp::UpdateNativeTools(bool show, bool blocked) {
     auto& t = *m_nativeTools;
     auto place = [&](Panel& p, Workspace::Tool id, bool& visible) {
         bool active = show && m_workspace.Draw(id);
@@ -658,10 +682,48 @@ void EditorApp::UpdateNativeTools(bool show, bool blocked) {
                  visible);
         return active && visible;
     };
+    t.options.Layout(t.owner, {}, true, true, blocked, m_showRenderSettingsPanel);
+    if (m_showRenderSettingsPanel) {
+        auto& form = t.optionsForm;
+        form.Begin(m_world.get(), 0);
+        if (form.Group("Workspace")) {
+            form.Check("Ground grid", &m_showGrid, nullptr);
+            form.Check("Selection wire overlay", &m_wireOverlay, nullptr);
+            form.Check("Light gizmos", &m_showLightGizmos, nullptr);
+            form.Check("Camera frustums", &m_showCameraGizmos, nullptr);
+            form.Check("GI volume boxes", &m_showGiVolumeGizmos, nullptr);
+            form.Check("Cubemap capture markers", &m_showCubemapGizmos, nullptr);
+        }
+        DrawRenderSettingsPanel();
+        form.End();
+    }
     if (place(t.outliner, Workspace::Outliner, m_showOutlinerPanel))
         t.Hierarchy(*this);
     if (place(t.console, Workspace::Console, m_showConsolePanel))
         t.LogView(*this);
+    if (place(t.material, Workspace::Material, m_showMaterialPanel)) {
+        t.materialForm.Begin(m_world.get(), m_matEditorSel);
+        DrawMaterialEditor();
+        t.materialForm.End();
+    }
+    const bool sun = m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::Sun;
+    const bool nodePage = m_world && m_assetsSel.empty() &&
+                          (!m_nonDagSel.valid || sun || m_materialFocus != UINT32_MAX);
+    if (!nodePage) {
+        if (GetWindowLongPtrW(t.inspector.window, GWL_STYLE) & WS_VISIBLE)
+            ShowWindow(t.inspector.window, SW_HIDE);
+        return false;
+    }
+    if (place(t.inspector, Workspace::Inspector, m_showInspectorPanel)) {
+        t.form.Begin(m_world.get(),
+                     m_worldSelected                 ? (uint64_t(3) << 32)
+                     : m_materialFocus != UINT32_MAX ? (uint64_t(2) << 32) | m_materialFocus
+                     : sun                           ? (uint64_t(1) << 32) | m_envCurrent
+                                                     : m_selected);
+        DrawInspector();
+        t.form.End();
+    }
+    return true;
 }
 } // namespace editor
 #endif

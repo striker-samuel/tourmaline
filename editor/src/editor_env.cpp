@@ -11,6 +11,8 @@
 
 #include "editor_app.h"
 #include "editor_attr_ui.h" // attribute widgets for numeric, enum and color fields
+#include <SDL3/SDL_clipboard.h>
+#include <charconv>
 
 #include <algorithm>
 #include <cstdio>
@@ -94,18 +96,18 @@ void EditorApp::ResolveSceneEnv() {
 }
 
 void EditorApp::DrawSunPanel() {
-    ImGui::SeparatorText("Sun");
+    attr::SeparatorText("Sun");
     if (m_envCurrent == UINT32_MAX)
-        ImGui::TextDisabled("World default");
+        attr::Note("World default");
     else
-        ImGui::TextDisabled("Environment node %u", m_envCurrent);
+        attr::Note("Environment node %u", m_envCurrent);
     EditorEnv& e = CurrentEnv();
     const auto previous = e;
     const auto clock = m_dayNight;
     const auto imported = FindDirectionalSource();
-    if (imported != UINT32_MAX && ImGui::Button("Copy imported directional light"))
+    if (imported != UINT32_MAX && attr::Button("Copy imported directional light"))
         CopyDirectionalToSun(imported);
-    ImGui::TextDisabled("Base lighting for direct shadows, sky and GI");
+    attr::Note("Base lighting for direct shadows, sky and GI");
     attr::Slider(
         "Sun azimuth", &e.sunAzimuth, 0.0f, 360.0f, "%.0f", "The sun's compass direction (deg)");
     attr::Slider("Sun elevation",
@@ -128,63 +130,68 @@ void EditorApp::DrawSunPanel() {
     }
 
     // Time-of-day authoring is scene-level (not a per-node light edit).
-    ImGui::SeparatorText("Time of day");
+    attr::SeparatorText("Time of day");
     bool& enabled = m_dayNight.enabled;
-    if (ImGui::Checkbox("Enable day/night preview", &enabled))
+    if (attr::Check("Enable day/night preview", &enabled, nullptr))
         ResolveSceneEnv();
     if (enabled) {
         int mode = m_dayNight.physical ? 1 : 0;
-        if (ImGui::Combo(
-                "Sun model", &mode, "Artistic (fixed 6/18 horizon)\0Physical (solar position)\0"))
+        if (attr::Enum("Sun model",
+                       &mode,
+                       "Artistic (fixed 6/18 horizon)\0Physical (solar position)\0",
+                       nullptr))
             m_dayNight.physical = (mode == 1);
-        ImGui::Checkbox("Play preview", &m_dayNight.playing);
-        ImGui::SameLine();
-        if (ImGui::Button("Reset clock"))
+        attr::Check("Play preview", &m_dayNight.playing, nullptr);
+
+        if (attr::Button("Reset clock"))
             m_dayNight.hour = 12.0f;
-        ImGui::SliderFloat("Local time (hours)", &m_dayNight.hour, 0.0f, 23.999f, "%.2f");
-        ImGui::DragFloat(
-            "Full day (seconds)", &m_dayNight.daySeconds, 5.0f, 1.0f, 86400.0f, "%.0f");
+        attr::Slider("Local time (hours)", &m_dayNight.hour, 0.0f, 23.999f, "%.2f", nullptr);
+        attr::Float(
+            "Full day (seconds)", &m_dayNight.daySeconds, 5.0f, 1.0f, 86400.0f, "%.0f", nullptr);
         if (m_dayNight.physical) {
-            ImGui::TextDisabled("North +Z, east +X. Longitude east-positive.");
-            ImGui::SliderFloat("Latitude (deg)", &m_dayNight.latitude, -90.0f, 90.0f, "%.4f");
-            ImGui::SliderFloat("Longitude (deg)", &m_dayNight.longitude, -180.0f, 180.0f, "%.4f");
-            ImGui::SliderFloat("UTC offset (hours)", &m_dayNight.utcOffset, -12.0f, 14.0f, "%.2f");
-            ImGui::InputInt("Year", &m_dayNight.year);
+            attr::Note("North +Z, east +X. Longitude east-positive.");
+            attr::Slider("Latitude (deg)", &m_dayNight.latitude, -90.0f, 90.0f, "%.4f", nullptr);
+            attr::Slider(
+                "Longitude (deg)", &m_dayNight.longitude, -180.0f, 180.0f, "%.4f", nullptr);
+            attr::Slider(
+                "UTC offset (hours)", &m_dayNight.utcOffset, -12.0f, 14.0f, "%.2f", nullptr);
+            attr::IntBox("Year", &m_dayNight.year, nullptr);
             m_dayNight.year = std::clamp(m_dayNight.year, 1, 9999);
-            ImGui::SliderInt("Month", &m_dayNight.month, 1, 12);
-            ImGui::SliderInt("Day",
-                             &m_dayNight.day,
-                             1,
-                             daynight::DaysInMonth(m_dayNight.year, m_dayNight.month));
-            if (ImGui::Button("March equinox")) {
+            attr::Int("Month", &m_dayNight.month, 1, 12, nullptr);
+            attr::Int("Day",
+                      &m_dayNight.day,
+                      1,
+                      daynight::DaysInMonth(m_dayNight.year, m_dayNight.month),
+                      nullptr);
+            if (attr::Button("March equinox")) {
                 m_dayNight.month = 3;
                 m_dayNight.day = 20;
             }
-            ImGui::SameLine();
-            if (ImGui::Button("June solstice")) {
+
+            if (attr::Button("June solstice")) {
                 m_dayNight.month = 6;
                 m_dayNight.day = 21;
             }
-            if (ImGui::Button("September equinox")) {
+            if (attr::Button("September equinox")) {
                 m_dayNight.month = 9;
                 m_dayNight.day = 22;
             }
-            ImGui::SameLine();
-            if (ImGui::Button("December solstice")) {
+
+            if (attr::Button("December solstice")) {
                 m_dayNight.month = 12;
                 m_dayNight.day = 21;
             }
-            ImGui::TextDisabled("Solar position is approximate (NOAA);");
-            ImGui::TextDisabled("timezone/DST is chosen explicitly.");
+            attr::Note("Solar position is approximate (NOAA);");
+            attr::Note("timezone/DST is chosen explicitly.");
         }
-        ImGui::Checkbox("Blend day/night probes", &m_dayNight.blendProbes);
+        attr::Check("Blend day/night probes", &m_dayNight.blendProbes, nullptr);
         if (m_dayNight.blendProbes)
-            ImGui::Text("Night weight for paired GI volumes %.1f%%",
-                        daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
+            attr::Note("Night weight for paired GI volumes %.1f%%",
+                       daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
         const auto pos = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
                                              : daynight::ArtisticPosition(m_dayNight.hour);
-        ImGui::Text("Sun azimuth %.1f / altitude %.1f deg", pos.azimuth, pos.elevation);
-        ImGui::TextDisabled("Preview changes do not overwrite authored lighting.");
+        attr::Note("Sun azimuth %.1f / altitude %.1f deg", pos.azimuth, pos.elevation);
+        attr::Note("Preview changes do not overwrite authored lighting.");
         ResolveSceneEnv();
     }
 
@@ -205,31 +212,48 @@ void EditorApp::DrawSunPanel() {
     }
 }
 
+static bool EnvironmentChoice(const char* label,
+                              const std::vector<std::string>& labels,
+                              int& selected) {
+#ifdef _WIN32
+    if (auto* form = PropertyForm::Current())
+        return form->Choice(label, &selected, labels);
+#endif
+    bool changed = false;
+    if (ImGui::BeginCombo(label, labels[selected].c_str())) {
+        for (int i = 0; i < int(labels.size()); ++i)
+            if (ImGui::Selectable(labels[i].c_str(), i == selected)) {
+                selected = i;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
 void EditorApp::DrawEnvPanel() {
-    ImGui::SeparatorText("Environment (scene definition)");
+    attr::SeparatorText("Environment (scene definition)");
     // Cook flows live in the BottomDock Cook tab (File > Export...),
     // not here: this panel owns the look inputs, the tab owns the
     // product step (full cook + quick bakes + cubemap refresh).
     if (!m_world) {
-        ImGui::Text("No scene - open a scene to author the look.");
+        attr::Note("No scene - open a scene to author the look.");
         return;
     }
-    // Source combo: editor default + every env node.
-    std::string curLabel = "Editor default";
-    if (m_envCurrent != UINT32_MAX)
-        curLabel = "Node " + std::to_string(m_envCurrent);
-    if (ImGui::BeginCombo("Source##env", curLabel.c_str())) {
-        if (ImGui::Selectable("Editor default", m_envCurrent == UINT32_MAX))
-            m_envCurrent = UINT32_MAX;
-        for (const ::tour::EnvRow& _row : m_world->m_hierarchy.tables.envs) {
-            const ::tour::NodeId node = _row.node;
-            const auto& env = _row.environment;
-            const std::string label = "Node " + std::to_string(node);
-            if (ImGui::Selectable(label.c_str(), m_envCurrent == node))
-                m_envCurrent = node;
+    {
+        std::vector<std::string> labels{"Editor default"};
+        std::vector<uint32_t> ids{UINT32_MAX};
+        int selected = 0;
+        for (auto& row : m_world->m_hierarchy.tables.envs) {
+            if (row.node == m_envCurrent)
+                selected = int(ids.size());
+            labels.push_back("Node " + std::to_string(row.node));
+            ids.push_back(row.node);
         }
-        ImGui::EndCombo();
+        if (EnvironmentChoice("Environment source", labels, selected))
+            m_envCurrent = ids[selected];
     }
+    attr::ScopedID envScope{int(m_envCurrent)};
     // (The scene-level "Enable environment zones" master switch is
     // RETIRED with the always-on rework: zones ALWAYS run — the scene's
     // DEFAULT environment packs as the infinite base zone (all six faces
@@ -279,7 +303,7 @@ void EditorApp::DrawEnvPanel() {
                                       {"Y+", ::tour::kEnvInfPosY},
                                       {"Z-", ::tour::kEnvInfNegZ},
                                       {"Z+", ::tour::kEnvInfPosZ}};
-            ImGui::SeparatorText("Infinite faces");
+            attr::SeparatorText("Infinite faces");
             for (int i = 0; i < 6; ++i) {
                 bool set = (tmp.infMask & faces[i].bit) != 0;
                 if (attr::Check(faces[i].label,
@@ -337,16 +361,57 @@ void EditorApp::DrawEnvPanel() {
             SetEnvVolume(scene, m_envCurrent, tmp);
         }
     }
-    if (ImGui::Button("Edit sun and time of day"))
+    if (attr::Button("Edit sun and time of day"))
         SelectNonDag(NonDagKind::Sun, 0);
     EditorEnv& e = CurrentEnv();
     const auto envSkyC = e.skyColor;
     const float envSkyI = e.skyIntensity;
     // ---- sky & atmosphere ----
-    ImGui::Separator();
-    ImGui::Text("Sky & atmosphere");
+    attr::Note("Sky & atmosphere");
     const auto previousAir = m_atmosphere;
-    tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
+#ifdef _WIN32
+    if (auto* form = PropertyForm::Current()) {
+        if (form->Group("World scale and sky scattering")) {
+            auto& air = m_atmosphere;
+            static constexpr const char* labels[] = {"Horizontal metres per unit",
+                                                     "Vertical metres per unit",
+                                                     "Aerial perspective",
+                                                     "Rayleigh strength",
+                                                     "Mie haze",
+                                                     "Mie direction (g)",
+                                                     "Rayleigh height (km)",
+                                                     "Mie height (km)",
+                                                     "Sea level (world Y)",
+                                                     "Follow camera altitude"};
+            static_assert(std::size(labels) == std::size(tour::AtmosphereParameters));
+            size_t i = 0;
+            for (const auto& p : tour::AtmosphereParameters)
+                form->Number(labels[i++], &(air.*p.field), .01f, p.low, p.high, p.key);
+            form->Note("Sky observer %.1f m above sea level",
+                       air.ObserverKm(EditorCamEye(ActiveCam()).y) * 1000.f);
+            if (form->Action("Match vertical to distance"))
+                air.heightScale = air.distanceScale;
+            if (form->Action("Copy atmosphereScale JSON")) {
+                auto safe = air.Sanitized();
+                std::string text = "\"atmosphereScale\": {";
+                for (const auto& p : tour::AtmosphereParameters) {
+                    char number[48];
+                    auto r = std::to_chars(number, number + sizeof(number), safe.*p.field);
+                    if (text.back() != '{')
+                        text += ',';
+                    text += "\n  \"";
+                    text += p.key;
+                    text += "\": ";
+                    text.append(number, r.ptr);
+                }
+                SDL_SetClipboardText((text + "\n}").c_str());
+            }
+            if (form->Action("Reset atmospheric scale and scattering"))
+                air = {};
+        }
+    } else
+#endif
+        tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
     for (const auto& p : tour::AtmosphereParameters)
         if (previousAir.*p.field != m_atmosphere.*p.field)
             m_tourDirty = true;
@@ -378,14 +443,14 @@ void EditorApp::DrawEnvPanel() {
                    &e.fogQuality,
                    "Off\0Analytic (exp2, fallback)\0Volumetric (raymarched GI-lit)\0",
                    "Select the rendered fog tier; all fog parameters remain editable.");
-        ImGui::SeparatorText("Analytic fog parameters");
+        attr::SeparatorText("Analytic fog parameters");
         attr::Slider(
             "Fog density", &e.fogDensity, 0.0f, 1.0f, "%.3f", "The exp2 distance fog density");
         float fc4[4] = {e.fogColor.x, e.fogColor.y, e.fogColor.z, 1.0f};
         if (attr::Color("Fog color", fc4, "The analytic fog tint"))
             e.fogColor = glm::vec3(fc4[0], fc4[1], fc4[2]);
 
-        ImGui::SeparatorText("Volumetric fog parameters");
+        attr::SeparatorText("Volumetric fog parameters");
         attr::Float("Volumetrics",
                     &e.volumetrics,
                     0.01f,
@@ -393,7 +458,6 @@ void EditorApp::DrawEnvPanel() {
                     4.0f,
                     "%.2f",
                     "The scattering intensity (0 = analytic fallback)");
-        ImGui::Indent();
         int steps = int(e.volumetricSteps);
         if (attr::Int("March steps", &steps, 4, 128, "The raymarch step count (quality vs cost)"))
             e.volumetricSteps = uint32_t(steps);
@@ -447,7 +511,6 @@ void EditorApp::DrawEnvPanel() {
                      100.0f,
                      "%.1f",
                      "The falloff reference height (m)");
-        ImGui::Unindent();
     }
     // Postfx look: SPLIT OUT — see DrawRenderSettingsPanel (the look is
     // a scene-global grade; this panel owns environment only).
@@ -462,13 +525,12 @@ void EditorApp::DrawEnvPanel() {
             e.skyboxUri = skybox;
     }
     if (m_envCurrent != UINT32_MAX) {
-        ImGui::Text("Env node %u: position = node translate, "
-                    "size = node scale.",
-                    m_envCurrent);
-        if (ImGui::Button("Stop using this node##env"))
+        attr::Note("Env node %u: position = node translate, "
+                   "size = node scale.",
+                   m_envCurrent);
+        if (attr::Button("Stop using this node##env"))
             m_envCurrent = UINT32_MAX;
-        ImGui::SameLine();
-        if (ImGui::Button("Unmark node##env"))
+        if (attr::Button("Unmark node##env"))
             UnmarkEnvNode(m_envCurrent);
     }
     // Every slider/button above writes the scene-backed source (default
@@ -489,12 +551,11 @@ void EditorApp::DrawRenderSettingsPanel() {
     // Both halves always show all parameter rows regardless of
     // whether the corresponding effect is active; users can edit
     // inactive presets.
-    ImGui::Separator();
-    ImGui::Text("Render settings (GI / shadows / bloom / tonemap / exposure / AO / SSR)");
+    attr::Note("Render settings (GI / shadows / bloom / tonemap / exposure / AO / SSR)");
     {
         tour::RenderQualityConfig& q = m_renderQuality;
-        ImGui::PushID("render_quality");
-        ImGui::SeparatorText("Global illumination");
+        attr::ScopedID qualityScope("render_quality");
+        attr::SeparatorText("Global illumination");
         int gi = std::clamp(q.giMode, 0, int(tour::AmbientMode::SsProbes));
         if (attr::Enum("GI mode",
                        &gi,
@@ -530,12 +591,12 @@ void EditorApp::DrawRenderSettingsPanel() {
                     &q.probePremixEnabled,
                     "GPU pre-mixed probe blend (one cubemap "
                     "fetch per pixel); off = the per-pixel probe walk");
-        ImGui::SeparatorText("Shadows");
+        attr::SeparatorText("Shadows");
         // The editor's inline WorldRenderer cannot safely use the EVSM
         // moment-atlas path. Keep PCF shadows in editor previews; the
         // standalone runtime still exposes EVSM independently.
         q.evsmEnabled = false;
-        ImGui::TextDisabled("PCF shadows (EVSM disabled in editor preview)");
+        attr::Note("PCF shadows (EVSM disabled in editor preview)");
         {
             // The renderer's whole SESSION-quality surface (the App's
             // Quality tab parity): display, cascades, local-light
@@ -543,7 +604,7 @@ void EditorApp::DrawRenderSettingsPanel() {
             // trace detail. Everything here is host/session state —
             // the LOOK halves (SSR enable/intensity, the enables) stay
             // in the scene-authored block below.
-            ImGui::SeparatorText("Display");
+            attr::SeparatorText("Display");
             attr::Slider("Render scale",
                          &q.renderScale,
                          0.25f,
@@ -601,7 +662,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                     q.transparentMode = (tm == 1) ? tour::TransparentMode::Blended
                                                   : tour::TransparentMode::Dithered;
             }
-            ImGui::SeparatorText("Directional cascades");
+            attr::SeparatorText("Directional cascades");
             {
                 const uint32_t resOptions[] = {512, 1024, 2048, 4096};
                 int resIdx = 1;
@@ -648,7 +709,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                          "%.2f",
                          "The cascade normal-offset bias "
                          "multiplier");
-            ImGui::SeparatorText("Local-light shadow budgets");
+            attr::SeparatorText("Local-light shadow budgets");
             attr::Check("Spot shadows",
                         &q.spotShadowsEnabled,
                         "Render the shared spot atlas (the "
@@ -687,7 +748,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                          120.0f,
                          "%.0f",
                          "Hard cutoff on camera->light distance (m)");
-            ImGui::SeparatorText("Sun contact shadows");
+            attr::SeparatorText("Sun contact shadows");
             attr::Check("Contact shadows",
                         &q.contactShadowsEnabled,
                         "The pre-Main depth raymarch toward the "
@@ -725,8 +786,13 @@ void EditorApp::DrawRenderSettingsPanel() {
                                "tracing but can lose thin occluders)"))
                     q.contactShadowResolutionDivisor = (r == 0) ? 1 : 2;
             }
-            ImGui::SeparatorText("Diffuse screen-space GI");
-            ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
+            attr::SeparatorText("Diffuse screen-space GI");
+#ifdef _WIN32
+            if (auto* form = PropertyForm::Current())
+                form->Disabled(q.giMode == int(tour::AmbientMode::Ddgi));
+            else
+#endif
+                ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
             attr::Check("SSGI diffuse",
                         &q.ssgiDiffuseEnabled,
                         "One cosine-hemisphere bounce that "
@@ -777,8 +843,13 @@ void EditorApp::DrawRenderSettingsPanel() {
                         "Temporal accumulation with depth + "
                         "normal rejection; falls back to spatial-only "
                         "without motion vectors");
-            ImGui::EndDisabled();
-            ImGui::SeparatorText("SSR trace detail");
+#ifdef _WIN32
+            if (auto* form = PropertyForm::Current())
+                form->Enable();
+            else
+#endif
+                ImGui::EndDisabled();
+            attr::SeparatorText("SSR trace detail");
             {
                 int s = q.ssrSteps;
                 if (attr::Int(
@@ -819,7 +890,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                                "temporal history)"))
                     q.ssrBlurMode = std::clamp(b, 0, 1);
             }
-            ImGui::SeparatorText("Cubemap IBL detail");
+            attr::SeparatorText("Cubemap IBL detail");
             attr::Slider("Cubemap LOD bias",
                          &q.cubemapLodBias,
                          -2.0f,
@@ -832,7 +903,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                         "Stream budget", &b, 0, 64, "Resident non-pinned rows (nearest first)"))
                     q.cubemapStreamBudget = uint32_t(std::clamp(b, 0, 64));
             }
-            ImGui::SeparatorText("Motion blur detail");
+            attr::SeparatorText("Motion blur detail");
             {
                 int s = q.motionBlurSamples;
                 if (attr::Int("Blur samples", &s, 1, 32, "The gather tap count"))
@@ -850,7 +921,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                         &q.motionBlurTileDilation,
                         "CoD:AW tile max + 5x5 dilate "
                         "prepasses (16px tiles)");
-            ImGui::SeparatorText("Depth of field detail");
+            attr::SeparatorText("Depth of field detail");
             attr::Check("HQ bokeh",
                         &q.dofHqBokeh,
                         "48-tap hex gather (off = the low "
@@ -888,7 +959,6 @@ void EditorApp::DrawRenderSettingsPanel() {
                          "%.1f",
                          "The HQ pre-exposure luminance knee");
         }
-        ImGui::PopID();
         // Live push per edit (plain member writes — the same pattern
         // as the look's PushPostfxEnv at the tail; session-only, and
         // LaunchWysiwyg re-applies after every attach so relaunches
@@ -897,7 +967,7 @@ void EditorApp::DrawRenderSettingsPanel() {
             m_wysiwyg->PushRenderQuality(q);
     }
     if (!m_world) {
-        ImGui::Text("No scene - open a scene to author the look.");
+        attr::Note("No scene - open a scene to author the look.");
         return;
     }
     ::tour::SceneRenderSettings& r = m_world->m_hierarchy.defaultRenderSettings;
@@ -911,12 +981,12 @@ void EditorApp::DrawRenderSettingsPanel() {
     // stops changing is the edit's end -> ONE AutosaveTour.
     const ::tour::SceneRenderSettings lookBefore = r;
     // Keep Render controls independent from same-named widgets in other tabs.
-    ImGui::PushID("render_settings_panel");
+    attr::ScopedID settingsScope("render_settings_panel");
     {
         // Every row rides the attr stubs (name left, value right -
         // the panel-wide convention); the section is ID-scoped and
         // the stubs PushID their own names.
-        ImGui::SeparatorText("Post-processing look");
+        attr::SeparatorText("Post-processing look");
         attr::Check("Bloom", &r.bloomEnabled, "Enable the HDR bright-pass bloom effect");
         // Keep the editable parameters visible even when Bloom is disabled.
         r.bloomIntensity = std::clamp(r.bloomIntensity, 0.0f, 2.0f);
@@ -940,7 +1010,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                     "Auto: histogram metering and eye adaptation. "
                     "Off: use manual exposure.");
         // Both auto and manual parameters are always visible and editable.
-        ImGui::SeparatorText("Auto exposure parameters");
+        attr::SeparatorText("Auto exposure parameters");
         attr::Slider("EV bias",
                      &r.exposureEvBias,
                      -4.0f,
@@ -975,7 +1045,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                     1.0f,
                     "%.5f",
                     "The adaptation clamp ceiling");
-        ImGui::SeparatorText("Manual exposure parameter");
+        attr::SeparatorText("Manual exposure parameter");
         attr::Float("Manual exposure",
                     &r.manualExposure,
                     0.00005f,
@@ -1001,7 +1071,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                      100.0f,
                      "%.0f",
                      "The sample distance clamp (m)");
-        ImGui::SeparatorText("SSAO parameters");
+        attr::SeparatorText("SSAO parameters");
         int ssaoSamples = r.aoSsaoSamples;
         if (attr::Int("SSAO samples", &ssaoSamples, 1, 32, "The per-pixel sample count"))
             r.aoSsaoSamples = ssaoSamples;
@@ -1011,7 +1081,7 @@ void EditorApp::DrawRenderSettingsPanel() {
                      32.0f,
                      "%.1f",
                      "The bilateral blur edge preservation");
-        ImGui::SeparatorText("SAO parameters");
+        attr::SeparatorText("SAO parameters");
         int saoSamples = r.aoSaoSamples;
         if (attr::Int("SAO samples", &saoSamples, 1, 32, "The per-pixel sample count"))
             r.aoSaoSamples = saoSamples;
@@ -1041,7 +1111,6 @@ void EditorApp::DrawRenderSettingsPanel() {
                          "The specular ambient scale");
         }
     }
-    ImGui::PopID(); // render_settings_panel
     // Rows write the default block — resolve into the rendered look
     // (the renderer seeds from scene.renderSettings).
     m_world->m_hierarchy.renderSettings = r;
@@ -1066,10 +1135,9 @@ void EditorApp::DrawRenderSettingsPanel() {
 }
 
 void EditorApp::DrawWorldPanel() {
-    ImGui::SeparatorText("World");
-    ImGui::Text("Global settings - no transform, no reparent, no "
-                "delete. The sun + environment live in the section below; "
-                "the render grade lives in the Inspector's Render tab.");
+    attr::SeparatorText("World");
+    attr::Note(
+        "Edit the environment and default camera here. Open Options for the render settings.");
     DrawEnvPanel();
     // NOTE: the render grade (bloom/tonemap/exposure/AO/SSR) is NOT
     // here anymore — it has its own Inspector "Render" tab
@@ -1096,40 +1164,19 @@ void EditorApp::DrawWorldPanel() {
             (!m_world || m_defaultCameraNode >= m_world->m_hierarchy.hierarchy.size() ||
              !FindCamera(m_world->m_hierarchy, m_defaultCameraNode)))
             m_defaultCameraNode = UINT32_MAX;
-        const std::string none = "None (generic framing)";
-        std::string cur = (m_defaultCameraNode == UINT32_MAX)
-                              ? none
-                              : ::tour::getNodeName(m_world->m_hierarchy, int(m_defaultCameraNode));
-        if (cur.empty())
-            cur = "Camera #" + std::to_string(m_defaultCameraNode);
-        ImGui::SetNextItemWidth(-60.0f);
-        if (ImGui::BeginCombo("Default camera##worlddefcam", cur.c_str())) {
-            if (ImGui::Selectable(none.c_str(), m_defaultCameraNode == UINT32_MAX)) {
-                m_defaultCameraNode = UINT32_MAX;
-                AutosaveTour();
-            }
-            for (uint32_t n : cams) {
-                const bool sel = n == m_defaultCameraNode;
-                std::string label = ::tour::getNodeName(m_world->m_hierarchy, int(n));
-                if (label.empty())
-                    label = "Camera #" + std::to_string(n);
-                // Multiple camera nodes may share a display name.
-                // Scope each selectable to its stable node ID.
-                ImGui::PushID(static_cast<int>(n));
-                if (ImGui::Selectable(label.c_str(), sel)) {
-                    m_defaultCameraNode = n;
-                    AutosaveTour();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
+        std::vector<std::string> labels{"None (generic framing)"};
+        int selected = 0;
+        for (auto n : cams) {
+            if (n == m_defaultCameraNode)
+                selected = int(labels.size());
+            std::string label = tour::getNodeName(m_world->m_hierarchy, int(n));
+            labels.push_back((label.empty() ? "Camera" : label) + " #" + std::to_string(n));
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The camera the cooked App spawns at (pose + lens),\n"
-                              "replacing the generic bounds framing. Select from the\n"
-                              "scene's camera objects (Create > Camera); not editor-\n"
-                              "exclusive — it rides the tour and the pak (v10).");
+        if (EnvironmentChoice("Default camera", labels, selected)) {
+            m_defaultCameraNode = selected ? cams[selected - 1] : UINT32_MAX;
+            AutosaveTour();
         }
+        attr::Hint("Initial runtime camera pose and lens.");
     }
     // ---- active-viewport orbit camera (moved off the node pages) ----
     // Free-orbit navigation state lives here on the World page; authored

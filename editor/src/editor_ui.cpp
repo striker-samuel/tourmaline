@@ -455,15 +455,15 @@ bool PaletteMatch(const PaletteCommand& command, const char* filter) {
 // Coalesced drag helpers (member functions for world access).
 void EditorApp::DrawBrushPresetControls(bool scatter) {
     using namespace brush;
-    ImGui::PushID(scatter ? "scatter_preset" : "terrain_preset");
+    attr::ScopedID brushScope(scatter ? "scatter_preset" : "terrain_preset");
     char* nameBuf = scatter ? m_scatterPresetName : m_terrainPresetName;
-    ImGui::SeparatorText(scatter ? "Scatter brush presets" : "Terrain brush presets");
-    if (ImGui::BeginCombo("Brush preset", nameBuf)) {
+    attr::SeparatorText(scatter ? "Scatter brush presets" : "Terrain brush presets");
+    if (attr::Section("Load brush preset")) {
         for (const auto& path : Assets()) {
             Preset p;
             if (!Load(path, p) || p.kind != (scatter ? Kind::Scatter : Kind::Terrain))
                 continue;
-            if (ImGui::Selectable(p.name.c_str())) {
+            if (attr::Button(p.name.c_str())) {
                 std::snprintf(nameBuf, 64, "%s", p.name.c_str());
                 if (scatter) {
                     m_scatterBrushRadius = p.radius;
@@ -493,16 +493,16 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
                 Log("Loaded brush preset: " + p.name);
             }
         }
-        ImGui::EndCombo();
+        attr::EndSection();
     }
-    ImGui::InputText("Asset name", nameBuf, 64);
+    attr::Text("Asset name", nameBuf, 64, nullptr);
     if (scatter)
-        ImGui::TextDisabled("Applies to Density, Transform and Spacing nodes; brush shape controls "
-                            "viewport mask painting.");
+        attr::Note("Applies to Density, Transform and Spacing nodes; brush shape controls "
+                   "viewport mask painting.");
     else
-        ImGui::DragFloat(
-            "Stroke spacing", &m_paintStrokeSpacing, 0.02f, 0.05f, 2.0f, "%.2f radius");
-    if (ImGui::Button("Save brush preset")) {
+        attr::Float(
+            "Stroke spacing", &m_paintStrokeSpacing, 0.02f, 0.05f, 2.0f, "%.2f radius", nullptr);
+    if (attr::Button("Save brush preset")) {
         Preset p;
         p.name = nameBuf;
         p.kind = scatter ? Kind::Scatter : Kind::Terrain;
@@ -527,7 +527,6 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         Log(Save(p) ? "Saved brush preset asset: " + p.name
                     : "Brush preset save failed (check name and parameter ranges).");
     }
-    ImGui::PopID();
 }
 
 void EditorApp::FinalizePending() {
@@ -918,6 +917,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     DrawIntersectionToolsWindow();
     // Options is a large standalone settings window, not a dock tab.
     // Render settings retain their existing live-update/autosave behavior.
+#ifndef _WIN32
     if (m_showRenderSettingsPanel) {
         ImGui::SetNextWindowSize(ImVec2(900.0f, 700.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Options", &m_showRenderSettingsPanel, ImGuiWindowFlags_NoDocking)) {
@@ -945,6 +945,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         }
         ImGui::End();
     }
+#endif
     // Tool topbar: tabbed toolbar directly under the menu bar (hidden
     // with the panels via m_uiMode). Everything below keys off the
     // combined menu+toolbar offset (m_menuH), so panels, splitters and
@@ -968,6 +969,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     const int statusH = m_workspace.Active() ? m_workspace.StatusHeight() : int(kEditorStatusH);
     m_desktop.Layout(m_uiMode, int(menuH), statusH);
     const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
+    bool nativeInspector = false;
     if (m_workspace.Active()) {
         if (m_dockResetRequested) {
             m_workspace.Reset();
@@ -990,7 +992,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                             m_uiMode && !compare,
                             blocked);
 #ifdef _WIN32
-        UpdateNativeTools(m_uiMode && !compare, blocked);
+        nativeInspector = UpdateNativeTools(m_uiMode && !compare, blocked);
 #endif
     }
 #ifndef _WIN32
@@ -1337,10 +1339,13 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
 #endif
         panels.Register(
             "Overrides", m_showOverridesPanel, [this](EditorContext&) { DrawOverridesPanel(); });
-        panels.Register(
-            "Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); });
+        if (!nativeInspector)
+            panels.Register(
+                "Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); });
+#ifndef _WIN32
         panels.Register(
             "Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); });
+#endif
         panels.DrawAll(uiContext);
 
         DrawStatusBar(); // pinned editor chrome, never docked

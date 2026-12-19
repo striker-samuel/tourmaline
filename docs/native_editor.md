@@ -45,10 +45,15 @@ Use **Left**, **Right** or **Float** on the lab controls to position them.
 Reopen hidden controls from **Window → Lab controls → Show**.
 The main viewport is composed directly into the Vulkan swapchain.
 
-The Windows migration is in progress. The inspector, property editors,
-asset browser, graphs, world map, some dialogs and viewport overlays still
-use the shared ImGui renderer. Other platforms keep the existing UI.
+The scene inspector, material controls, World, Sun and Options pages use
+Windows controls. Press Enter or leave a field to commit, or Escape to
+cancel. Use Up and Down for numeric steps and hold Shift for larger steps.
+Open the material preview to check texture and lighting changes.
+
+The Windows migration is in progress. The asset browser, graphs, world map,
+some dialogs and viewport overlays still use the shared ImGui renderer.
+Other platforms keep the existing UI.
 
 Run `ctest --test-dir out/build/x64-Release -R editor_desktop_tests --output-on-failure`
 after building `EditorDesktopTests` on Windows. The test creates a hidden
-SDL window and exercises the real Win32 menus, toolbar, dock layout and lab controls.
+SDL window and exercises the real Win32 menus, toolbar, dock layout, property forms and lab controls.

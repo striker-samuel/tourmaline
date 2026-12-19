@@ -261,23 +261,22 @@ void EditorApp::DrawMaterialFocusPage() {
     }
     const uint32_t mat = m_materialFocus;
     // Breadcrumb: Back to node | the trail of visited materials.
-    if (ImGui::Button("< Back to node")) {
+    if (attr::Button("< Back to node")) {
         m_materialFocus = UINT32_MAX;
         if (!m_materialTrail.empty()) {
             m_materialFocus = m_materialTrail.back();
             m_materialTrail.pop_back();
         }
     }
-    ImGui::SameLine();
-    ImGui::Text("Material mat.%u", mat);
+
+    attr::Note("Material mat.%u", mat);
     if (!m_materialTrail.empty()) {
-        ImGui::TextDisabled("trail:");
-        ImGui::SameLine();
+        attr::Note("trail:");
+
         for (size_t i = 0; i < m_materialTrail.size() && i < 6; ++i) {
-            ImGui::Text("mat.%u%s", m_materialTrail[i], i + 1 < m_materialTrail.size() ? " >" : "");
-            ImGui::SameLine();
+            attr::Note("mat.%u%s", m_materialTrail[i], i + 1 < m_materialTrail.size() ? " >" : "");
         }
-        ImGui::Text("");
+        attr::Note("");
     }
     // THE SHARED BODY: the same material surface the Material tab and
     // the node page render (the consolidation — this page used to

@@ -21,6 +21,7 @@
 #include <Engine/Scene/node_collections.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +39,7 @@
 #include <Engine/Profile/profile.h>
 
 #include <Engine/Asset/spriteset.h>
+#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath (staged export scripts)
 #include <SDL3/SDL_misc.h>       // SDL_OpenURL: launch the local asset history UI
 #include <imgui.h>
@@ -94,11 +96,10 @@ void EditorApp::DrawInspector() {
     }
     if (!m_world || m_selected == UINT32_MAX ||
         m_selected >= m_world->m_hierarchy.hierarchy.size()) {
-        ImGui::TextDisabled("Nothing selected.");
-        ImGui::TextWrapped(
-            "Click a mesh in the viewport or pick a node in the outliner. "
-            "Drag nodes onto each other to reparent. All edits are undoable (Ctrl+Z). "
-            "Use Sun for lighting and time of day, or World for atmosphere and exposure.");
+        attr::Note("Nothing selected.");
+        attr::Note("Click a mesh in the viewport or pick a node in the outliner. "
+                   "Drag nodes onto each other to reparent. All edits are undoable (Ctrl+Z). "
+                   "Use Sun for lighting and time of day, or World for atmosphere and exposure.");
         return;
     }
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -185,24 +186,24 @@ void EditorApp::DrawInspector() {
     }
     const attr::ScopedOverrideLabels highlightedProperties(&provenance);
     if (m_selection.size() > 1)
-        ImGui::TextDisabled("multi-select: %zu nodes (primary #%u)", m_selection.size(), node);
-    if (ImGui::TreeNode("Node collection")) {
+        attr::Note("multi-select: %zu nodes (primary #%u)", m_selection.size(), node);
+    if (attr::Section("Node collection")) {
         static char group[96] = "";
         static std::string status;
-        if (ImGui::InputText("Collection name", group, sizeof(group)))
+        if (attr::Text("Collection name", group, sizeof(group), nullptr))
             status.clear();
-        if (ImGui::Button("Copy selection as collection")) {
+        if (attr::Button("Copy selection as collection")) {
             const auto nodes = m_selection.empty() ? std::span<const uint32_t>(&node, 1)
                                                    : std::span<const uint32_t>(m_selection);
             const auto text = tour::NodeCollections::Author(scene, group, nodes, status);
             if (!text.empty()) {
-                ImGui::SetClipboardText(text.c_str());
+                SDL_SetClipboardText(text.c_str());
                 status = "Copied. Paste into your game's collection file.";
             }
         }
         if (!status.empty())
-            ImGui::TextWrapped("%s", status.c_str());
-        ImGui::TreePop();
+            attr::Note("%s", status.c_str());
+        attr::EndSection();
     }
     // NodeLinks breadcrumb from the root to the selected node.
     std::vector<uint32_t> ancestry;
@@ -216,36 +217,32 @@ void EditorApp::DrawInspector() {
         current = scene.hierarchy[size_t(current)].parent;
     }
     std::reverse(ancestry.begin(), ancestry.end());
-    for (size_t i = 0; i < ancestry.size(); ++i) {
-        if (i)
-            ImGui::SameLine(0.0f, 5.0f), ImGui::TextUnformatted(">"), ImGui::SameLine(0.0f, 5.0f);
-        // Breadcrumbs show the authored scene name, not the internal
-        // world-node index (which may differ after imports/creates).
-        // Keep the index in the hover tooltip for diagnostics.
-        const std::string ancestorName = ::tour::getNodeName(scene, int(ancestry[i]));
-        ImGui::TextUnformatted(ancestorName.empty()
-                                   ? ("Node #" + std::to_string(ancestry[i])).c_str()
-                                   : ancestorName.c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Internal node ID: %u", ancestry[i]);
+    std::string breadcrumb;
+    for (auto id : ancestry) {
+        if (!breadcrumb.empty())
+            breadcrumb += "  >  ";
+        auto name = tour::getNodeName(scene, int(id));
+        breadcrumb += name.empty() ? "Node #" + std::to_string(id) : std::string(name);
     }
+    attr::Note("%s", breadcrumb.c_str());
+    attr::Hint(("Internal node ID " + std::to_string(node)).c_str());
     // Sub-object highlight state (selection only, never edited).
     if (m_selMode == SelMode::Face) {
         if (m_selFaceNode != UINT32_MAX && m_selFaceTri != UINT32_MAX)
-            ImGui::Text("face: node %u tri %u (%.2f,%.2f,%.2f)",
-                        m_selFaceNode,
-                        m_selFaceTri,
-                        m_selFacePos.x,
-                        m_selFacePos.y,
-                        m_selFacePos.z);
+            attr::Note("face: node %u tri %u (%.2f,%.2f,%.2f)",
+                       m_selFaceNode,
+                       m_selFaceTri,
+                       m_selFacePos.x,
+                       m_selFacePos.y,
+                       m_selFacePos.z);
     } else if (m_selMode == SelMode::Vertex) {
         if (m_selVertNode != UINT32_MAX && m_selVertIdx != UINT32_MAX)
-            ImGui::Text("vertex: node %u vert %u (%.2f,%.2f,%.2f)",
-                        m_selVertNode,
-                        m_selVertIdx,
-                        m_selVertPos.x,
-                        m_selVertPos.y,
-                        m_selVertPos.z);
+            attr::Note("vertex: node %u vert %u (%.2f,%.2f,%.2f)",
+                       m_selVertNode,
+                       m_selVertIdx,
+                       m_selVertPos.x,
+                       m_selVertPos.y,
+                       m_selVertPos.z);
     }
 
     // Name.
@@ -315,13 +312,9 @@ void EditorApp::DrawInspector() {
     {
         uint32_t receiveMask =
             node < scene.metadata.size() ? scene.metadata[node].lightLayerMask : 0xffffffffu;
-        if (ImGui::InputScalar("Receive light channels",
-                               ImGuiDataType_U32,
-                               &receiveMask,
-                               nullptr,
-                               nullptr,
-                               "%08X",
-                               ImGuiInputTextFlags_CharsHexadecimal)) {
+        if (attr::Mask("Receive light channels",
+                       &receiveMask,
+                       "Direct lighting channels received by this node (32-bit hex mask)")) {
             EditCmd c{};
             c.verb = EditVerb::SetLightAttr;
             c.node = node;
@@ -331,28 +324,22 @@ void EditorApp::DrawInspector() {
                 node, "receiverMask", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
             Do(c);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Direct lighting channels received by this node (32-bit hex mask)");
     }
 
     // Cooked light on this node (KHR punctual, import or pak).
     if (glm::vec3 aimWs(0.0f); const ::tour::SceneLight* li = FindNodeLight(node, &aimWs)) {
         const attr::ScopedID lightId("light");
-        ImGui::Separator();
+
         const char* tname = li->type == ::tour::SceneLight::Type::Sun           ? "Sun"
                             : li->type == ::tour::SceneLight::Type::Directional ? "Directional"
                             : li->type == ::tour::SceneLight::Type::Spot        ? "Spot"
                                                                                 : "Point";
-        ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
+        attr::Note("Light: %s '%s'", tname, li->name.c_str());
         {
             uint32_t emitMask = li->layerMask;
-            if (ImGui::InputScalar("Emit light channels",
-                                   ImGuiDataType_U32,
-                                   &emitMask,
-                                   nullptr,
-                                   nullptr,
-                                   "%08X",
-                                   ImGuiInputTextFlags_CharsHexadecimal)) {
+            if (attr::Mask("Emit light channels",
+                           &emitMask,
+                           "Affects receivers sharing any enabled light channel")) {
                 EditCmd edit{};
                 edit.verb = EditVerb::SetLightAttr;
                 edit.node = node;
@@ -366,27 +353,24 @@ void EditorApp::DrawInspector() {
                                   edit.beforeText);
                 Do(edit);
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Affects receivers sharing any enabled light channel");
         }
         // (The readouts — the live color/intensity, the aim axis, the
         // world position, the cone angles — ride the ATTRIBUTE rows'
         // hover hints now; the info text rows below the attrs are the
         // killed presentation.)
-        if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0 && ImGui::IsItemHovered())
-            ImGui::SetTooltip("STATIC: bake-only (excluded from runtime)");
+        if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
+            attr::Hint("STATIC: bake-only (excluded from runtime)");
         if (li->type == ::tour::SceneLight::Type::Spot) {
             const bool lookingThrough = m_viewports[m_activeVp].boundNode == int(node);
-            if (ImGui::Button(lookingThrough ? "Return to editor camera"
-                                             : "Look through spotlight")) {
+            if (attr::Button(lookingThrough ? "Return to editor camera"
+                                            : "Look through spotlight")) {
                 m_viewports[m_activeVp].boundNode = lookingThrough ? -1 : int(node);
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Lock the active viewport to the spotlight's "
-                                  "position and -Z aim. The outer cone defines the view angle. "
-                                  "Move or rotate the light with its transform gizmo.");
-            ImGui::SameLine();
-            ImGui::TextDisabled(lookingThrough ? "LIVE CONE VIEW" : "Preview aim");
+            attr::Hint("Lock the active viewport to the spotlight's "
+                       "position and -Z aim. The outer cone defines the view angle. "
+                       "Move or rotate the light with its transform gizmo.");
+
+            attr::Note(lookingThrough ? "LIVE CONE VIEW" : "Preview aim");
         }
 
         // ---- editable light properties (point/spot): SetLightAttr,
@@ -415,7 +399,7 @@ void EditorApp::DrawInspector() {
                 }
             };
             auto endLightDrag = [&](const char* attr) {
-                if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
+                if (attr::Committed() && m_pending.active &&
                     m_pending.cmd.verb == EditVerb::SetLightAttr && m_pending.cmd.node == node &&
                     m_pending.cmd.lightAttr == attr)
                     FinishDrag();
@@ -530,19 +514,13 @@ void EditorApp::DrawInspector() {
                 // light build resolves to the bindless index (empty = none).
                 // Browse imports the picked image as a .texture beside the
                 // asset tree in one click (see CreateTextureAsset).
-                ImGui::SeparatorText("Cookie (spot gobo)");
+                attr::SeparatorText("Cookie (spot gobo)");
                 char cookieBuf[512] = {};
                 std::snprintf(cookieBuf, sizeof(cookieBuf), "%s", li->cookieUri.c_str());
-                attr::LabelCell("Cookie",
-                                "The .texture (or image) projected through the cone "
-                                "as a gobo. Empty = none. Unresolvable refs warn at "
-                                "the light build and drop (the light renders "
-                                "unmodified).");
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 92.0f);
-                if (ImGui::InputText("##lightcookie",
-                                     cookieBuf,
-                                     sizeof(cookieBuf),
-                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+                if (attr::Text("Cookie",
+                               cookieBuf,
+                               sizeof(cookieBuf),
+                               "Spotlight gobo texture. Leave blank for no cookie.")) {
                     EditCmd c{};
                     c.verb = EditVerb::SetLightAttr;
                     c.node = node;
@@ -553,8 +531,8 @@ void EditorApp::DrawInspector() {
                     ImportCookieTexture(cookieBuf);
                     Do(c);
                 }
-                ImGui::SameLine();
-                if (ImGui::Button("Browse...")) {
+
+                if (attr::Button("Browse...")) {
                     std::string picked;
                     if (NativeOpenFile(picked, true) && !picked.empty()) {
                         // Full asset flow in one click: the picked image
@@ -588,7 +566,7 @@ void EditorApp::DrawInspector() {
             // breathing), bands (moving diagonal bands across the cone;
             // points fall back to pulse). Speed scales time, scale is the
             // modulation depth (1 = dips to black). See light.hlsli.
-            ImGui::SeparatorText("Light function (procedural)");
+            attr::SeparatorText("Light function (procedural)");
             {
                 int fn = int(std::clamp(li->functionType, 0u, 3u));
                 if (attr::Enum("Function",
@@ -644,7 +622,7 @@ void EditorApp::DrawInspector() {
     // The scene's export config node (cook/export knobs).
     DrawExportSettingsSection(node);
 
-    ImGui::SeparatorText("Node flags");
+    attr::SeparatorText("Node flags");
     // Static subtree (transform freeze): the root mark affects the WHOLE
     // tree (::tour::TransformHierarchy::staticRoot) — frozen transforms after the initial
     // build (skip per-frame updates + BVH rebuilds) + mega-mesh collapse
@@ -771,7 +749,7 @@ void EditorApp::DrawInspector() {
             Do(c);
         }
         if (HasLocalOverride(node, tour::OverrideAttr::Visibility)) {
-            if (ImGui::SmallButton("Clear local visibility override"))
+            if (attr::Button("Clear local visibility override"))
                 ClearLocalOverrides(node, tour::OverrideAttr::Visibility);
         }
     }
@@ -790,7 +768,7 @@ void EditorApp::DrawInspector() {
             }
         }
         if (environment) {
-            if (ImGui::SmallButton("Use as current IBL source")) {
+            if (attr::Button("Use as current IBL source")) {
                 m_envCurrent = node;
                 ResolveSceneEnv();
             }
@@ -800,13 +778,13 @@ void EditorApp::DrawInspector() {
     // Terrain authoring controls are separate from node flags.
     // Terrain group/tile: height paint controls (editor paint mode).
     if (const uint32_t group = TerrainGroupOf(node); group != UINT32_MAX) {
-        ImGui::Separator();
+
         auto it = m_terrainGroups.find(group);
         if (it != m_terrainGroups.end()) {
-            ImGui::Text("Terrain '%s'  (%ux%u tiles)",
-                        ::tour::getNodeName(scene, int(group)).c_str(),
-                        it->second.data.tilesX,
-                        it->second.data.tilesZ);
+            attr::Note("Terrain '%s'  (%ux%u tiles)",
+                       ::tour::getNodeName(scene, int(group)).c_str(),
+                       it->second.data.tilesX,
+                       it->second.data.tilesZ);
             {
                 char hm[96];
                 std::snprintf(hm,
@@ -831,9 +809,9 @@ void EditorApp::DrawInspector() {
                         64.0f,
                         "%.2f",
                         "The per-stamp height delta scale");
-            ImGui::Checkbox("Pen pressure to strength", &m_penPressureToStrength);
-            ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius", &m_penPressureToRadius);
+            attr::Check("Pen pressure to strength", &m_penPressureToStrength, nullptr);
+
+            attr::Check("Pen pressure to radius", &m_penPressureToRadius, nullptr);
             DrawBrushPresetControls(false);
             if (attr::Check("Paint mode",
                             &m_paintTerrain,
@@ -865,58 +843,94 @@ void EditorApp::DrawInspector() {
             c.material = UINT32_MAX; // no binding; editor default
             Do(c);
         } else {
-            std::string preview = "mat." + std::to_string(curMat);
-            if (ImGui::BeginCombo("##mat", preview.c_str())) {
-                const uint32_t count = uint32_t(m_world->materialLocations.size());
-                for (uint32_t i = 0; i < count; ++i) {
-                    const auto& loc = m_world->materialLocations[i];
+#ifdef _WIN32
+            if (auto* form = PropertyForm::Current()) {
+                std::vector<std::string> names;
+                for (auto& loc : m_world->materialLocations) {
                     std::string uri =
                         loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
                                     : "";
-                    char item[320];
-                    std::snprintf(
-                        item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                    const bool sel = (i == curMat);
-                    if (ImGui::Selectable(item, sel) && i != curMat) {
-                        EditCmd c{};
-                        c.verb = EditVerb::AssignMaterial;
-                        c.node = node;
-                        c.material = i;
-                        c.beforeMaterial = curMat;
-                        Do(c);
-                        Log("Node " + std::to_string(node) + " -> material " + std::to_string(i));
-                    }
-                    if (sel)
-                        ImGui::SetItemDefaultFocus();
+                    names.push_back(std::to_string(names.size()) + "  " + uri);
                 }
-                ImGui::EndCombo();
+                int value = int(curMat);
+                if (form->Choice("Material", &value, names)) {
+                    EditCmd c{};
+                    c.verb = EditVerb::AssignMaterial;
+                    c.node = node;
+                    c.material = uint32_t(value);
+                    c.beforeMaterial = curMat;
+                    Do(c);
+                }
+                if (form->Action("Edit material...")) {
+                    m_materialTrail.clear();
+                    m_materialFocus = uint32_t(value);
+                }
+            } else
+#endif
+            {
+                std::string preview = "mat." + std::to_string(curMat);
+                if (ImGui::BeginCombo("##mat", preview.c_str())) {
+                    const uint32_t count = uint32_t(m_world->materialLocations.size());
+                    for (uint32_t i = 0; i < count; ++i) {
+                        const auto& loc = m_world->materialLocations[i];
+                        std::string uri =
+                            loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
+                                        : "";
+                        char item[320];
+                        std::snprintf(item,
+                                      sizeof(item),
+                                      "%u: %s",
+                                      i,
+                                      uri.empty() ? "(unnamed)" : uri.c_str());
+                        const bool sel = (i == curMat);
+                        if (ImGui::Selectable(item, sel) && i != curMat) {
+                            EditCmd c{};
+                            c.verb = EditVerb::AssignMaterial;
+                            c.node = node;
+                            c.material = i;
+                            c.beforeMaterial = curMat;
+                            Do(c);
+                            Log("Node " + std::to_string(node) + " -> material " +
+                                std::to_string(i));
+                        }
+                        if (sel)
+                            ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                // Travel: open this material in the material editor page.
+
+                if (attr::Button("Edit material >>")) {
+                    m_materialTrail.clear();
+                    m_materialFocus = curMat;
+                }
+                // 2D material preview + THE SHARED BODY (the consolidation:
+                // this block used to carry its own preview + scalar/flags
+                // copy — the same surface the Material tab and the focus
+                // page render, from ONE function).
+                DrawMaterialBody(curMat);
             }
-            // Travel: open this material in the material editor page.
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Edit material >>")) {
-                m_materialTrail.clear();
-                m_materialFocus = curMat;
-            }
-            // 2D material preview + THE SHARED BODY (the consolidation:
-            // this block used to carry its own preview + scalar/flags
-            // copy — the same surface the Material tab and the focus
-            // page render, from ONE function).
-            DrawMaterialBody(curMat);
         }
     }
     // An absent material is not a component. The renderer still uses
     // the editor default; attach a real binding via Add component.
-    ImGui::Separator();
+
     // Add component stays at the bottom. Only list missing
     // associations and reuse the existing undoable attach commands.
-    ImGui::Spacing();
-    if (ImGui::Button("Add component..."))
-        ImGui::OpenPopup("##add_component_picker");
-    if (ImGui::BeginPopup("##add_component_picker")) {
-        ImGui::TextUnformatted("Add component");
-        ImGui::Separator();
-        static ImGuiTextFilter componentFilter;
-        componentFilter.Draw("Search##component", 230.0f);
+
+    if (attr::Section("Add component...")) {
+        static char search[96]{};
+        attr::Text("Search", search, sizeof(search), "Filter components");
+        auto matches = [&](const char* label) {
+            auto cmp = [](unsigned char a, unsigned char b) {
+                return std::tolower(a) == std::tolower(b);
+            };
+            return !*search || std::search(label,
+                                           label + std::strlen(label),
+                                           search,
+                                           search + std::strlen(search),
+                                           cmp) != label + std::strlen(label);
+        };
         struct ComponentChoice {
             const char* label;
             EditVerb verb;
@@ -934,15 +948,15 @@ void EditorApp::DrawInspector() {
         };
         bool any = false;
         for (const ComponentChoice& choice : choices) {
-            if (choice.present || !componentFilter.PassFilter(choice.label))
+            if (choice.present || !matches(choice.label))
                 continue;
             any = true;
-            if (ImGui::Selectable(choice.label)) {
+            if (attr::Button(choice.label)) {
                 EditCmd cmd{};
                 cmd.verb = choice.verb;
                 cmd.node = node;
                 Do(cmd);
-                ImGui::CloseCurrentPopup();
+
                 break;
             }
         }
@@ -950,32 +964,32 @@ void EditorApp::DrawInspector() {
         // default material. Add it through the component picker,
         // rather than silently assigning an arbitrary material.
         if (!FindMaterial(scene, node) && !m_world->materialLocations.empty() &&
-            componentFilter.PassFilter("Material")) {
+            matches("Material")) {
             any = true;
-            if (ImGui::BeginMenu("Material")) {
+            if (attr::Section("Material")) {
                 for (uint32_t mat = 0; mat < m_world->materialLocations.size(); ++mat) {
                     const auto& loc = m_world->materialLocations[mat];
                     const std::string uri =
                         loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
                                     : "";
                     const std::string label = "mat." + std::to_string(mat) + " " + uri;
-                    if (ImGui::MenuItem(label.c_str())) {
+                    if (attr::Button(label.c_str())) {
                         EditCmd c{};
                         c.verb = EditVerb::AssignMaterial;
                         c.node = node;
                         c.material = mat;
                         c.beforeMaterial = UINT32_MAX;
                         Do(c);
-                        ImGui::CloseCurrentPopup();
+
                         break;
                     }
                 }
-                ImGui::EndMenu();
+                attr::EndSection();
             }
         }
         if (!any)
-            ImGui::TextDisabled("No available components");
-        ImGui::EndPopup();
+            attr::Note("No available components");
+        attr::EndSection();
     }
 
     // NOTE: the active-viewport orbit camera used to live here; it moved
@@ -984,8 +998,7 @@ void EditorApp::DrawInspector() {
 }
 
 void EditorApp::DrawCameraSection() {
-    ImGui::Separator();
-    ImGui::Text("Editor camera (viewport %d)", m_activeVp);
+    attr::Note("Editor camera (viewport %d)", m_activeVp);
     if (m_viewports[m_activeVp].camIdx >= int(m_editorCams.size()))
         return;
     EditorCam& cam = m_editorCams[m_viewports[m_activeVp].camIdx];

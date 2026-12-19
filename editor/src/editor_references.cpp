@@ -12,6 +12,7 @@
 // then its tour commands replay with id offsets).
 
 #include "editor_app.h"
+#include "editor_attr_ui.h"
 
 #include <algorithm>
 #include <cctype>
@@ -106,8 +107,9 @@ void EditorApp::DisplaceCreatedUnderRef(size_t refIdx) {
     if (ph == UINT32_MAX)
         return;
     auto underRef = [&](uint32_t n) {
-        for (int a = (n < m_world->m_hierarchy.hierarchy.size()) ? m_world->m_hierarchy.hierarchy[n].parent
-                                                           : -1;
+        for (int a = (n < m_world->m_hierarchy.hierarchy.size())
+                         ? m_world->m_hierarchy.hierarchy[n].parent
+                         : -1;
              a >= 0 && size_t(a) < m_world->m_hierarchy.hierarchy.size();
              a = m_world->m_hierarchy.hierarchy[size_t(a)].parent)
             if (uint32_t(a) == ph)
@@ -191,7 +193,8 @@ void EditorApp::RestoreRefPlaceholders(size_t refIdx) {
     bool any = false;
     for (uint32_t n = 0; n < uint32_t(m_world->m_hierarchy.hierarchy.size()); ++n) {
         uint32_t origParent = UINT32_MAX;
-        if (!ParseRefPlaceholder(refName, ::tour::getNodeName(m_world->m_hierarchy, int(n)), origParent))
+        if (!ParseRefPlaceholder(
+                refName, ::tour::getNodeName(m_world->m_hierarchy, int(n)), origParent))
             continue;
         if (origParent >= m_world->m_hierarchy.hierarchy.size()) {
             Log("Reference '" + refName + "': placeholder #" + std::to_string(n) +
@@ -854,33 +857,33 @@ void EditorApp::DrawReferenceSection(uint32_t node) {
         return;
     auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), node);
     const size_t idx = size_t(std::distance(m_refPlaceholders.begin(), it));
-    ImGui::Separator();
-    ImGui::Text("Scene reference");
+
+    attr::Note("Scene reference");
     if (idx < m_references.size()) {
         const tour::ReferenceCmd& r = m_references[idx];
-        ImGui::TextDisabled("source: %s", r.source.c_str());
-        ImGui::TextDisabled("uuid: %s", r.guid.empty() ? "(none)" : r.guid.c_str());
+        attr::Note("source: %s", r.source.c_str());
+        attr::Note("uuid: %s", r.guid.empty() ? "(none)" : r.guid.c_str());
         if (RefExt(r.source) == "tour" && !r.root) {
             const std::string file =
                 idx < m_refResolved.size() && !m_refResolved[idx].empty()
                     ? m_refResolved[idx]
                     : (std::filesystem::path(m_projectRoot) / r.source).string();
-            if (ImGui::Button("Open prefab world"))
+            if (attr::Button("Open prefab world"))
                 RequestOpenPrefab(file);
         }
 
-        ImGui::TextDisabled("[%s] %s",
-                            RefExt(r.source) == "tour" ? "tour" : "gltf",
-                            r.enabled ? "shown" : "hidden (kept in the scene)");
-        ImGui::TextDisabled("read-only tree; edits layer on top (visibility/TRS/attrs); "
-                            "toggling never removes nodes (stable ids, edits survive)");
-        if (ImGui::Button("Remove reference (reload)"))
+        attr::Note("[%s] %s",
+                   RefExt(r.source) == "tour" ? "tour" : "gltf",
+                   r.enabled ? "shown" : "hidden (kept in the scene)");
+        attr::Note("read-only tree; edits layer on top (visibility/TRS/attrs); "
+                   "toggling never removes nodes (stable ids, edits survive)");
+        if (attr::Button("Remove reference (reload)"))
             RemoveSceneReference(node);
-        ImGui::SameLine();
-        if (ImGui::Button(r.enabled ? "Hide (keep)" : "Show"))
+
+        if (attr::Button(r.enabled ? "Hide (keep)" : "Show"))
             SetSceneReferenceEnabled(idx, !r.enabled);
     }
-    ImGui::TextDisabled("Add more: File > Add scene reference... (parent = selection)");
+    attr::Note("Add more: File > Add scene reference... (parent = selection)");
 }
 
 } // namespace editor

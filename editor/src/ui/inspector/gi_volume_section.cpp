@@ -78,10 +78,9 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
     }
     glm::vec3 mn, mx;
     if (GiVolumeBox(node, mn, mx))
-        ImGui::TextDisabled(
-            "aabb (%.1f,%.1f,%.1f)..(%.1f,%.1f,%.1f) m", mn.x, mn.y, mn.z, mx.x, mx.y, mx.z);
-    ImGui::TextDisabled("shape = node translate/scale/rotation (gizmo "
-                        "or transform; a rotated box — the bake rotates the planes)");
+        attr::Note("aabb (%.1f,%.1f,%.1f)..(%.1f,%.1f,%.1f) m", mn.x, mn.y, mn.z, mx.x, mx.y, mx.z);
+    attr::Note("shape = node translate/scale/rotation (gizmo "
+               "or transform; a rotated box — the bake rotates the planes)");
     auto beginGiVolumeDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetGiVolumeAttr ||
                                  m_pending.cmd.node != node || m_pending.cmd.giVolumeAttr != attr))
@@ -100,7 +99,7 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
         }
     };
     auto endGiVolumeDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
+        if (attr::Committed() && m_pending.active &&
             m_pending.cmd.verb == EditVerb::SetGiVolumeAttr && m_pending.cmd.node == node &&
             m_pending.cmd.giVolumeAttr == attr)
             FinishDrag();
@@ -167,7 +166,7 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
     // arbitrary artist-authored bands around the volume boundary.
     // ---- Automatic grid layout: the optimizer's seeded result
     // (what the bake will build) + the inspector button.
-    ImGui::SeparatorText("Grid layout");
+    attr::SeparatorText("Grid layout");
     if (def.optSpacing > 0.0f) {
         char buf[160];
         std::snprintf(buf,
@@ -192,7 +191,7 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
                           r.score);
             attr::Readonly("Last search", buf);
         }
-        if (ImGui::Button("Clear seeded layout")) {
+        if (attr::Button("Clear seeded layout")) {
             // Undoable clear (spacing 0 = search/legacy takes over).
             beginGiVolumeDrag("optlayout");
             WriteNodeGiVolumeAttr(node, "optlayout", glm::vec4(0), 0.0, {});
@@ -206,10 +205,8 @@ void EditorApp::DrawGiVolumeSection(uint32_t node) {
                        "off)");
     }
     if (m_giLayoutRunning) {
-        ImGui::BeginDisabled();
-        ImGui::Button("Optimizing...");
-        ImGui::EndDisabled();
-    } else if (ImGui::Button("Optimize grid layout")) {
+        attr::Note("Optimizing...");
+    } else if (attr::Button("Optimize grid layout")) {
         RunGiLayoutOptimizer(node);
     }
 }

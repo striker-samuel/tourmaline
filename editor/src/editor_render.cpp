@@ -2947,7 +2947,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     float rx = m_wysiwygLiveRectMax.x - m_wysiwygLiveRectMin.x;
     float ry = m_wysiwygLiveRectMax.y - m_wysiwygLiveRectMin.y;
     {
-        const bool holding = m_desktop.Sizing() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        const bool holding = m_desktop.Sizing() || m_workspace.Dragging() ||
+                             ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const float dw = std::abs(rx - m_wysiwygCanvasSize.x);
         const float dh = std::abs(ry - m_wysiwygCanvasSize.y);
         if (!holding && (m_wysiwygCanvasSize.x < 8.0f || dw > 16.0f || dh > 16.0f))

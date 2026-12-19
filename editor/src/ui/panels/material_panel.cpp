@@ -213,63 +213,115 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
 // tab had slots+layers but no scalars, the node page had scalars+
 // flags but no slots, the focus page had scalars+layers in the old
 // pre-revamp presentation. Now one body, the attr stubs everywhere.)
+namespace {
+void ChooseMaterial(const tour::World& world, const char* name, int& selected, uint32_t exclude) {
+    const bool layer = exclude != UINT32_MAX;
+    auto label = [&](uint32_t i) {
+        const auto& loc = world.materialLocations[i];
+        return std::to_string(i) + "    " +
+               (loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
+                            : "(unnamed)");
+    };
+#ifdef _WIN32
+    if (auto* form = PropertyForm::Current()) {
+        std::vector<int> ids;
+        std::vector<std::string> names;
+        if (layer) {
+            ids.push_back(-1);
+            names.emplace_back("(none)");
+        }
+        int index = layer ? 0 : -1;
+        for (uint32_t i = 0; i < world.materialLocations.size(); ++i)
+            if (i != exclude) {
+                if (int(i) == selected)
+                    index = int(ids.size());
+                names.push_back(label(i));
+                ids.push_back(int(i));
+            }
+        if (form->Choice(name, &index, names))
+            selected = ids[index];
+        return;
+    }
+#endif
+    auto current = selected >= 0 && size_t(selected) < world.materialLocations.size()
+                       ? label(uint32_t(selected))
+                       : "(none)";
+    if (ImGui::BeginCombo(name, current.c_str())) {
+        if (layer && ImGui::Selectable("(none)", selected < 0))
+            selected = -1;
+        for (uint32_t i = 0; i < world.materialLocations.size(); ++i)
+            if (i != exclude && ImGui::Selectable(label(i).c_str(), selected == int(i)))
+                selected = int(i);
+        ImGui::EndCombo();
+    }
+}
+} // namespace
 void EditorApp::DrawMaterialBody(uint32_t mat) {
     const attr::ScopedID materialScope("material_body");
     const attr::ScopedID materialId{int(mat)};
     tour::Material* m = m_world ? m_world->GetMaterial(mat) : nullptr;
     if (!m) {
-        ImGui::TextDisabled("Material resolve failed.");
+        attr::Note("Material resolve failed.");
         return;
     }
     tour::WorldPage* cl = m_world->pages.empty() ? nullptr : m_world->pages[0].get();
 
     // ---- Preview + the ball sidecar --------------------------------
-    ImGui::Separator();
-    DrawDiffusePreview(mat, m->values.diffuse);
-    ImGui::SameLine();
-    ImGui::BeginGroup();
-    {
-        const TexPreview& pv = ResolveDiffusePreview(mat);
-        if (pv.ok)
-            ImGui::TextWrapped("map: %s", pv.uri.c_str());
-        else
-            ImGui::TextDisabled("map: %s", pv.status.c_str());
-        if (ImGui::IsItemHovered()) {
-            const glm::ivec4& t0 = m->values.textures;
-            const glm::ivec4& t1 = m->values.textures2;
-            ImGui::SetTooltip("slots: base %d | mr %d | normal %d "
-                              "| occ %d | emis %d\nbase %.2f %.2f %.2f a %.2f | "
-                              "metal %.2f rough %.2f | emis x %.2f",
-                              t0.x,
-                              t0.y,
-                              t0.z,
-                              t0.w,
-                              t1.x,
-                              m->values.diffuse.x,
-                              m->values.diffuse.y,
-                              m->values.diffuse.z,
-                              m->values.diffuse.w,
-                              m->values.params.y,
-                              m->values.params.z,
-                              m->values.params2.z);
+#ifdef _WIN32
+    if (auto* form = PropertyForm::Current()) {
+        if (form->Action("Open material preview...",
+                         "Preview this material on a sphere or cube.")) {
+            m_matBallQueuedMat = mat;
+            m_showMaterialPreview = true;
         }
+    } else
+#endif
+    {
+        ImGui::Separator();
+        DrawDiffusePreview(mat, m->values.diffuse);
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        {
+            const TexPreview& pv = ResolveDiffusePreview(mat);
+            if (pv.ok)
+                ImGui::TextWrapped("map: %s", pv.uri.c_str());
+            else
+                ImGui::TextDisabled("map: %s", pv.status.c_str());
+            if (ImGui::IsItemHovered()) {
+                const glm::ivec4& t0 = m->values.textures;
+                const glm::ivec4& t1 = m->values.textures2;
+                ImGui::SetTooltip("slots: base %d | mr %d | normal %d "
+                                  "| occ %d | emis %d\nbase %.2f %.2f %.2f a %.2f | "
+                                  "metal %.2f rough %.2f | emis x %.2f",
+                                  t0.x,
+                                  t0.y,
+                                  t0.z,
+                                  t0.w,
+                                  t1.x,
+                                  m->values.diffuse.x,
+                                  m->values.diffuse.y,
+                                  m->values.diffuse.z,
+                                  m->values.diffuse.w,
+                                  m->values.params.y,
+                                  m->values.params.z,
+                                  m->values.params2.z);
+            }
+        }
+        ImGui::EndGroup();
+        // Actions obey the same name/value gutter as material properties.
+        // A free-floating button beside the preview breaks the inspector
+        // alignment in narrow and docked panels.
+        attr::LabelCell("Preview", "Open the live primitive material preview.");
+        ImGui::PushID("material_preview");
+        if (ImGui::Button("Open preview", ImVec2(-1.0f, 0.0f))) {
+            m_matBallQueuedMat = mat;
+            m_showMaterialPreview = true;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Preview this material on a sphere or cube.");
+        ImGui::PopID();
     }
-    ImGui::EndGroup();
-    // Actions obey the same name/value gutter as material properties.
-    // A free-floating button beside the preview breaks the inspector
-    // alignment in narrow and docked panels.
-    attr::LabelCell("Preview", "Open the live primitive material preview.");
-    ImGui::PushID("material_preview");
-    if (ImGui::Button("Open preview", ImVec2(-1.0f, 0.0f))) {
-        m_matBallQueuedMat = mat;
-        m_showMaterialPreview = true;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Preview this material on a sphere or cube.");
-    ImGui::PopID();
-
     // ---- The scalar look (shared edit, the drag command path) ----
-    ImGui::Separator();
     {
         glm::vec4 bc = m->values.diffuse;
         if (attr::Color(
@@ -292,8 +344,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             WriteSharedMatAttr(mat, "baseColor", bc, 0.0);
             m_pending.cmd.vec4 = bc;
         }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.attr == "baseColor")
+        if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "baseColor")
             FinishDrag();
         float metallic = m->values.params.y;
         if (attr::Slider("Metallic",
@@ -318,8 +369,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             WriteSharedMatAttr(mat, "metallic", glm::vec4(0), metallic);
             m_pending.cmd.number = metallic;
         }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.attr == "metallic")
+        if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "metallic")
             FinishDrag();
         float rough = m->values.params.z;
         if (attr::Slider("Roughness",
@@ -344,8 +394,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             WriteSharedMatAttr(mat, "roughness", glm::vec4(0), rough);
             m_pending.cmd.number = rough;
         }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.attr == "roughness")
+        if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "roughness")
             FinishDrag();
         // ---- Fine-scale cavity strength (indirect lighting only) ----
         float cavityStrength =
@@ -372,8 +421,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             WriteSharedMatAttr(mat, "cavityStrength", glm::vec4(0), cavityStrength);
             m_pending.cmd.number = cavityStrength;
         }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.attr == "cavityStrength")
+        if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "cavityStrength")
             FinishDrag();
         // ---- EMISSIVE COLOR + STRENGTH (HDR — the BLOOM link) ----
         // The strength is the HDR radiance multiplier, the SAME
@@ -416,8 +464,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                 mat, "emissive", glm::vec4(em.x, em.y, em.z, m->values.params2.z), 0.0);
             m_pending.cmd.vec4 = glm::vec4(em.x, em.y, em.z, m->values.params2.z);
         }
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.attr == "emissive")
+        if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "emissive")
             FinishDrag();
         {
             float strength = m->values.params2.z;
@@ -446,14 +493,13 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                 WriteSharedMatAttr(mat, "emissiveStrength", glm::vec4(0), strength);
                 m_pending.cmd.number = strength;
             }
-            if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-                m_pending.cmd.attr == "emissiveStrength")
+            if (attr::Committed() && m_pending.active && m_pending.cmd.attr == "emissiveStrength")
                 FinishDrag();
         }
     }
 
     // ---- Attribute flags + alpha ------------------------------------
-    ImGui::SeparatorText("Material flags");
+    attr::SeparatorText("Material flags");
     {
         if (attr::Bool("DS", m->doubleSided, "DOUBLE SIDED — both faces shade")) {
             EditCmd c{};
@@ -513,11 +559,11 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         }
         {
             const bool skin = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
-                                tour::kMaterialFlagSkinDualLobe) != 0;
-            if (attr::Bool(
-                    "Skin dual-lobe GGX",
-                    skin,
-                    "Roughness controls both direct highlights. Disable Cloth sheen to use skin.")) {
+                               tour::kMaterialFlagSkinDualLobe) != 0;
+            if (attr::Bool("Skin dual-lobe GGX",
+                           skin,
+                           "Roughness controls both direct highlights. Disable Cloth sheen to use "
+                           "skin.")) {
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
                 c.matWorld = mat;
@@ -544,7 +590,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
     }
 
     // ---- PBR texture slots (the registry picker + thumbnails) -----
-    ImGui::SeparatorText("Texture slots");
+    attr::SeparatorText("Texture slots");
     struct SlotDef {
         const char* label;
         const char* attr;
@@ -593,7 +639,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         }
     }
     for (const SlotDef& s : slots) {
-        ImGui::PushID(s.attr);
+        const attr::ScopedID textureScope(s.attr);
         std::string preview =
             *s.slot >= 0 ? ("tex." + std::to_string(*s.slot)) : std::string("(none)");
         smvk::TextureHandle slotTex{};
@@ -604,62 +650,80 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                     preview = std::filesystem::path(uri.Str()).filename().generic_string();
                     break;
                 }
-        // Texture slots follow the same name/value columns as all
-        // other inspector properties. Keep the thumbnail in the
-        // value cell, not to the left of the label.
-        attr::LabelCell(s.label, nullptr);
-        if (!slotTex.empty()) {
-            const ImTextureID tid = TextureThumb(slotTex);
-            if (tid != 0) {
-                ImGui::Image(tid, ImVec2(28, 28));
-                ImGui::SameLine();
+        int selected = -1;
+#ifdef _WIN32
+        if (auto* form = PropertyForm::Current()) {
+            std::vector<std::string> labels{"(none)"};
+            int choice = *s.slot < 0 ? 0 : -1;
+            for (auto& asset : texAssets) {
+                labels.push_back(asset.name + "    " + asset.guid.substr(0, 8));
+                if (preview == asset.name && choice < 0)
+                    choice = int(labels.size() - 1);
             }
-        }
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::BeginCombo("##value", preview.c_str())) {
-            if (ImGui::Selectable("(none)", *s.slot < 0)) {
-                EditCmd c{};
-                c.verb = EditVerb::SetMatAttr;
-                c.matWorld = mat;
-                c.attr = s.attr;
-                c.number = -1.0;
-                ReadSharedMatAttr(mat, s.attr, c.beforeVec4, c.beforeNum);
-                Do(c);
+            if (choice < 0) {
+                choice = int(labels.size());
+                labels.push_back(preview);
             }
-            if (texAssets.empty())
-                ImGui::TextDisabled("(no texture assets in the project"
-                                    " — import or create them in the asset browser)");
-            for (const TexAsset& ta : texAssets) {
-                if (ImGui::Selectable(ta.name.c_str(), preview == ta.name)) {
-                    int poolIdx = -1;
-                    for (const auto& [uri, th] : texList)
-                        if (uri.Str() == ta.abs) {
-                            poolIdx = int(th.index());
-                            break;
-                        }
-                    if (poolIdx < 0)
-                        poolIdx = AddTextureFromFile(ta.abs);
-                    if (poolIdx < 0)
-                        continue;
-                    EditCmd c{};
-                    c.verb = EditVerb::SetMatAttr;
-                    c.matWorld = mat;
-                    c.attr = s.attr;
-                    c.number = double(poolIdx);
-                    ReadSharedMatAttr(mat, s.attr, c.beforeVec4, c.beforeNum);
-                    Do(c);
+            if (form->Choice(s.label, &choice, labels, preview.c_str()) &&
+                size_t(choice) <= texAssets.size())
+                selected = choice;
+        } else
+#endif
+        {
+            // Texture slots follow the same name/value columns as all
+            // other inspector properties. Keep the thumbnail in the
+            // value cell, not to the left of the label.
+            attr::LabelCell(s.label, nullptr);
+            if (!slotTex.empty()) {
+                const ImTextureID tid = TextureThumb(slotTex);
+                if (tid != 0) {
+                    ImGui::Image(tid, ImVec2(28, 28));
+                    ImGui::SameLine();
                 }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s\n%s", ta.abs.c_str(), ta.guid.c_str());
             }
-            ImGui::EndCombo();
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##value", preview.c_str())) {
+
+                if (ImGui::Selectable("(none)", *s.slot < 0))
+                    selected = 0;
+                for (size_t i = 0; i < texAssets.size(); ++i) {
+                    const auto& ta = texAssets[i];
+                    attr::ScopedID asset(ta.guid.c_str());
+                    if (ImGui::Selectable(ta.name.c_str(), preview == ta.name))
+                        selected = int(i + 1);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s\n%s", ta.abs.c_str(), ta.guid.c_str());
+                }
+                ImGui::EndCombo();
+            }
         }
-        ImGui::PopID();
+        if (selected >= 0) {
+            int poolIdx = -1;
+            if (selected > 0) {
+                const auto& ta = texAssets[size_t(selected) - 1];
+                for (const auto& [uri, th] : texList)
+                    if (uri.Str() == ta.abs) {
+                        poolIdx = int(th.index());
+                        break;
+                    }
+                if (poolIdx < 0)
+                    poolIdx = AddTextureFromFile(ta.abs);
+                if (poolIdx < 0)
+                    continue;
+            }
+            EditCmd c{};
+            c.verb = EditVerb::SetMatAttr;
+            c.matWorld = mat;
+            c.attr = s.attr;
+            c.number = double(poolIdx);
+            ReadSharedMatAttr(mat, s.attr, c.beforeVec4, c.beforeNum);
+            Do(c);
+        }
     }
 
     // Each scalar property can address any channel of the same
     // packed texture. The slot picker above can reuse the same image.
-    ImGui::SeparatorText("Packed texture channels");
+    attr::SeparatorText("Packed texture channels");
     struct ChannelDef {
         const char* label;
         const char* attr;
@@ -672,32 +736,21 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         {"Roughness", "roughnessChannel", 4, 1},
         {"Metallic", "metallicChannel", 6, 2},
     };
-    const char* channelNames[] = {"R", "G", "B", "A"};
     for (const ChannelDef& c : channelDefs) {
-        ImGui::PushID(c.attr);
+        const attr::ScopedID channelScope(c.attr);
         const int packed = m->values.textures2.w;
-        const int selected = packed < 0 ? c.legacy : ((packed >> c.shift) & 3);
-        if (ImGui::BeginCombo(c.label, channelNames[selected])) {
-            for (int channel = 0; channel < 4; ++channel) {
-                if (!ImGui::Selectable(channelNames[channel], channel == selected))
-                    continue;
-                EditCmd cmd{};
-                cmd.verb = EditVerb::SetMatAttr;
-                cmd.matWorld = mat;
-                cmd.attr = c.attr;
-                cmd.number = double(channel);
-                ReadSharedMatAttr(mat, c.attr, cmd.beforeVec4, cmd.beforeNum);
-                Do(cmd);
-            }
-            ImGui::EndCombo();
+        int channel = packed < 0 ? c.legacy : ((packed >> c.shift) & 3);
+        if (attr::Enum(c.label, &channel, "R\0G\0B\0A\0", nullptr)) {
+            EditCmd cmd{};
+            cmd.verb = EditVerb::SetMatAttr;
+            cmd.matWorld = mat;
+            cmd.attr = c.attr;
+            cmd.number = double(channel);
+            ReadSharedMatAttr(mat, c.attr, cmd.beforeVec4, cmd.beforeNum);
+            Do(cmd);
         }
-        ImGui::PopID();
     }
-
-    // Layered materials are a distinct editor presentation. Plain
-    // materials never expose inactive layer slots.
-    const bool layered = m->values.layerMaterials.w > 0;
-    bool editLayers = layered;
+    bool editLayers = m->values.layerMaterials.w > 0;
     if (attr::Check("Layered material",
                     &editLayers,
                     "Enable vertex-color blending with up to three other materials")) {
@@ -713,38 +766,17 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         Do(c);
     }
     if (editLayers) {
-        ImGui::SeparatorText("Layered material");
-        ImGui::TextDisabled("Vertex-color layer weights");
+        attr::SeparatorText("Layered material");
+        attr::Note("Vertex-color layer weights");
 
         glm::ivec4 lm = m->values.layerMaterials;
         const uint32_t count = uint32_t(m_world->materialLocations.size());
         for (int slot = 0; slot < 3; ++slot) {
-            ImGui::PushID(slot);
+            const attr::ScopedID layerScope(slot);
             int cur = lm[slot];
-            std::string preview = (cur >= 0 && uint32_t(cur) < count)
-                                      ? ("mat." + std::to_string(cur))
-                                      : std::string("(none)");
             char comboLabel[32];
             std::snprintf(comboLabel, sizeof(comboLabel), "Layer %d", slot + 1);
-            if (ImGui::BeginCombo(comboLabel, preview.c_str())) {
-                if (ImGui::Selectable("(none)", cur < 0))
-                    cur = -1;
-                for (uint32_t i = 0; i < count; ++i) {
-                    if (i == mat)
-                        continue; // this material is layer 0
-                    const auto& loc = m_world->materialLocations[i];
-                    std::string uri =
-                        loc.cluster ? std::string(loc.cluster->GetMaterialUri(loc.handle).Str())
-                                    : "";
-                    char item[320];
-                    std::snprintf(
-                        item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                    if (ImGui::Selectable(item, cur == int(i)))
-                        cur = int(i);
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::PopID();
+            ChooseMaterial(*m_world, comboLabel, cur, mat);
             if (cur != lm[slot]) {
                 glm::ivec4 nl = lm;
                 nl[slot] = cur;
@@ -790,19 +822,18 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             const int target = m->values.layerMaterials[slot];
             if (target < 0 || uint32_t(target) >= m_world->materialLocations.size())
                 continue;
-            ImGui::PushID(100 + slot);
-            if (ImGui::SmallButton("Go to layer material >>")) {
+            const attr::ScopedID linkScope(100 + slot);
+            if (attr::Button("Go to layer material >>")) {
                 m_materialTrail.push_back(m_materialFocus);
                 m_materialFocus = uint32_t(target);
             }
-            ImGui::PopID();
         }
     }
 }
 
 void EditorApp::DrawMaterialEditor() {
     if (!m_world || m_world->materialLocations.empty()) {
-        ImGui::TextDisabled("No materials (open a scene).");
+        attr::Note("No materials (open a scene).");
         return;
     }
     // AUTO-FOLLOW THE SELECTION: the tab positions itself on the
@@ -826,34 +857,15 @@ void EditorApp::DrawMaterialEditor() {
     if (m_matEditorSel == UINT32_MAX || m_matEditorSel >= m_world->materialLocations.size())
         m_matEditorSel = m_defaultMatWorld != UINT32_MAX ? m_defaultMatWorld : 0;
     {
-        const auto& loc = m_world->materialLocations[m_matEditorSel];
-        std::string preview = "mat." + std::to_string(m_matEditorSel);
-        if (loc.cluster) {
-            const std::string uri = std::string(loc.cluster->GetMaterialUri(loc.handle).Str());
-            if (!uri.empty())
-                preview += " " + uri;
-        }
-        if (ImGui::BeginCombo("Material", preview.c_str())) {
-            for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
-                const auto& l2 = m_world->materialLocations[i];
-                std::string uri =
-                    l2.cluster ? std::string(l2.cluster->GetMaterialUri(l2.handle).Str()) : "";
-                char item[320];
-                std::snprintf(
-                    item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                if (ImGui::Selectable(item, m_matEditorSel == i))
-                    m_matEditorSel = i;
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Focus >>")) {
+        int id = int(m_matEditorSel);
+        ChooseMaterial(*m_world, "Material", id, UINT32_MAX);
+        m_matEditorSel = uint32_t(id);
+        if (attr::Button("Open in Inspector")) {
             m_materialTrail.push_back(m_materialFocus);
             m_materialFocus = m_matEditorSel;
+            m_showInspectorPanel = true;
+            m_workspace.Focus(Workspace::Inspector);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Opens the full material page in the "
-                              "Inspector (emissive, alpha, flags, layer travel).");
     }
     // THE SHARED BODY: slots + scalars + flags + layers + previews —
     // the same surface the node page and the focus page render.

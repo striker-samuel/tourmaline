@@ -62,8 +62,7 @@ void EditorApp::DrawAudioRoomSection(uint32_t node) {
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (node >= scene.hierarchy.size())
         return;
-    const tour::AudioRoomRow* row =
-        tour::FindAudioRoom(scene, node);
+    const tour::AudioRoomRow* row = tour::FindAudioRoom(scene, node);
     if (!row)
         return;
     const tour::SceneAudioRoom& def = row->room;
@@ -74,8 +73,8 @@ void EditorApp::DrawAudioRoomSection(uint32_t node) {
         Do(cmd);
         return;
     }
-    ImGui::TextDisabled("shape = node translate/scale/rotation"
-                        " (gizmo); a GI volume on the same node keeps its own bake");
+    attr::Note("shape = node translate/scale/rotation"
+               " (gizmo); a GI volume on the same node keeps its own bake");
     // The drag pattern (one coalesced SetAudioRoomAttr per drag).
     auto beginRoomDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetAudioRoomAttr ||
@@ -96,7 +95,7 @@ void EditorApp::DrawAudioRoomSection(uint32_t node) {
         }
     };
     auto endRoomDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
+        if (attr::Committed() && m_pending.active &&
             m_pending.cmd.verb == EditVerb::SetAudioRoomAttr && m_pending.cmd.node == node &&
             m_pending.cmd.roomAttr == attr)
             FinishDrag();

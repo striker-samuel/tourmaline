@@ -69,7 +69,7 @@ void EditorApp::DrawPhysicsBodySection(uint32_t node) {
         Do(cmd);
         return;
     }
-    ImGui::TextDisabled("Authored definition (simulation preview not yet available).");
+    attr::Note("Authored definition (simulation preview not yet available).");
     auto commit = [&](const char* key, double value, bool flag = false) {
         EditCmd cmd{};
         cmd.verb = EditVerb::SetPhysicsBodyAttr;
@@ -81,14 +81,14 @@ void EditorApp::DrawPhysicsBodySection(uint32_t node) {
         Do(cmd);
     };
     int motion = int(row->body.motion);
-    if (ImGui::Combo("Motion", &motion, "Static\0Dynamic\0Kinematic\0"))
+    if (attr::Enum("Motion", &motion, "Static\0Dynamic\0Kinematic\0", nullptr))
         commit("motion", motion);
     int shape = int(row->body.shape);
-    if (ImGui::Combo("Collider shape", &shape, "Box\0Sphere\0Capsule\0"))
+    if (attr::Enum("Collider shape", &shape, "Box\0Sphere\0Capsule\0", nullptr))
         commit("shape", shape);
     auto scalar = [&](const char* label, const char* key, float initial, float lo, float hi) {
         float value = initial;
-        if (ImGui::DragFloat(label, &value, 0.01f, lo, hi, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+        if (attr::Float(label, &value, 0.01f, lo, hi, "%.3f", nullptr))
             commit(key, std::clamp(value, lo, hi));
     };
     if (motion == 1)
@@ -105,7 +105,7 @@ void EditorApp::DrawPhysicsBodySection(uint32_t node) {
             scalar("Cylinder height (m)", "height", row->body.height, 0.001f, 10000.f);
     }
     bool sensor = row->body.sensor;
-    if (ImGui::Checkbox("Sensor (no contact response)", &sensor))
+    if (attr::Check("Sensor (no contact response)", &sensor, nullptr))
         commit("sensor", 0, sensor);
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_desktop.h"
+#include "editor_property_form.h"
 #include "editor_workspace.h"
 #include <Windows.h>
 
@@ -117,6 +118,50 @@ int main() {
     workspace.Reset();
     layout();
     REQUIRE(workspace.Body(Workspace::Inspector).x == inspector.x);
+    {
+        editor::PropertyForm form;
+        REQUIRE(form.Attach(owner));
+        float value = 1;
+        bool flag = false;
+        int choice = 0;
+        auto update = [&](unsigned node) {
+            form.Begin(window, node);
+            form.Push("camera");
+            bool edited = form.Number("Near", &value, .1f, .01f, 10, "Clip distance");
+            form.Check("Lock", &flag, nullptr);
+            form.Combo("Type", &choice, "Perspective\0Ortho\0", nullptr);
+            form.Pop();
+            form.End();
+            return edited;
+        };
+        REQUIRE(!update(0));
+        HWND edit = FindWindowExW(owner, nullptr, L"Edit", nullptr);
+        REQUIRE(edit);
+        SetWindowTextW(edit, L"25");
+        SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+        REQUIRE(update(0) && value == 10);
+        REQUIRE(!update(0));
+        SetWindowTextW(edit, L"2.5");
+        SendMessageW(edit, WM_KEYDOWN, VK_ESCAPE, 0);
+        REQUIRE(!update(0) && value == 10);
+        SetWindowTextW(edit, L"NaN");
+        SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+        REQUIRE(!update(0) && value == 10);
+        auto lock = FindWindowExW(owner, nullptr, L"Button", L"Lock");
+        REQUIRE(lock);
+        SendMessageW(lock, BM_CLICK, 0, 0);
+        update(0);
+        REQUIRE(flag);
+        auto combo = FindWindowExW(owner, nullptr, L"ComboBox", nullptr);
+        REQUIRE(combo);
+        SendMessageW(combo, CB_SETCURSEL, 1, 0);
+        SendMessageW(owner, WM_COMMAND, MAKEWPARAM(0, CBN_SELCHANGE), LPARAM(combo));
+        update(0);
+        REQUIRE(choice == 1);
+        SetWindowTextW(edit, L"2.5");
+        SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
+        REQUIRE(!update(1) && value == 10);
+    }
     workspace.Detach();
     REQUIRE(!FindWindowExW(owner, nullptr, WC_TABCONTROLW, nullptr));
     desktop.Detach();

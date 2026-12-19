@@ -66,9 +66,9 @@ void EditorApp::DrawCamSection(uint32_t node) {
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     if (!(FindCamera(scene, node) != nullptr))
         return;
-    ImGui::Separator();
-    ImGui::Text("Camera: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
-    ImGui::TextDisabled("pose = node transform (gizmo), forward = -Z");
+
+    attr::Note("Camera: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
+    attr::Note("pose = node transform (gizmo), forward = -Z");
     const ::tour::SceneCamera* C = FindNodeCamera(node);
     if (!C)
         return;
@@ -90,9 +90,8 @@ void EditorApp::DrawCamSection(uint32_t node) {
         }
     };
     auto endCamDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.verb == EditVerb::SetCamAttr && m_pending.cmd.node == node &&
-            m_pending.cmd.camAttr == attr)
+        if (attr::Committed() && m_pending.active && m_pending.cmd.verb == EditVerb::SetCamAttr &&
+            m_pending.cmd.node == node && m_pending.cmd.camAttr == attr)
             FinishDrag();
     };
     int proj = (C->projection == ::tour::SceneCamera::Projection::Orthographic) ? 1 : 0;

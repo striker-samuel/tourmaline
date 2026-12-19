@@ -63,7 +63,7 @@ assert "const bool stacked = available < colW + 112.0f;" in attrs
 assert "ImGui::TextWrapped(\"%s\", shown)" in attrs
 assert "ImGui::PushClipRect(" not in attrs.split("inline void LabelCell(", 1)[1].split("// Component header", 1)[0]
 material = sections.index('attr::ComponentHeader("Material")')
-picker = sections.index('Button("Add component...")')
+picker = sections.index('attr::Section("Add component...")')
 assert sections.index('SeparatorText("Node flags")') < material < picker
 assert 'DrawMaterialBody(curMat)' in sections[material:picker]
 material_ui = (src / "ui" / "panels" / "material_panel.cpp").read_text(encoding="utf-8")
@@ -74,7 +74,10 @@ assert 'attr::LabelCell(s.label, nullptr)' in material_ui
 remove = sections[material:picker].split('} else {', 1)[0]
 assert 'EditVerb::AssignMaterial' in remove and 'c.material = UINT32_MAX;' in remove
 assert 'if (!FindMaterial(scene, node)' in sections[picker:]
-assert 'ImGui::BeginMenu("Material")' in sections[picker:]
+assert 'attr::Section("Material")' in sections[picker:]
+assert 'form->Choice("Material"' in sections[material:picker]
+assert "m_workspace.Arrange(" in main
+assert "UpdateNativeTools(" in main
 
 # Live gizmos use the renderer debug primitive source; legacy previews
 # retain their own pass for non-live viewport modes.

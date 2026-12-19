@@ -70,10 +70,10 @@ void EditorApp::DrawTriggerVolumeSection(uint32_t node) {
         Do(cmd);
         return;
     }
-    ImGui::TextDisabled("Oriented box = this node's global transform.");
+    attr::Note("Oriented box = this node's global transform.");
     auto check = [&](const char* label, const char* attr, bool current) {
         bool v = current;
-        if (ImGui::Checkbox(label, &v)) {
+        if (attr::Check(label, &v, nullptr)) {
             EditCmd cmd{};
             cmd.verb = EditVerb::SetTriggerVolumeAttr;
             cmd.node = node;
@@ -87,7 +87,7 @@ void EditorApp::DrawTriggerVolumeSection(uint32_t node) {
     check("Fire only once per actor", "once", row->trigger.once);
     char tag[257];
     std::snprintf(tag, sizeof(tag), "%s", row->trigger.tag.c_str());
-    if (ImGui::InputText("Event tag", tag, sizeof(tag), ImGuiInputTextFlags_EnterReturnsTrue)) {
+    if (attr::Text("Event tag", tag, sizeof(tag), nullptr)) {
         EditCmd cmd{};
         cmd.verb = EditVerb::SetTriggerVolumeAttr;
         cmd.node = node;

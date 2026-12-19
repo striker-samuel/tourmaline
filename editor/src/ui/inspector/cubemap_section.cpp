@@ -68,9 +68,9 @@ void EditorApp::DrawCubemapSection(uint32_t node) {
     if (!it)
         return;
     ::tour::SceneCubemap& def = it->cubemap;
-    ImGui::Separator();
-    ImGui::Text("Cubemap capture: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
-    ImGui::TextDisabled("pinned probe — wins weight ties at load");
+
+    attr::Note("Cubemap capture: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
+    attr::Note("pinned probe — wins weight ties at load");
     auto beginCubeDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetCubemapAttr ||
                                  m_pending.cmd.node != node || m_pending.cmd.cubemapAttr != attr))
@@ -89,7 +89,7 @@ void EditorApp::DrawCubemapSection(uint32_t node) {
         }
     };
     auto endCubeDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
+        if (attr::Committed() && m_pending.active &&
             m_pending.cmd.verb == EditVerb::SetCubemapAttr && m_pending.cmd.node == node &&
             m_pending.cmd.cubemapAttr == attr)
             FinishDrag();

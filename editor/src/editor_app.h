@@ -2463,7 +2463,7 @@ class EditorApp : public tour::App {
     struct NativeTools;
     std::shared_ptr<NativeTools> m_nativeTools;
     bool InitNativeTools();
-    void UpdateNativeTools(bool show, bool blocked);
+    bool UpdateNativeTools(bool show, bool blocked);
 #endif
     void UpdateDesktop();
     void DetachSecondaryRenderer();

@@ -72,10 +72,10 @@ void EditorApp::DrawAudioSection(uint32_t node) {
     if (!it)
         return;
     ::tour::SceneAudioSource& def = it->source;
-    ImGui::Separator();
-    ImGui::Text("Audio source: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
-    ImGui::TextDisabled("emitter — pose = node transform (gizmo);"
-                        "\nsounds are asset references, not playing voices");
+
+    attr::Note("Audio source: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
+    attr::Note("emitter — pose = node transform (gizmo);"
+               "\nsounds are asset references, not playing voices");
     // The drag pattern (one coalesced SetAudioAttr per drag).
     auto beginAudioDrag = [&](const char* attr) {
         if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetAudioAttr ||
@@ -96,9 +96,8 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         }
     };
     auto endAudioDrag = [&](const char* attr) {
-        if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-            m_pending.cmd.verb == EditVerb::SetAudioAttr && m_pending.cmd.node == node &&
-            m_pending.cmd.audioAttr == attr)
+        if (attr::Committed() && m_pending.active && m_pending.cmd.verb == EditVerb::SetAudioAttr &&
+            m_pending.cmd.node == node && m_pending.cmd.audioAttr == attr)
             FinishDrag();
     };
     float vol = def.volume;
@@ -171,13 +170,13 @@ void EditorApp::DrawAudioSection(uint32_t node) {
         }
     }
     // ---- the sound slots (asset references, ordered) ----
-    ImGui::TextDisabled("sounds");
+    attr::Note("sounds");
     for (size_t si = 0; si < def.sounds.size(); ++si) {
-        ImGui::PushID(int(si));
+        const attr::ScopedID slotScope{int(si)};
         const ::tour::AudioSoundRef& slot = def.sounds[si];
-        ImGui::Text("%s", slot.name.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        attr::Note("%s", slot.name.c_str());
+
+        if (attr::Button("x")) {
             // Remove (the removed slot rides the command's
             // before-state — the exec captures it).
             EditCmd c{};
@@ -185,14 +184,14 @@ void EditorApp::DrawAudioSection(uint32_t node) {
             c.node = node;
             c.afterText = slot.name;
             Do(c);
-            ImGui::PopID();
+
             break; // the row vector just mutated
         }
         // The asset path (an addAudioSound UPSERT on commit — the
         // same stable slot name, the new path).
         char path[256] = {};
         std::snprintf(path, sizeof(path), "%s", slot.assetPath.c_str());
-        if (ImGui::InputText("path", path, sizeof(path), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (attr::Text("path", path, sizeof(path), nullptr)) {
             EditCmd c{};
             c.verb = EditVerb::AddAudioSound;
             c.node = node;
@@ -201,6 +200,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
             c.number = double(slot.gain);
             c.afterFlag = slot.loop;
             Do(c);
+            break; // upsert can move the edited slot
         }
         float gain = slot.gain;
         if (attr::Float("gain", &gain, 0.01f, 0.0f, 16.0f, "%.2f", "Per-slot gain")) {
@@ -212,7 +212,7 @@ void EditorApp::DrawAudioSection(uint32_t node) {
             c.number = double(gain);
             c.afterFlag = slot.loop;
             Do(c);
-            ImGui::PopID();
+
             break; // upsert re-ordering safety
         }
         bool loop = slot.loop;
@@ -225,12 +225,11 @@ void EditorApp::DrawAudioSection(uint32_t node) {
             c.number = double(slot.gain);
             c.afterFlag = loop;
             Do(c);
-            ImGui::PopID();
+
             break;
         }
-        ImGui::PopID();
     }
-    if (ImGui::Button("+ Add slot")) {
+    if (attr::Button("+ Add slot")) {
         // A unique slot name over this source's live slots.
         std::string name = "Sound";
         for (int n = 2;; ++n) {
