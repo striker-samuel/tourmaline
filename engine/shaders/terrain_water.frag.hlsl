@@ -142,16 +142,24 @@ float4 mainPS(WaterIn input) : SV_Target0
         // World-anchored, procedural foam texture. The swash advances and
         // breaks into smaller bubbles before the following wave arrives.
         float band = input.river.z;
-        float swell = TerrainGrain(input.river.xy, footprint, 13.f, float2(.8f,.6f)).x;
-        float runup = .5f + .5f * sin(t * 1.65f + swell * 4.f);
+        float2 coast = input.river.xy;
+        float swell = TerrainGrain(coast, footprint, 13.f, float2(.8f,.6f)).x;
+        // Two oblique wave trains break at different points along the
+        // contour. The slower swell leaves gaps between groups of breakers.
+        float wave = sin(t * 1.65f - dot(coast, float2(.13f,.073f)) + swell * 4.f);
+        float set = sin(t * .71f + dot(coast, float2(.053f,-.092f)) - swell * 2.f);
+        float strength = smoothstep(-.85f,.55f,set + .45f * swell);
+        float runup = .5f + .36f * wave + .14f * set;
         float lace = TerrainGrain(p + .34f * runup, footprint, 1.3f, float2(.6f,-.8f)).x;
         float bubbles = TerrainGrain(p - .16f * runup, footprint, .34f, float2(.96f,.28f)).x;
-        float across = band + .24f * lace + .12f * bubbles;
-        float front = .36f + .29f * runup + .12f * swell;
+        float patches = TerrainGrain(p, footprint, 4.7f, float2(.28f,.96f)).x;
+        float across = band + .26f * patches + .19f * lace + .1f * bubbles;
+        float front = .21f + .36f * runup + .19f * strength + .11f * swell;
         float ridge = 1.f - smoothstep(.024f,.11f,abs(across - front));
         float froth = (1.f - smoothstep(.12f,front,across)) *
                       smoothstep(-.28f,.22f,lace + .66f * bubbles + .12f);
-        float alpha = max(.81f * ridge, froth) * input.river.w *
+        float breakup = smoothstep(-.37f,.14f,patches + .24f * lace + .33f * strength);
+        float alpha = max(.81f * ridge, froth) * breakup * lerp(.28f,1.f,strength) * input.river.w *
                       smoothstep(0,.12f,band) * (1.f-smoothstep(.78f,1.f,band));
         float3 fogHdr;
         float fogDensity;

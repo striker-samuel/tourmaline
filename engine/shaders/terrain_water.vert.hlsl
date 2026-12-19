@@ -6,6 +6,7 @@
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
+#include "terrain_grain.hlsli"
 #include "world_palette.hlsli"
 
 struct WaterOut {
@@ -68,14 +69,16 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
         float2 crossing = lerp(points[odd], points[j], h[odd] / (h[odd] - h[j]));
         // Shared gradient at the contour keeps the seaward edge connected.
         float2 uv = (crossing - origin) * pcT.invWorldSize;
-        float2 dp = float2(spacing * pcT.invWorldSize, 0);
+        // Smooth over the width of a breaker to limit ribbon folds in coves.
+        float2 dp = float2(2.f * spacing * pcT.invWorldSize, 0);
         float2 slope = float2(
             TerrainHeight01(pcT.atlasSlot, saturate(uv+dp)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp)),
             TerrainHeight01(pcT.atlasSlot, saturate(uv+dp.yx)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp.yx)));
         float2 outward = -slope * rsqrt(max(dot(slope,slope),1e-14f));
-        // Keep the contour at 1/9 of the ribbon width so the foam's
-        // normalized run-up still meets the wet sand at every wave phase.
-        xz = crossing + outward * lerp(-2.f, 16.f, float(corner.y));
+        // Shared crossings have identical width and direction. Keep the
+        // waterline at 1/9 of each strip even as its width changes.
+        float reach = 1.f + .74f * TerrainGrain(crossing, 0, 38.f, float2(.8f,.6f)).x;
+        xz = crossing + outward * (reach * lerp(-2.f, 16.f, float(corner.y)));
         float distance = length(float3(crossing - eye, y - camera.y));
         float radius = (.5f * span - 2.f) * spacing;
         o.river = float4(crossing, corner.y, 1.f - smoothstep(.72f * radius, radius, distance));

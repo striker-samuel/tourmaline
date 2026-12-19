@@ -32,6 +32,12 @@ passes run with their runtime visibility and streaming limits. The snow
 balls and airborne flakes are absent. Cloud and wave time stays fixed.
 Motion blur, depth of field and screen-space reflections are disabled.
 
+**Known limitation.** Reflection probes capture the clouds at a fixed
+animation time. Live clouds keep moving during the descent. Blending solar
+keys changes the lighting but leaves the cloud positions baked into the
+cubemaps. On the chrome ball, reflected clouds can therefore disagree with
+the visible sky even at the same solar elevation.
+
 The capture pass reads linear HDR radiance before exposure, bloom and
 tone mapping. The generator averages each 512×512 face down to 128×128
 and writes the six faces in Vulkan order. The `RCF2` stream stores probes
@@ -278,12 +284,16 @@ and terrain vertices interpolate their samples across triangles.
 
 The meadow uses 1.08 m tufts with a fade from 64 to 118 m around the
 group. Blades and soil share a patch pattern. The lower dunes turn pale
-above a dark, smoother band of wet sand. The transition to dry sand
-spans roughly 1.25 to 7.5 m of elevation above the waterline. A vertex
-shader finds crossings between the heightfield and sea level and emits
-18 m wide two-triangle strips, extending 2 m inland and 16 m offshore.
-Procedural foam fades out by 496 m from the camera and leaves ocean
-depth intact.
+above a dark, smoother band of wet sand. The generator cuts a cove
+between two unequal headlands directly into the 16-bit heights.
+Each body splashes when it reaches water over a submerged part of the
+beach. The nominal finish distance still cues the coast camera.
+
+Soil noise varies the reach of wet sand along the beach. A vertex shader
+finds crossings between the heightfield and sea level and emits
+two-triangle strips. Their nominal width is 18 m, varying by up to 37%
+along the contour. Two angled wave trains break into patches of foam
+that fade out by 496 m from the camera and leave ocean depth intact.
 
 Grass adds rolling resistance and scales rebound to 56% of the ball's
 material response. Sand increases resistance, reduces rebound to 9%,

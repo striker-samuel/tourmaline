@@ -55,8 +55,8 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     float3 fieldN = normalize(float3(-slope.x, 1.0f, -slope.y));
     float3 N = normalize(lerp(fieldN, IN.normal, smoothstep(0.7f, 2.0f, footprint / pitch)));
     // Fine soil breakup stays fixed in world space across all block LODs.
-    float3 grain = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f))
-                 + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
+    float3 broad = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f));
+    float3 grain = broad + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
                  + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
                  + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
     N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
@@ -94,7 +94,10 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             // Pale windblown sand above a darker, smoother intertidal strip.
             // Both bands follow the actual terrain and the configured ocean.
             float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
-            float beachDry = smoothstep(1.25f, 7.5f, shore + .6f * grain.x);
+            // Reuse the soil noise for broad wet tongues and smaller dry
+            // patches. Keep the sand saturated at the waterline itself.
+            float wetReach = 1.f + .85f * broad.x;
+            float beachDry = smoothstep(1.25f, 7.5f, shore / wetReach + clamp(grain.x, -1.f, 1.f));
             float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
             float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
                         * (1.f + .10f * grain.x + .05f * wind);
