@@ -649,6 +649,10 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     return true;
 }
 
+uint64_t TerrainField::RootAddress() const {
+    return valid && detail ? detail->rootAddress : 0;
+}
+
 void TerrainField::Destroy() {
     if (detail && valid)
         std::fprintf(stderr,

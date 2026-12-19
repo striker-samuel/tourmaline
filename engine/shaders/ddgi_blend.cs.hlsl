@@ -77,7 +77,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     uint oldProbe = 0u;
     const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
                                        int3(sp.deltaX, sp.deltaY, sp.deltaZ), dims, oldProbe);
-    const float3 offset = sp.relocation.Get().values[probe].xyz;
+    const float4 placement = sp.relocation.Get().values[probe];
+    const float3 offset = placement.xyz;
     bool sameOrigin = false;
     if (carry && sp.reset == 0u)
         sameOrigin = DdgiSameOrigin(offset, DdgiHistoryOffset(sp.oldIrr, oldProbe));
@@ -90,10 +91,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         sp.newIrr.Get().values[probe * DDGI_IRR_STRIDE + DDGI_IRR_BINS] = float4(offset, 0.0f);
 
     // Keep the trace and blend skip conditions identical.
-    if (sameOrigin && sp.traceAll == 0u && !DdgiProbeTraced(probe, sp.updateIndex)) {
+    const bool buried = placement.w < 0.f;
+    if (buried || (sameOrigin && sp.traceAll == 0u && !DdgiProbeTraced(probe, sp.updateIndex))) {
         if (writeIrr)
-            DdgiWriteIrr(probe, bin, sp.oldIrr.Get().values[oldIndex]);
-        DdgiWriteMoments(probe, bin, sp.oldDistance.Get().values[oldDistIndex]);
+            DdgiWriteIrr(probe, bin, buried ? 0.f : sp.oldIrr.Get().values[oldIndex]);
+        DdgiWriteMoments(probe, bin, buried ? 0.f : sp.oldDistance.Get().values[oldDistIndex]);
         return;
     }
 

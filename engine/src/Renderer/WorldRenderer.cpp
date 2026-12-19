@@ -24533,6 +24533,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // re-centered on the camera + distance-fitted every frame. The Main-side
     // READ hints are attached below after mainPass.
     // ---------------------------------------------------------------------
+    tour::ReflectionScene reflectionScene{};
     bool ddgiRecorded = false;
     if (ddgiWants && m_context->RayTracingWorldReady()) {
         if (m_ddgiCachedWorld != m_world || m_ddgiFineSpacing != m_ddgiBuiltFineSpacing ||
@@ -24554,6 +24555,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
         const uint64_t indices =
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
+        // The R16 ground atlas and root paint buffers are immutable after the
+        // terrain upload flush. No flight-specific patch cache or TLAS rebuild.
+        tour::DdgiTerrain ground{};
+        if (terrainActive) {
+            const auto& hf = m_terrain.hfield.meta;
+            ground = {m_terrain.RootAddress(),
+                      m_terrain.atlasSlot,
+                      m_terrain.atlasRes,
+                      hf.originX,
+                      hf.originZ,
+                      1.f / hf.worldSize,
+                      hf.baseY,
+                      hf.range,
+                      m_terrain.snowLine,
+                      m_terrain.blocksPerAxis,
+                      m_terrain.ecotopes ? (m_terrain.basalt ? 2u : 1u) : 0u};
+        }
         ddgiRecorded = DdgiActive() && rayMaterials && positions && indices;
         for (auto& vol : m_ddgiVolumes) {
             const bool volReset = m_ddgiReset || vol.resetPending;
@@ -24564,7 +24582,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
             vol.grid.hysteresis = m_ddgiHysteresis;
             vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
-            // Relocation + trace are TLAS-based.
+            // Relocation and tracing share the exact same ground surface.
             if (!ddgiRecorded || !vol.AddPasses(*m_rendergraph,
                                                 frameUniformsAddress,
                                                 m_ddgiWriteSlot,
@@ -24572,7 +24590,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                 volReset,
                                                 rayMaterials,
                                                 positions,
-                                                indices)) {
+                                                indices,
+                                                ground)) {
                 ddgiRecorded = false;
                 m_ddgiReset = true;
                 break;
@@ -24580,6 +24599,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             vol.resetPending = false;
         }
         if (ddgiRecorded) {
+            reflectionScene = {rayMaterials, positions, indices, ground};
             m_ddgiWriteSlot ^= 1u;
             ++m_ddgiUpdateIndex;
             m_ddgiReset = false;
@@ -26039,6 +26059,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     {
         SMVK_PROFILE_CATEGORY("SSR", Optick::Category::Rendering);
         smvk::SsrDesc ssrDesc = MakeSsrDesc(m_debugSsr);
+        ssrDesc.scene = reflectionScene;
         ssrDesc.steps = (uint32_t)std::clamp(m_ssrSteps, 1, 128);
         ssrDesc.refineSteps = (uint32_t)std::clamp(m_ssrRefineSteps, 0, 8);
         ssrDesc.maxDistance = m_ssrMaxDistance;

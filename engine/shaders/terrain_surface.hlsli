@@ -61,7 +61,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                  + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
     N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
     float elevation = IN.worldPos.y + 55.0f * grain.x;
-    float4 material = TerrainGroundMaterial(IN.color.rgb, N.y, pcT.ecotopes, elevation);
+    float4 material = TerrainGroundMaterial(pcT.frameUniforms, IN.color.rgb, N.y, pcT.ecotopes, elevation);
     float3 albedo = material.rgb * (1.0f + 0.24f * grain.x);
     // Narrow band of damp soil above the waterline, tied to the
     // rasterized height so it follows every geometry LOD.
@@ -106,10 +106,9 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
                                      + float3(.025f,0,.048f) * wind * cover.y);
         }
-        float snow = smoothstep(snowLine - 240.0f, snowLine + 380.0f, elevation)
-                   * smoothstep(0.27f, 0.72f, N.y + 0.11f * grain.x);
+        float snow = TerrainSnowCover(snowLine, elevation, N.y + 0.11f * grain.x);
         surface.snow = snow;
-        float3 powder = float3(0.76f, 0.83f, 0.94f) * (1.0f + 0.055f * grain.x);
+        float3 powder = TerrainPowder * (1.0f + 0.055f * grain.x);
         surface.albedo = lerp(surface.albedo, powder, snow);
         surface.roughness = lerp(surface.roughness, 0.88f, snow);
         surface.normal = normalize(lerp(surface.normal, N, snow));

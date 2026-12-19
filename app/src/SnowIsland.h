@@ -161,8 +161,12 @@ class SnowIsland final : public tour::IAppElement {
                 body.pendingSplash = false;
             }
             StampTrack(run, i);
-            auto model =
-                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(run.group[i].radius));
+            // A featureless, isotropic chrome sphere has no visible spin.
+            // Keep the physics rotation, but don't smear world reflections
+            // with tangential motion vectors from the rotating tessellation.
+            const auto rotation =
+                reflectionSubject_ == i ? glm::mat4(1.f) : glm::mat4_cast(body.DisplayRotation());
+            auto model = glm::scale(rotation, glm::vec3(run.group[i].radius));
             model[3] = glm::vec4(sphere.center, 1);
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));

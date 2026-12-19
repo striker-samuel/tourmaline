@@ -265,7 +265,8 @@ struct Volume {
                    bool reset,
                    uint64_t rayMaterials = 0,
                    uint64_t positions = 0,
-                   uint64_t indices = 0) const {
+                   uint64_t indices = 0,
+                   const tour::DdgiTerrain& terrain = {}) const {
         if (!ready || !frameAddress || writeSlot > 1)
             return false;
         const History& old = history[writeSlot ^ 1];
@@ -292,7 +293,8 @@ struct Volume {
                   grid.dims[2],
                   sizes.probes,
                   grid.maxDistance,
-                  grid.relocate};
+                  grid.relocate,
+                  terrain};
         f.groupsX = (sizes.probes + 63) / 64;
         f.groupsY = 1;
         pass.SetRecordFn(&Record<RelocatePush>);
@@ -326,7 +328,8 @@ struct Volume {
                                  grid.indirectScale,
                                  grid.sunScale,
                                  grid.traceAll,
-                                 grid.bounces};
+                                 grid.bounces,
+                                 terrain};
             auto& f = rg.PassFrameData<Frame<TracePush>>(pass);
             f.program = const_cast<ShaderProgram*>(&traceProgram);
             f.push = push;

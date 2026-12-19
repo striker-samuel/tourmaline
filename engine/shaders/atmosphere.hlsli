@@ -163,9 +163,17 @@ float3 AtmosphereScattering(float3 viewDir, float3 toSun, float4 air, float2 sca
 }
 
 // Shared direct solar image for the dome and the probe debug sphere.
-// The disc intensity/radius remain authored (engine HDR units). Its
-// spectrum is attenuated along the actual sightline, including at the
-// horizon; the disabled-disc sentinel affects only this direct image.
+// sunColor.w is the normal-incidence irradiance used to light surfaces.
+// A uniform disc of angular radius r integrates to pi*sin(r)^2 times
+// its radiance. Divide by that projected solid angle for the visible
+// source, keeping the total illumination independent of apparent size.
+float SolarDiscRadianceScale(float discCos)
+{
+    return rcp(max(3.14159265f * (1.0f - discCos) * (1.0f + discCos), 1e-6f));
+}
+
+// The direct spectrum follows the sightline through the atmosphere.
+// The disabled-disc sentinel affects only this direct image.
 float3 AtmosphereSunDisc(float3 dir, float4 sunDirection, float4 sunColor,
     float4 air, float2 scaleHeight)
 {
@@ -184,7 +192,7 @@ float3 AtmosphereSunDisc(float3 dir, float4 sunDirection, float4 sunColor,
     float rim = smoothstep(discCos, discCos + rimWidth, cosA);
     float3 tr = AtmosphereTransmittance(
         AtmosphereLightColumn(radius, air.w, mu, scaleHeight), air.xy);
-    return max(sunColor.rgb, 0.0f) * max(sunColor.w, 0.0f) * tr * rim;
+    return max(sunColor.rgb, 0.0f) * max(sunColor.w, 0.0f) * tr * (rim * SolarDiscRadianceScale(discCos));
 }
 
 // Runtime sky in linear HDR. The physical scattering response is scaled

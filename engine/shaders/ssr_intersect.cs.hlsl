@@ -9,6 +9,9 @@
 #include "hzb.hlsli"
 #include "ssr_compute.hlsli"
 #include "gpu_platform.hlsli"
+#ifdef SSR_RAY_QUERY
+#include "ddgi_trace_shared.hlsli"
+#endif
 
 // SSR intersect (SSSR intersect port — see FidelityFX-SDK-v1.1.4
 // sdk/include/FidelityFX/gpu/sssr/ffx_sssr_intersect.h): indirect
@@ -33,15 +36,10 @@
 //     nearest-surface per block) in the BDA HzbBuffer with manual mip
 //     offsets (mirroring visibility_hiz.h's HzbMipCount layout byte-for
 //     byte) — NOT a texture chain.
-// The miss case: the ray's OWN radiance slot is zeroed at the top of
-// mainCS (the early rejects return before any other write — see the
-// SLOT OWNERSHIP note there) and every reject path past the traversal
-// writes SSR_MISS; the classify zeroes the non-ray pixels (the
-// miss-silence keeps the analytic sky IBL the sole sky contributor —
-// no envmap double-count).
+// Clear the scheduled ray's radiance before traversal. An unresolved
+// miss leaves the prefiltered environment contribution intact.
 
-// Must match Engine/Rendergraph/ssr.h SsrIntersectPush (128 bytes).
-// uint64 BDAs lead (see ssr.h — scalars never precede a BDA).
+// Engine/Rendergraph/ssr.h SsrIntersectPush. The optional scene starts at byte 120.
 struct SsrIntersectPush
 {
     GPU_PTR_READ(FrameUniforms) frameUniforms;
@@ -68,6 +66,12 @@ struct SsrIntersectPush
     uint minOccupancy;     // wave early-out (non-mirror only)
     uint ssrHzbMipCount;
     uint gbuffer2TextureIndex; // F0-chroma layer 2; 0xffffffff = flat F0
+#ifdef SSR_RAY_QUERY
+    GPU_PTR_READ(RayMaterialBuffer) rayMaterials;
+    GPU_PTR_READ(GpuPositions) positions;
+    GPU_PTR_READ(GpuIndices) indices;
+    DdgiTerrain ground;
+#endif
 };
 
 GPU_PUSH(SsrIntersectPush, sp);
@@ -133,9 +137,8 @@ float3 SsrBoundaryT(float3 boundary, float3 origin, float3 rcpDir)
 // the boundary tests above multiply instead of divide.
 float3 SsrRecipDirection(float3 direction)
 {
-    return select(float3(SSR_FLOAT_MAX, SSR_FLOAT_MAX, SSR_FLOAT_MAX),
-                  1.0f / direction,
-                  direction != 0.0f);
+    return select(direction != 0.0f, 1.0f / direction,
+                  float3(SSR_FLOAT_MAX, SSR_FLOAT_MAX, SSR_FLOAT_MAX));
 }
 
 // Initial ray advance (the SDK's FFX_SSSR_InitialAdvanceRay, adapted to
@@ -191,6 +194,54 @@ bool SsrAdvanceRay(float3 origin, float3 direction, float3 rcpDir,
     return skipped_tile;
 }
 
+// The camera depth represents one visible layer. Occluded faces and
+// off-screen geometry need a different source for a polished reflection.
+float SsrValidateHit(FrameUniforms frame, Texture2D depthTex, bool validHit,
+                     float3 hit, float2 receiverUv, float2 fullExtent,
+                     float3 viewPos, float3 Rview)
+{
+    if (!validHit)
+        return 0.f;
+    if (!(hit.x >= 0.0f && hit.y >= 0.0f && hit.x <= 1.0f && hit.y <= 1.0f))
+        return 0.f;
+    // Self-intersection: the 2px manhattan radius is measured from the
+    // RECEIVER's own pixel (the ray's actual origin — the two-origins
+    // fix; the old half-res block center could sit a texel away from
+    // the receiver and shrink/grow the reject window around the wrong
+    // point).
+    float2 manhattan = abs(hit.xy - receiverUv);
+    if (manhattan.x < (2.0f / fullExtent.x) && manhattan.y < (2.0f / fullExtent.y))
+        return 0.f;
+    int2 hitPx = int2(clamp(hit.xy * fullExtent,
+        float2(0.0f, 0.0f), fullExtent - 1.0f));
+    float surfZ = depthTex.Load(int3(hitPx, 0)).r;
+    if (DofIsBackgroundOrGarbage(surfZ))
+        return 0.f;
+    SsrGb hg = SsrGbTap(hitPx);
+    // Backface: the ray struck the camera-hidden side.
+    float3 hitViewN = mul((float3x3)frame.view, hg.normal);
+    if (dot(hitViewN, Rview) > 0.0f)
+        return 0.f;
+    float3 hitViewPos = SsrUnprojectView(
+        hit.xy * 2.0f - 1.0f, surfZ, frame.invProj);
+    // Ray-length budget: the screen-space walk has no world-length
+    // notion - sp.maxDistance was declared and never read. Reject
+    // crossings whose view-space travel (the ray is straight in view
+    // space, so the chord equals the path) exceeds the budget.
+    if (length(hitViewPos - viewPos) > max(sp.maxDistance, 0.1f))
+        return 0.f;
+    float3 surfViewPos = SsrUnprojectView(
+        hit.xy * 2.0f - 1.0f, hit.z, frame.invProj);
+    float dist = length(surfViewPos - hitViewPos);
+    float conf = 1.0f - saturate(dist / max(sp.thickness, 1e-3f));
+    conf *= conf;
+    float2 fov = 0.05f * float2(fullExtent.y / fullExtent.x, 1.0f);
+    float2 border = smoothstep(float2(0.0f, 0.0f), fov, hit.xy)
+        * (1.0f - smoothstep(float2(1.0f, 1.0f) - fov, float2(1.0f, 1.0f), hit.xy));
+    float confidence = conf * border.x * border.y;
+    return confidence;
+}
+
 [numthreads(8, 8, 1)]
 void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
@@ -204,18 +255,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     bool copyH, copyV, copyD;
     SsrUnpackRayCoords(packed, coords, copyH, copyV, copyD);
 
-    // SLOT OWNERSHIP, part 1 (the stale-radiance fix): the classify
-    // zeroes only NON-ray pixels; this ray's OWN slot is the
-    // intersect's to write — and the early rejects below (the stale
-    // ray, the matte re-check, the degenerate direction) return before
-    // the SSR_MISS macro is even defined, so they used to leave the
-    // slot holding LAST FRAME's radiance in the reused buffer (moving
-    // cuts parked ghosts). Zero it IMMEDIATELY after the unpack —
-    // every later path overwrites it (the hit sample or SSR_MISS),
-    // so the early rejects fall through safe. The quad-COPY siblings
-    // stay the late writes' job (only the final sample knows the copy
-    // semantics — and the copy flags are packed false today:
-    // is_base_ray = true).
+    // Classification clears non-ray slots. Each scheduled ray owns its
+    // slot and must clear it before any reject to avoid stale reflections.
     sp.radiance.Get().v[coords.y * sp.halfW + coords.x] =
         float4(0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -252,7 +293,10 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     // so it still dies here.
     if (roughness >= sp.glossThreshold && gbuf.metal < 0.5f)
         return;
-    bool is_mirror = SsrIsMirrorReflection(roughness);
+    // Polished metals need full-depth refinement for small contacts.
+    // GGX alpha is perceptual roughness squared on this narrow lobe.
+    const bool polished = gbuf.metal >= .8f && roughness <= .16f;
+    bool is_mirror = polished || SsrIsMirrorReflection(roughness);
 
     // RAY-ORIGIN CONSISTENCY (the two-origins fix): viewPos
     // unprojects the SELECTED receiver (fullPxC + dBest — the block's
@@ -293,7 +337,7 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     // camera where the marcher's z plane is dead. V stays
     // surface-to-camera below (the Fresnel ndv).
     float3 Rview = SsrSampleReflectionVector(
-        normalize(viewPos), N, roughness, rnd.x, rnd.y);
+        normalize(viewPos), N, polished ? roughness * roughness : roughness, rnd.x, rnd.y);
     float3 screenOrigin = float3(receiverUv, dBest);
     // NEAR-PLANE CLAMP (the behind-camera projection fix): reflections
     // fired toward the camera cross the near plane — projecting the
@@ -360,7 +404,7 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     int curMip = finestMip;
     float2 mipRes = float2(hzbW[curMip], hzbH[curMip]);
     float2 mipResInv = 1.0f / max(mipRes, float2(1e-6f, 1e-6f));
-    float2 uvOff = 0.005f * exp2(float(int(sp.mostDetailedMip))) / fullExtent;
+    float2 uvOff = 0.005f * exp2(float(finestMip)) / fullExtent;
     uvOff.x = screenDir.x < 0.0f ? -uvOff.x : uvOff.x;
     uvOff.y = screenDir.y < 0.0f ? -uvOff.y : uvOff.y;
     float2 floorOff;
@@ -422,81 +466,35 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     bool validHit = (curMip < finestMip) && !exitLowOcc;
     float3 hit = pos;
 
-    // ---- Validation (the SDK's FFX_SSSR_ValidateHit, adapted): frustum,
-    // self (2px manhattan), background (reverse-Z 0 == sky), the hit
-    // backface via the HIT G-buffer normal, the ray-length budget, the
-    // thickness confidence, the border vignette - early-returns, one
-    // REJECT write per level.
-    // SLOT OWNERSHIP (the stale-radiance fix): the classify zeroes only
-    // NON-ray pixels; a ray's own slot (and its quad-copy siblings) is
-    // the intersect's to write. The old fall-through form always wrote
-    // the final sample (radiance or (0,0,0,0)) - the early-return
-    // restructure initially skipped the write on rejects and the slots
-    // parked LAST FRAME's radiance (temporal ghosts). Every reject path
-    // writes the miss (slot + copies) before returning.
-    const uint missIdx = coords.y * sp.halfW + coords.x;
-    const uint missHoriz = (coords.y * sp.halfW) + (coords.x ^ 1u);
-    const uint missVert = ((coords.y ^ 1u) * sp.halfW) + coords.x;
-    const uint missDiag = ((coords.y ^ 1u) * sp.halfW) + (coords.x ^ 1u);
-#define SSR_MISS() { \
-        float4 miss_ = float4(0.0f, 0.0f, 0.0f, 0.0f); \
-        sp.radiance.Get().v[missIdx] = miss_; \
-        if (copyH) sp.radiance.Get().v[missHoriz] = miss_; \
-        if (copyV) sp.radiance.Get().v[missVert] = miss_; \
-        if (copyD) sp.radiance.Get().v[missDiag] = miss_; \
-        return; }
-    if (!validHit)
-        SSR_MISS()
-    if (!(hit.x >= 0.0f && hit.y >= 0.0f && hit.x <= 1.0f && hit.y <= 1.0f))
-        SSR_MISS()
-    // Self-intersection: the 2px manhattan radius is measured from the
-    // RECEIVER's own pixel (the ray's actual origin — the two-origins
-    // fix; the old half-res block center could sit a texel away from
-    // the receiver and shrink/grow the reject window around the wrong
-    // point).
-    float2 manhattan = abs(hit.xy - receiverUv);
-    if (manhattan.x < (2.0f / fullExtent.x) && manhattan.y < (2.0f / fullExtent.y))
-        SSR_MISS()
-    int2 hitPx = int2(clamp(hit.xy * fullExtent,
-        float2(0.0f, 0.0f), fullExtent - 1.0f));
-    float surfZ = depthTex.Load(int3(hitPx, 0)).r;
-    if (DofIsBackgroundOrGarbage(surfZ))
-        SSR_MISS()
-    SsrGb hg = SsrGbTap(hitPx);
-    // Backface: the ray struck the camera-hidden side.
-    float3 hitViewN = mul((float3x3)frame.view, hg.normal);
-    if (dot(hitViewN, Rview) > 0.0f)
-        SSR_MISS()
-    float3 hitViewPos = SsrUnprojectView(
-        hit.xy * 2.0f - 1.0f, surfZ, frame.invProj);
-    // Ray-length budget: the screen-space walk has no world-length
-    // notion - sp.maxDistance was declared and never read. Reject
-    // crossings whose view-space travel (the ray is straight in view
-    // space, so the chord equals the path) exceeds the budget.
-    if (length(hitViewPos - viewPos) > max(sp.maxDistance, 0.1f))
-        SSR_MISS()
-    float3 surfViewPos = SsrUnprojectView(
-        hit.xy * 2.0f - 1.0f, hit.z, frame.invProj);
-    float dist = length(surfViewPos - hitViewPos);
-    float conf = 1.0f - saturate(dist / max(sp.thickness, 1e-3f));
-    conf *= conf;
-    float2 fov = 0.05f * float2(fullExtent.y / fullExtent.x, 1.0f);
-    float2 border = smoothstep(float2(0.0f, 0.0f), fov, hit.xy)
-        * (1.0f - smoothstep(float2(1.0f, 1.0f) - fov, float2(1.0f, 1.0f), hit.xy));
-    float confidence = conf * border.x * border.y;
-    if (confidence <= 0.0f)
-        SSR_MISS()
+    float confidence = SsrValidateHit(frame, depthTex, validHit, hit, receiverUv,
+                                      fullExtent, viewPos, Rview);
+    float3 reflected = 0.f;
+    if (confidence > 0.f) {
+        Texture2D hdrTex = textures[NonUniformResourceIndex(sp.hdrTextureIndex)];
+        SamplerState smp = samplers[NonUniformResourceIndex(sp.samplerIndex)];
+        reflected = SanitizeHdr(hdrTex.SampleLevel(smp, hit.xy, 0.f).rgb);
+    }
+#ifdef SSR_RAY_QUERY
+    // A convex mirror often sees the back of a nearby object whose front
+    // occludes that hit in camera depth. Reuse the live TLAS on misses.
+    // Keep valid screen radiance and fall through to probes on an empty ray.
+    [branch] if (polished && confidence < .98f && dot(N, Rview) > 0.f) {
+        float3 origin = mul(frame.invView, float4(viewPos + N * .012f, 1.f)).xyz;
+        float3 dir = normalize(mul((float3x3)frame.invView, Rview));
+        DdgiRay local = TraceProbePath(frame, sp.rayMaterials, sp.positions, sp.indices,
+            origin, dir, sp.maxDistance, 0u, 0u, 0.f, 1.f, sp.ground, sp.frameUniforms, true);
+        if (local.flags == 1u) {
+            float weight = 1.f - smoothstep(.8f, 1.f, local.distance / sp.maxDistance);
+            float extra = (1.f - confidence) * weight;
+            reflected = lerp(reflected, SanitizeHdr(local.radiance),
+                             extra / max(confidence + extra, 1e-6f));
+            confidence += extra;
+        }
+    }
+#endif
+    if (confidence <= 0.f)
+        return;
 
-    // All rejects early-returned above: confidence > 0 is guaranteed
-    // here (the old confidence-0 fallthrough branch is gone with the
-    // restructure).
-    Texture2D hdrTex = textures[NonUniformResourceIndex(sp.hdrTextureIndex)];
-    SamplerState smp = samplers[NonUniformResourceIndex(sp.samplerIndex)];
-    // SampleLevel, not Sample: implicit-LOD derivatives are invalid in a
-    // compute shader (divergent ray dispatches make them meaningless
-    // anyway); the reflection reads mip 0 explicitly.
-    float3 reflected = hdrTex.SampleLevel(smp, hit.xy, 0.0f).rgb;
-    reflected = min(max(reflected, float3(0.0f, 0.0f, 0.0f)), float3(65504.0f, 65504.0f, 65504.0f));
     // Fresnel (Schlick, PER-CHANNEL F0 — the F0-chroma layer 2): the
     // receiver metal tints its reflection by its OWN baseColor chroma
     // (the gold brocade's reflections come out gold, not the
@@ -540,8 +538,10 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     float gloss = 1.0f - roughness;
     const float dielectricFade = gloss * gloss;
     const float specFade = lerp(dielectricFade, 1.0f, gbuf.metal);
+    // Preserve HDR emitters in sharp reflections. Wider lobes keep their
+    // firefly guard against isolated, poorly sampled highlights.
     reflected = min(reflected * (fres * specFade * sp.intensity),
-        float3(kSsrMaxReflected, kSsrMaxReflected, kSsrMaxReflected));
+                    polished ? kMaxFiniteHalf : kSsrMaxReflected);
     float4 outSample = float4(reflected, confidence);
     uint flatIdx = coords.y * sp.halfW + coords.x;
     sp.radiance.Get().v[flatIdx] = outSample;

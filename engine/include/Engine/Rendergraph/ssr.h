@@ -116,6 +116,7 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/ddgi_types.h>
 #include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
@@ -126,6 +127,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+
+namespace tour {
+// Borrow the live DDGI scene only when its TLAS and materials are current.
+struct ReflectionScene {
+    uint64_t materials = 0, positions = 0, indices = 0;
+    DdgiTerrain terrain{};
+};
+static_assert(sizeof(ReflectionScene) == 72 && offsetof(ReflectionScene, terrain) == 24);
+} // namespace tour
 
 namespace smvk {
 
@@ -179,6 +189,7 @@ struct SsrDesc {
     // write), debug-only. The Ensure recreates the chain on flips of
     // this flag (the target exists only while on).
     bool debugContrib = false;
+    tour::ReflectionScene scene{};
     const char* name = "ssr";
     const char* viewName = "ssrView";
     const char* logicalName = "ssrLogical";
@@ -215,7 +226,7 @@ struct SsrIndirectPush {
 };
 static_assert(sizeof(SsrIndirectPush) == 16);
 
-// Must match ssr_intersect.cs.hlsl SsrIntersectPush (128 bytes) — the
+// Must match ssr_intersect.cs.hlsl SsrIntersectPush (192 bytes) — the
 // SSSR intersect (GGX VNDF + the classic Hi-Z traversal), indirect
 // compute dispatch driven by the classify's ray count. uint64s first
 // (see SsrClassifyPush).
@@ -247,8 +258,9 @@ struct SsrIntersectPush {
     // tinted-Fresnel source. UINT32_MAX = the flat-F0 fallback (the
     // layer absent / the G-buffer leg off) — today's behavior.
     uint32_t gbuffer2TextureIndex = UINT32_MAX;
+    tour::ReflectionScene scene{};
 };
-static_assert(sizeof(SsrIntersectPush) == 120);
+static_assert(sizeof(SsrIntersectPush) == 192 && offsetof(SsrIntersectPush, scene) == 120);
 
 // Must match ssr_copy.frag.hlsl SsrCopyPush (24 bytes) — the
 // radiance-buffer -> raw blit.
@@ -498,6 +510,7 @@ inline constexpr const char* kSsrComposeDbgPsPath = "content/shaders/ssr_compose
 inline constexpr const char* kSsrClassifyCsPath = "content/shaders/ssr_classify.cs.hlsl.spv";
 inline constexpr const char* kSsrIndirectCsPath =
     "content/shaders/ssr_prepare_indirect.cs.hlsl.spv";
+inline constexpr const char* kSsrIntersectRtCsPath = "content/shaders/ssr_intersect.cs.hlsl.rt.spv";
 inline constexpr const char* kSsrIntersectCsPath = "content/shaders/ssr_intersect.cs.hlsl.spv";
 inline constexpr const char* kSsrCopyPsPath = "content/shaders/ssr_copy.frag.hlsl.spv";
 // The temporal depth-history copy (renderDepth -> the prevDepth R32F
@@ -606,18 +619,18 @@ struct ScreenSpaceReflections {
     Holder<ShaderModuleHandle> composeDbgFragModule; // the .dbg twin (optional)
     Holder<ShaderModuleHandle> classifyModule;
     Holder<ShaderModuleHandle> indirectModule;
-    Holder<ShaderModuleHandle> intersectModule;
+    Holder<ShaderModuleHandle> intersectModule, intersectRtModule;
     Holder<ShaderModuleHandle> copyFragModule;
     Holder<ShaderModuleHandle> depthHistoryFragModule; // the prevDepth mirror copy
     ShaderProgram blurProgram{};
     ShaderProgram separableBlurProgram{}; // H+V twin (one program, axis via push)
     ShaderProgram temporalProgram{};
     ShaderProgram composeProgram{};
-    ShaderProgram composeDbgProgram{}; // optional (missing .dbg.spv -> empty)
-    ShaderProgram classifyProgram{};   // compute, 8x8 groups
-    ShaderProgram indirectProgram{};   // compute, 1x1x1
-    ShaderProgram intersectProgram{};  // compute, indirect 8x8 groups
-    ShaderProgram copyProgram{};       // fullscreen FS (tonemap VS + the copy PS)
+    ShaderProgram composeDbgProgram{};                      // optional (missing .dbg.spv -> empty)
+    ShaderProgram classifyProgram{};                        // compute, 8x8 groups
+    ShaderProgram indirectProgram{};                        // compute, 1x1x1
+    ShaderProgram intersectProgram{}, intersectRtProgram{}; // compute, indirect 8x8 groups
+    ShaderProgram copyProgram{}; // fullscreen FS (tonemap VS + the copy PS)
 
     struct SeparableBlurFrame {
         ShaderProgram* program = nullptr;
@@ -806,6 +819,16 @@ struct ScreenSpaceReflections {
                 indirectModule = ctx.CreateShaderModule(readFile(indirect), "ssrIndirectCS");
             if (intersectModule.empty())
                 intersectModule = ctx.CreateShaderModule(readFile(intersect), "ssrIntersectCS");
+            if (ctx.SupportsRayQueries() && intersect == kSsrIntersectCsPath &&
+                intersectRtModule.empty()) {
+                try {
+                    intersectRtModule =
+                        ctx.CreateShaderModule(readFile(kSsrIntersectRtCsPath), "ssrIntersectRT");
+                } catch (...) {
+                    std::fprintf(stderr,
+                                 "[SSR] Ray-query variant unavailable, using screen space only\n");
+                }
+            }
             if (copyFragModule.empty())
                 copyFragModule = ctx.CreateShaderModule(readFile(copy), "ssrCopyFrag");
             // The temporal depth-history copy: fixed path (the compose
@@ -856,6 +879,11 @@ struct ScreenSpaceReflections {
         classifyProgram = {.shaders = {classifyCS}, .shaderCount = 1};
         indirectProgram = {.shaders = {indirectCS}, .shaderCount = 1};
         intersectProgram = {.shaders = {intersectCS}, .shaderCount = 1};
+        if (!intersectRtModule.empty()) {
+            Shader rt{
+                .module = intersectRtModule, .entryPoint = "mainCS", .stage = ShaderStage::Compute};
+            intersectRtProgram = {.shaders = {rt}, .shaderCount = 1};
+        }
         copyProgram = {.shaders = {vs, copyPS}, .shaderCount = 2};
         depthHistoryProgram = {.shaders = {vs, depthHistoryPS}, .shaderCount = 2};
         return true;
@@ -870,6 +898,7 @@ struct ScreenSpaceReflections {
         classifyProgram = ShaderProgram();
         indirectProgram = ShaderProgram();
         intersectProgram = ShaderProgram();
+        intersectRtProgram = ShaderProgram();
         copyProgram = ShaderProgram();
         depthHistoryProgram = ShaderProgram();
         vsModule = {};
@@ -881,6 +910,7 @@ struct ScreenSpaceReflections {
         classifyModule = {};
         indirectModule = {};
         intersectModule = {};
+        intersectRtModule = {};
         copyFragModule = {};
         depthHistoryFragModule = {};
     }
@@ -908,6 +938,9 @@ struct ScreenSpaceReflections {
         any |= SwapShaderModule(ctx, kSsrIndirectCsPath, "ssrIndirectCS", indirectModule, retired);
         any |=
             SwapShaderModule(ctx, kSsrIntersectCsPath, "ssrIntersectCS", intersectModule, retired);
+        if (ctx.SupportsRayQueries())
+            any |= SwapShaderModule(
+                ctx, kSsrIntersectRtCsPath, "ssrIntersectRT", intersectRtModule, retired);
         any |= SwapShaderModule(ctx, kSsrCopyPsPath, "ssrCopyFrag", copyFragModule, retired);
         any |= SwapShaderModule(
             ctx, kSsrDepthHistoryPsPath, "ssrDepthHistoryFrag", depthHistoryFragModule, retired);
@@ -921,6 +954,7 @@ struct ScreenSpaceReflections {
         classifyProgram = ShaderProgram();
         indirectProgram = ShaderProgram();
         intersectProgram = ShaderProgram();
+        intersectRtProgram = ShaderProgram();
         copyProgram = ShaderProgram();
         depthHistoryProgram = ShaderProgram();
         EnsureShaders(ctx);
@@ -1721,7 +1755,10 @@ struct ScreenSpaceReflections {
                 intersectInputs.push_back(gbuffer2View);
             pass.SetInputImages(intersectInputs);
             IntersectFrame& frame = rg.PassFrameData<IntersectFrame>(pass);
-            frame.program = const_cast<ShaderProgram*>(&intersectProgram);
+            push.scene = overrideDesc.scene;
+            frame.program = const_cast<ShaderProgram*>(
+                push.scene.materials && intersectRtProgram.shaderCount ? &intersectRtProgram
+                                                                       : &intersectProgram);
             frame.push = push;
             frame.indirectBuffer = indirectArgs.buffer;
             pass.SetRecordFn(&RecordIntersect);
@@ -2073,7 +2110,10 @@ struct ScreenSpaceReflections {
                 intersectInputs.push_back(gbuffer2View);
             pass.SetInputImages(intersectInputs);
             IntersectFrame& frame = rg.PassFrameData<IntersectFrame>(pass);
-            frame.program = const_cast<ShaderProgram*>(&intersectProgram);
+            push.scene = overrideDesc.scene;
+            frame.program = const_cast<ShaderProgram*>(
+                push.scene.materials && intersectRtProgram.shaderCount ? &intersectRtProgram
+                                                                       : &intersectProgram);
             frame.push = push;
             frame.indirectBuffer = indirectArgs.buffer;
             pass.SetRecordFn(&RecordIntersect);

@@ -580,7 +580,7 @@ def play(args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TOURMALINE_")}
     env.update(TOURMALINE_SNOW_ISLAND="1", TOURMALINE_BISTRO_TERRAIN_ZONES=str(out / "zones.json"),
                TOURMALINE_TERRAIN_WATER="29", TOURMALINE_TERRAIN_HFSHADOW="full",
-               TOURMALINE_DDGI="1", TOURMALINE_AA="off",
+               TOURMALINE_DDGI="1", TOURMALINE_SSR="1", TOURMALINE_AA="off",
                TOURMALINE_BENCH_OUTPUT="3840x2160", TOURMALINE_RENDER_SCALE="0.75",
                TOURMALINE_CAM_POS="-874,3270,-106", TOURMALINE_CAM_FWD="-.06,-.45,-.89")
     zones = json.loads((out / "zones.json").read_text(encoding="utf-8"))

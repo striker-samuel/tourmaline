@@ -142,6 +142,7 @@ struct TerrainField {
     // Baked state (valid == built from a ::tour::TerrainSource).
     TerrainHField hfield{}; // kept for queries (collision/T3 CPU)
     std::shared_ptr<tour::terrain_lod::Runtime> detail;
+    [[nodiscard]] uint64_t RootAddress() const;
     Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy

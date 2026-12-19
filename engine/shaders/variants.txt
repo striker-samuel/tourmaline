@@ -32,6 +32,7 @@ gfxmesh_lit.frag.hlsl|.gi0std|GI_NONE=1|MAT_STANDARD=1
 gfxmesh_lit.frag.hlsl|.gi2std|GI_REGULAR=1|MAT_STANDARD=1
 gfxmesh_lit.frag.hlsl|.gi3std|GI_VOLUMES=1|MAT_STANDARD=1
 ssr_compose.frag.hlsl|.dbg|SSR_DEBUG_CONTRIB=1
+ssr_intersect.cs.hlsl|.rt|SSR_RAY_QUERY=1
 default_pbr_debug.frag.hlsl|.base|PBR_MODE=1
 default_pbr_debug.frag.hlsl|.diffuse|PBR_MODE=2
 default_pbr_debug.frag.hlsl|.rough|PBR_MODE=3

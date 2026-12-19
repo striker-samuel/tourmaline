@@ -56,7 +56,14 @@ camera selection and the default indoor priority rule.
 
 Rebuild after changing terrain, static geometry, placement or lighting.
 The probes reflect the static world at capture time. Moving bodies and
-later tracks can only appear through live reflections.
+later tracks can only appear through live reflections. The interactive
+launcher enables SSR. It traces polished metals down to full-resolution
+depth. When live DDGI has a current ray scene, a low-confidence screen
+hit on polished metal can also pick up a nearby object hidden from the
+camera. This reuses the scene's triangles, compact materials and sun
+visibility. It adds no acceleration structure. A miss retains the
+prefiltered environment. The featureless chrome sphere keeps its physical
+spin but renders with translation alone so spin cannot smear the image.
 
 ## Map lighting and ecotopes
 
@@ -121,8 +128,10 @@ auto-exposure range, EV bias, bloom and base fog. Ordinary benchmark runs
 hold exposure fixed. Set `TOURMALINE_AUTO_EXPOSURE=1` for the interactive
 adaptation path. On maps with cloud cover, polished metal outside probe
 coverage uses an atmospheric sky estimate, the shared cloud layers and
-an approximation of snow bounce. It cannot reflect offscreen buildings
-or the exact ground contours.
+an approximation of snow bounce. This sky fallback omits buildings
+and exact ground contours. The visible sun converts directional
+irradiance to radiance using the projected solid angle of the disc.
+The water highlight uses the same limit before Fresnel attenuation.
 
 ## Change the shots
 
@@ -186,9 +195,19 @@ carries a purple point light with a 36 m range. The snow, meadow and sand
 use the same tiled point light visibility as nearby meshes. Live DDGI is
 on by default for the snow demo on ray-query hardware. On the descent both
 cascades follow the centre of the group, keeping the balls in range during
-wide shots. The terrain samples
-the live cascades where available. The heightfield itself remains outside
-the triangle acceleration structure.
+wide shots. The terrain receives live irradiance and participates in the
+probe rays. Each ray walks the resident R16 ground atlas up to the nearest
+mesh hit, solving the intersection with each bilinear cell. The first
+hit supplies distance moments. Sun visibility and diffuse bounces use
+the same ground test. Root masks supply coverage and palette weights,
+and the snow line and slope control powder reflectance.
+
+The island's 4096-wide atlas covers 40 km, about 9.8 m per texel.
+The tracer omits fine displacement, tracks, water and blades of grass.
+It adds no terrain triangles to the BVH. Relocation may lift a probe
+by up to 45% of its spacing. Probes still buried publish invalid history.
+This path is specific to the live cascades. Fixed-page bakes and the
+separate screen-probe GI mode retain their mesh-only tracing.
 
 The Ctrl+T legend distinguishes GPU scene admission and instance updates
 from measured triangles. The latest completed main pass reports scene

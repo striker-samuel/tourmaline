@@ -60,7 +60,12 @@ float WaterSun(float3 N, float3 V, float3 L, float NoV, float alpha2, float disc
     float D = kInvPi * a2 / (d * d);
     float gv = NoL * sqrt(NoV * NoV * (1.0f - alpha2) + alpha2);
     float gl = NoV * sqrt(NoL * NoL * (1.0f - alpha2) + alpha2);
-    return WaterFresnel(VoH) * D * (0.5f * NoL / max(gv + gl, 1e-5f));
+    // The point-source approximation can overshoot at grazing angles.
+    // Even a perfectly aligned mirror can reflect at most the disc radiance.
+    float lobe = D * (0.5f * NoL / max(gv + gl, 1e-5f));
+    if (discCos > 0.0f)
+        lobe = min(lobe, SolarDiscRadianceScale(discCos));
+    return WaterFresnel(VoH) * lobe;
 }
 
 // Use the same sky radiance scale as the scene IBL. The sky dome also

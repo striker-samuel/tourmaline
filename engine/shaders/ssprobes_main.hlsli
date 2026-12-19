@@ -61,7 +61,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float3 dir = SsDirection(n, phase, lane, SS_RAYS);
     const DdgiRay path = TraceProbePath(frame, sp.rayMaterials, sp.positions, sp.indices,
         anchor + n * 0.004f, dir, 512.0f, DdgiMix(seed + lane),
-        sp.bounces, sp.indirectScale, sp.sunScale);
+        sp.bounces, sp.indirectScale, sp.sunScale, (DdgiTerrain)0, sp.frameUniforms);
     directions[lane] = dir;
     radiances[lane] = all(isfinite(path.radiance)) ? max(path.radiance, 0.0f) : 0.0f;
     // Visibility is local to the interpolation stencil. Including a 512 m

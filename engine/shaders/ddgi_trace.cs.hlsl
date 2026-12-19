@@ -23,6 +23,7 @@ struct DdgiTracePush {
     float sunScale;      // direct-sun scale (0 = off)
     uint traceAll;       // 1 = re-trace every probe each frame (no 1/4 subset)
     uint bounces; // diffuse continuations after the primary ray
+    DdgiTerrain terrain;
 };
 GPU_PUSH(DdgiTracePush, sp);
 
@@ -38,7 +39,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // frame) are re-traced only on their rotating-subset turn; scrolled-in
     // probes and the reset frame trace everything. Skipped probes leave the
     // scratch stale — the blend copies the carried history instead.
-    const float3 offset = sp.relocation.Get().values[probe].xyz;
+    const float4 placement = sp.relocation.Get().values[probe];
+    if (placement.w < 0.f)
+        return;
+    const float3 offset = placement.xyz;
     if (sp.reset == 0u && sp.traceAll == 0u) {
         uint oldProbe;
         const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
@@ -59,5 +63,5 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     sp.scratch.Get().values[probe * sp.rays + rayIndex] =
         TraceProbePath(sp.frameUniforms.Get(), sp.rayMaterials, sp.positions, sp.indices,
                        origin, direction, sp.maxDistance, seed, sp.bounces,
-                       sp.indirectScale, sp.sunScale);
+                       sp.indirectScale, sp.sunScale, sp.terrain, sp.frameUniforms);
 }

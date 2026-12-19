@@ -2,6 +2,8 @@
 #pragma once
 #include "common.hlsli"
 #include "ddgi_common.hlsli"
+#include "ddgi_terrain.hlsli"
+#include "terrain_material.hlsli"
 
 // Compact diffuse proxy shared by both ray-query paths. The coarsest
 // resident mip approximates each material without per-hit UV fetches.
@@ -79,7 +81,9 @@ float3 DdgiCosineDirection(float3 n, uint seed) {
 DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayMaterials,
                        GPU_PTR_READ(GpuPositions) positions, GPU_PTR_READ(GpuIndices) indices,
                        float3 origin, float3 direction, float maxDistance, uint seed,
-                       uint bounces, float indirectScale, float sunScale) {
+                       uint bounces, float indirectScale, float sunScale,
+                       DdgiTerrain ground, GPU_PTR_READ(FrameUniforms) framePtr,
+                       bool reflection = false) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -97,57 +101,89 @@ DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayM
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xff, ray);
         while (q.Proceed()) {}
-        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        const bool mesh = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        float distance = ray.TMax;
+        if (mesh)
+            distance = q.CommittedRayT();
+        DdgiGroundHit terrain;
+        const bool soil = DdgiMarchGround(ground, ray.Origin, ray.Direction, ray.TMin, distance, terrain);
+        // Polished SSR misses only need a local mesh. Leave the far field
+        // and ground to the prefiltered reflection probes.
+        if (reflection && (!mesh || soil))
+            break;
+        if (!mesh && !soil) {
             result.radiance += throughput * DdgiSkyRadiance(frame, ray.Direction);
             break;
         }
-        const bool frontFace = q.CommittedTriangleFrontFace();
+        bool frontFace = true;
+        if (soil)
+            distance = terrain.t;
+        else
+            frontFace = q.CommittedTriangleFrontFace();
         if (depth == 0u) {
-            result.distance = q.CommittedRayT();
+            result.distance = distance;
             result.flags = frontFace ? 1 : 2;
         }
         if (!frontFace)
             break;
 
-        const uint instanceId = q.CommittedInstanceIndex();
-        const RayMaterial mat = rayMaterials.Get().items[instanceId];
-        float3 baseColor;
-        float metallic;
-        RayHitMaterial(mat, baseColor, metallic);
-        const float emissive = max(mat.albedoEmissive.w, 0.0f);
-        const float3 diffuse = baseColor * (1.0f - metallic);
+        float3 normal, diffuse;
+        const float3 hitPoint = ray.Origin + ray.Direction * distance;
+        if (soil) {
+            normal = terrain.normal;
+            diffuse = TerrainGroundMaterial(framePtr, terrain.paint, normal.y,
+                                            ground.ecotopes, hitPoint.y).rgb;
+            if (ground.snowLine > 0.f) {
+                float2 cover = TerrainRunCover(terrain.paint, hitPoint.y);
+                float3 soilColor = WorldPaletteSample(framePtr, PALETTE_GROUND,
+                    PaletteWeights(terrain.paint.rb), float4(diffuse, 1)).rgb;
+                diffuse = lerp(diffuse, soilColor, saturate(cover.x + cover.y));
+                diffuse = lerp(diffuse, TerrainPowder,
+                               TerrainSnowCover(ground.snowLine, hitPoint.y, normal.y));
+            }
+        } else {
+            const uint instanceId = q.CommittedInstanceIndex();
+            const RayMaterial mat = rayMaterials.Get().items[instanceId];
+            float3 baseColor;
+            float metallic;
+            RayHitMaterial(mat, baseColor, metallic);
+            const float emissive = max(mat.albedoEmissive.w, 0.0f);
+            diffuse = baseColor * (1.0f - metallic);
 
-        const float3 hitPoint = ray.Origin + ray.Direction * q.CommittedRayT();
+            // Hit normal from the triangle's three vertices (flat shading),
+            // fetched through the same static position/index monoblocks the
+            // BLAS references (firstIndex/baseVertex map the committed
+            // primitive straight to its vertices).
+            const uint primIndex = q.CommittedPrimitiveIndex();
+            const uint i0 = indices.Get().values[mat.firstIndex + primIndex * 3u + 0u];
+            const uint i1 = indices.Get().values[mat.firstIndex + primIndex * 3u + 1u];
+            const uint i2 = indices.Get().values[mat.firstIndex + primIndex * 3u + 2u];
+            // The fetched vertices are in OBJECT space; the ray + sun directions
+            // are WORLD space. Transform the edges by the committed instance's
+            // object-to-world before crossing, so the normal (and the NdotL,
+            // shadow bias and bounce direction derived from it) are world
+            // space. (float3x3 drops the translation — edges are directions.)
+            const float3x4 objectToWorld = q.CommittedObjectToWorld3x4();
+            const float3 e1 = mul((float3x3)objectToWorld,
+                                  DdgiPosition(positions, mat.baseVertex + i1) -
+                                      DdgiPosition(positions, mat.baseVertex + i0));
+            const float3 e2 = mul((float3x3)objectToWorld,
+                                  DdgiPosition(positions, mat.baseVertex + i2) -
+                                      DdgiPosition(positions, mat.baseVertex + i0));
+            normal = cross(e1, e2);
+            const float normalLen2 = dot(normal, normal);
+            normal = normalLen2 > 1e-8f ? normal * rsqrt(normalLen2) : -ray.Direction;
+            if (dot(normal, ray.Direction) > 0.0f)
+                normal = -normal; // face the air side (toward the ray origin)
 
-        // Hit normal from the triangle's three vertices (flat shading),
-        // fetched through the same static position/index monoblocks the
-        // BLAS references (firstIndex/baseVertex map the committed
-        // primitive straight to its vertices).
-        const uint primIndex = q.CommittedPrimitiveIndex();
-        const uint i0 = indices.Get().values[mat.firstIndex + primIndex * 3u + 0u];
-        const uint i1 = indices.Get().values[mat.firstIndex + primIndex * 3u + 1u];
-        const uint i2 = indices.Get().values[mat.firstIndex + primIndex * 3u + 2u];
-        // The fetched vertices are in OBJECT space; the ray + sun directions
-        // are WORLD space. Transform the edges by the committed instance's
-        // object-to-world before crossing, so the normal (and the NdotL,
-        // shadow bias and bounce direction derived from it) are world
-        // space. (float3x3 drops the translation — edges are directions.)
-        const float3x4 objectToWorld = q.CommittedObjectToWorld3x4();
-        const float3 e1 = mul((float3x3)objectToWorld,
-                              DdgiPosition(positions, mat.baseVertex + i1) -
-                                  DdgiPosition(positions, mat.baseVertex + i0));
-        const float3 e2 = mul((float3x3)objectToWorld,
-                              DdgiPosition(positions, mat.baseVertex + i2) -
-                                  DdgiPosition(positions, mat.baseVertex + i0));
-        float3 normal = cross(e1, e2);
-        const float normalLen2 = dot(normal, normal);
-        normal = normalLen2 > 1e-8f ? normal * rsqrt(normalLen2) : -ray.Direction;
-        if (dot(normal, ray.Direction) > 0.0f)
-            normal = -normal; // face the air side (toward the ray origin)
-
-        result.radiance += throughput * baseColor * emissive;
+            result.radiance += throughput * baseColor * emissive;
+        }
+        // One deterministic sky term for the hidden side of a reflected
+        // object. Diffuse probes instead integrate their own continuations.
+        if (reflection)
+            result.radiance += diffuse * DdgiSkyRadiance(frame, normal);
         // Keep the offset local to the hit, independent of cascade spacing.
-        const float3 start = hitPoint + normal * 0.004f;
+        const float3 start = hitPoint + normal * (soil ? .02f : .004f);
         const float ndl = saturate(dot(normal, sunDir));
         if (sunScale > 0.0f && frame.env.sunColor.w > 0.0f && ndl > 0.0f) {
             RayDesc sunRay;
@@ -159,7 +195,9 @@ DdgiRay TraceProbePath(FrameUniforms frame, GPU_PTR_READ(RayMaterialBuffer) rayM
             sunQ.TraceRayInline(rayScene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
                                 0xff, sunRay);
             while (sunQ.Proceed()) {}
-            if (sunQ.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            DdgiGroundHit blocker;
+            if (sunQ.CommittedStatus() != COMMITTED_TRIANGLE_HIT &&
+                !DdgiMarchGround(ground, start, sunDir, .001f, maxDistance, blocker))
                 result.radiance += throughput * diffuse * frame.env.sunColor.rgb *
                     (frame.env.sunColor.w * ndl / DDGI_PI) * sunScale;
         }

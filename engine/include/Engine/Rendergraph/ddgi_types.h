@@ -6,6 +6,20 @@
 #include <cstdint>
 #include <limits>
 
+namespace tour {
+// Immutable terrain inputs shared by live probe relocation and path tracing.
+// A null root address leaves the trace mesh-only, including fixed page bakes.
+struct DdgiTerrain {
+    uint64_t roots = 0;
+    uint32_t slot = 0, resolution = 0;
+    float originX = 0, originZ = 0, invSize = 0, baseY = 0;
+    float range = 0, snowLine = 0;
+    uint32_t blocks = 0, ecotopes = 0;
+};
+static_assert(sizeof(DdgiTerrain) == 48 && offsetof(DdgiTerrain, originX) == 16 &&
+              offsetof(DdgiTerrain, range) == 32 && offsetof(DdgiTerrain, blocks) == 40);
+} // namespace tour
+
 namespace smvk::ddgi {
 
 // History and baked pages use unpadded directional bins.
@@ -184,13 +198,14 @@ struct TracePush {
     float sunScale = 1.0f;
     uint32_t traceAll = 0;
     uint32_t bounces = 3;
+    tour::DdgiTerrain terrain{};
 };
 // Fixed choice per volume/dispatch, not a per-ray switch. Hardware RT is the
 // only backend (the SDF octree tracer was removed).
 enum class TraceBackend : uint8_t { HardwareRT };
 
-static_assert(sizeof(TracePush) == 128 && offsetof(TracePush, positions) == 96 &&
-              offsetof(TracePush, bounces) == 124);
+static_assert(sizeof(TracePush) == 176 && offsetof(TracePush, positions) == 96 &&
+              offsetof(TracePush, bounces) == 124 && offsetof(TracePush, terrain) == 128);
 
 struct BlendPush {
     uint64_t scratch = 0, oldIrr = 0, oldDistance = 0, newIrr = 0, newDistance = 0;
@@ -208,17 +223,18 @@ struct BlendPush {
     uint32_t atlasPlusOne = 0;
 };
 static_assert(offsetof(BlendPush, atlasPlusOne) == 100);
-// TLAS-based probe relocation (no SDF dependency): the shader casts six axis
-// rays and pushes a probe buried in geometry toward its largest open gap.
+// Relocate above the heightfield before testing six axis rays against meshes.
 struct RelocatePush {
     uint64_t relocation = 0;
     float originX = 0, originY = 0, originZ = 0, spacing = 0;
     uint32_t dimX = 0, dimY = 0, dimZ = 0, probes = 0;
     float maxDistance = 0;
     uint32_t relocate = 1; // 1 = push buried probes into open space
+    tour::DdgiTerrain terrain{};
 };
-static_assert(sizeof(RelocatePush) == 48 && offsetof(RelocatePush, maxDistance) == 40);
-static_assert(sizeof(TracePush) == 128 && offsetof(TracePush, maxDistance) == 48);
+static_assert(sizeof(RelocatePush) == 96 && offsetof(RelocatePush, maxDistance) == 40 &&
+              offsetof(RelocatePush, terrain) == 48);
+static_assert(offsetof(TracePush, maxDistance) == 48);
 static_assert(sizeof(BlendPush) == 104 && offsetof(BlendPush, deltaX) == 60 &&
               offsetof(BlendPush, relocation) == 88);
 

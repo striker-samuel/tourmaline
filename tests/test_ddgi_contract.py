@@ -18,6 +18,81 @@ def oct_tap(x, y, n):
 
 
 class DdgiContractTests(unittest.TestCase):
+    def test_ground_cell_crossings(self):
+        # Bilinear corners in 00, 10, 01, 11 order. The independent
+        # expected distances use the plane or diagonal ridge equations.
+        def crossing(h, start, direction, limit):
+            x, y, z = start
+            dx, dy, dz = direction
+            sx, sz = h[1] - h[0], h[2] - h[0]
+            mixed = h[3] - h[2] - sx
+            gap = y - (h[0] + sx*x + sz*z + mixed*x*z)
+            rate = dy - (sx + mixed*z)*dx - (sz + mixed*x)*dz
+            quad = -mixed*dx*dz
+            if gap <= 0:
+                return 0
+            disc = rate*rate - 4*quad*gap
+            if disc < 0:
+                return None
+            denom = math.sqrt(disc) - rate
+            if denom <= 0:
+                return None
+            t = 2*gap / denom
+            return t if t <= limit else None
+
+        slope = (0, 1, 2, 3)
+        self.assertAlmostEqual(crossing(slope, (.25, 4, .5), (0, -1, 0), 5), 2.75)
+        self.assertIsNone(crossing(slope, (.25, 4, .5), (0, -1, 0), 2))  # nearer mesh
+        self.assertIsNone(crossing(slope, (.25, 4, .5), (0, 1, 0), 4))
+        ridge = (0, 1, 1, 0)
+        # Both endpoints above the ground but two crossings along the diagonal.
+        self.assertAlmostEqual(crossing(ridge, (0, .375, 0), (1, 0, 1), 1), .25)
+        self.assertIsNone(crossing(ridge, (0, .51, 0), (1, 0, 1), 1))
+        self.assertAlmostEqual(crossing((0, 0, 0, 1), (0, .25, 0), (1, 0, 1), 1), .5)
+
+    def test_live_ground_trace_and_relocation_agree(self):
+        def shader(name):
+            return (SHADERS / name).read_text(encoding="utf-8")
+        march = shader("ddgi_terrain.hlsli")
+        self.assertIn("GatherRed(samplers[2], center).wzxy", march)
+        self.assertIn("paint.a >= .5f", march)
+        self.assertIn("g.roots == 0", march)
+        path = shader("ddgi_trace_shared.hlsli")
+        self.assertIn("ray.TMin, distance, terrain", path)
+        self.assertIn("distance = terrain.t", path)
+        self.assertIn("result.distance = distance", path)
+        self.assertIn("DdgiMarchGround(ground, start, sunDir", path)
+        self.assertIn("TerrainGroundMaterial(framePtr", path)
+        self.assertIn("DdgiGroundLift(sp.terrain", shader("ddgi_relocate.cs.hlsl"))
+        for name in ("ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
+            self.assertIn("placement.w < 0.f", shader(name))
+        self.assertIn("buried ? 0.f", shader("ddgi_blend.cs.hlsl"))
+
+    def test_polished_reflections_borrow_the_live_scene(self):
+        shader = (SHADERS / "ssr_intersect.cs.hlsl").read_text(encoding="utf-8")
+        variant = (SHADERS / "variants.txt").read_text(encoding="utf-8")
+        self.assertIn("ssr_intersect.cs.hlsl|.rt|SSR_RAY_QUERY=1", variant)
+        self.assertIn('#ifdef SSR_RAY_QUERY\n#include "ddgi_trace_shared.hlsli"', shader)
+        self.assertLess(shader.index("float confidence = SsrValidateHit("),
+                        shader.index("DdgiRay local = TraceProbePath("))
+        self.assertIn("if (polished && confidence <", shader)
+        self.assertIn("if (local.flags == 1u)", shader)
+        self.assertIn("confidence += extra", shader)
+        header = (SHADERS.parent / "include/Engine/Rendergraph/ssr.h").read_text(encoding="utf-8")
+        # Both the temporal and spatial path retain the ordinary shader.
+        self.assertEqual(header.count("push.scene.materials && intersectRtProgram.shaderCount"), 2)
+
+    def test_solar_disc_normalization(self):
+        sky = (SHADERS / "atmosphere.hlsli").read_text(encoding="utf-8")
+        water = (SHADERS / "terrain_water.frag.hlsl").read_text(encoding="utf-8")
+        self.assertIn("rim * SolarDiscRadianceScale(discCos)", sky)
+        self.assertIn("min(lobe, SolarDiscRadianceScale(discCos))", water)
+        for radius in (.05, .26, 1.5, 45):
+            angle = math.radians(radius)
+            c = math.cos(angle)
+            gain = 1 / max(math.pi * (1 - c) * (1 + c), 1e-6)
+            self.assertAlmostEqual(gain * math.pi * math.sin(angle)**2, 1)
+
     def test_filtered_probe_border_matches_manual_taps(self):
         # Scatter each blend invocation to its interior and border cells.
         # Compare with the independent manual gather, including diagonal taps.

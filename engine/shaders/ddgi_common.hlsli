@@ -21,7 +21,7 @@ struct DdgiRay {
 struct DdgiRayBuffer { DdgiRay values[1]; };
 struct DdgiIrrBuffer { float4 values[1]; };
 struct DdgiDistanceBuffer { float2 values[1]; };
-// Per-probe candidate relocation offset (xyz = world offset, w = 0).
+// Per-probe candidate relocation offset (xyz = world offset, negative w = buried).
 // The relocation pass writes it before tracing.
 struct DdgiRelocationBuffer { float4 values[1]; };
 // Per-TLAS-instance compact material (published by BuildRayTracingWorld,
