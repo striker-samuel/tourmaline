@@ -2459,8 +2459,9 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // render to a sampled target rather than behind opaque ImGui dock
     // windows. Keep the old direct swapchain route in fullscreen mode.
     const bool hasLegacyViewports = LiveViewViewport() < 0 || ViewportCount() > 1;
-    const bool legacyImageLane = hasLegacyViewports && m_uiMode && m_dockViewportVisible &&
-                                 !m_dockStageDetached && EnsureLegacyStageTarget(extent);
+    const bool legacyImageLane = !m_workspace.Active() && hasLegacyViewports && m_uiMode &&
+                                 m_dockViewportVisible && !m_dockStageDetached &&
+                                 EnsureLegacyStageTarget(extent);
     const smvk::LogicalImageViewHandle sceneColor =
         legacyImageLane ? m_legacyStageLogical : m_swapViews[fb.imageIndex];
 
@@ -2618,8 +2619,10 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_imgui->NewFrame(extent);
             DrawUI(extent);
             const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
-            if (compare) {
+            if ((compare || m_workspace.Active()) && m_wysiwygLiveRectFresh &&
+                LiveViewViewport() >= 0)
                 RecordLiveViewComposePass(m_swapViews[fb.imageIndex]);
+            if (compare) {
                 RecordPrefabComposePass(m_swapViews[fb.imageIndex]);
             }
             m_imgui->AddPass(*m_rendergraph,

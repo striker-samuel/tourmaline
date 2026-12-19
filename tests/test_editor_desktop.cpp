@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_desktop.h"
+#include "editor_workspace.h"
 #include <Windows.h>
 
 #include <CommCtrl.h>
@@ -70,23 +71,54 @@ int main() {
     desktop.SetDock(Desktop::Dock::Left);
     desktop.Layout(true, 30, 30);
     REQUIRE(desktop.Left() > 0 && !desktop.Right() && IsChild(owner, pane));
-    desktop.ShowTree();
-    auto tree = FindWindowExW(pane, nullptr, WC_TREEVIEWW, nullptr);
-    auto refresh = [&](unsigned revision) {
-        desktop.Tree(
-            window,
-            revision,
-            3,
-            1,
-            [&](unsigned n) { return n == 2 && !revision ? std::string{} : std::to_string(n); },
-            [](unsigned i) { return i ? 0 : -1; });
+    desktop.Hide();
+    desktop.Layout(true, 30, 30);
+    REQUIRE(!desktop.Left() && !desktop.Right());
+    using editor::Workspace;
+    Workspace workspace;
+    REQUIRE(workspace.Attach(window));
+    bool flags[Workspace::Count]{};
+    Workspace::Flags visible{};
+    for (int i = 0; i < Workspace::Count; ++i) {
+        flags[i] = true;
+        visible[i] = &flags[i];
+    }
+    auto layout = [&](bool enabled = true) {
+        workspace.Arrange(visible, {0, 40, 1200, 762}, enabled, false);
     };
-    refresh(0);
-    REQUIRE(tree && TreeView_GetCount(tree) == 2 && desktop.TakeSelection() == -1);
-    refresh(1);
-    REQUIRE(TreeView_GetCount(tree) == 3);
-    TreeView_SelectItem(tree, TreeView_GetRoot(tree));
-    REQUIRE(desktop.TakeSelection() == 0);
+    workspace.Toolbar(true, 1, true);
+    workspace.Status("Testing", true, .5f);
+    layout();
+    REQUIRE(FindWindowExW(owner, nullptr, TOOLBARCLASSNAMEW, nullptr));
+    REQUIRE(FindWindowExW(owner, nullptr, WC_TABCONTROLW, nullptr));
+    REQUIRE(FindWindowExW(owner, nullptr, STATUSCLASSNAMEW, nullptr));
+    REQUIRE(workspace.Draw(Workspace::Inspector) && !workspace.Draw(Workspace::Material));
+    const auto viewport = workspace.Stage();
+    REQUIRE(viewport.x > 0 && viewport.w >= 270 && viewport.h > 100);
+    auto inspector = workspace.Body(Workspace::Inspector);
+    REQUIRE(inspector.usable() && inspector.x > viewport.x + viewport.w);
+    workspace.Focus(Workspace::Material);
+    layout();
+    REQUIRE(!workspace.Draw(Workspace::Inspector) && workspace.Draw(Workspace::Material));
+    workspace.MoveTool(Workspace::Inspector, Workspace::Left);
+    layout();
+    REQUIRE(workspace.Body(Workspace::Inspector).x == 0 && workspace.Draw(Workspace::Inspector));
+    workspace.MoveTool(Workspace::Inspector, Workspace::Detached);
+    layout();
+    REQUIRE(workspace.Draw(Workspace::Inspector) && !workspace.Body(Workspace::Inspector).usable());
+    const auto saved = workspace.Save();
+    workspace.Reset();
+    workspace.Restore(saved);
+    REQUIRE(saved == workspace.Save());
+    workspace.Restore("95 -32 876");
+    REQUIRE(saved == workspace.Save());
+    layout(false);
+    REQUIRE(workspace.Stage().w == 1200 && !workspace.Body(Workspace::Assets).usable());
+    workspace.Reset();
+    layout();
+    REQUIRE(workspace.Body(Workspace::Inspector).x == inspector.x);
+    workspace.Detach();
+    REQUIRE(!FindWindowExW(owner, nullptr, WC_TABCONTROLW, nullptr));
     desktop.Detach();
     REQUIRE(!GetMenu(owner) && !IsWindow(pane));
     SDL_DestroyWindow(window);

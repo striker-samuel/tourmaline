@@ -32,10 +32,23 @@ exposure. Use the Lit scene for the final result.
 
 The Win32 menu and workspace send commands back to the editor frame.
 The window procedure never opens a scene or rebuilds a renderer.
-**Window → Scene tree** selects and frames nodes. Use **Left**, **Right**
-or **Float** to position the workspace and drag the inner edge to resize
-a docked workspace.
+Right-click a Windows tab to dock the tool on the left, right, or bottom,
+float it, or close it. **Window → Move panel** also works for a floating
+tool. Drag a splitter to resize a dock and double-click to reset its size.
+**Window → Reset dock layout** restores all three groups. Sizes, positions
+and active tabs are stored in the workspace section of `editor.prefs`.
+
+The outliner uses a Windows tree control with a filter, multi-selection,
+drag-to-parent, export profiles and optional non-DAG rows. The console is
+a read-only Windows text control with selection and clipboard support.
+Use **Left**, **Right** or **Float** on the lab controls to position them.
+Reopen hidden controls from **Window → Lab controls → Show**.
+The main viewport is composed directly into the Vulkan swapchain.
+
+The Windows migration is in progress. The inspector, property editors,
+asset browser, graphs, world map, some dialogs and viewport overlays still
+use the shared ImGui renderer. Other platforms keep the existing UI.
 
 Run `ctest --test-dir out/build/x64-Release -R editor_desktop_tests --output-on-failure`
 after building `EditorDesktopTests` on Windows. The test creates a hidden
-SDL window and exercises the real Win32 menus, tree and lab controls.
+SDL window and exercises the real Win32 menus, toolbar, dock layout and lab controls.

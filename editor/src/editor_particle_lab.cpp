@@ -9,11 +9,6 @@ namespace editor {
 void EditorApp::UpdateDesktop() {
     if (!m_desktop.Active())
         return;
-    const auto count = m_world ? unsigned(m_world->m_hierarchy.hierarchy.size()) : 0u;
-    int selected = m_desktop.TakeSelection();
-    if (selected >= 0 && unsigned(selected) < count &&
-        tour::IsLiveSlot(m_world->m_hierarchy, unsigned(selected)))
-        SetSelection(unsigned(selected));
     switch (m_desktop.TakeAction()) {
     case Desktop::Action::Lab:
         SetParticleLab(!m_desktop.control.lab);
@@ -21,36 +16,20 @@ void EditorApp::UpdateDesktop() {
     case Desktop::Action::Graph:
         m_proceduralGraph.show = !m_proceduralGraph.show;
         break;
-    case Desktop::Action::Frame:
-        if (m_world)
-            FrameSelection();
-        break;
     default:
         break;
     }
-    m_desktop.Tree(
-        m_world.get(),
-        m_sceneChangeRevision,
-        count,
-        m_selected,
-        [&](unsigned i) {
-            const auto& scene = m_world->m_hierarchy;
-            if (!tour::IsLiveSlot(scene, i))
-                return std::string{};
-            auto name = tour::getNodeName(scene, int(i));
-            return name.empty() ? std::string("Node ") + std::to_string(i) : std::string(name);
-        },
-        [&](unsigned i) { return int(m_world->m_hierarchy.hierarchy[i].parent); });
 }
 void EditorApp::SetParticleLab(bool enabled) {
     auto& c = m_desktop.control;
     c.lab = enabled;
     m_proceduralGraph.previewInLab = enabled;
     if (!enabled) {
-        if (m_desktop.Active() && c.lab == false)
-            c.status = "Lab stopped";
+        c.status = "Lab stopped";
+        m_desktop.Hide();
         return;
     }
+    c.paused = c.step = c.reset = false;
     m_labFailed = false;
     if (!m_desktop.Active() && !m_world)
         return; // boot request, before Initialize

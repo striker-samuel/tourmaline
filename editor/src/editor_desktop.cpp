@@ -33,8 +33,7 @@ std::wstring Wide(const std::string& value) {
 constexpr UINT MenuBase = 12000;
 constexpr UINT_PTR SubclassId = 0x746d;
 enum Widget {
-    TreeId = 101,
-    Start,
+    Start = 102,
     Graph,
     Pause,
     Step,
@@ -43,14 +42,11 @@ enum Widget {
     Zoom,
     Rate,
     Status,
-    TreeTab,
-    LabTab,
-    LeftDock,
+    LeftDock = 113,
     RightDock,
     FloatDock,
     CloseDock,
-    Reset,
-    Frame
+    Reset
 };
 struct Entry {
     enum Type { Menu, End, Item, Divider, Info } type;
@@ -69,16 +65,9 @@ struct Desktop::Host {
     Action event = Action::None;
     Control* control = nullptr;
     Dock dock = Dock::Right;
-    bool open = false, labTab = false, drag = false, blocked = false, updating = false,
-         shown = false;
-    int width = 285, actual = 0, selection = -1;
-    const void* treeWorld = nullptr;
-    unsigned long long revision = 0;
-    unsigned treeCount = 0, treeSelection = UINT32_MAX;
-    std::vector<HTREEITEM> nodes;
+    bool open = false, drag = false, blocked = false, shown = false;
+    int width = 285, actual = 0;
     std::string status;
-    std::vector<HWND> labControls;
-    HWND tree = nullptr;
     int Scale(int n) const {
         return MulDiv(n, int(GetDpiForWindow(owner)), 96);
     }
@@ -101,15 +90,6 @@ struct Desktop::Host {
         place(CloseDock, 3 * (b + gap), y, b, h);
         y += h + gap;
         b = (w - gap) / 2;
-        place(TreeTab, 0, y, b, h);
-        place(LabTab, b + gap, y, b, h);
-        y += h + 2 * gap;
-        place(TreeId, 0, y, w, int(rect.bottom) - y - h - 2 * border);
-        place(Frame, 0, int(rect.bottom) - h - border, w, h);
-        ShowWindow(tree, labTab ? SW_HIDE : SW_SHOWNA);
-        ShowWindow(GetDlgItem(pane, Frame), labTab ? SW_HIDE : SW_SHOWNA);
-        for (auto child : labControls)
-            ShowWindow(child, labTab ? SW_SHOWNA : SW_HIDE);
         place(Start, 0, y, w, h);
         y += h + gap;
         place(Graph, 0, y, w, h);
@@ -148,22 +128,12 @@ struct Desktop::Host {
                                           GetModuleHandleW(nullptr),
                                           nullptr);
             SendMessageW(widget, WM_SETFONT, WPARAM(GetStockObject(DEFAULT_GUI_FONT)), 0);
-            if ((id >= Start && id <= Status) || id == Reset || id >= Orbit + 100)
-                labControls.push_back(widget);
             return widget;
         };
         add(LeftDock, L"Left");
         add(RightDock, L"Right");
         add(FloatDock, L"Float");
         add(CloseDock, L"Hide");
-        add(TreeTab, L"Scene");
-        add(LabTab, L"Particle lab");
-        tree =
-            add(TreeId,
-                L"",
-                WC_TREEVIEWW,
-                TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_VSCROLL);
-        add(Frame, L"Frame selection");
         add(Start, L"Start comparison");
         add(Graph, L"Procedural graph");
         add(Pause, L"Pause");
@@ -299,14 +269,6 @@ struct Desktop::Host {
         case WM_CAPTURECHANGED:
             h.drag = false;
             return 0;
-        case WM_NOTIFY: {
-            auto* header = reinterpret_cast<NMHDR*>(l);
-            if (header->idFrom == TreeId && !h.updating && header->code == TVN_SELCHANGEDW)
-                h.selection = int(reinterpret_cast<NMTREEVIEWW*>(l)->itemNew.lParam);
-            if (header->idFrom == TreeId && header->code == NM_DBLCLK)
-                h.event = Action::Frame;
-            break;
-        }
         case WM_HSCROLL: {
             const auto bar = HWND(l);
             const int pos = int(SendMessageW(bar, TBM_GETPOS, 0, 0));
@@ -322,14 +284,6 @@ struct Desktop::Host {
             if (HIWORD(w) != BN_CLICKED)
                 break;
             switch (LOWORD(w)) {
-            case TreeTab:
-                h.labTab = false;
-                h.Arrange();
-                break;
-            case LabTab:
-                h.labTab = true;
-                h.Arrange();
-                break;
             case LeftDock:
                 h.SetSide(Dock::Left);
                 break;
@@ -347,9 +301,6 @@ struct Desktop::Host {
                 break;
             case Graph:
                 h.event = Action::Graph;
-                break;
-            case Frame:
-                h.event = Action::Frame;
                 break;
             case Pause:
                 c.paused = !c.paused;
@@ -407,7 +358,7 @@ bool Desktop::Attach(SDL_Window* window) {
         return false;
     h->pane = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
                               DockClass,
-                              L"Tourmaline workspace",
+                              L"Particle lab",
                               WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                               0,
                               0,
@@ -428,17 +379,9 @@ bool Desktop::Attach(SDL_Window* window) {
 void Desktop::Detach() {
     host.reset();
 }
-void Desktop::ShowTree() {
-    if (host) {
-        host->open = true;
-        host->labTab = false;
-        host->Arrange();
-    }
-}
 void Desktop::ShowLab() {
     if (host) {
         host->open = true;
-        host->labTab = true;
         host->Arrange();
     }
 }
@@ -466,9 +409,6 @@ int Desktop::Left() const {
 }
 int Desktop::Right() const {
     return host && host->dock == Dock::Right ? host->actual : 0;
-}
-int Desktop::TakeSelection() {
-    return host ? std::exchange(host->selection, -1) : -1;
 }
 Desktop::Action Desktop::TakeAction() {
     return host ? std::exchange(host->event, Action::None) : Action::None;
@@ -508,51 +448,6 @@ void Desktop::Layout(bool panels, int top, int bottom) {
             SetDlgItemTextW(h.pane, Status, Wide(control.status).c_str());
         }
     }
-}
-void Desktop::Tree(const void* world,
-                   unsigned long long revision,
-                   unsigned count,
-                   unsigned selected,
-                   const std::function<std::string(unsigned)>& name,
-                   const std::function<int(unsigned)>& parent) {
-    if (!host || !host->open || host->labTab)
-        return;
-    auto& h = *host;
-    h.updating = true;
-    if (h.treeWorld != world || h.treeCount != count || h.revision != revision) {
-        h.revision = revision;
-        h.treeWorld = world;
-        h.treeCount = count;
-        SendMessageW(h.tree, WM_SETREDRAW, FALSE, 0);
-        TreeView_DeleteAllItems(h.tree);
-        h.nodes.assign(count, nullptr);
-        for (unsigned i = 0; i < count; ++i) {
-            auto label = Wide(name(i));
-            if (label.empty())
-                continue;
-            int p = parent(i);
-            TVINSERTSTRUCTW item{};
-            item.hParent = p >= 0 && unsigned(p) < i && h.nodes[p] ? h.nodes[p] : TVI_ROOT;
-            item.hInsertAfter = TVI_LAST;
-            item.item.mask = TVIF_TEXT | TVIF_PARAM;
-            item.item.lParam = LPARAM(i);
-            item.item.pszText = label.data();
-            h.nodes[i] = HTREEITEM(SendMessageW(h.tree, TVM_INSERTITEMW, 0, LPARAM(&item)));
-        }
-        if (count && h.nodes[0])
-            TreeView_Expand(h.tree, h.nodes[0], TVE_EXPAND);
-        h.treeSelection = UINT32_MAX;
-        SendMessageW(h.tree, WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(h.tree, nullptr, TRUE);
-    }
-    if (selected != h.treeSelection) {
-        h.treeSelection = selected;
-        auto item = selected < count ? h.nodes[selected] : nullptr;
-        TreeView_SelectItem(h.tree, item);
-        if (item)
-            TreeView_EnsureVisible(h.tree, item);
-    }
-    h.updating = false;
 }
 bool Desktop::BeginFrame(bool blocked) {
     if (!host)
@@ -631,13 +526,6 @@ bool Desktop::Attach(SDL_Window*) {
 }
 void Desktop::Detach() {}
 void Desktop::Layout(bool, int, int) {}
-void Desktop::Tree(const void*,
-                   unsigned long long,
-                   unsigned,
-                   unsigned,
-                   const std::function<std::string(unsigned)>&,
-                   const std::function<int(unsigned)>&) {}
-void Desktop::ShowTree() {}
 void Desktop::ShowLab() {}
 void Desktop::Hide() {}
 bool Desktop::Visible() const {
@@ -655,9 +543,6 @@ int Desktop::Left() const {
 }
 int Desktop::Right() const {
     return 0;
-}
-int Desktop::TakeSelection() {
-    return -1;
 }
 Desktop::Action Desktop::TakeAction() {
     return Action::None;

@@ -101,6 +101,7 @@
 #include "editor_procedural_graph.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
+#include "editor_workspace.h"
 
 namespace editor {
 
@@ -2457,6 +2458,13 @@ class EditorApp : public tour::App {
     bool LoadPrefabWorld(const std::string& path);
     void ClosePrefabWorld();
     Desktop m_desktop;
+    Workspace m_workspace;
+#ifdef _WIN32
+    struct NativeTools;
+    std::shared_ptr<NativeTools> m_nativeTools;
+    bool InitNativeTools();
+    void UpdateNativeTools(bool show, bool blocked);
+#endif
     void UpdateDesktop();
     void DetachSecondaryRenderer();
     void SizeSecondaryView();
@@ -3132,7 +3140,7 @@ class EditorApp : public tour::App {
     bool m_wireframeAll = false;   // Z: whole-scene wireframe (wire program)
     int m_debugMeshletMode = 0;    // F4 color mode: 0 random, 1 cone heat
     // ---- dockable editor workspace -----------------------------------
-    // ImGui owns user positioning/tabbing. The Vulkan renderer reads the
+    // The Windows shell owns the dock geometry. The renderer reads the
     // last completed Viewport client rectangle (one-frame drag latency).
     // No authored-scene or asset content is affected by workspace layout.
     ViewportRect m_dockViewportRect{};

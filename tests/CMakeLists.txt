@@ -659,7 +659,8 @@ set_target_properties(EcotopeBrushTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CM
 add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 
 if(WIN32)
-    add_executable(EditorDesktopTests test_editor_desktop.cpp ../editor/src/editor_desktop.cpp)
+    add_executable(EditorDesktopTests test_editor_desktop.cpp
+        ../editor/src/editor_desktop.cpp ../editor/src/editor_workspace.cpp)
     target_include_directories(EditorDesktopTests PRIVATE ../editor/src)
     target_link_libraries(EditorDesktopTests PRIVATE SDL3::SDL3 comctl32)
     set_target_properties(EditorDesktopTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

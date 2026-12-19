@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_workspace.h"
 #include "ui/editor_context.h"
 #include <cmath>
 #include <functional>
@@ -16,6 +17,21 @@ namespace editor {
 // individual panels only draw their contents and can share a context.
 class PanelRegistry {
   public:
+    explicit PanelRegistry(Workspace& workspace) : workspace_(workspace) {}
+    // Floating tools may have their own presentation surface. An attached
+    // tool occupies exactly the content rectangle below its system tab.
+    static ImGuiWindowFlags Place(const Workspace& workspace, Workspace::Tool tool) {
+        const auto r = workspace.Body(tool);
+        if (!workspace.Active() || !r.usable())
+            return 0;
+        auto viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowViewport(viewport->ID);
+        ImGui::SetNextWindowPos({viewport->Pos.x + r.x, viewport->Pos.y + r.y});
+        ImGui::SetNextWindowSize({float(r.w), float(r.h)});
+        return (ImGuiWindowFlags_NoDecoration & ~ImGuiWindowFlags_NoScrollbar) |
+               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+               ImGuiWindowFlags_NoBringToFrontOnFocus;
+    }
     using DrawFn = std::function<void(EditorContext&)>;
     using SettingsFn = std::function<void()>;
 
@@ -31,7 +47,11 @@ class PanelRegistry {
         for (auto& panel : m_panels) {
             if (!*panel.visible)
                 continue;
-            if (ImGui::Begin(panel.title.c_str(), panel.visible)) {
+            auto tool = Workspace::Find(panel.title);
+            if (!workspace_.Draw(tool))
+                continue;
+            const auto flags = Place(workspace_, tool);
+            if (ImGui::Begin(panel.title.c_str(), panel.visible, flags)) {
                 // Every dockable panel gets the same unobtrusive settings
                 // affordance. Draw the glyph ourselves (independent of the
                 // current ImGui font's Unicode icon coverage).
@@ -93,6 +113,7 @@ class PanelRegistry {
         DrawFn draw;
         SettingsFn settings;
     };
+    Workspace& workspace_;
     std::vector<Panel> m_panels;
     std::unordered_set<std::string> m_names;
 };

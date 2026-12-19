@@ -901,8 +901,9 @@ void EditorApp::DropLegacyStageTexture() {
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
-    if (m_desktop.BeginFrame(ImGui::IsPopupOpen(
-            nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))) {
+    const bool blocked =
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    if (m_desktop.BeginFrame(blocked)) {
         DrawMenuBar();
         m_desktop.Publish();
     } else if (ImGui::BeginMainMenuBar()) {
@@ -951,7 +952,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // occupies the remaining space above the status strip; moving its
     // Viewport window changes the GPU render rectangle on the next frame.
     const float menuBarH = m_desktop.Active() ? 0.f : ImGui::GetFrameHeight();
-    const float toolbarH = m_uiMode ? DrawToolTabs(menuBarH) : 0.0f;
+    const float toolbarH = (m_uiMode || m_workspace.Active()) ? DrawToolTabs(menuBarH) : 0.0f;
     m_menuH = menuBarH + toolbarH;
     const float menuH = m_menuH; // panels/viewport math use the combined offset
     const float vh = float(ImGui::GetIO().DisplaySize.y);
@@ -962,16 +963,37 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // Window title tracks the scene + dirty star (change-detected).
     UpdateWindowTitle();
 
-    // A real ImGui dockspace replaces the old fixed-position columns.
-    // Panels can be docked, tabbed, split and floated WITHIN the editor
-    // window; ImGui saves the workspace to editor.imgui.ini. Platform
-    // multi-viewports ARE enabled (editor_app.cpp) so undocked panels
-    // become real OS windows; the Viewport stage supports that through
-    // the offscreen image lane (see the Viewport window below) - the
-    // editor's rendergraph still presents only the primary swapchain.
+    // The Windows client area is partitioned once for all tools and views.
     const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
-    m_desktop.Layout(m_uiMode, int(menuH), int(kEditorStatusH));
+    const int statusH = m_workspace.Active() ? m_workspace.StatusHeight() : int(kEditorStatusH);
+    m_desktop.Layout(m_uiMode, int(menuH), statusH);
     const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
+    if (m_workspace.Active()) {
+        if (m_dockResetRequested) {
+            m_workspace.Reset();
+            m_dockResetRequested = false;
+        }
+        if (m_focusWorldMap)
+            m_workspace.Focus(Workspace::WorldMap);
+        m_workspace.Arrange({&m_showOutlinerPanel,
+                             &m_showAssetsPanel,
+                             &m_showOverridesPanel,
+                             &m_showInspectorPanel,
+                             &m_showMaterialPanel,
+                             &m_showReferencePanel,
+                             &m_showWorldMapPanel,
+                             &m_showConsolePanel},
+                            {m_desktop.Left(),
+                             int(menuH),
+                             int(targetExtent.width) - m_desktop.Left() - m_desktop.Right(),
+                             int(targetExtent.height) - int(menuH) - statusH},
+                            m_uiMode && !compare,
+                            blocked);
+#ifdef _WIN32
+        UpdateNativeTools(m_uiMode && !compare, blocked);
+#endif
+    }
+#ifndef _WIN32
     if (!compare) {
         ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
         ImGui::SetNextWindowPos(ImVec2(mainPos.x + m_desktop.Left(), mainPos.y + menuH),
@@ -1101,6 +1123,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         ImGui::End();
         ImGui::PopStyleVar();
     }
+#endif
     m_dockViewportHovered = false;
     // Drop mouse ownership at release, even if the pointer has left
     // the window. Mouse-down inside the canvas starts a captured orbit.
@@ -1115,7 +1138,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         m_dockViewportRect = {mainPos.x + m_desktop.Left(),
                               mainPos.y + menuH + 26,
                               std::max(1.f, (width - 6) * .5f),
-                              std::max(1.f, vh - menuH - kEditorStatusH - 26)};
+                              std::max(1.f, vh - menuH - statusH - 26)};
         m_dockStageDetached = m_worldMapVisible = false;
         m_ecotopes.deactivate();
         m_dockViewportVisible = true;
@@ -1133,6 +1156,20 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         if (m_desktop.control.lab)
             m_prefabRectFresh = false;
         m_dockStageDetached = false;
+        if (m_showViewportPanel && m_workspace.Active()) {
+            const auto r = m_workspace.Stage();
+            m_dockViewportVisible = r.usable();
+            m_dockViewportRect = {mainPos.x + r.x, mainPos.y + r.y, float(r.w), float(r.h)};
+            const auto mouse = ImGui::GetMousePos();
+            m_dockViewportHovered =
+                !blocked && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
+                mouse.x >= mainPos.x + r.x && mouse.y >= mainPos.y + r.y &&
+                mouse.x < mainPos.x + r.x + r.w && mouse.y < mainPos.y + r.y + r.h;
+            if (m_dockViewportHovered &&
+                (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2)))
+                m_dockViewportDragCaptured = true;
+        }
+#ifndef _WIN32
         if (m_showViewportPanel) {
             ImGui::SetNextWindowBgAlpha(0.0f);
             ImGui::SetNextWindowSize(ImVec2(880, 620), ImGuiCond_FirstUseEver);
@@ -1249,18 +1286,17 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             ImGui::End();
         }
 
-        // Previously nested tabs are now first-class dock windows:
-        // users can move EACH panel to a side, float it, or tab it
-        // with the viewport / another tool. The Embree reference
-        // render rides the same pattern (dock it beside
-        // Render/Material or tab it with them).
+#endif
         m_worldMapVisible = false;
-        if (m_showWorldMapPanel) {
+        if (m_showWorldMapPanel && m_workspace.Draw(Workspace::WorldMap)) {
             if (m_focusWorldMap)
                 ImGui::SetNextWindowFocus();
             m_focusWorldMap = false;
             m_worldMapVisible =
-                ImGui::Begin("World Map", &m_showWorldMapPanel, ImGuiWindowFlags_NoScrollWithMouse);
+                ImGui::Begin("World Map",
+                             &m_showWorldMapPanel,
+                             ImGuiWindowFlags_NoScrollWithMouse |
+                                 PanelRegistry::Place(m_workspace, Workspace::WorldMap));
             if (m_worldMapVisible)
                 DrawWorldMapPanel();
             ImGui::End();
@@ -1281,7 +1317,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             },
             [this]() { FinishDrag(); }};
         EditorContext uiContext{m_selected, uiActions};
-        PanelRegistry panels;
+        PanelRegistry panels(m_workspace);
+#ifndef _WIN32
         panels.Register(
             "Outliner",
             m_showOutlinerPanel,
@@ -1290,11 +1327,14 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
                 ImGui::SetItemTooltip("Show image, material and editor camera rows.");
             });
+#endif
         panels.Register(
             "Reference", m_showReferencePanel, [this](EditorContext&) { DrawReferencePanel(); });
         panels.Register("Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); });
+#ifndef _WIN32
         panels.Register(
             "Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); });
+#endif
         panels.Register(
             "Overrides", m_showOverridesPanel, [this](EditorContext&) { DrawOverridesPanel(); });
         panels.Register(
@@ -1674,6 +1714,7 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         m_volumeBrushStage = 0;
         break;
     case PaletteAction::ShowInspector:
+        m_workspace.Focus(Workspace::Inspector);
         m_showInspectorPanel = true;
         break;
     case PaletteAction::ShowViewport:
@@ -1683,21 +1724,27 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         m_focusWorldMap = m_showWorldMapPanel = true;
         break;
     case PaletteAction::ShowOutliner:
+        m_workspace.Focus(Workspace::Outliner);
         m_showOutlinerPanel = true;
         break;
     case PaletteAction::ShowAssets:
+        m_workspace.Focus(Workspace::Assets);
         m_showAssetsPanel = true;
         break;
     case PaletteAction::ShowMaterial:
+        m_workspace.Focus(Workspace::Material);
         m_showMaterialPanel = true;
         break;
     case PaletteAction::ShowReferences:
+        m_workspace.Focus(Workspace::Reference);
         m_showReferencePanel = true;
         break;
     case PaletteAction::ShowOverrides:
+        m_workspace.Focus(Workspace::Overrides);
         m_showOverridesPanel = true;
         break;
     case PaletteAction::ShowConsole:
+        m_workspace.Focus(Workspace::Console);
         m_showConsolePanel = true;
         break;
     case PaletteAction::OpenOptions:
@@ -1792,6 +1839,21 @@ void EditorApp::DrawVerbToast() {
 }
 
 void EditorApp::DrawStatusBar() {
+#ifdef _WIN32
+    static const char* modes[] = {"Layout", "Lighting", "Test", "Profile"};
+    std::string status = modes[std::clamp(int(m_mode), 0, 3)];
+    status += "    Ctrl+K Commands    ";
+    const bool active = m_cookRunning || m_bakeRunning || m_dccPublishRunning;
+    status += active ? (m_taskWindow.stage.empty() ? "Working..." : m_taskWindow.stage)
+                     : (m_taskWindow.done ? m_taskWindow.result : "Ready");
+    if (m_input.pen().inProximity && (m_paintTerrain || m_paintScatter))
+        status += "    Pen " + std::to_string(int(100 * m_input.pen().pressure())) + "%";
+    if (!m_verbToast.empty())
+        status += "    " + m_verbToast;
+    if (!m_consoleLines.empty())
+        status += "    " + m_consoleLines.back();
+    m_workspace.Status(status, m_taskWindow.wantOpen, active ? m_taskWindow.progress : -1.f);
+#else
     const float vw = float(ImGui::GetIO().DisplaySize.x);
     const float vh = float(ImGui::GetIO().DisplaySize.y);
     // The bar's own padding: the theme's 10px WindowPadding plus a
@@ -1902,6 +1964,7 @@ void EditorApp::DrawStatusBar() {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+#endif
 }
 
 void EditorApp::DrawImportWindow() {
@@ -2407,9 +2470,27 @@ void EditorApp::DrawMenuBar() {
         if (m_desktop.MenuItem("Particle lab", nullptr, m_desktop.control.lab))
             SetParticleLab(!m_desktop.control.lab);
         if (m_desktop.Active()) {
-            if (m_desktop.MenuItem("Scene tree"))
-                m_desktop.ShowTree();
-            if (m_desktop.BeginMenu("Dock workspace")) {
+            if (m_desktop.BeginMenu("Move panel")) {
+                for (unsigned i = 0; i < Workspace::Count; ++i) {
+                    auto t = Workspace::Tool(i);
+                    if (!m_desktop.BeginMenu(Workspace::Labels[i]))
+                        continue;
+                    const char* sides[] = {"Dock left", "Dock right", "Dock below", "Float"};
+                    for (int j = 0; j <= Workspace::Detached; ++j)
+                        if (m_desktop.MenuItem(
+                                sides[j], nullptr, m_workspace.settings.dock[i] == j))
+                            m_workspace.MoveTool(t, Workspace::Side(j));
+                    m_desktop.EndMenu();
+                }
+                m_desktop.EndMenu();
+            }
+            if (m_desktop.BeginMenu("Lab controls")) {
+                if (m_desktop.MenuItem("Show", nullptr, m_desktop.Visible())) {
+                    if (m_desktop.Visible())
+                        m_desktop.Hide();
+                    else
+                        m_desktop.ShowLab();
+                }
                 if (m_desktop.MenuItem("Left", nullptr, m_desktop.Side() == Desktop::Dock::Left))
                     m_desktop.SetDock(Desktop::Dock::Left);
                 if (m_desktop.MenuItem("Right", nullptr, m_desktop.Side() == Desktop::Dock::Right))
@@ -2764,6 +2845,57 @@ void EditorApp::DrawMenuBar() {
 // Compact, icon-led authoring toolbar. Tool actions reuse the editor's
 // existing selection/gizmo/mode commands, preserving keyboard shortcuts.
 float EditorApp::DrawToolTabs(float top) {
+#ifdef _WIN32
+    const bool running = m_bakeRunning || m_cookRunning;
+    unsigned checks = (1u << (Workspace::Mesh + int(m_selMode))) |
+                      (1u << (Workspace::Move + int(m_gizmoMode))) |
+                      (1u << (Workspace::Layout + int(m_mode))) |
+                      (unsigned(m_transposeEnabled) << Workspace::Transpose) |
+                      (unsigned(m_proceduralGraph.show) << Workspace::Graph) |
+                      (unsigned(m_desktop.control.lab) << Workspace::Lab);
+    const auto action = m_workspace.Toolbar(m_uiMode, checks, running || !SceneEmpty());
+    if (action <= Workspace::Vertex && int(m_selMode) != action) {
+        m_selMode = SelMode(action);
+        ClearSubSelection();
+    } else if (action >= Workspace::Move && action <= Workspace::Scale)
+        m_gizmoMode = GizmoMode(action - Workspace::Move);
+    else if (action >= Workspace::Layout && action <= Workspace::Profile &&
+             int(m_mode) != action - Workspace::Layout)
+        SetMode(EditorMode(action - Workspace::Layout));
+    else
+        switch (action) {
+        case Workspace::Frame:
+            FrameSelection();
+            break;
+        case Workspace::Clear:
+            ClearSelection();
+            break;
+        case Workspace::Transpose:
+            if (!m_transposeDrag) {
+                m_transposeEnabled = !m_transposeEnabled;
+                m_transposeOwner = UINT32_MAX;
+            }
+            break;
+        case Workspace::GI:
+            if (running)
+                ReopenTaskWindow();
+            else
+                BakeGI();
+            break;
+        case Workspace::Task:
+            ReopenTaskWindow();
+            break;
+        case Workspace::Lab:
+            SetParticleLab(!m_desktop.control.lab);
+            break;
+        case Workspace::Graph:
+            m_proceduralGraph.show = !m_proceduralGraph.show;
+            break;
+        default:
+            break;
+        }
+    return m_uiMode ? float(m_workspace.ToolbarHeight()) : 0;
+#else
     constexpr float h = 58.0f;
     const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
@@ -2915,6 +3047,7 @@ float EditorApp::DrawToolTabs(float top) {
     ImGui::End();
     ImGui::PopStyleVar();
     return h;
+#endif
 }
 
 void EditorApp::DrawSaveDialog() {

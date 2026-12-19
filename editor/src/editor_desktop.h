@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,7 +12,7 @@ namespace editor {
 class Desktop {
   public:
     enum class Dock { Left, Right, Floating };
-    enum class Action { None, Lab, Graph, Pause, Restart, Reset, Step, Select, Frame };
+    enum class Action { None, Lab, Graph };
     struct Control {
         bool lab = false, paused = false, step = false, reset = false, graph = false;
         float orbit = 0, zoom = 1, rate = 1;
@@ -26,16 +25,8 @@ class Desktop {
         return bool(host);
     }
     void Layout(bool panels, int top, int bottom);
-    void Tree(const void* world,
-              unsigned long long revision,
-              unsigned count,
-              unsigned selected,
-              const std::function<std::string(unsigned)>& name,
-              const std::function<int(unsigned)>& parent);
-    int TakeSelection();
     Action TakeAction();
     void ShowLab();
-    void ShowTree();
     void SetDock(Dock);
     int Left() const;
     int Right() const;

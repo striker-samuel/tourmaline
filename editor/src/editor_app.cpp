@@ -311,7 +311,9 @@ bool EditorApp::Initialize() {
             std::filesystem::create_directories(dockDir, ec);
         }
         ImGuiIO& io = ImGui::GetIO();
+#ifndef _WIN32
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+#endif
         // Alt+LMB is viewport orbit. Never let ImGui interpret a drag
         // starting in an editor panel's CONTENT as a window move.
         io.ConfigWindowsMoveFromTitleBarOnly = true;
@@ -372,7 +374,12 @@ bool EditorApp::Initialize() {
         }
     }
 
-    m_desktop.Attach(GetWindow());
+#ifdef _WIN32
+    if (!m_desktop.Attach(GetWindow()) || !m_workspace.Attach(GetWindow()) || !InitNativeTools()) {
+        Log("Failed to initialize the native editor workspace.");
+        return false;
+    }
+#endif
     if (m_desktop.control.lab)
         SetParticleLab(true);
     Log("Tourmaline Editor ready. File > Open scene... to load a scene.");
@@ -380,6 +387,10 @@ bool EditorApp::Initialize() {
 }
 
 void EditorApp::Shutdown() {
+#ifdef _WIN32
+    m_nativeTools.reset();
+#endif
+    m_workspace.Detach();
     m_desktop.Detach();
     StopGamePlay(); // game state dies before authored scene
     if (m_scatterDepthTicket != 0) {
@@ -496,8 +507,7 @@ void EditorApp::Shutdown() {
 }
 
 void EditorApp::LoadPrefs() {
-    // Tool/project prefs only: dock geometry lives in editor.imgui.ini
-    // (the old custom splitter widths and bottom-dock height are retired).
+    // Workspace layout is editor-local and never part of a world or project.
     m_selMode = SelMode::Mesh;
     m_gizmoMode = GizmoMode::Translate;
     m_mode = EditorMode::Layout;
@@ -526,7 +536,9 @@ void EditorApp::LoadPrefs() {
             // TOOLBAR MODES PERSIST: the select level, the gizmo mode and
             // the editor mode restore across sessions (the toolbar's
             // sections are the state's UI — same keys the letters show).
-            if (section == "tools" && key == "sel")
+            if (section == "workspace" && key == "panels")
+                m_workspace.Restore(val);
+            else if (section == "tools" && key == "sel")
                 m_selMode = SelMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "gizmo")
                 m_gizmoMode = GizmoMode(std::clamp(std::stoi(val), 0, 2));
@@ -566,7 +578,7 @@ void EditorApp::SavePrefs() {
     std::ofstream out(m_prefsPath);
     if (!out)
         return;
-    out << "# Tourmaline Editor prefs (dock layout: editor.imgui.ini)\n";
+    out << "# Tourmaline Editor preferences\n[workspace]\npanels=" << m_workspace.Save() << "\n";
     out << "[tools]\nsel=" << int(m_selMode) << "\ngizmo=" << int(m_gizmoMode)
         << "\nmode=" << int(m_mode) << "\n";
 
