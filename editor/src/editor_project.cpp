@@ -21,6 +21,7 @@
 #include "editor_app.h"
 #include "editor_asset_creation.h"
 #include "editor_hot_reload_targets.h"
+#include "editor_project_sources.h"
 
 #include <artifact_cache/artifact_kind.h>
 #include <artifact_cache/assetdb.h>
@@ -164,31 +165,34 @@ bool EditorApp::OpenProject(const std::string& dir) {
     // The identity contract (current-format policy — the pipeline's
     // Project::Open enforces the same row): no valid guid, no project.
     // Actionable, never a silent name-derived fallback.
-    {
-        const std::string guid = ReadProjectGuid(root);
-        if (guid.empty() || !smvk::cache::IsValidAssetGuid(guid)) {
-            Log("Project '" + root +
-                "' has no valid identity"
-                " (guid= row missing or malformed in " +
-                std::string(kProjMarker) +
-                ") — the current"
-                " project format requires one. Recreate the"
-                " project (or run 'Project.exe init' on it once)"
-                " to mint its identity.");
-            return false;
-        }
-        m_projectGuid = guid;
+    const std::string guid = ReadProjectGuid(root);
+    if (guid.empty() || !smvk::cache::IsValidAssetGuid(guid)) {
+        Log("Project '" + root +
+            "' has no valid identity"
+            " (guid= row missing or malformed in " +
+            std::string(kProjMarker) +
+            ") — the current"
+            " project format requires one. Recreate the"
+            " project (or run 'Project.exe init' on it once)"
+            " to mint its identity.");
+        return false;
     }
     PushRecentProject(root);
     if (root == m_projectRoot) {
         Log("Project already open: " + m_projectName);
         return true;
     }
+    if (m_proceduralGraph.Dirty() || m_projectExportDirty) {
+        Log("Save or discard project asset edits before switching projects.");
+        return false;
+    }
     // A recipe configuration belongs to one project root. Never keep
     // the prior project's editable recipe pointed at the new root.
-    if (m_showProjectExportWindow && m_projectExportDirty)
-        Log("Export Project: closing unsaved recipe draft on project switch.");
     m_showProjectExportWindow = false;
+    m_projectGuid = guid;
+    m_projectExportGuid.clear();
+    m_projectExportRecipeName.clear();
+    m_projectExportRecipeNameBuf[0] = 0;
     m_projectExportRecipes.clear();
     m_projectExportRecipeText.fill('\0');
     m_projectExportDirty = false;
@@ -246,6 +250,13 @@ bool EditorApp::OpenProject(const std::string& dir) {
         } else {
             Log("Asset directory unavailable: " + dberr);
         }
+    }
+    RefreshExportProfiles();
+    m_proceduralGraph.BindProject({m_assetDb, m_projectRoot});
+    if (!m_bootProcedural.empty()) {
+        if (!m_proceduralGraph.Open(m_bootProcedural))
+            Log("Unresolved procedural asset GUID: " + m_bootProcedural);
+        m_bootProcedural.clear();
     }
     SavePrefs();
     UpdateWindowTitle();

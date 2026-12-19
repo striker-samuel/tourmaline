@@ -69,7 +69,7 @@ void EditorApp::DrawExportSettingsSection(uint32_t node) {
     if (!it)
         return;
     ImGui::Separator();
-    ImGui::Text("Export settings: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
+    ImGui::Text("Scene cook defaults: '%s'", ::tour::getNodeName(scene, int(node)).c_str());
     ImGui::TextDisabled("cook/export knobs (createNode -at "
                         "exportSettings + setExportAttr; CLI flags still win)");
 

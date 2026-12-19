@@ -83,11 +83,12 @@ an entry in `assetPalettes`. The loader resolves names at startup. The
 placement program, terrain material parameters and ambient emitters then
 use numeric indices. For example, the following map fragment binds
 windblown snow to the cliff and reduces building density on the dunes.
+The procedural references are project GUIDs from the asset sidecars.
 
 ```json
 {
   "version": 2,
-  "procedurals": ["rolling_wake.procedural", "island_surface.procedural", "beach_stones.procedural"],
+  "procedurals": ["c01a822c6f4040bf981d825cc5e85f4b", "1c3907fed613479394ec4bb679e070f8", "7528f53a347f4e2f856d90d299c56cfd"],
   "ecotopes": {
     "cliff": {"mask":"snow", "assets":"powder", "placementDensity":0},
     "dune": {"mask":"heath", "assets":"strand", "placementDensity":0.32}
@@ -95,7 +96,7 @@ windblown snow to the cliff and reduces building density on the dunes.
   "assetPalettes": {
     "powder": {
       "snowLine":1650,
-      "procedurals":["alpine.procedural", "cliff_streamers.procedural"]
+      "procedurals":["2f97f795ad0444cfaed093c4f3c38f89", "551c32985f59471abc6678e84e065edd"]
     },
     "strand": {"materials":{"ground":"d8ae73,0.68", "grass":"b79b58,0.22"}}
   }

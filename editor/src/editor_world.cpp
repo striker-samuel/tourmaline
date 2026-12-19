@@ -134,8 +134,7 @@ const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* out
     const ::tour::SceneLight* l = loc.cluster->lights.get(loc.handle);
     if (!l)
         return nullptr;
-    if (outAimWs &&
-        (l->type == ::tour::SceneLight::Type::Directional || l->type == ::tour::SceneLight::Type::Spot) &&
+    if (outAimWs && (l->IsDistant() || l->type == ::tour::SceneLight::Type::Spot) &&
         node < scene.globalTransform.size()) {
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         const glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
@@ -175,96 +174,23 @@ uint32_t EditorApp::FindCameraNode() const {
     return best;
 }
 
-// Cooked-light census + viewport-sun seeding. First directional wins as
-// the sun (App parity); its sliders are seeded from the decoded aim so a
-// pak sun lights the viewport exactly as baked. Intensity is lux-scale in
-// the asset but the editor viewport is LDR, so the slider takes the
-// clamped value while the log keeps the physical one.
-void EditorApp::RebuildCookedLights() {
-    m_hasCookedSun = false;
-    m_cookedSunName.clear();
-    m_cookedDirs = m_cookedPoints = m_cookedSpots = 0;
-    m_cookedStaticSkipped = 0;
-    if (!m_world)
-        return;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    if (scene.tables.lights.empty()) {
-        Log("Cooked lights: none (viewport sun default).");
-        return;
-    }
-    std::vector<uint32_t> nodes;
-    nodes.reserve(scene.tables.lights.size());
-    for (const ::tour::LightRow& _row : scene.tables.lights) {
-        const ::tour::NodeId n = _row.node;
-        const auto& li = _row.light;
-        nodes.push_back(n);
-    }
-    std::sort(nodes.begin(), nodes.end());
-    bool sunTaken = false;
-    for (uint32_t node : nodes) {
-        glm::vec3 aimWs(0.0f);
-        const ::tour::SceneLight* l = FindNodeLight(node, &aimWs);
-        if (!l)
-            continue;
-        if (l->type == ::tour::SceneLight::Type::Directional) {
-            ++m_cookedDirs;
-            if (sunTaken || glm::length(aimWs) < 1e-9f)
-                continue;
-            const glm::vec3 toSun = -aimWs;
-            m_cookedSunName = l->name.empty() ? ("node " + std::to_string(node)) : l->name;
-            tour::SceneEnv& env =
-                m_world->m_hierarchy.defaultEnvironment; // seed the scene default
-            env.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
-            if (env.sunAzimuth < 0.0f)
-                env.sunAzimuth += 360.0f;
-            env.sunElevation = glm::degrees(std::asin(glm::clamp(toSun.y, -1.0f, 1.0f)));
-            env.sunColor = l->color;
-            env.sunIntensity = l->intensity; // lux-native env: straight in
-            m_hasCookedSun = true;
-            sunTaken = true;
-            char buf[384];
-            std::snprintf(buf,
-                          sizeof(buf),
-                          "Cooked sun '%s' (node %u): toSun=(%.3f,%.3f,%.3f) az=%.1f el=%.1f "
-                          "color=(%.2f,%.2f,%.2f) I=%.1f lux (env block, lux-native)",
-                          m_cookedSunName.c_str(),
-                          node,
-                          toSun.x,
-                          toSun.y,
-                          toSun.z,
-                          env.sunAzimuth,
-                          env.sunElevation,
-                          l->color.x,
-                          l->color.y,
-                          l->color.z,
-                          env.sunIntensity);
-            Log(buf);
-        } else if (l->type == ::tour::SceneLight::Type::Point) {
-            ++m_cookedPoints;
-            if ((l->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
-                ++m_cookedStaticSkipped;
-        } else {
-            ++m_cookedSpots;
-            if ((l->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
-                ++m_cookedStaticSkipped;
-        }
-    }
-    char buf[256];
-    std::snprintf(buf,
-                  sizeof(buf),
-                  "Cooked lights: %u dir, %u point, %u spot (%u static/bake-only)%s",
-                  m_cookedDirs,
-                  m_cookedPoints,
-                  m_cookedSpots,
-                  m_cookedStaticSkipped,
-                  sunTaken ? "" : " — no sun, viewport default stands in");
-    Log(buf);
-    if ((m_cookedPoints + m_cookedSpots) != 0)
-        Log("Note: points/spots are logged only — the viewport renders the sun (no forward+ "
-            "path).");
-    // The cooked sun seeded the scene default above — resolve into the
-    // rendered look.
+bool EditorApp::CopyDirectionalToSun(uint32_t node) {
+    if (!m_world || node == UINT32_MAX)
+        return false;
+    glm::vec3 aim(0.0f);
+    const auto* light = FindNodeLight(node, &aim);
+    if (!light || !light->IsDistant() || glm::length(aim) < 1e-6f)
+        return false;
+    auto& env = CurrentEnv();
+    const auto dir = -glm::normalize(aim);
+    env.sunAzimuth = glm::degrees(std::atan2(dir.x, dir.z));
+    if (env.sunAzimuth < 0.f)
+        env.sunAzimuth += 360.f;
+    env.sunElevation = glm::degrees(std::asin(glm::clamp(dir.y, -1.f, 1.f)));
+    env.sunColor = light->color;
+    env.sunIntensity = light->intensity;
     ResolveSceneEnv();
+    return true;
 }
 
 } // namespace editor

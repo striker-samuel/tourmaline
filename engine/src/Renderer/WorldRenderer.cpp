@@ -9500,7 +9500,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
     glm::vec3 electedSunDir{0.0f, 1.0f, 0.0f};
     glm::vec3 electedSunColor{1.0f, 0.95f, 0.90f};
     float electedSunIntensity = 10000.0f;
-    bool sunTaken = false;
+    bool sunTaken = false, explicitSun = false;
     uint32_t staticBakeOnly = 0;
     // glTF aim axis after the coordFix basis change (cooked content
     // is baked at coordFix 0, which flips Z; a plain -Z read off the
@@ -9527,18 +9527,19 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
         // them as forward+ lights too would double the direct
         // contribution. Directionals are exempt: the sun stays a
         // runtime CSM light (the bake transports only its bounce).
-        if (L.type != ::tour::SceneLight::Type::Directional &&
-            (L.flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0) {
+        if (!L.IsDistant() && (L.flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0) {
             ++staticBakeOnly;
             continue;
         }
-        if (L.type == ::tour::SceneLight::Type::Directional) {
-            if (sunTaken)
-                continue; // single-sun renderer: first directional wins
+        if (L.IsDistant()) {
+            if (explicitSun ||
+                ((sunTaken || scene.envAuthored) && L.type != ::tour::SceneLight::Type::Sun))
+                continue;
             glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
             if (glm::length(emis) < 1e-6f)
                 continue;
             emis = glm::normalize(emis);
+            explicitSun = L.type == ::tour::SceneLight::Type::Sun;
             electedSunDir = -emis;
             electedSunColor = L.color;
             electedSunIntensity = L.intensity;

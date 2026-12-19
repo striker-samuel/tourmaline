@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_procedural_graph.h"
+#include "editor_project_sources.h"
 #include <Engine/Graph/procedural_frame.h>
 #include <chrono>
 #include <cstdio>
@@ -9,22 +10,32 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
-namespace editor {
-// Native dialogs aren't involved when opening an asset from the browser.
-bool NativeOpenFile(std::string&, bool, bool) {
-    return false;
-}
-} // namespace editor
-
 int main() {
     namespace fs = std::filesystem;
     const auto source = fs::path(__FILE__).parent_path().parent_path() /
                         "tools/procedurals/rolling_wake.procedural";
-    const auto temp = fs::temp_directory_path() /
+    const auto root = fs::temp_directory_path() /
                       ("graph-test-" +
-                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-                       ".procedural");
-    fs::copy_file(source, temp);
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root / "artifacts");
+    smvk::cache::AssetDatabase db;
+    std::string err;
+    if (!db.Open((root / "artifacts").generic_string(), root.generic_string(), err))
+        return 1;
+    editor::ProjectSources sources{db, root};
+    const auto registerGraph = [&](const char* name) {
+        fs::copy_file(source.parent_path() / name, root / name);
+        return sources.Register(root / name, "procedural");
+    };
+    const auto guid = registerGraph("rolling_wake.procedural");
+    const auto temp = root / "moved.procedural";
+    const auto recipe = root / "release.tourrecipe";
+    std::ofstream(recipe) << "recipe 1\n";
+    const auto profile = sources.Register(recipe, "tourrecipe");
+    std::ofstream(root / "test.tourrecipe") << "recipe 1\n";
+    const auto other = sources.Register(root / "test.tourrecipe", "tourrecipe");
+    if (profile == other)
+        return 1;
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -33,7 +44,17 @@ int main() {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     editor::ProceduralGraphEditor editor;
-    editor.Open(temp.string());
+    editor.BindProject(sources);
+    if (editor.Open(source.string()) || editor.Open(profile) || editor.Open(std::string(32, '0')) ||
+        !editor.Open(guid))
+        return 1;
+    // The graph is still open while its source and sidecar move.
+    fs::rename(root / source.filename(), temp);
+    fs::rename(root / (source.filename().string() + ".meta"), temp.string() + ".meta");
+    smvk::cache::RescanStats stats;
+    if (editor.Save() || !db.RescanProject(stats, err) || !editor.Save() ||
+        fs::exists(root / source.filename()) || !editor.Open(guid))
+        return 1;
     auto frame = [&](float x, float y, bool down) {
         io.AddMousePosEvent(x, y);
         io.AddMouseButtonEvent(0, down);
@@ -92,24 +113,52 @@ int main() {
                      wake ? wake->wind.layers[0].rows[0].tailInvLengthSq.x : 0);
     if (editor.Dirty())
         editor.Save();
-    editor.Open((source.parent_path() / "alpine.procedural").string());
+    editor.Open(registerGraph("alpine.procedural"));
     const bool capped = !preview(1);
     auto* scene = preview(2);
     const bool live = scene && scene->spriteCount == 2 && scene->wind.Empty() &&
                       scene->sprites[0].direction.x == 8 && scene->sprites[1].direction.z == 5 &&
                       scene->sprites[1].position.z == -8;
-    editor.Open((source.parent_path() / "island_surface.procedural").string());
+    editor.Open(registerGraph("island_surface.procedural"));
     auto* surface = preview(0);
     const bool terrain = surface && surface->surfaces.meshCount == 1 &&
                          surface->surfaces.foamCount == 1 &&
                          surface->surfaces.foam[0].shape.x == 18 && surface->spriteCount == 0;
-    editor.Open((source.parent_path() / "beach_stones.procedural").string());
+    editor.Open(registerGraph("beach_stones.procedural"));
     auto* stones = preview(0);
     const bool custom = stones && stones->surfaces.meshCount == 1 &&
                         stones->surfaces.foamCount == 0 && stones->surfaces.meshes[0].geometry &&
                         stones->surfaces.meshes[0].layer.tint.w == 24;
     if (!terrain || !custom)
         return 1;
+    // Add > Field appends a producer/renderer pair to the open mesh
+    // asset. Both routes must survive a save and reload by GUID.
+    frame(0, 0, false);
+    const auto origin = ImGui::FindWindowByName("Procedural graph")->DC.CursorStartPos;
+    const auto click = [&](ImVec2 start) {
+        const float x = start.x + 20, y = start.y + ImGui::GetTextLineHeight() / 2;
+        frame(x, y, false);
+        frame(x, y, true);
+        frame(x, y, false);
+    };
+    click(origin);
+    frame(0, 0, false);
+    auto* popup = ImGui::FindWindowByName("##Combo_00");
+    if (!popup || !popup->Active) {
+        std::fprintf(stderr, "Add menu failed to open\n");
+        return 1;
+    }
+    click(popup->DC.CursorStartPos);
+    std::string meshGuid;
+    if (!editor.Dirty() || !editor.Save() ||
+        !db.GuidForPath((root / "beach_stones.procedural").generic_string(), meshGuid) ||
+        !editor.Open(meshGuid))
+        return 1;
+    auto* combined = preview(1);
+    if (!combined || combined->surfaces.meshCount != 1 || combined->wind.Empty()) {
+        std::fprintf(stderr, "Add > Field did not preserve the mesh graph\n");
+        return 1;
+    }
     editor.show = false;
     const bool parked = !preview(2);
     // Disconnect the renderer on disk. A bad asset can be opened for
@@ -118,10 +167,22 @@ int main() {
     bad["links"] = nlohmann::json::array();
     const auto bytes = bad.dump();
     std::ofstream(temp, std::ios::binary) << bytes;
-    editor.Open(temp.string());
+    editor.Open(guid);
     const bool protectedFile = !editor.Save() && fs::file_size(temp) == bytes.size() && !preview(8);
     ImGui::DestroyContext();
-    fs::remove(temp);
+    db.Close();
+    const auto relocated = fs::path(root.string() + "-relocated");
+    fs::rename(root, relocated);
+    if (!db.OpenTransient(relocated.generic_string(), err) || !db.RescanProject(stats, err))
+        return 1;
+    editor::ProjectSources reopened{db, relocated};
+    editor.BindProject(reopened);
+    if (!editor.Open(guid) ||
+        reopened.Resolve(profile, ".tourrecipe").filename() != recipe.filename() ||
+        reopened.Resolve(other, ".tourrecipe").filename() != "test.tourrecipe")
+        return 1;
+    db.Close();
+    fs::remove_all(relocated);
     if (!hot || !tracer || !live || !capped || !parked) {
         std::fprintf(stderr, "tracer %d live %d cap %d park %d\n", tracer, live, capped, parked);
         return 1;

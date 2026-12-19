@@ -864,6 +864,7 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::TransformHierarchy
                                                 const glm::vec3& aimAxis,
                                                 bool includeDynamic = false) {
     GiStaticLightCounts counts{};
+    bool explicitSun = false;
 
     // Deterministic node order (the table's row storage order is not).
     std::vector<uint32_t> nodes;
@@ -892,17 +893,19 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::TransformHierarchy
         glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
         const glm::vec3 pos = glm::vec3(G[3]);
 
-        if (L.type == ::tour::SceneLight::Type::Directional) {
-            // First static directional seeds the bake sun (lux units,
-            // direction TO the sun — mirrors the runtime env seeding).
-            if (counts.suns > 0)
+        if (L.IsDistant()) {
+            // An authored world already seeded the trace environment. A
+            // directional from an imported model must never overwrite it.
+            const bool solar = L.type == ::tour::SceneLight::Type::Sun;
+            if (explicitSun || (!solar && (counts.suns || scene.envAuthored)))
                 continue;
             if (glm::dot(emis, emis) < 1e-6f)
                 continue;
             out.sunDirection = -glm::normalize(emis);
             out.sunColor = L.color;
             out.sunIntensity = L.intensity;
-            ++counts.suns;
+            explicitSun = solar;
+            counts.suns = 1;
         } else if (L.type == ::tour::SceneLight::Type::Spot) {
             if (glm::dot(emis, emis) < 1e-6f)
                 continue;

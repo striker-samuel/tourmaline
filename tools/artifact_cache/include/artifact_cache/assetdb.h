@@ -128,6 +128,8 @@ class AssetDatabase {
     // Opens (creating when missing) <registryRoot>/assets.db for the
     // project at <projectRoot>. False + err on failure.
     bool Open(const std::string& registryRoot, const std::string& projectRoot, std::string& err);
+    // Source-only hosts may resolve sidecars without creating a cache on disk.
+    bool OpenTransient(const std::string& projectRoot, std::string& err);
     void Close();
     bool IsOpen() const {
         return m_impl != nullptr;
@@ -149,7 +151,7 @@ class AssetDatabase {
     // re-point known GUIDs found at new paths, count rows whose file
     // is gone (kept — a retarget, not a delete). The healing pass for
     // Explorer-side moves/renames.
-    bool RescanProject(RescanStats& stats, std::string& err);
+    bool RescanProject(RescanStats& stats, std::string& err, const std::string& extension = {});
     // Full listing (asset browser): every registered row, ordered by
     // stored path. `path` stays the STORED form (project-relative or
     // absolute) — resolve for display/opening via ResolvePath.
@@ -176,6 +178,7 @@ class AssetDatabase {
     bool SetContentIdActive(const std::string& guid, bool active, std::string& err);
 
   private:
+    bool OpenDatabase(const std::string& path, const std::string& projectRoot, std::string& err);
     struct Impl;
     Impl* m_impl = nullptr;
     std::string m_dbPath;

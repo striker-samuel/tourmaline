@@ -10,12 +10,15 @@ namespace tour {
 struct ProceduralFrame;
 }
 namespace editor {
+struct ProjectSources;
 class ProceduralGraphEditor {
   public:
     bool show = false;
     bool Dirty() const;
     bool Focused() const;
-    void Open(const std::string& path);
+    void BindProject(ProjectSources sources);
+    bool Open(const std::string& guid);
+    void OpenSource(const std::string& file);
     bool Save();
     void Draw();
     // Borrowed until the next preview update. Called before particle submission.
@@ -28,6 +31,7 @@ class ProceduralGraphEditor {
     void ParkPreview();
 
   private:
+    std::shared_ptr<ProjectSources> project_;
     struct State;
     std::shared_ptr<State> state_;
 };

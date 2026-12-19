@@ -2013,7 +2013,7 @@ void EditorApp::DrawMenuBar() {
                             false,
                             m_world != nullptr && !m_cookRunning && !m_bakeRunning))
             ModalSaveIncremental();
-        if (ImGui::MenuItem("Export Project...",
+        if (ImGui::MenuItem("Build / Export...",
                             "Ctrl+Shift+C",
                             false,
                             !m_projectRoot.empty() && !m_cookRunning && !m_bakeRunning))
@@ -2026,7 +2026,8 @@ void EditorApp::DrawMenuBar() {
             CloseScene();
         ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
-            if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty())
+            if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() ||
+                m_projectExportDirty)
                 m_showExitPrompt = true;
             else
                 RequestClose();
@@ -2623,6 +2624,8 @@ void EditorApp::DrawMenuBar() {
         if (ui::SystemModalCloseRequested())
             ImGui::CloseCurrentPopup(); // OS X is Cancel, never Discard
         else {
+            if (m_projectExportDirty)
+                ImGui::TextWrapped("The export profile has unsaved changes.");
             if (m_proceduralGraph.Dirty())
                 ImGui::TextWrapped("The procedural graph has unsaved changes.");
             if (m_ecotopes.dirty())
@@ -2632,7 +2635,9 @@ void EditorApp::DrawMenuBar() {
             ImGui::TextWrapped("Save the scene before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if ((!m_proceduralGraph.Dirty() || m_proceduralGraph.Save()) &&
+                std::string recipePath;
+                if ((!m_projectExportDirty || SaveProjectExportRecipe(recipePath)) &&
+                    (!m_proceduralGraph.Dirty() || m_proceduralGraph.Save()) &&
                     (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();

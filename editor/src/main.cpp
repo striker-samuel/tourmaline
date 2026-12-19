@@ -327,7 +327,7 @@ namespace {
 void PrintUsage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Editor")
               << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--procedural <graph.procedural>] [--terrain-preview <terrain-dir>]"
+                 " [--procedural <project-asset-guid>] [--terrain-preview <terrain-dir>]"
                  " [--terrain-view <x,z,distance,yaw,pitch>] [--content-dir <dir>] [--strict]\n"
               << "  --project is REQUIRED: the editor never picks a project\n"
               << "  itself — EditorLauncher.exe owns selection (recents +\n"
@@ -401,7 +401,7 @@ int main(int argc, const char* argv[]) {
     InstallCrashHandler();
     std::string contentDir;
     const char* scenePath = nullptr;
-    const char* proceduralPath = nullptr;
+    const char* proceduralGuid = nullptr;
     std::string terrainPreview;
     std::optional<std::array<float, 5>> terrainView;
     const char* outPak = nullptr;
@@ -418,7 +418,7 @@ int main(int argc, const char* argv[]) {
         } else if (std::strncmp(a, "--scene=", 8) == 0) {
             scenePath = a + 8;
         } else if (std::strcmp(a, "--procedural") == 0 && i + 1 < argc) {
-            proceduralPath = argv[++i];
+            proceduralGuid = argv[++i];
         } else if (std::strcmp(a, "--terrain-preview") == 0 && i + 1 < argc) {
             terrainPreview = argv[++i];
         } else if (std::strcmp(a, "--terrain-view") == 0 && i + 1 < argc) {
@@ -527,8 +527,8 @@ int main(int argc, const char* argv[]) {
     }
     if (!terrainPreview.empty())
         app.SetTerrainPreview(terrainPreview, terrainView);
-    if (proceduralPath)
-        app.OpenProcedural(proceduralPath);
+    if (proceduralGuid)
+        app.SetBootProcedural(proceduralGuid);
     if (scenePath) {
         // Same dispatch as the open dialog (OpenAnySceneFile): .tour
         // files replay through the tour-open path instead of failing the

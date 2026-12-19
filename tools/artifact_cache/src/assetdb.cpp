@@ -147,11 +147,12 @@ std::string BakeSidecarKind(const std::string& assetPath) {
     }
     if (!kind.empty())
         return kind;
-    // Cook-asset importers double as kinds; everything else predates the
+    // Registered importers double as kinds. Earlier assets predate the
     // field ("model", "bake", ...) — "bake" is the bake-asset writer's
     // importer tag on files that always carry an explicit kind=, so it
     // never reaches here with meaning; pass it through harmlessly.
-    if (importer == "gicook" || importer == "lmcook")
+    if (importer == "gicook" || importer == "lmcook" || importer == "procedural" ||
+        importer == "tourrecipe")
         return importer;
     return {};
 }
@@ -452,6 +453,21 @@ bool AssetDatabase::Open(const std::string& registryRoot,
     const std::string dbPath = (fs::path(registryRoot) / "assets.db").generic_string();
     std::error_code ec;
     fs::create_directories(fs::path(dbPath).parent_path(), ec);
+    return OpenDatabase(dbPath, projectRoot, err);
+}
+
+bool AssetDatabase::OpenTransient(const std::string& projectRoot, std::string& err) {
+    Close();
+    if (projectRoot.empty()) {
+        err = "asset db needs a project root";
+        return false;
+    }
+    return OpenDatabase(":memory:", projectRoot, err);
+}
+
+bool AssetDatabase::OpenDatabase(const std::string& dbPath,
+                                 const std::string& projectRoot,
+                                 std::string& err) {
     try {
         m_impl = new Impl();
         m_impl->db = std::make_unique<SQLite::Database>(
@@ -574,7 +590,9 @@ bool AssetDatabase::PathForGuid(const std::string& guid, std::string& outAbsPath
     return false;
 }
 
-bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
+bool AssetDatabase::RescanProject(RescanStats& stats,
+                                  std::string& err,
+                                  const std::string& extension) {
     stats = RescanStats{};
     if (!m_impl || !m_impl->db) {
         err = "asset db not open";
@@ -601,6 +619,8 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
         const fs::path& p = it->path();
         std::error_code fec;
         if (!it->is_regular_file(fec) || fec)
+            continue;
+        if (!extension.empty() && p.extension() != extension)
             continue;
         if (p.extension() == ".meta")
             continue; // sidecars register through their asset

@@ -7,14 +7,21 @@ Its two boxes have different rates, sizes and lifetimes.
 
 ## Authoring
 
-Open **View → Procedural graph** in the editor, or select a
-`.procedural` file in Assets and click **Edit procedural graph**.
-To open a graph directly alongside a scene, run
-`Editor.exe --project <dir> --scene <scene.tour> --procedural <graph.procedural>`.
+Open **View → Procedural graph → Project assets** to choose a registered
+graph. To register a loose `.procedural` file, select it in the project's
+Assets browser and click **Edit procedural graph**. Give a new graph a
+short name and save it under `content/procedurals`. **Copy GUID** copies
+the identity you can paste into a map or pass at startup with
+`Editor.exe --project <dir> --scene <scene.tour> --procedural <asset-guid>`.
 
-Use **New sprites**, **New field**, **New mesh** or **New foam** to start with a connected pair.
-Add nodes from the dropdown. Click an output and then an input to wire
-them. A float wire replaces a pin's literal until disconnected.
+Keep the `.meta` sidecar with the source when moving or renaming it.
+The project database resolves the GUID again on save and checks the
+sidecar before replacing a file.
+
+Use **Add → Field**, **Sprites**, **Mesh**, or **Foam** to append a
+connected pair. **Add → Node** lists individual nodes. **New graph**
+starts a blank asset after you save or discard any pending edits.
+Click an output and then an input to wire them. A float wire replaces a pin's literal until disconnected.
 A renderer's **source** pin accepts multiple distinct producers. Connect
 a producer to more renderers to spawn separate streams with different
 looks. Each connection gets its own spawn budget, so two renderers
@@ -24,7 +31,10 @@ the wheel zooms and **Fit** brings all nodes into view.
 
 ## Live preview
 
-Keep a perspective **Lit** viewport visible. **Live GPU preview** submits
+Keep a perspective **Lit** viewport visible. The editor borrows the
+editable world and its typed tables directly. Preview needs no scene
+pak. **V** toggles quad layout, with Top, Side and Front starting as
+unlit positioning views. **Live GPU preview** submits
 the current in-memory graph to the viewport's particle simulation,
 terrain mesh draws and shoreline pass. No save, recook or map reload is needed. Value edits
 change the next update. Launch properties such as initial velocity affect
@@ -45,12 +55,14 @@ The editor suspends an invalid preview and shows the compiler diagnostic.
 The file stores stable node and link IDs, node positions, literal values
 and parameter names. Invalid graphs cannot replace a saved asset.
 
-Place assets beside the map. Add their filenames to `procedurals` on
-the map for global effects, or in a named asset palette for ecotope
-effects. The [descent example](cinematic_camera.md) uses both.
-`tools/snow_island.py` preserves edited sibling assets on default
-regeneration. With `--zones`, the specified map's siblings supply the
-assets. These are loose source files loaded with the map.
+Use GUIDs in `procedurals` on the map for global effects or in a named
+asset palette for ecotope effects. The [descent example](cinematic_camera.md)
+uses both. The loose island host indexes the source tree rooted at the
+map's directory once at load. Only registered graphs are eligible.
+`tools/snow_island.py` preserves local edits across renames when regenerating
+the default map. With `--zones` it resolves graphs in that map's source tree.
+Regenerate filename-based maps or replace their references with project
+GUIDs and keep each graph's sidecar alongside it.
 
 ## Previewing terrain
 

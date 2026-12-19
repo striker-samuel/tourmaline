@@ -668,10 +668,10 @@ void EditorApp::DrawCookPanel() {
     {
         const uint32_t esNode = FindExportSettingsNode();
         if (esNode != UINT32_MAX) {
-            ImGui::Text("Export settings: node '%s' (#%u)",
+            ImGui::Text("Scene cook defaults: node '%s' (#%u)",
                         ::tour::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
                         esNode);
-            if (ImGui::Button("Select ExportSettings node")) {
+            if (ImGui::Button("Select scene cook defaults")) {
                 SetSelection(esNode);
                 ImGui::SetWindowFocus("Inspector");
             }
@@ -680,8 +680,8 @@ void EditorApp::DrawCookPanel() {
                                   "lightmaps, cubemaps, meshlets, ignoreVfs...) are\n"
                                   "edited on that node's Inspector page.");
         } else {
-            ImGui::TextDisabled("No exportSettings node in this scene.");
-            if (ImGui::Button("Create ExportSettings node"))
+            ImGui::TextDisabled("This scene uses built-in cook defaults.");
+            if (ImGui::Button("Customize scene cook defaults"))
                 EnsureExportSettingsNode();
         }
     }

@@ -662,7 +662,7 @@ add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 add_executable(ProceduralGraphEditorTests test_procedural_graph_editor.cpp
     ../editor/src/editor_procedural_graph.cpp)
 target_include_directories(ProceduralGraphEditorTests PRIVATE ../editor/src)
-target_link_libraries(ProceduralGraphEditorTests PRIVATE engine)
+target_link_libraries(ProceduralGraphEditorTests PRIVATE engine artifact_cache)
 set_target_properties(ProceduralGraphEditorTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME procedural_graph_editor_tests COMMAND ProceduralGraphEditorTests)
 

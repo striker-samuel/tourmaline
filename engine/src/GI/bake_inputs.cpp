@@ -146,9 +146,8 @@ std::string BakeLightsHash(const WorldPage& cluster) {
         // a tool synthesized the sun before hashing - the capture-vs-gate
         // asymmetry that refused every freshly baked capture (the cook
         // synthesized before its bake stage; the pak gate runs before
-        // its own). Identity is the registered uri, so an AUTHORED
-        // directional (any other uri) always folds.
-        if (cluster.GetLightUri(handle) == "sun/world")
+        // its own). The type carries the role even after a source rename.
+        if (L->type == SceneLight::Type::Sun)
             continue;
         ++count;
         const glm::mat4& g =

@@ -83,6 +83,10 @@ void EditorApp::DrawInspector() {
             DrawAssetReadonlyPage();
         return;
     }
+    if (m_world && m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::Sun) {
+        DrawSunPanel();
+        return;
+    }
     // World pseudo-node page (global render settings, not a scene node).
     if (m_worldSelected) {
         DrawWorldPanel();
@@ -94,8 +98,7 @@ void EditorApp::DrawInspector() {
         ImGui::TextWrapped(
             "Click a mesh in the viewport or pick a node in the outliner. "
             "Drag nodes onto each other to reparent. All edits are undoable (Ctrl+Z). "
-            "Global settings (sun, IBL, exposure) live on the World node at the "
-            "top of the outliner.");
+            "Use Sun for lighting and time of day, or World for atmosphere and exposure.");
         return;
     }
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -336,9 +339,10 @@ void EditorApp::DrawInspector() {
     if (glm::vec3 aimWs(0.0f); const ::tour::SceneLight* li = FindNodeLight(node, &aimWs)) {
         const attr::ScopedID lightId("light");
         ImGui::Separator();
-        const char* tname = li->type == ::tour::SceneLight::Type::Directional ? "Directional (sun)"
-                            : li->type == ::tour::SceneLight::Type::Spot      ? "Spot"
-                                                                              : "Point";
+        const char* tname = li->type == ::tour::SceneLight::Type::Sun           ? "Sun"
+                            : li->type == ::tour::SceneLight::Type::Directional ? "Directional"
+                            : li->type == ::tour::SceneLight::Type::Spot        ? "Spot"
+                                                                                : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
         {
             uint32_t emitMask = li->layerMask;
@@ -389,7 +393,7 @@ void EditorApp::DrawInspector() {
         // undoable, persisted as setLightAttr tour verbs so cooks replay
         // them. Sliders coalesce one command per drag (mattr pattern);
         // chips commit immediately. Every row rides the attr stubs. ----
-        if (li->type != ::tour::SceneLight::Type::Directional) {
+        if (!li->IsDistant()) {
             const bool isSpot = li->type == ::tour::SceneLight::Type::Spot;
             auto beginLightDrag = [&](const char* attr) {
                 if (m_pending.active &&

@@ -99,8 +99,14 @@ app_h = (src / "editor_app.h").read_text(encoding="utf-8")
 app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
 assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
 assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
-assert re.search(r'if \(m_tourDirty \|\| m_ecotopes\.dirty\(\)\)\s*m_showExitPrompt = true;', modal)
-assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main
+dirty = 'm_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() || m_projectExportDirty'
+for source in (modal, main):
+    assert f'if ({dirty}) m_showExitPrompt = true;' in ' '.join(source.split())
+for guard, save in (('m_projectExportDirty', 'SaveProjectExportRecipe(recipePath)'),
+                    ('m_proceduralGraph.Dirty()', 'm_proceduralGraph.Save()'),
+                    ('m_ecotopes.dirty()', 'm_ecotopes.save()'),
+                    ('m_tourDirty', 'SaveTour()')):
+    assert f'(!{guard} || {save})' in ' '.join(main.split())
 assert 'if (m_ecotopes.cancel())' in modal
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main

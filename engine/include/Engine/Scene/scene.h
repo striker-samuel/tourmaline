@@ -52,7 +52,12 @@ struct NodeLinks {
 // resolve from the node's global transform at use time so coordFix and
 // parent transforms apply exactly like meshes.
 struct SceneLight {
-    enum class Type : uint32_t { Directional = 0, Point = 1, Spot = 2 };
+    // Sun is the environment's solar emitter (disc, CSM, sky and GI).
+    // Directional denotes an imported infinite source, usable as a fallback.
+    enum class Type : uint32_t { Directional = 0, Point = 1, Spot = 2, Sun = 3 };
+    bool IsDistant() const {
+        return type == Type::Sun || type == Type::Directional;
+    }
     // Static-light flag (authored via glTF extras "smvk.staticLight" on
     // the light node, or a "STATIC_" light-name prefix; see gltf.cpp).
     // A static light is a BAKE source: PakCooker/GiBaker harvest it into
@@ -60,8 +65,7 @@ struct SceneLight {
     // runtime forward+ set EXCLUDES it — its direct + bounced
     // contribution is carried by the baked sources for covered pixels
     // (same contract as the CLI bake spots; rendering it at runtime too
-    // would double the direct term). Directionals: the first static one
-    // also seeds the bake sun.
+    // would double the direct term). The solar emitter remains direct at runtime.
     static constexpr uint32_t kSceneLightFlag_Static = 1 << 0;
     // Cast-shadow request (authored in the editor light inspector). SPOTS
     // get one perspective tile in the local-light shadow atlas; POINTS get

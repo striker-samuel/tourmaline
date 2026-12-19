@@ -529,6 +529,9 @@ void EditorApp::LoadPrefs() {
                 m_mode = EditorMode(std::clamp(std::stoi(val), 0, 3));
             // [scratch] dir retired: no scratch disk anymore (the cache
             // is project-owned) — a stale entry is ignored.
+            else if (section == "exportProfiles" && smvk::cache::IsValidAssetGuid(key) &&
+                     smvk::cache::IsValidAssetGuid(val))
+                m_activeExportByProject[key] = val;
             else if (section == "project" && key == "dir")
                 m_projectRoot = val;
             // [renderQuality] retired: the GI/shadow renderer knobs are
@@ -564,6 +567,9 @@ void EditorApp::SavePrefs() {
 
     if (!m_projectRoot.empty())
         out << "[project]\ndir=" << m_projectRoot << "\n";
+    out << "[exportProfiles]\n";
+    for (const auto& [project, profile] : m_activeExportByProject)
+        out << project << "=" << profile << "\n";
     if (!m_recentProjects.empty()) {
         out << "[projects]\n";
         for (size_t i = 0; i < m_recentProjects.size(); ++i)
@@ -1031,6 +1037,10 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     }
     // Node indexing died with the kept glTF (picking resolves through the
     // world's asset registry + retained uploads); the tour replays next.
+    // Import provides an initial value only. Replayed environment edits
+    // must win even when the source model contains a directional light.
+    if (!m_world->m_hierarchy.envAuthored)
+        CopyDirectionalToSun(FindDirectionalSource());
     Log("Loading tour...");
     if (!tourOverride.empty() && directOpen) {
         // Temp-doc reload (reference Reload): the snapshot — not the
@@ -1054,9 +1064,6 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         // would double-apply the commands).
     } else {
         LoadTour(); // replays <stem>.tour into the undo stack when present
-        // Auto-seed the exportSettings singleton (idempotent; a replayed
-        // tour that already carries the node is untouched).
-        EnsureExportSettingsNode();
         // A newer (or orphan) autosave never loads silently: offer recovery
         // as an explicit choice instead (recovery dialog).
         CheckAutosaveOffer();
@@ -1076,7 +1083,6 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // pak siblings — paks run in the App, not the editor).
     TryLoadSceneSglm();
     TryLoadGiVolumes();
-    RebuildCookedLights();   // census + seeds the viewport sun from the scene
     EnsureDefaultMaterial(); // editor fallback material (editor://default)
 
     // Fit the default perspective camera to the scene bounds.

@@ -93,16 +93,119 @@ void EditorApp::ResolveSceneEnv() {
     m_world->m_hierarchy.hasRenderSettings = true;
 }
 
+void EditorApp::DrawSunPanel() {
+    ImGui::SeparatorText("Sun");
+    if (m_envCurrent == UINT32_MAX)
+        ImGui::TextDisabled("World default");
+    else
+        ImGui::TextDisabled("Environment node %u", m_envCurrent);
+    EditorEnv& e = CurrentEnv();
+    const auto previous = e;
+    const auto clock = m_dayNight;
+    const auto imported = FindDirectionalSource();
+    if (imported != UINT32_MAX && ImGui::Button("Copy imported directional light"))
+        CopyDirectionalToSun(imported);
+    ImGui::TextDisabled("Base lighting for direct shadows, sky and GI");
+    attr::Slider(
+        "Sun azimuth", &e.sunAzimuth, 0.0f, 360.0f, "%.0f", "The sun's compass direction (deg)");
+    attr::Slider("Sun elevation",
+                 &e.sunElevation,
+                 -90.0f,
+                 90.0f,
+                 "%.0f",
+                 "The sun's height above horizon (deg)");
+    attr::Float("Illuminance (lux)",
+                &e.sunIntensity,
+                10.0f,
+                0.0f,
+                2e5f,
+                "%.0f",
+                "Solar illuminance in lux drives direct lighting, the sky disc and bakes.");
+    {
+        float col4[4] = {e.sunColor.x, e.sunColor.y, e.sunColor.z, 1.0f};
+        if (attr::Color("Sun color", col4, "Solar light color before the time-of-day adjustment"))
+            e.sunColor = glm::vec3(col4[0], col4[1], col4[2]);
+    }
+
+    // Time-of-day authoring is scene-level (not a per-node light edit).
+    ImGui::SeparatorText("Time of day");
+    bool& enabled = m_dayNight.enabled;
+    if (ImGui::Checkbox("Enable day/night preview", &enabled))
+        ResolveSceneEnv();
+    if (enabled) {
+        int mode = m_dayNight.physical ? 1 : 0;
+        if (ImGui::Combo(
+                "Sun model", &mode, "Artistic (fixed 6/18 horizon)\0Physical (solar position)\0"))
+            m_dayNight.physical = (mode == 1);
+        ImGui::Checkbox("Play preview", &m_dayNight.playing);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset clock"))
+            m_dayNight.hour = 12.0f;
+        ImGui::SliderFloat("Local time (hours)", &m_dayNight.hour, 0.0f, 23.999f, "%.2f");
+        ImGui::DragFloat(
+            "Full day (seconds)", &m_dayNight.daySeconds, 5.0f, 1.0f, 86400.0f, "%.0f");
+        if (m_dayNight.physical) {
+            ImGui::TextDisabled("North +Z, east +X. Longitude east-positive.");
+            ImGui::SliderFloat("Latitude (deg)", &m_dayNight.latitude, -90.0f, 90.0f, "%.4f");
+            ImGui::SliderFloat("Longitude (deg)", &m_dayNight.longitude, -180.0f, 180.0f, "%.4f");
+            ImGui::SliderFloat("UTC offset (hours)", &m_dayNight.utcOffset, -12.0f, 14.0f, "%.2f");
+            ImGui::InputInt("Year", &m_dayNight.year);
+            m_dayNight.year = std::clamp(m_dayNight.year, 1, 9999);
+            ImGui::SliderInt("Month", &m_dayNight.month, 1, 12);
+            ImGui::SliderInt("Day",
+                             &m_dayNight.day,
+                             1,
+                             daynight::DaysInMonth(m_dayNight.year, m_dayNight.month));
+            if (ImGui::Button("March equinox")) {
+                m_dayNight.month = 3;
+                m_dayNight.day = 20;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("June solstice")) {
+                m_dayNight.month = 6;
+                m_dayNight.day = 21;
+            }
+            if (ImGui::Button("September equinox")) {
+                m_dayNight.month = 9;
+                m_dayNight.day = 22;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("December solstice")) {
+                m_dayNight.month = 12;
+                m_dayNight.day = 21;
+            }
+            ImGui::TextDisabled("Solar position is approximate (NOAA);");
+            ImGui::TextDisabled("timezone/DST is chosen explicitly.");
+        }
+        ImGui::Checkbox("Blend day/night probes", &m_dayNight.blendProbes);
+        if (m_dayNight.blendProbes)
+            ImGui::Text("Night weight for paired GI volumes %.1f%%",
+                        daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
+        const auto pos = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
+                                             : daynight::ArtisticPosition(m_dayNight.hour);
+        ImGui::Text("Sun azimuth %.1f / altitude %.1f deg", pos.azimuth, pos.elevation);
+        ImGui::TextDisabled("Preview changes do not overwrite authored lighting.");
+        ResolveSceneEnv();
+    }
+
+    const bool lightChanged =
+        e.sunAzimuth != previous.sunAzimuth || e.sunElevation != previous.sunElevation ||
+        e.sunIntensity != previous.sunIntensity || e.sunColor != previous.sunColor;
+    const bool clockChanged =
+        clock.enabled != m_dayNight.enabled || clock.physical != m_dayNight.physical ||
+        clock.blendProbes != m_dayNight.blendProbes || clock.hour != m_dayNight.hour ||
+        clock.daySeconds != m_dayNight.daySeconds || clock.latitude != m_dayNight.latitude ||
+        clock.longitude != m_dayNight.longitude || clock.utcOffset != m_dayNight.utcOffset ||
+        clock.year != m_dayNight.year || clock.month != m_dayNight.month ||
+        clock.day != m_dayNight.day;
+    if (lightChanged || clockChanged) {
+        ResolveSceneEnv();
+        RecordEnvironmentChange();
+        m_tourDirty = true;
+    }
+}
+
 void EditorApp::DrawEnvPanel() {
-    // One environment section. Scene-light and environment sun controls
-    // retain the same visible names but use separate ImGui ID scopes so
-    // labels such as "Sun color" and "Sun intensity" cannot collide.
-    // The ENV BLOCK owns the sun and sky (LUX-NATIVE: sun 10000 / sky
-    // 600 defaults — the units the runtime and every bake use, no
-    // conversions): one authored value drives the editor viewport, the
-    // GI/lightmap/cubemap bakes, the synthesized pak directional and the
-    // App. A scene DIRECTIONAL light node (content) still wins when one
-    // exists — the sub-block below edits it (SetLightAttr commands).
     ImGui::SeparatorText("Environment (scene definition)");
     // Cook flows live in the BottomDock Cook tab (File > Export...),
     // not here: this panel owns the look inputs, the tab owns the
@@ -234,202 +337,11 @@ void EditorApp::DrawEnvPanel() {
             SetEnvVolume(scene, m_envCurrent, tmp);
         }
     }
-    // Time-of-day authoring is scene-level (not a per-node light edit).
-    ImGui::SeparatorText("Time of day");
-    bool& enabled = m_dayNight.enabled;
-    if (ImGui::Checkbox("Enable day/night preview", &enabled))
-        ResolveSceneEnv();
-    if (enabled) {
-        int mode = m_dayNight.physical ? 1 : 0;
-        if (ImGui::Combo(
-                "Sun model", &mode, "Artistic (fixed 6/18 horizon)\0Physical (solar position)\0"))
-            m_dayNight.physical = (mode == 1);
-        ImGui::Checkbox("Play preview", &m_dayNight.playing);
-        ImGui::SameLine();
-        if (ImGui::Button("Reset clock"))
-            m_dayNight.hour = 12.0f;
-        ImGui::SliderFloat("Local time (hours)", &m_dayNight.hour, 0.0f, 23.999f, "%.2f");
-        ImGui::DragFloat(
-            "Full day (seconds)", &m_dayNight.daySeconds, 5.0f, 1.0f, 86400.0f, "%.0f");
-        if (m_dayNight.physical) {
-            ImGui::TextDisabled("North +Z, east +X. Longitude east-positive.");
-            ImGui::SliderFloat("Latitude (deg)", &m_dayNight.latitude, -90.0f, 90.0f, "%.4f");
-            ImGui::SliderFloat("Longitude (deg)", &m_dayNight.longitude, -180.0f, 180.0f, "%.4f");
-            ImGui::SliderFloat("UTC offset (hours)", &m_dayNight.utcOffset, -12.0f, 14.0f, "%.2f");
-            ImGui::InputInt("Year", &m_dayNight.year);
-            m_dayNight.year = std::clamp(m_dayNight.year, 1, 9999);
-            ImGui::SliderInt("Month", &m_dayNight.month, 1, 12);
-            ImGui::SliderInt("Day",
-                             &m_dayNight.day,
-                             1,
-                             daynight::DaysInMonth(m_dayNight.year, m_dayNight.month));
-            if (ImGui::Button("March equinox")) {
-                m_dayNight.month = 3;
-                m_dayNight.day = 20;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("June solstice")) {
-                m_dayNight.month = 6;
-                m_dayNight.day = 21;
-            }
-            if (ImGui::Button("September equinox")) {
-                m_dayNight.month = 9;
-                m_dayNight.day = 22;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("December solstice")) {
-                m_dayNight.month = 12;
-                m_dayNight.day = 21;
-            }
-            ImGui::TextDisabled("Solar position is approximate (NOAA);");
-            ImGui::TextDisabled("timezone/DST is chosen explicitly.");
-        }
-        ImGui::Checkbox("Blend day/night probes", &m_dayNight.blendProbes);
-        if (m_dayNight.blendProbes)
-            ImGui::Text("Night weight for paired GI volumes %.1f%%",
-                        daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
-        const auto pos = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
-                                             : daynight::ArtisticPosition(m_dayNight.hour);
-        ImGui::Text("Sun azimuth %.1f / altitude %.1f deg", pos.azimuth, pos.elevation);
-        ImGui::TextDisabled("Preview changes do not overwrite authored lighting.");
-        ResolveSceneEnv();
-    }
-    // ---- sun: scene light (content — only when a directional node exists) ----
-    ImGui::Separator();
-    ImGui::Text("Sun (scene light)");
-    ImGui::PushID("scene_sun");
-    const uint32_t sun = FindSunNode();
-    if (sun == UINT32_MAX) {
-        // No scene directional: the ENVIRONMENT sun below IS the sun —
-        // the cooker synthesizes the pak's WorldSun directional from it,
-        // every bake reads it (EnvForBake) and the App renders it. One
-        // authored sun, no duplicates.
-        ImGui::Text("No scene directional - the environment sun below "
-                    "is THE sun (drives the pak, every bake and the App).");
-    } else if (glm::vec3 aimWs(0.0f); const ::tour::SceneLight* li = FindNodeLight(sun, &aimWs)) {
-        ImGui::Text("'%s' (#%u)", li->name.c_str(), sun);
-        ImGui::SameLine();
-        if (ImGui::Button("Select node##sun"))
-            SetSelection(sun);
-        {
-            char toSun[128];
-            std::snprintf(toSun,
-                          sizeof(toSun),
-                          "(%.2f, %.2f, %.2f)%s",
-                          -aimWs.x,
-                          -aimWs.y,
-                          -aimWs.z,
-                          m_hasCookedSun && m_cookedSunName == li->name
-                              ? " - seeds the editor IBL default"
-                              : "");
-            attr::Readonly("toSun", toSun);
-        }
-        if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0)
-            attr::Readonly("Bake light", "STATIC - bake-only (excluded from runtime)");
-        // Same coalesced-drag SetLightAttr pattern as the node inspector
-        // (lux units for directionals), so cooks replay the edits.
-        auto beginSunDrag = [&](const char* attr) {
-            if (m_pending.active && (m_pending.cmd.verb != EditVerb::SetLightAttr ||
-                                     m_pending.cmd.node != sun || m_pending.cmd.lightAttr != attr))
-                FinalizePending();
-            if (!m_pending.active) {
-                m_pending.active = true;
-                m_pending.cmd = EditCmd{};
-                m_pending.cmd.verb = EditVerb::SetLightAttr;
-                m_pending.cmd.node = sun;
-                m_pending.cmd.lightAttr = attr;
-                ReadNodeLightAttr(sun,
-                                  attr,
-                                  m_pending.cmd.beforeVec4,
-                                  m_pending.cmd.beforeNum,
-                                  m_pending.cmd.beforeFlag,
-                                  m_pending.cmd.beforeText);
-            }
-        };
-        auto endSunDrag = [&](const char* attr) {
-            if (ImGui::IsItemDeactivatedAfterEdit() && m_pending.active &&
-                m_pending.cmd.verb == EditVerb::SetLightAttr && m_pending.cmd.node == sun &&
-                m_pending.cmd.lightAttr == attr)
-                FinishDrag();
-        };
-        glm::vec3 scol = li->color;
-        {
-            float col4[4] = {scol.x, scol.y, scol.z, 1.0f};
-            if (attr::Color("Sun color",
-                            col4,
-                            "The scene directional's color (the sub-block edits the "
-                            "LIGHT node; the env block below owns the bake sun)")) {
-                beginSunDrag("color");
-                const glm::vec3 c3(col4[0], col4[1], col4[2]);
-                WriteNodeLightAttr(sun, "color", glm::vec4(c3, 1.0f), 0, false, {});
-                m_pending.cmd.vec4 = glm::vec4(c3, 1.0f);
-            }
-            endSunDrag("color");
-        }
-        float sint = li->intensity;
-        if (attr::Float("Sun intensity",
-                        &sint,
-                        10.0f,
-                        0.0f,
-                        2e5f,
-                        "%.0f",
-                        "The scene directional's intensity (lux)")) {
-            beginSunDrag("intensity");
-            WriteNodeLightAttr(sun, "intensity", glm::vec4(0), sint, false, {});
-            m_pending.cmd.number = sint;
-        }
-        endSunDrag("intensity");
-        bool sstatic = (li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0;
-        // The checkbox edits the proposed new value; persist it as an
-        // undoable light command rather than mutating the scene light
-        // directly.
-        if (attr::Check("Static", &sstatic, "STATIC: bake-only (excluded from runtime Forward+)")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetLightAttr;
-            c.node = sun;
-            c.lightAttr = "static";
-            c.afterFlag = sstatic ? 1 : 0; // checkbox now contains NEW state
-            ReadNodeLightAttr(sun, "static", c.beforeVec4, c.beforeNum, c.beforeFlag, c.beforeText);
-            Do(c);
-        }
-    }
-    ImGui::PopID();
-
-    // ---- sun (environment — THE sun, lux-native) ----------------
-    ImGui::Separator();
-    ImGui::Text("Sun (environment)");
-    ImGui::PushID("environment_sun");
+    if (ImGui::Button("Edit sun and time of day"))
+        SelectNonDag(NonDagKind::Sun, 0);
     EditorEnv& e = CurrentEnv();
-    // Snapshot the GI-relevant environment fields so ONE settled edit emits
-    // ONE scene change (not one per slider tick).
-    const float envAz = e.sunAzimuth, envEl = e.sunElevation;
-    const float envSunI = e.sunIntensity, envSkyI = e.skyIntensity;
-    const glm::vec3 envSunC = e.sunColor, envSkyC = e.skyColor;
-    attr::Slider(
-        "Sun azimuth", &e.sunAzimuth, 0.0f, 360.0f, "%.0f", "The sun's compass direction (deg)");
-    attr::Slider("Sun elevation",
-                 &e.sunElevation,
-                 0.0f,
-                 90.0f,
-                 "%.0f",
-                 "The sun's height above horizon (deg)");
-    attr::Float("Sun intensity",
-                &e.sunIntensity,
-                10.0f,
-                0.0f,
-                2e5f,
-                "%.0f",
-                "THE sun, in lux (no conversions): drives the editor viewport "
-                "light + sky disc, every bake (GI/lightmap/cubemap) and the App "
-                "— the cooker synthesizes the pak's WorldSun directional from it. "
-                "The LIGHTING-mode sun nudges edit these.");
-    {
-        float col4[4] = {e.sunColor.x, e.sunColor.y, e.sunColor.z, 1.0f};
-        if (attr::Color(
-                "Sun color", col4, "THE sun's color (drives every bake + the pak directional)"))
-            e.sunColor = glm::vec3(col4[0], col4[1], col4[2]);
-    }
-    ImGui::PopID();
+    const auto envSkyC = e.skyColor;
+    const float envSkyI = e.skyIntensity;
     // ---- sky & atmosphere ----
     ImGui::Separator();
     ImGui::Text("Sky & atmosphere");
@@ -457,8 +369,7 @@ void EditorApp::DrawEnvPanel() {
                  4.0f,
                  "%.2f",
                  "The viewport brightness multiplier (folds in as EV at the seed)");
-    if (envAz != e.sunAzimuth || envEl != e.sunElevation || envSunI != e.sunIntensity ||
-        envSkyI != e.skyIntensity || envSunC != e.sunColor || envSkyC != e.skyColor)
+    if (envSkyI != e.skyIntensity || envSkyC != e.skyColor)
         RecordEnvironmentChange();
     // Fog quality selects the active renderer tier; every tier's settings
     // remain visible and editable even when fog is Off or another tier is active.
@@ -1159,11 +1070,6 @@ void EditorApp::DrawWorldPanel() {
     ImGui::Text("Global settings - no transform, no reparent, no "
                 "delete. The sun + environment live in the section below; "
                 "the render grade lives in the Inspector's Render tab.");
-    // ---- sun + environment + atmosphere: ONE section ----
-    // This used to be a separate "Sun (directional)" block above the
-    // environment rows — the two sun halves doubled the display and
-    // collided their ImGui IDs ("Sun color" etc.); DrawEnvPanel now
-    // gives each sun block a distinct ImGui ID scope.
     DrawEnvPanel();
     // NOTE: the render grade (bloom/tonemap/exposure/AO/SSR) is NOT
     // here anymore — it has its own Inspector "Render" tab

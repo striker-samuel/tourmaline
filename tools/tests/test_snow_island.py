@@ -31,11 +31,11 @@ class SnowIslandTests(unittest.TestCase):
         self.assertGreater(grid[0][2][1], grid[1][2][1])
         self.assertTrue(0 < wind["gust"] <= 1)
         graphs = zones["assetPalettes"]["powder"]["procedurals"]
-        self.assertIn("cliff_streamers.procedural", graphs)
+        self.assertIn(island.CLIFF_STREAMERS, graphs)
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
             island.stage_procedurals(zones, out)
-            self.assertEqual({p.name for p in out.glob("*.procedural")},
+            self.assertEqual(set(island.procedural_sources(out)),
                              set(graphs + zones["procedurals"]))
             surface = json.loads((out / "island_surface.procedural").read_text())
             self.assertTrue({"TerrainScatter", "GpuMeshInstances", "Shoreline", "FoamRibbon"}
@@ -49,6 +49,10 @@ class SnowIslandTests(unittest.TestCase):
             self.assertEqual(sum(n["type"] == "GpuSprites" for n in nodes), 2)
             box = next(n for n in nodes if n["type"] == "CameraBox")
             self.assertEqual(box["values"]["vy"], -2.25)
+            moved = out / "renamed.procedural"
+            snow.rename(moved)
+            Path(str(snow) + ".meta").rename(Path(str(moved) + ".meta"))
+            snow = moved
             snow.write_text("local edits")
             island.stage_procedurals(zones, out)
             self.assertEqual(snow.read_text(), "local edits")

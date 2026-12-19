@@ -184,6 +184,7 @@ StyleCopReport.xml
 *_h.h
 *.ilk
 *.meta
+!tools/procedurals/*.procedural.meta
 *.obj
 *.iobj
 *.pch

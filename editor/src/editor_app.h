@@ -411,8 +411,8 @@ class EditorApp : public tour::App {
         m_previewTerrain = std::move(path);
         m_previewView = view;
     }
-    void OpenProcedural(const std::string& path) {
-        m_proceduralGraph.Open(path);
+    void SetBootProcedural(const std::string& guid) {
+        m_bootProcedural = guid;
     }
     void SetOutPak(const std::string& p) {
         m_cook.outPak = p;
@@ -740,7 +740,7 @@ class EditorApp : public tour::App {
     // World selection: selecting any one clears the others. Extend
     // NonDagKind + CollectNonDagEntries for future node sets — the
     // section rendering and picking below stay kind-driven.
-    enum class NonDagKind : uint8_t { Image = 0, Material = 1, Terrain = 2 };
+    enum class NonDagKind : uint8_t { Image = 0, Material = 1, Terrain = 2, Sun = 3 };
     struct NonDagSel {
         bool valid = false;
         NonDagKind kind = NonDagKind::Image;
@@ -758,8 +758,8 @@ class EditorApp : public tour::App {
     void SelectNonDag(NonDagKind kind, uint32_t index); // single
     void ClearNonDagSelection();
     void DrawNonDagSection(); // outliner section (tree + filter rows)
-    // First directional (sun) light node, or UINT32_MAX (World panel).
-    uint32_t FindSunNode() const;
+    // Imported source for an explicit copy into the world sun.
+    uint32_t FindDirectionalSource() const;
     void SelectPrevNode(); // inspector Up/Prev (hierarchy order)
     void SelectNextNode(); // inspector Down/Next
     // Sub-object pick (brute force, no accel structures): closest triangle
@@ -1328,9 +1328,11 @@ class EditorApp : public tour::App {
     void DrawCreateTerrainDialog();
     // File > Export Project: edit and validate the canonical .tourrecipe,
     // then invoke the multi-pak project pipeline (not the single-pak cook).
+    void RefreshExportProfiles();
+    void DrawExportProfiles();
     void OpenProjectExportWindow();
     void DrawProjectExportWindow();
-    bool LoadProjectExportRecipe(const std::string& filename);
+    bool LoadProjectExportRecipe(const std::string& guid);
     bool SaveProjectExportRecipe(std::string& path);
     void StartProjectRecipeBuild(const std::string& recipePath, const std::string& recipeText);
     bool m_showProjectExportWindow = false;
@@ -1339,10 +1341,15 @@ class EditorApp : public tour::App {
     char m_importSourceBuf[1024]{};
     bool m_importOpenAfter = false;
     void DrawImportWindow();
-    std::string m_projectExportRecipeName = "game.tourrecipe";
-    char m_projectExportRecipeNameBuf[256] = "game.tourrecipe";
+    std::string m_projectExportRecipeName;
+    std::string m_projectExportGuid;
+    std::unordered_map<std::string, std::string> m_activeExportByProject;
+    char m_projectExportRecipeNameBuf[256]{};
     std::array<char, 65536> m_projectExportRecipeText{};
-    std::vector<std::string> m_projectExportRecipes;
+    struct ExportProfile {
+        std::string guid, name;
+    };
+    std::vector<ExportProfile> m_projectExportRecipes;
     std::string m_projectExportStatus;
     bool m_projectExportDirty = false;
     bool m_projectExportVisualMode = true;
@@ -2294,11 +2301,8 @@ class EditorApp : public tour::App {
     // load, cooked-light seeding) — scene-direct writes land here.
     void ResolveSceneEnv();
     void ApplyEnvToFrame(tour::FrameUniforms& frame, smvk::EnvironmentSettings& env) const;
-    // Inspector "Environment" section (World page): ONE sun — the env
-    // block's (lux-native) sun rows + the scene directional light node
-    // editor when one exists — plus sky/fog/exposure and the Cook now
-    // button (the full cook flow from the section that owns its inputs).
     void DrawEnvPanel();
+    void DrawSunPanel();
     // RENDER SETTINGS (the split postfx look — ::tour::SceneRenderSettings):
     // its own section on the World page, editing the scene-global look
     // (no per-node blocks by design: a grade is never zoned).
@@ -2512,7 +2516,7 @@ class EditorApp : public tour::App {
     // with the split) and spawns the editor with its pick. Set from the
     // CLI before Run; Initialize opens it (a failed open fails the
     // launch — the editor cannot run project-less).
-    std::string m_bootProject;
+    std::string m_bootProject, m_bootProcedural;
     tour::RunConfig m_runConfig;
     // Creates the project tree when the marker is missing, then opens
     // it (an existing project dir just opens).
@@ -3165,22 +3169,9 @@ class EditorApp : public tour::App {
     // runs BEFORE ImGui::NewFrame, where querying ImGui is illegal).
     float m_menuH = 19.0f;
 
-    // ---- sun/ambient (viewport lighting) ----
-    // ---- viewport lighting (see tour::SceneEnv: the live values live in the
-    // scene — CurrentEnv() reads the default block or the selected node
-    // block; RebuildCookedLights seeds the scene default from the cooked
-    // directional sun when the scene has one, else the defaults stand in).
-    // ---- cooked scene lights (KHR punctual, glTF import or pak) ----
-    // First directional wins as the viewport sun (App parity). Aim is the
-    // node's G*(0,0,-1): the glTF -Z convention — raw locals (the
-    // coordFix basis rides the imported chain's top node; see
-    // GltfPunctualAimAxis). Points/spots are counted and
-    // logged; the editor has no forward+ path, so only the sun renders.
-    bool m_hasCookedSun = false;
-    std::string m_cookedSunName;
-    uint32_t m_cookedDirs = 0, m_cookedPoints = 0, m_cookedSpots = 0;
-    uint32_t m_cookedStaticSkipped = 0;
-    void RebuildCookedLights(); // + seeds the scene default's sun from the sun
+    // Copy an imported light into the active environment. The typed
+    // environment remains the editable sun throughout live preview.
+    bool CopyDirectionalToSun(uint32_t node);
     const ::tour::SceneLight* FindNodeLight(
         uint32_t node,
         glm::vec3* outAimWs = nullptr) const; // + world aim for dir/spot

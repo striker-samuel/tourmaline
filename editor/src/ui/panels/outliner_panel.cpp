@@ -71,6 +71,8 @@ void EditorApp::SelectNonDag(NonDagKind kind, uint32_t index) {
     // Single selection, mutually exclusive with node/World picks
     // (SetSelection fans out to the non-DAG clear first).
     SetSelection(UINT32_MAX);
+    if (kind == NonDagKind::Sun)
+        m_materialFocus = UINT32_MAX;
     m_nonDagSel.valid = true;
     m_nonDagSel.kind = kind;
     m_nonDagSel.index = index;
@@ -224,6 +226,7 @@ void EditorApp::DrawNonDagSection() {
 }
 
 void EditorApp::DrawSceneOutliner() {
+    DrawExportProfiles();
     if (!m_world || m_world->m_hierarchy.hierarchy.empty()) {
         return;
     }
@@ -233,6 +236,8 @@ void EditorApp::DrawSceneOutliner() {
     std::string selName = "-";
     if (m_worldSelected)
         selName = "World";
+    else if (m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::Sun)
+        selName = "Sun";
     else if (m_selected != UINT32_MAX)
         selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
     ImGui::TextDisabled("nodes: %zu%s  selected: %s",
@@ -245,6 +250,11 @@ void EditorApp::DrawSceneOutliner() {
     ImGui::Separator();
     m_outlinerOrder.clear(); // rebuilt below (tree XOR filter rows)
     ImGui::BeginChild("##tree");
+    if (!filtering || std::string("Sun [environment]").find(m_filterBuf) != std::string::npos) {
+        if (ImGui::Selectable("Sun [environment]",
+                              m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::Sun))
+            SelectNonDag(NonDagKind::Sun, 0);
+    }
     // World pseudo-node: global render settings. Pinned above the tree,
     // never part of it — no children, no drag&drop, no rename/delete.
     // (Filtered out by the node filter like everything else.)
@@ -283,8 +293,9 @@ void EditorApp::DrawSceneOutliner() {
                           (FindCamera(m_world->m_hierarchy, n) != nullptr) ? " [camera]" : "",
                           (FindExport(m_world->m_hierarchy, n) != nullptr) ? " [export]" : "",
                           IsEnvNode(n) ? " [env]" : "",
-                          (IsLocatorNode(m_world->m_hierarchy, n) && !IsRefPlaceholder(n)) ? " [locator]"
-                                                                                     : "",
+                          (IsLocatorNode(m_world->m_hierarchy, n) && !IsRefPlaceholder(n))
+                              ? " [locator]"
+                              : "",
                           IsRefPlaceholder(n) ? " [ref]" : "",
                           !::tour::IsVisibleNode(m_world->m_hierarchy, int(n)) ? " [hidden]" : "");
             const bool meshNode = FindMesh(m_world->m_hierarchy, n) != nullptr;
@@ -365,14 +376,15 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
     if (expandSet && expandSet->contains(node))
         ImGui::SetNextItemOpen(true);
     const ::tour::SceneLight* nodeLight = FindNodeLight(node);
-    char lightTag[16] = "";
+    char lightTag[24] = "";
     if (nodeLight) {
         std::snprintf(lightTag,
                       sizeof(lightTag),
                       " [%s]",
-                      nodeLight->type == ::tour::SceneLight::Type::Directional ? "sun"
-                      : nodeLight->type == ::tour::SceneLight::Type::Spot      ? "spot"
-                                                                         : "point");
+                      nodeLight->type == ::tour::SceneLight::Type::Sun           ? "sun"
+                      : nodeLight->type == ::tour::SceneLight::Type::Directional ? "directional"
+                      : nodeLight->type == ::tour::SceneLight::Type::Spot        ? "spot"
+                                                                                 : "point");
     }
     char label[300];
     std::snprintf(label,

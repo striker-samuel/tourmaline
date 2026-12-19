@@ -9,6 +9,7 @@
 #include <Engine/WorldPartition/WindChannel.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <array>
+#include <artifact_cache/assetdb.h>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -112,13 +113,39 @@ struct ValleyMap {
     std::optional<Navigation> navigation;
 };
 
+// The loose demo map lives at its source root. Resolve the project's .meta
+// identities once at load, with no writes to the source tree. Engine graph
+// compilation remains independent of this host and of package IO.
+inline MapEcotopes ReadMapEcotopes(const nlohmann::json& map,
+                                   const std::filesystem::path& directory) {
+    smvk::cache::AssetDatabase registry;
+    return MapEcotopes::Read(map, [&](const std::string& guid) {
+        if (!registry.IsOpen()) {
+            smvk::cache::RescanStats stats;
+            std::string error;
+            if (!registry.OpenTransient(directory.generic_string(), error) ||
+                !registry.RescanProject(stats, error, ".procedural"))
+                throw std::runtime_error(error);
+            if (stats.moved)
+                throw std::runtime_error("ambiguous GUIDs in map asset registry");
+        }
+        std::string file;
+        if (!registry.PathForGuid(guid, file))
+            throw std::runtime_error("unresolved procedural asset " + guid);
+        const auto relative = std::filesystem::relative(file, directory);
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+            throw std::runtime_error("procedural outside project " + guid);
+        return tour::ProceduralGraph::Load(file);
+    });
+}
+
 // The same map paints the terrain masks in tools/bistro_terrain.py. The
 // runtime keeps the exact 3D volumes for the per-segment fog lookup.
 inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene,
                                        const nlohmann::json& map,
                                        const std::filesystem::path& directory = {}) {
     ValleyMap result;
-    result.ecotopes = MapEcotopes::Read(map, directory);
+    result.ecotopes = ReadMapEcotopes(map, directory);
     result.wind = tour::ReadMapWind(map);
     if (map.contains("clouds")) {
         auto& clouds = result.clouds.emplace();
@@ -289,7 +316,7 @@ inline ValleyMap InstallValley(tour::TransformHierarchy& scene, const std::strin
     if (!input)
         throw std::runtime_error("cannot open valley map " + path);
     auto result = InstallValleySettings(
-        scene, nlohmann::json::parse(input), std::filesystem::path(path).parent_path());
+        scene, nlohmann::json::parse(input), std::filesystem::absolute(path).parent_path());
     if (!result.descent.is_null()) {
         auto& camera = result.descent.at("camera");
         const std::filesystem::path graph(camera.at("graph").get<std::string>());

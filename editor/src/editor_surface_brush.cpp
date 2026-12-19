@@ -35,7 +35,7 @@ void EditorApp::AttachPreviewTerrain() {
             const auto map = nlohmann::json::parse(in);
             // Preview the open graph only. Referenced assets might still be
             // under construction and must not prevent authoring a new one.
-            const auto ecotopes = tour::MapEcotopes::Read(map, zones.parent_path(), false);
+            const auto ecotopes = tour::MapEcotopes::Read(map, {}, false);
             ecotopes.ApplyMaterials(source.hfield.meta.palette);
             snow = ecotopes.snowLine;
             source.basalt = map.value("basalt", false);

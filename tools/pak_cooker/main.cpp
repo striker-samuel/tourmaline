@@ -105,6 +105,7 @@
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/Scene/world_sun.h>
 #include <Engine/Utils/shader_library.h> // DetectBytecode (the --shaders pack gate)
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -241,11 +242,7 @@ struct Args {
 // CLI sun defaults (bare cooks). Every stage — the synthesized WorldSun, the lightmap / cubemap /
 // GI-volume bakes — reads this, so ONE authored sun/sky drives the editor viewport, the bakes and
 // the pak.
-struct BakeEnv {
-    float sunAzimuth = 30.0f, sunElevation = 55.0f;
-    float sunIntensity = 10000.0f, skyIntensity = 600.0f;
-    glm::vec3 sunColor{1.0f, 0.95f, 0.90f};
-};
+using BakeEnv = tour::WorldSunSettings;
 BakeEnv EnvForBake(const tour::WorldPage& c, const Args& args) {
     BakeEnv e{};
     if (c.m_hierarchy.envAuthored) {
@@ -263,69 +260,6 @@ BakeEnv EnvForBake(const tour::WorldPage& c, const Args& args) {
         e.sunColor = args.sunColor;
     }
     return e;
-}
-
-// ::tour::World sun: the pak's first directional is the runtime sun (the ::tour::App
-// seeds its env from it, first-wins). Pages that already carry one
-// (imported KHR punctual or tour-created/edited) are untouched; sunless
-// scenes get a "WorldSun" node synthesized from the ENV BLOCK (see
-// EnvForBake — one authored sun everywhere) so the editor's environment
-// settings travel pak -> ::tour::App. STATIC by design: the bake harvest
-// (::tour::CollectStaticBakeLights) picks up static lights only, so the
-// bake-time sun rides the in-pak bakes (convex volumes); the runtime
-// still renders it as the analytic/CSM sun (static directionals are
-// exempt from the bake-only rule), so nothing double-counts.
-bool EnsureWorldSun(tour::WorldPage& cluster, const BakeEnv& be) {
-    bool hasDir = false;
-    cluster.lights.forEachHandle([&](tour::WorldPageLightHandle h) {
-        if (const ::tour::SceneLight* l = cluster.lights.get(h))
-            if (l->type == ::tour::SceneLight::Type::Directional)
-                hasDir = true;
-    });
-    if (hasDir || cluster.m_hierarchy.hierarchy.empty())
-        return false;
-    // toSun from compass azimuth (0 = +Z) + elevation — the same formula
-    // as EnvironmentSettings::SunDirectionToSun (unit by construction).
-    const float az = be.sunAzimuth * 0.01745329252f;
-    const float el = be.sunElevation * 0.01745329252f;
-    const float ce = std::cos(el);
-    const glm::vec3 toSun{std::sin(az) * ce, std::sin(el), std::cos(az) * ce};
-    // Node frame: the aim reads G*(0,0,-1) in EVERY coordFix mode
-    // (GltfPunctualAimAxis; raw locals, the basis rides the chain top),
-    // so local -Z maps to the emission direction -toSun — local +Z =
-    // toSun (orthonormal basis, det +1). Under the conjugated Sponza
-    // root the plain +Z read flips (az/el inverted on the seed — the
-    // verify cook caught it); parent under the SCENE root (addNode -1)
-    // instead, whose global frame is the raw identity, so the -Z read
-    // is exact and the ::tour::App decode matches this construction 1:1.
-    const glm::vec3 z = toSun;
-    glm::vec3 up(0.0f, 1.0f, 0.0f);
-    const float facing = glm::dot(z, up);
-    if (facing > 0.999f || facing < -0.999f)
-        up = glm::vec3(1.0f, 0.0f, 0.0f);
-    const glm::vec3 x = glm::normalize(glm::cross(up, z));
-    const glm::vec3 y = glm::cross(z, x);
-    glm::mat4 m(1.0f);
-    m[0] = glm::vec4(x, 0.0f);
-    m[1] = glm::vec4(y, 0.0f);
-    m[2] = glm::vec4(z, 0.0f);
-    const int node = addNode(cluster.m_hierarchy, -1, 1);
-    cluster.m_hierarchy.localTransform[size_t(node)] = m;
-    if (size_t(node) < cluster.m_hierarchy.globalTransform.size())
-        cluster.m_hierarchy.globalTransform[size_t(node)] = m; // scene-root child: global == local
-    ::tour::setNodeName(cluster.m_hierarchy, node, "WorldSun");
-    ::tour::SceneLight sun{};
-    sun.type = ::tour::SceneLight::Type::Directional;
-    sun.color = be.sunColor;
-    sun.intensity = be.sunIntensity;
-    sun.name = "WorldSun";
-    sun.flags |= ::tour::SceneLight::kSceneLightFlag_Static;
-    const auto h = cluster.CreateLight(std::move(sun));
-    if (!h.valid())
-        return false;
-    cluster.RegisterLightUri("sun/world", h);
-    SetLight(cluster.m_hierarchy, uint32_t(node), h.index());
-    return true;
 }
 
 // Produce a filename-safe token for embedded GI-volume paths (manifest rows
@@ -2293,7 +2227,7 @@ int Run(const PakArgs& c) {
                     const ::tour::SceneLight* l = cluster->lights.get(h);
                     if (!l)
                         return;
-                    if (l->type == ::tour::SceneLight::Type::Directional)
+                    if (l->IsDistant())
                         ++nDir;
                     else if (l->type == ::tour::SceneLight::Type::Spot)
                         ++nSpot;
@@ -2828,83 +2762,14 @@ int Run(const PakArgs& c) {
                        "bake payloads, no bindings)\n";
     }
 
-    // ::tour::World sun per scene (::tour::App parity: first directional wins as the
-    // runtime sun). Authored directionals always survive; sunless scenes
-    // synthesize one from the ENV BLOCK (EnvForBake — one authored sun).
+    // Materialize the active environment without copying an imported
+    // directional back over the artist's sun or rounding its angles.
     size_t synthesizedSuns = 0;
     for (auto& sc : scenePages)
         synthesizedSuns += EnsureWorldSun(*sc, EnvForBake(*sc, args)) ? 1u : 0u;
     if (synthesizedSuns)
         tool::out() << "::tour::World sun synthesized (env block) for " << synthesizedSuns
                     << " page(s)\n";
-
-    // Sun of record -> the scene's look env (sun fields only): an
-    // AUTHORED directional (imported KHR punctual or tour-created) is
-    // scene CONTENT — it wins over the env block's sun fields so exactly
-    // ONE sun reaches the ::tour::App (the env keeps its sky/fog/exposure). The
-    // env block is lux-native, so the light's lux copies straight in (no
-    // conversion). A synthesized WorldSun already carries the env's own
-    // values — the seed is a no-op there (float-exact round trip).
-    for (auto& sc : scenePages) {
-        if (!sc->m_hierarchy.envAuthored)
-            continue; // runtime seeds from the light at load
-        const ::tour::TransformHierarchy& scene = sc->m_hierarchy;
-        glm::vec3 toSun(0.0f);
-        glm::vec3 sunColor(0.0f);
-        float sunLux = 0.0f;
-        bool hasSun = false;
-        // Deterministic node order (the table's row storage order is
-        // not); the aim axis after the coordFix basis change (the same
-        // plain read as ResolveSceneLights / ::tour::CollectStaticBakeLights).
-        std::vector<uint32_t> nodes;
-        nodes.reserve(scene.tables.lights.size());
-        for (const ::tour::LightRow& row : scene.tables.lights)
-            nodes.push_back(row.node);
-        std::sort(nodes.begin(), nodes.end());
-        const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
-        for (uint32_t node : nodes) {
-            if (node >= scene.globalTransform.size())
-                continue;
-            const ::tour::LightRow* lit = FindLight(scene, node);
-            if (!lit)
-                continue;
-            const tour::WorldPageLightHandle handle = sc->lights.getHandle(lit->light);
-            if (!handle.valid())
-                continue;
-            const ::tour::SceneLight* L = sc->lights.get(handle);
-            if (!L || L->type != ::tour::SceneLight::Type::Directional)
-                continue;
-            // The synthesized WorldSun mirrors the env block's sun
-            // (EnsureWorldSun seeds it FROM EnvForBake), and the
-            // asin/atan2 reconstruction below is NOT a bit-exact inverse
-            // of that sin/cos seed: "resolving" it perturbed the authored
-            // env's az/el in the last bits, which is exactly what made the
-            // cook's bake-input ENV hash diverge from this gate's (and
-            // refused every freshly baked capture). The seed is a literal
-            // no-op - skip it, keep the authored env bits intact.
-            if (sc->GetLightUri(handle) == "sun/world")
-                continue;
-            glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
-            if (glm::length(emis) < 1e-6f)
-                continue;
-            toSun = -glm::normalize(emis);
-            sunColor = L->color;
-            sunLux = L->intensity;
-            hasSun = true;
-            break; // single-sun renderer: first directional wins
-        }
-        if (!hasSun)
-            continue;
-        tour::SceneEnv& e = sc->m_hierarchy.environment;
-        e.sunElevation = glm::degrees(std::asin(glm::clamp(toSun.y, -1.0f, 1.0f)));
-        e.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
-        if (e.sunAzimuth < 0.0f)
-            e.sunAzimuth += 360.0f;
-        e.sunColor = sunColor;
-        e.sunIntensity = sunLux; // lux-native env: straight in
-        tool::out() << "Env sun resolved from the sun light: az=" << e.sunAzimuth
-                    << " el=" << e.sunElevation << " I=" << e.sunIntensity << " (lux)\n";
-    }
 
     // GI blobs embedded into the pak (discovery only — pak bakes
     // nothing; cook + GiBaker own every bake): the discovered GiBaker

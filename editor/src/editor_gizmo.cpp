@@ -211,7 +211,8 @@ void EditorApp::ApplyMultiDragTranslate() {
     if (m_dragMulti.empty() || !m_world)
         return;
     const int p = m_world->m_hierarchy.hierarchy[m_selected].parent;
-    const glm::mat4 pw = (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)] : glm::mat4(1.0f);
+    const glm::mat4 pw =
+        (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)] : glm::mat4(1.0f);
     const glm::vec3 dW = glm::vec3(pw * glm::vec4(m_dragCurT - m_dragBaseT, 0.0f));
     for (const auto& ms : m_dragMulti) {
         glm::vec3 t = ms.t;
@@ -235,7 +236,8 @@ void EditorApp::ApplyMultiDragRotate() {
     const int primaryParent = m_world->m_hierarchy.hierarchy[m_selected].parent;
     glm::vec3 pt(0.0f), pr(0.0f), ps(1.0f);
     if (primaryParent >= 0)
-        transform::ReadLocalTRS(m_world->m_hierarchy.globalTransform[size_t(primaryParent)], pt, pr, ps);
+        transform::ReadLocalTRS(
+            m_world->m_hierarchy.globalTransform[size_t(primaryParent)], pt, pr, ps);
     const glm::quat primaryParentQ = gizmo_rotation::Orientation(pr);
     const glm::quat primaryDelta = gizmo_rotation::LocalDelta(m_dragBaseR, m_dragCurR);
     const glm::quat worldDelta = primaryParentQ * primaryDelta * glm::inverse(primaryParentQ);
@@ -293,17 +295,16 @@ void EditorApp::RecordGizmo(smvk::CommandBuffer& cmd,
                     raster,
                     smvk::PrimitiveTopology::LineList);
             else
-                cmd.BindRenderPipeline(
-                    self->m_lineProgram,
-                    ::tour::DebugLineLayout,
-                    smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
-                                        .writeEnable = false,
-                                        .depthTestEnable = false},
-                    smvk::StencilSettings{},
-                    smvk::BlendSettings{},
-                    smvk::MSAASettings{},
-                    raster,
-                    smvk::PrimitiveTopology::LineList);
+                cmd.BindRenderPipeline(self->m_lineProgram,
+                                       ::tour::DebugLineLayout,
+                                       smvk::DepthSettings{.depthFunc = smvk::CompareOp::Always,
+                                                           .writeEnable = false,
+                                                           .depthTestEnable = false},
+                                       smvk::StencilSettings{},
+                                       smvk::BlendSettings{},
+                                       smvk::MSAASettings{},
+                                       raster,
+                                       smvk::PrimitiveTopology::LineList);
         }
         tour::LineDebugPush lp{};
         std::memcpy(lp.viewProj, glm::value_ptr(f.vpViewProj), sizeof(lp.viewProj));
@@ -380,7 +381,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             if (node == m_selected)
                 s *= 1.6f; // selected marker reads bigger
             LineBatch b;
-            if (l->type == ::tour::SceneLight::Type::Directional) {
+            if (l->IsDistant()) {
                 b.color = glm::vec4(1.0f, 0.85f, 0.3f, 1.0f);
                 AddDiamond(b, p, s);
                 if (glm::length(aimWs) > 1e-6f) {
@@ -427,7 +428,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
                 b.color = glm::vec4(1.0f, 0.55f, 0.2f, 1.0f);
                 AddDiamond(b, p, s);
             }
-            if (node == m_selected && l->range > 0.0f && l->type != ::tour::SceneLight::Type::Directional)
+            if (node == m_selected && l->range > 0.0f && !l->IsDistant())
                 AddCircle(b, p, glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), l->range, 48);
             if (!b.verts.empty())
                 batches.push_back(std::move(b));
@@ -548,16 +549,15 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // (orange/cyan/yellow) and the cubemap magenta; the selection
     // draws bright gold like every other volume kind. Disabled rooms
     // draw dim. LIGHTING mode only — room nodes carry no mesh.
-    if (lightSetVisible && m_showAudioRoomGizmos && !m_world->m_hierarchy.tables.audioRooms.empty()) {
-        for (const tour::AudioRoomRow& _row :
-             m_world->m_hierarchy.tables.audioRooms) {
+    if (lightSetVisible && m_showAudioRoomGizmos &&
+        !m_world->m_hierarchy.tables.audioRooms.empty()) {
+        for (const tour::AudioRoomRow& _row : m_world->m_hierarchy.tables.audioRooms) {
             const ::tour::NodeId node = _row.node;
             const auto& def = _row.room;
             if (node >= m_world->m_hierarchy.globalTransform.size())
                 continue;
             const tour::SpatialVolumeBox box =
-                tour::VolumeBoxFromGlobalTransform(
-                    m_world->m_hierarchy.globalTransform[node]);
+                tour::VolumeBoxFromGlobalTransform(m_world->m_hierarchy.globalTransform[node]);
             if (!box.Valid())
                 continue;
             glm::vec3 corners[8];
@@ -595,14 +595,12 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             if (m_deletedNodes.contains(node) || node >= scene.globalTransform.size() ||
                 FindGiVolume(scene, node) || tour::FindAudioRoom(scene, node))
                 continue;
-            const bool hasTrigger =
-                tour::FindTriggerVolume(scene, node) != nullptr;
+            const bool hasTrigger = tour::FindTriggerVolume(scene, node) != nullptr;
             const std::string name = ::tour::getNodeName(scene, int(node));
             const bool authoredSpatial = name.rfind("SpatialVolume", 0) == 0;
             if (!hasTrigger && !authoredSpatial)
                 continue;
-            const auto shape =
-                tour::VolumeBoxFromGlobalTransform(scene.globalTransform[node]);
+            const auto shape = tour::VolumeBoxFromGlobalTransform(scene.globalTransform[node]);
             if (!shape.Valid())
                 continue;
             glm::vec3 corners[8];
@@ -1078,8 +1076,8 @@ bool EditorApp::GizmoHandleInput() {
     const glm::mat4 viewProj = m_viewports[m_activeVp].viewProj;
     const float mx = float(m_input.getMouseX()) - vp.x;
     const float my = float(m_input.getMouseY()) - vp.y;
-    const bool shiftHeld =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+    const bool shiftHeld = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     // Gizmo origin = the PIVOT (Q quick menu): the node origin (as
     // before) or the selection's bounds center. LIVE while idle (the
     // drawn gizmo); the drag-start snapshot below anchors the drag.
@@ -1212,8 +1210,9 @@ bool EditorApp::GizmoHandleInput() {
         m_dragHasPivot = false;
         if (m_gizmoPivot == GizmoPivot::BoundsCenter) {
             const int parent = m_world->m_hierarchy.hierarchy[m_selected].parent;
-            const glm::mat4& pw =
-                (parent >= 0) ? m_world->m_hierarchy.globalTransform[size_t(parent)] : glm::mat4(1.0f);
+            const glm::mat4& pw = (parent >= 0)
+                                      ? m_world->m_hierarchy.globalTransform[size_t(parent)]
+                                      : glm::mat4(1.0f);
             const glm::mat3 rot(pw);
             const float det = glm::determinant(rot);
             if (std::fabs(det) > 1e-12f) {
@@ -1253,8 +1252,8 @@ bool EditorApp::GizmoHandleInput() {
                     ms.baseMat = m_world->m_hierarchy.localTransform[size_t(n)];
                     ReadLocalTRS(n, ms.t, ms.r, ms.s);
                     const int p = m_world->m_hierarchy.hierarchy[size_t(n)].parent;
-                    ms.parentWorld =
-                        (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)] : glm::mat4(1.0f);
+                    ms.parentWorld = (p >= 0) ? m_world->m_hierarchy.globalTransform[size_t(p)]
+                                              : glm::mat4(1.0f);
                     const glm::mat3 pr(ms.parentWorld);
                     if (std::fabs(glm::determinant(pr)) > 1e-12f)
                         ms.pivotP = glm::vec3(glm::inverse(ms.parentWorld) * glm::vec4(O, 1.0f));
@@ -1626,8 +1625,8 @@ bool EditorApp::TransposeHandleInput() {
         if (picked < 0)
             return false; // preserve ordinary click/box selection
         m_transposeHandle = picked;
-        const bool ctrl =
-            m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
+        const bool ctrl = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
+                          m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
         m_transposeDrag = picked == 0 ? 1 : (picked == 2 && ctrl ? 3 : 2);
         m_transposeMouseStart = mouse;
         m_transposeStartA = m_transposeA;
@@ -1702,8 +1701,8 @@ bool EditorApp::TransposeHandleInput() {
         return true;
     const glm::mat4 invParent = glm::inverse(parentW);
     glm::vec3 t = m_transposeBaseT, r = m_transposeBaseR, s = m_transposeBaseS;
-    const bool shift =
-        m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) || m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+    const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                       m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     if (m_gizmoMode == GizmoMode::Translate) {
         glm::vec3 movement = deltaW;
         if (m_transposeHandle == 2) {

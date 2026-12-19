@@ -438,18 +438,16 @@ void EditorApp::SelectWorldNode() {
     m_worldSelected = true;
 }
 
-uint32_t EditorApp::FindSunNode() const {
+uint32_t EditorApp::FindDirectionalSource() const {
     if (!m_world)
         return UINT32_MAX;
-    for (const ::tour::LightRow& _row : m_world->m_hierarchy.tables.lights) {
-        const ::tour::NodeId node = _row.node;
-        const auto& li = _row.light;
-        (void)li;
-        if (const ::tour::SceneLight* L = FindNodeLight(node))
-            if (L->type == ::tour::SceneLight::Type::Directional)
-                return node;
+    uint32_t first = UINT32_MAX;
+    for (const ::tour::LightRow& row : m_world->m_hierarchy.tables.lights) {
+        const auto* light = FindNodeLight(row.node);
+        if (light && light->type == ::tour::SceneLight::Type::Directional && row.node < first)
+            first = row.node;
     }
-    return UINT32_MAX;
+    return first;
 }
 
 void EditorApp::FinishBoxSelect() {

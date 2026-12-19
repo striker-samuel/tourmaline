@@ -143,7 +143,7 @@ std::string BakeEnvHash(const ::tour::TransformHierarchy& scene);
 // folded into every unit hash — a light reaches arbitrarily far through
 // bounces, so a light change is a global invalidate. (The lights live
 // in the cluster pool; scene.lightForNode maps the nodes.)
-// The tool-synthesized WorldSun (EnsureWorldSun's "sun/world" uri) is
+// The environment-derived SceneLight::Type::Sun is
 // EXCLUDED: it is a derived helper mirroring the env block — all of its
 // inputs are already folded by BakeEnvHash, and the cook/pak seed it at
 // different pipeline points, so folding it would make one authored scene

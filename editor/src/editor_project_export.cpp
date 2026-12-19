@@ -5,6 +5,7 @@
 // one-pak save dialog) is the source of truth for package ownership,
 // dependencies, entry scene and bake configuration.
 #include "editor_app.h"
+#include "editor_project_sources.h"
 
 #include <algorithm>
 #include <array>
@@ -35,7 +36,8 @@ bool g_exportPreviewParsed = false;
 
 bool RecipeNameValid(const std::string& filename) {
     namespace fs = std::filesystem;
-    if (filename.empty() || filename.front() == '.' || filename.find('/') != std::string::npos ||
+    if (filename.empty() || filename.size() >= 256 || filename.find(':') != std::string::npos ||
+        filename.front() == '.' || filename.find('/') != std::string::npos ||
         filename.find('\\') != std::string::npos)
         return false;
     const fs::path p(filename);
@@ -233,12 +235,81 @@ std::string RecipeValue(const std::string& value) {
 
 } // namespace
 
-bool EditorApp::LoadProjectExportRecipe(const std::string& filename) {
-    if (!RecipeNameValid(filename) || m_projectRoot.empty()) {
-        m_projectExportStatus = "Choose a .tourrecipe filename in the project root.";
+void EditorApp::RefreshExportProfiles() {
+    namespace fs = std::filesystem;
+    m_projectExportRecipes.clear();
+    ProjectSources sources{m_assetDb, m_projectRoot};
+    std::error_code ec;
+    for (fs::directory_iterator it(m_projectRoot, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename().generic_string();
+        if (!RecipeNameValid(name) || !it->is_regular_file(ec))
+            continue;
+        try {
+            m_projectExportRecipes.push_back({sources.Register(it->path(), "tourrecipe"), name});
+        } catch (const std::exception& e) {
+            Log("Export profile " + name + " unavailable: " + e.what());
+        }
+    }
+    std::sort(m_projectExportRecipes.begin(),
+              m_projectExportRecipes.end(),
+              [](const auto& a, const auto& b) { return a.name < b.name; });
+    if (m_projectExportDirty || m_projectExportRecipes.empty())
+        return;
+    const auto saved = m_activeExportByProject.find(m_projectGuid);
+    auto active = m_projectExportRecipes.begin();
+    if (saved != m_activeExportByProject.end()) {
+        auto match = std::find_if(active, m_projectExportRecipes.end(), [&](const auto& row) {
+            return row.guid == saved->second;
+        });
+        if (match != m_projectExportRecipes.end())
+            active = match;
+    }
+    if (m_projectExportGuid != active->guid || m_projectExportRecipeName != active->name)
+        LoadProjectExportRecipe(active->guid);
+}
+
+void EditorApp::DrawExportProfiles() {
+    if (m_projectRoot.empty())
+        return;
+    const bool open = ImGui::TreeNodeEx("Export settings", ImGuiTreeNodeFlags_DefaultOpen);
+    if (!open)
+        return;
+    ImGui::BeginDisabled(m_cookRunning || m_bakeRunning || m_dccPublishRunning);
+    for (const auto& profile : m_projectExportRecipes) {
+        const bool active = profile.guid == m_projectExportGuid;
+        ImGui::PushID(profile.guid.c_str());
+        const auto label =
+            std::filesystem::path(profile.name).stem().string() + (active ? " [active]" : "");
+        if (ImGui::Selectable(label.c_str(), active)) {
+            m_showProjectExportWindow = true;
+            if (m_projectExportDirty && !active)
+                m_projectExportStatus = "Save or discard this draft before switching profiles.";
+            else if (!m_projectExportDirty)
+                LoadProjectExportRecipe(profile.guid);
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::SmallButton("Build / Export..."))
+        OpenProjectExportWindow();
+    ImGui::EndDisabled();
+    ImGui::TreePop();
+}
+
+bool EditorApp::LoadProjectExportRecipe(const std::string& guid) {
+    std::filesystem::path path;
+    try {
+        path = ProjectSources{m_assetDb, m_projectRoot}.Resolve(guid, ".tourrecipe");
+    } catch (const std::exception& e) {
+        m_projectExportStatus = e.what();
         return false;
     }
-    const std::filesystem::path path = std::filesystem::path(m_projectRoot) / filename;
+    const auto filename = path.filename().generic_string();
+    std::error_code ec;
+    if (!RecipeNameValid(filename) ||
+        !std::filesystem::equivalent(path.parent_path(), m_projectRoot, ec)) {
+        m_projectExportStatus = "Export profiles must remain in the project root.";
+        return false;
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         m_projectExportStatus = "Cannot read " + path.generic_string();
@@ -256,6 +327,9 @@ bool EditorApp::LoadProjectExportRecipe(const std::string& filename) {
     m_projectExportRecipeName = filename;
     m_projectExportDirty = false;
     m_projectExportPreviewDirty = true;
+    m_projectExportGuid = guid;
+    m_activeExportByProject[m_projectGuid] = guid;
+    m_projectExportSelectedPak = 0;
     m_projectExportStatus = "Loaded " + filename;
     return true;
 }
@@ -265,30 +339,18 @@ void EditorApp::OpenProjectExportWindow() {
         Log("Export Project: open a project and finish active tasks first.");
         return;
     }
-    // Opening the menu twice must never silently discard unsaved edits.
-    if (m_showProjectExportWindow)
-        return;
-    m_projectExportRecipes.clear();
-    std::error_code ec;
-    namespace fs = std::filesystem;
-    for (fs::directory_iterator it(m_projectRoot, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_regular_file(ec) && it->path().extension() == ".tourrecipe")
-            m_projectExportRecipes.push_back(it->path().filename().generic_string());
-    }
-    std::sort(m_projectExportRecipes.begin(), m_projectExportRecipes.end());
-    m_projectExportStatus.clear();
-    m_projectExportDirty = false;
-    m_projectExportRecipeText.fill('\0');
     m_showProjectExportWindow = true;
-    m_projectExportPreviewDirty = true;
+    if (m_projectExportDirty)
+        return;
+    RefreshExportProfiles();
     if (!m_projectExportRecipes.empty()) {
-        const auto preferred = std::find(
-            m_projectExportRecipes.begin(), m_projectExportRecipes.end(), "game.tourrecipe");
-        LoadProjectExportRecipe(preferred != m_projectExportRecipes.end()
-                                    ? *preferred
-                                    : m_projectExportRecipes.front());
+        if (!m_projectExportGuid.empty())
+            LoadProjectExportRecipe(m_projectExportGuid);
         return;
     }
+    m_projectExportGuid.clear();
+    m_projectExportRecipeText.fill('\0');
+    m_projectExportPreviewDirty = true;
     const std::string entry = RecipeDefaultScene(m_projectRoot, m_tourPath);
     const std::string initial = DefaultRecipeText(m_projectName, entry);
     std::memcpy(m_projectExportRecipeText.data(), initial.data(), initial.size());
@@ -318,7 +380,21 @@ bool EditorApp::SaveProjectExportRecipe(std::string& outPath) {
         return false;
     }
     namespace fs = std::filesystem;
-    const fs::path target = fs::path(m_projectRoot) / name;
+    ProjectSources sources{m_assetDb, m_projectRoot};
+    fs::path target = fs::path(m_projectRoot) / name;
+    try {
+        if (!m_projectExportGuid.empty() && name == m_projectExportRecipeName) {
+            target = sources.Resolve(m_projectExportGuid, ".tourrecipe");
+            if (!fs::equivalent(target.parent_path(), m_projectRoot))
+                throw std::runtime_error("Export profiles must remain in the project root.");
+        } else if (!sources.Contains(target) || fs::exists(target) ||
+                   fs::exists(smvk::cache::MetaPathFor(target.generic_string()))) {
+            throw std::runtime_error("Choose a new profile name or select the existing profile.");
+        }
+    } catch (const std::exception& e) {
+        m_projectExportStatus = e.what();
+        return false;
+    }
     const fs::path temp = fs::path(target.generic_string() + ".editor.tmp");
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
@@ -332,25 +408,27 @@ bool EditorApp::SaveProjectExportRecipe(std::string& outPath) {
     std::error_code ec;
     fs::rename(temp, target, ec);
     if (ec) {
-        // Windows cannot rename over an existing destination.
-        ec.clear();
-        fs::copy_file(temp, target, fs::copy_options::overwrite_existing, ec);
         std::error_code cleanup;
         fs::remove(temp, cleanup);
-        if (ec) {
-            m_projectExportStatus = "Cannot save recipe: " + ec.message();
-            return false;
-        }
+        m_projectExportStatus = "Cannot save recipe: " + ec.message();
+        return false;
     }
+    try {
+        m_projectExportGuid = sources.Register(target, "tourrecipe");
+    } catch (const std::exception& e) {
+        m_projectExportStatus = e.what();
+        return false;
+    }
+    m_activeExportByProject[m_projectGuid] = m_projectExportGuid;
     outPath = target.generic_string();
-    m_projectExportRecipeName = name;
+    m_projectExportRecipeName = target.filename().generic_string();
+    std::snprintf(m_projectExportRecipeNameBuf,
+                  sizeof(m_projectExportRecipeNameBuf),
+                  "%s",
+                  m_projectExportRecipeName.c_str());
     m_projectExportDirty = false;
-    if (std::find(m_projectExportRecipes.begin(), m_projectExportRecipes.end(), name) ==
-        m_projectExportRecipes.end()) {
-        m_projectExportRecipes.push_back(name);
-        std::sort(m_projectExportRecipes.begin(), m_projectExportRecipes.end());
-    }
-    m_projectExportStatus = "Saved " + outPath;
+    RefreshExportProfiles();
+    m_projectExportStatus = "Saved " + m_projectExportRecipeName;
     return true;
 }
 
@@ -358,7 +436,7 @@ void EditorApp::DrawProjectExportWindow() {
     if (!m_showProjectExportWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(790, 620), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Export Project (.tourrecipe)", &m_showProjectExportWindow)) {
+    if (!ImGui::Begin("Build / Export", &m_showProjectExportWindow)) {
         ImGui::End();
         return;
     }
@@ -369,26 +447,43 @@ void EditorApp::DrawProjectExportWindow() {
                        "owned include globs, dependencies, and GI/cubemap/SDF bake settings. "
                        "Edits are saved as a project-root .tourrecipe; the build uses the "
                        "same recipe resolver and stage pipeline as Project.exe.");
-    if (!m_projectExportRecipes.empty() &&
-        ImGui::BeginCombo("Existing recipes", m_projectExportRecipeNameBuf)) {
-        for (const std::string& name : m_projectExportRecipes) {
-            if (ImGui::Selectable(name.c_str(), name == m_projectExportRecipeNameBuf)) {
+    ImGui::BeginDisabled(m_cookRunning || m_bakeRunning || m_dccPublishRunning);
+    if (ImGui::BeginCombo("Active export settings",
+                          m_projectExportGuid.empty() ? "New profile"
+                                                      : m_projectExportRecipeName.c_str())) {
+        for (const auto& profile : m_projectExportRecipes) {
+            if (ImGui::Selectable(profile.name.c_str(), profile.guid == m_projectExportGuid)) {
                 if (m_projectExportDirty)
-                    m_projectExportStatus = "Save your changes before switching recipes.";
+                    m_projectExportStatus = "Save or discard this draft before switching profiles.";
                 else
-                    LoadProjectExportRecipe(name);
+                    LoadProjectExportRecipe(profile.guid);
             }
         }
         ImGui::EndCombo();
     }
     if (ImGui::InputText(
-            "Recipe filename", m_projectExportRecipeNameBuf, sizeof(m_projectExportRecipeNameBuf)))
+            "Save as", m_projectExportRecipeNameBuf, sizeof(m_projectExportRecipeNameBuf)))
         m_projectExportDirty = true;
     ImGui::SameLine();
-    if (ImGui::Button("Reload recipe")) {
-        if (!LoadProjectExportRecipe(m_projectExportRecipeNameBuf))
-            Log("Export Project: " + m_projectExportStatus);
+    if (ImGui::Button("Duplicate")) {
+        std::string name = std::filesystem::path(m_projectExportRecipeNameBuf).stem().string();
+        std::snprintf(m_projectExportRecipeNameBuf,
+                      sizeof(m_projectExportRecipeNameBuf),
+                      "%s_copy.tourrecipe",
+                      name.c_str());
+        m_projectExportDirty = true;
+        m_projectExportStatus = "Name the copy and save to activate it.";
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Discard edits")) {
+        if (!m_projectExportGuid.empty())
+            LoadProjectExportRecipe(m_projectExportGuid);
+        else {
+            m_projectExportDirty = false;
+            OpenProjectExportWindow();
+        }
+    }
+    ImGui::EndDisabled();
     // Both views edit the SAME canonical recipe buffer. A malformed raw draft
     // stays editable in Text mode; no form state may silently rewrite it.
     auto apply = [&](const std::string& next) {

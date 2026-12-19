@@ -90,6 +90,13 @@ bool ParseFails(std::vector<const char*> argv, int& exitCode) {
     return !app::ParsePakAppArgs(int(argv.size()), argv.data(), opts, exitCode);
 }
 
+static std::string PresetGuid(const std::filesystem::path& file) {
+    std::string guid, error;
+    if (!smvk::cache::ReadAssetMeta(file.generic_string(), guid, error))
+        throw std::runtime_error(error);
+    return guid;
+}
+
 static nlohmann::json EcotopeFixture() {
     return nlohmann::json::parse(R"({
         "version":2,
@@ -113,10 +120,11 @@ void TestMapEcotopes() {
     auto config = EcotopeFixture();
     const auto presets =
         std::filesystem::path(__FILE__).parent_path().parent_path() / "tools/procedurals";
-    config["assetPalettes"]["powder"]["procedurals"] = {"alpine.procedural",
-                                                        "cliff_streamers.procedural"};
-    config["procedurals"] = {"rolling_wake.procedural"};
-    const auto map = Map::Read(config, presets);
+    config["assetPalettes"]["powder"]["procedurals"] = {
+        PresetGuid(presets / "alpine.procedural"),
+        PresetGuid(presets / "cliff_streamers.procedural")};
+    config["procedurals"] = {PresetGuid(presets / "rolling_wake.procedural")};
+    const auto map = app::bistro::ReadMapEcotopes(config, presets);
     auto cover = map.Weights({.5f, 1, .25f, 1}, 34);
     Check(cover[Map::Meadow] == .25f && cover[Map::Heath] == .5f && cover[Map::Alpine] == 0,
           "ecotope.lowland-weights");
@@ -324,9 +332,10 @@ void TestProceduralGraphs() {
     }
     Check(rejects(surface), "procedural.foam-budget");
     auto surfaceMap = EcotopeFixture();
-    surfaceMap["assetPalettes"]["dry"]["procedurals"] = {"beach_stones.procedural"};
-    surfaceMap["procedurals"] = {"island_surface.procedural"};
-    auto resolved = tour::MapEcotopes::Read(surfaceMap, presets);
+    surfaceMap["assetPalettes"]["dry"]["procedurals"] = {
+        PresetGuid(presets / "beach_stones.procedural")};
+    surfaceMap["procedurals"] = {PresetGuid(presets / "island_surface.procedural")};
+    auto resolved = app::bistro::ReadMapEcotopes(surfaceMap, presets);
     Check(resolved.meshCount == 2 && resolved.foamCount == 1 &&
               resolved.procedurals.back().slot == tour::MapEcotopes::Heath,
           "procedural.palette-and-global-surface");
@@ -359,11 +368,19 @@ void TestProceduralGraphs() {
     cfg["procedurals"] = {"../rolling_wake.procedural"};
     bool rejected = false;
     try {
-        app::bistro::MapEcotopes::Read(cfg, presets);
+        app::bistro::ReadMapEcotopes(cfg, presets);
     } catch (const std::exception&) {
         rejected = true;
     }
-    Check(rejected, "procedural.sibling-only");
+    Check(rejected, "procedural.reject-path");
+    cfg["procedurals"] = {std::string(32, '0')};
+    rejected = false;
+    try {
+        app::bistro::ReadMapEcotopes(cfg, presets);
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    Check(rejected, "procedural.reject-dangling-guid");
 }
 
 void TestBistroValley() {

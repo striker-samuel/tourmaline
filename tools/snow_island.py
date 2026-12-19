@@ -405,6 +405,15 @@ def rolling_mesh(folder):
     (folder / (name + ".gltf")).write_text(json.dumps(gltf), encoding="utf-8")
 
 
+# Stable source identities from the template project. Moving a preset
+# together with its sidecar leaves both new and existing maps intact.
+ROLLING_WAKE = "c01a822c6f4040bf981d825cc5e85f4b"
+ISLAND_SURFACE = "1c3907fed613479394ec4bb679e070f8"
+BEACH_STONES = "7528f53a347f4e2f856d90d299c56cfd"
+ALPINE = "2f97f795ad0444cfaed093c4f3c38f89"
+CLIFF_STREAMERS = "551c32985f59471abc6678e84e065edd"
+
+
 def snow_map():
     zones = dict(version=2, basalt=True, daylight={})
     # Keep the summit above the marine haze. Optical scale affects light
@@ -442,9 +451,9 @@ def snow_map():
         [[23, 8], [12, 7], [8, 6], [-3, 5], [-16, 5]]])
     # The scene resolves palettes and compiles placement rules once. Snow
     # follows the alpine band even when a free camera leaves the course.
-    zones["procedurals"] = ["rolling_wake.procedural", "island_surface.procedural", "beach_stones.procedural"]
+    zones["procedurals"] = [ROLLING_WAKE, ISLAND_SURFACE, BEACH_STONES]
     zones["assetPalettes"] = dict(
-        powder=dict(snowLine=1650, procedurals=["alpine.procedural", "cliff_streamers.procedural"]),
+        powder=dict(snowLine=1650, procedurals=[ALPINE, CLIFF_STREAMERS]),
         pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",
                                     simulation="0.44,0.83,0.68,0.51")),
         strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",
@@ -560,22 +569,45 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         return manifest
 
 
+def procedural_sources(root):
+    """Match the project registry's persistent, lowercase GUID sidecars."""
+    sources = {}
+    for meta in root.rglob("*.procedural.meta"):
+        asset = meta.with_suffix("")
+        if not asset.is_file() or not asset.resolve().is_relative_to(root.resolve()):
+            continue
+        rows = meta.read_text(encoding="utf-8").splitlines()
+        guid = next((row[5:] for row in rows if row.startswith("guid=")), "")
+        if len(guid) != 32 or any(ch not in "0123456789abcdef" for ch in guid):
+            raise ValueError(f"invalid procedural GUID in {meta}")
+        if guid in sources:
+            raise ValueError(f"duplicate procedural GUID {guid}")
+        sources[guid] = asset
+    return sources
+
+
 def stage_procedurals(zones, out, source=None):
-    """Keep local edits when regenerating. Explicit --zones uses its own siblings."""
+    """Resolve source IDs once. Preserve default-regeneration edits across moves."""
     directory = source.parent if source else Path(__file__).with_name("procedurals")
+    sources = procedural_sources(directory)
+    existing = procedural_sources(out)
     for owner in [zones, *zones["assetPalettes"].values()]:
-        for name in owner.get("procedurals", []):
-            if (not name or any(c in name for c in "/\\:") or
-                    Path(name).suffix != ".procedural"):
-                raise ValueError(f"expected a sibling .procedural asset, got {name!r}")
-            target = out / name
-            if target.exists() and not source:
+        for guid in owner.get("procedurals", []):
+            if not isinstance(guid, str) or guid not in sources:
+                raise ValueError(f"unresolved procedural GUID {guid!r}")
+            if guid in existing and not source:
                 continue
-            origin = directory / name
-            if not origin.is_file():
-                raise ValueError(f"missing procedural asset {origin}")
-            if origin.resolve() != target.resolve():
-                shutil.copyfile(origin, target)
+            origin = sources[guid]
+            target = existing.get(guid, out / origin.name)
+            meta = Path(str(target) + ".meta")
+            if origin.resolve() == target.resolve():
+                continue
+            if guid not in existing and (meta.exists() or target.exists()):
+                raise ValueError(f"refusing to overwrite an unrelated project asset {target}")
+            shutil.copyfile(origin, target)
+            if guid not in existing:
+                shutil.copyfile(str(origin) + ".meta", meta)
+            existing[guid] = target
 
 
 def build(args):

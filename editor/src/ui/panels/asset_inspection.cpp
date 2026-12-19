@@ -482,7 +482,7 @@ void EditorApp::DrawAssetGenericPage() {
         }
     }
     if (path.extension() == ".procedural" && ImGui::Button("Edit procedural graph..."))
-        m_proceduralGraph.Open(path.string());
+        m_proceduralGraph.OpenSource(path.generic_string());
     if (path.extension() == ".statemachine") {
         if (ImGui::Button("Edit state machine graph...")) {
             if (!m_stateGraph.show || m_stateGraph.Path() != path.string())

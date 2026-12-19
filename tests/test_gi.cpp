@@ -36,6 +36,7 @@
 #include <Engine/GI/triangle_bvh.h>
 #include <Engine/Renderer/mesh.h>       // MeshData (curvature test)
 #include <Engine/Rendergraph/giprobe.h> // BuildGiProbeLatticeRows (pre-bake preview)
+#include <Engine/Scene/world_sun.h>
 
 #include "../tools/gi_baker/gi_baker.h"
 
@@ -2340,6 +2341,19 @@ void TestStaticBakeLights() {
                  glm::all(glm::equal(ts.sunColor, glm::vec3(1.0f, 0.95f, 0.9f))) &&
                  ts.sunIntensity == 20000.0f;
     Check(sunOk, "static.collect.sun.firstwins");
+    tour::WorldSunSettings solar;
+    solar.sunElevation = 30.f;
+    solar.sunIntensity = 81000.0f;
+    Check(!tour::EnsureWorldSun(*cluster, solar), "static.collect.bare-import-keeps-directional");
+    scene.envAuthored = true;
+    Check(tour::EnsureWorldSun(*cluster, solar) && !tour::EnsureWorldSun(*cluster, solar),
+          "static.collect.one-world-sun");
+    ::tour::GiTraceScene explicitScene;
+    const auto selected = ::tour::CollectStaticBakeLights(*cluster, explicitScene);
+    Check(selected.suns == 1 && explicitScene.sunIntensity == solar.sunIntensity &&
+              std::abs(explicitScene.sunDirection.y - .5f) < 1e-5f && selected.points == 1 &&
+              selected.spots == 1,
+          "static.collect.solar.priority");
 
     // Aim axis convention (GltfPunctualAimAxis): raw locals (the coordFix
     // basis rides the imported chain's TOP node), so the glTF -Z aim
@@ -3571,9 +3585,8 @@ void TestBakeInputHashFolds() {
     // (the cook before its bake stage, the pak gate before its own seed).
     // Folding it made the same authored scene hash differently per tool,
     // which is what refused every freshly baked capture. Its inputs are
-    // the env fields ::tour::BakeEnvHash already folds, and the identity is the
-    // registered uri, so an AUTHORED directional (any other uri - even
-    // the same type/slot) still folds.
+    // the env fields ::tour::BakeEnvHash already folds. The Sun type
+    // distinguishes it from imported directional lights.
     auto addLightNode = [&](const ::tour::SceneLight& def, const char* uri) {
         const int n = addNode(cluster->m_hierarchy, 0, 1);
         cluster->m_hierarchy.localTransform[size_t(n)] = glm::mat4(1.0f);
@@ -3588,15 +3601,16 @@ void TestBakeInputHashFolds() {
     };
     const std::string lightsBefore = tour::BakeLightsHash(*cluster);
     ::tour::SceneLight synth{};
-    synth.type = ::tour::SceneLight::Type::Directional;
+    synth.type = ::tour::SceneLight::Type::Sun;
     synth.color = glm::vec3(1.0f, 1.0f, 1.0f);
     synth.intensity = 6980.0f;
     synth.name = "WorldSun";
     synth.flags = ::tour::SceneLight::kSceneLightFlag_Static;
-    addLightNode(synth, "sun/world");
-    Check(tour::BakeLightsHash(*cluster) == lightsBefore, "bakehash sun/world excluded");
+    addLightNode(synth, "renamed/solar");
+    Check(tour::BakeLightsHash(*cluster) == lightsBefore, "bakehash typed solar emitter excluded");
     // The authored twin: same light, its own uri -> folds (an authored
     // directional is scene CONTENT and must invalidate the bakes).
+    synth.type = ::tour::SceneLight::Type::Directional;
     addLightNode(synth, "sun/authored");
     Check(tour::BakeLightsHash(*cluster) != lightsBefore, "bakehash authored directional folds");
 }

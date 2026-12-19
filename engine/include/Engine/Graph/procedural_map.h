@@ -7,6 +7,7 @@
 #include <Engine/WorldPartition/WindChannel.h>
 #include <Engine/WorldPartition/WorldPalette.h>
 #include <array>
+#include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -22,6 +23,7 @@ struct MapEcotopes {
     struct Binding {
         Slot slot;
         Program program;
+        std::string guid;
     };
     std::vector<Binding> procedurals;
     size_t spriteCount = 0, fieldCount = 0, meshCount = 0, foamCount = 0;
@@ -36,7 +38,7 @@ struct MapEcotopes {
     uint32_t overrides = 0;
 
     static MapEcotopes Read(const nlohmann::json& map,
-                            const std::filesystem::path& directory = {},
+                            const std::function<ProceduralGraph(const std::string&)>& resolve = {},
                             bool loadPrograms = true) {
         MapEcotopes result;
         if (!map.contains("version") || !map["version"].is_number_integer() || map["version"] != 2)
@@ -57,16 +59,13 @@ struct MapEcotopes {
             if (!files.is_array())
                 throw std::runtime_error("expected procedurals array");
             for (const auto& item : files) {
-                const auto filename = item.get<std::string>();
-                const std::filesystem::path file(filename);
-                if (file.has_parent_path() || file.has_root_name() ||
-                    file.extension() != ".procedural" ||
-                    filename.find_first_of("/\\:") != std::string::npos ||
-                    filename.find('\0') != std::string::npos)
-                    throw std::runtime_error("expected sibling .procedural filename");
                 if (!loadPrograms)
                     continue;
-                auto program = Program::Compile(tour::ProceduralGraph::Load(directory / file));
+                const auto guid = item.get<std::string>();
+                if (!resolve || guid.size() != 32 ||
+                    guid.find_first_not_of("0123456789abcdef") != std::string::npos)
+                    throw std::runtime_error("expected a registered procedural asset GUID");
+                auto program = Program::Compile(resolve(guid));
                 result.spriteCount += program.SpriteCount();
                 result.fieldCount += program.FieldCount();
                 result.meshCount += program.MeshCount();
@@ -75,8 +74,8 @@ struct MapEcotopes {
                     result.fieldCount > Program::MaxFields ||
                     result.meshCount > Program::MaxMeshes || result.foamCount > Program::MaxFoam)
                     throw std::runtime_error(
-                        "map exceeds the sprite, wind, mesh or foam budget at " + filename);
-                result.procedurals.push_back({slot, std::move(program)});
+                        "map exceeds the sprite, wind, mesh or foam budget at " + guid);
+                result.procedurals.push_back({slot, std::move(program), guid});
             }
         };
         if (map.contains("procedurals"))

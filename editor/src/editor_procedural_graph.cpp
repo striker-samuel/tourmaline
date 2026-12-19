@@ -3,13 +3,13 @@
 
 #include "editor_procedural_graph.h"
 #include "editor_graph_canvas.h"
+#include "editor_project_sources.h"
 #include <Engine/Graph/procedural_frame.h>
 #include <chrono>
 #include <cstdio>
 #include <optional>
 
 namespace editor {
-bool NativeOpenFile(std::string& path, bool images, bool allFiles);
 
 struct ProceduralGraphEditor::State {
     using Graph = tour::ProceduralGraph;
@@ -19,7 +19,9 @@ struct ProceduralGraphEditor::State {
     std::optional<Program> program;
     Program::Inputs sample{0, 1, {5, -2}, 20, 2200};
     std::string status, diagnostic, opened;
-    char path[1024]{};
+    std::string label;
+    char assetName[128]{};
+    std::vector<smvk::cache::AssetRecord> choices;
     bool dirty = false, focus = false, animate = true;
 
     bool live = true, useWorld = true, tracers = true;
@@ -52,7 +54,7 @@ struct ProceduralGraphEditor::State {
         status.clear();
         Compile();
     }
-    void Reset(Graph g, const std::string& filename) {
+    void Reset(Graph g, const std::string& guid, std::string name = {}) {
         Restart();
         graph = std::move(g);
         canvas = {};
@@ -60,19 +62,39 @@ struct ProceduralGraphEditor::State {
         canvas.fit = graph.topology.nodes.size() > 3;
         for (const auto& [id, a] : graph.attrs)
             canvas.positions[id] = {a.x, a.y};
-        opened = filename;
-        std::snprintf(path, sizeof(path), "%s", filename.c_str());
-        dirty = filename.empty();
+        opened = guid;
+        label = std::move(name);
+        assetName[0] = 0;
+        dirty = guid.empty();
         status.clear();
         Compile();
     }
-    void New(const char* from, const char* to) {
-        Graph g;
-        g.Add(1, from);
-        g.Add(2, to);
-        g.attrs.at(2).x = 285;
-        g.topology.links.emplace(1, tour::Link{1, 1, 2, "out", "source"});
-        Reset(std::move(g), "");
+    void AddPair(const char* producer, const char* renderer) {
+        try {
+            // Assemble off to the side. Exhausting either budget must leave
+            // the existing graph, selection and live program untouched.
+            Graph next = graph;
+            const auto from = NextId(next.topology.nodes);
+            next.Add(from, producer);
+            const auto to = NextId(next.topology.nodes);
+            next.Add(to, renderer);
+            const auto link = NextId(next.topology.links);
+            next.topology.links.emplace(link, tour::Link{link, from, to, "out", "source"});
+            if (program)
+                (void)Program::Compile(next);
+            float y = 0.f;
+            for (const auto& [id, node] : graph.topology.nodes)
+                y = std::max(y, canvas.positions.at(id).y + 90.f + 20.f * node.ports.size());
+            graph = std::move(next);
+            canvas.positions[from] = {0, y};
+            canvas.positions[to] = {285, y};
+            canvas.selectedNode = int(from);
+            canvas.selectedLink = canvas.pendingFrom = -1;
+            canvas.fit = true;
+            Change();
+        } catch (const std::exception& e) {
+            status = e.what();
+        }
     }
     template <class Map> static uint32_t NextId(const Map& rows) {
         for (uint32_t id = 1; id <= Graph::MaxId; ++id)
@@ -398,21 +420,42 @@ bool ProceduralGraphEditor::Focused() const {
     return show && state_ && state_->focus;
 }
 
-void ProceduralGraphEditor::Open(const std::string& path) {
+void ProceduralGraphEditor::BindProject(ProjectSources sources) {
+    project_ = std::make_shared<ProjectSources>(std::move(sources));
+    state_.reset();
+}
+
+void ProceduralGraphEditor::OpenSource(const std::string& file) {
+    if (!project_ || std::filesystem::path(file).extension() != ".procedural")
+        return;
+    try {
+        Open(project_->Register(file, "procedural"));
+    } catch (const std::exception& e) {
+        show = true;
+        if (!state_)
+            state_ = std::make_shared<State>();
+        state_->status = e.what();
+    }
+}
+
+bool ProceduralGraphEditor::Open(const std::string& guid) {
     show = true;
     if (!state_)
         state_ = std::make_shared<State>();
     auto& s = *state_;
     if (s.dirty) {
         s.status = "Save or discard this graph before opening another.";
-        return;
+        return false;
     }
     try {
-        if (path.size() >= sizeof(s.path))
-            throw std::runtime_error("Asset path too long");
-        s.Reset(tour::ProceduralGraph::Load(path), path);
+        if (!project_ || !smvk::cache::IsValidAssetGuid(guid))
+            throw std::runtime_error("Select a procedural asset from the project registry.");
+        const auto file = project_->Resolve(guid, ".procedural");
+        s.Reset(tour::ProceduralGraph::Load(file), guid, file.stem().string());
+        return true;
     } catch (const std::exception& e) {
         s.status = e.what();
+        return false;
     }
 }
 
@@ -422,11 +465,25 @@ bool ProceduralGraphEditor::Save() {
     auto& s = *state_;
     namespace fs = std::filesystem;
     try {
-        const fs::path file(s.path);
-        if (file.extension() != ".procedural")
-            throw std::runtime_error("Enter a .procedural filename.");
-        if (file != fs::path(s.opened) && fs::exists(file))
-            throw std::runtime_error("Open this asset first or choose a new filename.");
+        if (!project_ || !project_->db.IsOpen())
+            throw std::runtime_error("Open a project with an asset registry first.");
+        fs::path file;
+        if (s.opened.empty()) {
+            const std::string name = s.assetName;
+            if (name.empty() ||
+                name.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                    std::string::npos)
+                throw std::runtime_error(
+                    "Use an asset name with letters, digits, underscores or hyphens.");
+            file = project_->root / "content" / "procedurals" / (name + ".procedural");
+            if (!project_->Contains(file) || fs::exists(file) ||
+                fs::exists(smvk::cache::MetaPathFor(file.generic_string())))
+                throw std::runtime_error("Choose a new project asset name.");
+            fs::create_directories(file.parent_path());
+        } else {
+            file = project_->Resolve(s.opened, ".procedural");
+        }
         for (auto& [id, a] : s.graph.attrs) {
             const auto& pos = s.canvas.positions.at(id);
             a.x = pos.x;
@@ -450,7 +507,9 @@ bool ProceduralGraphEditor::Save() {
             fs::remove(temp, ec);
             throw;
         }
-        s.opened = s.path;
+        if (s.opened.empty())
+            s.opened = project_->Register(file, "procedural");
+        s.label = file.stem().string();
         s.dirty = false;
         s.status = "Saved.";
         return true;
@@ -483,23 +542,65 @@ void ProceduralGraphEditor::Draw() {
     }
     if (s.animate)
         s.sample.seconds += ImGui::GetIO().DeltaTime;
+    ImGui::SetNextItemWidth(110.f);
+    if (ImGui::BeginCombo("##add", "Add")) {
+        if (ImGui::Selectable("Field"))
+            s.AddPair("BodyMotion", "LocalWind");
+        if (ImGui::Selectable("Sprites"))
+            s.AddPair("CameraBox", "GpuSprites");
+        if (ImGui::Selectable("Mesh"))
+            s.AddPair("TerrainScatter", "GpuMeshInstances");
+        if (ImGui::Selectable("Foam"))
+            s.AddPair("Shoreline", "FoamRibbon");
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Node")) {
+            for (const auto& schema : State::Graph::Schemas()) {
+                if (ImGui::Selectable(schema.type)) {
+                    try {
+                        const auto id = State::NextId(s.graph.topology.nodes);
+                        s.graph.Add(id, schema.type);
+                        s.canvas.positions[id] = {(80 - s.canvas.panX) / s.canvas.zoom,
+                                                  (90 - s.canvas.panY) / s.canvas.zoom};
+                        s.canvas.selectedNode = int(id);
+                        s.canvas.selectedLink = -1;
+                        s.Change();
+                    } catch (const std::exception& e) {
+                        s.status = e.what();
+                    }
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
     ImGui::BeginDisabled(s.dirty);
-    if (ImGui::Button("New sprites"))
-        s.New("CameraBox", "GpuSprites");
+    if (ImGui::Button("New graph")) {
+        s.Reset({}, "");
+        s.dirty = false;
+        s.diagnostic.clear();
+    }
     ImGui::SameLine();
-    if (ImGui::Button("New field"))
-        s.New("BodyMotion", "LocalWind");
-    ImGui::SameLine();
-    if (ImGui::Button("New mesh"))
-        s.New("TerrainScatter", "GpuMeshInstances");
-    ImGui::SameLine();
-    if (ImGui::Button("New foam"))
-        s.New("Shoreline", "FoamRibbon");
-    ImGui::SameLine();
-    if (ImGui::Button("Open...")) {
-        std::string path;
-        if (NativeOpenFile(path, false, true))
-            Open(path);
+    if (ImGui::Button("Project assets...")) {
+        s.choices.clear();
+        if (project_ && project_->db.All(s.choices, s.status)) {
+            std::erase_if(s.choices, [&](const auto& row) {
+                return std::filesystem::path(row.path).extension() != ".procedural" ||
+                       !project_->Contains(project_->db.ResolvePath(row.path));
+            });
+            ImGui::OpenPopup("Choose procedural");
+        }
+    }
+    if (ImGui::BeginPopup("Choose procedural")) {
+        if (s.choices.empty())
+            ImGui::TextDisabled("No registered graphs. Create one or open it in Assets.");
+        for (const auto& row : s.choices) {
+            ImGui::PushID(row.guid.c_str());
+            if (ImGui::Selectable(row.path.c_str(), row.guid == s.opened))
+                Open(row.guid);
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -515,9 +616,9 @@ void ProceduralGraphEditor::Draw() {
                 if (s.opened.empty())
                     s = State{};
                 else {
-                    const auto path = s.opened;
+                    const auto guid = s.opened;
                     s.dirty = false;
-                    Open(path);
+                    Open(guid);
                     if (!s.status.empty())
                         s.dirty = true;
                 }
@@ -532,28 +633,19 @@ void ProceduralGraphEditor::Draw() {
     ImGui::SameLine();
     if (ImGui::Button("Fit"))
         s.canvas.fit = true;
-    ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##add", "Add node")) {
-        for (const auto& schema : State::Graph::Schemas()) {
-            if (ImGui::Selectable(schema.type)) {
-                try {
-                    const auto id = State::NextId(s.graph.topology.nodes);
-                    s.graph.Add(id, schema.type);
-                    s.canvas.positions[id] = {(80 - s.canvas.panX) / s.canvas.zoom,
-                                              (90 - s.canvas.panY) / s.canvas.zoom};
-                    s.canvas.selectedNode = int(id);
-                    s.canvas.selectedLink = -1;
-                    s.Change();
-                } catch (const std::exception& e) {
-                    s.status = e.what();
-                }
-            }
-        }
-        ImGui::EndCombo();
+    if (s.opened.empty())
+        ImGui::InputTextWithHint(
+            "##name", "New project asset name", s.assetName, sizeof(s.assetName));
+    else {
+        ImGui::SetNextItemWidth(-110.f);
+        ImGui::LabelText("##asset", "%s", s.label.c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Project GUID %s", s.opened.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy GUID"))
+            ImGui::SetClipboardText(s.opened.c_str());
     }
-    ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##path", "Path to a .procedural asset", s.path, sizeof(s.path));
     if (!s.status.empty())
         ImGui::TextWrapped("%s", s.status.c_str());
     const auto event =
