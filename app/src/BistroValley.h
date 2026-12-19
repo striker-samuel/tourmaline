@@ -86,6 +86,7 @@ struct ValleyMap {
     };
     tour::AtmosphereSettings air;
     bool basalt = false;
+    uint8_t snowBumpsCm = 18;
     std::optional<Navigation> navigation;
 };
 
@@ -190,6 +191,12 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
                      look.volumetricDensity);
     }
     result.basalt = map.value("basalt", false);
+    if (map.contains("snowBumpsCm")) {
+        const auto& cm = map.at("snowBumpsCm");
+        if (!cm.is_number_integer() || cm < 0 || cm > 22)
+            throw std::runtime_error("snowBumpsCm must be a whole number from 0 to 22");
+        result.snowBumpsCm = cm.get<uint8_t>();
+    }
     if (map.contains("navigation")) {
         const auto& nav = map.at("navigation");
         const auto xz = [](const nlohmann::json& p) {

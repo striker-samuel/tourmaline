@@ -758,6 +758,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrain.waterLevel = run.terrainWaterLevel;
     m_settings.Water() = run.water;
     m_terrain.reliefMode = uint32_t(run.terrainRelief);
+    m_terrain.snowLine = run.snowIsland ? 1650.f : 0.f;
     m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
     // The terrain demo already raymarches the heightfield for distant
@@ -17046,6 +17047,9 @@ void WorldRenderer::UpdateFootprintDemo() {
     const auto mode = m_headlessPins.footprintDemo;
     const bool audit = mode == FootprintDemo::Audit || mode == FootprintDemo::MeshAudit;
     const bool project = mode == FootprintDemo::Pom || mode == FootprintDemo::Normal;
+    StampDecalStyle style;
+    if (mode == FootprintDemo::Normal)
+        style.relief = StampRelief::Normal;
     if (!m_world)
         return;
     if (m_frameCounter == 1) {
@@ -17088,7 +17092,7 @@ void WorldRenderer::UpdateFootprintDemo() {
                 // A flat receiver with the same material for matched captures.
                 // Projecting onto existing scene meshes needs no patch.
                 desc.texels = 2;
-                if (!CreateStampDecals(palette)) {
+                if (!CreateStampDecals(palette, StampDecals::MaxCount)) {
                     std::fprintf(stderr, "[Compression] projector unavailable\n");
                     return;
                 }
@@ -17185,6 +17189,43 @@ void WorldRenderer::UpdateFootprintDemo() {
         }
         return;
     }
+    // Repeatable prefix for indexed, adaptive and projected stamps. Fill the
+    // field before the first measured frame without exceeding the contact queue.
+    if ((m_headlessPins.footprintStress || m_headlessPins.footprintRate) &&
+        (project || mode == FootprintDemo::Palette || mode == FootprintDemo::Mesh)) {
+        const uint32_t total = m_headlessPins.footprintStress;
+        const uint32_t rate = m_headlessPins.footprintRate;
+        const uint32_t frame = uint32_t(m_frameCounter);
+        const uint32_t first =
+            frame <= 10 ? std::min(total, (frame - 1) * 64u) : total + (frame - 11) * rate;
+        const uint32_t count = frame <= 10 ? std::min(total - first, 64u) : rate;
+        auto* decals = project ? ActiveStampDecals() : nullptr;
+        const auto boot = d.palette->Find("boot");
+        for (uint32_t i = first; i < first + count; ++i) {
+            Pcg32 rng(i + 21731u);
+            auto unit = [&]() { return float(rng.Next()) * (1.f / 4294967296.f); };
+            const auto pos = d.origin + glm::dvec3(.17 + 3.66 * unit(), 0, .17 + 3.66 * unit());
+            const float angle = 6.2831853f * unit();
+            const glm::vec3 heading(std::cos(angle), 0, std::sin(angle));
+            const glm::vec2 size = glm::vec2(.135f, .32f) * m_headlessPins.footprintScale;
+            const float depth = .024f + .018f * unit();
+            const bool ok =
+                project
+                    ? decals &&
+                          decals->Project(boot, pos, {0, 1, 0}, heading, size, depth, i & 1, style)
+                    : surface->StampTexture(boot, pos, heading, size, depth, i & 1);
+            if (!ok) {
+                std::fprintf(stderr, "[FootprintStress] contact %u rejected\n", i);
+                break;
+            }
+        }
+        if (frame == 10 && project)
+            std::fprintf(stderr,
+                         "[FootprintStress] stamps=%u projectors=%u\n",
+                         total,
+                         decals ? decals->Count() : 0);
+        return;
+    }
     // Alternating heels and toes along the initial heading. Existing prints
     // persist after the walker leaves the overlay.
     if (m_frameCounter < 2 || (m_frameCounter - 2) % 8)
@@ -17197,9 +17238,6 @@ void WorldRenderer::UpdateFootprintDemo() {
                       side * (step % 2 ? 0.13 : -0.13);
     const auto heading = m_footprintHeading + side * (step % 2 ? .14 : -.14);
     if (project) {
-        StampDecalStyle style;
-        if (mode == FootprintDemo::Normal)
-            style.relief = StampRelief::Normal;
         auto* decals = ActiveStampDecals();
         if (!decals || !decals->Project(d.palette->Find("boot"),
                                         {heel.x, d.origin.y, heel.y},
@@ -17289,6 +17327,57 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
 
     m_frameCounter += 1;
+    if (m_frameCounter == 10 && m_headlessPins.footprintStress &&
+        (m_headlessPins.footprintDemo == FootprintDemo::Mesh ||
+         m_headlessPins.footprintDemo == FootprintDemo::Palette) &&
+        m_world && m_world->channels) {
+        const auto* patch = m_world->channels->Get<SurfaceCompression>(SurfaceCompression::Id);
+        const unsigned n = patch ? patch->Surface().texels : 0;
+        std::vector<float> grid(n * n);
+        if (n && m_compression.ReadDepths(*m_context, grid)) {
+            // Warmup only. Reconstruct the mesh shader's exact dense mask
+            // (including the normal halo and partial outer cells).
+            const unsigned side = (n + 8) / 8;
+            std::vector<uint8_t> dense(side * side);
+            unsigned touched = 0;
+            for (unsigned z = 0; z < n; ++z)
+                for (unsigned x = 0; x < n; ++x)
+                    if (grid[z * n + x] != 0) {
+                        ++touched;
+                        for (unsigned j = std::max(1u, z / 8) - 1;
+                             j <= std::min(side - 1, z / 8 + 1);
+                             ++j)
+                            for (unsigned i = std::max(1u, x / 8) - 1;
+                                 i <= std::min(side - 1, x / 8 + 1);
+                                 ++i)
+                                dense[j * side + i] = 1;
+                    }
+            if ((n + 1) % 8)
+                for (unsigned i = 0; i < side; ++i)
+                    dense[i * side + side - 1] = dense[(side - 1) * side + i] = 1;
+            unsigned triangles = 0;
+            for (unsigned y = 0; y < side; ++y)
+                for (unsigned x = 0; x < side; ++x) {
+                    unsigned k = y * side + x;
+                    unsigned edges = (x && dense[k - 1]) + (y && dense[k - side]) +
+                                     (x + 1 < side && dense[k + 1]) +
+                                     (y + 1 < side && dense[k + side]);
+                    triangles += dense[k]
+                                     ? 2 * std::min(8u, n + 1 - x * 8) * std::min(8u, n + 1 - y * 8)
+                                     : (edges ? 4 + 7 * edges : 2);
+                }
+            std::fprintf(stderr,
+                         "[FootprintStress] stamps=%u occupied=%u/%u dense=%u/%u adaptiveTris=%u "
+                         "indexedTris=%u\n",
+                         m_headlessPins.footprintStress,
+                         touched,
+                         n * n,
+                         unsigned(std::count(dense.begin(), dense.end(), 1)),
+                         side * side,
+                         triangles,
+                         2 * (n + 1) * (n + 1));
+        }
+    }
     if ((m_headlessPins.footprintDemo == FootprintDemo::Audit ||
          m_headlessPins.footprintDemo == FootprintDemo::MeshAudit) &&
         m_compression.Active() && m_frameCounter >= 14 && m_frameCounter <= 25) {

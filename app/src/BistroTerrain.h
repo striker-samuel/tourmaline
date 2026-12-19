@@ -6,6 +6,7 @@
 #include "BistroValley.h"
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include <Engine/Scene/surface_bumps.h>
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
@@ -20,6 +21,7 @@ struct TerrainPlacement {
     tour::WorldMaskGrid masks;
     tour::PlacementSystem::LayerBinding layer;
     tour::PlacementWorldRuntime runtime;
+    tour::SurfaceBumps snowBumps{18};
 
     void Attach(tour::World& world,
                 tour::WorldRenderer& renderer,
@@ -126,6 +128,7 @@ struct TerrainPlacement {
         if (!zoneMap.empty()) {
             const auto map = InstallValley(scene, zoneMap);
             world.terrainSource.basalt = map.basalt;
+            snowBumps.heightCm = map.snowBumpsCm;
             renderer.SeedAtmosphere(map.air);
             if (map.navigation)
                 InstallNavigation(world, renderer, *map.navigation, waterLevel);

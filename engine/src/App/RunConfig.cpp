@@ -811,7 +811,8 @@ RunConfig RunConfig::Parse() {
     }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
-    c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
+    c.snowIsland = ToInt(Get("TOURMALINE_SNOW_ISLAND"), 0) == 1;
+    c.bistroTerrain = c.snowIsland || EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
     if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
         c.bistroTerrainZones = v;
@@ -869,6 +870,10 @@ RunConfig RunConfig::Parse() {
     }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
+    c.footprintStress = std::clamp(ToInt(Get("TOURMALINE_FOOTPRINT_STRESS"), 0), 0, 512);
+    c.footprintRate = std::clamp(ToInt(Get("TOURMALINE_FOOTPRINT_RATE"), 0), 0, 64);
+    const float scale = ToFloat(Get("TOURMALINE_FOOTPRINT_SCALE"), 1.f);
+    c.footprintScale = std::isfinite(scale) ? std::clamp(scale, .25f, 4.f) : 1.f;
     if ((v = Get("TOURMALINE_FOOTPRINTS")) != nullptr) {
         if (std::strcmp(v, "walk") == 0)
             c.footprintDemo = FootprintDemo::Walk;
@@ -1017,6 +1022,14 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " RNG_SEED=%llu", static_cast<unsigned long long>(*rngSeed));
     if (aa)
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
+    if (snowIsland)
+        std::fprintf(stderr, " SNOW_ISLAND=1");
+    if (footprintStress || footprintRate)
+        std::fprintf(stderr,
+                     " FOOTPRINT_STRESS=%u FOOTPRINT_RATE=%u FOOTPRINT_SCALE=%.2f",
+                     footprintStress,
+                     footprintRate,
+                     footprintScale);
     if (footprintDemo != FootprintDemo::Off)
         std::fprintf(stderr,
                      " FOOTPRINTS=%s",
@@ -1280,6 +1293,10 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_NORMAL_FIX_DEBUG",
         "TOURMALINE_MATERIAL_CENSUS",
         "TOURMALINE_FOOTPRINTS",
+        "TOURMALINE_FOOTPRINT_STRESS",
+        "TOURMALINE_FOOTPRINT_RATE",
+        "TOURMALINE_FOOTPRINT_SCALE",
+        "TOURMALINE_SNOW_ISLAND",
         "TOURMALINE_SSR_STENCILVIEW",
         "TOURMALINE_SSR_DEBUG",
         // SSR blur-filter pin (0 = 2D baseline, 1 = separable H+V): seeds

@@ -19,6 +19,7 @@
 #include "ProjectRuntime.h"
 #include "RuntimeProcedurals.h"
 #include "ShapeSceneLoader.h"
+#include "SnowIsland.h"
 #include <SDL3/SDL_video.h> // SDL_SetWindowTitle (matching the grass demo)
 #include <imgui.h>
 
@@ -1157,6 +1158,9 @@ int RunPakApp(PakAppConfig cfg) {
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
         element.reset();
+        if (cfg.run.snowIsland)
+            app.AddElement(std::make_shared<bistro::SnowIsland>(
+                renderer, worldHandle, cfg.cli.benchFrames > 0, terrainPlacement->snowBumps));
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

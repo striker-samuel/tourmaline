@@ -88,7 +88,12 @@ The world channel `surface.stamp_decals` holds one palette and a bounded
 list of 1–256 projectors. `Reset()` clears it. Adding to a full layer
 replaces its oldest entry. The existing Forward+ budget is shared with
 authored decals. Authored decals take priority. The most recent stamp
-entries fill remaining frame slots, with up to 16 total decals per tile.
+entries fill remaining frame slots. With the default 16-word tile row, up
+to 16 projectors use a direct list. A larger frame set uses one bit per
+projector and visits the visible ones in order. The high 16 bits of the
+tile count identify nonempty words. Eight words cover all 256 projectors.
+Custom rows with fewer than eight words fall back to a truncated list
+when the mask would exceed the row.
 Projectors work in world space. Keep `reach` small to avoid projecting
 onto other nearby surfaces. The target set filters the source ray query.
 The projector itself covers front-facing fragments inside its box.
@@ -206,10 +211,72 @@ new work and increments `Rejected()`. The queue holds 64 contacts. Disjoint and
 zero-depth contacts succeed without consuming capacity. `Reset()` discards queued
 contacts and starts a fresh epoch. Contacts after reset apply over zero.
 
+## Loose material and rolling support
+
+Set `SurfaceCompressionDesc::maxRise` in metres to opt into deposits.
+Pass a negative depth to `StampTexture` to raise a clump along local +Y.
+The highest deposit wins until a positive cut reaches that sample. Cuts
+then take priority over deposits regardless of order. Zero pressure is
+neutral. A reset clears both. This also applies to the CPU collision grid
+and to mesh subdivision, motion and ray geometry. Radial contacts still
+require nonnegative depth. This models a groove and displaced shoulders
+without simulating mass conservation.
+
+`tour::SurfaceBumps` in `Engine/Scene/surface_bumps.h` stores a one-byte
+height range in centimetres. Its `At(localXZ)` returns height in metres and
+the two local slope components. Supply patch-local coordinates relative to
+the same origin for visual seeding and rolling support. A zero value skips
+the noise evaluation. The 1.15 m lattice is rotated relative to the run.
+This is a CPU sampler for opted-in consumers. It adds no physics body data,
+GPU resources, per-mesh work or changes to serialized physics rows.
+
+The Snow Island sample uses `snowBumpsCm` in the local zone JSON. Use 0
+for a smooth run and 18 for the default. The sample accepts integers up to
+22 to keep all three balls within the graded run. Solid spheres roll on
+the firm layer at 120 Hz, can leave the surface at a crest, and slow in
+deeper powder. The compression field represents the soft cover above that
+layer. Clumps come from eight R8 masks with deterministic placement every
+32 cm. Ball motion uses a dedicated slope model. Jolt ray queries can
+sample the displaced cover independently.
+
+### Play the local terrain variant
+
+Build `App`, `Import`, `Cook` and `Pak` with Ninja Release. The generator
+needs NumPy, Pillow, a local 40 km Cinder Sound terrain directory, its
+zone JSON and a BistroShell model directory. It copies the terrain and
+grades a 32% slope near the caldera. All generated assets stay under
+the specified output. Set the three source paths before running.
+
+```powershell
+python tools/snow_island.py --terrain $terrain --zones $zones --shell $shell --out out/perf/SnowIsland
+python tools/snow_island.py --out out/perf/SnowIsland --play
+```
+
+Edit `out/perf/SnowIsland/zones.json` and relaunch to change bump height.
+Rebuilding regenerates this file. `TOURMALINE_SNOW_ISLAND=1` selects the
+demo and enables terrain. Snow fades in around 1,650 m and sheds from
+steep slopes. Only the 64 m landing has a live 512² deformation grid. The
+three balls reset and the tracks clear after nine seconds.
+
+On the RTX 5070 Ti, three 600-frame Release runs per setting at 2880×1620
+scaled to 3840×2160 with bilinear tonemapping gave the following medians.
+The camera was fixed at (-874, 3270, -106) facing (-0.06, -0.45, -0.89),
+with AA and DDGI disabled. Both runs included clumps and a full loop reset.
+
+| Bump height | CPU ms | GPU ms | Mean frame ms | Loop p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 0 cm | 0.907 | 5.579 | 6.117 | 6.875 |
+| 18 cm | 0.931 | 5.663 | 6.125 | 6.860 |
+
+The frame-time difference was inside run-to-run variation. A separate GPU
+trace measured median costs of 0.006 ms for the active compression writer,
+0.067 ms for compression depth and 0.040 ms for compression motion.
+App captures at frames 231 and 771 differed by at most one 8-bit RGB level.
+
 ## Rendering and lifetime
 
 - The graphics queue runs `SurfaceCompress` on initialization, reset and contact
-  frames. A texel takes the maximum of its previous depth and each contact's
+  frames. For positive cuts a texel takes the maximum of its previous depth and each contact's
   depth times the mask pressure or `saturate(1 - distance² / radius²)` for a
   radial contact. Depth is clamped at enqueue.
   Repeated steps cannot dig past the maximum. No stamp history is replayed.
@@ -230,7 +297,7 @@ contacts and starts a fresh epoch. Contacts after reset apply over zero.
   fan that subdivides only the edges touching dense neighbours. The
   occupancy words are written alongside the depth grid. All raster passes
   use the same subdivision. Motion can rely on current occupancy because
-  depths only increase until a reset invalidates history. The adaptive path
+  occupied samples stay occupied until a reset invalidates history. The adaptive path
   saves the raster index allocation. It retains full-resolution history
   and, when enabled, collision and ray geometry.
 - With a live ray-query scene, shadow-casting patches reserve position and
@@ -246,7 +313,7 @@ contacts and starts a fresh epoch. Contacts after reset apply over zero.
   leaves the stored depths unchanged.
 - Motion projects previous geometry on continuous updates. First visibility,
   missed versions, cuts and resets suppress invalid velocities. A clean patch
-  can use camera reconstruction. Culling uses bounds expanded by maximum depth
+  can use camera reconstruction. Culling uses bounds expanded by maximum depth and rise
   and never suppresses the writer.
 
 ## Reproduce the checks
@@ -296,6 +363,60 @@ full collision grid against the GPU and `CompressionRay` compares a ray hit
 at one grid vertex with the raster depth when ray queries are active.
 The diagnostic prints cascade reuse alongside the results. A static camera and
 `TOURMALINE_MOTION_DUMP` can isolate velocity on the contact and reset frames.
+
+## Moving Sponza_10 overlap checks
+
+Use the camera and settings above with `mesh`, `palette` (indexed), `pom`
+or `normal`. Set `TOURMALINE_FOOTPRINT_STRESS=256` for a deterministic
+prefill, `TOURMALINE_FOOTPRINT_RATE=4` for four additional marks per measured
+frame and `TOURMALINE_FOOTPRINT_SCALE=1` for standard boot size. The limits
+are 512 initial marks, 64 per frame and scale 0.25–4. The geometry
+diagnostic reads back once during warmup to count occupied samples and
+reconstruct the mesh shader's dense blocks and triangle count.
+
+```powershell
+.\Benchmark.exe --project $project --bench 180 --bench_move=0.28 --bench_turn=9 --disable_control --present immediate
+```
+
+These are medians of three Release runs on an RTX 5070 Ti at 2880×1620
+internal, 3840×2160 output with bilinear tonemap scaling. The flight
+ended at (6.340, 1.061, -3.343). The moving writer submitted 976 contacts.
+Geometry keeps the accumulated relief. Projectors keep the newest 256.
+
+| Rolling workload | Mean GPU ms | Mean frame ms | Loop p95 ms |
+| --- | ---: | ---: | ---: |
+| Indexed | 7.192 | 8.023 | 8.761 |
+| Adaptive mesh | 6.990 | 7.859 | 8.721 |
+| Forward+ parallax | 5.743 | 6.294 | 7.211 |
+| Forward+ normal | 5.686 | 6.260 | 7.170 |
+
+With the same camera movement and **zero** new marks after prefill,
+increasing coverage narrowed the geometry gap. The first three rows
+are individual sweeps. The 512-mark rows are three-run medians.
+
+| Prefill | Scale | Dense blocks | Adaptive triangles | Adaptive frame ms | Indexed frame ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 16.1% | 83,446 | 6.166 | 7.060 |
+| 128 | 1 | 54.3% | 290,150 | 6.972 | 7.292 |
+| 256 | 1 | 70.5% | 376,092 | 7.249 | 7.762 |
+| 512 | 1 | 87.5% | 464,548 | 7.620 | 7.754 |
+| 512 | 1.65 | 95.9% | 506,380 | 7.611 | 7.762 |
+| 512 | 4 | 99.9% | 525,898 | 7.153 | 7.221 |
+
+At 99.9% coverage the indexed grid emitted 526,338 triangles. Its p95
+was 7.883 ms versus 7.950 ms adaptive. There was no repeatable mean-time
+crossover. Compare modes within each row because widening the prints
+also changes shading. The mesh selection remains explicit.
+
+For 256 stationary marks the 45-frame mesh and indexed sequences showed
+no cracks along subdivision boundaries. Large pixel differences were
+confined to isolated scene intersections at the walls and curtain.
+At 4× stamp size the old projected path visibly clipped at tile boundaries.
+The mask fixed those cutouts while the standard-size capture was unchanged.
+The dense POM trace measured 0.784 ms for Forward+ culling and 4.300 ms for
+Main, compared with 0.722 and 2.613 ms at standard size. These trace
+medians include the other work in both passes. Rolling a full projector
+ring still replaces old marks, which can be visible.
 
 ## Sponza_10 geometry and decal comparison
 

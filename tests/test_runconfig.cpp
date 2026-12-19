@@ -94,6 +94,23 @@ int main() {
             UnsetVar(key);
     }
     {
+        SetVar("TOURMALINE_SNOW_ISLAND", "1");
+        SetVar("TOURMALINE_FOOTPRINT_STRESS", "65536");
+        SetVar("TOURMALINE_FOOTPRINT_RATE", "128");
+        SetVar("TOURMALINE_FOOTPRINT_SCALE", "9");
+        auto stress = tour::RunConfig::Parse();
+        Check(stress.snowIsland && stress.bistroTerrain, "snow-island.terrain");
+        Check(stress.footprintStress == 512 && stress.footprintRate == 64 &&
+                  stress.footprintScale == 4.f,
+              "footprints.stress-bounds");
+        SetVar("TOURMALINE_FOOTPRINT_SCALE", "nan");
+        Check(tour::RunConfig::Parse().footprintScale == 1.f, "footprints.finite-scale");
+        UnsetVar("TOURMALINE_SNOW_ISLAND");
+        UnsetVar("TOURMALINE_FOOTPRINT_STRESS");
+        UnsetVar("TOURMALINE_FOOTPRINT_RATE");
+        UnsetVar("TOURMALINE_FOOTPRINT_SCALE");
+    }
+    {
         tour::WorldRendererSettings settings;
         Check(settings.NearDdgiEnabled(), "settings.sh9-near-ddgi-default");
         settings.SetNearDdgiEnabled(false);

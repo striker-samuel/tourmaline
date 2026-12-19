@@ -72,5 +72,17 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.albedo = albedo;
     surface.roughness = lerp(0.55f, material.a, dry);
     ApplyTerrainRelief(surface, IN.worldPos, IN.color.rb, max(length(dxWorld), length(dyWorld)), elevation);
+    // Let steep faces shed the snow. Use the heightfield slope before the
+    // rock normal map so exposed cliffs stay stable as relief fades out.
+    float snowLine = asfloat(pcT.reliefSettings.y);
+    if (snowLine > 0.0f)
+    {
+        float snow = smoothstep(snowLine - 240.0f, snowLine + 380.0f, elevation)
+                   * smoothstep(0.27f, 0.72f, N.y + 0.11f * grain.x);
+        float3 powder = float3(0.76f, 0.83f, 0.94f) * (1.0f + 0.055f * grain.x);
+        surface.albedo = lerp(surface.albedo, powder, snow);
+        surface.roughness = lerp(surface.roughness, 0.88f, snow);
+        surface.normal = normalize(lerp(surface.normal, N, snow));
+    }
     return surface;
 }

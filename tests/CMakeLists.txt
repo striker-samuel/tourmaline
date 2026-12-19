@@ -1094,6 +1094,9 @@ add_test(NAME world_channels_tests COMMAND WorldChannelsTests)
 add_executable(ContactEventsTests test_contact_events.cpp)
 target_link_libraries(ContactEventsTests PRIVATE engine)
 add_test(NAME contact_events_tests COMMAND ContactEventsTests)
+add_executable(SnowRunTests test_snow_run.cpp)
+target_link_libraries(SnowRunTests PRIVATE engine)
+add_test(NAME snow_run_tests COMMAND SnowRunTests)
 
 # Shared representation metadata and multi-reader scene change contracts.
 add_executable(SceneRepresentationTests test_scene_representation.cpp)

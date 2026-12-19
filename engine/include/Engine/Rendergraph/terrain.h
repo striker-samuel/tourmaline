@@ -167,6 +167,7 @@ struct TerrainField {
     float perimeterHigh = 0;
     bool basalt = false;
     uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
+    float snowLine = 0.f;    // Metres above world zero, zero disables alpine snow.
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water

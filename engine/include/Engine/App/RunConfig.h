@@ -305,6 +305,10 @@ struct RunConfig {
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool materialCensus = false;
     FootprintDemo footprintDemo = FootprintDemo::Off;
+    uint32_t footprintStress = 0; // Pre-fill across warmup frames, up to 512 contacts.
+    uint32_t footprintRate = 0;   // Extra prints per measured frame.
+    float footprintScale = 1.f;
+    bool snowIsland = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;
 
