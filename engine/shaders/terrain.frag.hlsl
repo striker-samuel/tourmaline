@@ -37,26 +37,29 @@ float SnowGlintGain(float NoV)
     return 4.25f * fresnel / (.13f + fresnel);
 }
 
-// Fixed crystal positions with a narrow angular response to the moving eye.
-// Evaluate the small cores and softer rays in pixels to avoid subpixel flashes.
+// Facets are entirely local to the snow pixel shader. Each crystal has
+// a fixed world orientation. Moving the view sweeps the specular lobe
+// across those normals without animation, billboards or screen-space rays.
 float SnowGlints(float2 xz, float2 dx, float2 dy, float3 halfVector, float pitch)
 {
     float2 cell = floor(xz / pitch);
     uint2 key = asuint(int2(cell));
     uint seed = key.x * 1597334677u + key.y * 3812015801u;
-    uint3 bits = seed + uint3(0, 0x9e3779b9u, 0x85ebca6bu);
+    uint4 bits = seed + uint4(0, 0x9e3779b9u, 0x85ebca6bu, 0xc2b2ae35u);
     bits = (bits ^ (bits >> 16)) * 2246822519u;
     bits = (bits ^ (bits >> 13)) * 3266489917u;
-    float3 h = float3(bits >> 8) * (1.f / 16777216.f);
-    float angular = abs(frac(h.z + dot(halfVector, float3(.74f, .37f, -.62f))) - .5f);
-    float flash = 1.f - smoothstep(.004f,.041f,angular);
+    float4 h = float4(bits >> 8) * (1.f / 16777216.f);
+    float2 axis;
+    sincos(6.2831853f * h.w, axis.x, axis.y);
+    axis *= sqrt(1.f - h.z * h.z);
+    float3 crystal = float3(axis.x,h.z,axis.y);
+    float flash = exp2(175.f * (dot(crystal,halfVector) - 1.f));
     float2 d = xz - (cell + .2f + .6f*h.xy) * pitch;
     float det = dx.x*dy.y - dx.y*dy.x;
     float2 pixel = abs(float2(d.x*dy.y-d.y*dy.x, dx.x*d.y-dx.y*d.x)) / max(1e-8f,abs(det));
     float footprint = max(length(dx),length(dy)) / pitch;
-    float rays = exp2(-dot(float2(min(pixel.x,pixel.y),max(pixel.x,pixel.y)),float2(2.8f,.64f)));
-    float core = exp2(-.88f*dot(pixel,pixel));
-    return flash * (core + .55f*rays) * (1.f-smoothstep(.058f,.17f,footprint));
+    float core = exp2(-1.28f*dot(pixel,pixel));
+    return flash * core * (1.f-smoothstep(.08f,.23f,footprint));
 }
 
 float4 mainPS(VSOut IN) : SV_Target0
@@ -101,8 +104,8 @@ float4 mainPS(VSOut IN) : SV_Target0
     {
         float3 V = (frame.cameraPos.xyz - IN.worldPos) / max(viewDepth,1e-4f);
         float3 H = normalize(L+V+1e-6f);
-        float glitter = SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.53f)
-                      + SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,1.67f);
+        float glitter = SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.28f)
+                      + SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.83f);
         float fade = 1.f - smoothstep(145.f,240.f,viewDepth);
         float gain = SnowGlintGain(dot(N, V));
         color += sunE * float3(.89f,.96f,1.f) * (gain * glitter * fade * ground.snow);

@@ -73,7 +73,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float tuftDist = dist;
     [branch] if (descent)
         tuftDist = length(root.xz - vk::RawBufferLoad<float4>(pcT.deformationAddress).xz);
-    float fade = 1.0f - smoothstep(25.0f, 44.0f, tuftDist);
+    float fade = descent ? 1.f - smoothstep(64.f, 118.f, tuftDist)
+                         : 1.f - smoothstep(25.f, 44.f, tuftDist);
     float cover = smoothstep(0.70f, 0.92f, normal.y)
                 * smoothstep(0.04f, 0.45f, root.y - pcT.waterLevel)
                 * (1.0f - smoothstep(640.0f, 930.0f, root.y));
@@ -83,7 +84,13 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
                     * sin(dot(root.xz, float2(-1.41f, 0.9f)));
     cover *= saturate(0.91f - 0.25f * heath + 0.22f * variation);
     if (descent)
-        cover *= TerrainRunCover(paint.rgb,root.y).x;
+    {
+        // Share broad, wind-combed patches with the ground material. Keep
+        // individual blades of the same clump close in colour and height.
+        variation = MeadowGrowth(root.xz);
+        cover = TerrainRunCover(paint.rgb,root.y).x * smoothstep(.60f,.89f,normal.y)
+              * smoothstep(.04f,.6f,root.y - pcT.waterLevel) * (.72f + .28f * variation);
+    }
     VSOut o = (VSOut)0;
     o.pos = float4(0, 0, -1, 1);
     if (paint.a < 0.5f || fade <= 0.0f || Random01(seed + 4u) >= cover)
@@ -102,22 +109,25 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         float4(defaultTint,0.36f * meadow + 0.245f * heath + 0.57f * marsh));
     float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
     if (descent)
-        height *= 1.65f;
+        height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation) * fade;
     float width = (0.012f + 0.011f * Random01(k + 7u))
                 * (1.0f + 2.7f * smoothstep(4.0f, 32.0f, dist)) * fade;
+    if (descent)
+        width = height * (.075f + .06f * smoothstep(8.f, 85.f, dist));
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
     bool tip = corner == 2;
     float2 offset = tip ? lean * height : tangent * (corner == 0 ? -width : width);
-    offset += lateral * (0.025f + 0.051f * Random01(k + 9u)) * fade;
+    offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u)) * fade;
     o.worldPos = root + float3(offset.x, tip ? height : -0.045f, offset.y);
     float4x4 vp = pcT.frameUniforms.Get().viewProj;
     if (pcT.mainRenderView < MAX_RENDER_VIEWS)
         vp = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
     o.pos = mul(vp, float4(o.worldPos, 1));
     float3 tint = grass.rgb;
-    tint *= (0.75f + 0.39f * Random01(k + 5u) + 0.12f * variation);
-    o.color = float4(tint * (tip ? 1.32f : 0.31f), 1.0f);
-    o.normal = normalize(normal + float3(lateral.x, 0, lateral.y) * 0.52f);
+    tint *= descent ? .88f + .16f * Random01(seed + 5u) + .25f * variation
+                    : .75f + .39f * Random01(k + 5u) + .12f * variation;
+    o.color = float4(tint * (tip ? 1.32f : (descent ? .47f : .31f)), 1.0f);
+    o.normal = normalize(normal + float3(lateral.x, 0, lateral.y) * (descent ? .24f : .52f));
     o.reliefSlope = 0;
     return o;
 }

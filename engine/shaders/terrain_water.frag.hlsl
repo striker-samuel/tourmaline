@@ -132,6 +132,33 @@ float4 mainPS(WaterIn input) : SV_Target0
     float3 L = normalize(env.sunDirection.xyz + 1e-9f);
     float t = frame.time;
     float footprint = max(length(ddx(p)), length(ddy(p)));
+    [branch] if (pcT.waterModel == WATER_SWASH)
+    {
+        // World-anchored, procedural foam texture. The swash advances and
+        // breaks into smaller bubbles before the following wave arrives.
+        float band = input.river.z;
+        float swell = TerrainGrain(input.river.xy, footprint, 13.f, float2(.8f,.6f)).x;
+        float runup = .5f + .5f * sin(t * 1.65f + swell * 4.f);
+        float lace = TerrainGrain(p + .34f * runup, footprint, 1.3f, float2(.6f,-.8f)).x;
+        float bubbles = TerrainGrain(p - .16f * runup, footprint, .34f, float2(.96f,.28f)).x;
+        float across = band + .24f * lace + .12f * bubbles;
+        float front = .36f + .29f * runup + .12f * swell;
+        float ridge = 1.f - smoothstep(.024f,.11f,abs(across - front));
+        float froth = (1.f - smoothstep(.12f,front,across)) *
+                      smoothstep(-.28f,.22f,lace + .66f * bubbles + .12f);
+        float alpha = max(.81f * ridge, froth) * input.river.w *
+                      smoothstep(0,.12f,band) * (1.f-smoothstep(.78f,1.f,band));
+        float3 fogHdr;
+        float fogDensity;
+        float3 up = float3(0,1,0);
+        float3 sky = EnvSurfaceLighting(P, up, frame, fogHdr, fogDensity);
+        float visibility = TerrainSunVisibility(P, up, L, input.pos.xy);
+        if (onMap && pcT.hfShadow >= 2 && L.y > 0 && visibility > 0)
+            visibility = min(visibility, TerrainRaymarchShadow(uv, P.y, L, distanceToEye));
+        float3 light = sky + env.sunColor.rgb * (max(env.sunColor.w,0) * saturate(L.y) * visibility * kInvPi);
+        float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, fogDensity);
+        return float4(SanitizeHdr(lerp(float3(.71f,.79f,.78f) * light, fogHdr, fog)), saturate(alpha));
+    }
     float2 slope = 0;
     float2 swellSlope = 0;
     float foam = 0;

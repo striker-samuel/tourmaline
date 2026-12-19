@@ -24,6 +24,7 @@ struct RiverSegments { RiverSegment items[65536]; };
 static const uint WATER_LAKE = 0u;
 static const uint WATER_OCEAN = 1u;
 static const uint WATER_RIVER = 2u;
+static const uint WATER_SWASH = 3u;
 #else
 struct TerrainGrassBatches { uint4 batches[1024]; };
 #endif

@@ -34,6 +34,55 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     float y = pcT.waterLevel;
     float2 xz;
     uint2 sampleCoord;
+    // One two-triangle ribbon per intersected heightfield triangle. Use
+    // the same endpoints along shared edges, including negative world cells.
+    // No persistent beach mesh, CPU shoreline walk or readback.
+    [branch] if (pcT.waterModel == WATER_SWASH)
+    {
+        float2 eye = pcT.frameUniforms.Get().cameraPos.xz;
+        const uint span = 96u;
+        const float spacing = 4.f;
+        float2 cell = floor(eye / spacing) + float2(block % span, block / span) - span * .5f;
+        uint tri = (vertex / 6u) * 3u;
+        float2 points[3];
+        float h[3];
+        uint mask = 0;
+        [unroll] for (uint i = 0; i < 3; ++i)
+        {
+            points[i] = (cell + float2(corners[tri + i])) * spacing;
+            float2 uv = (points[i] - origin) * pcT.invWorldSize;
+            h[i] = pcT.baseY - y + TerrainHeight01(pcT.atlasSlot, saturate(uv)) * pcT.range;
+            mask |= uint(h[i] > 0) << i;
+        }
+        if (mask == 0 || mask == 7)
+        {
+            WaterOut clipped = (WaterOut)0;
+            clipped.pos = float4(0,0,-1,1);
+            return clipped;
+        }
+        // The odd corner has two edges crossing sea level.
+        uint odd = firstbitlow(countbits(mask) == 1 ? mask : 7u ^ mask);
+        uint2 corner = corners[vertex % 6u];
+        uint j = (odd + 1u + corner.x) % 3u;
+        float2 crossing = lerp(points[odd], points[j], h[odd] / (h[odd] - h[j]));
+        // Shared gradient at the contour keeps the seaward edge connected.
+        float2 uv = (crossing - origin) * pcT.invWorldSize;
+        float2 dp = float2(spacing * pcT.invWorldSize, 0);
+        float2 slope = float2(
+            TerrainHeight01(pcT.atlasSlot, saturate(uv+dp)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp)),
+            TerrainHeight01(pcT.atlasSlot, saturate(uv+dp.yx)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp.yx)));
+        float2 outward = -slope * rsqrt(max(dot(slope,slope),1e-14f));
+        xz = crossing + outward * lerp(-.75f, 6.f, float(corner.y));
+        o.river = float4(crossing, corner.y, 1.f - smoothstep(128.f, 182.f, length(crossing-eye)));
+        o.worldPos = float3(xz.x, y + .025f, xz.y);
+        o.deep = o.shallows = 0;
+        o.skyScale = 0;
+        float4x4 vp = pcT.frameUniforms.Get().viewProj;
+        if (pcT.mainRenderView < MAX_RENDER_VIEWS)
+            vp = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
+        o.pos = mul(vp, float4(o.worldPos,1));
+        return o;
+    }
     [branch]
     if (pcT.waterModel == WATER_RIVER)
     {

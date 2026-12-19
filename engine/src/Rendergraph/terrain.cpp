@@ -725,17 +725,18 @@ void AppendGrass(std::vector<GrassBatch>& out,
                  const glm::vec3& lo,
                  const glm::vec3& hi,
                  const glm::vec3& eye,
-                 const glm::vec4 planes[6]) {
+                 const glm::vec4 planes[6],
+                 bool meadow) {
     const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
-    constexpr float radius = 44.0f;
-    if (glm::dot(delta, delta) > radius * radius || lo.y >= 930.f)
+    const float radius = meadow ? 118.f : 44.f;
+    const float dy = meadow ? 0.f : delta.y * delta.y;
+    if (delta.x * delta.x + delta.z * delta.z + dy > radius * radius || lo.y >= 930.f)
         return;
     const float step = (hi.x - lo.x) / tour::terrain_lod::Quads;
-    const float dy = delta.y * delta.y;
     for (unsigned z = 0; z < 16; ++z)
         for (unsigned x = 0; x < 16; ++x) {
             const glm::vec3 a(lo.x + step * x, lo.y, lo.z + step * z);
-            const glm::vec3 b(a.x + step, hi.y + 1.f, a.z + step);
+            const glm::vec3 b(a.x + step, hi.y + (meadow ? 2.f : 1.f), a.z + step);
             const float dx = std::clamp(eye.x, a.x, b.x) - eye.x;
             const float dz = std::clamp(eye.z, a.z, b.z) - eye.z;
             const float d2 = dx * dx + dz * dz + dy;
@@ -744,7 +745,9 @@ void AppendGrass(std::vector<GrassBatch>& out,
                 continue;
             // The nearest cells get ~28 tufts/m². Reduce density across
             // distance while preserving the original prefix of stable seeds.
-            const float density = 28.f / (1.f + d2 / 55.f);
+            // Wider cinematic tufts use the same fixed instance budget.
+            // Reserve most of it for the continuous outer ring.
+            const float density = meadow ? 3.2f / (1.f + d2 / 610.f) : 28.f / (1.f + d2 / 55.f);
             const uint32_t batches =
                 uint32_t(std::clamp(std::ceil(step * step * density / 64.f), 1.f, 64.f));
             const uint32_t seed = std::bit_cast<uint32_t>(a.x) * 0x9e3779b9u ^
@@ -781,6 +784,7 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     geometry.count = 0;
     geometry.address = 0;
     geometry.ocean = false;
+    geometry.nearShore = false;
     geometry.mainLoadsTerrainDepth = false;
     geometry.riverAddress = 0;
     geometry.riverCount = 0;
@@ -810,8 +814,12 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
         const TerrainBlockInfo& b = blocks[bi];
         // A submerged block can be outside the camera frustum while
         // its water surface is visible. Test the plane independently.
-        if (water && VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes))
+        if (water && VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes)) {
             wetBlocks.push_back(bi);
+            const auto delta = glm::clamp(eye, b.min, b.max) - eye;
+            geometry.nearShore |= b.max.y >= *waterLevel && std::abs(eye.y - *waterLevel) < 280.f &&
+                                  delta.x * delta.x + delta.z * delta.z < 192.f * 192.f;
+        }
         const glm::vec3 pad(0, reliefMode >= 3 ? tour::terrain_lod::ReliefBound : 0.f, 0);
         if (!AabbInFrustum(b.min - pad, b.max + pad, planes))
             continue;
@@ -1048,7 +1056,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             // subcell is not (0,0). Never multiply blade batches by subdivision.
             if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
                 (!waterLevel || hi.y > *waterLevel))
-                AppendGrass(grassBatches, first, lo, hi, snowLine > 0 ? detailEye : eye, planes);
+                AppendGrass(grassBatches, first, lo, hi, detailEye, planes, snowLine > 0 && focus);
         });
     }
     rt.peakSubcells = std::max(rt.peakSubcells, subcells);
@@ -1349,6 +1357,24 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     }
     if (water && !waterFirst)
         drawWater();
+    // Local contact ribbons sit on top of opaque ocean. Draw only in
+    // Main after both surfaces and preserve the original ocean depth.
+    if (water && !waterDepth && geometry.ocean && geometry.nearShore) {
+        auto overlay = depth;
+        overlay.writeEnable = false;
+        cmd.BindRenderPipeline(waterProgram,
+                               ::tour::Empty,
+                               overlay,
+                               stencil,
+                               BlendSettings::AlphaBlend(),
+                               msaa,
+                               RasterSettings{.cullMode = CullMode::None});
+        pushPcTail();
+        const uint32_t swash = 3;
+        cmd.PushConstants(20, sizeof(swash), &swash, ShaderStage::All);
+        cmd.Draw(12, 96 * 96, 0, 0);
+        ++drawn;
+    }
     return drawn;
 }
 

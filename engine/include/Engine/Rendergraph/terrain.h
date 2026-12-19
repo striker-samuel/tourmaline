@@ -52,6 +52,7 @@ struct TerrainGeometry {
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
     bool ocean = false;
+    bool nearShore = false;
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;

@@ -90,12 +90,19 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
             float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
                 PaletteWeights(IN.color.rb), material);
-            float3 grass = soil.rgb * (1.0f + .43f * grain.x);
-            float3 sand = soil.rgb * (lerp(.4f, 1.16f, dry) + .18f * grain.x + .05f * wind);
+            float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * MeadowGrowth(xz));
+            // Pale windblown sand above a darker, smoother intertidal strip.
+            // Both bands follow the actual terrain and the configured ocean.
+            float shore = IN.worldPos.y - pcT.waterLevel;
+            float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
+            float beachDry = smoothstep(.48f, 2.8f, shore + .25f * grain.x);
+            float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
+            float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
+                        * (1.f + .10f * grain.x + .05f * wind);
             surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
                            + grass * cover.x + sand * cover.y;
             surface.roughness = lerp(surface.roughness,soil.a,cover.x);
-            surface.roughness = lerp(surface.roughness,lerp(.39f,soil.a,dry),cover.y);
+            surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
             surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
                                      + float3(.025f,0,.048f) * wind * cover.y);
         }

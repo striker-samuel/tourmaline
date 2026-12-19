@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "world_palette.hlsli"
+#include "terrain_grain.hlsli"
+
+float MeadowGrowth(float2 p)
+{
+    return TerrainGrain(p, 0, 21.f, float2(.8f, .6f)).x
+         + .38f * TerrainGrain(p, 0, 7.f, float2(-.28f, .96f)).x;
+}
 
 // Match MountainDescent::Cover. G remains placement and A remains coverage.
 float2 TerrainRunCover(float3 paint, float height)
