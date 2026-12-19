@@ -5,6 +5,7 @@
 #include "terrain_grid.hlsli"
 #include "world_palette.hlsli"
 #include "terrain_material.hlsli"
+#include "world_wind.hlsli"
 
 uint GrassHash(uint v)
 {
@@ -79,7 +80,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
                 * smoothstep(0.04f, 0.45f, root.y - pcT.waterLevel)
                 * (1.0f - smoothstep(640.0f, 930.0f, root.y));
     // Bare streaks break up dry heath. Keep the tuft fixed to the world
-    // as the camera moves. Static blades share ground motion reconstruction.
+    // as the camera moves. Motion reconstruction tracks the root. The
+    // sub-blade wind sway shares the terrain motion vector.
     float variation = sin(dot(root.xz, float2(0.51f, 0.37f)))
                     * sin(dot(root.xz, float2(-1.41f, 0.9f)));
     cover *= saturate(0.91f - 0.25f * heath + 0.22f * variation);
@@ -116,6 +118,14 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         width = height * (.075f + .06f * smoothstep(8.f, 85.f, dist));
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
     bool tip = corner == 2;
+    WindFrame wind = pcT.frameUniforms.Get().wind;
+    [branch] if (tip && wind.uvScale > 0.f)
+    {
+        float2 flow = WorldWindVelocity(wind, root.xz);
+        flow = WorldWindGust(flow, root.xz, pcT.frameUniforms.Get().time, wind.gust);
+        // Keep roots fixed and bound deflection in storms.
+        lean += flow * (.054f / (1.f + .055f * length(flow))) - float2(.13f,-.035f);
+    }
     float2 offset = tip ? lean * height : tangent * (corner == 0 ? -width : width);
     offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u)) * fade;
     o.worldPos = root + float3(offset.x, tip ? height : -0.045f, offset.y);

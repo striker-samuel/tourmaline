@@ -91,6 +91,7 @@
 #include <Engine/Utils/texture_loader.h>
 #include <Engine/Vfs/vfs.h>
 #include <Engine/WorldFields/WorldFieldProcedural.h>
+#include <Engine/WorldPartition/WindChannel.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -2790,6 +2791,36 @@ bool WorldRenderer::onAttach() {
     // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
+    if (m_world->channels) {
+        using Wind = worldchannels::WindChannel;
+        if (const auto* field = m_world->channels->Get<Wind>(Wind::Id)) {
+            const auto& map = field->Map();
+            smvk::ImageCreateInfo ci{};
+            ci.extent = {map.side, map.side, 1};
+            ci.usage = smvk::ImageUsage::Sampled | smvk::ImageUsage::TransferDst;
+            ci.format = smvk::Format::RG8_SNorm;
+            ci.name = "world/wind";
+            m_windTexture = m_context->CreateTexture(ci, map.velocity.data());
+            if (m_windTexture.empty()) {
+                std::cerr << "[Wind] cannot upload velocity texture\n";
+                return false;
+            }
+            smvk::SamplerCreateInfo sampler{};
+            sampler.minFilter = sampler.magFilter = smvk::Filter::Linear;
+            sampler.addressU = sampler.addressV = sampler.addressW = smvk::AddressMode::ClampToEdge;
+            const float step = 1.f / float(map.side);
+            const float scale = (1.f - step) / float(field->Descriptor().cellSizeMeters);
+            const auto bias = .5f * step - field->Origin() * scale;
+            m_surfaceWind = {m_context->GetTextureBindlessIndex(m_windTexture),
+                             m_context->GetOrCreateSampler(sampler),
+                             scale,
+                             bias.x,
+                             bias.y,
+                             map.gust};
+            std::cerr << "[Wind] " << map.side << "x" << map.side << " RG8_SNORM, "
+                      << map.velocity.size() * sizeof(worldchannels::WindMap::Texel) << " bytes\n";
+        }
+    }
     if (m_passes.volumetric && m_world->channels) {
         using Cover = worldchannels::CloudCoverChannel;
         if (const auto* cover = m_world->channels->Get<Cover>(Cover::Id)) {
@@ -3632,6 +3663,8 @@ void WorldRenderer::onDetach() {
     // detach the work pool BEFORE it dies (member destruction order
     // would otherwise leave the system pointing at a dead pool).
     m_worldFields.WaitForInFlightBricks();
+    m_surfaceWind = {};
+    m_windTexture = {};
     m_cloudLayers = {};
     m_cloudCoverage = {};
     m_cloudShape = {};
@@ -6779,6 +6812,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     data.time = m_headlessPins.probeSweep.empty()
                     ? static_cast<float>(m_renderTiming.shaderTimeSeconds)
                     : 0.f;
+    data.wind = m_surfaceWind;
     data.weather = m_cloudLayers;
     data.weather.snowLine = m_terrain.snowLine;
     data.viewportSize = {width_, height_};
@@ -25197,6 +25231,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool mainSkinValid = fc.skinDeformedValid;
     if (terrainActive && m_terrainGeometry.deformationAddress)
         m_compression.HintTerrain(mainPass);
+    if (terrainActive && !m_terrainGeometry.shorelineOutput.empty()) {
+        smvk::BufferSyncRequest read{};
+        read.barrierMasks.stageMask =
+            smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_DrawIndirect;
+        read.barrierMasks.accessMask =
+            smvk::AccessFlags::ShaderRead | smvk::AccessFlags::IndirectCommandRead;
+        mainPass.AddBufferHint(m_terrainGeometry.shorelineOutput, read);
+    }
     if (terrainActive && !m_terrainGeometry.input.empty()) {
         smvk::BufferSyncRequest read{};
         read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;

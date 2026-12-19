@@ -3,6 +3,7 @@
 #include <Engine/WorldFields/SurfaceCompression.h>
 #include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/NavMeshChannel.h>
+#include <Engine/WorldPartition/WindChannel.h>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -17,6 +18,59 @@ int main() {
         if (!ok)
             ++failures;
     };
+    {
+        using Wind = wc::WindChannel;
+        wc::WorldChannels channels(17);
+        wc::WindMap map;
+        map.side = 2;
+        map.gust = .4f;
+        check(map.Sample(0, 0) == glm::vec2(0.f), "incomplete wind sample is calm");
+        check(!map.Add(0.f, -1) && !map.Add(0.f, 33) &&
+                  !map.Add(std::numeric_limits<float>::infinity(), 3.f) &&
+                  !Wind::Install(channels, 0, 0, 100, map),
+              "reject invalid or incomplete wind");
+        check(map.Add(359, 16) && map.Add(1, 16) && map.Add(90, 32) && map.Add(270, 32) &&
+                  !map.Add(0, 1) && map.velocity.size() * sizeof(wc::WindMap::Texel) == 8,
+              "wind RG8 signed encoding");
+        check(Wind::Install(channels, -50, -20, 100, map) &&
+                  !Wind::Install(channels, -50, -20, 100, map),
+              "install one wind per world");
+        const auto* w = channels.Get<Wind>(Wind::Id);
+        check(w && channels.Find("wind") == w && w->Descriptor().world == 17 &&
+                  w->Descriptor().values == wc::ValueKind::Vector2,
+              "discover horizontal wind");
+        if (w) {
+            const auto v = w->Velocity(0, -20);
+            check(std::abs(v.x - 16.f) < .13f && std::abs(v.y) < .01f,
+                  "heading wraps through east");
+            check(glm::length(w->Velocity(0, 80)) < .001f && w->Velocity(-60, 100).y == 32.f &&
+                      w->Velocity(55, 80).y == -32.f,
+                  "opposite winds cancel and edge clamps");
+            check(w->Velocity(0, -20, 1).x < v.x && w->Velocity(0, -20, 1).x >= v.x * .6f &&
+                      w->Velocity(0, 80, 2) == glm::vec2(0.f),
+                  "bounded gusts preserve calm");
+        }
+        channels.Unregister(Wind::Id);
+        map.gust = 1.1f;
+        check(!Wind::Install(channels, 0, 0, 1, map), "invalid gust");
+    }
+    {
+        wc::WorldChannels channels(21, {.world = wc::Resolution::Half});
+        wc::WindMap map;
+        map.side = 5;
+        for (int i = 0; i < 25; ++i)
+            map.Add(0, float(i));
+        using Wind = wc::WindChannel;
+        check(Wind::Install(channels, 0, 0, 100, map) &&
+                  channels.Get<Wind>(Wind::Id)->Map().side == 3,
+              "wind inherits world resolution");
+        channels.Unregister(Wind::Id);
+        map.resolution = wc::Resolution::Quarter;
+        check(Wind::Install(channels, 0, 0, 100, map) &&
+                  channels.Get<Wind>(Wind::Id)->Map().side == 2 &&
+                  std::abs(channels.Get<Wind>(Wind::Id)->Velocity(100, 100).x - 24.f) < .13f,
+              "wind override preserves footprint and endpoints");
+    }
     {
         wc::WorldChannels channels(17);
         wc::CloudCover map;

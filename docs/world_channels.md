@@ -41,6 +41,60 @@ distance and height, and physical sky controls.
 [Time of day](time_of_day.md) describes the independent per-view solar
 clock and day/night GI volume interpolation.
 
+## Surface wind
+
+Use the `wind` world channel for an area of prevailing horizontal flow.
+The terrain host reads this optional object from the zone map. Each pair
+is **heading in degrees, speed in m/s**. The heading points where the air
+travels. Zero points along +X and 90 points along +Z. Rows increase in
+world Z and columns in X, starting at the terrain minimum.
+
+```json
+{
+  "wind": {
+    "resolution": "full",
+    "gust": 0.35,
+    "grid": [
+      [[350, 8], [10, 8]],
+      [[90, 2], [0, 0]]
+    ]
+  }
+}
+```
+
+Author a square grid of 2 to 256 points per side with speed from 0 to
+32 m/s. The optional resolution is `inherit` (the default), `full`, `half`
+or `quarter`. The divisor applies to the intervals between points. Both
+endpoints stay on the world edges. A reduced map resamples the authored
+vectors once during installation. A sample outside the map uses the
+nearest border. Set `gust` between 0 and 1 to modulate local speed by
+up to that fraction. The default is steady wind.
+
+The CPU and GPU share two signed bytes per point, velocity X and Z in
+RG8_SNORM with 32 m/s full scale. A 129×129 grid takes 33,282 bytes
+before GPU allocation alignment. Bilinear filtering crosses 0° smoothly
+and equal opposing flows cancel. A uniform gust parameter drives two
+moving wave fronts without per-frame texture uploads. The map is resident
+for the life of the world. Install it before renderer initialization.
+
+```cpp
+using Wind = tour::worldchannels::WindChannel;
+if (auto* field = world.channels ? world.channels->Get<Wind>(Wind::Id) : nullptr) {
+    glm::vec2 mean = field->Velocity(x, z);
+    glm::vec2 instant = field->Velocity(x, z, seconds);
+}
+```
+
+Shaders include `world_wind.hlsli` after `common.hlsli`. Sample
+`WorldWindVelocity(frame.wind, xz)` for the mean and pass it to
+`WorldWindGust(mean, xz, frame.time, frame.wind.gust)` for animation.
+Grass tips bend while their roots stay fixed. Motion reconstruction uses
+root motion. Ripples on oceans and lakes follow the wind, while swell,
+river currents and high cloud drift retain separate controls. Snow
+emitters add wind at the camera to the ecotope's launch velocity.
+Already emitted particles keep their velocity. Maps without wind retain
+their ordinary grass lean, ripples and snow velocity.
+
 ## CPU navigation
 
 The terrain preview can install a

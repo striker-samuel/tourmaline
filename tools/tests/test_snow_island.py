@@ -22,6 +22,17 @@ if np is not None:
 
 @unittest.skipIf(np is None, "Snow island generation requires NumPy and Pillow")
 class SnowIslandTests(unittest.TestCase):
+    def test_surface_wind(self):
+        zones = island.snow_map()
+        wind = zones["wind"]
+        grid = wind["grid"]
+        self.assertTrue(all(len(row) == len(grid) for row in grid))
+        self.assertTrue(all(0 <= speed <= 32 for row in grid for _, speed in row))
+        self.assertGreater(grid[0][2][1], grid[1][2][1])
+        self.assertTrue(0 < wind["gust"] <= 1)
+        snow = zones["assetPalettes"]["powder"]["particles"]["snow"]
+        self.assertEqual(snow["velocity"], [0, -2.25, 0])
+
     def test_cove_and_headlands(self):
         # Sample at the heightfield pitch. The run crosses one connected
         # beach with two distinct headlands and safe water beyond them.

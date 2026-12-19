@@ -432,11 +432,19 @@ def snow_map():
         [137, 167, 162, 111, 121, 165, 133, 154, 175],
         [158, 148, 128, 155, 158, 158, 121, 146, 164],
         [123, 122, 128, 155, 173, 145, 109, 113, 127]])
+    # Heading towards +Z from +X, speed in m/s. Sheltered meadow below
+    # a windy summit, with a stronger crosswind over the open beach.
+    zones["wind"] = dict(resolution="full", gust=.35, grid=[
+        [[-42, 8], [-32, 9], [-18, 8], [-10, 7], [5, 6]],
+        [[-28, 4], [-16, 3], [8, 2], [12, 4], [20, 5]],
+        [[-18, 5], [-28, 6], [-34, 6], [-29, 5], [-16, 4]],
+        [[10, 6], [2, 5], [-5, 3], [-12, 3], [-22, 4]],
+        [[23, 8], [12, 7], [8, 6], [-3, 5], [-16, 5]]])
     # The scene resolves palettes and compiles placement rules once. Snow
     # follows the alpine band even when a free camera leaves the course.
     zones["assetPalettes"] = dict(
         powder=dict(snowLine=1650, particles=dict(
-            snow=dict(rate=2150, size=.041, radius=25, velocity=[3.5, -2.25, -1.35]))),
+            snow=dict(rate=2150, size=.041, radius=25, velocity=[0, -2.25, 0]))),
         pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",
                                     simulation="0.44,0.83,0.68,0.51")),
         strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",

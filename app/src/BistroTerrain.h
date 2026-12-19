@@ -96,10 +96,16 @@ struct TerrainPlacement {
             renderer.SeedAtmosphere(map.air);
             if (map.navigation)
                 InstallNavigation(world, renderer, *map.navigation, waterLevel);
+            if ((map.clouds || map.wind) && !world.channels)
+                world.channels = std::make_unique<tour::worldchannels::WorldChannels>(
+                    renderer.ActiveMapId() ? renderer.ActiveMapId() : 1, meta.resolution);
+            if (map.wind && !tour::worldchannels::WindChannel::Install(*world.channels,
+                                                                       meta.originX,
+                                                                       meta.originZ,
+                                                                       meta.worldSize,
+                                                                       std::move(*map.wind)))
+                throw std::runtime_error("cannot install surface wind");
             if (map.clouds) {
-                if (!world.channels)
-                    world.channels = std::make_unique<tour::worldchannels::WorldChannels>(
-                        renderer.ActiveMapId() ? renderer.ActiveMapId() : 1, meta.resolution);
                 if (!tour::worldchannels::CloudCoverChannel::Install(*world.channels,
                                                                      meta.originX,
                                                                      meta.originZ,
@@ -172,7 +178,7 @@ class EcotopeWeather final : public tour::IAppElement {
         return "EcotopeWeather";
     }
     void onRender(tour::ElementFrame&) override {}
-    void onUpdate(float) override {
+    void onUpdate(float dt) override {
         if (!*world_)
             return;
         if (!initialized_) {
@@ -182,9 +188,6 @@ class EcotopeWeather final : public tour::IAppElement {
                     continue;
                 slots_[count_] = i;
                 auto& row = rows_[count_++];
-                const float speed = glm::length(snow.velocity);
-                row.direction = glm::vec4(snow.velocity, .28f);
-                row.velocity = {.75f * speed, 1.25f * speed, .04f, .045f};
                 row.color = {.52f, .62f, .80f, 11500.f};
                 row.size = {snow.size, snow.size * .58f, 1.f, float(6101 + i)};
                 row.life = {1.6f, 2.8f, 0.f, float(smvk::kParticleShape_Box)};
@@ -197,6 +200,11 @@ class EcotopeWeather final : public tour::IAppElement {
         if (!count_)
             return;
         const auto eye = renderer_.CameraPositioner().cameraPosition_;
+        using Wind = tour::worldchannels::WindChannel;
+        const auto& channels = (*world_)->channels;
+        const auto* wind = channels ? channels->Get<Wind>(Wind::Id) : nullptr;
+        elapsed_ += dt;
+        const auto drift = wind ? wind->Velocity(eye.x, eye.z, elapsed_) : glm::vec2(0.f);
         const auto& src = (*world_)->terrainSource;
         const auto& m = src.hfield.meta;
         std::array<float, MapEcotopes::Count> weights{};
@@ -212,6 +220,10 @@ class EcotopeWeather final : public tour::IAppElement {
         for (unsigned i = 0; i < count_; ++i) {
             const auto slot = slots_[i];
             const auto& snow = map_.habitats[slot].flakes;
+            const auto v = snow.velocity + glm::vec3(drift.x, 0.f, drift.y);
+            const float speed = glm::length(v);
+            rows_[i].direction = glm::vec4(speed > 0.f ? v : glm::vec3(0, -1, 0), .28f);
+            rows_[i].velocity = {.75f * speed, 1.25f * speed, .04f, .045f};
             rows_[i].position = glm::vec4(eye, snow.radius);
             rows_[i].life.z = snow.rate * weights[slot];
             rows_[i].tail.z = weights[slot];
@@ -226,6 +238,7 @@ class EcotopeWeather final : public tour::IAppElement {
     std::array<smvk::ParticleEmitterGpu, MapEcotopes::Count> rows_{};
     std::array<unsigned, MapEcotopes::Count> slots_{};
     unsigned count_ = 0;
+    float elapsed_ = 0.f;
     bool initialized_ = false;
 };
 

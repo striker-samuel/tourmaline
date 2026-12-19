@@ -229,7 +229,28 @@ void TestEcotopeLighting() {
     }
     config["zones"][1]["density"] = 0.005;
     tour::TransformHierarchy scene;
+    config["wind"] = nlohmann::json::parse(
+        R"({"resolution":"half","gust":0.3,"grid":[[[0,5],[90,3]],[[180,1],[0,0]]]})");
     const auto map = app::bistro::InstallValleySettings(scene, config);
+    Check(map.wind && map.wind->Valid() && map.wind->gust == .3f &&
+              map.wind->resolution == tour::worldchannels::Resolution::Half &&
+              map.wind->Sample(1, 0).y > 2.9f && map.wind->Sample(1, 1) == glm::vec2(0),
+          "wind.parse-heading-and-speed");
+    for (const auto* bad : {R"({"grid":[[[0,1],[0,1]],[[0,1],[0,33]]]})",
+                            R"({"grid":[[[0,1],[0,1]],[[0,1]]]})",
+                            R"({"grid":[[[0,1],[0,1]],[[0,1],[0,2]]],"gust":2})",
+                            R"({"grid":[[[0,1],[0,1]],[[0,1],[0,2]]],"resolution":"coarse"})"}) {
+        auto wrong = config;
+        wrong["wind"] = nlohmann::json::parse(bad);
+        tour::TransformHierarchy empty;
+        bool rejected = false;
+        try {
+            app::bistro::InstallValleySettings(empty, wrong);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected && empty.tables.envs.empty(), "wind.reject-invalid-map");
+    }
     Check(scene.renderSettings.autoExposure && scene.renderSettings.bloomEnabled &&
               scene.renderSettings.exposureEvBias == .5f,
           "ecotope.auto-exposure-and-bloom");

@@ -119,6 +119,19 @@ one cooked placement prototype, BistroShell. The green suitability mask
 and water exclusion still apply. A fog zone references an ecotope by
 name. Its `atmosphere` defaults to that same name in `atmospheres`.
 
+The snow island's 5×5 [wind map](world_channels.md#surface-wind) supplies
+surface wind for snow, grass and ripples. The generated powder preset sets
+horizontal velocity to zero so the wind supplies all lateral drift.
+
+Ocean contact foam uses the `TerrainShoreline` compute pass. It samples the
+resident terrain height atlas on a camera-centred 128×128 grid of 8 m
+cells. The GPU intersects both triangles in each cell with sea level,
+appends endpoints and writes one indexed indirect command for Main. A
+flight reserves 524,320 bytes for the command and up to 32,768 segments.
+The grid fades to zero by 496 m. Wet sand and ocean wave crests are
+separate material effects. Boats, rocks and dynamic objects do not
+generate contact ribbons.
+
 The 9×9 `clouds.coverage` grid is an R8 world channel spanning 40 km.
 Rows advance in positive Z, columns in positive X. Game code can call
 `CloudCoverChannel::Coverage(x, z)` to read the normalized local climate.

@@ -52,7 +52,9 @@ struct TerrainGeometry {
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
     bool ocean = false;
-    bool nearShore = false;
+    smvk::LogicalBufferHandle shorelineOutput{};
+    smvk::BufferHandle shorelineDraw{};
+    uint64_t shorelineAddress = 0;
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
@@ -180,6 +182,8 @@ struct TerrainField {
     bool ecotopes = false;     // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
+    Holder<ShaderModuleHandle> shorelineModule;
+    ShaderProgram shorelineProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);
     [[nodiscard]] bool GbufferReady() const {
         return DepthReady() && gbufferProgram.shaderCount == 2 &&

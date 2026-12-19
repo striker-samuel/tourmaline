@@ -35,38 +35,17 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     float y = pcT.waterLevel;
     float2 xz;
     uint2 sampleCoord;
-    // One two-triangle ribbon per intersected heightfield triangle. Use
-    // the same endpoints along shared edges, including negative world cells.
-    // No persistent beach mesh, CPU shoreline walk or readback.
+    // TerrainShoreline emits only sea-level crossings. Four indexed
+    // corners reuse the same pair of endpoints without a CPU contour walk.
     [branch] if (pcT.waterModel == WATER_SWASH)
     {
         float3 camera = pcT.frameUniforms.Get().cameraPos.xyz;
         float2 eye = camera.xz;
         const uint span = side;
-        const float spacing = 8.f; // matches kSwashRadius in terrain.cpp
-        float2 cell = floor(eye / spacing) + float2(block % span, block / span) - span * .5f;
-        uint tri = (vertex / 6u) * 3u;
-        float2 points[3];
-        float h[3];
-        uint mask = 0;
-        [unroll] for (uint i = 0; i < 3; ++i)
-        {
-            points[i] = (cell + float2(corners[tri + i])) * spacing;
-            float2 uv = (points[i] - origin) * pcT.invWorldSize;
-            h[i] = pcT.baseY - y + TerrainHeight01(pcT.atlasSlot, saturate(uv)) * pcT.range;
-            mask |= uint(h[i] > 0) << i;
-        }
-        if (mask == 0 || mask == 7)
-        {
-            WaterOut clipped = (WaterOut)0;
-            clipped.pos = float4(0,0,-1,1);
-            return clipped;
-        }
-        // The odd corner has two edges crossing sea level.
-        uint odd = firstbitlow(countbits(mask) == 1 ? mask : 7u ^ mask);
-        uint2 corner = corners[vertex % 6u];
-        uint j = (odd + 1u + corner.x) % 3u;
-        float2 crossing = lerp(points[odd], points[j], h[odd] / (h[odd] - h[j]));
+        const float spacing = 8.f;
+        uint2 corner = uint2(vertex & 1u, vertex >> 1u);
+        uint i = 8u + 4u * block + 2u * corner.x;
+        float2 crossing = asfloat(uint2(pcT.draws.Get().words[i], pcT.draws.Get().words[i + 1u]));
         // Shared gradient at the contour keeps the seaward edge connected.
         float2 uv = (crossing - origin) * pcT.invWorldSize;
         // Smooth over the width of a breaker to limit ribbon folds in coves.

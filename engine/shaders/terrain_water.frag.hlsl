@@ -9,6 +9,7 @@
 #include "shadows.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_shadow.hlsli"
+#include "world_wind.hlsli"
 #include "terrain_grain.hlsli"
 
 struct WaterIn {
@@ -96,6 +97,20 @@ float2 Ripple(float2 p, float footprint, float2 wind, float spacing, float speed
     float2 q = float2(dot(p, wind) - time * speed, dot(p, crossWind) * 0.39f);
     float2 gradient = TerrainGrain(q, footprint, spacing, float2(0.8f, 0.6f)).yz;
     return wind * gradient.x + crossWind * (0.39f * gradient.y);
+}
+
+// Two fixed axes. Reverse travel through zero amplitude instead of
+// rotating a ripple lattice around the world origin as the wind changes.
+float2 WindRipples(WindFrame wind, float2 p, float footprint, float t, bool ocean)
+{
+    float2 v = WorldWindGust(WorldWindVelocity(wind,p),p,t,wind.gust);
+    float2 a = float2(.8f,.6f), b = float2(-.6f,.8f);
+    float2 w = clamp(float2(dot(v,a),dot(v,b)) * .2f,-1.f,1.f);
+    float2 first = Ripple(p, footprint, a, ocean ? .73f : .37f,
+                          sign(w.x) * (ocean ? .81f : .41f), t);
+    float2 second = Ripple(p, footprint, b, ocean ? .22f : .14f,
+                           sign(w.y) * (ocean ? .53f : .25f), t);
+    return (ocean ? .08f : .041f) * (abs(w.x) * first + abs(w.y) * second);
 }
 
 // A steep change in the wave normal can sweep the mirror lookup across a
@@ -215,9 +230,12 @@ float4 mainPS(WaterIn input) : SV_Target0
               + 0.045f * Wave(sea, footprint * 1.6f, float2(0.6f,0.8f), 29.5f, t, 3.5f * swell.x)
               + 0.039f * Wave(sea, footprint * 1.7f, float2(0.28f,0.96f), 9.7f, t, 4.2f * swell.x);
         slope = swellSlope + 0.044f * chop.yz
-              + 0.032f * Wave(sea, footprint * 2.1f, float2(-0.6f,0.8f), 4.3f, t, 2.4f * chop.x)
-              + 0.068f * Ripple(p, footprint, float2(0.12, 0.99), 0.73f, 0.81f, t)
-              + 0.065f * Ripple(p, footprint, float2(0.87, 0.49), 0.22f, 0.53f, t);
+              + 0.032f * Wave(sea, footprint * 2.1f, float2(-0.6f,0.8f), 4.3f, t, 2.4f * chop.x);
+        [branch] if (frame.wind.uvScale > 0.f)
+            slope += WindRipples(frame.wind,p,footprint,t,true);
+        else
+            slope += 0.068f * Ripple(p, footprint, float2(0.12, 0.99), 0.73f, 0.81f, t)
+                   + 0.065f * Ripple(p, footprint, float2(0.87, 0.49), 0.22f, 0.53f, t);
         float surf = (1.0f - smoothstep(0.3f, 3.2f, depth)) * smoothstep(0.0f, 0.25f, depth);
         float crest = 0.5f * swell.x + 0.65f * chop.x + length(slope);
         foam = max(surf * smoothstep(0.06f, 0.46f, crest), smoothstep(0.56f, 0.74f, crest));
@@ -229,9 +247,12 @@ float4 mainPS(WaterIn input) : SV_Target0
         swellSlope = 0.017f * breeze.yz
               + 0.010f * Wave(pond, footprint * 1.6f, float2(0.6f,0.8f), 2.4f, t, 4.8f * breeze.x);
         slope = swellSlope
-              + 0.008f * Wave(pond, footprint * 1.6f, float2(-0.28f,0.96f), 0.77f, t, 3.6f * breeze.x)
-              + 0.036f * Ripple(p, footprint, float2(0.6f, 0.8f), 0.37f, 0.41f, t)
-              + 0.032f * Ripple(p, footprint, float2(-0.3f, 0.95f), 0.14f, 0.25f, t);
+              + 0.008f * Wave(pond, footprint * 1.6f, float2(-0.28f,0.96f), 0.77f, t, 3.6f * breeze.x);
+        [branch] if (frame.wind.uvScale > 0.f)
+            slope += WindRipples(frame.wind,p,footprint,t,false);
+        else
+            slope += 0.036f * Ripple(p, footprint, float2(0.6f, 0.8f), 0.37f, 0.41f, t)
+                   + 0.032f * Ripple(p, footprint, float2(-0.3f, 0.95f), 0.14f, 0.25f, t);
     }
     float waveScale = input.shallows.a * lerp(0.35f, 1.0f, smoothstep(0, 1.5f, depth));
     slope *= waveScale;

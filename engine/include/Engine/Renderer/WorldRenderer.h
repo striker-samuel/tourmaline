@@ -925,6 +925,13 @@ struct WeatherFrame {
 static_assert(sizeof(WeatherFrame) == 48 && offsetof(WeatherFrame, windX) == 16 &&
               offsetof(WeatherFrame, biasX) == 32 && offsetof(WeatherFrame, clampSampler) == 40);
 
+// Static horizontal velocity atlas, independent of high-altitude cloud drift.
+struct WindFrame {
+    uint32_t slot = UINT32_MAX, samplerIndex = 0;
+    float uvScale = 0.f, biasX = 0.f, biasZ = 0.f, gust = 0.f;
+};
+static_assert(sizeof(WindFrame) == 24 && offsetof(WindFrame, gust) == 20);
+
 struct FrameUniforms {
     glm::mat4 view;
     glm::mat4 proj;
@@ -1125,7 +1132,7 @@ struct FrameUniforms {
     glm::vec4 atmosphere{1.f, 1.f, .76f, .002f}; // Rayleigh, Mie, g, observer km
     glm::vec4 airScale{1.f, 1.f, 8.f, 1.2f};     // path and vertical m/unit, scale heights km
     worldchannels::WorldPalette worldPalette{};  // 1792..1856
-    uint32_t envReservedTail[6]{};               // 1856..1880
+    WindFrame wind{};                            // 1856..1880
     // ---- SG 2D lightmaps (STATIC geometry, Engine/GI/lightmap.h):
     // atlas layers ride the bindless texture slots. lmLayerKind selects
     // the layout: 0 = the classic 9 RGBA16F stream layers, 1 = BC6H
@@ -1389,6 +1396,7 @@ static_assert(offsetof(FrameUniforms, envTileFarCount) == 1744, "far count HLSL 
 static_assert(offsetof(FrameUniforms, atmosphere) == 1760);
 static_assert(offsetof(FrameUniforms, airScale) == 1776);
 static_assert(offsetof(FrameUniforms, worldPalette) == 1792);
+static_assert(offsetof(FrameUniforms, wind) == 1856);
 static_assert(offsetof(FrameUniforms, envTileReserved) == 1748,
               "envTileReserved offset: HLSL mirror");
 // SG 2D lightmap tail (append-only; see the block above envZoneReserved).
@@ -5538,6 +5546,8 @@ class WorldRenderer : public IRenderer {
     // probe-ambient in-scatter + HG sun scatter. Off by default (opt-in;
     // zero density/intensity is a copy-through). Quality preset drives
     // march steps (full-res composite; hand edits flip to Custom). ----
+    WindFrame m_surfaceWind{};
+    smvk::Holder<smvk::TextureHandle> m_windTexture;
     WeatherFrame m_cloudLayers{};
     smvk::Holder<smvk::TextureHandle> m_cloudCoverage, m_cloudShape;
     bool m_volumetricEnabled = false;
