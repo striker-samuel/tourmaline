@@ -593,6 +593,7 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     clock.hour = run.timeOfDay.value_or(12.f);
     clock.playing = run.daySeconds.has_value();
     clock.daySeconds = run.daySeconds.value_or(1200.f);
+    m_clockLighting = daynight::Evaluate(clock, m_giBlendAlpha);
     m_camFovDegOverride = run.camFovDeg;
     // Resolve the transparent submit mode ONCE here (RecordMain runs after the
     // frame's producers, so it is too late to select the path for RenderFrame).
@@ -4259,8 +4260,11 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
     // then nearby rows. Even a clock scrub cannot enqueue the whole field.
     uint32_t retargets = 0;
     if (m_solarProbes && (!loads || priming)) {
+        auto pending = [&](const ResidentCubemap& r) {
+            return rows[r.row].solar && !r.failed && (r.keys.a != solar.a || r.keys.b != solar.b);
+        };
         auto update = [&](ResidentCubemap& r) {
-            if (!rows[r.row].solar || r.failed || (r.keys.a == solar.a && r.keys.b == solar.b))
+            if (!pending(r))
                 return;
             const auto keyStart = trace ? Clock::now() : start;
             if (!RetargetCubemap(r, solar, !priming)) {
@@ -4271,12 +4275,26 @@ void WorldRenderer::UpdateCubemapStreaming(const glm::vec3& eye) {
                 loadedMs += DurationMs(Clock::now() - keyStart).count();
             ++retargets;
         };
+        // A long route can have many pins. At a solar boundary service
+        // the nearest ones first, before their interpolation weight grows.
+        ResidentCubemap* nearest = nullptr;
+        float nearestDistance = std::numeric_limits<float>::max();
         for (auto& r : resident) {
-            if (rows[r.row].pinned)
+            if (!rows[r.row].pinned || !pending(r))
+                continue;
+            if (priming) {
                 update(r);
-            if (retargets && !priming)
-                break;
+                continue;
+            }
+            const auto delta = rows[r.row].position - eye;
+            const float distance = glm::dot(delta, delta);
+            if (distance < nearestDistance) {
+                nearest = &r;
+                nearestDistance = distance;
+            }
         }
+        if (nearest)
+            update(*nearest);
         if (!retargets && m_stagedCubemap) {
             auto staged = std::find_if(resident.begin(), resident.end(), [&](const auto& r) {
                 return r.row == m_stagedCubemap->row;
@@ -18090,8 +18108,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     auto& clock = m_settings.TimeOfDay();
     daynight::Advance(clock, m_renderTiming.shaderDeltaSeconds);
     const bool bakingSun = m_ddgiSolarBake && (!m_ddgiBakeAutoStarted || m_ddgiBakeEnabled);
-    const auto lighting =
-        bakingSun ? gi::BakeSun(m_ddgiSolarBake->key) : daynight::Evaluate(clock, m_giBlendAlpha);
+    const auto lighting = !m_headlessPins.probeSweep.empty() ? gi::BakeSun(m_probeSweepKey)
+                          : bakingSun ? gi::BakeSun(m_ddgiSolarBake->key)
+                                      : daynight::Evaluate(clock, m_giBlendAlpha);
     if (lighting.active != m_clockLighting.active ||
         (lighting.active &&
          (std::abs(lighting.daylight - m_clockLighting.daylight) > .3f ||
@@ -18150,7 +18169,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             frameEnv.fogMode = 1; // exp2 analytic fallback
     }
     // Publish the same resident set to the frame fallback, tile cull and light buffer.
-    UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
+    UpdateCubemapStreaming(m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_));
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
     const auto hitchUniforms = hitchTick();
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
@@ -22337,12 +22356,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_probePremix.Ensure(
                 *m_context, *m_rendergraph, smvk::probepremix::kDefaultBlendSize, captureMips) &&
             ProbeEntryCount() > 0) {
-            m_probePremix.AppendPasses(*m_rendergraph,
-                                       fpLightsAddress,
-                                       fpLightCount,
-                                       ProbeEntryCount(),
-                                       m_cameraPositioner.cameraPosition_,
-                                       m_cubemapSampler);
+            m_probePremix.AppendPasses(
+                *m_rendergraph,
+                fpLightsAddress,
+                fpLightCount,
+                ProbeEntryCount(),
+                m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_),
+                m_cubemapSampler,
+                m_reflectionProbeFocus.has_value());
         }
     }
 

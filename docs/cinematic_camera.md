@@ -25,7 +25,8 @@ cut. Other scenes retain the viewer's J decal action.
 
 The long course requires a GPU to build. The generator first packages
 the static world and uses `Benchmark` with `TOURMALINE_PROBE_SWEEP` set
-to a capture plan. It renders six 90-degree views at each of 23 locations.
+to a capture plan. It renders six 90-degree views at each of 23 locations
+for every key in the engine's adaptive solar schedule.
 The normal terrain, material, water, sky, shadows and GPU mesh placement
 passes run with their runtime visibility and streaming limits. The snow
 balls and airborne flakes are absent. Cloud and wave time stays fixed.
@@ -33,10 +34,26 @@ Motion blur, depth of field and screen-space reflections are disabled.
 
 The capture pass reads linear HDR radiance before exposure, bloom and
 tone mapping. The generator averages each 512×512 face down to 128×128
-and writes the six faces in Vulkan order. Cook reads the resulting
-`.cubemanifest.radiance` beside the bound manifest, prefilters eight GGX
-levels and bakes a single daylight endpoint. Pak checks the source hash
-and embeds the manifest and KTX2s. Each probe has a 620 m influence radius.
+and writes the six faces in Vulkan order. The `RCF2` stream stores probes
+in route order, with all lighting keys for one probe together. Cook reads
+`.cubemanifest.radiance` beside the bound manifest and prefilters eight GGX
+levels per key. Pak checks the source hash and embeds the manifest and KTX2s.
+
+`gi::BakeSun` provides the authored view with the clock off, shared night
+and horizon keys, separate morning and evening captures at 3°, 12° and
+32°, and a shared noon capture at 75°. The player starts at 05:57 and advances a
+24-hour day in 280 seconds. Press **Ctrl+T** to see the clock, elevation,
+active pair and interpolation percentage. The renderer streams neighboring
+keys and interpolates linear radiance with `gi::SolarPair`.
+
+The chrome ball supplies the point of interest for the shared specular
+cubemap. Each probe has a 130 m core and fades smoothly to zero at 650 m.
+The GPU normalizes the contributions and blends the parallax box with the
+same weights. Camera cuts leave that focus in place. Other reflective
+objects share this approximation, so it is most accurate near the ball.
+Passing `std::nullopt` to `WorldRenderer::SetReflectionProbeFocus` restores
+camera selection and the default indoor priority rule.
+
 Rebuild after changing terrain, static geometry, placement or lighting.
 The probes reflect the static world at capture time. Moving bodies and
 later tracks can only appear through live reflections.

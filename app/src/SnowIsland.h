@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,10 @@ class SnowIsland final : public tour::IAppElement {
         return "SnowIsland";
     }
     void onRender(tour::ElementFrame&) override {}
+    void onDetach() override {
+        if (reflectionSubject_)
+            renderer_.SetReflectionProbeFocus(std::nullopt);
+    }
     bool TogglePanorama() {
         if (!descent_)
             return false;
@@ -160,6 +165,8 @@ class SnowIsland final : public tour::IAppElement {
         }
         tour::recalculateGlobalTransforms(scene);
         renderer_.SetTerrainDetailFocus(run.subjects[1].center, bumps_.heightCm);
+        if (reflectionSubject_)
+            renderer_.SetReflectionProbeFocus(run.subjects[*reflectionSubject_].center);
         const auto frame = run.Frame(steps * SnowRun::Step, aspect_, ground);
         renderer_.CameraPositioner().lookAt(
             frame.eye, frame.target, tour::ResolveLookAtUp(frame.eye, frame.target));
@@ -347,6 +354,8 @@ class SnowIsland final : public tour::IAppElement {
             descent_ = std::make_unique<MountainDescent>(descentConfig_);
         const auto size = descent_ ? descent_->group.size() : SnowRun::Balls.size();
         for (size_t i = 0; i < size; ++i) {
+            if (descent_ && descentConfig_["balls"][i].value("finish", "") == "Chrome")
+                reflectionSubject_ = i;
             const auto spawn = glm::vec3(center_) + glm::vec3(4.f * float(i) - 4, 5, 12);
             const auto it =
                 std::find_if(world.drawItems.begin(), world.drawItems.end(), [&](const auto& item) {
@@ -410,6 +419,7 @@ class SnowIsland final : public tour::IAppElement {
     tour::StampPalette::Id drift_{}, groove_{}, roller_{}, pill_{};
     const tour::SurfaceBumps& bumps_;
     const nlohmann::json& descentConfig_;
+    std::optional<size_t> reflectionSubject_;
     std::unique_ptr<MountainDescent> descent_;
     std::vector<tour::SurfaceCompression*> slopeTiles_;
     float aspect_ = 16.f / 9.f;

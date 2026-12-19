@@ -431,9 +431,23 @@ def probe_face(image, side):
     return pixels.astype("<f4")
 
 
+def write_probe_stream(root, poses, side, keys):
+    """Match Cook's RCF2 order and publish only after all faces validate."""
+    import struct
+
+    with (root / "capture").open("wb") as stream:
+        stream.write(struct.pack("<4sIII", b"RCF2", side, len(poses), keys))
+        for i, pose in enumerate(poses):
+            stream.write(struct.pack("<4f", *pose, 650.))
+            for key in range(keys):
+                for face in range(6):
+                    index = (i*keys + key)*6 + face
+                    image = np.fromfile(root / f"{index}.rgba32f", dtype="<f4")
+                    stream.write(probe_face(image, side).tobytes())
+
+
 def capture_probes(out, bins, terrain, zones, run, static_scene):
     """Render the static map, including GPU placement, before cooking moving actors."""
-    import struct
     import tempfile
     import uuid
 
@@ -464,7 +478,10 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         run("Cook", content, "--tour", env_tour, "--lods", "off", "--lightmap", "off")
         run("Pak", content, "--tour", env_tour, "--terrain", terrain, "--out-pak", pak)
         plan = root / "sweep.json"
-        plan.write_text(json.dumps(dict(positions=poses, bumpsCm=zones["snowBumpsCm"])), encoding="utf-8")
+        # The host validates this count and supplies the shared adaptive BakeSun keys.
+        keys = 10
+        plan.write_text(json.dumps(dict(positions=poses, keyCount=keys,
+                                        bumpsCm=zones["snowBumpsCm"])), encoding="utf-8")
         env = {k:v for k,v in os.environ.items() if not k.startswith("TOURMALINE_")}
         settings = dict(PROBE_SWEEP=plan, BISTRO_TERRAIN=1, BISTRO_TERRAIN_ZONES=out/"zones.json",
                         TERRAIN_WATER=29, TERRAIN_HFSHADOW="full", DDGI=0, AA="off",
@@ -472,7 +489,7 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         env.update({"TOURMALINE_"+key: str(value) for key,value in settings.items()})
         exe = bins.resolve() / ("Benchmark.exe" if os.name == "nt" else "Benchmark")
         # ProbeSweep holds the first view for 48 ticks, then 12 per remaining face.
-        frames = len(poses) * (48 + 5*12) + 32
+        frames = len(poses) * (48 + (6*keys-1)*12) + 32
         subprocess.run([exe, "--pak", pak, "--bench", str(frames), "--disable_control",
                         "--present", "immediate", "--without", "motion,ssr,dof"],
                        cwd=bins, env=env, check=True)
@@ -483,13 +500,7 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         manifest = f"gi/cubemaps/{base}.cubemanifest"
         asset = content / (manifest + ".radiance")
         asset.parent.mkdir(exist_ok=True, parents=True)
-        with (root/"capture").open("wb") as stream:
-            stream.write(struct.pack("<4sII", b"RCF1", n, len(poses)))
-            for i, pose in enumerate(poses):
-                stream.write(struct.pack("<4f", *pose, 620.))
-                for face in range(6):
-                    image = np.fromfile(root / f"{6*i+face}.rgba32f", dtype="<f4")
-                    stream.write(probe_face(image, n).tobytes())
+        write_probe_stream(root, poses, n, keys)
         (root/"capture").replace(asset)
         return manifest
 
@@ -527,7 +538,8 @@ def build(args):
     if descent:
         manifest = capture_probes(out, args.bin, out / "terrain", zones, run, lines)
         lines.append(f'giAsset -kind captures -source "{manifest}";')
-        capture_flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off"]
+        capture_flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off",
+                         "--cubemap-solar", "on"]
 
     # Add the moving cast only after all stationary geometry has been rendered.
     balls = descent["balls"] if descent else [dict(finish="SnowBall")] * 3
@@ -557,6 +569,7 @@ def play(args):
                TOURMALINE_CAM_POS="-874,3270,-106", TOURMALINE_CAM_FWD="-.06,-.45,-.89")
     zones = json.loads((out / "zones.json").read_text(encoding="utf-8"))
     if "descent" in zones:
+        env.update(TOURMALINE_TIME_OF_DAY="5.95", TOURMALINE_DAY_SECONDS="280")
         x, y, z = zones["descent"]["origin"]
         env["TOURMALINE_CAM_POS"] = f"{x},{y+10},{z+10}"
     subprocess.run([app, "--pak", out / "SnowIsland.pak", "--lean"], cwd=app.parent,

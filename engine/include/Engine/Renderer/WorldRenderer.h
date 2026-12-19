@@ -1998,6 +1998,11 @@ class WorldRenderer : public IRenderer {
     // Call after the world is attached. The world owns the result until
     // SurfaceCompression::Id is unregistered or the world is destroyed.
     SurfaceCompression* CreateSurfaceCompression(const SurfaceCompressionDesc& desc);
+    // Follow a reflective subject independently of cinematic camera cuts.
+    // Passing nullopt restores camera-centered room priority.
+    void SetReflectionProbeFocus(std::optional<glm::vec3> position) {
+        m_reflectionProbeFocus = position;
+    }
     void SetTerrainDetailFocus(std::optional<glm::vec3> position, uint8_t bumpHeightCm = 0) {
         m_terrainGeometry.deformationFocus.reset();
         if (position)
@@ -2149,6 +2154,9 @@ class WorldRenderer : public IRenderer {
     // pending frame.
     void PollCaptureReadback();
     // Offline probes use a linear float target before bloom, exposure and display mapping.
+    void SetProbeSweepKey(uint8_t key) {
+        m_probeSweepKey = key;
+    }
     void QueueRadianceCapture(std::string path) {
         if (path.empty() || m_captureQueued || m_captureReadbackPending ||
             m_snapshotSequence.Enabled())
@@ -4081,6 +4089,8 @@ class WorldRenderer : public IRenderer {
     // A/B comparison path (TOURMALINE_PROBE_PREMIX=0|1; the material
     // falls back to it whenever the pre-mix is off or the selection is
     // empty - the fallback is the zero-regression contract).
+    uint8_t m_probeSweepKey = 0;
+    std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
     // ---- JHFAA-style shading-normal validity correction ----------------

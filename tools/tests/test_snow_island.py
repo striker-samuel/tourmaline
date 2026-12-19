@@ -44,6 +44,25 @@ class SnowIslandTests(unittest.TestCase):
             for name in ("offset", "endOffset"):
                 self.assertGreater(np.linalg.norm(wide[name]), 2 * np.linalg.norm(shot[name]))
 
+    def test_solar_stream_order(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            poses = [(0., 1., 2.), (3., 4., 5.)]
+            for i in range(120):
+                np.full((4, 4, 4), i+1, dtype="<f4").tofile(root / f"{i}.rgba32f")
+            island.write_probe_stream(root, poses, 1, 10)
+            with (root / "capture").open("rb") as stream:
+                self.assertEqual(struct.unpack("<4sIII", stream.read(16)), (b"RCF2", 1, 2, 10))
+                for i, pose in enumerate(poses):
+                    self.assertEqual(struct.unpack("<4f", stream.read(16)), (*pose, 650.))
+                    faces = np.fromfile(stream, "<f4", count=10*6*4).reshape(10, 6, 4)
+                    for key in range(10):
+                        start = 1 + 60*i + 6*key
+                        np.testing.assert_array_equal(faces[key, :, 0], np.arange(start, start+6))
+                self.assertEqual(stream.read(1), b"")
+
     def test_linear_face_orientation_and_filter(self):
         image = np.zeros((8, 8, 4), dtype="<f4")
         image[1, 0, 0] = 16000

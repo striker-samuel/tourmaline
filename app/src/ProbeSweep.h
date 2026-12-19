@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Engine/App/Element.h>
+#include <Engine/GI/solar_probe.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Renderer/cubemap.h>
 #include <filesystem>
@@ -26,6 +27,9 @@ class ProbeSweep final : public tour::IAppElement {
         }
         if (positions_.empty() || positions_.size() > 64)
             throw std::invalid_argument("invalid probe sweep size");
+        keys_ = plan.value("keyCount", 1u);
+        if (keys_ != 1 && keys_ != tour::gi::SolarKeyCount)
+            throw std::invalid_argument("probe sweep must cover the complete solar schedule");
         bumps_ = plan.value("bumpsCm", uint8_t(0));
     }
     const char* ElementName() const override {
@@ -33,9 +37,10 @@ class ProbeSweep final : public tour::IAppElement {
     }
     void onRender(tour::ElementFrame&) override {}
     void onUpdate(float) override {
-        if (face_ >= positions_.size() * 6)
+        if (face_ >= positions_.size() * keys_ * 6)
             return;
-        const auto center = positions_[face_ / 6];
+        const auto center = positions_[face_ / (6 * keys_)];
+        renderer_.SetProbeSweepKey(uint8_t(face_ / 6 % keys_));
         const auto face = smvk::CubemapFace(face_ % 6);
         auto direction = [face](float v) {
             const auto d = smvk::FaceUvToDirection(face, .5f, v);
@@ -49,7 +54,7 @@ class ProbeSweep final : public tour::IAppElement {
             renderer_.NotifyCameraCut();
         // Let terrain pages, GPU placement tiles and view histories settle
         // after teleporting. Subsequent faces keep the same streaming origin.
-        if (++tick_ == (face_ % 6 == 0 ? 48u : 12u)) {
+        if (++tick_ == (face_ % (6 * keys_) == 0 ? 48u : 12u)) {
             const auto file = folder_ / (std::to_string(face_) + ".rgba32f");
             if (std::filesystem::exists(file))
                 throw std::runtime_error("probe sweep requires fresh face paths");
@@ -63,7 +68,7 @@ class ProbeSweep final : public tour::IAppElement {
     tour::WorldRenderer& renderer_;
     std::filesystem::path folder_;
     std::vector<glm::vec3> positions_;
-    uint32_t face_ = 0, tick_ = 0;
+    uint32_t face_ = 0, tick_ = 0, keys_ = 1;
     uint8_t bumps_ = 0;
 };
 } // namespace app

@@ -2502,6 +2502,17 @@ void WorldRenderer::DrawHudOverlay() {
     } else {
         ImGui::TextDisabled("GPU mem n/a");
     }
+    if (m_clockLighting.active && m_solarProbes && m_settings.TimeOfDay().blendProbes) {
+        const auto pair = CurrentSolarPair();
+        const int minutes = int(m_settings.TimeOfDay().hour * 60.f) % 1440;
+        ImGui::Text("%02d:%02d  Sun %+.1f deg  Probes %u > %u  %.0f%%",
+                    minutes / 60,
+                    minutes % 60,
+                    m_clockLighting.sun.elevation,
+                    unsigned(pair.a),
+                    unsigned(pair.b),
+                    100.f * pair.weight);
+    }
     // Camera pose (same sources as the Stats tab camera rows).
     {
         const glm::vec3& p = m_cameraPositioner.cameraPosition_;

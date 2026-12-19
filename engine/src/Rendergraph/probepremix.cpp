@@ -289,7 +289,8 @@ bool ProbePremix::AppendPasses(RenderGraph& rg,
                                uint32_t lightCount,
                                uint32_t probeCount,
                                const glm::vec3& poi,
-                               uint32_t samplerIndex) {
+                               uint32_t samplerIndex,
+                               bool smoothBlend) {
     if (!valid || probeCount == 0)
         return false;
 
@@ -305,6 +306,7 @@ bool ProbePremix::AppendPasses(RenderGraph& rg,
         push.poiX = poi.x;
         push.poiY = poi.y;
         push.poiZ = poi.z;
+        push.smoothBlend = smoothBlend;
         push.lightCount = lightCount;
         push.probeCount = probeCount;
         RenderPass& pass = rg.AddComputePass("ProbePremixWeights");

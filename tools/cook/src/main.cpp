@@ -2945,20 +2945,22 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // uniform --cubemap-grid lattice (see cubemap_placement.h).
     std::vector<glm::vec3> positions;
     std::vector<glm::vec2> radii; // parallel to positions: x = influence, y = fade
-    // RCF1 holds the face width and count, followed by float4 (position,
-    // radius) and six linear RGBA32F images in Vulkan order per probe.
+    // RCF2 holds width, probe count and key count. Each float4 (position,
+    // support radius) precedes key-major, Vulkan-order linear RGBA32F faces.
     // These are rendered by the game host, including streamed geometry.
     const auto& binding = cluster.m_hierarchy.giCapturesSource;
     const auto rendered = binding.empty()
                               ? std::vector<uint8_t>{}
                               : ReadLooseBakeFile(args.contentDir, binding + ".radiance");
     const size_t faceBytes = size_t(args.cubemapSize) * args.cubemapSize * 16;
-    const size_t stride = sizeof(glm::vec4) + 6 * faceBytes;
+    uint32_t header[4]{};
+    size_t stride = 0;
     if (!rendered.empty()) {
-        uint32_t header[3]{};
         if (rendered.size() >= sizeof(header))
             std::memcpy(header, rendered.data(), sizeof(header));
-        if (std::memcmp(header, "RCF1", 4) || header[1] != args.cubemapSize || !header[2] ||
+        stride = sizeof(glm::vec4) + 6 * faceBytes * header[3];
+        if ((header[3] != 1 && header[3] != tour::gi::SolarKeyCount) ||
+            std::memcmp(header, "RCF2", 4) || header[1] != args.cubemapSize || !header[2] ||
             header[2] > smvk::kForwardPlusMaxProbes ||
             rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty() ||
             !args.cubemapExtraPos.empty() || !cluster.m_hierarchy.tables.cubemaps.empty()) {
@@ -2974,9 +2976,10 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                 return false;
             }
             positions.emplace_back(p);
-            radii.emplace_back(p.w, p.w * .5f);
+            radii.emplace_back(p.w * .2f, p.w * .8f);
         }
-        tool::err() << "[CUBE] rendered HDR probes=" << positions.size() << std::endl;
+        tool::err() << "[CUBE] rendered HDR probes=" << positions.size() << " keys=" << header[3]
+                    << std::endl;
     }
     for (const std::string& spec : args.cubemapPos) {
         glm::vec3 p{};
@@ -3363,8 +3366,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.diffuseOnly; }));
     const int keyCount =
         cfgHash.solarCapture ? tour::gi::SolarKeyCount : (cfgHash.nightCapture ? 2 : 1);
-    if (!rendered.empty() && (keyCount != 1 || diffuseOnly)) {
-        tool::err() << "[CUBE] rendered sweeps require one full daylight endpoint" << std::endl;
+    if (!rendered.empty() && (uint32_t(keyCount) != header[3] || diffuseOnly)) {
+        tool::err() << "[CUBE] rendered sweep keys must match the full cubemap bake" << std::endl;
         return false;
     }
     std::vector<std::vector<tour::gi::DiffuseSH9>> diffuse(positions.size());
@@ -3449,8 +3452,9 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         if (!rendered.empty()) {
             // The offline mesh-only BVH cannot tell us the distance to
             // a rendered mountainside. Use the authored outdoor bounds.
-            fitMin = origin - glm::vec3(radii[cap].x);
-            fitMax = origin + glm::vec3(radii[cap].x);
+            const glm::vec3 extent(radii[cap].x + radii[cap].y);
+            fitMin = origin - extent;
+            fitMax = origin + extent;
         } else {
             constexpr uint32_t kFitGrid = 16;
             constexpr float kFitReach = 60.0f;
@@ -3641,8 +3645,9 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
             for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
                 if (!rendered.empty()) {
                     std::memcpy(faces[f].data(),
-                                rendered.data() + 12 + cap * stride + sizeof(glm::vec4) +
-                                    f * faceBytes,
+                                rendered.data() + sizeof(header) + cap * stride +
+                                    sizeof(glm::vec4) +
+                                    (endpoint * smvk::kCubemapFaceCount + f) * faceBytes,
                                 faceBytes);
                     for (float v : faces[f])
                         if (!(v >= 0 && v <= 65504.f)) {
