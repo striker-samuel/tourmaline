@@ -327,7 +327,8 @@ namespace {
 void PrintUsage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Editor")
               << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--procedural <graph.procedural>] [--content-dir <dir>] [--strict]\n"
+                 " [--procedural <graph.procedural>] [--terrain-preview <terrain-dir>]"
+                 " [--terrain-view <x,z,distance,yaw,pitch>] [--content-dir <dir>] [--strict]\n"
               << "  --project is REQUIRED: the editor never picks a project\n"
               << "  itself — EditorLauncher.exe owns selection (recents +\n"
               << "  New/Browse) and spawns this exe with --project.\n"
@@ -401,6 +402,8 @@ int main(int argc, const char* argv[]) {
     std::string contentDir;
     const char* scenePath = nullptr;
     const char* proceduralPath = nullptr;
+    std::string terrainPreview;
+    std::optional<std::array<float, 5>> terrainView;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
     bool strict = false;
@@ -416,6 +419,19 @@ int main(int argc, const char* argv[]) {
             scenePath = a + 8;
         } else if (std::strcmp(a, "--procedural") == 0 && i + 1 < argc) {
             proceduralPath = argv[++i];
+        } else if (std::strcmp(a, "--terrain-preview") == 0 && i + 1 < argc) {
+            terrainPreview = argv[++i];
+        } else if (std::strcmp(a, "--terrain-view") == 0 && i + 1 < argc) {
+            auto& v = terrainView.emplace();
+            char extra;
+            if (std::sscanf(
+                    argv[++i], "%f,%f,%f,%f,%f%c", &v[0], &v[1], &v[2], &v[3], &v[4], &extra) !=
+                    5 ||
+                !std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); }) ||
+                v[2] < .1f || v[2] > 50000 || std::abs(v[4]) >= 90) {
+                std::cerr << "Expected x,z,distance,yaw,pitch in metres and degrees.\n";
+                return EXIT_FAILURE;
+            }
         } else if (std::strcmp(a, "--project") == 0 && i + 1 < argc) {
             projectDir = argv[++i];
         } else if (std::strncmp(a, "--project=", 10) == 0) {
@@ -505,6 +521,12 @@ int main(int argc, const char* argv[]) {
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);
+    if (terrainView && terrainPreview.empty()) {
+        std::cerr << "--terrain-view needs --terrain-preview\n";
+        return EXIT_FAILURE;
+    }
+    if (!terrainPreview.empty())
+        app.SetTerrainPreview(terrainPreview, terrainView);
     if (proceduralPath)
         app.OpenProcedural(proceduralPath);
     if (scenePath) {

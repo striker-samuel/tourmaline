@@ -2684,7 +2684,15 @@ void EditorApp::LaunchWysiwyg() {
     tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
     cfg.ui = false;
     m_wysiwyg = tour::MakeProcess<tour::WorldRenderer>(*this);
+    if (!m_previewTerrain.empty() && !m_world->terrainSource.hasTerrain)
+        AttachPreviewTerrain();
+    if (m_world->terrainSource.hasTerrain)
+        cfg.terrain = true;
     m_wysiwyg->Configure(cfg, m_runConfig);
+    if (m_world->terrainSource.hasTerrain) {
+        m_wysiwyg->SetTerrainEcotopes(true);
+        m_wysiwyg->SetTerrainSnowLine(m_previewSnowLine);
+    }
     // Build the same axis/ring/marker geometry as the legacy editor
     // path, but draw it in the live renderer's HDR/depth pass. The
     // editor still owns gizmo picking, dragging and undo.
@@ -2793,7 +2801,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     const int liveVp = LiveViewViewport();
     const bool wantLive = liveVp >= 0 && m_world && (!m_uiMode || m_dockViewportVisible);
     if (wantLive &&
-        (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost()))
+        (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost() ||
+         (!m_previewTerrain.empty() && !m_world->terrainSource.hasTerrain)))
         LaunchWysiwyg();
     if (m_wysiwygGiReloadPending && !m_bakeRunning && m_wysiwyg) {
         // Bake completion: HOT-SWAP the GI volumes in the RUNNING

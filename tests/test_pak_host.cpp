@@ -256,6 +256,80 @@ void TestProceduralGraphs() {
         excess.topology.links.emplace(10 + i, tour::Link{10 + i, 2, 10 + i, "out", "source"});
     }
     Check(rejects(excess), "procedural.layer-budget");
+    auto surface = Graph::Load(presets / "island_surface.procedural");
+    auto beach = Graph::Load(presets / "beach_stones.procedural");
+    const auto beachData = beach.Write();
+    Check(Graph::Read(beachData).Write() == beachData, "procedural.mesh-roundtrip");
+    auto layers = Program::Compile(surface);
+    auto stones = Program::Compile(beach);
+    Check(layers.MeshCount() == 1 && layers.FoamCount() == 1 && !layers.SpriteCount() &&
+              !layers.FieldCount() && layers.SetParameter("grassCover", .75f) &&
+              layers.SetParameter("foamWidth", 32),
+          "procedural.surface-knobs");
+    frame.Clear();
+    Check(frame.Append(layers, camera, motion, {}, tour::MapEcotopes::Heath) &&
+              frame.Append(stones, camera, motion, {}) && frame.surfaces.Valid() &&
+              frame.surfaces.meshCount == 2 && frame.surfaces.foamCount == 1 &&
+              frame.surfaces.foam[0].shape.x == 32 && frame.surfaces.foam[0].channels.w == 1 &&
+              frame.surfaces.meshes[0].layer.weights.x == .75f &&
+              frame.surfaces.meshes[0].layer.weights.y == 0 &&
+              frame.surfaces.meshes[1].geometry->vertices.size() == 24 &&
+              frame.surfaces.meshes[1].layer.channels.w == 4 && frame.spriteCount == 0 &&
+              frame.wind.Empty(),
+          "procedural.site-weights-not-camera-and-distinct-mesh-bindings");
+    Check(frame.surfaces.meshes[0].layer.CandidatesPerBatch() == 48 &&
+              frame.surfaces.meshes[1].layer.CandidatesPerBatch() == 1,
+          "procedural.sparse-mesh-prefix");
+    auto mask = frame.surfaces.meshes[1].layer;
+    mask.weights = {0, 0, 0, 0};
+    Check(!mask.CandidatesPerBatch(), "procedural.no-candidates-at-zero");
+    mask.weights.w = 3.f;
+    Check(mask.CandidatesPerBatch() == 64, "procedural.maximum-64-sites");
+    auto animated = surface;
+    animated.Add(50, "Time");
+    animated.Add(51, "Sin");
+    animated.topology.links.erase(1);
+    animated.topology.links.erase(5);
+    animated.topology.links.emplace(50, tour::Link{50, 50, 51, "out", "radians"});
+    animated.topology.links.emplace(51, tour::Link{51, 51, 3, "out", "density"});
+    animated.topology.links.emplace(52, tour::Link{52, 51, 8, "out", "opacity"});
+    const auto changing = Program::Compile(animated);
+    const auto off = changing.Evaluate({0});
+    const auto on = changing.Evaluate({1.57079633f});
+    Check(off.outputs[0].surface.CandidatesPerBatch() == 0 && off.outputs[1].surface.shape.w == 0 &&
+              on.outputs[0].surface.CandidatesPerBatch() == 64 &&
+              on.outputs[1].surface.shape.w > .99f,
+          "procedural.shared-animation-updates-surface-routes");
+
+    Check(frame.Append(stones, camera, motion, {}) && frame.Append(stones, camera, motion, {}) &&
+              !frame.Append(layers, camera, motion, {}) && frame.surfaces.foamCount == 1,
+          "procedural.surface-overflow-atomic");
+    frame.Clear();
+    Check(!frame.surfaces.meshCount && !frame.surfaces.foamCount, "procedural.surface-release");
+    auto broken = surface;
+    broken.topology.links.at(3).from = 7;
+    Check(rejects(broken), "procedural.contour-is-not-a-root");
+    broken = beach;
+    broken.attrs.at(3).mesh->indices[0] = 100;
+    Check(rejects(broken), "procedural.mesh-index");
+    broken = beach;
+    broken.attrs.at(3).mesh->indices.resize(99);
+    Check(rejects(broken), "procedural.mesh-budget");
+    broken = beach;
+    broken.attrs.at(3).mesh->indices[0] = broken.attrs.at(3).mesh->indices[1];
+    Check(rejects(broken), "procedural.invalid-triangle");
+    for (unsigned i = 0; i < Program::MaxFoam; ++i) {
+        surface.Add(20 + i, "FoamRibbon");
+        surface.topology.links.emplace(20 + i, tour::Link{20 + i, 7, 20 + i, "out", "source"});
+    }
+    Check(rejects(surface), "procedural.foam-budget");
+    auto surfaceMap = EcotopeFixture();
+    surfaceMap["assetPalettes"]["dry"]["procedurals"] = {"beach_stones.procedural"};
+    surfaceMap["procedurals"] = {"island_surface.procedural"};
+    auto resolved = tour::MapEcotopes::Read(surfaceMap, presets);
+    Check(resolved.meshCount == 2 && resolved.foamCount == 1 &&
+              resolved.procedurals.back().slot == tour::MapEcotopes::Heath,
+          "procedural.palette-and-global-surface");
     auto bad = graph;
     bad.topology.links.at(1).from = 3;
     Check(rejects(bad), "procedural.cycle");

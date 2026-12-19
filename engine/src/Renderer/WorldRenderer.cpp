@@ -19623,6 +19623,24 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  warmTerrain ? &m_settings.warmup_.viewProjection : nullptr,
                                  m_settings.Water());
     }
+    if (m_inlineOutput && terrainActive && m_frameCounter == 30) {
+        const auto& g = m_terrainGeometry;
+        uint32_t candidates = 0;
+        for (uint32_t i = 0; i < g.meshCount; ++i)
+            candidates += (g.grassCount / 64) * g.meshDraws[i].candidatesPerBatch;
+        std::fprintf(stderr,
+                     "[Procedurals] Lit eye %.2f %.2f %.2f, %u patches, %u mesh streams, %u "
+                     "candidates, %u foam streams, sun %.1f lux, exposure %.7f\n",
+                     frameData.cameraPos.x,
+                     frameData.cameraPos.y,
+                     frameData.cameraPos.z,
+                     g.count,
+                     g.meshCount,
+                     candidates,
+                     g.foamCount,
+                     frameData.env.sunColor.w,
+                     frameData.exposure);
+    }
     const bool terrainCoverage = m_terrainGeometry.HasGround() || m_terrainGeometry.ocean ||
                                  !m_terrainGeometry.wetBlocks.empty() ||
                                  m_terrainGeometry.riverCount;

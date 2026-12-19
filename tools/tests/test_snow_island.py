@@ -37,6 +37,13 @@ class SnowIslandTests(unittest.TestCase):
             island.stage_procedurals(zones, out)
             self.assertEqual({p.name for p in out.glob("*.procedural")},
                              set(graphs + zones["procedurals"]))
+            surface = json.loads((out / "island_surface.procedural").read_text())
+            self.assertTrue({"TerrainScatter", "GpuMeshInstances", "Shoreline", "FoamRibbon"}
+                            <= {node["type"] for node in surface["nodes"]})
+            stones = json.loads((out / "beach_stones.procedural").read_text())
+            mesh = next(node["mesh"] for node in stones["nodes"] if node["type"] == "GpuMeshInstances")
+            self.assertEqual(len(mesh["indices"]) % 3, 0)
+            self.assertLess(max(mesh["indices"]), len(mesh["positions"]))
             snow = out / "alpine.procedural"
             nodes = json.loads(snow.read_text())["nodes"]
             self.assertEqual(sum(n["type"] == "GpuSprites" for n in nodes), 2)

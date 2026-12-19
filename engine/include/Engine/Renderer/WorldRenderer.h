@@ -2001,6 +2001,17 @@ class WorldRenderer : public IRenderer {
         m_headlessPins.atmosphere.Apply(profile);
         m_settings.Atmosphere() = profile.Sanitized();
     }
+    // Select the painted terrain layout before attaching the renderer.
+    void SetTerrainEcotopes(bool enabled) {
+        m_terrain.ecotopes = enabled;
+    }
+    // A snapshot is consumed by the next terrain preparation. An empty set
+    // disables the surface streams. Clearing the override restores map defaults.
+    void SetProceduralSurfaces(std::optional<ProceduralSurfaces> layers) {
+        if (layers && !layers->Valid())
+            throw std::invalid_argument("invalid procedural surface streams");
+        m_terrain.surfaces = std::move(layers);
+    }
     void SetTerrainSnowLine(float metres) {
         m_terrain.snowLine = std::max(0.f, metres);
     }

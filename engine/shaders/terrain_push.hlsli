@@ -42,11 +42,23 @@ struct TerrainPushBlock
     uint waterModel;
     GPU_PTR_READ(RiverSegments) rivers;
 #else
+#ifdef TERRAIN_GRASS
+    uint64_t surfaceAddress;
+#else
     uint firstVisible;
     uint reserved;
+#endif
     GPU_PTR_READ(TerrainGrassBatches) grass;
 #endif
+#ifdef TERRAIN_WATER
+    uint64_t surfaceAddress;
+    uint2 unusedSurface;
+#elif defined(TERRAIN_GRASS)
+    uint candidatesPerBatch;
+    uint3 unusedSurface;
+#else
     uint4 reliefSlots;
+#endif
     uint2 reliefSettings; // x = terrain detail mode, y = asuint(snow line in metres)
     uint64_t deformationAddress; // optional per-flight terrain displacement table
     GPU_PTR_READ(FrameUniforms) frameUniforms;

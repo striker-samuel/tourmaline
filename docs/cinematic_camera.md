@@ -87,7 +87,7 @@ windblown snow to the cliff and reduces building density on the dunes.
 ```json
 {
   "version": 2,
-  "procedurals": ["rolling_wake.procedural"],
+  "procedurals": ["rolling_wake.procedural", "island_surface.procedural", "beach_stones.procedural"],
   "ecotopes": {
     "cliff": {"mask":"snow", "assets":"powder", "placementDensity":0},
     "dune": {"mask":"heath", "assets":"strand", "placementDensity":0.32}
@@ -117,7 +117,9 @@ largest active body. Both paths avoid per-flake terrain queries.
 The generator stages the [procedural graphs](procedural_graphs.md) beside
 `zones.json`. Replace inline `particles.snow` with the palette references
 above when regenerating an older local course. The world-level motion graph
-keeps bending grass after the cliff emitters fade out.
+keeps bending grass after the cliff emitters fade out. The island surface
+graph scatters meadow grass and draws contact foam. Beach stones use the
+same mesh renderer with a small embedded triangle mesh.
 
 Lowland material entries use the existing packed world palette values
 for ground, grass, water, shallows and simulation. The palette overrides

@@ -7,7 +7,28 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_grain.hlsli"
-#include "world_palette.hlsli"
+#include "procedural_surface.hlsli"
+
+// Sample the same resident paint grid as the water material. Adjacent
+// segments evaluate identical weights at a shared crossing.
+float4 ShorePaint(float2 uv)
+{
+    uint n = pcT.blocksPerAxis;
+    float2 grid = saturate(uv) * n;
+    uint2 cell = min(uint2(grid),n-1u);
+    TerrainPatch patch = pcT.patches.Get().items[cell.y*n+cell.x];
+    uint row = patch.grid & 255u;
+    float2 coord = (grid-cell)*(row-1u);
+    uint2 ij = min(uint2(coord),row-2u);
+    uint i = ij.y*row+ij.x;
+    float2 t = coord-ij;
+    uint4 shift = uint4(0,8,16,24);
+    float4 a = (patch.samples.Get().data[i].y >> shift) & 255u;
+    float4 b = (patch.samples.Get().data[i+1u].y >> shift) & 255u;
+    float4 c = (patch.samples.Get().data[i+row].y >> shift) & 255u;
+    float4 d = (patch.samples.Get().data[i+row+1u].y >> shift) & 255u;
+    return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y)/255.f;
+}
 
 struct WaterOut {
     float4 pos : SV_Position;
@@ -56,11 +77,15 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
         float2 outward = -slope * rsqrt(max(dot(slope,slope),1e-14f));
         // Shared crossings have identical width and direction. Keep the
         // waterline at 1/9 of each strip even as its width changes.
-        float reach = 1.f + .74f * TerrainGrain(crossing, 0, 38.f, float2(.8f,.6f)).x;
-        xz = crossing + outward * (reach * lerp(-2.f, 16.f, float(corner.y)));
+        SurfaceLayer layer = vk::RawBufferLoad<SurfaceLayer>(pcT.surfaceAddress);
+        float weight = SurfaceWeight(layer,ShorePaint(uv),float3(crossing.x,y,crossing.y));
+        float reach = 1.f + layer.shape.y * TerrainGrain(crossing, 0, 38.f, float2(.8f,.6f)).x;
+        xz = crossing + outward * (reach * layer.shape.x * (float(corner.y) - 1.f/9.f));
         float distance = length(float3(crossing - eye, y - camera.y));
         float radius = (.5f * span - 2.f) * spacing;
         o.river = float4(crossing, corner.y, 1.f - smoothstep(.72f * radius, radius, distance));
+        o.river.w *= weight * layer.shape.w;
+        o.flow = float4(layer.tint.rgb,layer.shape.z);
         o.worldPos = float3(xz.x, y + .025f, xz.y);
         o.deep = o.shallows = 0;
         o.skyScale = 0;

@@ -23,6 +23,7 @@ struct ProceduralGraphEditor::State {
     bool dirty = false, focus = false, animate = true;
 
     bool live = true, useWorld = true, tracers = true;
+    int previewSlot = 4;
     std::optional<Program::Inputs> liveInputs;
     float distance = 10.f, bodyRadius = 1.f;
     unsigned generation = 1;
@@ -65,10 +66,10 @@ struct ProceduralGraphEditor::State {
         status.clear();
         Compile();
     }
-    void New(bool field) {
+    void New(const char* from, const char* to) {
         Graph g;
-        g.Add(1, field ? "BodyMotion" : "CameraBox");
-        g.Add(2, field ? "LocalWind" : "GpuSprites");
+        g.Add(1, from);
+        g.Add(2, to);
         g.attrs.at(2).x = 285;
         g.topology.links.emplace(1, tour::Link{1, 1, 2, "out", "source"});
         Reset(std::move(g), "");
@@ -147,6 +148,38 @@ struct ProceduralGraphEditor::State {
             }
             auto& attr = graph.attrs.at(id);
             ImGui::PushID(int(id));
+            if (spec.op == Graph::Op::GpuMeshInstances) {
+                if (!attr.mesh) {
+                    ImGui::TextUnformatted("Wind-responsive tuft");
+                    if (ImGui::Button("Use detail mesh")) {
+                        attr.mesh = Graph::MeshData{{{-.32f, -.04f, -.22f},
+                                                     {.32f, -.04f, -.22f},
+                                                     {0, -.04f, .36f},
+                                                     {0, .28f, 0}},
+                                                    {0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0}};
+                        Change();
+                    }
+                } else if (ImGui::Button("Use grass tuft")) {
+                    attr.mesh.reset();
+                    Change();
+                } else if (ImGui::TreeNode("Mesh vertices")) {
+                    int j = 0;
+                    for (auto& xyz : attr.mesh->positions) {
+                        ImGui::PushID(j++);
+                        ImGui::SetNextItemWidth(-1);
+                        if (ImGui::DragFloat3("##vertex",
+                                              xyz.data(),
+                                              .002f,
+                                              -1,
+                                              1,
+                                              "%.3f",
+                                              ImGuiSliderFlags_AlwaysClamp))
+                            Change(false);
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+            }
             if (spec.op == Graph::Op::Parameter) {
                 char name[64]{};
                 std::snprintf(name, sizeof(name), "%s", attr.name.c_str());
@@ -197,6 +230,9 @@ struct ProceduralGraphEditor::State {
                            program->InstructionCount(),
                            program->SpriteCount(),
                            program->FieldCount());
+        if (program->HasSurfaces())
+            ImGui::Text(
+                "%zu mesh streams, %zu foam streams", program->MeshCount(), program->FoamCount());
         if (ImGui::Checkbox("Live GPU preview", &live))
             Restart();
         if (live) {
@@ -207,17 +243,23 @@ struct ProceduralGraphEditor::State {
                                feedback.empty() ? "Open a perspective Lit viewport to preview."
                                                 : feedback.c_str());
             ImGui::Checkbox("Use world wind and height", &useWorld);
-            if (!program->SpriteCount() && ImGui::Checkbox("Show tracer sprites", &tracers))
+            if (program->HasSurfaces())
+                ImGui::Combo(
+                    "Binding", &previewSlot, "Meadow\0Heath\0Wetland\0Alpine\0Whole map\0");
+            if (program->FieldCount() && !program->SpriteCount() &&
+                ImGui::Checkbox("Show tracer sprites", &tracers))
                 Restart();
-            ImGui::DragFloat(
-                "Distance", &distance, .1f, 1.f, 100.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Body radius",
-                             &bodyRadius,
-                             .05f,
-                             .1f,
-                             20.f,
-                             "%.1f m",
-                             ImGuiSliderFlags_AlwaysClamp);
+            if (program->FieldCount() || program->SpriteCount()) {
+                ImGui::DragFloat(
+                    "Distance", &distance, .1f, 1.f, 100.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Body radius",
+                                 &bodyRadius,
+                                 .05f,
+                                 .1f,
+                                 20.f,
+                                 "%.1f m",
+                                 ImGuiSliderFlags_AlwaysClamp);
+            }
         }
         if (!ImGui::CollapsingHeader("Test inputs", ImGuiTreeNodeFlags_DefaultOpen))
             return;
@@ -263,7 +305,14 @@ struct ProceduralGraphEditor::State {
             const auto& result = out.outputs[i++];
             ImGui::Separator();
             ImGui::Text("Producer #%u to #%u", route.producerId, route.rendererId);
-            if (route.producer == Graph::Op::BodyMotion) {
+            if (route.Surface()) {
+                ImGui::TextWrapped("%s, %.2f %s",
+                                   route.producer == Graph::Op::Shoreline ? "Foam ribbon"
+                                   : route.mesh                           ? "Detail mesh"
+                                                                          : "Grass tuft",
+                                   result.surface.shape.x,
+                                   route.producer == Graph::Op::Shoreline ? "m wide" : "scale");
+            } else if (route.producer == Graph::Op::BodyMotion) {
                 ImGui::Text("Trail %.2f m   Bend %.3f",
                             std::min(18.f, sample.speed * result.field.trailSeconds),
                             result.field.grassBend);
@@ -302,7 +351,7 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
     auto& frame = s.frame;
     frame.Clear();
     const auto& program = *s.program;
-    const bool trace = !program.SpriteCount() && s.tracers;
+    const bool trace = program.FieldCount() && !program.SpriteCount() && s.tracers;
     if (program.SpriteCount() + size_t(trace) > available) {
         s.feedback = "Too few free sprite slots. Reduce the brush or graph emitters.";
         return nullptr;
@@ -317,7 +366,8 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
     s.liveInputs = inputs;
     const auto center = eye + forward * s.distance;
     const tour::ProceduralFrame::Body body{center, right * inputs.speed, s.bodyRadius};
-    if (!frame.Append(program, {eye, inputs}, {center, inputs}, {&body, 1}))
+    if (!frame.Append(
+            program, {eye, inputs}, {center, inputs}, {&body, 1}, unsigned(s.previewSlot)))
         return nullptr;
     if (trace) {
         // A field alone is invisible without a receiver. Seed a small
@@ -335,6 +385,9 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
         frame.sprites[i].tail.x = float(s.generation);
     s.feedback = s.useWorld && worldWind ? "Lit viewport using world wind."
                                          : "Lit viewport using test wind.";
+    if (program.HasSurfaces())
+        s.feedback = ground ? "Terrain preview uses painted ecotopes."
+                            : "Open terrain with --terrain-preview to view surface streams.";
     return &frame;
 }
 
@@ -432,10 +485,16 @@ void ProceduralGraphEditor::Draw() {
         s.sample.seconds += ImGui::GetIO().DeltaTime;
     ImGui::BeginDisabled(s.dirty);
     if (ImGui::Button("New sprites"))
-        s.New(false);
+        s.New("CameraBox", "GpuSprites");
     ImGui::SameLine();
     if (ImGui::Button("New field"))
-        s.New(true);
+        s.New("BodyMotion", "LocalWind");
+    ImGui::SameLine();
+    if (ImGui::Button("New mesh"))
+        s.New("TerrainScatter", "GpuMeshInstances");
+    ImGui::SameLine();
+    if (ImGui::Button("New foam"))
+        s.New("Shoreline", "FoamRibbon");
     ImGui::SameLine();
     if (ImGui::Button("Open...")) {
         std::string path;

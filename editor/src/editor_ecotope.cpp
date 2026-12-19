@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_ecotope.h"
+#include "../../tools/pak_cooker/terrain_channels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -61,6 +62,36 @@ glm::vec4 weights(Pixel p) {
     return glm::vec4(p) / 255.f;
 }
 } // namespace
+
+void LoadTerrainPreview(const fs::path& directory,
+                        smvk::terrain::TerrainHField& field,
+                        std::vector<std::vector<uint8_t>>& masks) {
+    namespace t = smvk::terrain;
+    const auto text = readFile(directory / "terrain.meta");
+    std::string err;
+    auto& m = field.meta;
+    if (!t::ParseTerrainMetaText({reinterpret_cast<const char*>(text.data()), text.size()}, m, err))
+        throw std::runtime_error(err);
+    const auto n = t::TilesPerAxis(m), blocks = t::BlocksPerAxis(m);
+    if (blocks > 48 || n > 8 || !std::isfinite(m.baseY + m.range))
+        throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
+    const auto read = [&](std::string name, int size, bool height) {
+        auto pixels = decode(directory / (name + ".png"), size);
+        const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(pixels.data()),
+                                             pixels.size() * sizeof(Pixel));
+        if (!height)
+            return terraincook::CookMasks(bytes, size, m.resolution);
+        auto data = terraincook::CookHeights(bytes, size, m.resolution);
+        terraincook::PackHeightTexture(data);
+        return data;
+    };
+    field.tiles.resize(n * n);
+    for (unsigned i = 0; i < n * n; ++i)
+        field.tiles[i] = read(t::HTileName(i % n, i / n), hSide, true);
+    masks.resize(blocks * blocks);
+    for (unsigned i = 0; i < blocks * blocks; ++i)
+        masks[i] = read(t::STileName(i % blocks, i / blocks), side, false);
+}
 
 fs::path Document::mask(int id) const {
     return root / (smvk::terrain::STileName(id % blocks, id / blocks) + ".png");

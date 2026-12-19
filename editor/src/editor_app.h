@@ -407,6 +407,10 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    void SetTerrainPreview(std::string path, std::optional<std::array<float, 5>> view) {
+        m_previewTerrain = std::move(path);
+        m_previewView = view;
+    }
     void OpenProcedural(const std::string& path) {
         m_proceduralGraph.Open(path);
     }
@@ -2462,6 +2466,10 @@ class EditorApp : public tour::App {
     // its own document/undo history, separate from the .tour scene.
     StateMachineGraphEditor m_stateGraph;
     ProceduralGraphEditor m_proceduralGraph;
+    std::string m_previewTerrain;
+    std::optional<std::array<float, 5>> m_previewView;
+    float m_previewSnowLine = 0;
+    void AttachPreviewTerrain();
 
     // ---- source scene ----
     // m_gltfPath is the scene identity (a local file path);

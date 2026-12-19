@@ -20,11 +20,13 @@ struct ProceduralFrame {
     };
     std::array<smvk::ParticleEmitterGpu, ProceduralProgram::MaxSprites> sprites{};
     WindLayers wind{};
+    ProceduralSurfaces surfaces{};
     size_t spriteCount = 0;
 
     void Clear() {
         spriteCount = 0;
         wind.Clear();
+        surfaces = {};
     }
     std::span<const smvk::ParticleEmitterGpu> Emitters() const {
         return {sprites.data(), spriteCount};
@@ -32,10 +34,13 @@ struct ProceduralFrame {
     bool Append(const ProceduralProgram& program,
                 const Site& camera,
                 const Site& motion,
-                std::span<const Body> bodies) {
+                std::span<const Body> bodies,
+                unsigned paletteSlot = 4) {
         if (spriteCount + program.SpriteCount() > sprites.size() ||
             wind.Count() + program.FieldCount() > WindLayers::Capacity ||
-            bodies.size() > WindVolumes::Capacity)
+            surfaces.meshCount + program.MeshCount() > ProceduralSurfaces::MaxMeshes ||
+            surfaces.foamCount + program.FoamCount() > ProceduralSurfaces::MaxFoam ||
+            paletteSlot > 4 || bodies.size() > WindVolumes::Capacity)
             return false;
         auto moving = motion.inputs;
         if (bodies.empty())
@@ -44,6 +49,15 @@ struct ProceduralFrame {
         size_t index = 0;
         for (const auto& route : program.Routes()) {
             const auto& out = evaluated.outputs[index++];
+            if (route.Surface()) {
+                auto layer = out.surface;
+                layer.channels.w = float(paletteSlot);
+                if (route.producer == ProceduralProgram::Op::TerrainScatter)
+                    surfaces.meshes[surfaces.meshCount++] = {layer, route.mesh};
+                else
+                    surfaces.foam[surfaces.foamCount++] = layer;
+                continue;
+            }
             if (route.producer == ProceduralProgram::Op::BodyMotion) {
                 if (moving.weight <= 0)
                     continue;

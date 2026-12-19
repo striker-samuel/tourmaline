@@ -442,7 +442,7 @@ def snow_map():
         [[23, 8], [12, 7], [8, 6], [-3, 5], [-16, 5]]])
     # The scene resolves palettes and compiles placement rules once. Snow
     # follows the alpine band even when a free camera leaves the course.
-    zones["procedurals"] = ["rolling_wake.procedural"]
+    zones["procedurals"] = ["rolling_wake.procedural", "island_surface.procedural", "beach_stones.procedural"]
     zones["assetPalettes"] = dict(
         powder=dict(snowLine=1650, procedurals=["alpine.procedural", "cliff_streamers.procedural"]),
         pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",

@@ -156,6 +156,7 @@ float4 mainPS(WaterIn input) : SV_Target0
     {
         // World-anchored, procedural foam texture. The swash advances and
         // breaks into smaller bubbles before the following wave arrives.
+        t *= input.flow.w;
         float band = input.river.z;
         float2 coast = input.river.xy;
         float swell = TerrainGrain(coast, footprint, 13.f, float2(.8f,.6f)).x;
@@ -185,7 +186,7 @@ float4 mainPS(WaterIn input) : SV_Target0
             visibility = min(visibility, TerrainRaymarchShadow(uv, P.y, L, distanceToEye));
         float3 light = sky + env.sunColor.rgb * (max(env.sunColor.w,0) * saturate(L.y) * visibility * kInvPi);
         float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, fogDensity);
-        return float4(SanitizeHdr(lerp(float3(.71f,.79f,.78f) * light, fogHdr, fog)), saturate(alpha));
+        return float4(SanitizeHdr(lerp(input.flow.rgb * float3(.71f,.79f,.78f) * light, fogHdr, fog)), saturate(alpha));
     }
     float2 slope = 0;
     float2 swellSlope = 0;

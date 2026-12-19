@@ -119,47 +119,7 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene,
                                        const std::filesystem::path& directory = {}) {
     ValleyMap result;
     result.ecotopes = MapEcotopes::Read(map, directory);
-    if (map.contains("wind")) {
-        using tour::worldchannels::Resolution;
-        const auto& config = map.at("wind");
-        auto& wind = result.wind.emplace();
-        if (!config.is_object() || !config.contains("grid"))
-            throw std::runtime_error("expected wind.grid");
-        for (const auto& [key, value] : config.items()) {
-            if (key == "grid")
-                continue;
-            if (key == "gust" && value.is_number()) {
-                wind.gust = value.get<float>();
-            } else if (key == "resolution" && value.is_string()) {
-                if (value == "full")
-                    wind.resolution = Resolution::Full;
-                else if (value == "half")
-                    wind.resolution = Resolution::Half;
-                else if (value == "quarter")
-                    wind.resolution = Resolution::Quarter;
-                else if (value != "inherit")
-                    throw std::runtime_error("invalid wind resolution");
-            } else {
-                throw std::runtime_error("invalid wind setting " + key);
-            }
-        }
-        const auto& grid = config.at("grid");
-        if (!grid.is_array() || grid.size() < 2 || grid.size() > 256)
-            throw std::runtime_error("expected a wind grid with 2 to 256 rows");
-        wind.side = uint32_t(grid.size());
-        for (const auto& row : grid) {
-            if (!row.is_array() || row.size() != wind.side)
-                throw std::runtime_error("wind grid must be square");
-            for (const auto& pair : row) {
-                if (!pair.is_array() || pair.size() != 2 || !pair[0].is_number() ||
-                    !pair[1].is_number() || !wind.Add(pair[0].get<float>(), pair[1].get<float>()))
-                    throw std::runtime_error(
-                        "expected wind [heading in degrees, speed in 0..32 m/s]");
-            }
-        }
-        if (!wind.Valid())
-            throw std::runtime_error("wind gust must be between zero and one");
-    }
+    result.wind = tour::ReadMapWind(map);
     if (map.contains("clouds")) {
         auto& clouds = result.clouds.emplace();
         const auto& config = map.at("clouds");

@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Engine/Graph/graph.h>
+#include <Engine/Graph/procedural_surface.h>
 #include <Engine/WorldPartition/WindVolumes.h>
 #include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
 
 namespace tour {
@@ -40,7 +42,11 @@ struct ProceduralGraph {
         MotionBox,
         BodyMotion,
         GpuSprites,
-        LocalWind
+        LocalWind,
+        TerrainScatter,
+        Shoreline,
+        GpuMeshInstances,
+        FoamRibbon
     };
     struct Input {
         const char* name;
@@ -65,7 +71,39 @@ struct ProceduralGraph {
                                             {"life", 1.6f, .05f, 10},
                                             {"lifeRange", 1.2f, 0, 6},
                                             {"response", 1, 0, 4}};
+        static const std::vector<Input> surface{{"density", 1, 0, 4},
+                                                {"meadow", 1, 0, 1},
+                                                {"heath", 1, 0, 1},
+                                                {"wetland", 1, 0, 1},
+                                                {"alpine", 1, 0, 1},
+                                                {"suitability", 0, -1, 1},
+                                                {"fertility", 0, -1, 1},
+                                                {"wind", 0, -1, 1}};
         static const std::vector<Schema> s{
+            {"TerrainScatter", Op::TerrainScatter, nullptr, "roots", surface},
+            {"Shoreline", Op::Shoreline, nullptr, "contours", surface},
+            {"GpuMeshInstances",
+             Op::GpuMeshInstances,
+             "roots",
+             nullptr,
+             {{"scale", 1, .01f, 4},
+              {"width", 1, .05f, 4},
+              {"bend", 1, 0, 3},
+              {"ceiling", 930, -10000, 10000},
+              {"red", 1, 0, 4},
+              {"green", 1, 0, 4},
+              {"blue", 1, 0, 4}}},
+            {"FoamRibbon",
+             Op::FoamRibbon,
+             "contours",
+             nullptr,
+             {{"width", 18, .1f, 64},
+              {"variation", .74f, 0, 1},
+              {"speed", 1, 0, 5},
+              {"opacity", 1, 0, 4},
+              {"red", 1, 0, 4},
+              {"green", 1, 0, 4},
+              {"blue", 1, 0, 4}}},
             {"Parameter", Op::Parameter, nullptr, "float", {{"value"}}},
             {"Time", Op::Seconds, nullptr, "float", {}},
             {"EcotopeWeight", Op::Weight, nullptr, "float", {}},
@@ -120,9 +158,37 @@ struct ProceduralGraph {
         throw std::runtime_error("unknown procedural node " + std::string(type));
     }
 
+    struct MeshData {
+        std::vector<std::array<float, 3>> positions;
+        std::vector<unsigned> indices;
+        std::shared_ptr<const SurfaceMesh> Compile() const {
+            if (positions.size() < 3 || positions.size() > SurfaceMesh::MaxVertices ||
+                indices.empty() || indices.size() > SurfaceMesh::MaxVertices || indices.size() % 3)
+                throw std::runtime_error("expected a detail mesh of 1-32 triangles");
+            auto mesh = std::make_shared<SurfaceMesh>();
+            const auto point = [&](size_t i) {
+                if (indices[i] >= positions.size())
+                    throw std::runtime_error("mesh index outside vertex table");
+                const auto& p = positions[indices[i]];
+                if (!(std::abs(p[0]) <= 1 && std::abs(p[1]) <= 1 && std::abs(p[2]) <= 1))
+                    throw std::runtime_error("detail mesh positions must be in [-1,1] metres");
+                return glm::vec3(p[0], p[1], p[2]);
+            };
+            for (size_t i = 0; i < indices.size(); i += 3) {
+                const auto a = point(i), b = point(i + 1), c = point(i + 2);
+                const auto n = glm::cross(b - a, c - a);
+                if (glm::dot(n, n) < 1.e-14f)
+                    throw std::runtime_error("degenerate mesh triangle");
+                for (auto v : {a, b, c})
+                    mesh->vertices.push_back({glm::vec4(v, 1), glm::vec4(glm::normalize(n), 0)});
+            }
+            return mesh;
+        }
+    };
     struct Attributes {
         std::map<std::string, float> values;
-        std::string name; // Parameter name for game overrides
+        std::string name;             // Parameter name for game overrides
+        std::optional<MeshData> mesh; // absent selects the wind-responsive tuft
         float x = 0, y = 0;
     };
     Document topology;
@@ -163,6 +229,23 @@ struct ProceduralGraph {
             auto id = key(row.at("id"));
             g.Add(id, row.at("type").get<std::string>());
             auto& a = g.attrs.at(id);
+            if (row.contains("mesh")) {
+                const auto& data = row.at("mesh");
+                if (!data.is_object() || data.size() != 2 || !data.at("indices").is_array() ||
+                    !data.at("positions").is_array())
+                    throw std::runtime_error("expected mesh positions and indices");
+                auto& mesh = a.mesh.emplace();
+                for (const auto& p : data.at("positions")) {
+                    if (!p.is_array() || p.size() != 3)
+                        throw std::runtime_error("expected mesh xyz");
+                    mesh.positions.push_back(p.get<std::array<float, 3>>());
+                }
+                for (const auto& i : data.at("indices")) {
+                    if (!i.is_number_integer() || i < 0 || i >= mesh.positions.size())
+                        throw std::runtime_error("invalid mesh index");
+                    mesh.indices.push_back(i.get<unsigned>());
+                }
+            }
             if (row.contains("name"))
                 a.name = row.at("name").get<std::string>();
             if (row.contains("xy")) {
@@ -183,7 +266,7 @@ struct ProceduralGraph {
             }
             for (const auto& [name, v] : row.items())
                 if (name != "id" && name != "type" && name != "xy" && name != "values" &&
-                    name != "name")
+                    name != "mesh" && name != "name")
                     throw std::runtime_error("unknown procedural attribute " + name);
         }
         for (const auto& row : j.at("links")) {
@@ -213,6 +296,8 @@ struct ProceduralGraph {
             const auto& a = attrs.at(id);
             nlohmann::json row = {
                 {"id", id}, {"type", n.type}, {"xy", {a.x, a.y}}, {"values", a.values}};
+            if (a.mesh)
+                row["mesh"] = {{"positions", a.mesh->positions}, {"indices", a.mesh->indices}};
             if (!a.name.empty())
                 row["name"] = a.name;
             j["nodes"].push_back(std::move(row));

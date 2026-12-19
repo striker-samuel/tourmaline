@@ -38,19 +38,27 @@ class ProceduralProgram {
                         dir * std::min(speed * strength, 16.f)};
             }
         } field{};
+        SurfaceLayer surface{};
     };
 
     static constexpr size_t MaxSprites = 8;
     static constexpr size_t MaxFields = WindLayers::Capacity;
+    static constexpr size_t MaxMeshes = ProceduralSurfaces::MaxMeshes;
+    static constexpr size_t MaxFoam = ProceduralSurfaces::MaxFoam;
+    static constexpr size_t MaxRoutes = MaxSprites + MaxFields + MaxMeshes + MaxFoam;
     struct Route {
         uint32_t producerId, rendererId;
         Op producer;
+        std::shared_ptr<const SurfaceMesh> mesh;
+        bool Surface() const {
+            return producer == Op::TerrainScatter || producer == Op::Shoreline;
+        }
         bool Moving() const {
-            return producer != Op::CameraBox;
+            return producer == Op::MotionBox || producer == Op::BodyMotion;
         }
     };
     struct Results {
-        std::array<Output, MaxSprites + MaxFields> outputs;
+        std::array<Output, MaxRoutes> outputs;
     };
     std::span<const Route> Routes() const {
         return routes_;
@@ -59,7 +67,16 @@ class ProceduralProgram {
         return spriteCount_;
     }
     size_t FieldCount() const {
-        return routes_.size() - spriteCount_;
+        return fieldCount_;
+    }
+    size_t MeshCount() const {
+        return meshCount_;
+    }
+    size_t FoamCount() const {
+        return foamCount_;
+    }
+    bool HasSurfaces() const {
+        return meshCount_ || foamCount_;
     }
     size_t InstructionCount() const {
         return code_.size();
@@ -98,11 +115,24 @@ class ProceduralProgram {
         // link creation order. Source pins accept multiple distinct producers.
         for (auto [to, from] : routes) {
             const auto op = ProceduralGraph::Lookup(doc.nodes.at(from).type).op;
-            result.routes_.push_back({from, to, op});
-            if (op != Op::BodyMotion)
+            result.routes_.push_back({from, to, op, {}});
+            switch (op) {
+            case Op::BodyMotion:
+                ++result.fieldCount_;
+                break;
+            case Op::TerrainScatter:
+                ++result.meshCount_;
+                break;
+            case Op::Shoreline:
+                ++result.foamCount_;
+                break;
+            default:
                 ++result.spriteCount_;
-            if (result.SpriteCount() > MaxSprites || result.FieldCount() > MaxFields)
-                throw std::runtime_error("graph exceeds the sprite or wind layer budget");
+                break;
+            }
+            if (result.SpriteCount() > MaxSprites || result.FieldCount() > MaxFields ||
+                result.MeshCount() > MaxMeshes || result.FoamCount() > MaxFoam)
+                throw std::runtime_error("graph exceeds the sprite, wind, mesh or foam budget");
         }
         if (routes.empty())
             throw std::runtime_error("connect a producer to a compatible renderer");
@@ -113,6 +143,14 @@ class ProceduralProgram {
                 attr.values.size() != spec.inputs.size())
                 throw std::runtime_error("invalid procedural attributes at node " +
                                          std::to_string(id));
+            if (attr.mesh) {
+                if (spec.op != Op::GpuMeshInstances)
+                    throw std::runtime_error("only GpuMeshInstances accepts a mesh");
+                const auto mesh = attr.mesh->Compile();
+                for (auto& route : result.routes_)
+                    if (route.rendererId == id)
+                        route.mesh = mesh;
+            }
             if (spec.op == Op::Parameter) {
                 if (attr.name.empty() || attr.name.size() > 63 ||
                     !result.knobs_.emplace(attr.name, result.code_.size()).second)
@@ -250,12 +288,12 @@ class ProceduralProgram {
             regs[dst++] = std::isfinite(v) ? v : 0.f;
         }
         // Cache resolved ports for each unique endpoint in this domain.
-        constexpr auto maxNodes = 2 * (MaxSprites + MaxFields);
+        constexpr auto maxNodes = 2 * MaxRoutes;
         std::array<std::array<float, 11>, maxNodes> ports;
-        uint32_t resolved = 0;
+        uint64_t resolved = 0;
         auto resolve = [&](unsigned index) -> const auto& {
-            if (!(resolved & (1u << index))) {
-                resolved |= 1u << index;
+            if (!(resolved & (uint64_t(1) << index))) {
+                resolved |= uint64_t(1) << index;
                 const auto& node = nodes_[index];
                 for (size_t j = 0; j < node.count; ++j)
                     ports[index][j] = get(node.args[j]);
@@ -269,7 +307,13 @@ class ProceduralProgram {
             const auto& p = resolve(indices_[i].source);
             const auto& r = resolve(indices_[i].sink);
             auto& out = result.outputs[i];
-            if (route.producer == Op::BodyMotion) {
+            if (route.Surface()) {
+                out.surface.weights = glm::vec4(p[1], p[2], p[3], p[4]) * p[0];
+                out.surface.channels = {p[5], p[6], p[7], 4.f};
+                out.surface.shape = {r[0], r[1], r[2], r[3]};
+                out.surface.tint = {
+                    r[4], r[5], r[6], route.mesh ? float(route.mesh->vertices.size()) : 0.f};
+            } else if (route.producer == Op::BodyMotion) {
                 out.field = {p[0], p[1], p[2], r[0], r[1], r[2]};
             } else {
                 out.box = {p[0], p[1], {p[2], p[3], p[4]}, p[5], p[6], p[7], p[8], p[9], p[10]};
@@ -296,9 +340,9 @@ class ProceduralProgram {
     std::vector<Endpoint> nodes_;
     std::vector<Route> routes_;
     std::vector<Indices> indices_;
-    size_t spriteCount_ = 0;
+    size_t spriteCount_ = 0, fieldCount_ = 0, meshCount_ = 0, foamCount_ = 0;
     unsigned domains_ = 0;
-    static_assert(2 * (MaxSprites + MaxFields) <= 32);
+    static_assert(2 * MaxRoutes <= 64);
     std::vector<Instruction> code_;
     std::map<std::string, size_t> knobs_;
 };

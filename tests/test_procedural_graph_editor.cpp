@@ -98,6 +98,18 @@ int main() {
     const bool live = scene && scene->spriteCount == 2 && scene->wind.Empty() &&
                       scene->sprites[0].direction.x == 8 && scene->sprites[1].direction.z == 5 &&
                       scene->sprites[1].position.z == -8;
+    editor.Open((source.parent_path() / "island_surface.procedural").string());
+    auto* surface = preview(0);
+    const bool terrain = surface && surface->surfaces.meshCount == 1 &&
+                         surface->surfaces.foamCount == 1 &&
+                         surface->surfaces.foam[0].shape.x == 18 && surface->spriteCount == 0;
+    editor.Open((source.parent_path() / "beach_stones.procedural").string());
+    auto* stones = preview(0);
+    const bool custom = stones && stones->surfaces.meshCount == 1 &&
+                        stones->surfaces.foamCount == 0 && stones->surfaces.meshes[0].geometry &&
+                        stones->surfaces.meshes[0].layer.tint.w == 24;
+    if (!terrain || !custom)
+        return 1;
     editor.show = false;
     const bool parked = !preview(2);
     // Disconnect the renderer on disk. A bad asset can be opened for

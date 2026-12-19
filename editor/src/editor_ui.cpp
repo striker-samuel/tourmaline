@@ -2472,6 +2472,68 @@ void EditorApp::DrawMenuBar() {
             m_placement.showGraph = !m_placement.showGraph;
         if (ImGui::MenuItem("Procedural graph...", nullptr, m_proceduralGraph.show))
             m_proceduralGraph.show = !m_proceduralGraph.show;
+        if (ImGui::BeginMenu("Terrain preview", m_world && LiveViewViewport() >= 0)) {
+            if (!m_world->terrainSource.hasTerrain) {
+                ImGui::TextDisabled("Select the folder containing terrain.meta");
+                bool water = m_runConfig.terrainWaterLevel.has_value();
+                if (ImGui::Checkbox("Water plane", &water)) {
+                    if (water)
+                        m_runConfig.terrainWaterLevel = 0.f;
+                    else
+                        m_runConfig.terrainWaterLevel.reset();
+                }
+                if (m_runConfig.terrainWaterLevel)
+                    ImGui::DragFloat("Sea level",
+                                     &*m_runConfig.terrainWaterLevel,
+                                     .1f,
+                                     -10000.f,
+                                     10000.f,
+                                     "%.2f m",
+                                     ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::MenuItem("Load terrain folder...")) {
+                    std::string folder;
+                    if (NativePickFolder(folder) && !folder.empty()) {
+                        SetTerrainPreview(std::move(folder), std::nullopt);
+                        m_proceduralGraph.show = true;
+                    }
+                }
+            } else {
+                const auto& field = m_world->terrainSource.hfield;
+                auto& camera = m_editorCams[m_viewports[LiveViewViewport()].camIdx];
+                if (!m_previewView)
+                    m_previewView = std::array<float, 5>{camera.target.x,
+                                                         camera.target.z,
+                                                         camera.dist,
+                                                         glm::degrees(camera.yaw),
+                                                         glm::degrees(camera.pitch)};
+                auto& v = *m_previewView;
+                ImGui::SetNextItemWidth(210.f);
+                ImGui::InputFloat2("Target XZ", v.data(), "%.1f");
+                ImGui::DragFloat(
+                    "Distance", &v[2], .2f, .1f, 50000.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat2("Yaw / pitch",
+                                  v.data() + 3,
+                                  .5f,
+                                  -360.f,
+                                  360.f,
+                                  "%.1f",
+                                  ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::Button("Frame terrain") &&
+                    std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); })) {
+                    const auto& meta = field.meta;
+                    const float x = std::clamp(v[0], meta.originX, meta.originX + meta.worldSize);
+                    const float z = std::clamp(v[1], meta.originZ, meta.originZ + meta.worldSize);
+                    camera.target = {x, smvk::terrain::SampleHeight(field, x, z), z};
+                    camera.dist = v[2];
+                    camera.yaw = glm::radians(v[3]);
+                    camera.pitch = glm::radians(std::clamp(v[4], -89.f, 89.f));
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("From camera"))
+                    m_previewView.reset();
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("State machine graph...", nullptr, m_stateGraph.show))
             m_stateGraph.show = !m_stateGraph.show;
         ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);

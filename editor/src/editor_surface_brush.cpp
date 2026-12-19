@@ -5,7 +5,9 @@
 // placement graphs. New brush input only targets heightfields and the
 // screen-depth scatter mask.
 #include "editor_app.h"
+#include "editor_ecotope.h"
 #include <Engine/Graph/procedural_frame.h>
+#include <Engine/Graph/procedural_map.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/WorldPartition/WindChannel.h>
 
@@ -13,6 +15,66 @@
 #include <sstream>
 
 namespace editor {
+
+// Temporary source overlay for the Lit viewport. Keep it out of the
+// scene command stream, and never replace the editor's authored geometry.
+void EditorApp::AttachPreviewTerrain() {
+    namespace fs = std::filesystem;
+    namespace wc = tour::worldchannels;
+    try {
+        const fs::path directory = fs::absolute(m_previewTerrain);
+        tour::TerrainSource source;
+        ecotope::LoadTerrainPreview(directory, source.hfield, source.masks);
+        const auto& meta = source.hfield.meta;
+        const auto zones = m_runConfig.bistroTerrainZones.empty()
+                               ? directory.parent_path() / "zones.json"
+                               : fs::path(m_runConfig.bistroTerrainZones);
+        float snow = 0;
+        if (fs::exists(zones)) {
+            std::ifstream in(zones);
+            const auto map = nlohmann::json::parse(in);
+            // Preview the open graph only. Referenced assets might still be
+            // under construction and must not prevent authoring a new one.
+            const auto ecotopes = tour::MapEcotopes::Read(map, zones.parent_path(), false);
+            ecotopes.ApplyMaterials(source.hfield.meta.palette);
+            snow = ecotopes.snowLine;
+            source.basalt = map.value("basalt", false);
+            if (auto wind = tour::ReadMapWind(map)) {
+                if (!m_world->channels)
+                    m_world->channels = std::make_unique<wc::WorldChannels>(1, meta.resolution);
+                if (!m_world->channels->Get<wc::WindChannel>(wc::WindChannel::Id) &&
+                    !wc::WindChannel::Install(*m_world->channels,
+                                              meta.originX,
+                                              meta.originZ,
+                                              meta.worldSize,
+                                              std::move(*wind)))
+                    throw std::runtime_error("Cannot install preview wind");
+            }
+        }
+        auto view = m_previewView.value_or(std::array<float, 5>{
+            meta.originX + .5f * meta.worldSize, meta.originZ + .5f * meta.worldSize, 32, 0, -28});
+        auto& cam = m_editorCams.at(m_viewports[LiveViewViewport()].camIdx);
+        cam.target = {
+            view[0], smvk::terrain::SampleHeight(source.hfield, view[0], view[1]), view[1]};
+        cam.dist = view[2];
+        cam.yaw = glm::radians(view[3]);
+        cam.pitch = glm::radians(view[4]);
+        cam.farClip = std::max(cam.farClip, meta.worldSize * 1.5f);
+        source.hasTerrain = true;
+        m_previewSnowLine = snow;
+        m_world->terrainSource = std::move(source);
+        std::fprintf(stderr,
+                     "[Procedurals] terrain preview target %.2f %.2f %.2f, snow %.1f\n",
+                     cam.target.x,
+                     cam.target.y,
+                     cam.target.z,
+                     snow);
+    } catch (const std::exception& e) {
+        Log(std::string("Terrain preview failed: ") + e.what());
+        std::fprintf(stderr, "[Procedurals] terrain preview failed: %s\n", e.what());
+        m_previewTerrain.clear();
+    }
+}
 
 void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
                                             glm::vec3 forward,
@@ -103,6 +165,8 @@ void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
     } else {
         m_wysiwyg->SetWindVolumes({});
     }
+    if (m_world->terrainSource.hasTerrain)
+        m_wysiwyg->SetProceduralSurfaces(preview ? preview->surfaces : tour::ProceduralSurfaces{});
     m_wysiwyg->SetExternalParticleEmitters(std::move(evaluated.emitters));
     m_wysiwyg->SetExternalMeshParticleEmitters(std::move(evaluated.meshEmitters));
 }

@@ -12,7 +12,7 @@ Open **View → Procedural graph** in the editor, or select a
 To open a graph directly alongside a scene, run
 `Editor.exe --project <dir> --scene <scene.tour> --procedural <graph.procedural>`.
 
-Use **New sprites** or **New field** to start with a connected pair.
+Use **New sprites**, **New field**, **New mesh** or **New foam** to start with a connected pair.
 Add nodes from the dropdown. Click an output and then an input to wire
 them. A float wire replaces a pin's literal until disconnected.
 A renderer's **source** pin accepts multiple distinct producers. Connect
@@ -25,8 +25,8 @@ the wheel zooms and **Fit** brings all nodes into view.
 ## Live preview
 
 Keep a perspective **Lit** viewport visible. **Live GPU preview** submits
-the current in-memory graph to the viewport's normal particle simulation
-and grass draw. No save, recook or map reload is needed. Value edits
+the current in-memory graph to the viewport's particle simulation,
+terrain mesh draws and shoreline pass. No save, recook or map reload is needed. Value edits
 change the next update. Launch properties such as initial velocity affect
 new particles. Use **Restart** to clear the preview particles immediately.
 Rewiring, switching assets and closing the preview retire old preview
@@ -52,6 +52,35 @@ effects. The [descent example](cinematic_camera.md) uses both.
 regeneration. With `--zones`, the specified map's siblings supply the
 assets. These are loose source files loaded with the map.
 
+## Previewing terrain
+
+In a perspective Lit view choose **View → Terrain preview**. For the snow
+island enable the water plane at 29 m and select the source folder that
+contains `terrain.meta` and the height and mask PNGs. The initial import
+packs the tiles using the cooker's channel resolutions. It reads the
+palette, snow line and wind grid from the sibling `zones.json` if present.
+The viewport keeps the scene's lighting and exposure. It previews the
+open graph in isolation. Use **Binding** to audition a specific palette
+slot, or **Whole map** for globally bound graphs.
+
+Open [island_surface](../tools/procedurals/island_surface.procedural)
+and change `grassCover`, `bladeScale`, `foamWidth` or `foamGain`.
+Use **View → Terrain preview → Frame terrain** to move between these
+locations without leaving the editor.
+
+| Location | Target X,Z | Distance | Yaw, pitch in degrees |
+| --- | --- | ---: | --- |
+| Meadow | -490, -11050 | 12 | 23, -25 |
+| Surf | -205, -14179 | 46 | -46, -38 |
+| Stones | -205, -14165 | 9 | 65, -21 |
+
+The command-line equivalents are `--terrain-preview <terrain-dir>`
+and `--terrain-view <x,z,distance,yaw,pitch>` alongside `--project`,
+`--scene` and `--procedural`. Set `TOURMALINE_TERRAIN_WATER=29` for
+the island. Terrain source edits require a fresh import. Graph edits
+are live. Changes to a saved graph become available to a separate game
+on its next map load.
+
 ## Data flow
 
 | Producer | Output | Renderer | Behaviour |
@@ -59,6 +88,8 @@ assets. These are loose source files loaded with the map.
 | CameraBox | particles | GpuSprites | Camera-centred volume. Wraps existing sprites and fades them near the lens and boundary. |
 | MotionBox | particles | GpuSprites | Box around the largest moving body. Emitted sprites stay in world space. |
 | BodyMotion | sweeps | LocalWind | A map-wide field of up to 32 moving volumes. Drives grass tips and live particles. |
+| TerrainScatter | roots | GpuMeshInstances | Stable instances anchored to the current terrain triangles. |
+| Shoreline | contours | FoamRibbon | GPU sea-level crossings shared by all ribbon draws. |
 
 The host samples the wind channel, ground height and ecotope blend at
 each active source location. The field graph shares the moving box's
@@ -86,6 +117,38 @@ rate by the local weight. A motion box stops emitting when no body moves.
   **LocalWind** scales forward flow, outward lift and grass deflection.
   Overlapping flows saturate smoothly at 16 m/s.
 
+## Surface placement
+
+Scene-level scalar wires resolve once at the camera for surface streams.
+For spatial variation the GPU samples each root or ribbon endpoint. The
+four producer coefficients weight normalized meadow, heath and wetland
+paint and the height-based alpine overlay. The GPU multiplies the blend
+by density, coverage and the bound ecotope weight. Use all four coefficients
+at one for a single palette binding to avoid applying its weight twice.
+
+The signed suitability, fertility and wind controls use packed mask G,
+simulation palette fertility and local wind speed divided by 32 m/s.
+Zero ignores an input. One multiplies by the channel, minus one by its
+complement. The result controls mesh acceptance or foam opacity. A disabled
+stream consumes no draw. The water material's ordinary wave crests remain
+independent of the contact ribbons.
+
+**GpuMeshInstances** generates tufts by default. Scale, width, tint,
+bend response and an elevation ceiling tune their appearance. The terrain
+palette supplies per-ecotope color and blade height. **Use detail mesh**
+creates an editable rigid mesh. The [beach stone](../tools/procedurals/beach_stones.procedural)
+shows the embedded `mesh.positions` and triangle `mesh.indices` format.
+Vertices are local metres within [-1,1] per axis. The compiler accepts
+up to 32 nondegenerate triangles, computes flat normals, and expands
+the indexed geometry once. All instances in a draw share that table.
+This renderer is for small tinted details and uses the terrain material.
+It does not load arbitrary scene models or their materials.
+
+**FoamRibbon** controls total strip width in metres, variation, animation
+speed, opacity and tint. The GPU computes the contour once and draws each
+layer with the same indirect count. Shared endpoints use identical terrain
+samples to keep adjacent segments connected.
+
 ## Execution and budgets
 
 The compiler validates the typed graph document and lowers up to 128
@@ -96,7 +159,11 @@ node feeding a motion box uses the moving body's location. The host
 keeps one row per renderer and producer pair, ordered by renderer ID
 then producer ID. Zero-weight branches retain their slots.
 
-A map can bind eight sprite rows and four independent wind layers.
+A map can bind eight sprite rows, four independent wind layers, four
+instanced mesh streams and four foam layers. Terrain streams share up to
+1,024 CPU-selected cell batches. Each mesh draw uses a stable prefix of
+up to 64 candidates per batch. The CPU never enumerates individual tufts,
+stones or shoreline crossings.
 Compilation and map loading reject excess routes. The renderer shares
 16 emitter slots with demo, brush and transient sources. If there are
 too few free slots the editor explains the conflict. The GPU performs

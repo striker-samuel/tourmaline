@@ -181,6 +181,8 @@ class EcotopeProcedurals final : public tour::IAppElement {
     }
     void onRender(tour::ElementFrame&) override {}
     void onDetach() override {
+        if (map_.meshCount || map_.foamCount)
+            renderer_.SetProceduralSurfaces(std::nullopt);
         if (map_.fieldCount)
             renderer_.SetWindVolumes({});
         if (map_.spriteCount)
@@ -237,20 +239,25 @@ class EcotopeProcedurals final : public tour::IAppElement {
                     result.inputs.weight = s.weights[binding.slot];
                 return result;
             };
-            if (!frame_.Append(binding.program, site(camera), site(moving), bodies))
+            if (!frame_.Append(binding.program, site(camera), site(moving), bodies, binding.slot))
                 throw std::runtime_error("invalid procedural frame budget");
         }
+        if (map_.meshCount || map_.foamCount)
+            renderer_.SetProceduralSurfaces(frame_.surfaces);
         if (map_.fieldCount)
             renderer_.SetWindLayers(frame_.wind);
         if (map_.spriteCount)
             renderer_.SetWeatherEmitters(frame_.Emitters());
         if (!logged_ && (!map_.fieldCount || !bodies.empty())) {
             std::fprintf(stderr,
-                         "[Procedurals] %zu graphs, %zu GPU sprite rows, %u wind layers, %zu "
+                         "[Procedurals] %zu graphs, %zu GPU sprite rows, %u wind layers, %zu mesh "
+                         "streams, %zu foam streams, %zu "
                          "motion sources\n",
                          map_.procedurals.size(),
                          frame_.spriteCount,
                          frame_.wind.Count(),
+                         frame_.surfaces.meshCount,
+                         frame_.surfaces.foamCount,
                          bodies.size());
             logged_ = true;
         }

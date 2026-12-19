@@ -23,6 +23,7 @@
 // roots once for depth and shading. Reflection uses a separate root list.
 
 #include <Engine/App/world.h>
+#include <Engine/Graph/procedural_surface.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/Renderer.h>
@@ -59,6 +60,13 @@ struct TerrainGeometry {
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
+    struct MeshDraw {
+        uint64_t layer;
+        uint32_t vertices, candidatesPerBatch;
+    };
+    std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
+    std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
+    uint32_t meshCount = 0, foamCount = 0;
     uint64_t grassAddress = 0;
     uint64_t windAddress = 0;
     uint32_t grassCount = 0;
@@ -142,6 +150,7 @@ inline constexpr const char* kTerrainFarVsPath = "content/shaders/terrainfar.ver
 
 struct TerrainField {
     tour::WindLayers windVolumes{};
+    std::optional<tour::ProceduralSurfaces> surfaces;
     TerrainDesc desc{};
 
     // Baked state (valid == built from a ::tour::TerrainSource).
