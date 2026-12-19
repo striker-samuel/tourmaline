@@ -3508,9 +3508,13 @@ class EditorApp : public tour::App {
         std::string ktxPath; // host path of the loose bake file
         std::filesystem::file_time_type mtime{};
         bool hasMtime = false;
+#ifdef _WIN32
+        std::vector<uint8_t> pixels;
+#else
         smvk::Holder<smvk::TextureHandle> tex; // strip texture (6 faces)
         ImTextureID imgui = 0;                 // backend binding; 0 = none
-        int faceSize = 0;                      // face width px (strip is 6x wide)
+#endif
+        int faceSize = 0; // face width px (strip is 6x wide)
     };
     std::vector<CubeFaceView> m_cubeFaces{};
     uint32_t m_cubeFaceSampler = UINT32_MAX; // preview sampler (created once)

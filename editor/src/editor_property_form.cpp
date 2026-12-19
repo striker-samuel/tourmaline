@@ -63,7 +63,178 @@ template <class T> std::string Decimal(T v) {
 }
 } // namespace
 struct PropertyForm::Impl {
+    struct Table {
+        std::vector<native::Column> columns;
+        std::vector<native::Row> rows;
+        std::string selection, drag;
+        native::Selection event;
+        bool palette = false;
+        int Selected(HWND h) const {
+            return ListView_GetNextItem(h, -1, LVNI_SELECTED);
+        }
+        void Pick(HWND h, int index) {
+            ListView_SetItemState(h, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+            if (index >= 0) {
+                ListView_SetItemState(
+                    h, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                ListView_EnsureVisible(h, index, FALSE);
+            }
+        }
+        void Activate(int index, bool run = false, bool menu = false) {
+            if (index < 0 || size_t(index) >= rows.size() || !rows[index].enabled)
+                return;
+            event.key = selection = rows[index].key;
+            event.changed = true;
+            event.activate |= run;
+            event.context |= menu;
+            event.ctrl = GetKeyState(VK_CONTROL) < 0;
+            event.shift = GetKeyState(VK_SHIFT) < 0;
+        }
+        LRESULT Notify(HWND h, NMHDR* header, bool sync) {
+            auto& action = *reinterpret_cast<NMLISTVIEW*>(header);
+            switch (header->code) {
+            case LVN_GETDISPINFOW: {
+                auto& item = reinterpret_cast<NMLVDISPINFOW*>(header)->item;
+                if ((item.mask & LVIF_TEXT) && item.pszText && item.cchTextMax) {
+                    std::wstring value;
+                    if (size_t(item.iItem) < rows.size()) {
+                        const auto& row = rows[item.iItem];
+                        if (size_t(item.iSubItem) < row.cells.size())
+                            value = Wide(row.cells[item.iSubItem]);
+                    }
+                    lstrcpynW(item.pszText, value.c_str(), item.cchTextMax);
+                }
+                return 0;
+            }
+            case NM_CUSTOMDRAW: {
+                auto& draw = *reinterpret_cast<NMLVCUSTOMDRAW*>(header);
+                if (draw.nmcd.dwDrawStage == CDDS_PREPAINT)
+                    return CDRF_NOTIFYITEMDRAW;
+                if (draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
+                    draw.nmcd.dwItemSpec < rows.size() && !rows[draw.nmcd.dwItemSpec].enabled)
+                    draw.clrText = GetSysColor(COLOR_GRAYTEXT);
+                return CDRF_DODEFAULT;
+            }
+            }
+            if (sync)
+                return 0;
+            switch (header->code) {
+            case LVN_ITEMCHANGED:
+                if ((action.uNewState & LVIS_SELECTED) && !(action.uOldState & LVIS_SELECTED))
+                    Activate(action.iItem);
+                break;
+            case NM_CLICK:
+            case NM_DBLCLK:
+            case NM_RCLICK:
+                Activate(action.iItem,
+                         header->code == NM_DBLCLK || (palette && header->code == NM_CLICK),
+                         header->code == NM_RCLICK);
+                break;
+            case NM_RETURN:
+                Activate(Selected(h), true);
+                break;
+            case LVN_COLUMNCLICK:
+                event.column = action.iSubItem;
+                break;
+            case LVN_BEGINDRAG:
+                if (size_t(action.iItem) < rows.size()) {
+                    drag = rows[action.iItem].key;
+                    SetCapture(h);
+                }
+                break;
+            }
+            return 0;
+        }
+        void Show(HWND h,
+                  std::vector<native::Column> next,
+                  std::vector<native::Row> data,
+                  bool fresh,
+                  std::string_view selected) {
+            if (next != columns) {
+                while (ListView_DeleteColumn(h, 0)) {
+                }
+                columns = std::move(next);
+                for (size_t i = 0; i < columns.size(); ++i) {
+                    auto w = Wide(columns[i].label);
+                    LVCOLUMNW column{};
+                    column.mask = LVCF_TEXT | LVCF_WIDTH;
+                    column.pszText = w.data();
+                    column.cx = MulDiv(columns[i].width, int(GetDpiForWindow(h)), 96);
+                    SendMessageW(h, LVM_INSERTCOLUMNW, i, LPARAM(&column));
+                }
+                fresh = true;
+            }
+            if (data != rows) {
+                rows = std::move(data);
+                ListView_SetItemCountEx(h, rows.size(), LVSICF_NOSCROLL);
+                InvalidateRect(h, nullptr, FALSE);
+                fresh = true;
+            }
+            if (!selected.empty() && !event.changed && selected != selection) {
+                selection = selected;
+                fresh = true;
+            }
+            if (fresh) {
+                int pick = -1;
+                for (size_t i = 0; i < rows.size(); ++i) {
+                    if (!rows[i].enabled)
+                        continue;
+                    if (palette && pick < 0)
+                        pick = int(i);
+                    if (rows[i].key == selection) {
+                        pick = int(i);
+                        break;
+                    }
+                }
+                Pick(h, pick);
+            }
+        }
+    };
+    struct Bitmap {
+        std::vector<uint32_t> bgra;
+        int w = 0, h = 0;
+        uint64_t stamp = 0;
+        void Paint(HWND hwnd) {
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(hwnd, &paint);
+            RECT rect{};
+            GetClientRect(hwnd, &rect);
+            FillRect(dc, &rect, GetSysColorBrush(COLOR_BTNFACE));
+            if (w > 0 && h > 0 && !bgra.empty()) {
+                BITMAPINFO info{};
+                auto& header = info.bmiHeader;
+                header.biSize = sizeof(header);
+                header.biWidth = w;
+                header.biHeight = -h;
+                header.biPlanes = 1;
+                header.biBitCount = 32;
+                header.biCompression = BI_RGB;
+                double ratio = std::min(double(rect.right) / w, double(rect.bottom) / h);
+                int dw = int(w * ratio), dh = int(h * ratio);
+                SetStretchBltMode(dc, HALFTONE);
+                SetBrushOrgEx(dc, 0, 0, nullptr);
+                StretchDIBits(dc,
+                              (rect.right - dw) / 2,
+                              (rect.bottom - dh) / 2,
+                              dw,
+                              dh,
+                              0,
+                              0,
+                              w,
+                              h,
+                              bgra.data(),
+                              &info,
+                              DIB_RGB_COLORS,
+                              SRCCOPY);
+            }
+            EndPaint(hwnd, &paint);
+        }
+    };
+    int key = 0;
+    bool filterChanged = false;
     struct Row {
+        std::unique_ptr<Table> table;
+        std::unique_ptr<Bitmap> bitmap;
         Impl* form = nullptr;
         Kind type = Kind::Caption;
         HWND label = nullptr, control = nullptr;
@@ -113,9 +284,40 @@ struct PropertyForm::Impl {
     static LRESULT CALLBACK Input(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto& row = *reinterpret_cast<Row*>(data);
         auto& form = *row.form;
+        if (m == WM_PAINT && row.bitmap) {
+            row.bitmap->Paint(h);
+            return 0;
+        }
+        if (row.table && !row.table->drag.empty()) {
+            if (m == WM_LBUTTONUP) {
+                auto& event = row.table->event;
+                event.key = std::exchange(row.table->drag, {});
+                POINT p{short(LOWORD(l)), short(HIWORD(l))};
+                ClientToScreen(h, &p);
+                event.dropX = p.x;
+                event.dropY = p.y;
+                event.dropped = true;
+                ReleaseCapture();
+            } else if (m == WM_CAPTURECHANGED)
+                row.table->drag.clear();
+        }
+        if (m == WM_KEYDOWN && row.type == Kind::Filter) {
+            if (w == VK_DOWN || w == VK_UP || w == VK_RETURN) {
+                form.key = int(w);
+                return 0;
+            }
+            if (w == VK_ESCAPE) {
+                if (GetWindowLongPtrW(GetParent(form.parent), GWL_STYLE) & WS_CHILD)
+                    SetWindowTextW(h, L"");
+                else
+                    PostMessageW(GetParent(form.parent), WM_CLOSE, 0, 0);
+                return 0;
+            }
+        }
         if (m == WM_GETDLGCODE)
             return DLGC_WANTALLKEYS;
-        if (m == WM_MOUSEWHEEL && row.type != Kind::Choice)
+        if (m == WM_MOUSEWHEEL && !row.table && row.type != Kind::Choice &&
+            row.type != Kind::Readonly && row.type != Kind::Multiline)
             return SendMessageW(form.parent, m, w, l);
         if (m == WM_KEYDOWN) {
             if (w == VK_TAB) {
@@ -162,6 +364,25 @@ struct PropertyForm::Impl {
     static LRESULT CALLBACK
     Parent(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto& f = *reinterpret_cast<Impl*>(data);
+        if (m == WM_NOTIFY && l) {
+            auto* header = reinterpret_cast<NMHDR*>(l);
+            DWORD_PTR p = 0;
+            if (GetWindowSubclass(header->hwndFrom, Input, 1, &p)) {
+                auto& r = *reinterpret_cast<Row*>(p);
+                if (r.table)
+                    return r.table->Notify(r.control, header, f.sync);
+            }
+        }
+        if (m == WM_CTLCOLORSTATIC && l) {
+            DWORD_PTR p = 0;
+            if (GetWindowSubclass(HWND(l), Input, 1, &p)) {
+                const auto& row = *reinterpret_cast<Row*>(p);
+                if (row.type == Kind::Swatch) {
+                    SetDCBrushColor(HDC(w), COLORREF(row.selection));
+                    return LRESULT(GetStockObject(DC_BRUSH));
+                }
+            }
+        }
         if (m == WM_COMMAND && l && !f.sync) {
             DWORD_PTR p = 0;
             if (GetWindowSubclass(HWND(l), Input, 1, &p)) {
@@ -175,7 +396,7 @@ struct PropertyForm::Impl {
                     f.commits[r.key] = std::to_string(SendMessageW(r.control, CB_GETCURSEL, 0, 0));
                 else if (code == EN_CHANGE)
                     r.dirty = true;
-                else if (code == EN_KILLFOCUS)
+                else if (code == EN_KILLFOCUS && r.type != Kind::Filter)
                     f.Commit(r);
                 return 0;
             }
@@ -247,15 +468,16 @@ struct PropertyForm::Impl {
                     SendMessageW(tip, TTM_ADDTOOLW, 0, LPARAM(&info));
             }
     }
-    Row& Add(Kind type, const char* label, const char* hint) {
+    Row& Add(Kind type, const char* label, const char* hint, int preferredHeight = 0) {
         changed = false;
         auto raw = Key(type == Kind::Caption ? "" : label) + "/" + std::to_string(int(type));
         // Repeated rows inside a component have distinct owners.
         auto key = raw + "#" + std::to_string(occurrence[raw]++);
         auto& slot = rows[key];
         bool create = !slot;
-        const bool pair = type != Kind::Multiline && label[0] != '#' && type != Kind::Action &&
-                          type != Kind::Caption && type != Kind::Boolean;
+        const bool pair = type != Kind::Image && type != Kind::Table && type != Kind::Multiline &&
+                          type != Kind::Readonly && type != Kind::Progress && label[0] != '#' &&
+                          type != Kind::Action && type != Kind::Caption && type != Kind::Boolean;
         std::string name(label);
         if (auto pos = name.find("##"); pos != std::string::npos)
             name.resize(pos);
@@ -285,7 +507,26 @@ struct PropertyForm::Impl {
                 row.label = add(L"STATIC", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS);
                 Set(row.label, name);
             }
-            if (type == Kind::Caption)
+            if (type == Kind::Image) {
+                row.bitmap = std::make_unique<Bitmap>();
+                row.control = add(L"STATIC", SS_LEFT);
+            } else if (type == Kind::Table) {
+                row.table = std::make_unique<Table>();
+                row.control = add(WC_LISTVIEWW,
+                                  WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS |
+                                      LVS_SINGLESEL | WS_BORDER);
+                ListView_SetUnicodeFormat(row.control, TRUE);
+                ListView_SetExtendedListViewStyle(
+                    row.control, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+            } else if (type == Kind::Progress)
+                row.control = add(PROGRESS_CLASSW, PBS_SMOOTH);
+            else if (type == Kind::Swatch)
+                row.control = add(L"STATIC", SS_LEFT | WS_BORDER);
+            else if (type == Kind::Readonly)
+                row.control = add(L"EDIT",
+                                  WS_TABSTOP | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
+                                      ES_AUTOVSCROLL);
+            else if (type == Kind::Caption)
                 row.control = add(L"STATIC", SS_LEFT | SS_NOPREFIX);
             else if (type == Kind::Action || type == Kind::Boolean)
                 row.control = add(
@@ -312,8 +553,10 @@ struct PropertyForm::Impl {
         if (bool(IsWindowEnabled(row.control)) != enable)
             EnableWindow(row.control, enable);
         int x = Scale(8 + indent * 10), w = std::max(1, width - x - Scale(8)), h = step - Scale(4);
-        if (type == Kind::Multiline)
+        if (type == Kind::Multiline || type == Kind::Readonly)
             h = step * 7;
+        if (preferredHeight > 0)
+            h = preferredHeight;
         const bool stack = pair && w < Scale(240);
         if (type == Kind::Multiline)
             SendMessageW(
@@ -450,6 +693,8 @@ void PropertyForm::End() {
     }
     f.commits.clear();
     f.queuedActions.swap(f.commits);
+    f.filterChanged = false;
+    f.key = 0;
     SCROLLINFO info{sizeof(info),
                     SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
                     0,
@@ -480,6 +725,128 @@ void PropertyForm::Enable() {
 }
 bool PropertyForm::Changed() const {
     return impl->changed;
+}
+void PropertyForm::Image(const char* key,
+                         const uint8_t* pixels,
+                         int width,
+                         int height,
+                         int maxHeight,
+                         uint64_t version) {
+    if (!pixels || width <= 0 || height <= 0)
+        return;
+    auto& r =
+        impl->Add(Kind::Image,
+                  key,
+                  nullptr,
+                  std::min(impl->Scale(maxHeight),
+                           MulDiv(std::max(1, impl->width - impl->Scale(16)), height, width)));
+    auto& b = *r.bitmap;
+    if (b.stamp == version && b.w == width && b.h == height)
+        return;
+    b.stamp = version;
+    b.w = width;
+    b.h = height;
+    b.bgra.resize(size_t(width) * height);
+    for (auto& c : b.bgra) {
+        c = (uint32_t(pixels[0]) << 16) | (uint32_t(pixels[1]) << 8) | pixels[2];
+        pixels += 4;
+    }
+    InvalidateRect(r.control, nullptr, FALSE);
+}
+native::Selection PropertyForm::List(const char* key,
+                                     std::vector<native::Column> columns,
+                                     std::vector<native::Row> rows,
+                                     int lines,
+                                     bool palette,
+                                     std::string_view selected) {
+    int block = lines > 0 ? impl->step * lines
+                          : std::max(impl->step * 5, impl->height - impl->y - impl->Scale(10));
+    auto& r = impl->Add(Kind::Table, key, nullptr, block);
+    auto& t = *r.table;
+    t.palette = palette;
+    t.Show(r.control, std::move(columns), std::move(rows), impl->filterChanged, selected);
+    if (palette && impl->key) {
+        int index = t.Selected(r.control);
+        if (impl->key == VK_RETURN)
+            t.Activate(index, true);
+        else if (impl->key == VK_UP || impl->key == VK_DOWN) {
+            int n = int(t.rows.size());
+            for (int i = 0; i < n; ++i) {
+                index = (index + (impl->key == VK_DOWN ? 1 : n - 1)) % n;
+                if (t.rows[index].enabled) {
+                    t.Pick(r.control, index);
+                    t.selection = t.rows[index].key;
+                    break;
+                }
+            }
+        }
+    }
+    impl->key = 0;
+    return std::exchange(t.event, {});
+}
+bool PropertyForm::Filter(const char* key, char* text, size_t capacity, bool focus) {
+    auto& r = impl->Add(Kind::Filter, key, "Type to filter");
+    SendMessageW(r.control, EM_SETLIMITTEXT, capacity - 1, 0);
+    if (focus) {
+        SetFocus(r.control);
+        SendMessageW(r.control, EM_SETSEL, 0, -1);
+    }
+    if (r.dirty) {
+        auto v = TextOf(r.control);
+        r.dirty = false;
+        if (v.size() < capacity) {
+            r.value = std::move(v);
+            std::memcpy(text, r.value.c_str(), r.value.size() + 1);
+            impl->filterChanged = true;
+            return true;
+        }
+        Set(r.control, text);
+    }
+    if (r.value != text) {
+        r.value = text;
+        Set(r.control, text);
+    }
+    return false;
+}
+void PropertyForm::Swatch(const char* name, uint32_t rgba) {
+    auto& r = impl->Add(Kind::Swatch, name, nullptr);
+    auto color = int(rgba & 0xFFFFFFu);
+    if (r.selection != color) {
+        r.selection = color;
+        InvalidateRect(r.control, nullptr, TRUE);
+    }
+}
+void PropertyForm::Progress(float fraction) {
+    auto& r = impl->Add(Kind::Progress, "##progress", nullptr);
+    int target = fraction < 0 ? -2 : int(std::clamp(fraction, 0.f, 1.f) * 100);
+    if (r.selection == target)
+        return;
+    if ((target < 0) != (r.selection == -2)) {
+        auto style = GetWindowLongPtrW(r.control, GWL_STYLE);
+        SetWindowLongPtrW(
+            r.control, GWL_STYLE, target < 0 ? style | PBS_MARQUEE : style & ~PBS_MARQUEE);
+        SendMessageW(r.control, PBM_SETMARQUEE, target < 0, 40);
+    }
+    if (target >= 0)
+        SendMessageW(r.control, PBM_SETPOS, target, 0);
+    r.selection = target;
+}
+void PropertyForm::Readonly(const char* label, const std::string& value, bool follow) {
+    auto& r = impl->Add(Kind::Readonly, label, nullptr);
+    if (r.value == value)
+        return;
+    r.value = value;
+    std::string text;
+    for (char c : value) {
+        if (c == '\n' && (text.empty() || text.back() != '\r'))
+            text += '\r';
+        text += c;
+    }
+    Set(r.control, text);
+    if (follow) {
+        SendMessageW(r.control, EM_SETSEL, text.size(), text.size());
+        SendMessageW(r.control, EM_SCROLLCARET, 0, 0);
+    }
 }
 void PropertyForm::Note(const char* fmt, ...) {
     va_list args;

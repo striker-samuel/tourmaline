@@ -50,6 +50,17 @@ Windows controls. Press Enter or leave a field to commit, or Escape to
 cancel. Use Up and Down for numeric steps and hold Shift for larger steps.
 Open the material preview to check texture and lighting changes.
 
+## Project tools
+
+Use Ctrl+K to search commands. Type a filter, select a row with Up or Down
+and press Enter. Escape or the title-bar close button cancels the command.
+Build / Export offers Configure and Text modes for the active profile.
+Import, terrain preview and creation, snapping, viewport diagnostics,
+intersection preview, GI and cook controls use Windows tool windows.
+The task window displays the worker log. Only tasks that support background
+work offer **Run in background**. Closing a progress window never cancels a
+running worker.
+
 ## Graph tools
 
 The six graph editors share a Direct2D canvas and DirectWrite text on

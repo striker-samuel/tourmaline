@@ -5,6 +5,7 @@
 // one-pak save dialog) is the source of truth for package ownership,
 // dependencies, entry scene and bake configuration.
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "editor_project_sources.h"
 
 #include <algorithm>
@@ -435,37 +436,37 @@ bool EditorApp::SaveProjectExportRecipe(std::string& outPath) {
 void EditorApp::DrawProjectExportWindow() {
     if (!m_showProjectExportWindow)
         return;
-    ImGui::SetNextWindowSize(ImVec2(790, 620), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Build / Export", &m_showProjectExportWindow)) {
-        ImGui::End();
+    if (!controls::Start("Build / Export", &m_showProjectExportWindow, 690, 780)) {
         return;
     }
-    ImGui::Text("Project: %s", m_projectName.c_str());
-    ImGui::TextDisabled("Build output: %s",
-                        (std::filesystem::path(m_projectRoot) / "build").generic_string().c_str());
-    ImGui::TextWrapped("Recipe v1 controls the entry scene, pak outputs, "
-                       "owned include globs, dependencies, and GI/cubemap/SDF bake settings. "
-                       "Edits are saved as a project-root .tourrecipe; the build uses the "
-                       "same recipe resolver and stage pipeline as Project.exe.");
-    ImGui::BeginDisabled(m_cookRunning || m_bakeRunning || m_dccPublishRunning);
-    if (ImGui::BeginCombo("Active export settings",
-                          m_projectExportGuid.empty() ? "New profile"
-                                                      : m_projectExportRecipeName.c_str())) {
+    controls::Note("Project: %s", m_projectName.c_str());
+    controls::Note("Build output: %s",
+                   (std::filesystem::path(m_projectRoot) / "build").generic_string().c_str());
+    controls::Note("Recipe v1 controls the entry scene, pak outputs, "
+                   "owned include globs, dependencies, and GI/cubemap/SDF bake settings. "
+                   "Edits are saved as a project-root .tourrecipe; the build uses the "
+                   "same recipe resolver and stage pipeline as Project.exe.");
+    controls::Disable(m_cookRunning || m_bakeRunning || m_dccPublishRunning);
+    if (controls::Menu("Active export settings",
+                       m_projectExportGuid.empty() ? "New profile"
+                                                   : m_projectExportRecipeName.c_str())) {
         for (const auto& profile : m_projectExportRecipes) {
-            if (ImGui::Selectable(profile.name.c_str(), profile.guid == m_projectExportGuid)) {
+            if (controls::MenuItem(profile.name.c_str(), profile.guid == m_projectExportGuid)) {
                 if (m_projectExportDirty)
                     m_projectExportStatus = "Save or discard this draft before switching profiles.";
                 else
                     LoadProjectExportRecipe(profile.guid);
             }
         }
-        ImGui::EndCombo();
+        controls::EndMenu();
     }
-    if (ImGui::InputText(
+    if (controls::Edit(
             "Save as", m_projectExportRecipeNameBuf, sizeof(m_projectExportRecipeNameBuf)))
         m_projectExportDirty = true;
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Duplicate")) {
+#endif
+    if (controls::Button("Duplicate")) {
         std::string name = std::filesystem::path(m_projectExportRecipeNameBuf).stem().string();
         std::snprintf(m_projectExportRecipeNameBuf,
                       sizeof(m_projectExportRecipeNameBuf),
@@ -474,8 +475,10 @@ void EditorApp::DrawProjectExportWindow() {
         m_projectExportDirty = true;
         m_projectExportStatus = "Name the copy and save to activate it.";
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Discard edits")) {
+#endif
+    if (controls::Button("Discard edits")) {
         if (!m_projectExportGuid.empty())
             LoadProjectExportRecipe(m_projectExportGuid);
         else {
@@ -483,7 +486,7 @@ void EditorApp::DrawProjectExportWindow() {
             OpenProjectExportWindow();
         }
     }
-    ImGui::EndDisabled();
+    controls::Enable();
     // Both views edit the SAME canonical recipe buffer. A malformed raw draft
     // stays editable in Text mode; no form state may silently rewrite it.
     auto apply = [&](const std::string& next) {
@@ -506,8 +509,8 @@ void EditorApp::DrawProjectExportWindow() {
                                     bool allowEmpty = false) {
         char buf[1024]{};
         std::snprintf(buf, sizeof(buf), "%s", current.c_str());
-        ImGui::PushID(id);
-        if (ImGui::InputText(label, buf, sizeof(buf))) {
+        controls::Push(id);
+        if (controls::Edit(label, buf, sizeof(buf))) {
             const std::string value(buf);
             if (allowEmpty || !value.empty())
                 apply(WithRecipeDirective(m_projectExportRecipeText.data(),
@@ -515,7 +518,7 @@ void EditorApp::DrawProjectExportWindow() {
                                           key,
                                           value.empty() ? "" : RecipeValue(value)));
         }
-        ImGui::PopID();
+        controls::Pop();
     };
     if (m_projectExportPreviewDirty) {
         m_projectExportPreviewDirty = false;
@@ -526,63 +529,74 @@ void EditorApp::DrawProjectExportWindow() {
     const smvk::project::RecipeDiagnostic& previewError = g_exportPreviewError;
     const bool parsed = g_exportPreviewParsed;
 
-    if (ImGui::BeginTabBar("##recipeViews")) {
-        if (ImGui::BeginTabItem("Configure")) {
+    {
+        int page = m_projectExportVisualMode ? 0 : 1;
+        controls::Choice("Edit", &page, "Configure\0Text\0");
+        if (page == 0) {
             m_projectExportVisualMode = true;
             if (!parsed) {
-                ImGui::TextWrapped("The recipe has a syntax error: %s",
-                                   previewError.Format(m_projectExportRecipeNameBuf).c_str());
-                ImGui::TextWrapped("Switch to Text to fix it. Your draft has not been changed.");
+                controls::Note("The recipe has a syntax error: %s",
+                               previewError.Format(m_projectExportRecipeNameBuf).c_str());
+                controls::Note("Switch to Text to fix it. Your draft has not been changed.");
             } else {
-                ImGui::TextDisabled("Edit project settings and package ownership below.");
+                controls::Note("Edit project settings and package ownership below.");
                 directiveInput("Project name", "project", "", "project", preview.projectName);
                 directiveInput("Entry scene", "entry", "", "entry", preview.entry);
-                ImGui::SeparatorText("Default baking");
+                controls::Heading("Default baking");
                 auto bake = [&](const char* label, const char* key, bool on) {
-                    if (ImGui::Checkbox(label, &on))
+                    if (controls::Check(label, &on))
                         apply(WithRecipeDirective(m_projectExportRecipeText.data(),
                                                   "",
                                                   std::string("bake ") + key,
                                                   on ? "on" : "off"));
                 };
                 bake("GI", "gi", preview.bakeGi);
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
+#endif
                 bake("Cubemaps", "cubemaps", preview.bakeCubemaps);
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
+#endif
                 bake("SDF", "sdf", preview.bakeSdf);
 
-                ImGui::SeparatorText("Packages");
+                controls::Heading("Packages");
                 if (m_projectExportSelectedPak >= static_cast<int>(preview.paks.size()))
                     m_projectExportSelectedPak = std::max(0, int(preview.paks.size()) - 1);
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::BeginChild("##pakList", ImVec2(175, 255), ImGuiChildFlags_Borders);
+#endif
                 for (size_t i = 0; i < preview.paks.size(); ++i) {
-                    ImGui::PushID(static_cast<int>(i));
-                    if (ImGui::Selectable(preview.paks[i].id.c_str(),
-                                          int(i) == m_projectExportSelectedPak))
+                    controls::Push(static_cast<int>(i));
+                    if (controls::Button(preview.paks[i].id.c_str()))
                         m_projectExportSelectedPak = static_cast<int>(i);
-                    ImGui::PopID();
+                    controls::Pop();
                 }
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::EndChild();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                ImGui::BeginGroup();
+#endif
+
                 if (!preview.paks.empty()) {
                     const auto& pak = preview.paks[size_t(m_projectExportSelectedPak)];
-                    ImGui::Text("Package: %s", pak.id.c_str());
+                    controls::Note("Package: %s", pak.id.c_str());
                     directiveInput("Output (.pak)", "output", pak.id, "output", pak.output);
                     directiveInput("Owned scene", "scene", pak.id, "scene", pak.scene, true);
                     bool transitive = pak.dependenciesTransitive;
-                    if (ImGui::Checkbox("Transitive dependencies", &transitive))
+                    if (controls::Check("Transitive dependencies", &transitive))
                         apply(WithRecipeDirective(m_projectExportRecipeText.data(),
                                                   pak.id,
                                                   "dependencies",
                                                   transitive ? "transitive" : "none"));
-                    ImGui::TextDisabled("Per-package bake overrides");
+                    controls::Note("Per-package bake overrides");
                     auto pakBake = [&](const char* label,
                                        const char* key,
                                        const std::optional<bool>& overrideValue) {
                         int selection = !overrideValue.has_value() ? 0 : (*overrideValue ? 1 : 2);
-                        ImGui::PushID(key);
-                        if (ImGui::Combo(label, &selection, "Inherit\0On\0Off\0")) {
+                        controls::Push(key);
+                        if (controls::Choice(label, &selection, "Inherit\0On\0Off\0")) {
                             apply(WithRecipeDirective(m_projectExportRecipeText.data(),
                                                       pak.id,
                                                       std::string("bake ") + key,
@@ -590,66 +604,72 @@ void EditorApp::DrawProjectExportWindow() {
                                                       : selection == 1 ? "on"
                                                                        : "off"));
                         }
-                        ImGui::PopID();
+                        controls::Pop();
                     };
                     pakBake("GI override", "gi", pak.bakeGi);
                     pakBake("Cubemap override", "cubemaps", pak.bakeCubemaps);
-                    ImGui::TextDisabled("Includes (project-relative globs)");
+                    controls::Note("Includes (project-relative globs)");
                     for (size_t i = 0; i < pak.includes.size(); ++i) {
-                        ImGui::PushID(static_cast<int>(i));
-                        ImGui::TextUnformatted(pak.includes[i].c_str());
+                        controls::Push(static_cast<int>(i));
+                        controls::Note("%s", pak.includes[i].c_str());
+#ifndef EDITOR_NATIVE_TOOLS
                         ImGui::SameLine();
-                        if (ImGui::SmallButton("Remove##include"))
+#endif
+                        if (controls::Button("Remove##include"))
                             apply(WithoutRecipeListItem(
                                 m_projectExportRecipeText.data(), pak.id, "include", i));
-                        ImGui::PopID();
+                        controls::Pop();
                     }
-                    ImGui::InputTextWithHint("##newInclude",
-                                             "content/models/**",
-                                             m_projectExportNewIncludeBuf,
-                                             sizeof(m_projectExportNewIncludeBuf));
+                    controls::Edit("content/models/**",
+                                   m_projectExportNewIncludeBuf,
+                                   sizeof(m_projectExportNewIncludeBuf));
+#ifndef EDITOR_NATIVE_TOOLS
                     ImGui::SameLine();
-                    if (ImGui::Button("Add include") && m_projectExportNewIncludeBuf[0]) {
+#endif
+                    if (controls::Button("Add include") && m_projectExportNewIncludeBuf[0]) {
                         apply(WithRecipeListItem(m_projectExportRecipeText.data(),
                                                  pak.id,
                                                  "include",
                                                  RecipeValue(m_projectExportNewIncludeBuf)));
                         m_projectExportNewIncludeBuf[0] = '\0';
                     }
-                    ImGui::TextDisabled("Depends on (pak IDs)");
+                    controls::Note("Depends on (pak IDs)");
                     for (size_t i = 0; i < pak.depends.size(); ++i) {
-                        ImGui::PushID(static_cast<int>(i));
-                        ImGui::TextUnformatted(pak.depends[i].c_str());
+                        controls::Push(static_cast<int>(i));
+                        controls::Note("%s", pak.depends[i].c_str());
+#ifndef EDITOR_NATIVE_TOOLS
                         ImGui::SameLine();
-                        if (ImGui::SmallButton("Remove##depends"))
+#endif
+                        if (controls::Button("Remove##depends"))
                             apply(WithoutRecipeListItem(
                                 m_projectExportRecipeText.data(), pak.id, "depends", i));
-                        ImGui::PopID();
+                        controls::Pop();
                     }
-                    ImGui::InputTextWithHint("##newDepends",
-                                             "shared",
-                                             m_projectExportNewDependsBuf,
-                                             sizeof(m_projectExportNewDependsBuf));
+                    controls::Edit("shared",
+                                   m_projectExportNewDependsBuf,
+                                   sizeof(m_projectExportNewDependsBuf));
+#ifndef EDITOR_NATIVE_TOOLS
                     ImGui::SameLine();
-                    if (ImGui::Button("Add dependency") && m_projectExportNewDependsBuf[0]) {
+#endif
+                    if (controls::Button("Add dependency") && m_projectExportNewDependsBuf[0]) {
                         apply(WithRecipeListItem(m_projectExportRecipeText.data(),
                                                  pak.id,
                                                  "depends",
                                                  RecipeValue(m_projectExportNewDependsBuf)));
                         m_projectExportNewDependsBuf[0] = '\0';
                     }
-                    if (ImGui::Button("Remove package")) {
+                    if (controls::Button("Remove package")) {
                         // Removing a package never implicitly rewires dependants.
                         apply(WithoutRecipePak(m_projectExportRecipeText.data(), pak.id));
                     }
                 }
-                ImGui::EndGroup();
-                ImGui::InputTextWithHint("##newPak",
-                                         "new-package-id",
-                                         m_projectExportNewPakBuf,
-                                         sizeof(m_projectExportNewPakBuf));
+
+                controls::Edit(
+                    "new-package-id", m_projectExportNewPakBuf, sizeof(m_projectExportNewPakBuf));
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                if (ImGui::Button("Add package") && m_projectExportNewPakBuf[0]) {
+#endif
+                if (controls::Button("Add package") && m_projectExportNewPakBuf[0]) {
                     const std::string id(m_projectExportNewPakBuf);
                     const bool safe =
                         id.find_first_not_of(
@@ -668,34 +688,29 @@ void EditorApp::DrawProjectExportWindow() {
                         m_projectExportNewPakBuf[0] = '\0';
                     }
                 }
-                ImGui::TextDisabled("Advanced material channel/encoding directives: Text tab.");
+                controls::Note("Use Text mode to edit material channels and encoding.");
             }
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Text")) {
+        } else {
             m_projectExportVisualMode = false;
-            ImGui::TextDisabled(
+            controls::Note(
                 "Full .tourrecipe source. Comments and advanced directives are preserved.");
-            if (ImGui::InputTextMultiline("##tourrecipe",
-                                          m_projectExportRecipeText.data(),
-                                          m_projectExportRecipeText.size(),
-                                          ImVec2(-1.0f, 310.0f),
-                                          ImGuiInputTextFlags_AllowTabInput)) {
+            if (controls::Edit("##tourrecipe",
+                               m_projectExportRecipeText.data(),
+                               m_projectExportRecipeText.size(),
+                               true)) {
                 m_projectExportDirty = true;
                 m_projectExportPreviewDirty = true;
             }
             if (!parsed)
-                ImGui::TextWrapped("%s", previewError.Format(m_projectExportRecipeNameBuf).c_str());
-            ImGui::EndTabItem();
+                controls::Note("%s", previewError.Format(m_projectExportRecipeNameBuf).c_str());
         }
-        ImGui::EndTabBar();
     }
     const bool busy = m_cookRunning || m_bakeRunning || m_dccPublishRunning;
     if (m_tourDirty && m_world)
-        ImGui::TextWrapped("Current scene has unsaved changes. Save it "
-                           "before Build Project (recipe builds use the saved .tour files).");
-    ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Validate")) {
+        controls::Note("Current scene has unsaved changes. Save it "
+                       "before Build Project (recipe builds use the saved .tour files).");
+    controls::Disable(busy);
+    if (controls::Button("Validate")) {
         smvk::project::ProjectRecipe recipe;
         smvk::project::RecipeDiagnostic diag;
         const std::string text(m_projectExportRecipeText.data());
@@ -714,27 +729,33 @@ void EditorApp::DrawProjectExportWindow() {
                 m_projectExportStatus = "Recipe validation: " + err;
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Save recipe")) {
+#endif
+    if (controls::Button("Save recipe")) {
         std::string path;
         if (SaveProjectExportRecipe(path))
             Log("Export Project: recipe saved " + path);
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::BeginDisabled(m_tourDirty && m_world);
-    if (ImGui::Button("Build Project")) {
+#endif
+    controls::Disable(m_tourDirty && m_world);
+    if (controls::Button("Build Project")) {
         std::string path;
         if (SaveProjectExportRecipe(path))
             StartProjectRecipeBuild(path, std::string(m_projectExportRecipeText.data()));
     }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
+    controls::Enable();
+    controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Close"))
+#endif
+    if (controls::Button("Close"))
         m_showProjectExportWindow = false;
     if (!m_projectExportStatus.empty())
-        ImGui::TextWrapped("%s", m_projectExportStatus.c_str());
-    ImGui::End();
+        controls::Note("%s", m_projectExportStatus.c_str());
+    controls::End();
 }
 
 } // namespace editor

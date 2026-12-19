@@ -10,6 +10,7 @@
 // bake/cook can no longer scroll past unseen.
 
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "ui/dialogs/system_modal.h"
 #include <algorithm>
 
@@ -25,7 +26,8 @@ inline constexpr size_t kTaskLogCap = 500;
 
 } // namespace
 
-void EditorApp::TaskWindowBegin(const std::string& title, const std::string& stage,
+void EditorApp::TaskWindowBegin(const std::string& title,
+                                const std::string& stage,
                                 bool allowBackground) {
     m_taskWindow.wantOpen = true;
     m_taskWindow.inBackground = false;
@@ -73,6 +75,48 @@ void EditorApp::ReopenTaskWindow() {
 void EditorApp::DrawTaskWindow() {
     if (!m_taskWindow.wantOpen || m_taskWindow.inBackground)
         return;
+#ifdef EDITOR_NATIVE_TOOLS
+    bool show = true;
+    auto& task = m_taskWindow;
+    auto close = [&]() {
+        if (task.done)
+            task.wantOpen = false;
+        else if (task.allowBackground)
+            task.inBackground = true;
+        task.opened = false;
+    };
+    if (!native::BeginModal("Task progress", show, 620, 510)) {
+        if (!show)
+            close();
+        return;
+    }
+    task.opened = true;
+    auto& f = controls::Form();
+    f.Note("%s", task.title.c_str());
+    f.Note("%s", task.stage.c_str());
+    if (!task.logPath.empty()) {
+        f.Note("%s", task.logPath.c_str());
+        if (f.Action("Copy path"))
+            native::Clipboard(task.logPath.c_str());
+    }
+    f.Progress(task.progress);
+    std::string log;
+    for (const auto& line : task.lines) {
+        log += line;
+        log += '\n';
+    }
+    f.Readonly("##tasklog", log, !task.done);
+    if (task.done) {
+        f.Note("%s", task.result.c_str());
+        if (f.Action("Close"))
+            close();
+    } else if (task.allowBackground) {
+        if (f.Action("Run in background"))
+            close();
+    } else
+        f.Note("This build must finish before editing can resume.");
+    native::End();
+#else
     if (!m_taskWindow.opened) {
         ImGui::OpenPopup(m_taskWindow.popupId.c_str());
         m_taskWindow.opened = true;
@@ -163,6 +207,7 @@ void EditorApp::DrawTaskWindow() {
         }
     }
     ImGui::EndPopup();
+#endif
 }
 
 } // namespace editor

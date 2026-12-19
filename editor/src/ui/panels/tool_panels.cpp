@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_controls.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 
@@ -349,6 +350,10 @@ void EditorApp::DrawRecoverDialog() {
     // arms this modal at load; the user picks the document explicitly.
     if (!m_recoverArmed)
         return;
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!native::BeginModal("Recover autosave", m_recoverArmed, 560, 320))
+        return;
+#else
     ui::PrepareSystemModal();
     if (!ImGui::BeginPopupModal(
             "Recover autosave", nullptr, ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize))
@@ -360,12 +365,13 @@ void EditorApp::DrawRecoverDialog() {
         ImGui::EndPopup();
         return;
     }
-    ImGui::Text("An autosave is newer than the tour file.");
-    ImGui::TextDisabled("tour: %s", m_recoverTour.c_str());
-    ImGui::TextDisabled("autosave (%s): %s",
-                        m_recoverStamp.empty() ? "unknown time" : m_recoverStamp.c_str(),
-                        m_recoverAutosave.c_str());
-    if (ImGui::Button("Recover autosave")) {
+#endif
+    controls::Note("An autosave is newer than the tour file.");
+    controls::Note("tour: %s", m_recoverTour.c_str());
+    controls::Note("autosave (%s): %s",
+                   m_recoverStamp.empty() ? "unknown time" : m_recoverStamp.c_str(),
+                   m_recoverAutosave.c_str());
+    if (controls::Button("Recover autosave")) {
         tour::Doc doc;
         std::string err;
         std::vector<std::string> warns;
@@ -385,20 +391,34 @@ void EditorApp::DrawRecoverDialog() {
             Log("Autosave recovery failed: " + err);
         }
         m_recoverArmed = false;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::CloseCurrentPopup();
+#endif
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Keep tour file")) {
+#endif
+    if (controls::Button("Keep tour file")) {
         // The stale autosave stays on disk: it will offer again on the
         // next open (until an explicit save clears it).
         Log("Kept the tour file; the autosave stays pending.");
         m_recoverArmed = false;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::CloseCurrentPopup();
+#endif
     }
+#ifdef EDITOR_NATIVE_TOOLS
+    native::End();
+#else
     ImGui::EndPopup();
+#endif
 }
 
 void EditorApp::DrawCreateTerrainDialog() {
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!native::BeginModal("Create Terrain", m_showTerrainDialog, 510, 620))
+        return;
+#else
     ui::PrepareSystemModal(ImVec2(520, 420));
     if (!ImGui::BeginPopupModal("Create Terrain", nullptr, ui::kSystemModalFlags))
         return;
@@ -408,32 +428,32 @@ void EditorApp::DrawCreateTerrainDialog() {
         ImGui::EndPopup();
         return;
     }
-    ImGui::Text("Create a procedural terrain mesh (heightfield grid).");
+#endif
+    controls::Note("Create a procedural terrain mesh (heightfield grid).");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(300.0f);
-    if (ImGui::InputText("Name",
-                         m_terrainNameBuf,
-                         sizeof(m_terrainNameBuf),
-                         ImGuiInputTextFlags_EnterReturnsTrue))
-        ;
-    ImGui::DragFloat3("Origin (x, 0, z)", m_terrainOrigin, 0.5f);
-    ImGui::DragFloat("Size (m)", &m_terrainSize, 0.5f, 1.0f, 1024.0f);
+#endif
+    controls::Edit("Name", m_terrainNameBuf, sizeof(m_terrainNameBuf));
+    controls::Vector("Origin (x,0,3, z)", m_terrainOrigin, 0.5f);
+    controls::Float("Size (m)", &m_terrainSize, 0.5f, 1.0f, 1024.0f);
     int res = m_terrainRes;
-    if (ImGui::DragInt("Resolution (samples/side)", &res, 1.0f, 8, 512))
+    if (controls::Integer("Resolution (samples/side)", &res, 8, 512))
         m_terrainRes = res;
-    ImGui::DragFloat("Hill height (m)", &m_terrainHeight, 0.1f, 0.0f, 128.0f);
-    ImGui::DragFloat("Hill frequency", &m_terrainFreq, 0.002f, 0.0005f, 1.0f, "%.4f");
+    controls::Float("Hill height (m)", &m_terrainHeight, 0.1f, 0.0f, 128.0f);
+    controls::Float("Hill frequency", &m_terrainFreq, 0.002f, 0.0005f, 1.0f);
     int seed = m_terrainSeed;
-    if (ImGui::DragInt("Noise seed", &seed, 1, 1, 1000000))
+    if (controls::Integer("Noise seed", &seed, 1, 1000000))
         m_terrainSeed = seed;
     int tX = m_terrainTilesX, tZ = m_terrainTilesZ;
-    if (ImGui::DragInt("Tiles X", &tX, 1.0f, 1, 16, "%.0f"))
+    if (controls::Integer("Tiles X", &tX, 1, 16))
         m_terrainTilesX = tX;
-    if (ImGui::DragInt("Tiles Z", &tZ, 1.0f, 1, 16, "%.0f"))
+    if (controls::Integer("Tiles Z", &tZ, 1, 16))
         m_terrainTilesZ = tZ;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Tile split: each tile is its own mesh node "
-                          "(per-tile materials/texture layers); edges stay continuous.");
+    controls::Hint("Tile split: each tile is its own mesh node "
+                   "(per-tile materials/texture layers); edges stay continuous.");
     // Material combo over the live world materials; the editor default
     // (editor://default) is the fallback and the dialog's default pick.
     if (m_world && !m_world->materialLocations.empty()) {
@@ -448,7 +468,7 @@ void EditorApp::DrawCreateTerrainDialog() {
             preview += " " + uri;
             (void)M;
         }
-        if (ImGui::BeginCombo("Material", preview.c_str())) {
+        if (controls::Menu("Material", preview.c_str())) {
             for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
                 const auto& loc = m_world->materialLocations[i];
                 std::string uri =
@@ -456,17 +476,19 @@ void EditorApp::DrawCreateTerrainDialog() {
                 char item[320];
                 std::snprintf(
                     item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
-                if (ImGui::Selectable(item, m_terrainMat == i))
+                if (controls::MenuItem(item, m_terrainMat == i))
                     m_terrainMat = i;
             }
-            ImGui::EndCombo();
+            controls::EndMenu();
         }
     } else {
-        ImGui::TextDisabled("Material: (scene has no materials)");
+        controls::Note("Material: (scene has no materials)");
         m_terrainMat = UINT32_MAX;
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    if (ImGui::Button("Create")) {
+#endif
+    if (controls::Button("Create")) {
         TerrainDraft d{};
         d.name = m_terrainNameBuf;
         d.origin = glm::vec3(m_terrainOrigin[0], m_terrainOrigin[1], m_terrainOrigin[2]);
@@ -480,23 +502,33 @@ void EditorApp::DrawCreateTerrainDialog() {
         d.material = m_terrainMat;
         DraftCreateTerrain(d);
         m_showTerrainDialog = false;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::CloseCurrentPopup();
+#endif
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
+#endif
+    if (controls::Button("Cancel")) {
         m_showTerrainDialog = false;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::CloseCurrentPopup();
+#endif
     }
+#ifdef EDITOR_NATIVE_TOOLS
+    native::End();
+#else
     ImGui::EndPopup();
+#endif
 }
 
 void EditorApp::DrawCookWindow() {
     if (!m_showCookWindow)
         return;
-    ImGui::SetNextWindowSize(ImVec2(470, 620), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Cook & bake", &m_showCookWindow))
+    if (controls::Start("Cook & bake", &m_showCookWindow, 520, 790)) {
         DrawCookPanel();
-    ImGui::End();
+        controls::End();
+    }
 }
 
 // ---- WYSIWYG live view (Lit or F8 baked irradiance) --------------
@@ -587,9 +619,11 @@ void EditorApp::DrawLiveViewStage() {
 void EditorApp::DrawGiVizWindow() {
     if (!m_showGiVizWindow || m_mode != EditorMode::Lighting)
         return;
-    ImGui::SetNextWindowSize(ImVec2(420, 560), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow))
+    if (!controls::Start("GI probe viz", &m_showGiVizWindow, 460, 650))
         return;
+#ifdef EDITOR_NATIVE_TOOLS
+    auto legendSwatch = [](ImU32 col) { controls::Form().Swatch("Marker", col); };
+#else
     // A 12px color swatch before a text line (the legend rows):
     // drawlist rect + a dummy advance so the swatch rides IN the
     // layout flow instead of fighting SameLine offsets.
@@ -598,61 +632,73 @@ void EditorApp::DrawGiVizWindow() {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         wdl->AddRectFilled(p, ImVec2(p.x + 12.0f, p.y + 12.0f), col);
         ImGui::Dummy(ImVec2(16.0f, 14.0f));
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
+#endif
     };
 
+#endif
     // ---- marker switches ----
     // (The gizmo-family toggles — capture markers, light gizmos,
     // GI volume boxes — stay View-menu-only; this window owns the
     // probe/density cluster, no overlap.)
-    ImGui::Checkbox("Cubemap probe overlay", &m_showProbeOverlay);
-    ImGui::Checkbox("Octahedra markers (all probe sets)", &m_showProbeOctahedra);
-    ImGui::TextDisabled("Selected capture: 3D influence guide (viewport)");
-    ImGui::Checkbox("C<idx>/P<idx> labels", &m_probeLabels);
-    ImGui::SliderFloat("Marker size", &m_probeMarkerSize, 1.0f, 12.0f, "%.1f px");
-    ImGui::SliderFloat("Probe overlay distance", &m_probeOverlayMaxDist, 5.0f, 300.0f, "%.0f m");
+    controls::Check("Cubemap probe overlay", &m_showProbeOverlay);
+    controls::Check("Octahedra markers (all probe sets)", &m_showProbeOctahedra);
+    controls::Note("Selected capture: 3D influence guide (viewport)");
+    controls::Check("C<idx>/P<idx> labels", &m_probeLabels);
+    controls::Float("Marker size", &m_probeMarkerSize, .01f, 1.0f, 12.0f);
+    controls::Float("Probe overlay distance", &m_probeOverlayMaxDist, .01f, 5.0f, 300.0f);
 
     // ---- density preview toggles (same flags as the GI panel) ----
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::TextUnformatted("Bake density previews (no baker run)");
-    if (ImGui::Checkbox("Cubemap density preview", &m_cubemapDensityOn) && m_cubemapDensityOn &&
+#endif
+    controls::Note("%s", "Bake density previews (no baker run)");
+    if (controls::Check("Cubemap density preview", &m_cubemapDensityOn) && m_cubemapDensityOn &&
         m_cubemapDensity.empty())
         RefreshCubemapDensity();
 
     // ---- legend: cubemap probes ----
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::TextUnformatted("Cubemap probes (bake manifest)");
+#endif
+    controls::Note("%s", "Cubemap probes (bake manifest)");
     std::vector<CubemapProbeRow> rows;
     CubemapProbeRowsFromFile(rows);
-    ImGui::Text("In level: %zu    in view: %u (cap 64)", rows.size(), m_probeDrawnLast);
+    controls::Note("In level: %zu    in view: %u (cap 64)", rows.size(), m_probeDrawnLast);
     if (m_world) {
-        ImGui::Text("Authored pins: %zu node(s)", m_world->m_hierarchy.tables.cubemaps.size());
+        controls::Note("Authored pins: %zu node(s)", m_world->m_hierarchy.tables.cubemaps.size());
     }
     legendSwatch(IM_COL32(80, 255, 120, 230));
-    ImGui::TextUnformatted("camera inside influence (full weight)");
+    controls::Note("%s", "camera inside influence (full weight)");
     legendSwatch(IM_COL32(255, 220, 80, 230));
-    ImGui::TextUnformatted("camera inside fade ring (blending)");
+    controls::Note("%s", "camera inside fade ring (blending)");
     legendSwatch(IM_COL32(120, 140, 160, 160));
-    ImGui::TextUnformatted("beyond fade (probe idle for this view)");
+    controls::Note("%s", "beyond fade (probe idle for this view)");
     legendSwatch(IM_COL32(0, 0, 0, 255));
-    ImGui::TextUnformatted("authored pin, no baked probe behind it (black ball)");
+    controls::Note("%s", "authored pin, no baked probe behind it (black ball)");
 
-    ImGui::End();
+    controls::End();
 }
 
 void EditorApp::DrawCookPanel() {
-    ImGui::Text("Export the current scene + tour edits to a cooked .pak.");
+    controls::Note("Export the current scene + tour edits to a cooked .pak.");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-
+#endif
     // Labels ride their OWN lines and fields take the full width —
     // shared label/widget lines collide in narrow windows.
-    ImGui::Text("Output .pak path (relative to content/ or absolute):");
+    controls::Note("Output .pak path (relative to content/ or absolute):");
     {
         const float browseW = 90.0f;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth((std::max)(80.0f, ImGui::GetContentRegionAvail().x - browseW));
-        ImGui::InputText("##outPak", m_cookOutPakBuf, sizeof(m_cookOutPakBuf));
+#endif
+        controls::Edit("##outPak", m_cookOutPakBuf, sizeof(m_cookOutPakBuf));
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Browse...")) {
+#endif
+        if (controls::Button("Browse...")) {
             std::string picked;
             if (NativeSaveFile(picked) && !picked.empty()) {
                 std::snprintf(m_cookOutPakBuf, sizeof(m_cookOutPakBuf), "%s", picked.c_str());
@@ -664,63 +710,70 @@ void EditorApp::DrawCookPanel() {
     // (authored in the Inspector — select it below; persisted as
     // createNode -at exportSettings + setExportAttr tour lines and
     // read by Cook.exe/Pak.exe off the replayed scene).
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     {
         const uint32_t esNode = FindExportSettingsNode();
         if (esNode != UINT32_MAX) {
-            ImGui::Text("Scene cook defaults: node '%s' (#%u)",
-                        ::tour::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
-                        esNode);
-            if (ImGui::Button("Select scene cook defaults")) {
+            controls::Note("Scene cook defaults: node '%s' (#%u)",
+                           ::tour::getNodeName(m_world->m_hierarchy, int(esNode)).c_str(),
+                           esNode);
+            if (controls::Button("Select scene cook defaults")) {
                 SetSelection(esNode);
+#ifdef EDITOR_NATIVE_TOOLS
+                m_workspace.Focus(Workspace::Inspector);
+#else
                 ImGui::SetWindowFocus("Inspector");
+#endif
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Quality/GI knobs (meshopt, LODs,\n"
-                                  "lightmaps, cubemaps, meshlets, ignoreVfs...) are\n"
-                                  "edited on that node's Inspector page.");
+            controls::Hint("Quality/GI knobs (meshopt, LODs,\n"
+                           "lightmaps, cubemaps, meshlets, ignoreVfs...) are\n"
+                           "edited on that node's Inspector page.");
         } else {
-            ImGui::TextDisabled("This scene uses built-in cook defaults.");
-            if (ImGui::Button("Customize scene cook defaults"))
+            controls::Note("This scene uses built-in cook defaults.");
+            if (controls::Button("Customize scene cook defaults"))
                 EnsureExportSettingsNode();
         }
     }
 
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::Text("GI (probes) - baked ON DEMAND, never with the cook");
-    ImGui::TextDisabled("%u GI volume node(s) authored in this scene",
-                        m_world ? uint32_t(m_world->m_hierarchy.tables.giVolumes.size()) : 0u);
-    ImGui::TextDisabled("Bake GI uses the authored scene volumes; "
-                        "no ExportSettings node or prior cook is required.");
+#endif
+    controls::Note("GI (probes) - baked ON DEMAND, never with the cook");
+    controls::Note("%u GI volume node(s) authored in this scene",
+                   m_world ? uint32_t(m_world->m_hierarchy.tables.giVolumes.size()) : 0u);
+    controls::Note("Bake GI uses the authored scene volumes; "
+                   "no ExportSettings node or prior cook is required.");
     if (!m_giBakedHash.empty()) {
         const bool fresh = !m_cookDefHash.empty() && m_giBakedHash == m_cookDefHash;
-        ImGui::TextDisabled("GI baked (%s)",
-                            fresh ? "bakes fresh" : "may predate this cook — rebake to refresh");
+        controls::Note("GI baked (%s)",
+                       fresh ? "bakes fresh" : "may predate this cook — rebake to refresh");
     }
     if (m_bakeRunning) {
-        ImGui::Text("Baking GI... (detail in the task window)");
-        ImGui::ProgressBar(m_taskWindow.progress, ImVec2(-1, 0), ""); // current bake phase
-    } else if (ImGui::Button("Bake GI now")) {
+        controls::Note("Baking GI... (detail in the task window)");
+        controls::Progress(m_taskWindow.progress); // current bake phase
+    } else if (controls::Button("Bake GI now")) {
         BakeGI(); // only a loaded project scene with GI volumes is needed
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Run GiBaker over the current definition tour.\n"
-                          "Bake files land next to the cook's out pak; the live view\n"
-                          "rebinds itself on completion. Cooks stay GI-free.");
+    controls::Hint("Run GiBaker over the current definition tour.\n"
+                   "Bake files land next to the cook's out pak; the live view\n"
+                   "rebinds itself on completion. Cooks stay GI-free.");
 
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::Text("DDGI page bake (interactive, GPU)");
+#endif
+    controls::Note("DDGI page bake (interactive, GPU)");
     bool ddgiBake = m_wysiwyg ? m_wysiwyg->BakeEnabled() : false;
-    if (ImGui::Checkbox("Bake pages", &ddgiBake)) {
+    if (controls::Check("Bake pages", &ddgiBake)) {
         if (m_wysiwyg)
             m_wysiwyg->SetBakeEnabled(ddgiBake);
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Bake DDGI probe pages on the GPU (needs ray queries),\n"
-                          "published as immutable baked fields loadable on non-RT\n"
-                          "devices. Any scene edit invalidates the bake.");
+    controls::Hint("Bake DDGI probe pages on the GPU (needs ray queries),\n"
+                   "published as immutable baked fields loadable on non-RT\n"
+                   "devices. Any scene edit invalidates the bake.");
     if (m_wysiwyg && m_wysiwyg->BakeEnabled()) {
-        if (ImGui::Button("Register scene pages")) {
+        if (controls::Button("Register scene pages")) {
             if (m_world) {
                 const auto b = m_world->ComputeSceneBounds();
                 if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
@@ -731,48 +784,57 @@ void EditorApp::DrawCookPanel() {
             }
         }
         int bakeIters = int(m_wysiwyg->BakeIterations());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::SliderInt("Iterations", &bakeIters, 1, 64)) {
+#endif
+        if (controls::Integer("Iterations", &bakeIters, 1, 64)) {
             m_wysiwyg->SetBakeIterations(uint32_t(bakeIters));
         }
         const uint32_t total = m_wysiwyg->BakePageCount();
         const uint32_t pending = m_wysiwyg->BakePendingCount();
-        ImGui::TextDisabled("%u page(s), %u remaining%s",
-                            total,
-                            pending,
-                            m_wysiwyg->BakeBusy() ? " (baking...)" : "");
+        controls::Note("%u page(s), %u remaining%s",
+                       total,
+                       pending,
+                       m_wysiwyg->BakeBusy() ? " (baking...)" : "");
     }
 
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::Text("Octree precook (in-process overlay, no baker run)");
+#endif
+    controls::Note("Octree precook (in-process overlay, no baker run)");
     size_t dirtyTiles = 0;
     for (const OctreeTile& t : m_octreeTiles)
         if (t.dirty)
             ++dirtyTiles;
-    ImGui::TextDisabled("%zu tile(s), %zu dirty", m_octreeTiles.size(), dirtyTiles);
-    ImGui::Checkbox("Show precook overlay", &m_octreePreviewOn);
-    ImGui::Checkbox("Auto-update on edit/select", &m_octreeAutoUpdate);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Recompute the tile grid when the scene changes\n"
-                          "and refresh when a capture below is clicked.");
+    controls::Note("%zu tile(s), %zu dirty", m_octreeTiles.size(), dirtyTiles);
+    controls::Check("Show precook overlay", &m_octreePreviewOn);
+    controls::Check("Auto-update on edit/select", &m_octreeAutoUpdate);
+    controls::Hint("Recompute the tile grid when the scene changes\n"
+                   "and refresh when a capture below is clicked.");
     float tileSize = m_octreeTileSize;
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(120.0f);
-    if (ImGui::DragFloat("Tile size (m)", &tileSize, 0.5f, 1.0f, 32.0f)) {
+#endif
+    if (controls::Float("Tile size (m)", &tileSize, 0.5f, 1.0f, 32.0f)) {
         m_octreeTileSize = std::clamp(tileSize, 1.0f, 32.0f);
         if (m_octreeAutoUpdate)
             UpdateOctreePreview();
         else
             MarkOctreeDirty();
     }
-    if (ImGui::Button("Update precook")) {
+    if (controls::Button("Update precook")) {
         UpdateOctreePreview();
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("New .cubemap")) {
+#endif
+    if (controls::Button("New .cubemap")) {
         CreateCubemapAsset(m_assetsDir);
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("New .givolume")) {
+#endif
+    if (controls::Button("New .givolume")) {
         CreateGivolumeAsset(m_assetsDir, m_selected != UINT32_MAX ? m_selected : UINT32_MAX);
     }
     // Clickable captures: selecting one also refreshes the overlay
@@ -783,7 +845,7 @@ void EditorApp::DrawCookPanel() {
     if (m_world && !m_world->m_hierarchy.tables.cubemaps.empty()) {
         size_t bakedCount = 0, totalCount = 0;
         CaptureBakeState(bakedCount, totalCount);
-        ImGui::TextDisabled("captures (click to select): %zu/%zu baked", bakedCount, totalCount);
+        controls::Note("captures (click to select): %zu/%zu baked", bakedCount, totalCount);
         int shown = 0;
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
             const ::tour::NodeId node = _row.node;
@@ -798,80 +860,85 @@ void EditorApp::DrawCookPanel() {
                           ::tour::getNodeName(m_world->m_hierarchy, int(node)).c_str(),
                           node,
                           node);
-            if (ImGui::SmallButton(btn)) {
+            if (controls::Button(btn)) {
                 SetSelection(node);
                 if (m_octreeAutoUpdate)
                     UpdateOctreePreview();
             }
+#ifndef EDITOR_NATIVE_TOOLS
             if (shown % 3 != 0)
                 ImGui::SameLine();
+#endif
         }
     }
     // On-demand cubemap refresh (capture-only quick bake, GiBaker
     // skipped) + the live face strip below: finished captures
     // appear as KTX-decoded face strips while the cook runs.
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::Text("Bake density (predictive overlays, no baker run)");
-    if (ImGui::Checkbox("Cubemap density preview", &m_cubemapDensityOn) && m_cubemapDensityOn &&
+#endif
+    controls::Note("Bake density (predictive overlays, no baker run)");
+    if (controls::Check("Cubemap density preview", &m_cubemapDensityOn) && m_cubemapDensityOn &&
         m_cubemapDensity.empty())
         RefreshCubemapDensity();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Refresh prediction")) {
+#endif
+    if (controls::Button("Refresh prediction")) {
         RefreshCubemapDensity();
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Rebuild the BVH + rerun placement from the\n"
-                          "cook dialog's cubemap octree knobs (8 m grid mirror\n"
-                          "when the octree is off). Manual like 'Update precook'.");
-    ImGui::TextDisabled("octree max %.1f / min %.1f / depth %u%s",
-                        ExportCfg().cubemapOctreeMax,
-                        ExportCfg().cubemapOctreeMin,
-                        ExportCfg().cubemapOctreeDepth,
-                        ExportCfg().cubemapOctree ? "" : " (octree OFF: 8 m grid mirror)");
-    ImGui::TextDisabled(
+    controls::Hint("Rebuild the BVH + rerun placement from the\n"
+                   "cook dialog's cubemap octree knobs (8 m grid mirror\n"
+                   "when the octree is off). Manual like 'Update precook'.");
+    controls::Note("octree max %.1f / min %.1f / depth %u%s",
+                   ExportCfg().cubemapOctreeMax,
+                   ExportCfg().cubemapOctreeMin,
+                   ExportCfg().cubemapOctreeDepth,
+                   ExportCfg().cubemapOctree ? "" : " (octree OFF: 8 m grid mirror)");
+    controls::Note(
         "%s", m_cubemapDensityInfo.empty() ? "no prediction yet" : m_cubemapDensityInfo.c_str());
     if (m_cookRunning && m_cubeRunActive && m_cubeTotal > 0) {
-        ImGui::Text("Cubemaps %d/%d captures...", m_cubeDone, m_cubeTotal);
-        ImGui::ProgressBar(float(m_cubeDone) / float(m_cubeTotal), ImVec2(-1, 0), "");
+        controls::Note("Cubemaps %d/%d captures...", m_cubeDone, m_cubeTotal);
+        controls::Progress(float(m_cubeDone) / float(m_cubeTotal));
     } else if (!m_cookRunning && !m_bakeRunning) {
-        if (ImGui::Button("Update cubemaps now")) {
+        if (controls::Button("Update cubemaps now")) {
             CookCubemapsNow();
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Cubemap-only quick bake (GiBaker skipped): re-traces\n"
-                              "every capture in the set; faces land below as each\n"
-                              "capture finishes. Loose bakes override the pak\n"
-                              "through the VFS overlay.");
+        controls::Hint("Cubemap-only quick bake (GiBaker skipped): re-traces\n"
+                       "every capture in the set; faces land below as each\n"
+                       "capture finishes. Loose bakes override the pak\n"
+                       "through the VFS overlay.");
     }
     DrawCubeFaceStrip();
 
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::TextDisabled("Cook = PRODUCT step: a .pak for the game/App "
-                        "(Run in App loads it). The editor is unaffected by cooks.");
+#endif
+    controls::Note("Cook = PRODUCT step: a .pak for the game/App "
+                   "(Run in App loads it). The editor is unaffected by cooks.");
     if (m_cookRunning) {
-        ImGui::Text("Cooking... (detail in the task window)");
-        ImGui::ProgressBar(-1.0f, ImVec2(-1, 0), "Cooking..."); // indeterminate
+        controls::Note("Cooking... (detail in the task window)");
+        controls::Progress(-1.0f); // indeterminate
     } else {
         if (m_cookJustFinished) {
-            ImGui::TextColored(
-                m_cookLastOk ? ImVec4(0.4f, 1.0f, 0.5f, 1.0f) : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
-                "%s",
-                m_cookLastOk ? "Last cook finished OK." : "Last cook FAILED (see Console).");
+            controls::Note(
+                "%s", m_cookLastOk ? "Last cook finished OK." : "Last cook FAILED (see Console).");
         }
-        if (ImGui::Button("Cook")) {
+        if (controls::Button("Cook")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Update bakes (no pak)")) {
+#endif
+        if (controls::Button("Update bakes (no pak)")) {
             m_cook.outPak = m_cookOutPakBuf;
             CookToPak(true);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Quick refresh, no pak write: GiBaker\n"
-                              "re-runs the GI bakes in place, then Cook\n"
-                              "--quick-bakes re-captures the cubemap set as\n"
-                              "loose bake files. The last pak stays untouched.");
+        controls::Hint("Quick refresh, no pak write: GiBaker\n"
+                       "re-runs the GI bakes in place, then Cook\n"
+                       "--quick-bakes re-captures the cubemap set as\n"
+                       "loose bake files. The last pak stays untouched.");
     }
 }
 

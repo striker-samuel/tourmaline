@@ -211,6 +211,11 @@ struct Workspace::Host {
     static LRESULT CALLBACK
     Messages(HWND hwnd, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto& h = *reinterpret_cast<Host*>(data);
+        if (m == WM_KEYDOWN && w == 'K' && GetKeyState(VK_CONTROL) < 0 &&
+            GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0 && !h.blocked) {
+            h.pending = Commands;
+            return 0;
+        }
         if (m == WM_COMMAND && LOWORD(w) >= Base && LOWORD(w) < Base + None &&
             (HWND(l) == h.toolbar || HWND(l) == h.task)) {
             if (!h.blocked)

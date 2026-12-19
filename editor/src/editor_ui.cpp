@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_controls.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 #include "ui/panel_registry.h"
@@ -901,11 +902,12 @@ void EditorApp::DropLegacyStageTexture() {
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
-    const bool blocked =
+    bool blocked =
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
 #ifdef _WIN32
     native::FrameStart(blocked);
+    blocked |= native::Blocking();
 #endif
     if (m_desktop.BeginFrame(blocked)) {
         DrawMenuBar();
@@ -1400,6 +1402,18 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
 }
 
 void EditorApp::DrawCommandPalette() {
+#ifdef EDITOR_NATIVE_TOOLS
+    bool focus = m_commandPaletteRequest;
+    if (focus) {
+        m_commandPaletteRequest = false;
+        m_commandPaletteOpen = true;
+        m_commandPaletteFilter[0] = 0;
+    }
+    if (!native::BeginModal("Command Palette", m_commandPaletteOpen, 750, 530))
+        return;
+    auto& form = controls::Form();
+    form.Filter("Search", m_commandPaletteFilter, sizeof(m_commandPaletteFilter), focus);
+#else
     if (!TaskWindowBlocking() && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
         ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K, false) && !m_commandPaletteOpen)
         m_commandPaletteRequest = true;
@@ -1435,6 +1449,7 @@ void EditorApp::DrawCommandPalette() {
     if (ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere(-1);
 
+#endif
     const std::string filter = m_commandPaletteFilter;
     if (m_commandPaletteLastFilter != filter) {
         m_commandPaletteSelected = 0;
@@ -1489,6 +1504,30 @@ void EditorApp::DrawCommandPalette() {
             return true;
         }
     };
+#ifdef EDITOR_NATIVE_TOOLS
+    std::vector<native::Row> rows;
+    for (const auto* command : matches) {
+        rows.push_back({std::to_string(int(command->action)),
+                        {command->name,
+                         command->shortcut[0] ? command->shortcut : command->category,
+                         command->detail},
+                        commandEnabled(command->action)});
+    }
+    auto event = form.List("Commands",
+                           {{"Command", 215}, {"Shortcut", 100}, {"Description", 380}},
+                           std::move(rows),
+                           0,
+                           true);
+    native::End();
+    if (event.activate)
+        for (auto* item : matches) {
+            if (event.key != std::to_string(int(item->action)) || !commandEnabled(item->action))
+                continue;
+            m_commandPaletteOpen = false;
+            RunCommandPaletteAction(int(item->action));
+            break;
+        }
+#else
     if (!matches.empty()) {
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
             m_commandPaletteSelected = (m_commandPaletteSelected + 1) % int(matches.size());
@@ -1547,6 +1586,7 @@ void EditorApp::DrawCommandPalette() {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
+#endif
 }
 
 void EditorApp::RunCommandPaletteAction(int actionValue) {
@@ -1983,13 +2023,16 @@ void EditorApp::DrawStatusBar() {
 void EditorApp::DrawImportWindow() {
     if (!m_showImportWindow)
         return;
-    ImGui::SetNextWindowSize(ImVec2(630.0f, 300.0f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Import Asset", &m_showImportWindow)) {
-        ImGui::TextUnformatted("Source file");
+    if (controls::Start("Import Asset", &m_showImportWindow, 550, 360)) {
+        controls::Note("%s", "Source file");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(-100.0f);
-        ImGui::InputText("##import_source", m_importSourceBuf, sizeof(m_importSourceBuf));
+#endif
+        controls::Edit("##import_source", m_importSourceBuf, sizeof(m_importSourceBuf));
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Browse...")) {
+#endif
+        if (controls::Button("Browse...")) {
             std::string picked;
             if (NativeOpenFile(picked) && !picked.empty())
                 std::snprintf(m_importSourceBuf, sizeof(m_importSourceBuf), "%s", picked.c_str());
@@ -1998,24 +2041,24 @@ void EditorApp::DrawImportWindow() {
         for (char& c : ext)
             c = char(std::tolower(static_cast<unsigned char>(c)));
         const bool supported = ext == ".gltf" || ext == ".glb" || ext == ".obj";
-        ImGui::SeparatorText("Import settings");
+        controls::Heading("Import settings");
         if (ext == ".gltf")
-            ImGui::TextWrapped("glTF: copies external buffers, images and "
-                               "source dependencies into the project, then derives geometry, "
-                               "materials and animations with persistent asset GUIDs.");
+            controls::Note("glTF: copies external buffers, images and "
+                           "source dependencies into the project, then derives geometry, "
+                           "materials and animations with persistent asset GUIDs.");
         else if (ext == ".glb")
-            ImGui::TextWrapped("GLB: imports the binary model and its "
-                               "embedded resources, deriving the runtime asset set.");
+            controls::Note("GLB: imports the binary model and its "
+                           "embedded resources, deriving the runtime asset set.");
         else if (ext == ".obj")
-            ImGui::TextWrapped("OBJ: imports geometry and linked MTL "
-                               "dependencies; no skeletal animation is expected.");
+            controls::Note("OBJ: imports geometry and linked MTL "
+                           "dependencies; no skeletal animation is expected.");
         else
-            ImGui::TextDisabled("Choose a supported model: .gltf, .glb, .obj.");
-        ImGui::Checkbox("Open imported model as active scene", &m_importOpenAfter);
-        ImGui::TextDisabled("Unchecked: import into Assets without "
-                            "replacing the current scene.");
-        ImGui::BeginDisabled(!supported || m_projectRoot.empty() || m_cookRunning);
-        if (ImGui::Button("Import")) {
+            controls::Note("Choose a supported model: .gltf, .glb, .obj.");
+        controls::Check("Open imported model as active scene", &m_importOpenAfter);
+        controls::Note("Unchecked: import into Assets without "
+                       "replacing the current scene.");
+        controls::Disable(!supported || m_projectRoot.empty() || m_cookRunning);
+        if (controls::Button("Import")) {
             TaskWindowBegin("Import asset", "Importing source model...");
             TaskWindowStage("Copying dependencies and deriving assets...", 0.05f);
             const bool success = ImportAsset(m_importSourceBuf, m_importOpenAfter);
@@ -2024,43 +2067,47 @@ void EditorApp::DrawImportWindow() {
             if (success)
                 m_showImportWindow = false;
         }
-        ImGui::EndDisabled();
+        controls::Enable();
         if (m_projectRoot.empty())
-            ImGui::TextDisabled("Open a project before importing.");
+            controls::Note("Open a project before importing.");
+        controls::End();
     }
-    ImGui::End();
 }
 
 void EditorApp::DrawViewTools() {
     if (m_showViewTools) {
-        if (ImGui::Begin("Grid and snapping", &m_showViewTools)) {
+        if (controls::Start("Grid and snapping", &m_showViewTools, 440, 460)) {
             {
                 float cell = m_gridSize;
-                if (ImGui::DragFloat("Grid cell (m)", &cell, 0.05f, 0.05f, 50.0f))
+                if (controls::Float("Grid cell (m)", &cell, 0.05f, 0.05f, 50.0f))
                     m_gridSize = std::max(cell, 0.05f);
-                ImGui::SetItemTooltip("Also the Shift-drag translate snap step.");
+                controls::Hint("Also the Shift-drag translate snap step.");
                 int ext = int(m_gridExtent);
-                if (ImGui::DragInt("Grid half-extent (cells)", &ext, 1, 2, 512))
+                if (controls::Integer("Grid half-extent (cells)", &ext, 2, 512))
                     m_gridExtent = uint32_t(std::clamp(ext, 2, 512));
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::Separator();
+#endif
             {
                 float gs = m_gizmoScale;
-                if (ImGui::SliderFloat("Gizmo size", &gs, 0.02f, 0.3f, "%.3f"))
+                if (controls::Float("Gizmo size", &gs, .01f, 0.02f, 0.3f))
                     m_gizmoScale = std::clamp(gs, 0.02f, 0.3f);
-                ImGui::SetItemTooltip("Screen-size factor of the camera distance (default 0.07, "
-                                      "half the original 0.14).");
-                ImGui::DragFloat("Rotate snap (deg)", &m_snapRotateDeg, 1.0f, 1.0f, 90.0f);
-                ImGui::DragFloat("Scale snap", &m_snapScaleStep, 0.01f, 0.01f, 1.0f);
-                ImGui::TextDisabled("Shift while dragging = snap "
-                                    "(translate: grid cell)");
+                controls::Hint("Screen-size factor of the camera distance (default 0.07, "
+                               "half the original 0.14).");
+                controls::Float("Rotate snap (deg)", &m_snapRotateDeg, 1.0f, 1.0f, 90.0f);
+                controls::Float("Scale snap", &m_snapScaleStep, 0.01f, 0.01f, 1.0f);
+                controls::Note("Shift while dragging = snap "
+                               "(translate: grid cell)");
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::Separator();
+#endif
+            controls::End();
         }
-        ImGui::End();
     }
     if (m_showTileTools) {
-        if (ImGui::Begin("Viewport diagnostics", &m_showTileTools)) {
+        if (controls::Start("Viewport diagnostics", &m_showTileTools, 460, 440)) {
             // The retained engine visualizers inspect the actual deferred-
             // shadow tile lists (which also consume Forward+ lights). Their
             // GPU reads are available only in DS_DEBUG_VIZ builds, and only
@@ -2078,7 +2125,7 @@ void EditorApp::DrawViewTools() {
                     "Visibility (selected light)",
                 };
                 int mode = int(m_dsTileVizMode);
-                if (ImGui::Combo("Tile visualization", &mode, modes, 8)) {
+                if (controls::Choice("Tile visualization", &mode, modes, 8)) {
                     m_dsTileVizMode = tour::DsDebugViz(mode);
                     if (mode != 0) {
                         ActiveViewMode() = ViewMode::Lit;
@@ -2086,53 +2133,48 @@ void EditorApp::DrawViewTools() {
                     }
                 }
                 if (mode != 0) {
-                    ImGui::Checkbox("Overlay on lit", &m_dsTileVizOverlay);
+                    controls::Check("Overlay on lit", &m_dsTileVizOverlay);
                     if (mode >= 1 && mode <= 4)
-                        ImGui::SliderInt("Count heat ceiling",
-                                         &m_dsTileVizCountCeil,
-                                         1,
-                                         int(smvk::kDsMaxLightsPerTile));
+                        controls::Integer("Count heat ceiling",
+                                          &m_dsTileVizCountCeil,
+                                          1,
+                                          int(smvk::kDsMaxLightsPerTile));
                     if (mode >= 5)
-                        ImGui::InputInt("Sorted light index", &m_dsTileVizLight);
+                        controls::Integer("Sorted light index", &m_dsTileVizLight);
                     m_dsTileVizLight = std::max(0, m_dsTileVizLight);
-                    ImGui::TextDisabled("Requires deferred shadows; Live Lit viewport.");
-                    ImGui::TextDisabled("Light index is phase-1 sorted, not outliner order.");
-                    ImGui::TextDisabled("Diagnostic readout, not measured GPU time.");
+                    controls::Note("Requires deferred shadows; Live Lit viewport.");
+                    controls::Note("Light index is phase-1 sorted, not outliner order.");
+                    controls::Note("Diagnostic readout, not measured GPU time.");
                 }
             }
 #else
             {
-                ImGui::TextDisabled("Build with -DTOURMALINE_DS_VIZ=ON");
-                ImGui::TextDisabled("and compile the corresponding shaders.");
+                controls::Note("Build with -DTOURMALINE_DS_VIZ=ON");
+                controls::Note("and compile the corresponding shaders.");
             }
 #endif
             if (ActiveViewMode() == ViewMode::Meshlets) {
                 const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
-                ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+                controls::Choice("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
             }
+            controls::End();
         }
-        ImGui::End();
     }
     if (m_showTerrainTools && m_world && LiveViewViewport() >= 0) {
-        if (ImGui::Begin("Terrain preview", &m_showTerrainTools)) {
+        if (controls::Start("Terrain preview", &m_showTerrainTools, 480, 640)) {
             if (!m_world->terrainSource.hasTerrain) {
-                ImGui::TextDisabled("Select the folder containing terrain.meta");
+                controls::Note("Select the folder containing terrain.meta");
                 bool water = m_runConfig.terrainWaterLevel.has_value();
-                if (ImGui::Checkbox("Water plane", &water)) {
+                if (controls::Check("Water plane", &water)) {
                     if (water)
                         m_runConfig.terrainWaterLevel = 0.f;
                     else
                         m_runConfig.terrainWaterLevel.reset();
                 }
                 if (m_runConfig.terrainWaterLevel)
-                    ImGui::DragFloat("Sea level",
-                                     &*m_runConfig.terrainWaterLevel,
-                                     .1f,
-                                     -10000.f,
-                                     10000.f,
-                                     "%.2f m",
-                                     ImGuiSliderFlags_AlwaysClamp);
-                if (ImGui::Button("Load terrain folder...")) {
+                    controls::Float(
+                        "Sea level", &*m_runConfig.terrainWaterLevel, .1f, -10000.f, 10000.f);
+                if (controls::Button("Load terrain folder...")) {
                     std::string folder;
                     if (NativePickFolder(folder) && !folder.empty()) {
                         SetTerrainPreview(std::move(folder), std::nullopt);
@@ -2149,18 +2191,15 @@ void EditorApp::DrawViewTools() {
                                                          glm::degrees(camera.yaw),
                                                          glm::degrees(camera.pitch)};
                 auto& v = *m_previewView;
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(210.f);
-                ImGui::InputFloat2("Target XZ", v.data(), "%.1f");
-                ImGui::DragFloat(
-                    "Distance", &v[2], .2f, .1f, 50000.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::DragFloat2("Yaw / pitch",
-                                  v.data() + 3,
-                                  .5f,
-                                  -360.f,
-                                  360.f,
-                                  "%.1f",
-                                  ImGuiSliderFlags_AlwaysClamp);
-                if (ImGui::Button("Frame terrain") &&
+#endif
+                controls::Float("Target X", &v[0], .1f);
+                controls::Float("Target Z", &v[1], .1f);
+                controls::Float("Distance", &v[2], .2f, .1f, 50000.f);
+                controls::Float("Yaw", &v[3], .5f, -360.f, 360.f);
+                controls::Float("Pitch", &v[4], .5f, -360.f, 360.f);
+                if (controls::Button("Frame terrain") &&
                     std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); })) {
                     const auto& meta = field.meta;
                     const float x = std::clamp(v[0], meta.originX, meta.originX + meta.worldSize);
@@ -2170,12 +2209,14 @@ void EditorApp::DrawViewTools() {
                     camera.yaw = glm::radians(v[3]);
                     camera.pitch = glm::radians(std::clamp(v[4], -89.f, 89.f));
                 }
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                if (ImGui::Button("From camera"))
+#endif
+                if (controls::Button("From camera"))
                     m_previewView.reset();
             }
+            controls::End();
         }
-        ImGui::End();
     }
 }
 void EditorApp::DrawMenuBar() {
@@ -2779,6 +2820,59 @@ void EditorApp::DrawMenuBar() {
         m_desktop.EndMenu();
     }
 
+#ifdef EDITOR_NATIVE_TOOLS
+    DrawTaskWindow();
+    if (native::BeginModal("Save scene changes?", m_showExitPrompt, 480, 390)) {
+        if (m_projectExportDirty)
+            controls::Note("The export profile has unsaved changes.");
+        if (m_stateGraph.Dirty())
+            controls::Note("The state machine has unsaved changes.");
+        if (m_audioGraph.Dirty())
+            controls::Note("The audio graph has unsaved changes.");
+        if (m_proceduralGraph.Dirty())
+            controls::Note("The procedural graph has unsaved changes.");
+        if (m_ecotopes.dirty())
+            controls::Note("World channel settings or paint have unsaved changes.");
+        if (m_tourDirty)
+            controls::Note("The current scene has unsaved changes.");
+        controls::Note("Save all changes before closing the editor?");
+#ifndef EDITOR_NATIVE_TOOLS
+        ImGui::Separator();
+#endif
+        if (controls::Button("Save and exit")) {
+            std::string recipePath;
+            if ((!m_projectExportDirty || SaveProjectExportRecipe(recipePath)) &&
+                (!m_proceduralGraph.Dirty() || m_proceduralGraph.Save()) &&
+                (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
+                (!m_audioGraph.Dirty() || m_audioGraph.Save({m_assetDb, m_projectRoot})) &&
+                (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
+                m_showExitPrompt = false;
+                RequestClose();
+            } else
+                Log("Exit canceled: scene could not be saved.");
+        }
+#ifndef EDITOR_NATIVE_TOOLS
+        ImGui::SameLine();
+#endif
+        if (controls::Button("Discard")) {
+            m_discardOnExit = true;
+            m_showExitPrompt = false;
+            RequestClose();
+        }
+#ifndef EDITOR_NATIVE_TOOLS
+        ImGui::SameLine();
+#endif
+        if (controls::Button("Cancel"))
+            m_showExitPrompt = false;
+        native::End();
+    }
+    if (m_showRecoverDialog) {
+        m_showRecoverDialog = false;
+        m_recoverArmed = true;
+    }
+    DrawRecoverDialog();
+    DrawCreateTerrainDialog();
+#else
     if (m_showSaveDialog) {
         ImGui::OpenPopup("Save tour as");
         m_showSaveDialog = false;
@@ -2850,6 +2944,7 @@ void EditorApp::DrawMenuBar() {
     // Blocking task window (cook / bake / publish progress): drawn last
     // so its modal sits on top of every other popup.
     DrawTaskWindow();
+#endif
     // (The startup project dialog is RETIRED with the editor/launcher
     // split: EditorLauncher owns project selection; the editor boots
     // straight into the --project pick.)
@@ -2894,6 +2989,9 @@ float EditorApp::DrawToolTabs(float top) {
                 ReopenTaskWindow();
             else
                 BakeGI();
+            break;
+        case Workspace::Commands:
+            m_commandPaletteRequest = true;
             break;
         case Workspace::Task:
             ReopenTaskWindow();

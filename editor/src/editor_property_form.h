@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "editor_native_list.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -13,7 +14,22 @@ namespace editor {
 // A page never retains pointers into a live scene or an editor stack frame.
 class PropertyForm {
   public:
-    enum class Kind { Caption, Action, Boolean, Choice, Text, Multiline, Number, Mask };
+    enum class Kind {
+        Caption,
+        Action,
+        Boolean,
+        Choice,
+        Text,
+        Multiline,
+        Number,
+        Mask,
+        Progress,
+        Readonly,
+        Swatch,
+        Image,
+        Table,
+        Filter
+    };
     struct Impl;
     bool Attach(void* parent);
     void Begin(const void* document, uint64_t key);
@@ -24,6 +40,24 @@ class PropertyForm {
     void Disabled(bool disabled);
     void Enable();
     bool Changed() const;
+#ifdef _WIN32
+    void Image(const char* key,
+               const uint8_t* pixels,
+               int width,
+               int height,
+               int maxHeight,
+               uint64_t version);
+    native::Selection List(const char* key,
+                           std::vector<native::Column> columns,
+                           std::vector<native::Row> rows,
+                           int lines = 0,
+                           bool palette = false,
+                           std::string_view selected = {});
+    bool Filter(const char* key, char* text, size_t capacity, bool focus = false);
+#endif
+    void Swatch(const char* label, uint32_t color);
+    void Progress(float fraction);
+    void Readonly(const char* label, const std::string& value, bool follow = false);
     void Note(const char* fmt, ...);
     void Hint(const char* fmt, ...);
     bool Action(const char* label, const char* hint = nullptr);

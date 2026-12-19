@@ -35,7 +35,7 @@ inline void Push(const char* id) {
 inline void Pop() {
     Form().Pop();
 }
-inline void Disable(bool b) {
+inline void Disable(bool b = true) {
     Form().Disabled(b);
 }
 inline void Enable() {
@@ -110,6 +110,9 @@ inline bool Committed() {
 inline bool Edited() {
     return Form().Changed();
 }
+inline void Progress(float fraction) {
+    Form().Progress(fraction);
+}
 inline void Copy(const char* text) {
     native::Clipboard(text);
 }
@@ -149,7 +152,7 @@ inline void Push(const char* id) {
 inline void Pop() {
     ImGui::PopID();
 }
-inline void Disable(bool b) {
+inline void Disable(bool b = true) {
     ImGui::BeginDisabled(b);
 }
 inline void Enable() {
@@ -225,6 +228,9 @@ inline bool Committed() {
 }
 inline bool Edited() {
     return ImGui::IsItemEdited();
+}
+inline void Progress(float fraction) {
+    ImGui::ProgressBar(fraction, ImVec2(-1, 0), "");
 }
 inline void Copy(const char* text) {
     ImGui::SetClipboardText(text);

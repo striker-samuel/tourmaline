@@ -15,6 +15,8 @@ void Attach(SDL_Window*);
 void Detach();
 void FrameStart(bool blocked);
 void FrameEnd();
+bool Blocking();
+bool BeginModal(const char* title, bool& requested, int width, int height);
 
 // Owned tool windows retain both the form and the optional drawing surface.
 // Only value events cross the boundary between the OS and the document.

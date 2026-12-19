@@ -547,6 +547,16 @@ struct Tool {
 thread_local std::map<std::string, std::unique_ptr<Tool>> windows;
 thread_local Tool* current = nullptr;
 bool blocked = false;
+Tool* modal = nullptr;
+bool ownerDisabled = false;
+void ReleaseOwner() {
+    modal = nullptr;
+    if (ownerDisabled && owner) {
+        EnableWindow(owner, TRUE);
+        SetActiveWindow(owner);
+    }
+    ownerDisabled = false;
+}
 } // namespace
 void Attach(SDL_Window* w) {
     owner = static_cast<HWND>(SDL_GetPointerProperty(
@@ -569,6 +579,7 @@ void Attach(SDL_Window* w) {
                         reinterpret_cast<IUnknown**>(write.GetAddressOf()));
 }
 void Detach() {
+    ReleaseOwner();
     current = nullptr;
     windows.clear();
     factory.Reset();
@@ -580,7 +591,32 @@ void FrameStart(bool modal) {
     for (auto& [name, t] : windows)
         t->seen = false;
 }
+bool Blocking() {
+    return modal != nullptr;
+}
+bool BeginModal(const char* title, bool& requested, int width, int height) {
+    if (!requested || blocked)
+        return false;
+    auto it = windows.find(title);
+    if (modal && (it == windows.end() || it->second.get() != modal))
+        return false;
+    if (!Begin(title, &requested, width, height))
+        return false;
+    if (!modal) {
+        modal = current;
+        ownerDisabled = IsWindowEnabled(owner);
+        if (ownerDisabled)
+            EnableWindow(owner, FALSE);
+        SetActiveWindow(modal->h);
+        for (auto& [key, t] : windows)
+            if (t.get() != modal)
+                EnableWindow(t->h, FALSE);
+    }
+    return true;
+}
 void FrameEnd() {
+    if (modal && !modal->seen)
+        ReleaseOwner();
     for (auto& [name, t] : windows)
         if (!t->seen && IsWindowVisible(t->h)) {
             ShowWindow(t->h, SW_HIDE);
@@ -625,12 +661,13 @@ bool Begin(const char* title,
         return false;
     }
     t.seen = true;
-    if (bool(IsWindowEnabled(t.h)) == blocked)
-        EnableWindow(t.h, !blocked);
+    bool disable = blocked || (modal && modal != &t);
+    if (bool(IsWindowEnabled(t.h)) == disable)
+        EnableWindow(t.h, !disable);
     if (t.docked)
         Place(t.h, dock.x, dock.y, dock.w, dock.h);
     else if (!(GetWindowLongPtrW(t.h, GWL_STYLE) & WS_VISIBLE))
-        ShowWindow(t.h, SW_SHOW);
+        ShowWindow(t.h, disable ? SW_SHOWNOACTIVATE : SW_SHOW);
     if (IsIconic(t.h))
         return false;
     RECT rc{};

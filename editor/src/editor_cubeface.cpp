@@ -13,6 +13,7 @@
 // texture). Progress fractions come from [CUBE] lines (see PollCookProcess),
 // not from here.
 
+#include "editor_controls.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -36,6 +37,7 @@ constexpr size_t kMaxStripCaptures = 24;
 } // namespace
 
 void EditorApp::DropCubeFaces() {
+#ifndef _WIN32
     for (CubeFaceView& v : m_cubeFaces) {
         if (v.imgui != 0) {
             ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(v.imgui)));
@@ -43,6 +45,7 @@ void EditorApp::DropCubeFaces() {
         }
         v.tex = {};
     }
+#endif
     m_cubeFaces.clear();
 }
 
@@ -143,7 +146,7 @@ static bool LoadKtxFaceStrip(const std::string& path, std::vector<uint8_t>& rgba
 void EditorApp::PollCubeFaces() {
     // Throttle: a directory scan every ~30 frames; loads only
     // new/changed bake files (mtime compare).
-    if ((++m_cubeFacePollFrame % 30) != 0 || !m_context || !m_imgui)
+    if ((++m_cubeFacePollFrame % 30) != 0 || !m_context)
         return;
     std::string dir, base;
     if (!CubeWatchSpec(dir, base))
@@ -185,11 +188,16 @@ void EditorApp::PollCubeFaces() {
             it->mtime = mt;
             it->hasMtime = !tec;
         }
+#ifdef _WIN32
+        it->pixels.clear();
+        it->faceSize = 0;
+#else
         if (it->imgui != 0) {
             ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(it->imgui)));
             it->imgui = 0;
         }
         it->tex = {};
+#endif
         if (stale && fit == found.end()) {
             it = m_cubeFaces.erase(it);
         } else {
@@ -213,12 +221,15 @@ void EditorApp::PollCubeFaces() {
         } else {
             view = &(*it);
         }
-        if (view->imgui != 0)
+        if (view->faceSize != 0)
             continue; // already loaded and current
         std::vector<uint8_t> rgba;
         int size = 0;
         if (!LoadKtxFaceStrip(path.generic_string(), rgba, size))
             continue; // compressed/unreadable row: skip silently
+#ifdef _WIN32
+        view->pixels = std::move(rgba);
+#else
         smvk::ImageCreateInfo ci{};
         ci.extent = smvk::Extent3D{uint32_t(size * kFaceStripFaces), uint32_t(size), 1};
         ci.format = smvk::Format::RGBA8_UNorm;
@@ -250,6 +261,7 @@ void EditorApp::PollCubeFaces() {
         if (set == VK_NULL_HANDLE)
             continue;
         view->imgui = ImTextureID(reinterpret_cast<ImU64>(set));
+#endif
         view->faceSize = size;
     }
 }
@@ -261,20 +273,31 @@ void EditorApp::DrawCubeFaceStrip() {
     PollCubeFaces();
     if (m_cubeFaces.empty()) {
         size_t pins = m_world ? m_world->m_hierarchy.tables.cubemaps.size() : 0;
-        ImGui::TextDisabled(
-            "capture faces: none baked yet (%zu pin%s)", pins, pins == 1 ? "" : "s");
+        controls::Note("capture faces: none baked yet (%zu pin%s)", pins, pins == 1 ? "" : "s");
         return;
     }
-    ImGui::TextDisabled("capture faces (+X -X +Y -Y +Z -Z):");
+    controls::Note("capture faces (+X -X +Y -Y +Z -Z):");
     for (const CubeFaceView& v : m_cubeFaces) {
-        ImGui::Text("%s", v.name.c_str());
+        controls::Note("%s", v.name.c_str());
+#ifdef _WIN32
+        if (!v.pixels.empty())
+            controls::Form().Image(v.ktxPath.c_str(),
+                                   v.pixels.data(),
+                                   v.faceSize * kFaceStripFaces,
+                                   v.faceSize,
+                                   100,
+                                   uint64_t(v.mtime.time_since_epoch().count()));
+        else
+            controls::Note("Unreadable capture");
+#else
         ImGui::SameLine();
         if (v.imgui != 0 && v.faceSize > 0) {
             const float h = 56.0f;
             ImGui::Image(v.imgui, ImVec2(h * float(kFaceStripFaces), h));
         } else {
-            ImGui::TextDisabled("(unreadable row)");
+            controls::Note("(unreadable row)");
         }
+#endif
     }
 }
 

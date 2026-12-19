@@ -221,6 +221,22 @@ int main() {
         REQUIRE(canvas.annotations.size() == 1 && undo == 1);
         SendMessageW(host, WM_CLOSE, 0, 0);
         REQUIRE(!frame() && !show);
+        native::FrameStart(false);
+        bool modal = true;
+        REQUIRE(native::BeginModal("Task", modal, 600, 400));
+        auto dialog = HWND(native::Owner());
+        REQUIRE(!IsWindowEnabled(owner) && native::Blocking());
+        auto& page = *editor::PropertyForm::Current();
+        page.Progress(.25f);
+        page.Readonly("log", "Test\nSecond line", true);
+        page.Swatch("Color", 0x112233);
+        native::End();
+        native::FrameEnd();
+        SendMessageW(dialog, WM_CLOSE, 0, 0);
+        native::FrameStart(false);
+        REQUIRE(!native::BeginModal("Task", modal, 600, 400) && !modal);
+        native::FrameEnd();
+        REQUIRE(IsWindowEnabled(owner) && !native::Blocking());
         native::Detach();
         REQUIRE(!IsWindow(host) && !IsWindow(view));
     }
