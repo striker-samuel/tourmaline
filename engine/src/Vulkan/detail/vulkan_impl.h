@@ -128,6 +128,7 @@ struct VulkanFrameBuffer {
     // same G2C semaphore from both C and G2 is legal.
     VkSemaphore splitWaitSemaphore2 = VK_NULL_HANDLE; // timeline: G1 -> G2
     uint64_t splitWaitValue2 = 0;
+    bool* submitted = nullptr;
 };
 
 struct VulkanPipeline {

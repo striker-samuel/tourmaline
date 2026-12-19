@@ -106,6 +106,7 @@ if (cacheableCascades) {
         key.fs = m_gpuSceneShadowFsModule;
         key.topology = m_world->gpuSceneTopologyRevision;
         key.geometry = m_gpuSceneGeometryRevision;
+        key.surfaceRevision = m_compression.ShadowRevision();
         key.transforms = m_world->m_hierarchy.globalTransformRevision;
         key.instances = m_gpuSceneDatabase.instances.Revision();
         key.meshes = m_gpuSceneDatabase.meshes.Revision();

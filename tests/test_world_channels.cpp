@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include <Engine/WorldFields/SurfaceCompression.h>
 #include <Engine/WorldPartition/NavMeshChannel.h>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -14,6 +16,96 @@ int main() {
         if (!ok)
             ++failures;
     };
+    {
+        using Field = tour::SurfaceCompression;
+        wc::WorldChannels registry(11, {.world = wc::Resolution::Half});
+        tour::SurfaceCompressionDesc desc;
+        desc.material = 0;
+        desc.texels = 6;
+        desc.origin = {1000000.0, 3.0, -1000000.0};
+        desc.width = 3;
+        auto* field = Field::Create(registry, desc);
+        check(field && field->Descriptor().samplesPerAxis == 3 &&
+                  registry.Find("surface.compression") == field,
+              "compression resolves channel profile");
+        if (!field)
+            return 1;
+        check(!Field::Create(registry, desc), "one compression overlay per world");
+        const auto centre = glm::dvec2(desc.origin.x, desc.origin.z) + 1.5;
+        check(!field->Stamp(centre, 0, .1f) && !field->Stamp(centre, 1, -1) &&
+                  !field->Stamp(centre, 1, std::numeric_limits<float>::infinity()),
+              "invalid contacts rejected");
+        check(field->Stamp({0, 0}, 1, 1) && field->Contacts().empty(), "disjoint ignored");
+        check(field->Stamp(centre, 1, .125f) && field->Stamp(centre, 1, .05f), "overlap");
+        auto batch = field->Pending(0);
+        check(batch.clear && batch.count == 2, "first publication clears");
+        for (int z = 0; z < 3; ++z)
+            for (int x = 0; x < 3; ++x)
+                check(Field::ReferenceDepth({x + .5f, z + .5f}, 0, field->Contacts()) ==
+                          (x == 1 && z == 1 ? .125f : 0.f),
+                      "3x3 centre stamp");
+        auto receipt = std::make_shared<bool>(false);
+        field->TrackSubmission(batch, receipt);
+        check(field->Stamp(centre, 1, .5f) && field->Pending(0).count == 3,
+              "abandoned recording retains all stamps");
+        *receipt = true;
+        check(field->Pending(batch.epoch).count == 1 &&
+                  Field::ReferenceDepth({1.5f, 1.5f}, .125f, field->Contacts()) == .25f,
+              "cutoff retains subsequent stamps and clamps depth");
+        auto old = std::make_shared<bool>(false);
+        field->TrackSubmission(field->Pending(batch.epoch), old);
+        field->Reset();
+        *old = true;
+        check(field->Stamp(centre, 1, .1f) && field->Pending(batch.epoch).clear &&
+                  field->Pending(batch.epoch).count == 1,
+              "reset invalidates the old prefix");
+        batch = field->Pending(batch.epoch);
+        field->TrackSubmission(batch, std::make_shared<bool>(true));
+        check(!field->Pending(batch.epoch).Dirty(), "no work on a clean frame");
+        check(!field->StampFootprint(centre, {}, false), "zero heading rejected");
+        check(field->StampFootprint(centre, {0, 1}, true) && field->Contacts().size() == 16,
+              "complete footprint");
+        field->Reset();
+        for (uint32_t i = 0; i < Field::MaxStamps; ++i) {
+            if (i == Field::MaxStamps - 1)
+                check(!field->StampFootprint(centre, {0, 1}, false) &&
+                          field->Contacts().size() == i,
+                      "no partial footprint on overflow");
+            check(field->Stamp(centre, 1, .1f), "capacity");
+        }
+        check(!field->Stamp(centre, 1, .1f) && field->Rejected() == 2 &&
+                  field->Contacts().size() == Field::MaxStamps,
+              "overflow preserves queued contacts");
+        check(registry.Unregister(Field::Id), "unregister compression");
+        desc.texels = Field::MaxSide + 1;
+        check(!Field::Create(registry, desc), "bounded surface size");
+        desc.texels = 256;
+        desc.resolution = wc::Resolution::Quarter;
+        check(!Field::Create(registry, desc), "reject collapsed grid at a large float origin");
+        desc.origin = {0, 0, std::numeric_limits<double>::quiet_NaN()};
+        check(!Field::Create(registry, desc), "reject non-finite world origin");
+        desc.origin = {0, 1.e8, 0};
+        check(!Field::Create(registry, desc), "reject unrepresentable maximum depth");
+        desc.origin = {};
+        auto* quarter = Field::Create(registry, desc);
+        check(quarter && quarter->Surface().texels == 64, "per-channel quarter resolution");
+        if (quarter) {
+            const glm::dvec2 heel(1, 1);
+            check(quarter->StampFootprint(heel, {2, 0}, false), "normalize heading");
+            auto contacts = quarter->Contacts();
+            if (contacts.size() != 16)
+                return 1;
+            const float arch = Field::ReferenceDepth({1.07f, 1}, 0, contacts);
+            const float toe = Field::ReferenceDepth({1.16f, 1}, 0, contacts);
+            check(arch > 0 && toe > arch && Field::ReferenceDepth({1, 1.16f}, 0, contacts) == 0,
+                  "rotated sole with a shallow arch");
+            const float right = contacts[4].y;
+            quarter->Reset();
+            check(quarter->StampFootprint(heel, {1, 0}, true) && quarter->Contacts().size() == 16 &&
+                      std::abs(quarter->Contacts()[4].y + right - 2.f) < 1.e-6f,
+                  "left and right soles mirror about the travel direction");
+        }
+    }
     wc::WorldChannels channels(11);
     wc::ChannelDesc height{100,
                            11,

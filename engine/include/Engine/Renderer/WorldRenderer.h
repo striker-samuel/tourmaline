@@ -120,6 +120,7 @@
 #include <Engine/Renderer/GameUiRenderer.h>
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/Renderer.h>
+#include <Engine/Renderer/SurfaceCompressionGpu.h>
 #include <Engine/Renderer/WorldRendererConfig.h>
 #include <Engine/Renderer/material_gpu_records.h>
 #include <Engine/Rendergraph/ForwardPlusRenderer.h>
@@ -1978,6 +1979,9 @@ class WorldRenderer : public IRenderer {
     WorldRendererSettings& Settings() noexcept {
         return m_settings;
     }
+    // Call after the world is attached. The world owns the result until
+    // SurfaceCompression::Id is unregistered or the world is destroyed.
+    SurfaceCompression* CreateSurfaceCompression(const SurfaceCompressionDesc& desc);
     const WorldRendererSettings& Settings() const noexcept {
         return m_settings;
     }
@@ -2622,6 +2626,9 @@ class WorldRenderer : public IRenderer {
     // SOURCE contract): owned = the moved-in source result (below),
     // borrowed = the host's live pointer (kept alive by the host).
     tour::World* m_world = nullptr;
+    SurfaceCompressionGpu m_compression;
+    void UpdateFootprintDemo();
+    glm::dvec2 m_footprintHeading{};
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
@@ -2849,6 +2856,7 @@ class WorldRenderer : public IRenderer {
     // PCF depth survives across frames in the persistent atlas. A tile is
     // reusable only with identical raster, culling and material inputs.
     struct CascadeDepthInputs {
+        uint64_t surfaceRevision = 0;
         const tour::World* world = nullptr;
         smvk::ImageHandle atlas{};
         smvk::ShaderModuleHandle vs{}, fs{};

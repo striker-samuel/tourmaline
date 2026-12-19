@@ -869,6 +869,17 @@ RunConfig RunConfig::Parse() {
     }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
+    if ((v = Get("TOURMALINE_FOOTPRINTS")) != nullptr) {
+        if (std::strcmp(v, "walk") == 0)
+            c.footprintDemo = FootprintDemo::Walk;
+        else if (std::strcmp(v, "flat") == 0)
+            c.footprintDemo = FootprintDemo::Flat;
+        else if (std::strcmp(v, "audit") == 0)
+            c.footprintDemo = FootprintDemo::Audit;
+        else if (std::strcmp(v, "0") != 0)
+            std::fprintf(stderr,
+                         "[RunConfig] TOURMALINE_FOOTPRINTS expects flat, walk, audit or 0\n");
+    }
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
         c.ssrStencilView = std::atoi(v);
     c.ssrDump = ToInt(Get("TOURMALINE_SSR_DUMP"), -1);
@@ -991,6 +1002,12 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " RNG_SEED=%llu", static_cast<unsigned long long>(*rngSeed));
     if (aa)
         std::fprintf(stderr, " AA=%s", aaStr(*aa));
+    if (footprintDemo != FootprintDemo::Off)
+        std::fprintf(stderr,
+                     " FOOTPRINTS=%s",
+                     footprintDemo == FootprintDemo::Walk   ? "walk"
+                     : footprintDemo == FootprintDemo::Flat ? "flat"
+                                                            : "audit");
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
     if (ddgiShadowLift)
@@ -1240,6 +1257,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",
         "TOURMALINE_MATERIAL_CENSUS",
+        "TOURMALINE_FOOTPRINTS",
         "TOURMALINE_SSR_STENCILVIEW",
         "TOURMALINE_SSR_DEBUG",
         // SSR blur-filter pin (0 = 2D baseline, 1 = separable H+V): seeds

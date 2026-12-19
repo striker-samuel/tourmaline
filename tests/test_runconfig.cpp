@@ -50,6 +50,30 @@ void UnsetVar(const char* n) {
 
 int main() {
     {
+        const char* key = "TOURMALINE_FOOTPRINTS";
+        const char* saved = std::getenv(key);
+        const std::string original = saved ? saved : "";
+        UnsetVar(key);
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Off,
+              "footprints.default-off");
+        SetVar(key, "walk");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Walk,
+              "footprints.walk");
+        SetVar(key, "flat");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Flat,
+              "footprints.flat");
+        SetVar(key, "audit");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Audit,
+              "footprints.audit");
+        SetVar(key, "0");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Off,
+              "footprints.zero");
+        if (saved)
+            SetVar(key, original.c_str());
+        else
+            UnsetVar(key);
+    }
+    {
         tour::WorldRendererSettings settings;
         Check(settings.NearDdgiEnabled(), "settings.sh9-near-ddgi-default");
         settings.SetNearDdgiEnabled(false);

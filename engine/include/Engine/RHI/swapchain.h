@@ -50,6 +50,9 @@ struct Framebuffer {
     // construction (same-queue submissions may overlap per spec).
     void* splitWaitSemaphore2Opaque = nullptr;
     uint64_t splitWaitValue2 = 0;
+    // Optional CPU receipt, set on the render thread after successful queue
+    // submission, before presentation. This is not a GPU completion fence.
+    std::shared_ptr<bool> submission;
 };
 
 class Swapchain {

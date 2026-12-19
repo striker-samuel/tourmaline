@@ -44,6 +44,7 @@ namespace tour {
 enum class OnOffPin { Off, On };
 enum class AaPin { Off, Msaa2x, Smaa1x, SmaaT2x, Msaa2xCustom };
 enum class AoPin { None, Ssao, Sao, Cortao };
+enum class FootprintDemo { Off, Flat, Walk, Audit };
 
 struct RunConfig {
     // Empty preserves the working-directory layout. Only launch paths and loose
@@ -291,6 +292,7 @@ struct RunConfig {
     uint32_t benchHeight = 0;
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
     bool materialCensus = false;
+    FootprintDemo footprintDemo = FootprintDemo::Off;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;
 

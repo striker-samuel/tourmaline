@@ -12272,6 +12272,8 @@ void smvk::detail::vulkan::VulkanSwapchain::EndAndPresentFramebuffer(VulkanFrame
             // freed from here on retires once this submit (and all before it)
             // has completed.
             ctx_.NotifyGraphicsSubmit(timelineSemaphore_, signalValue);
+            if (fb.submitted)
+                *fb.submitted = true;
             // Drop the queue lock before present/Recreate: Recreate starts
             // with vkDeviceWaitIdle plus preservation submits that re-lock
             // this same mutex (swapchain depth copy) — holding it across
@@ -12327,6 +12329,8 @@ void smvk::detail::vulkan::VulkanSwapchain::EndAndPresentFramebuffer(VulkanFrame
                 frameTimelineValues_[currentFrame_] = signalValue;
                 imageTimelineValues_[currentImageIndex_] = signalValue;
                 ctx_.NotifyGraphicsSubmit(timelineSemaphore_, signalValue);
+                if (fb.submitted)
+                    *fb.submitted = true;
             }
             // TOURMALINE_SERIALIZE=main (see RgSerializeGate): the whole
             // frame's tail waits queue idle before present (gate holds the

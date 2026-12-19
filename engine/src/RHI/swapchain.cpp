@@ -127,7 +127,8 @@ void Swapchain::EndAndPresentFramebuffer(Framebuffer& fb) {
                           reinterpret_cast<VkSemaphore>(fb.splitWaitSemaphoreOpaque),
                           fb.splitWaitValue,
                           reinterpret_cast<VkSemaphore>(fb.splitWaitSemaphore2Opaque),
-                          fb.splitWaitValue2};
+                          fb.splitWaitValue2,
+                          fb.submission.get()};
     impl_->vulkan->EndAndPresentFramebuffer(vfb);
 }
 void Swapchain::SetPresentMode(PresentMode mode) {
