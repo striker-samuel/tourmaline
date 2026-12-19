@@ -98,8 +98,8 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/smaa_area_tex.h>
 #include <Engine/Rendergraph/smaa_search_tex.h>
 #include <Engine/platform.h>
@@ -682,12 +682,13 @@ struct Smaa {
         nbPush.rtMetricsW = edgePush.rtMetricsW;
         nbPush.jitterDeltaX = jitterDeltaX;
         nbPush.jitterDeltaY = jitterDeltaY;
+        nbPush.subsampleIdxX = subsampleIndices[0]; // 1x = 0, temporal history = 1 or 2
         nbPush.outputLinear = (!t2x && swapTargetsAreSrgb) ? 1u : 0u;
 
         {
             // T2x: write this frame's subsample into the history ping-pong
             // slot (alpha carries the packed velocity for the resolve).
-            // SMAA 1x: straight to the swapchain (alpha ignored).
+            // SMAA 1x: opaque display output, including embedded editor views.
             RenderPass& pass = rg.AddPass(name ? name : "SmaaNeighborhood");
             const bool toSwap = !t2x;
             pass.SetOffset(toSwap ? offsetX : 0, toSwap ? offsetY : 0)
