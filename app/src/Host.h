@@ -117,7 +117,7 @@ struct ViewerOptions {
     bool useOptick = false;
     bool useOptickGpu = false;
     bool noDlss = false;
-    bool leanStartup = false; // --lean skips Streamline and the disk pipeline cache
+    bool leanStartup = false; // --lean skips Streamline, retaining the pipeline cache
     // --capture: the one-flag RenderDoc launch configuration. Implies
     // --no-dlss (Streamline out of the Vulkan call chain — low latency /
     // Reflex / PCL ride that gate: VK_NV_low_latency2 is enabled only

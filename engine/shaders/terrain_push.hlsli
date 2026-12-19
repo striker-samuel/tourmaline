@@ -39,7 +39,7 @@ struct TerrainPushBlock
     GPU_PTR_READ(RiverSegments) rivers;
 #else
     uint firstVisible;
-    uint grassPass;
+    uint reserved;
     GPU_PTR_READ(TerrainGrassBatches) grass;
 #endif
     uint4 reliefSlots;

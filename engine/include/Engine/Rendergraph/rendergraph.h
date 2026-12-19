@@ -1176,6 +1176,11 @@ struct RenderGraph final {
     // never serves a stale handle.
     void PrewarmCompiledGraph(bool useAsync);
 
+    // Compile a known draw variant at load time, after declaring the pass
+    // attachments. Their actual formats override the supplied key. No
+    // command buffer, descriptor binding or draw is involved.
+    void PrecompileRenderPipeline(const RenderPass& pass, PipelineKey key);
+
     // Number of distinct permutations currently cached.
     [[nodiscard]] size_t CompiledGraphCacheSize() const {
         return planCache_.size();

@@ -27,11 +27,16 @@ struct TerrainSurface
 
 #include "terrain_relief.hlsli"
 
+// The draw already uses a different vertex program for grass. Specialize
+// that same pipeline so blade pixels carry no ground material, holes,
+// relief or snow paths. ID 35 matches TerrainField::RecordBlocks.
+[[vk::constant_id(35)]] const uint terrainBlade = 0;
+
 // Main and the camera prepass evaluate the same LOD blend, soil grain,
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
-    if (pcT.grassPass != 0u)
+    if (terrainBlade != 0u)
     {
         TerrainSurface blade;
         blade.normal = normalize(IN.normal);

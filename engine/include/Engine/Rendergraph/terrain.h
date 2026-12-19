@@ -244,6 +244,11 @@ struct TerrainField {
                         uint32_t flight,
                         const glm::mat4* warm,
                         const tour::WaterSettings& water);
+    void PrecompileSurfacePipelines(RenderGraph& graph,
+                                    const RenderPass& target,
+                                    const tour::TerrainGeometry& geometry,
+                                    tour::TerrainPass pass,
+                                    const MSAASettings& msaa) const;
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const tour::TerrainGeometry& geometry,
                           tour::TerrainPass pass,

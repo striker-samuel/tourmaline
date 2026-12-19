@@ -2701,6 +2701,32 @@ void TestWorldBridge() {
           "place.world.eco-ch1");
     Check(eco.Sample(3, eco.origin.x + 2.0f, eco.origin.y + 2.0f) > 0.99f,
           "place.world.eco-ch3-full");
+    // A one-page budget forces eviction on every tile switch. Even a
+    // clipped window with a halo must decode each intersecting page once.
+    {
+        auto pagedField = field;
+        auto pagedMask = grid;
+        unsigned heightsRead = 0, masksRead = 0;
+        const auto hBytes = field.tiles[0].size(), mBytes = sTiles[0].size();
+        pagedField.pages = std::make_shared<tour::TerrainTileCache>(
+            field.tiles.size(), hBytes, hBytes, [&](size_t i) {
+                ++heightsRead;
+                return field.tiles.at(i);
+            });
+        pagedMask.pages =
+            std::make_shared<tour::TerrainTileCache>(sTiles.size(), mBytes, mBytes, [&](size_t i) {
+                ++masksRead;
+                return sTiles.at(i);
+            });
+        tour::HeightfieldData pagedH;
+        tour::EcotopeMaskData pagedE;
+        Check(tour::HarvestWorldHeightfield(pagedField, {-2.f, 0.f}, {4.f, 6.f}, 1, pagedH) &&
+                  pagedH.heights == hf.heights && heightsRead == 9,
+              "place.world.height-once-per-page");
+        Check(tour::HarvestWorldEcotope(field.meta, pagedMask, {-2.f, 0.f}, {4.f, 6.f}, pagedE) &&
+                  pagedE.weights == eco.weights && masksRead == 2,
+              "place.world.mask-once-per-page");
+    }
     // THE RIDE: the harvested heights + mask compose as a placement layer
     // — the ecotope program over the harvested heightfield produces a
     // deterministic population (the PR05 world-tile residency shape).

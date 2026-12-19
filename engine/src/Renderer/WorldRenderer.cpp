@@ -18228,7 +18228,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const auto rfT0b = bench_clk::now();
     const bool warmTerrain = m_settings.warmup_.framesLeft != 0;
     UpdateTextureStreaming(frameData, renderExtent);
+    const auto hitchTextures = hitchTick();
     UpdateGeometryStreaming();
+    const auto hitchGeometry = hitchTick();
     // Hardware sun shadows: build BLAS from the SHARED static position/
     // index heaps and TLAS from opaque world-space shadow casters.
     // Source geometry is finished streaming at this point. An unchanged
@@ -18270,10 +18272,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool raySceneHit =
         m_rayTracingCacheValid && m_rayTracingInputs == rayInputs && !s_impostorEnabled &&
         (m_rayTracingCachedInstances.empty() || m_context->RayTracingWorldReady());
+    const auto hitchRayInputs = hitchTick();
     if (needRayScene && m_frameCounter % 60 == 0)
         SMVK_TRACE_LOG("[RayScene] reuse=%d cached=%zu\n",
                        int(raySceneHit),
                        m_rayTracingCachedInstances.size());
+    const auto hitchRayTraceLog = hitchTick();
     if (needRayScene && !raySceneHit) {
         // Impostor RT-proxy swap (experimental, opt-in): TOURMALINE_IMPOSTOR=1
         // swaps distant shadow casters onto their six-view depth proxy BLAS
@@ -18474,6 +18478,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_rayTracingCachedMasked = hasMasked;
         m_rayTracingCacheValid = published;
     }
+    const auto hitchRayScene = hitchTick();
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
     // uniforms. The frame pointer stays null outside coverage, even with no reflections.
     if (m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid && m_settings.DiffuseProbesEnabled() &&
@@ -18506,6 +18511,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   smvk::AccessFlags::ShaderRead,
                                   0,
                                   fb.frameIndex * sizeof(FrameUniforms));
+    const auto hitchProbeUniforms = hitchTick();
     // Diagnostic parity readback ONLY after this flight's acquire fence:
     // verdict buffers are never overwritten while GPU work can read them.
     static const bool s_gpuSceneValidate = [] {
@@ -23434,6 +23440,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                  pc,
                  receivers ? tour::TerrainPass::Gbuffer : tour::TerrainPass::Depth};
         pass.SetRecordFn(&RecordTerrainDepth);
+        if (m_frameCounter == 1)
+            m_terrain.PrecompileSurfacePipelines(
+                *m_rendergraph, pass, m_terrainGeometry, frame.pass, smvk::MSAASettings::Count1());
     };
     fc.seedDepthPrimed = terrainDepth || (gfxFilterOn && m_gfxRenderer.SeededThisFrame());
     if (terrainDepth) {
@@ -24840,6 +24849,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         f.maxDraws = planarSettings->maxDraws;
         f.includeMasked = planarSettings->includeMasked;
         pass.SetRecordFn(&WorldRenderer::RecordPlanarCapture, this);
+        // The mirrored view reverses the normal back-face winding. Compile
+        // the common static mesh variant even when only terrain is visible.
+        if (m_frameCounter == 1 && planar.captureProgram.shaderCount == 2)
+            m_rendergraph->PrecompileRenderPipeline(
+                pass,
+                {.program = planar.captureProgram,
+                 .vertexFormat = ::tour::Static,
+                 .raster = {.cullMode = smvk::CullMode::Front},
+                 .depth = {.depthFunc = smvk::CompareOp::GreaterEqual},
+                 .blend = smvk::BlendSettings::Opaque(),
+                 .msaa = smvk::MSAASettings::Count1()});
     };
     if (waterMirror && internalPlanarCapture)
         recordPlanar();
@@ -25405,6 +25425,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     if (m_compression.Visible())
         m_compression.Hint(mainPass, SurfaceCompressionGpu::Pass::Main);
     mainPass.SetRecordFn(&WorldRenderer::RecordMain, this);
+    if (m_frameCounter == 1 && terrainActive)
+        m_terrain.PrecompileSurfacePipelines(*m_rendergraph,
+                                             mainPass,
+                                             m_terrainGeometry,
+                                             tour::TerrainPass::Main,
+                                             useMsaa ? smvk::MSAASettings::Count2()
+                                                     : smvk::MSAASettings::Count1());
     // Stage-B transparent GPU chain: the command buffer (DRAW_INDIRECT), the
     // reordered work rows (VERTEX BDA) and the draw-count word (DRAW_INDIRECT)
     // are compute-written and device-read in Main.
@@ -28514,6 +28541,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              msd(hitchUniforms - hitchPublish).count(),
                              msd(rfT0b - hitchUniforms).count());
                 const double streamMs = msd(rfT0c - rfT0b).count();
+                // The aggregate includes ray scene maintenance and publication.
+                // Keep slow trace output distinct from the work it describes.
+                if (streamMs >= 1.0)
+                    std::fprintf(stderr,
+                                 "[Hitch]   stream ms textures %.2f geometry %.2f rayInputs %.2f "
+                                 "traceLog %.2f rayScene %.2f probes+uniforms %.2f gpuScene %.2f\n",
+                                 msd(hitchTextures - rfT0b).count(),
+                                 msd(hitchGeometry - hitchTextures).count(),
+                                 msd(hitchRayInputs - hitchGeometry).count(),
+                                 msd(hitchRayTraceLog - hitchRayInputs).count(),
+                                 msd(hitchRayScene - hitchRayTraceLog).count(),
+                                 msd(hitchProbeUniforms - hitchRayScene).count(),
+                                 msd(rfT0c - hitchProbeUniforms).count());
                 const double preAMs = msd(rfPA - rfT1).count();
                 const double preBMs = msd(rfPB - rfPA).count();
                 const double preCMs = msd(rfTM - rfPB).count();

@@ -80,7 +80,7 @@ void PrintUsage(const char* prog) {
         << "  [--snapshot-format png|raw] (default png; raw writes RGBA8 + JSON sidecar)\n"
         << "  --no-dlss keeps the Streamline interposer out of the Vulkan chain\n"
         << "  (RenderDoc captures crash through the SL layer + NGX cubins)\n"
-        << "  --lean skips Streamline (DLSS/Reflex) and disk pipeline cache I/O\n"
+        << "  --lean skips Streamline (DLSS/Reflex) and keeps the Vulkan pipeline cache\n"
         << "  --capture is the one-flag RenderDoc launch config: --no-dlss plus\n"
         << "  low latency (Reflex/PCL, rides the Streamline gate) plus Optick off\n"
         << "  (wins over --use_optick[_gpu]; TOURMALINE_CAPTURE env is the\n"

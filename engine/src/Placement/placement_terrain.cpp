@@ -389,6 +389,34 @@ void TerrainWriteBox(TerrainGroupData& g,
 // ---------------------------------------------------------------------------
 namespace {
 
+// Keep one page lease for its whole intersection with the harvest.
+// Walking across tile boundaries on every scanline repeatedly locks the
+// page cache and can re-decode evicted neighbours under a small budget.
+template <class Grid, class CopyRow>
+void HarvestTileRows(const Grid& grid,
+                     uint32_t side,
+                     uint32_t res,
+                     uint32_t x0,
+                     uint32_t x1,
+                     uint32_t z0,
+                     uint32_t z1,
+                     CopyRow copy) {
+    for (uint32_t tz = z0 / res; tz <= z1 / res; ++tz) {
+        const auto top = tz * res;
+        const auto lastZ = std::min(z1, top + res - 1);
+        for (uint32_t tx = x0 / res; tx <= x1 / res; ++tx) {
+            const auto left = tx * res;
+            const auto x = std::max(x0, left);
+            const auto count = std::min(x1, left + res - 1) - x + 1;
+            const auto& page = grid.Tile(size_t(tz) * side + tx);
+            for (auto z = std::max(z0, top); z <= lastZ; ++z) {
+                const size_t dst = size_t(z - z0) * (x1 - x0 + 1) + (x - x0);
+                copy(page.data(), x - left, z - top, dst, count);
+            }
+        }
+    }
+}
+
 // The inclusive world-texel window covering [rectMin, rectMax) (+/- halo),
 // clamped to the world's texel grid. Returns false when the rect lies
 // entirely outside the world.
@@ -444,23 +472,21 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
     out.spacing = glm::vec2(texel, texel);
     out.heights.resize((size_t)w * h);
-    for (int32_t iz = iz0; iz <= iz1; ++iz) {
-        const uint32_t tz = uint32_t(iz) / meta.hRes;
-        const uint32_t py = uint32_t(iz) % meta.hRes;
-        for (int32_t ix = ix0; ix <= ix1; ++ix) {
-            const uint32_t tx = uint32_t(ix) / meta.hRes;
-            const uint32_t pxx = uint32_t(ix) % meta.hRes;
-            const auto& tile = field.Tile(size_t(tz) * n + tx);
-            const size_t o = size_t(py) * meta.hRes + pxx;
-            // Use the field's OWN meta mapping (baseY/range), never the
-            // terrain_pack.h constants (kTerrainBaseY/kTerrainRange) — those
-            // are a stale canonical default that diverges from a cooked
-            // island (e.g. -43.889/292.24 vs -40/420), which floated placed
-            // instances tens of meters above the real surface.
-            out.heights[(size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                meta.baseY + (meta.ReadHeight(tile.data(), o) * (1.f / 65535.f)) * meta.range;
-        }
-    }
+    HarvestTileRows(field,
+                    n,
+                    meta.hRes,
+                    ix0,
+                    ix1,
+                    iz0,
+                    iz1,
+                    [&](const uint8_t* page, uint32_t x, uint32_t z, size_t dst, uint32_t count) {
+                        const auto src = size_t(z) * meta.hRes + x;
+                        // Keep the cooked island's own base and range.
+                        for (uint32_t i = 0; i < count; ++i)
+                            out.heights[dst + i] =
+                                meta.baseY +
+                                (meta.ReadHeight(page, src + i) * (1.f / 65535.f)) * meta.range;
+                    });
     return out.valid();
 }
 
@@ -488,14 +514,23 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
     out.spacing = glm::vec2(texel, texel);
     out.weights.assign((size_t)4 * h * w, 0.0f);
-    for (int32_t iz = iz0; iz <= iz1; ++iz) {
-        for (int32_t ix = ix0; ix <= ix1; ++ix) {
-            const auto texelValue = masks.Texel(uint32_t(ix), uint32_t(iz));
-            for (uint32_t c = 0; c < 4; ++c)
-                out.weights[((size_t)c * h + size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                    float(texelValue[c]) * (1.0f / 255.0f);
-        }
-    }
+    const size_t plane = size_t(w) * h;
+    HarvestTileRows(masks,
+                    masks.tilesPerAxis,
+                    masks.tileRes,
+                    ix0,
+                    ix1,
+                    iz0,
+                    iz1,
+                    [&](const uint8_t* page, uint32_t x, uint32_t z, size_t dst, uint32_t count) {
+                        for (uint32_t i = 0; i < count; ++i) {
+                            const auto offsets =
+                                masks.resolution.MaskOffsets(x + i, z, masks.tileRes);
+                            for (uint32_t c = 0; c < 4; ++c)
+                                out.weights[c * plane + dst + i] =
+                                    float(page[offsets[c]]) * (1.f / 255.f);
+                        }
+                    });
     return out.valid();
 }
 

@@ -53,7 +53,6 @@ struct Runtime {
     std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
     std::array<uint32_t, terrain_relief::Count> reliefSlots{};
     bool reliefReady = false;
-    uint32_t warmedGrassPasses = 0;
     uint32_t peakSubcells = 0;
     std::array<Slot, PageCount> slots{};
     Flight flights[smvk::limits::MaxFramesInFlight]{};
@@ -326,8 +325,6 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
-    if (detail)
-        detail->warmedGrassPasses = 0;
     grassVs = {};
     cullModule = {};
     cullProgram = ShaderProgram();
@@ -365,8 +362,6 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     }
     if (!any)
         return false;
-    if (detail)
-        detail->warmedGrassPasses = 0;
     program = ShaderProgram();
     farProgram = ShaderProgram();
     depthProgram = ShaderProgram();
@@ -1140,6 +1135,67 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     }
 }
 
+namespace {
+ShaderProgram BladeProgram(ShaderModuleHandle grassVs,
+                           const Shader& fragment,
+                           tour::TerrainPass pass) {
+    Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
+    ShaderProgram blades{.shaders = {vs, fragment}, .shaderCount = 2};
+    if (pass == tour::TerrainPass::Main || pass == tour::TerrainPass::Gbuffer) {
+        // Both already have distinct blade pipelines. Fold out the soil
+        // path at creation without adding any draws or pipeline variants.
+        static const auto bladeSurface = [] {
+            auto spec = std::make_shared<ShaderSpecialization>();
+            spec->Set(35, 1u); // terrainBlade in terrain_surface.hlsli
+            return spec;
+        }();
+        blades.shaders[1].specialization = bladeSurface;
+    }
+    return blades;
+}
+
+DepthSettings GroundDepth(DepthSettings depth,
+                          const tour::TerrainGeometry& geometry,
+                          tour::TerrainPass pass) {
+    // The camera prepass submitted the identical terrain and blades. Allow
+    // early rejection against that depth without re-writing it in Main.
+    // Water owns its separate depth state, including in G-buffer mode.
+    if (pass == tour::TerrainPass::Main && geometry.mainLoadsTerrainDepth)
+        depth.writeEnable = false;
+    return depth;
+}
+} // namespace
+
+void TerrainField::PrecompileSurfacePipelines(RenderGraph& graph,
+                                              const RenderPass& target,
+                                              const tour::TerrainGeometry& geometry,
+                                              tour::TerrainPass pass,
+                                              const MSAASettings& msaa) const {
+    const auto& ground = pass == tour::TerrainPass::Main      ? program
+                         : pass == tour::TerrainPass::Gbuffer ? gbufferProgram
+                                                              : depthProgram;
+    const DepthSettings depth{.depthFunc = CompareOp::GreaterEqual};
+    if (grass && ecotopes && !grassVs.empty() && ground.shaderCount == 2) {
+        graph.PrecompileRenderPipeline(target,
+                                       {.program = BladeProgram(grassVs, ground.shaders[1], pass),
+                                        .vertexFormat = ::tour::Empty,
+                                        .raster = {.cullMode = CullMode::None},
+                                        .depth = GroundDepth(depth, geometry, pass),
+                                        .stencil = StencilSettings::DefaultDisabled(),
+                                        .blend = BlendSettings::Opaque(),
+                                        .msaa = msaa});
+    }
+    if (pass == tour::TerrainPass::Main && geometry.ocean && waterProgram.shaderCount == 2)
+        graph.PrecompileRenderPipeline(
+            target,
+            {.program = waterProgram,
+             .vertexFormat = ::tour::Empty,
+             .raster = {.cullMode = CullMode::None},
+             .depth = {.depthFunc = CompareOp::GreaterEqual, .writeEnable = false},
+             .blend = BlendSettings::AlphaBlend(),
+             .msaa = msaa});
+}
+
 uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                     const tour::TerrainGeometry& geometry,
                                     tour::TerrainPass pass,
@@ -1286,12 +1342,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     if (water && waterFirst)
         drawWater();
     if (geometry.HasGround()) {
+        const auto surfaceDepth = GroundDepth(depth, geometry, pass);
         cmd.BindIndexBuffer(indexBuffer, 0);
         auto& shader = geometry.address ? *nearShader : *farShader;
         cmd.BindRenderPipeline(
             shader,
             ::tour::Empty,
-            depth,
+            surfaceDepth,
             stencil,
             blend,
             msaa,
@@ -1302,7 +1359,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const uint32_t groups = (geometry.count + 63u) / 64u;
         struct Header {
             uint64_t patches, draws;
-            uint32_t firstVisible, grassPass;
+            uint32_t firstVisible, reserved;
             uint64_t batches;
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
@@ -1336,33 +1393,23 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
-        // Bind once with this pass's real attachment formats before the camera
-        // reaches grass range. First visibility must not create three graphics
-        // pipelines in one frame. A warm bind never reads the batch address.
-        const uint32_t passBit = 1u << static_cast<uint32_t>(pass);
-        const bool warmGrass = grass && ecotopes && !(detail->warmedGrassPasses & passBit);
-        if (!reflection && (geometry.grassCount || warmGrass) && !grassVs.empty()) {
-            Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
-            ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
+        if (!reflection && geometry.grassCount && !grassVs.empty()) {
+            auto blades = BladeProgram(grassVs, shader.shaders[1], pass);
             cmd.BindRenderPipeline(blades,
                                    ::tour::Empty,
-                                   depth,
+                                   surfaceDepth,
                                    stencil,
                                    blend,
                                    msaa,
                                    RasterSettings{.cullMode = CullMode::None});
-            detail->warmedGrassPasses |= passBit;
-            if (geometry.grassCount) {
-                pushPcTail();
-                auto bladeHeader = header;
-                bladeHeader.draws = 0;
-                bladeHeader.firstVisible = 0;
-                bladeHeader.grassPass = 1;
-                bladeHeader.batches = geometry.grassAddress;
-                cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-                cmd.Draw(15, geometry.grassCount, 0, 0);
-                ++drawn;
-            }
+            pushPcTail();
+            auto bladeHeader = header;
+            bladeHeader.draws = 0;
+            bladeHeader.firstVisible = 0;
+            bladeHeader.batches = geometry.grassAddress;
+            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+            cmd.Draw(15, geometry.grassCount, 0, 0);
+            ++drawn;
         }
     }
     if (water && !waterFirst)

@@ -85,11 +85,16 @@ Comparison returns exit code 2 if median frame time regressed more than 5% (or t
 ## Faster development launches
 
 Use `--lean` with App or Benchmark, or set `TOURMALINE_LEAN=1` for pak hosts.
-This skips NVIDIA Streamline initialization (including DLSS and Reflex) and all
-disk pipeline cache reads and writes, even with a custom cache directory.
-The in-memory Vulkan pipeline cache, adapter capability checks, asset CRCs
-and normal render passes remain active. A cold driver may spend more time
-creating pipelines on first use. Exported benchmark scenarios record the flag.
+This skips NVIDIA Streamline initialization (including DLSS and Reflex).
+The shared Vulkan disk cache stays enabled for tests, captures and interactive
+launches. Check `[PipelineCache] loaded` in the log before comparing warm
+runs. Exported benchmark scenarios record the flag.
+
+The disk cache stores driver data. Each launch still needs Vulkan pipeline
+objects. During first-frame setup the renderer uses the declared attachment
+formats to prepare the grass, shoreline foam and reflected static mesh
+pipelines for active passes. This records no commands. New variants can
+still compile on first use after a settings change or shader reload.
 
 For Streamline-free launches that still reuse the disk cache, use `--no-dlss`.
 To keep DLSS available and skip only the disk cache, set

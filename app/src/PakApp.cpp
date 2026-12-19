@@ -1089,10 +1089,8 @@ int RunPakApp(PakAppConfig cfg) {
         app.SetHitchLogMs(cfg.run.hitchLogMs);
         app.SetBenchmarkHidden(cfg.run.benchHidden);
         app.SetBenchmarkOutput(cfg.run.benchWidth, cfg.run.benchHeight);
-        if (leanStartup) {
-            app.SetDiskPipelineCacheEnabled(false);
-            std::cerr << "[PipelineCache] lean startup, memory only\n";
-        }
+        // Lean skips Streamline. Keep the shared Vulkan disk cache for all
+        // launches, including replays, captures and benchmark hosts.
         const auto setBenchExposure = [&] {
             // Repeatable captures default to manual exposure. An explicit
             // pin lets a benchmark exercise the histogram and adaptation.

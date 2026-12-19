@@ -298,7 +298,7 @@ struct RunConfig {
     int audit = -1;
     std::optional<std::string> debugView;
     float hitchLogMs = 0.0f;  // 0 = off
-    bool leanStartup = false; // Pak host skips Streamline and disk pipeline cache I/O
+    bool leanStartup = false; // Pak host skips Streamline and keeps the disk pipeline cache
     // Windowed benchmark output in pixels. Zero leaves the host size alone.
     uint32_t benchWidth = 0;
     uint32_t benchHeight = 0;

@@ -39,10 +39,13 @@ float TerrainSegmentMax(float2 a, float2 b)
     int2 p = (lo >> level) + int2(off, 0);
     int2 q = (hi >> level) + int2(off, 0);
     uint slot = NonUniformResourceIndex(pcT.occlusionSlot);
-    float h = max(max(textures[slot].Load(int3(p, 0)).r,
-                      textures[slot].Load(int3(q, 0)).r),
-                  max(textures[slot].Load(int3(p.x, q.y, 0)).r,
-                      textures[slot].Load(int3(q.x, p.y, 0)).r));
+    // The chosen level guarantees q-p is 0 or 1 along each axis.
+    // Gather the 2x2 footprint once. Mask the unused row/column so a
+    // neighbouring cell (possibly in another packed level) cannot affect it.
+    float2 center = float2(p + 1) * float2(1.f / 2048.f, 1.f / 1024.f);
+    float4 cells = textures[slot].GatherRed(samplers[2], center).wzxy;
+    float2 rows = p.x == q.x ? cells.xz : max(cells.xz, cells.yw);
+    float h = p.y == q.y ? rows.x : max(rows.x, rows.y);
     return pcT.baseY + h * pcT.range;
 }
 

@@ -2157,7 +2157,9 @@ struct PipelineCachePrefixHeader {
 };
 static_assert(sizeof(PipelineCachePrefixHeader) == 48);
 constexpr uint32_t kPipelineCacheFileMagic = 0x43504D53; // "SMPC" LE
-constexpr size_t kMaxPipelineCacheBytes = 256u << 20;
+// This bounds serialized driver data on the host. A shared development
+// cache with several shader revisions can already exceed 256 MiB.
+constexpr size_t kMaxPipelineCacheBytes = 512u << 20;
 
 VkPipelineCache g_diskPipelineCache = VK_NULL_HANDLE;
 const char* g_diskPipelineCachePath = nullptr;
@@ -2316,8 +2318,16 @@ void SaveDiskPipelineCache() {
     SMVK_PROFILE_RENDER("Pipeline_CacheSave");
     size_t size = 0;
     if (vkGetPipelineCacheData(device_, g_diskPipelineCache, &size, nullptr) != VK_SUCCESS ||
-        size == 0 || size > kMaxPipelineCacheBytes)
+        size == 0)
         return;
+    if (size > kMaxPipelineCacheBytes) {
+        std::fprintf(
+            stderr,
+            "[PipelineCache] %zu bytes exceeds the %zu byte disk limit, keeping previous seed\n",
+            size,
+            kMaxPipelineCacheBytes);
+        return;
+    }
     std::vector<uint8_t> data(size);
     if (vkGetPipelineCacheData(device_, g_diskPipelineCache, &size, data.data()) != VK_SUCCESS ||
         size == 0)
@@ -12856,33 +12866,7 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
 
     return bundle;
 }
-smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::GetRenderPipeline(
-    ShaderProgram& program,
-    const VertexLayoutDesc& vertexFormat,
-    const Format* colorFormats,
-    uint32_t colorAttachmentCount,
-    Format depthFormat,
-    Format stencilFormat,
-    PrimitiveTopology topology,
-    const RasterSettings& raster,
-    const DepthSettings& depth,
-    const StencilSettings& stencil,
-    const BlendSettings& blend,
-    const MSAASettings& msaa) {
-    PipelineKey key{
-        .program = program,
-        .vertexFormat = vertexFormat,
-        .colorFormats = std::vector<Format>(colorFormats, colorFormats + colorAttachmentCount),
-        .depthFormat = depthFormat,
-        .stencilFormat = stencilFormat,
-        .topology = topology,
-        .raster = raster,
-        .depth = depth,
-        .stencil = stencil,
-        .blend = blend,
-        .msaa = msaa,
-    };
-
+smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::GetRenderPipeline(PipelineKey key) {
     if (auto it = pipelines_.find(key); it != pipelines_.end()) {
         return it->second;
     }
@@ -13448,6 +13432,23 @@ tour::App::~App() {
 struct smvk::RenderGraph::PipelineCacheOpaque {
     VulkanPipelineCache cache;
     explicit PipelineCacheOpaque(VulkanResourceManager* rm) : cache(rm) {}
+
+    // Build exactly the same cache key during precompilation and recording.
+    PipelineBundle ForPass(const RenderGraph& graph, const RenderPass& pass, PipelineKey key) {
+        key.colorFormats.clear();
+        key.colorFormats.reserve(pass.colorAttachments_.size());
+        for (const auto& attachment : pass.colorAttachments_)
+            key.colorFormats.push_back(graph.GetResolvedImageViewFormat(attachment.view));
+        key.depthFormat = key.stencilFormat = Format::Undefined;
+        if (pass.hasDepthAttachment_) {
+            const auto format = graph.GetResolvedImageViewFormat(pass.depthAttachment_.view);
+            if (FormatHasDepth(toVkFormat(format)))
+                key.depthFormat = format;
+            if (FormatHasStencil(toVkFormat(format)))
+                key.stencilFormat = format;
+        }
+        return cache.GetRenderPipeline(std::move(key));
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -14513,6 +14514,10 @@ smvk::rg::CompiledGraph smvk::RenderGraph::CompileGraph(const std::vector<PassUs
     out.plan = smvk::rg::Compile(
         prep.passes, (smvk::rg::Id)out.resourceIdentities.size(), prep.sectionCount);
     return out;
+}
+
+void smvk::RenderGraph::PrecompileRenderPipeline(const RenderPass& pass, PipelineKey key) {
+    pipelineCacheOpaque_->ForPass(*this, pass, std::move(key));
 }
 
 void smvk::RenderGraph::PrewarmCompiledGraph(bool useAsync) {
@@ -16008,57 +16013,17 @@ void smvk::CommandBuffer::BindRenderPipeline(ShaderProgram& shaderProgram,
     if (&vertexFormat == &::tour::Static)
         BindStaticVertexFmt();
 
-    // Attachment formats feed the pipeline cache key. Small fixed
-    // storage (passes have few attachments); heap fallback keeps a wide
-    // pass correct.
-    Format colorFormatsStack[8];
-    std::vector<Format> colorFormatsHeap;
-    const Format* colorFormats = colorFormatsStack;
-    if (renderPass_->colorAttachments_.size() <= 8) {
-        uint32_t i = 0;
-        for (const auto& attachment : renderPass_->colorAttachments_) {
-            assert(!attachment.view.empty());
-            colorFormatsStack[i++] = graph_->GetResolvedImageViewFormat(attachment.view);
-        }
-    } else {
-        colorFormatsHeap.reserve(renderPass_->colorAttachments_.size());
-        for (const auto& attachment : renderPass_->colorAttachments_) {
-            colorFormatsHeap.push_back(graph_->GetResolvedImageViewFormat(attachment.view));
-        }
-        colorFormats = colorFormatsHeap.data();
-    }
-    smvk::Format depthFormat = smvk::Format::Undefined;
-
-    smvk::Format stencilFormat = smvk::Format::Undefined;
-
-    if (renderPass_->hasDepthAttachment_) {
-        const auto format = graph_->GetResolvedImageViewFormat(renderPass_->depthAttachment_.view);
-
-        if (FormatHasDepth(toVkFormat(format)))
-            depthFormat = format;
-
-        if (FormatHasStencil(toVkFormat(format)))
-            stencilFormat = format;
-    }
-
     VulkanResourceManager& vulkanCtx =
         *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
-    auto* cacheOpaque =
-        static_cast<RenderGraph::PipelineCacheOpaque*>(graph_->pipelineCacheOpaque_.get());
-    auto bundle = cacheOpaque->cache.GetRenderPipeline(
-        shaderProgram,
-        vertexFormat,
-        colorFormats,
-        static_cast<uint32_t>(renderPass_->colorAttachments_.size()),
-        depthFormat,
-        stencilFormat,
-        topology,
-        rasterSettings,
-        depthSettings,
-        stencilSettings,
-        blendSettings,
-        msaaSettings);
-
+    PipelineKey key{.program = shaderProgram,
+                    .vertexFormat = vertexFormat,
+                    .topology = topology,
+                    .raster = rasterSettings,
+                    .depth = depthSettings,
+                    .stencil = stencilSettings,
+                    .blend = blendSettings,
+                    .msaa = msaaSettings};
+    auto bundle = graph_->pipelineCacheOpaque_->ForPass(*graph_, *renderPass_, std::move(key));
     assert(bundle.pipeline != VK_NULL_HANDLE && "Invalid pipeline handle");
 
     // Remember the input state so later redundant binds take the fast

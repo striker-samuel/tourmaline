@@ -1952,19 +1952,7 @@ class VulkanPipelineCache {
         Clear();
     }
 
-    PipelineBundle GetRenderPipeline(
-        ShaderProgram& program,
-        const VertexLayoutDesc& vertexFormat,
-        const Format* colorFormats,
-        uint32_t colorAttachmentCount,
-        Format depthFormat = Format::Undefined,
-        Format stencilFormat = Format::Undefined,
-        PrimitiveTopology topology = PrimitiveTopology::TriangleList,
-        const RasterSettings& raster = {},
-        const DepthSettings& depth = DepthSettings::DepthTest(),
-        const StencilSettings& stencil = StencilSettings::DefaultDisabled(),
-        const BlendSettings& blend = BlendSettings::Opaque(),
-        const MSAASettings& msaa = MSAASettings::Count1());
+    PipelineBundle GetRenderPipeline(PipelineKey key);
     PipelineBundle GetComputePipeline(ShaderProgram& program);
     void Clear();
     // HOT-RELOAD RETIREMENT (the consumer leg, Utils/shader_hot_reload.h):
