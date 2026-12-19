@@ -22,6 +22,7 @@ struct Row {
 };
 struct Selection {
     std::string key;
+    std::string selected; // Current visible row, including frames without a fresh event.
     bool changed = false, activate = false, context = false, ctrl = false, shift = false;
     int column = -1;
     int dropX = 0, dropY = 0;

@@ -83,8 +83,13 @@ Shift-click to extend the selection. Use **+ Box** to group nodes or
 **+ Note** to start a draft. Right-click a title to edit it in the
 property page. Apply the draft to store it in the graph.
 
-The Windows migration is in progress. The world map, component and path
-tables, prefab and material preview windows and viewport overlays still use
+The Component Spreadsheet sorts and filters all matching nodes. It displays
+up to 256 rows at once and edits the selected row through the same undo
+commands as the Inspector. The Path editor lists references and imported
+images with actions for the selected file.
+
+The Windows migration is in progress. The world map, prefab and
+material preview windows and viewport overlays still use
 the shared ImGui renderer.
 Other platforms keep the existing UI.
 

@@ -900,6 +900,8 @@ class EditorApp : public tour::App {
     void DrawComponentTable(); // scene-wide undoable component data grid
     bool m_showComponentTable = false;
     char m_componentTableFilter[128] = {};
+    int m_tableOrder = 0, m_tablePage = 0;
+    bool m_tableDescending = false;
     void DrawWorldPanel(); // Inspector page for the World pseudo-node
     // Material editor page (m_materialFocus travel) + camera section.
     void DrawMaterialFocusPage();

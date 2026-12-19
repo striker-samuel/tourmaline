@@ -790,6 +790,9 @@ native::Selection PropertyForm::List(const char* key,
         }
     }
     impl->key = 0;
+    const int index = t.Selected(r.control);
+    if (size_t(index) < t.rows.size())
+        t.event.selected = t.rows[index].key;
     return std::exchange(t.event, {});
 }
 bool PropertyForm::Filter(const char* key, char* text, size_t capacity, bool focus) {

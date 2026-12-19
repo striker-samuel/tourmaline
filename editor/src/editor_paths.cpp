@@ -22,6 +22,7 @@
 // where the glTF URI points).
 
 #include "editor_app.h"
+#include "editor_controls.h"
 
 #include <algorithm>
 #include <cctype>
@@ -175,13 +176,10 @@ int EditorApp::RelinkTextureLive(const SourceImportImage& rec, const std::string
 void EditorApp::DrawPathsPanel() {
     if (!m_showPathsPanel)
         return;
-    ImGui::SetNextWindowSize(ImVec2(860, 560), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Path editor", &m_showPathsPanel)) {
-        ImGui::End();
+    if (!controls::Start("Path editor", &m_showPathsPanel, 940, 740))
         return;
-    }
     if (!m_world) {
-        ImGui::End();
+        controls::End();
         return;
     }
     namespace fs = std::filesystem;
@@ -207,42 +205,39 @@ void EditorApp::DrawPathsPanel() {
     };
 
     // ---- filter ------------------------------------------------------
-    {
-        int f = m_pathFilter;
-        ImGui::TextDisabled("show:");
-        ImGui::SameLine();
-        if (ImGui::RadioButton("All", &f, 0))
-            m_pathFilter = f;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Missing only", &f, 1))
-            m_pathFilter = f;
-    }
+    controls::Choice("Show", &m_pathFilter, "All\0Missing only\0");
     const bool missingOnly = (m_pathFilter == 1);
 
     // ---- scene -------------------------------------------------------
-    if (ImGui::CollapsingHeader("Scene", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::BulletText("source: %s", m_gltfPath.empty() ? "(none)" : m_gltfPath.c_str());
+    if (controls::Fold("Scene", true)) {
+        controls::Note("source: %s", m_gltfPath.empty() ? "(none)" : m_gltfPath.c_str());
         const bool hostOk = PathExists(m_gltfHostPath);
         if (m_gltfHostPath != m_gltfPath)
-            ImGui::BulletText("file: %s  [%s]", m_gltfHostPath.c_str(), hostOk ? "ok" : "MISSING");
-        ImGui::BulletText("tour: %s", TourTarget().c_str());
-        if (ImGui::SmallButton("Open file...")) {
+            controls::Note("file: %s  [%s]", m_gltfHostPath.c_str(), hostOk ? "ok" : "MISSING");
+        controls::Note("tour: %s", TourTarget().c_str());
+        if (controls::Button("Open file...")) {
             std::string picked;
             if (NativeOpenFile(picked) && !picked.empty())
                 OpenAnySceneFile(picked);
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Copy source path"))
-            ImGui::SetClipboardText(m_gltfPath.c_str());
+#endif
+        if (controls::Button("Copy source path"))
+            controls::Copy(m_gltfPath.c_str());
     }
 
     // ---- references --------------------------------------------------
-    if (ImGui::CollapsingHeader("References", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (controls::Fold("References", true)) {
         if (m_references.empty()) {
-            ImGui::TextDisabled("No references (File > Add scene reference...).");
+            controls::Note("No references (File > Add scene reference...).");
         } else {
             int pendingReplace = -1;
             int pendingReload = -1;
+#ifdef EDITOR_NATIVE_TOOLS
+            std::vector<native::Row> refs;
+
+#else
             if (ImGui::BeginTable("##paths_refs",
                                   4,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
@@ -253,17 +248,45 @@ void EditorApp::DrawPathsPanel() {
                 ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 90.0f);
                 ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 170.0f);
                 ImGui::TableHeadersRow();
-                for (size_t i = 0; i < m_references.size(); ++i) {
-                    const auto& r = m_references[i];
-                    std::error_code ec;
-                    bool ok = fs::exists(fs::path(r.source), ec);
-                    if (!ok && !m_gltfHostPath.empty())
-                        ok = fs::exists(fs::path(m_gltfHostPath).parent_path() / fs::path(r.source),
-                                        ec);
-                    const std::string resolved =
-                        (i < m_refResolved.size()) ? m_refResolved[i] : std::string();
-                    if (missingOnly && (ok || r.root))
-                        continue;
+#endif
+            for (size_t i = 0; i < m_references.size(); ++i) {
+                const auto& r = m_references[i];
+                std::error_code ec;
+                bool ok = fs::exists(fs::path(r.source), ec);
+                if (!ok && !m_gltfHostPath.empty())
+                    ok =
+                        fs::exists(fs::path(m_gltfHostPath).parent_path() / fs::path(r.source), ec);
+                const std::string resolved =
+                    (i < m_refResolved.size()) ? m_refResolved[i] : std::string();
+                if (missingOnly && (ok || r.root))
+                    continue;
+#ifdef EDITOR_NATIVE_TOOLS
+                refs.push_back({std::to_string(i),
+                                {r.name,
+                                 r.source,
+                                 resolved,
+                                 r.root       ? "source"
+                                 : !r.enabled ? "hidden"
+                                 : ok         ? "ok"
+                                              : "missing"}});
+            }
+            const auto pick = controls::Form().List(
+                "Paths",
+                {{"Name", 150}, {"Source", 295}, {"Resolved", 285}, {"Status", 95}},
+                std::move(refs),
+                6);
+            if (!pick.selected.empty()) {
+                int id = std::stoi(pick.selected);
+                if (size_t(id) < m_references.size() && !m_references[id].root) {
+                    controls::Push(id);
+                    if (controls::Button("Replace..."))
+                        pendingReplace = id;
+                    if (controls::Button("Reload"))
+                        pendingReload = id;
+                    controls::Pop();
+                }
+            }
+#else
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     ImGui::PushID(int(i));
@@ -295,6 +318,7 @@ void EditorApp::DrawPathsPanel() {
                 }
                 ImGui::EndTable();
             }
+#endif
             if (pendingReplace >= 0) {
                 std::string picked;
                 if (NativeOpenFile(picked) && !picked.empty() &&
@@ -319,10 +343,9 @@ void EditorApp::DrawPathsPanel() {
     }
 
     // ---- textures (the imported-image core) --------------------------
-    if (ImGui::CollapsingHeader("Textures (imported images)", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (controls::Fold("Textures (imported images)", true)) {
         if (m_importImages.empty()) {
-            ImGui::TextDisabled(
-                "No imported image records (open a source scene / bind references).");
+            controls::Note("No imported image records (open a source scene / bind references).");
         } else {
             tour::WorldPage* cl = m_world->pages.empty() ? nullptr : m_world->pages[0].get();
             // One row per import record: the authored uri, the resolved
@@ -379,22 +402,27 @@ void EditorApp::DrawPathsPanel() {
                     continue;
                 rows.push_back(std::move(r));
             }
-            ImGui::TextDisabled("%zu image(s), %d missing file(s) — relink saves an input "
-                                "plug on the source asset's .meta (applied at every "
-                                "import/cook/bake); 'To expected' copies the file instead.",
-                                rows.size(),
-                                missingFiles);
+            controls::Note("%zu image(s), %d missing file(s) — relink saves an input "
+                           "plug on the source asset's .meta (applied at every "
+                           "import/cook/bake); 'To expected' copies the file instead.",
+                           rows.size(),
+                           missingFiles);
 
             // Bulk tools: search a folder for the missing basenames.
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SetNextItemWidth(340.0f);
-            ImGui::InputTextWithHint(
-                "##pathsearch", "search folder...", m_pathSearchDir, sizeof(m_pathSearchDir));
+#endif
+            controls::Edit("Search folder", m_pathSearchDir, sizeof(m_pathSearchDir));
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::SmallButton("Scene folder")) {
+#endif
+            if (controls::Button("Scene folder")) {
                 std::snprintf(m_pathSearchDir, sizeof(m_pathSearchDir), "%s", gltfDir.c_str());
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::SmallButton("Find missing")) {
+#endif
+            if (controls::Button("Find missing")) {
                 std::error_code ec;
                 std::map<std::string, std::string> byBase;
                 size_t scanned = 0;
@@ -423,14 +451,46 @@ void EditorApp::DrawPathsPanel() {
                 Log("Path editor: auto-find in '" + std::string(m_pathSearchDir) + "': relinked " +
                     std::to_string(found) + " image(s).");
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Scans the folder for missing image basenames and "
-                                  "relinks what it finds (live slots + a persistent "
-                                  "input plug on the source asset).");
+            controls::Hint("Scans the folder for missing image basenames and "
+                           "relinks what it finds (live slots + a persistent "
+                           "input plug on the source asset).");
 
             int pendingRelink = -1;
             int pendingCopy = -1;
             int pendingForget = -1;
+#ifdef EDITOR_NATIVE_TOOLS
+            std::vector<native::Row> files;
+            for (auto& r : rows) {
+                files.push_back({r.rec->uri,
+                                 {r.rec->uri,
+                                  !r.plugTarget.empty() ? "plugged"
+                                  : !r.fileOk           ? "missing file"
+                                  : !r.loaded           ? "file ok, unloaded"
+                                                        : "ok",
+                                  r.users,
+                                  r.loaded ? std::to_string(r.pool) : "-",
+                                  r.plugTarget}});
+            }
+            const auto pick = controls::Form().List(
+                "Imported images",
+                {{"URI", 255}, {"Status", 120}, {"Used by", 195}, {"Pool", 65}, {"Plug", 210}},
+                std::move(files),
+                10);
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto& row = rows[i];
+                if (pick.selected.empty() || row.rec->uri != pick.selected)
+                    continue;
+                controls::Push(row.rec->uri.c_str());
+                if (controls::Button("Relink..."))
+                    pendingRelink = int(i);
+                if (controls::Button("To expected"))
+                    pendingCopy = int(i);
+                if (!row.plugTarget.empty() && controls::Button("Forget plug"))
+                    pendingForget = int(i);
+                controls::Pop();
+                break;
+            }
+#else
             if (ImGui::BeginTable("##paths_tex",
                                   5,
                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
@@ -482,6 +542,7 @@ void EditorApp::DrawPathsPanel() {
                 }
                 ImGui::EndTable();
             }
+#endif
             if (pendingRelink >= 0) {
                 std::string picked;
                 if (NativeOpenFile(picked, true) && !picked.empty() &&
@@ -526,29 +587,32 @@ void EditorApp::DrawPathsPanel() {
     }
 
     // ---- editor images -------------------------------------------------
-    if (ImGui::CollapsingHeader("Images (editor file nodes)")) {
+    if (controls::Fold("Images (editor file nodes)")) {
         if (m_images.empty()) {
-            ImGui::TextDisabled("None (Create > Image... adds one).");
+            controls::Note("None (Create > Image... adds one).");
         } else {
             int pendingBrowse = -1;
             for (size_t i = 0; i < m_images.size(); ++i) {
-                ImGui::PushID(int(i));
+                controls::Push(int(i));
                 const bool ok = PathExists(m_images[i].path);
                 if (missingOnly && ok) {
-                    ImGui::PopID();
+                    controls::Pop();
                     continue;
                 }
                 if (!ok)
-                    ImGui::TextColored(
-                        ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "missing: %s", m_images[i].name.c_str());
+                    controls::Note("missing: %s", m_images[i].name.c_str());
                 else
-                    ImGui::TextDisabled("%s", m_images[i].name.c_str());
+                    controls::Note("%s", m_images[i].name.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", m_images[i].path.c_str());
+#endif
+                controls::Note("%s", m_images[i].path.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Browse..."))
+#endif
+                if (controls::Button("Browse..."))
                     pendingBrowse = int(i);
-                ImGui::PopID();
+                controls::Pop();
                 if (pendingBrowse >= 0)
                     break;
             }
@@ -565,23 +629,24 @@ void EditorApp::DrawPathsPanel() {
     }
 
     // ---- outputs -------------------------------------------------------
-    if (ImGui::CollapsingHeader("Outputs")) {
-        ImGui::BulletText("cook out: %s", m_cook.outPak.c_str());
+    if (controls::Fold("Outputs")) {
+        controls::Note("cook out: %s", m_cook.outPak.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Browse...##cookout")) {
+#endif
+        if (controls::Button("Browse...##cookout")) {
             std::string picked;
             if (NativeSaveFile(picked) && !picked.empty()) {
                 m_cook.outPak = picked;
                 AutosaveTour();
             }
         }
-        ImGui::BulletText("content dir: %s", m_cook.contentDir.c_str());
-        ImGui::BulletText("atlas: %s [%s]", m_sglmPath.c_str(), m_sglmStatus.c_str());
-        ImGui::BulletText("skybox: %s",
-                          CurrentEnv().skyboxUri.empty() ? "(none)"
-                                                         : CurrentEnv().skyboxUri.c_str());
+        controls::Note("content dir: %s", m_cook.contentDir.c_str());
+        controls::Note("atlas: %s [%s]", m_sglmPath.c_str(), m_sglmStatus.c_str());
+        controls::Note("skybox: %s",
+                       CurrentEnv().skyboxUri.empty() ? "(none)" : CurrentEnv().skyboxUri.c_str());
     }
-    ImGui::End();
+    controls::End();
 }
 
 } // namespace editor

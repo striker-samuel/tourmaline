@@ -6,6 +6,7 @@
 // same EditCmd history and attribute codecs as the Inspector.
 
 #include "editor_app.h"
+#include "editor_controls.h"
 
 #include <algorithm>
 #include <cctype>
@@ -98,20 +99,35 @@ std::string Lower(std::string value) {
 } // namespace
 
 void EditorApp::DrawComponentTable() {
-    if (!ImGui::Begin(
-            "Component Spreadsheet", &m_showComponentTable, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::End();
+    if (!controls::Start("Component Spreadsheet", &m_showComponentTable, 1080, 790))
         return;
-    }
     if (!m_world) {
-        ImGui::TextDisabled("Open a scene to view component data.");
-        ImGui::End();
+        controls::Note("Open a scene to view component data.");
+        controls::End();
         return;
     }
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     // A scene-relative component type determines the column schema,
     // just like choosing point/primitive/detail attributes in Houdini.
     static int kind = 0;
+#ifdef EDITOR_NATIVE_TOOLS
+    auto& form = controls::Form();
+    if (controls::Choice("Component",
+                         &kind,
+                         "GI Volume\0Audio Room\0Audio Source\0Trigger "
+                         "Volume\0Light\0Camera\0Cubemap\0Transform\0")) {
+        m_tableOrder = 0;
+        m_tableDescending = false;
+        m_tablePage = 0;
+    }
+    if (form.Filter(
+            "Filter node name or ID", m_componentTableFilter, sizeof(m_componentTableFilter)))
+        m_tablePage = 0;
+    if (controls::Button("Clear filter")) {
+        m_componentTableFilter[0] = 0;
+        m_tablePage = 0;
+    }
+#else
     ImGui::SetNextItemWidth(170);
     ImGui::Combo(
         "Component",
@@ -128,6 +144,7 @@ void EditorApp::DrawComponentTable() {
         m_componentTableFilter[0] = '\0';
     ImGui::SameLine();
     ImGui::TextDisabled("Enter: commit cell  |  Ctrl+Z: undo");
+#endif
 
     const Column* columns = kind == 0   ? kGi
                             : kind == 1 ? kRoom
@@ -227,8 +244,14 @@ void EditorApp::DrawComponentTable() {
             continue;
         nodes.push_back(node);
     }
-    ImGui::TextDisabled("%zu instances  |  click a row to select its node", nodes.size());
+    controls::Note("%zu instances  |  click a row to select its node", nodes.size());
 
+#ifdef EDITOR_NATIVE_TOOLS
+    {
+        if (m_tableOrder != 0) {
+            const int by = m_tableOrder;
+            const bool descending = m_tableDescending;
+#else
     const ImGuiTableFlags flags =
         ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
         ImGuiTableFlags_Sortable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
@@ -247,42 +270,110 @@ void EditorApp::DrawComponentTable() {
                 const ImGuiTableColumnSortSpecs& sort = specs->Specs[0];
                 const int by = sort.ColumnIndex;
                 const bool descending = sort.SortDirection == ImGuiSortDirection_Descending;
-                std::stable_sort(nodes.begin(), nodes.end(), [&](uint32_t a, uint32_t b) {
-                    bool less = false;
-                    bool greater = false;
-                    if (by == 0) {
-                        less = a < b;
-                        greater = a > b;
-                    } else if (by == 1) {
-                        const std::string aa = ::tour::getNodeName(scene, int(a));
-                        const std::string bb = ::tour::getNodeName(scene, int(b));
-                        less = aa < bb;
-                        greater = aa > bb;
-                    } else if (by >= 2 && size_t(by - 2) < count) {
-                        glm::vec4 v(0);
-                        double an = 0, bn = 0;
-                        bool af = false, bf = false;
-                        std::string unused;
-                        read(a, columns[by - 2].attr, v, an, af, unused);
-                        read(b, columns[by - 2].attr, v, bn, bf, unused);
-                        if (columns[by - 2].kind == ColumnKind::Bool) {
-                            an = af ? 1 : 0;
-                            bn = bf ? 1 : 0;
-                        }
-                        if (columns[by - 2].kind == ColumnKind::String) {
-                            std::string as, bs;
-                            read(a, columns[by - 2].attr, v, an, af, as);
-                            read(b, columns[by - 2].attr, v, bn, bf, bs);
-                            less = as < bs;
-                            greater = as > bs;
-                        } else {
-                            less = an < bn;
-                            greater = an > bn;
-                        }
+#endif
+            std::stable_sort(nodes.begin(), nodes.end(), [&](uint32_t a, uint32_t b) {
+                bool less = false;
+                bool greater = false;
+                if (by == 0) {
+                    less = a < b;
+                    greater = a > b;
+                } else if (by == 1) {
+                    const std::string aa = ::tour::getNodeName(scene, int(a));
+                    const std::string bb = ::tour::getNodeName(scene, int(b));
+                    less = aa < bb;
+                    greater = aa > bb;
+                } else if (by >= 2 && size_t(by - 2) < count) {
+                    glm::vec4 v(0);
+                    double an = 0, bn = 0;
+                    bool af = false, bf = false;
+                    std::string unused;
+                    read(a, columns[by - 2].attr, v, an, af, unused);
+                    read(b, columns[by - 2].attr, v, bn, bf, unused);
+                    if (columns[by - 2].kind == ColumnKind::Bool) {
+                        an = af ? 1 : 0;
+                        bn = bf ? 1 : 0;
                     }
-                    return descending ? greater : less;
-                });
+                    if (columns[by - 2].kind == ColumnKind::String) {
+                        std::string as, bs;
+                        read(a, columns[by - 2].attr, v, an, af, as);
+                        read(b, columns[by - 2].attr, v, bn, bf, bs);
+                        less = as < bs;
+                        greater = as > bs;
+                    } else {
+                        less = an < bn;
+                        greater = an > bn;
+                    }
+                }
+                return descending ? greater : less;
+            });
+        }
+#ifdef EDITOR_NATIVE_TOOLS
+        // Bound cell formatting for very large transform hierarchies. Sorting and
+        // filtering still operate on the full scene.
+        constexpr int pageSize = 256;
+        int pages = std::max(1, (int(nodes.size()) + pageSize - 1) / pageSize);
+        m_tablePage = std::clamp(m_tablePage, 0, pages - 1);
+        if (pages > 1) {
+            int page = m_tablePage + 1;
+            controls::Note("%d pages", pages);
+            if (controls::Integer("Page", &page, 1, pages))
+                m_tablePage = page - 1;
+        }
+        std::vector<native::Column> headers{{"ID", 70}, {"Node", 174}};
+        for (size_t i = 0; i < count; ++i)
+            headers.push_back({columns[i].title, 104});
+        if (size_t(m_tableOrder) < headers.size())
+            headers[m_tableOrder].label += m_tableDescending ? "  v" : "  ^";
+        std::vector<native::Row> rows;
+        auto first = nodes.begin() + m_tablePage * pageSize;
+        auto last = first + std::min<ptrdiff_t>(pageSize, nodes.end() - first);
+        for (auto it = first; it != last; ++it) {
+            auto node = *it;
+            auto id = std::to_string(node);
+            native::Row row{id, {id, ::tour::getNodeName(scene, int(node))}};
+            for (size_t i = 0; i < count; ++i) {
+                glm::vec4 vec(0);
+                double number = 0;
+                bool flag = false;
+                std::string text;
+                if (read(node, columns[i].attr, vec, number, flag, text)) {
+                    if (columns[i].kind == ColumnKind::Bool)
+                        text = flag ? "Yes" : "No";
+                    else if (columns[i].kind != ColumnKind::String) {
+                        char buffer[40];
+                        std::snprintf(buffer, sizeof(buffer), "%.8g", number);
+                        text = buffer;
+                    }
+                }
+                row.cells.push_back(std::move(text));
             }
+            rows.push_back(std::move(row));
+        }
+        controls::Push(kind);
+        auto pick = form.List("Components",
+                              std::move(headers),
+                              std::move(rows),
+                              11,
+                              false,
+                              std::to_string(m_selected));
+        if (pick.column >= 0 && pick.column < int(count) + 2) {
+            m_tableDescending = m_tableOrder == pick.column && !m_tableDescending;
+            m_tableOrder = pick.column;
+        }
+        if (pick.changed) {
+            auto it =
+                std::find_if(first, last, [&](auto n) { return std::to_string(n) == pick.key; });
+            if (it != last) {
+                m_selected = *it;
+                m_worldSelected = false;
+                m_selection.assign(1, *it);
+            }
+        }
+        if (std::find(first, last, m_selected) != last && !m_worldSelected) {
+            const uint32_t node = m_selected;
+            controls::Push(int(node));
+            controls::Heading(::tour::getNodeName(scene, int(node)).c_str());
+#else
         }
 
         ImGuiListClipper clipper;
@@ -303,22 +394,41 @@ void EditorApp::DrawComponentTable() {
                 }
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextUnformatted(::tour::getNodeName(scene, int(node)).c_str());
-                for (size_t index = 0; index < count; ++index) {
-                    const Column& col = columns[index];
-                    glm::vec4 oldVec(0);
-                    double oldNum = 0;
-                    bool oldFlag = false;
-                    std::string oldText;
-                    if (!read(node, col.attr, oldVec, oldNum, oldFlag, oldText))
-                        continue;
-                    ImGui::TableSetColumnIndex(int(index) + 2);
-                    ImGui::PushID(int(index));
-                    ImGui::SetNextItemWidth(-1.0f);
-                    bool committed = false;
-                    double value = oldNum;
-                    bool flagValue = oldFlag;
-                    char stringValue[257];
-                    std::snprintf(stringValue, sizeof(stringValue), "%s", oldText.c_str());
+#endif
+            for (size_t index = 0; index < count; ++index) {
+                const Column& col = columns[index];
+                glm::vec4 oldVec(0);
+                double oldNum = 0;
+                bool oldFlag = false;
+                std::string oldText;
+                if (!read(node, col.attr, oldVec, oldNum, oldFlag, oldText))
+                    continue;
+#ifndef EDITOR_NATIVE_TOOLS
+                ImGui::TableSetColumnIndex(int(index) + 2);
+                ImGui::PushID(int(index));
+                ImGui::SetNextItemWidth(-1.0f);
+#endif
+                bool committed = false;
+                double value = oldNum;
+                bool flagValue = oldFlag;
+                char stringValue[257];
+                std::snprintf(stringValue, sizeof(stringValue), "%s", oldText.c_str());
+#ifdef EDITOR_NATIVE_TOOLS
+                if (col.kind == ColumnKind::String)
+                    committed = controls::Edit(col.title, stringValue, sizeof(stringValue));
+                else if (col.kind == ColumnKind::Bool)
+                    committed = controls::Check(col.title, &flagValue);
+                else if (col.kind == ColumnKind::UInt) {
+                    int v = int(oldNum);
+                    committed =
+                        controls::Integer(col.title, &v, int(col.minimum), int(col.maximum));
+                    value = v;
+                } else {
+                    float v = float(oldNum);
+                    committed = controls::Float(col.title, &v, .01f, col.minimum, col.maximum);
+                    value = v;
+                }
+#else
                     if (col.kind == ColumnKind::String) {
                         committed = ImGui::InputText("##cell",
                                                      stringValue,
@@ -337,70 +447,76 @@ void EditorApp::DrawComponentTable() {
                             "##cell", &v, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue);
                         value = std::clamp(double(v), double(col.minimum), double(col.maximum));
                     }
-                    if (committed) {
-                        EditCmd cmd{};
-                        cmd.verb = verb;
-                        cmd.node = node;
-                        cmd.beforeVec4 = oldVec;
-                        cmd.beforeNum = oldNum;
-                        cmd.beforeFlag = oldFlag;
-                        cmd.beforeText = oldText;
-                        cmd.number = value;
-                        cmd.afterFlag = flagValue;
-                        if (col.kind == ColumnKind::String)
-                            cmd.afterText = stringValue;
-                        switch (kind) {
-                        case 0:
-                            cmd.giVolumeAttr = col.attr;
-                            break;
-                        case 1:
-                            cmd.roomAttr = col.attr;
-                            break;
-                        case 2:
-                            cmd.audioAttr = col.attr;
-                            break;
-                        case 3:
-                            cmd.triggerVolumeAttr = col.attr;
-                            break;
-                        case 4:
-                            cmd.lightAttr = col.attr;
-                            break;
-                        case 5:
-                            cmd.camAttr = col.attr;
-                            break;
-                        case 6:
-                            cmd.cubemapAttr = col.attr;
-                            break;
-                        default: {
-                            cmd.beforeMat = scene.localTransform[node];
-                            if (col.kind == ColumnKind::String) {
-                                cmd.verb = EditVerb::Rename;
-                            } else {
-                                glm::vec3 t, rot, scale;
-                                ReadLocalTRS(node, t, rot, scale);
-                                glm::vec3* v = col.attr[0] == 't'   ? &t
-                                               : col.attr[0] == 'r' ? &rot
-                                                                    : &scale;
-                                const int axis = col.attr[1] == 'x'   ? 0
-                                                 : col.attr[1] == 'y' ? 1
-                                                                      : 2;
-                                (*v)[axis] = float(value);
-                                cmd.verb = col.attr[0] == 't'   ? EditVerb::Translate
-                                           : col.attr[0] == 'r' ? EditVerb::Rotate
-                                                                : EditVerb::Scale;
-                                cmd.afterVec = *v;
-                            }
-                            break;
+#endif
+                if (committed) {
+                    EditCmd cmd{};
+                    cmd.verb = verb;
+                    cmd.node = node;
+                    cmd.beforeVec4 = oldVec;
+                    cmd.beforeNum = oldNum;
+                    cmd.beforeFlag = oldFlag;
+                    cmd.beforeText = oldText;
+                    cmd.number = value;
+                    cmd.afterFlag = flagValue;
+                    if (col.kind == ColumnKind::String)
+                        cmd.afterText = stringValue;
+                    switch (kind) {
+                    case 0:
+                        cmd.giVolumeAttr = col.attr;
+                        break;
+                    case 1:
+                        cmd.roomAttr = col.attr;
+                        break;
+                    case 2:
+                        cmd.audioAttr = col.attr;
+                        break;
+                    case 3:
+                        cmd.triggerVolumeAttr = col.attr;
+                        break;
+                    case 4:
+                        cmd.lightAttr = col.attr;
+                        break;
+                    case 5:
+                        cmd.camAttr = col.attr;
+                        break;
+                    case 6:
+                        cmd.cubemapAttr = col.attr;
+                        break;
+                    default: {
+                        cmd.beforeMat = scene.localTransform[node];
+                        if (col.kind == ColumnKind::String) {
+                            cmd.verb = EditVerb::Rename;
+                        } else {
+                            glm::vec3 t, rot, scale;
+                            ReadLocalTRS(node, t, rot, scale);
+                            glm::vec3* v = col.attr[0] == 't'   ? &t
+                                           : col.attr[0] == 'r' ? &rot
+                                                                : &scale;
+                            const int axis = col.attr[1] == 'x' ? 0 : col.attr[1] == 'y' ? 1 : 2;
+                            (*v)[axis] = float(value);
+                            cmd.verb = col.attr[0] == 't'   ? EditVerb::Translate
+                                       : col.attr[0] == 'r' ? EditVerb::Rotate
+                                                            : EditVerb::Scale;
+                            cmd.afterVec = *v;
                         }
-                        }
-                        Do(cmd);
+                        break;
                     }
+                    }
+                    Do(cmd);
+                }
+#ifdef EDITOR_NATIVE_TOOLS
+            }
+            controls::Pop();
+        }
+        controls::Pop();
+#else
                     ImGui::PopID();
                 }
                 ImGui::PopID();
             }
         ImGui::EndTable();
+#endif
     }
-    ImGui::End();
+    controls::End();
 }
 } // namespace editor
