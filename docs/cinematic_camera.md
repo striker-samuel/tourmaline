@@ -245,6 +245,16 @@ from measured triangles. The latest completed main pass reports scene
 meshes, terrain including grass and water, and placement including mesh
 particles. Shadow maps, depth prepasses and reflections are separate passes.
 Triangle counts require hardware query support.
+
+Ctrl+T also shows up to eight GPU passes ranked by total measured time
+over the last half-second. Average and P95 use active frames. Repeated
+labels add together within a frame. If any timestamp for a label is
+unavailable, that frame is missing for the label. Use `--bench-passes`
+with `--bench` to print the full ranking, maxima, sample counts and
+missing counts after the run. The rows cover render graph passes only.
+Queues can overlap, and independent particle and ray-structure submissions
+run outside those timestamps. Use frame timings for the overall cost.
+
 Regenerate the demo to change the cooked finishes. The generated
 `descent.balls` rows expose shape, radius, half length before caps, lane,
 advance, lateral drift and pace in m/s, bounce, mass and sink. Mass is relative to a solid steel sphere

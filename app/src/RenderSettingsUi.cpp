@@ -2441,9 +2441,65 @@ void WorldRenderer::DrawDebugViewHint() {
     ImGui::PopStyleVar();
 }
 
-void WorldRenderer::DrawHudOverlay() {
-    if (!m_showHud)
+// The full pass list lives in Stats. Keep the HUD legible and refresh
+// the ranking twice per second instead of reordering labels every frame.
+static void DrawGpuPassCosts(std::span<const GpuPassCost> rows) {
+    const auto line = ImGui::GetTextLineHeightWithSpacing();
+    const float room = ImGui::GetIO().DisplaySize.y - ImGui::GetCursorScreenPos().y - 24.f;
+    const int limit = std::clamp(int(room / line) - 3, 0, 8);
+    if (!limit)
         return;
+
+    ImGui::Separator();
+    if (rows.empty() || !rows.front().samples) {
+        ImGui::TextDisabled("GPU passes  pending");
+        return;
+    }
+    const float start = ImGui::GetCursorPosX();
+    const float label = ImGui::GetFontSize() * 11.6f;
+    const float column = ImGui::CalcTextSize("999.99").x + 10.f;
+    const auto value = [&](int i, const char* text) {
+        ImGui::SameLine(start + label + i * column - ImGui::CalcTextSize(text).x);
+        ImGui::TextUnformatted(text);
+    };
+    ImGui::TextColored(ImVec4(.6f, .85f, 1.f, 1.f), "GPU passes (ms)");
+    value(1, "Avg");
+    value(2, "P95");
+    auto* draw = ImGui::GetWindowDrawList();
+    const float height = ImGui::GetTextLineHeight();
+    int shown = 0;
+    for (const auto& row : rows) {
+        if (!row.samples || shown == limit)
+            break;
+        const auto pos = ImGui::GetCursorScreenPos();
+        const float fraction = float(row.totalMs / std::max(rows.front().totalMs, 1.e-9));
+        draw->AddRectFilled(pos,
+                            ImVec2(pos.x + label * fraction, pos.y + height),
+                            IM_COL32(71, 151, 205, 105),
+                            2.f);
+        draw->PushClipRect(pos, ImVec2(pos.x + label, pos.y + height), true);
+        draw->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), row.name.c_str());
+        draw->PopClipRect();
+        ImGui::Dummy(ImVec2(label, height));
+        char text[24];
+        std::snprintf(text, sizeof(text), "%.2f", row.meanMs);
+        value(1, text);
+        std::snprintf(text, sizeof(text), "%.2f", row.p95Ms);
+        value(2, text);
+        ++shown;
+    }
+    ImGui::TextDisabled("Top %d of %zu   Queues may overlap", shown, rows.size());
+}
+
+void WorldRenderer::DrawHudOverlay() {
+    if (!m_showHud) {
+        if (m_hudPassRefresh != 0) {
+            m_hudPassCosts = {};
+            m_hudPassRows.clear();
+            m_hudPassRefresh = 0;
+        }
+        return;
+    }
     ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
     if (!ImGui::Begin("##tourmaline_hud",
@@ -2600,6 +2656,18 @@ void WorldRenderer::DrawHudOverlay() {
                     tstats.downgradesLastUpdate);
     } else {
         ImGui::TextDisabled("stream off (full-resident)");
+    }
+    if (m_swapchain && m_stageGpuTimingsSupported) {
+        if (m_swapchain->HasGpuTiming())
+            m_hudPassCosts.AddFrame(m_swapchain->GetGpuPassTimings());
+        const double now = ImGui::GetTime();
+        if (now >= m_hudPassRefresh) {
+            m_hudPassRows = m_hudPassCosts.Finish();
+            m_hudPassRefresh = now + .5;
+        }
+        DrawGpuPassCosts(m_hudPassRows);
+    } else {
+        ImGui::TextDisabled("GPU pass timestamps unavailable");
     }
     ImGui::End();
 }

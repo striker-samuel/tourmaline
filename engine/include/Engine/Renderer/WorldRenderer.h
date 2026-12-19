@@ -55,6 +55,7 @@
 #include <Engine/Renderer/WorldRendererSettings.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/geometry_streamer.h>
+#include <Engine/Renderer/gpu_pass_costs.h>
 #include <Engine/Renderer/gpu_scene_blend_order.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
 #include <Engine/Renderer/gpu_scene_hierarchy.h>
@@ -4813,6 +4814,9 @@ class WorldRenderer : public IRenderer {
     // numbers removed from the panel header + Stats tab (which keep
     // controls, explanations and detail breakdowns).
     bool m_showHud = false;
+    GpuPassCosts m_hudPassCosts;
+    std::vector<GpuPassCost> m_hudPassRows;
+    double m_hudPassRefresh = 0;
     // The debug PANEL (the right-hand "Tourmaline - Debug" sidebar): TAB
     // toggles it (keybind::DEBUG_PANEL_TOGGLE; the window's close X flips
     // the same flag). Defaults OFF — hosts render a clean scene by

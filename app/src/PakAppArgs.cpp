@@ -57,7 +57,7 @@ void PrintUsage(const char* prog) {
         << "  --bench_move flies forward at constant velocity (default 4 m/s) past warmup\n"
         << "  --bench_turn yaws at a constant rate (default 30 deg/s, negative = left) past "
            "warmup; stacks with --bench_move\n"
-        << "  --bench-passes emits retired GPU frame and pass timings as JSON lines after --bench\n"
+        << "  --bench-passes emits retired GPU timings as JSON lines and a ranked pass cost table\n"
         << "  --bench also pins fixed manual exposure (no auto-exposure)\n"
         << "  --bench also forces vsync off (uncapped immediate present; --present wins)\n"
         << "  --geometry-budget-mb N sizes all three static mesh buffers (default 1536 MiB)\n"

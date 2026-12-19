@@ -34,6 +34,7 @@
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Renderer/WorldRendererElement.h>
 #include <Engine/Renderer/geometry_streamer.h>
+#include <Engine/Renderer/gpu_pass_costs.h>
 
 #include <chrono>
 #include <cmath>
@@ -80,7 +81,9 @@ class BenchPassRecorder final : public tour::IAppElement {
     void onDetach() override {
         // Keep formatting and stdout traffic outside the benchmark window.
         // Preserve repeated names (e.g. cascades), missing data and pass order.
+        tour::GpuPassCosts costs;
         for (const auto& frame : m_frames) {
+            costs.AddFrame(frame.passes);
             auto passes = tour::Json::array();
             for (const auto& p : frame.passes)
                 passes.push_back(
@@ -91,6 +94,36 @@ class BenchPassRecorder final : public tour::IAppElement {
         }
         std::printf(
             "[gpu-pass-coverage] %zu/%u measured frames retired\n", m_frames.size(), m_measured);
+        const auto rows = costs.Finish();
+        if (rows.empty())
+            return;
+        std::printf(
+            "[gpu-pass-cost] Ranked by total GPU time. Active frames only, queues may overlap.\n");
+        std::printf("[gpu-pass-cost] %-32s %9s %9s %9s %8s %8s\n",
+                    "Pass",
+                    "Avg ms",
+                    "P95 ms",
+                    "Max ms",
+                    "Samples",
+                    "Missing");
+        for (const auto& row : rows) {
+            if (row.samples)
+                std::printf("[gpu-pass-cost] %-32s %9.3f %9.3f %9.3f %8zu %8zu\n",
+                            row.name.c_str(),
+                            row.meanMs,
+                            row.p95Ms,
+                            row.maxMs,
+                            row.samples,
+                            row.missing);
+            else
+                std::printf("[gpu-pass-cost] %-32s %9s %9s %9s %8zu %8zu\n",
+                            row.name.c_str(),
+                            "-",
+                            "-",
+                            "-",
+                            row.samples,
+                            row.missing);
+        }
     }
 
   private:

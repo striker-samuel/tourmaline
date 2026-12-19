@@ -47,6 +47,7 @@
 
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Placement/placement_eval.h>
+#include <Engine/Renderer/gpu_pass_costs.h>
 
 #include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
 
@@ -320,6 +321,41 @@ void TestEcotopeLighting() {
         }
         Check(threw, "ecotope.reject-bad-profile");
     }
+}
+
+void TestGpuPassCosts() {
+    tour::GpuPassCosts costs;
+    for (int i = 1; i <= 20; ++i) {
+        const smvk::GpuPassTiming passes[] = {
+            {"Sun", double(i) - .25, true}, {"Sun", .25, true}, {"Main", 2, true}};
+        costs.AddFrame(passes);
+    }
+    const smvk::GpuPassTiming partial[] = {{"Sun", 900, true},
+                                           {"Sun", 0, false},
+                                           {"Rare", 25, true},
+                                           {"Empty", -1, true},
+                                           {"Zero", 0, true},
+                                           {"Another", 0, true}};
+    costs.AddFrame(partial);
+    auto rows = costs.Finish();
+    Check(rows.size() == 6, "pass-cost.group-by-label");
+    if (rows.size() == 6) {
+        const auto& sun = rows[0];
+        Check(sun.name == "Sun" && sun.samples == 20 && sun.missing == 1 && sun.meanMs == 10.5 &&
+                  sun.p95Ms == 19 && sun.maxMs == 20,
+              "pass-cost.sum-before-percentile-skip-partials");
+        Check(rows[1].name == "Main" && rows[2].name == "Rare" && rows[2].samples == 1 &&
+                  rows[2].meanMs == 25 && rows[2].p95Ms == 25,
+              "pass-cost.rank-by-total-average-active-only");
+        Check(rows[3].name == "Another" && rows[4].name == "Zero" && rows[5].samples == 0 &&
+                  rows[5].missing == 1,
+              "pass-cost.stable-ties-missing-last");
+    }
+    Check(costs.Finish().empty(), "pass-cost.consume-window");
+    costs.AddFrame(partial);
+    rows = costs.Finish();
+    Check(!rows.empty() && rows[0].name == "Rare" && rows[0].totalMs == 25,
+          "pass-cost.reuse-clears-total");
 }
 
 void TestCliParse() {
@@ -2370,6 +2406,7 @@ int main() {
     setenv("TOURMALINE_LEGACY_STATIC_FALLBACK", "1", 1);
 #endif
     TestParallelCrcFirstUse();
+    TestGpuPassCosts();
     TestCliParse();
     TestMapEcotopes();
     TestBistroValley();
