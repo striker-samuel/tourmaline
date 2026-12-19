@@ -4,6 +4,7 @@
 // GPU-free regression for live prefab source -> parent instance previews.
 // This is the *same policy* used by the editor's second WorldSession.
 #include "../editor/src/editor_prefab_sync.h"
+#include "../editor/src/editor_secondary_view.h"
 #include "../editor/src/editor_world_session.h"
 #include <cassert>
 #include <cmath>
@@ -27,7 +28,36 @@ static glm::mat4 At(float x) {
     m[3].x = x;
     return m;
 }
+static void CheckSecondaryQuality() {
+    using tour::AmbientMode;
+    tour::RenderQualityConfig scene{};
+    scene.rayTracedSunShadowsEnabled = true;
+    scene.opacityMicromapsEnabled = true;
+    scene.renderScale = .75f;
+    // A second TLAS publication invalidates descriptors already bound for the primary scene.
+    for (auto mode : {AmbientMode::Ddgi, AmbientMode::All, AmbientMode::SsProbes}) {
+        scene.giMode = int(mode);
+        const auto preview = editor::SecondaryQuality(scene);
+        CHECK(preview.giMode == int(AmbientMode::SkyIbl));
+        CHECK(!preview.rayTracedSunShadowsEnabled && !preview.opacityMicromapsEnabled);
+        CHECK(preview.renderScale == scene.renderScale);
+        CHECK(scene.giMode == int(mode) && scene.rayTracedSunShadowsEnabled &&
+              scene.opacityMicromapsEnabled);
+    }
+    for (auto mode : {AmbientMode::Off,
+                      AmbientMode::SkyIbl,
+                      AmbientMode::Lightmaps,
+                      AmbientMode::Probes,
+                      AmbientMode::Baked}) {
+        scene.giMode = int(mode);
+        const auto preview = editor::SecondaryQuality(scene);
+        CHECK(preview.giMode == int(mode));
+        CHECK(!preview.rayTracedSunShadowsEnabled && !preview.opacityMicromapsEnabled);
+    }
+}
+
 int main() {
+    CheckSecondaryQuality();
     using namespace editor::prefab_sync;
     std::unordered_map<uint32_t, glm::mat4> original, applied;
     glm::mat4 sceneA = At(1), sceneB = At(1), overridden = At(8);
