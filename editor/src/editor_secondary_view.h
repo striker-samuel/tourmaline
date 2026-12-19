@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <Engine/Renderer/WorldRenderer.h>
+
+namespace editor {
+// Both views record into one frame. A secondary TLAS publication would
+// invalidate the descriptor set already bound by the scene. Automatic GI
+// can also request live DDGI when a capture source is present.
+inline tour::RenderQualityConfig SecondaryQuality(tour::RenderQualityConfig quality) {
+    quality.rayTracedSunShadowsEnabled = false;
+    quality.opacityMicromapsEnabled = false;
+    switch (tour::AmbientMode(quality.giMode)) {
+    case tour::AmbientMode::Lightmaps:
+    case tour::AmbientMode::Probes:
+    case tour::AmbientMode::Baked:
+    case tour::AmbientMode::Off:
+        break;
+    default:
+        quality.giMode = int(tour::AmbientMode::SkyIbl);
+        break;
+    }
+    return quality;
+}
+} // namespace editor

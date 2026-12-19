@@ -6,6 +6,7 @@
 // The host's ResourceManager and GPU device remain shared.
 #include "editor_app.h"
 #include "editor_prefab_sync.h"
+#include "editor_secondary_view.h"
 #include "editor_world_session.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/scene.h>
@@ -703,15 +704,7 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         }
         m_prefabRenderer = std::move(renderer);
         m_prefabRendererValid = true;
-        // The RHI exposes one active TLAS per ResourceManager. The main
-        // WYSIWYG and prefab views share that manager, so enabling ray queries
-        // in both would let the prefab overwrite the main world's TLAS.
-        // Keep the prefab on the existing contact/CSM fallback until TLAS
-        // ownership becomes per-world/per-view.
-        auto prefabQuality = m_renderQuality;
-        prefabQuality.rayTracedSunShadowsEnabled = false;
-        prefabQuality.opacityMicromapsEnabled = false;
-        m_prefabRenderer->PushRenderQuality(prefabQuality);
+        m_prefabRenderer->PushRenderQuality(SecondaryQuality(m_renderQuality));
     }
     SyncPrefabPreview(); // recovers after the parent world was rebound
     const glm::vec3 offset(std::cos(m_prefab.pitch) * std::sin(m_prefab.yaw),
