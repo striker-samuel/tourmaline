@@ -18,6 +18,24 @@ inline constexpr unsigned Quads = 16, Depth = 3, Cells = 1u << Depth;
 inline constexpr unsigned Side = Quads * Cells + 1;
 inline constexpr unsigned PageCount = 64;
 inline constexpr unsigned PatchIndices = 6 * Quads * (Quads + 4);
+// A patch includes its east and south endpoints, sampled from the next
+// mask tile. Republish those shared edges, including the diagonal corner.
+inline void MarkMaskEdit(std::span<uint64_t> revisions,
+                         uint32_t width,
+                         uint32_t tile,
+                         uint64_t serial) {
+    if (!width || tile >= revisions.size())
+        return;
+    revisions[tile] = serial;
+    if (tile % width)
+        revisions[tile - 1] = serial;
+    if (tile >= width) {
+        revisions[tile - width] = serial;
+        if (tile % width)
+            revisions[tile - width - 1] = serial;
+    }
+}
+
 // One extra 16x16 grid per cell, only within a fraction of a leaf width.
 // Diameter < one leaf bounds the extra draws to four leaves per camera.
 // Keep the bit packing in sync with terrain_grid.hlsli.

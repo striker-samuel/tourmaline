@@ -19047,6 +19047,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                frameData.cameraPos,
                                m_terrain.waterProgram.shaderCount == 2);
         m_terrain.PreparePatches(*m_context,
+                                 m_world->terrainSource,
                                  *m_rendergraph,
                                  m_terrainGeometry,
                                  frameData.viewProj,

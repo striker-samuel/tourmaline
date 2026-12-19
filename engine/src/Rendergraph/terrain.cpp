@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Profile/profile.h>
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/terrain.h>
@@ -44,7 +45,22 @@ struct Slot {
     UploadTicket upload;
     Metrics metrics;
 };
+// Mutable masks never enter the background page decoder. Each fenced
+// flight redirects only edited roots and resident leaves to its own
+// samples. An older asynchronous detail upload can then finish safely.
+struct EditedPage {
+    Holder<BufferHandle> gpu;
+    uint32_t block = UINT32_MAX;
+    uint64_t revision = 0;
+};
+struct EditedFlight {
+    Holder<BufferHandle> roots;
+    std::vector<Patch> patches;
+    std::array<EditedPage, PageCount> pages{};
+    uint64_t revision = 0;
+};
 struct Flight {
+    std::unique_ptr<EditedFlight> edits;
     Holder<BufferHandle> patches, commands;
     LogicalBufferHandle input{}, output{};
     size_t capacity = 0, riverCapacity = 0;
@@ -60,6 +76,9 @@ struct Runtime {
     Holder<BufferHandle> roots, samples;
     std::vector<Patch> coarse;
     std::vector<int> lookup;
+    uint64_t editSerial = 0;
+    std::vector<uint64_t> versions;
+    std::vector<Sample> paintScratch;
     uint64_t rootAddress = 0;
     uint32_t waterFirst = 0, waterCells = 0;
     uint64_t uploads = 0, replacements = 0;
@@ -76,7 +95,10 @@ struct Runtime {
     // Declared last so destruction joins the worker before releasing its data.
     std::jthread worker;
 
-    void Fill(uint32_t block, unsigned cells, Sample* out) const {
+    void Fill(uint32_t block,
+              unsigned cells,
+              Sample* out,
+              const smvk::terrain::MaskSet& masksIn) const {
         const auto& meta = heights.meta;
         const unsigned n = maskSet.tilesPerAxis;
         const float spacing = meta.gBlock / float(cells);
@@ -84,12 +106,87 @@ struct Runtime {
             const float z = meta.originZ + float((block / n) * cells + j) * spacing;
             for (unsigned i = 0; i <= cells; ++i) {
                 const float x = meta.originX + float((block % n) * cells + i) * spacing;
-                const auto c = smvk::terrain::SampleMaskBytes(maskSet, meta, meta.worldSize, x, z);
+                const auto c = smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x, z);
                 *out++ = {smvk::terrain::SampleHeight(heights, x, z),
                           uint32_t(c[0]) | (uint32_t(c[1]) << 8) | (uint32_t(c[2]) << 16) |
                               (uint32_t(c[3]) << 24)};
             }
         }
+    }
+
+    // The table is also consumed by spatial water and planar reflections.
+    // Unedited entries keep pointing at the immutable original buffer.
+    void UpdateRoots(ResourceManager& ctx, Flight& dst, const smvk::terrain::MaskSet& live) {
+        rootAddress = ctx.GetBufferDeviceAddress(roots);
+        const size_t table = coarse.size() * sizeof(Patch);
+        const size_t stride = ((waterCells + 1) * (waterCells + 1) + 1) & ~size_t(1);
+        if (!dst.edits) {
+            auto next = std::make_unique<EditedFlight>();
+            next->roots = ctx.CreateBuffer(table + coarse.size() * stride * sizeof(Sample),
+                                           BufferType_Storage,
+                                           "terrain painted roots");
+            if (next->roots.empty())
+                return;
+            next->patches = coarse;
+            dst.edits = std::move(next);
+        }
+        auto& e = *dst.edits;
+        rootAddress = ctx.GetBufferDeviceAddress(e.roots);
+        if (e.revision == editSerial)
+            return;
+        SMVK_PROFILE_SCOPE("Terrain_UpdateMaskRoots");
+        std::array<Sample, (Quads + 1) * (Quads + 1) + 1> data{};
+        bool tableChanged = !e.revision;
+        for (uint32_t i = 0; i < versions.size(); ++i) {
+            if (versions[i] <= e.revision)
+                continue;
+            const size_t offset = table + i * stride * sizeof(Sample);
+            tableChanged |= e.patches[i].address != rootAddress + offset;
+            e.patches[i].address = rootAddress + offset;
+            Fill(i, waterCells, data.data(), live);
+            ctx.UploadDataToBuffer(e.roots,
+                                   data.data(),
+                                   stride * sizeof(Sample),
+                                   PipelineStageBit_AllGraphics,
+                                   AccessFlags::ShaderRead,
+                                   0,
+                                   offset);
+        }
+        if (tableChanged)
+            ctx.UploadDataToBuffer(e.roots,
+                                   e.patches.data(),
+                                   table,
+                                   PipelineStageBit_AllGraphics,
+                                   AccessFlags::ShaderRead);
+        e.revision = editSerial;
+    }
+
+    uint64_t PageAddress(ResourceManager& ctx,
+                         Flight& dst,
+                         const Slot& slot,
+                         const smvk::terrain::MaskSet& live) {
+        if (!dst.edits || !versions[slot.block])
+            return ctx.GetBufferDeviceAddress(slot.gpu);
+        auto& page = dst.edits->pages[&slot - slots.data()];
+        if (page.block != slot.block || page.revision != versions[slot.block]) {
+            constexpr size_t bytes = Side * Side * sizeof(Sample);
+            if (page.gpu.empty())
+                page.gpu = ctx.CreateBuffer(bytes, BufferType_Storage, "terrain painted detail");
+            if (page.gpu.empty())
+                return 0;
+            SMVK_PROFILE_SCOPE("Terrain_UpdateMaskPage");
+            // Height metrics and the quadtree remain valid across mask edits.
+            paintScratch.resize(Side * Side);
+            Fill(slot.block, Side - 1, paintScratch.data(), live);
+            ctx.UploadDataToBuffer(page.gpu,
+                                   paintScratch.data(),
+                                   bytes,
+                                   PipelineStageBit_AllGraphics,
+                                   AccessFlags::ShaderRead);
+            page.block = slot.block;
+            page.revision = versions[slot.block];
+        }
+        return ctx.GetBufferDeviceAddress(page.gpu);
     }
 
     void Work(std::stop_token stop) {
@@ -114,7 +211,7 @@ struct Runtime {
                     Detail d{};
                     d.block = block;
                     d.samples.resize(Side * Side);
-                    Fill(block, Side - 1, d.samples.data());
+                    Fill(block, Side - 1, d.samples.data(), maskSet);
                     d.metrics = Measure(std::span<const Sample, Side * Side>{d.samples});
                     built.push_back(std::move(d));
                 }
@@ -468,7 +565,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         auto& info = blocks[i];
         const uint32_t gx = i % blocksPerAxis, gz = i / blocksPerAxis;
         const float x = meta.originX + gx * meta.gBlock, z = meta.originZ + gz * meta.gBlock;
-        rt.Fill(i, cells, samples.data() + size_t(i) * stride);
+        rt.Fill(i, cells, samples.data() + size_t(i) * stride, rt.maskSet);
         // Include the bilinear footprint. No streamed peak can escape the
         // root AABB even while its detail page is absent.
         float lo = 1e30f, hi = -1e30f;
@@ -885,7 +982,18 @@ void TerrainField::CullPatches(ResourceManager& ctx,
     pass.SetRecordFn(&lod::RecordCull);
 }
 
+void TerrainField::MarkMaskTiles(std::span<const uint32_t> tiles) {
+    if (!detail || tiles.empty() || detail->maskSet.pages)
+        return;
+    auto& rt = *detail;
+    rt.versions.resize(rt.coarse.size());
+    const auto revision = ++rt.editSerial;
+    for (auto tile : tiles)
+        tour::terrain_lod::MarkMaskEdit(rt.versions, blocksPerAxis, tile, revision);
+}
+
 void TerrainField::PreparePatches(ResourceManager& ctx,
+                                  const tour::TerrainSource& source,
                                   RenderGraph& graph,
                                   tour::TerrainGeometry& geometry,
                                   const glm::mat4& vp,
@@ -938,6 +1046,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         }
     }
     rt.Update(ctx, flight, wanted);
+    auto& dst = rt.flights[flight];
+    const MaskSet live{&source.masks, blocksPerAxis, kMaskTileRes, {}};
+    if (rt.editSerial)
+        rt.UpdateRoots(ctx, dst, live);
+    const auto& coarse = dst.edits ? dst.edits->patches : rt.coarse;
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
     const float radius = reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f;
@@ -959,7 +1072,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             if (it == rt.slots.end() ||
                 std::find(wanted.begin(), wanted.end(), bi) == wanted.end()) {
                 rt.lookup[bi] = -1;
-                patches.push_back(rt.coarse[bi]);
+                patches.push_back(coarse[bi]);
                 continue;
             }
             const auto& b = blocks[bi];
@@ -991,7 +1104,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     forest.Balance();
     for (auto& t : trees) {
         auto& slot = *resident[rt.lookup[t.block]];
-        auto address = ctx.GetBufferDeviceAddress(slot.gpu);
+        auto address = rt.PageAddress(ctx, dst, slot, live);
+        if (!address) {
+            patches.push_back(coarse[t.block]);
+            continue;
+        }
         slot.flights |= 1u << flight;
         const auto& b = blocks[t.block];
         t.Leaves([&](unsigned x, unsigned z, unsigned span) {
@@ -1055,7 +1172,6 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     // Append the ribbon stream to this flight's patch allocation. Main
     // already declares its vertex read, and growing one flight never
     // changes the capacity or addresses still in use by another.
-    auto& dst = rt.flights[flight];
     if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size()) {
         size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());

@@ -270,8 +270,10 @@ Pixel Document::sample(glm::vec2 p) const {
 
 size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
                          const tour::worldchannels::ResolutionProfile& profile,
-                         std::vector<uint64_t>& revisions) const {
-    if (drawing() || tiles.size() != masks.size() || !profile.Valid())
+                         std::vector<uint64_t>& revisions,
+                         std::vector<uint32_t>& changed) const {
+    changed.clear();
+    if (tiles.size() != masks.size() || !profile.Valid())
         return 0;
     // A freshly opened scene already contains the last saved masks. A
     // shared document can have older edits undone since the last save.
@@ -280,7 +282,6 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         for (size_t i = 0; i < tiles.size(); ++i)
             revisions[i] = tiles[i].saved;
     }
-    size_t changed = 0;
     for (size_t i = 0; i < tiles.size(); ++i) {
         const auto& tile = tiles[i].live;
         if (revisions[i] == tile.revision && !masks[i].empty())
@@ -289,9 +290,9 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         masks[i] =
             terraincook::CookMasks({rgba, tile.pixels.size() * sizeof(Pixel)}, side, profile);
         revisions[i] = tile.revision;
-        ++changed;
+        changed.push_back(uint32_t(i));
     }
-    return changed;
+    return changed.size();
 }
 
 size_t Document::dirtyCount() const {
@@ -383,14 +384,19 @@ void Document::dab(glm::vec2 center, const Brush& b) {
         Pixel value;
     };
     std::vector<Change> smooth;
+    // One snapshot per gesture, but a fresh version for every dab. A fast
+    // drag may touch the same tile in many successive rendered frames.
+    const uint64_t revision = ++serial;
     auto put = [&](int x, int z, Pixel value) {
         const int id = tile(x, z);
         auto& t = tiles[id];
-        if (!pending.contains(id)) {
-            pending.emplace(id, t.live);
-            if (t.original.empty())
-                t.original = t.live.pixels;
-            t.live.revision = ++serial;
+        if (t.live.revision != revision) {
+            if (!pending.contains(id)) {
+                pending.emplace(id, t.live);
+                if (t.original.empty())
+                    t.original = t.live.pixels;
+            }
+            t.live.revision = revision;
         }
         t.live.pixels[index(x, z)] = value;
     };

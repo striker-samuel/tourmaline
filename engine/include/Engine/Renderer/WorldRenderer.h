@@ -3433,6 +3433,10 @@ class WorldRenderer : public IRenderer {
     void LoadBakedPlacementsFromWorld();
     // Republish edited heights at the host update boundary (before frame acquisition).
     bool RefreshTerrainSource();
+    void InvalidateTerrainMasks(std::span<const uint32_t> tiles) {
+        m_terrain.MarkMaskTiles(tiles);
+        InvalidateGpuPlacementTerrain();
+    }
     void SetTerrainChannelView(TerrainChannelView view) {
         m_terrain.channelView = view;
     }

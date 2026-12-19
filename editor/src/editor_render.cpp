@@ -2245,6 +2245,30 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             BrushHit(m_dragVp, brushPointer.x, brushPointer.y, hit)) {
             if (m_tool == Tool::Channels) {
                 m_landscape.samplePoint = {hit.x, hit.z};
+                // A tiny mouse delta across a silhouette can move the ray hit
+                // kilometres. Test long segments against the terrain before
+                // filling in the gap. A fast drag on visible ground stays continuous.
+                auto* doc = m_ecotopes.bound(m_landscape.directory);
+                const auto last = doc->lastHit();
+                const float radius = std::max(doc->pitch(), m_ecotopes.radius() * brushRadiusScale);
+                const auto& vp = m_viewports[m_dragVp];
+                if (last && glm::distance(*last, m_landscape.samplePoint) > 2 * radius &&
+                    glm::length(
+                        glm::vec3(vp.viewProj[0][3], vp.viewProj[1][3], vp.viewProj[2][3])) > .5f) {
+                    const auto mid = (*last + m_landscape.samplePoint) * .5f;
+                    const auto& field = m_world->terrainSource.hfield;
+                    const glm::vec3 eye(vp.frame.cameraPos);
+                    const glm::vec3 delta =
+                        glm::vec3(mid.x, smvk::terrain::SampleHeight(field, mid.x, mid.y), mid.y) -
+                        eye;
+                    const float distance = glm::length(delta);
+                    glm::vec3 blocker;
+                    if (distance > radius &&
+                        SceneTerrain::intersect(
+                            field, eye, delta / distance, distance - radius, blocker))
+                        doc->breakSegment();
+                }
+                SMVK_PROFILE_SCOPE("Editor_PaintWorldChannels");
                 m_ecotopes.paint(m_landscape.samplePoint,
                                  brushRadiusScale,
                                  brushStrengthScale,
@@ -2754,12 +2778,13 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     if (wantLive && m_landscape.loaded()) {
         auto& source = m_world->terrainSource;
         if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
-            if (auto count = d->publish(
-                    source.masks, source.hfield.meta.resolution, m_landscape.maskRevisions)) {
-                m_terrainRefreshPending = true;
-                Log("World channels updated " + std::to_string(count) +
-                    (count == 1 ? " terrain tile" : " terrain tiles"));
-            }
+            std::vector<uint32_t> changed;
+            SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
+            d->publish(
+                source.masks, source.hfield.meta.resolution, m_landscape.maskRevisions, changed);
+            if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
+                !m_terrainRefreshPending)
+                m_wysiwyg->InvalidateTerrainMasks(changed);
         }
     }
     if (wantLive) {

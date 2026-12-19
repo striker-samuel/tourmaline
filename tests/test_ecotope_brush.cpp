@@ -126,9 +126,18 @@ void test(const fs::path& dir) {
     auto profile = d.resolution;
     profile.overrides[size_t(tour::worldchannels::Surface::Density)] =
         tour::worldchannels::Resolution::Quarter;
-    auto publish = [&]() { return d.publish(masks, profile, revisions); };
+    std::vector<uint32_t> changed;
+    auto publish = [&]() { return d.publish(masks, profile, revisions, changed); };
     d.stroke({0, 0}, b);
-    check(!publish(), "in-progress pointer edits stay off the live GPU");
+    check(publish() == 4 && changed.size() == 4 && d.drawing(), "preview across tile seams");
+    const auto first = masks;
+    d.breakSegment();
+    check(d.drawing() && !d.lastHit(), "interrupted segment retains the undo gesture");
+    d.stroke({3, 0}, b);
+    check(publish() && masks != first && !publish(), "preview repeated dabs on the same tile");
+    d.cancel();
+    check(publish() == 4 && !d.dirtyCount(), "cancel republishes all original tiles");
+    d.stroke({0, 0}, b);
     d.finish();
     check(d.dirtyCount() == 4, "cross both tile seams");
     check(publish() == 4 && masks[0].size() == profile.MaskBytes(256) && !publish(),

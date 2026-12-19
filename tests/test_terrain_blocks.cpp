@@ -92,6 +92,16 @@ smvk::terrain::MaskSet CheckerMasks() {
 
 int main() {
     {
+        using tour::terrain_lod::MarkMaskEdit;
+        std::array<uint64_t, 9> changed{};
+        MarkMaskEdit(changed, 3, 4, 1);
+        Check(changed == std::array<uint64_t, 9>{1, 1, 0, 1, 1, 0, 0, 0, 0}, "paint.shared-edges");
+        MarkMaskEdit(changed, 3, 6, 2);
+        MarkMaskEdit(changed, 3, 0, 3);
+        MarkMaskEdit(changed, 3, 9, 4);
+        Check(changed == std::array<uint64_t, 9>{3, 1, 0, 2, 1, 0, 2, 0, 0}, "paint.no-row-wrap");
+    }
+    {
         namespace tr = tour::terrain_relief;
         static_assert(tr::Count == 4 && tr::Size == 512 && tr::Levels == 10);
         for (unsigned k = 0; k < tr::Count; ++k) {

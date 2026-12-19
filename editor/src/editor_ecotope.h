@@ -48,6 +48,13 @@ class Document {
     float elevation(glm::vec2 p) const;
     Pixel sample(glm::vec2 p) const;
     void stroke(glm::vec2 p, const Brush& brush);
+    // Keep one undo record when a viewport ray jumps over hidden ground.
+    std::optional<glm::vec2> lastHit() const {
+        return anchor;
+    }
+    void breakSegment() {
+        anchor.reset();
+    }
     void finish();
     void cancel();
     void undo();
@@ -59,13 +66,14 @@ class Document {
         return !future.empty();
     }
     bool drawing() const {
-        return anchor.has_value();
+        return anchor.has_value() || !pending.empty();
     }
     size_t dirtyCount() const;
-    // At a stroke boundary recook just the tiles that differ from this view's copy.
+    // Publish the latest dabs once per frame, independently of undo boundaries.
     size_t publish(std::vector<std::vector<uint8_t>>& masks,
                    const tour::worldchannels::ResolutionProfile& profile,
-                   std::vector<uint64_t>& revisions) const;
+                   std::vector<uint64_t>& revisions,
+                   std::vector<uint32_t>& changed) const;
     bool profileChanged() const {
         return resolution != meta.resolution || palette != meta.palette;
     }

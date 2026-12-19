@@ -74,8 +74,17 @@ the terrain. Switch it off to inspect the material under scene lighting.
 to set the influence and target for each channel. Zero weight protects a
 channel. Coverage below 0.5 cuts holes. Paint full coverage to fill them.
 Shift smooths. Ctrl restores the original values. Esc cancels an active
-stroke. The 3D view updates on release. Undo and redo restore complete
-strokes, including strokes across tile boundaries.
+stroke. The 3D view updates as you drag. A ray jumping across an occluding
+ridge starts a separate segment so the brush skips hidden ground. Undo
+and redo restore complete gestures, including strokes across tile seams.
+
+Each frame publishes only changed source masks. Affected blocks and their
+shared borders receive fresh samples in the current fenced flight. The
+terrain worker keeps reading immutable source data. Its results supply
+height and refinement metrics, while edited blocks use the current masks
+even if an older detail upload finishes later. Other terrain resources,
+including the height atlas, stay resident. Height sculpting still rebuilds
+the terrain on release.
 
 **Save source** or **Ctrl+S** with the channel brush active writes the
 modified terrain mask PNGs. All scenes referencing that terrain share the

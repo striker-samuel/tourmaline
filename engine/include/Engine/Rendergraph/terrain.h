@@ -230,7 +230,10 @@ struct TerrainField {
                      uint32_t info,
                      const glm::mat4& vp,
                      const glm::vec3& eye);
+    // Notify on the render thread after editing resident mask tiles.
+    void MarkMaskTiles(std::span<const uint32_t> tiles);
     void PreparePatches(ResourceManager& ctx,
+                        const tour::TerrainSource& source,
                         RenderGraph& graph,
                         tour::TerrainGeometry& geometry,
                         const glm::mat4& vp,

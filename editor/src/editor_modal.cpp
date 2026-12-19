@@ -147,6 +147,12 @@ void EditorApp::UpdateModalInput() {
     // WantsCaptureMouse; this gate covers the keyboard half).
     if (TaskWindowBlocking() || m_commandPaletteOpen || m_commandPaletteRequest)
         return;
+    // A held viewport press can give ImGui keyboard capture. Let its
+    // owning brush cancel even with Shift (smooth) or Ctrl (restore) held.
+    if (m_brushPressed && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ModalEscape();
+        return;
+    }
     // Keys belong to ImGui while typing into a field, and to the Q
     // radial popup while it is open (its 1/2/3 must not switch modes).
     if (m_uiMode && m_imgui && m_imgui->WantsCaptureKeyboard())

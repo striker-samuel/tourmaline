@@ -1868,9 +1868,12 @@ void EditorApp::UpdateCamera(float dt) {
                     cam.dist = std::clamp(cam.dist * (1.0f + dy * 0.005f), 0.2f, maxZoom);
             }
         } else {
-            const bool orbitBtn = m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT) ||
-                                  (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) &&
-                                   m_selected == UINT32_MAX && !m_vpBoxDragging);
+            // The camera updates before the brush sees the press edge.
+            // Reserve LMB immediately, including the first frame of a stroke.
+            const bool orbitBtn =
+                m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT) ||
+                (!BrushActive() && m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) &&
+                 m_selected == UINT32_MAX && !m_vpBoxDragging);
             if (orbitBtn && !isOrtho) {
                 cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;
                 cam.pitch -= float(m_input.getMouseDeltaY()) * 0.005f;
