@@ -8,6 +8,7 @@
 // coalesce into one command per gesture via m_pending.
 
 #include "editor_app.h"
+#include "ui/layout.h"
 #include "editor_asset_browser_nav.h" // collection folders belong at root
 #include "editor_asset_creation.h"
 #include "editor_asset_dcc.h"     // DCC source link + export build stage
@@ -227,22 +228,37 @@ void EditorApp::DrawSceneOutliner() {
     if (!m_world || m_world->m_hierarchy.hierarchy.empty()) {
         return;
     }
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##filter", "filter nodes...", m_filterBuf, sizeof(m_filterBuf));
+    const auto origin = ImGui::GetCursorScreenPos();
+    const auto space = ImGui::GetContentRegionAvail();
+    ui::Rect treeArea;
+    ui::Render({origin.x, origin.y, space.x, space.y},
+        ui::Column({}, uint16_t(ImGui::GetStyle().ItemSpacing.y),
+            ui::Widget({ui::Fill, ImGui::GetFrameHeight()}, [this](ui::Rect r) {
+                ImGui::SetCursorScreenPos({r.x, r.y});
+                ImGui::SetNextItemWidth(std::max(1.f, r.w - 1));
+                ImGui::InputTextWithHint("##filter", "filter nodes...", m_filterBuf, sizeof(m_filterBuf));
+            }),
+            ui::Widget({ui::Fill, ImGui::GetTextLineHeight()}, [this](ui::Rect r) {
+                ImGui::SetCursorScreenPos({r.x, r.y});
+                std::string selName = "-";
+                if (m_worldSelected)
+                    selName = "World";
+                else if (m_selected != UINT32_MAX)
+                    selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
+                ImGui::TextDisabled("nodes: %zu%s  selected: %s",
+                                    m_world->m_hierarchy.hierarchy.size(),
+                                    m_deletedNodes.empty()
+                                        ? ""
+                                        : (" (" + std::to_string(m_deletedNodes.size()) + " deleted)").c_str(),
+                                    selName.c_str());
+            }),
+            ui::Widget({ui::Fill, 1}, [](ui::Rect r) {
+                ImGui::SetCursorScreenPos({r.x, r.y});
+                ImGui::Separator();
+            }),
+            ui::Slot({}, treeArea)));
+    ImGui::SetCursorScreenPos({treeArea.x, treeArea.y});
     const bool filtering = m_filterBuf[0] != '\0';
-    std::string selName = "-";
-    if (m_worldSelected)
-        selName = "World";
-    else if (m_selected != UINT32_MAX)
-        selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
-    ImGui::TextDisabled("nodes: %zu%s  selected: %s",
-                        m_world->m_hierarchy.hierarchy.size(),
-                        m_deletedNodes.empty()
-                            ? ""
-                            : (" (" + std::to_string(m_deletedNodes.size()) + " deleted)").c_str(),
-                        selName.c_str());
-    ImGui::Separator();
-    ImGui::Separator();
     m_outlinerOrder.clear(); // rebuilt below (tree XOR filter rows)
     ImGui::BeginChild("##tree");
     // World pseudo-node: global render settings. Pinned above the tree,

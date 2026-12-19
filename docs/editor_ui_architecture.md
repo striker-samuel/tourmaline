@@ -1,10 +1,46 @@
 # Extending the Tourmaline Editor UI
 
-The editor is C++/Dear ImGui. The main UI entry point is
+The editor uses C++20 with Clay for layout and Dear ImGui for controls, docking and drawing. The main UI entry point is
 `editor/src/editor_ui.cpp`. Feature-specific implementations live in
 `editor/src/ui/panels/`, individual inspector implementations in
 `editor/src/ui/inspector/`, and dialogs in `editor/src/ui/dialogs/`.
 The existing engine, scene and command implementations are unchanged.
+
+## Declaring a layout
+
+`ui/layout.h` provides synchronous components. Rows and columns take a size,
+a gap in pixels and children. Each dimension defaults to `ui::Fill`. Use
+`ui::Fit` for groups sized to their children or a pixel value for a fixed track.
+Bounds use the same coordinates as their input, including negative desktop
+origins on secondary monitors.
+
+```cpp
+const auto pos = ImGui::GetCursorScreenPos();
+const auto size = ImGui::GetContentRegionAvail();
+ui::Render({pos.x, pos.y, size.x, size.y}, ui::Row({}, 6,
+    ui::Widget({80, ui::Fill}, [](ui::Rect r) {
+        ImGui::SetCursorScreenPos({r.x, r.y});
+        ImGui::TextUnformatted("Name");
+    }),
+    ui::Widget({}, [&](ui::Rect r) {
+        ImGui::SetCursorScreenPos({r.x, r.y});
+        ImGui::SetNextItemWidth(r.w);
+        ImGui::InputText("##name", name, sizeof(name));
+    })));
+```
+
+Clay resolves the entire tree before any callback runs. Callbacks run once,
+in declaration order, and can render nested layouts. A `ui::Slot` writes
+a rectangle for code that must draw later (such as the dock host).
+The tree is transient. Keep persistent identity in ImGui IDs and state in
+the editor. Widgets own clipping and input. Large lists should use one
+slot with a scrolling or virtualized body. The layout context and reusable
+arena belong to the editor UI thread. Only `ui/layout.cpp` includes Clay.
+
+The workspace, tool groups, status lanes, panel headers and bodies,
+outliner header, console and shared property columns use this API. Existing
+specialized drawing code, including the viewport, graphs, dialogs and asset
+tiles, remains inside ImGui.
 
 ## Architecture
 
@@ -28,8 +64,8 @@ The existing engine, scene and command implementations are unchanged.
 3. Register it in `EditorApp::DrawUI()`:
 
    ```cpp
-   panels.Register("My Panel", m_showMyPanel,
-       [this](EditorContext&) { DrawMyPanel(); });
+   // Add an entry to the PanelRegistry::DrawAll initializer list.
+   {"My Panel", m_showMyPanel, [this](EditorContext&) { DrawMyPanel(); }},
    ```
 
 4. Add the panel to View menu and optional default docking layout.
@@ -69,6 +105,7 @@ adopt narrower state models without a second massive rewrite.
 
 ## Validation
 
+Build and run `EditorLayoutTests` for CPU-only geometry and callback checks.
 Run `python3 tests/test_editor_ui_structure.py` for fast structural checks.
 This does not replace a C++ build or interactive Vulkan tests.
 

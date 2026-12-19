@@ -100,6 +100,7 @@
 #include "editor_surface_brush.h"
 
 namespace editor {
+namespace ui { struct Rect; }
 
 // ---------------------------------------------------------------------------
 // The WYSIWYG world LAYER (the synchronized-tick element — the pump's
@@ -881,7 +882,7 @@ class EditorApp : public tour::App {
     // second row. Hides with the panels (m_uiMode); the combined
     // menu+toolbar offset feeds m_menuH so panels, splitters and the
     // viewport rects shift together.
-    float DrawToolTabs(float top); // renders the toolbar; returns height
+    void DrawToolTabs(ui::Rect bar);
     void DrawOutliner();
     void DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet = nullptr);
     void DrawInspector();
@@ -1351,7 +1352,7 @@ class EditorApp : public tour::App {
     // this window only hosts the tools + progress.
     void DrawCookWindow();
     void DrawCookPanel();
-    void DrawStatusBar(); // Maya-like bottom strip (task progress)
+    void DrawStatusBar(ui::Rect bar); // Maya-like bottom strip (task progress)
     // ---- heightfield painting ----
     // When on, LMB in a 3D viewport paints the SELECTED terrain group
     // (group or any tile selects it) instead of picking. One stamp per

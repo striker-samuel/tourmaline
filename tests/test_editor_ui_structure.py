@@ -26,8 +26,10 @@ for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
-assert "panels.DrawAll(uiContext)" in main
-registered = re.findall(r'panels\.Register\(\s*"([^"]+)"', main)
+registry = main.split("PanelRegistry::DrawAll(uiContext, {", 1)[1].split("\n        });", 1)[0]
+registered = re.findall(r'\{"([^"]+)",\s*m_show\w+Panel,', registry)
+assert "ui::ArrangeWorkspace(" in main
+assert "ui::Render(" in main.split("void EditorApp::DrawToolTabs(", 1)[1]
 for panel in ("Outliner", "Reference", "Assets", "Console",
               "Overrides", "Inspector", "Material"):
     assert registered.count(panel) == 1, panel
