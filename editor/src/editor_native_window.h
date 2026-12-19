@@ -43,7 +43,8 @@ struct Point {
 };
 struct Pointer {
     Point mouse, delta, drag;
-    float wheel = 0;
+    float wheel = 0, dragMaxSquared = 0;
+    bool alt = false, rightDown = false;
     bool hover = false, click = false, right = false, twice = false, down = false, released = false,
          middle = false, shift = false, ctrl = false, escape = false;
 };
@@ -70,6 +71,8 @@ class Drawing {
     void AddCircle(Point p, float radius, uint32_t color, int count = 0, float thickness = 1);
     void AddCircleFilled(Point p, float radius, uint32_t color);
     void AddLine(Point p, Point q, uint32_t color, float thickness = 1);
+    void Raster(Point a, Point b, const uint32_t* rgba, int w, int h);
+    void AddQuad(Point a, Point b, Point c, Point d, uint32_t color, float thickness);
     void AddTriangleFilled(Point p, Point q, Point r, uint32_t color);
     void AddBezierCubic(Point a, Point b, Point c, Point d, uint32_t color, float thickness);
     void AddText(float size, Point p, uint32_t color, const char* text, float wrap = 0);

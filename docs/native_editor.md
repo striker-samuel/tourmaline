@@ -88,7 +88,13 @@ up to 256 rows at once and edits the selected row through the same undo
 commands as the Inspector. The Path editor lists references and imported
 images with actions for the selected file.
 
-The Windows migration is in progress. The world map, prefab and
+The World Map uses Direct2D for a zoomable relief map, contours, markers,
+environment zones, pins and the ruler. Narrow docks stack the map above
+its controls. Select Ecotopes to open a terrain source folder and edit
+mask channels, brush presets, palette and resolution. The editor and the
+runtime map share terrain sampling, contour extraction and projection.
+
+The Windows migration is in progress. The prefab and
 material preview windows and viewport overlays still use
 the shared ImGui renderer.
 Other platforms keep the existing UI.

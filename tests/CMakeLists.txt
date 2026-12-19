@@ -655,6 +655,7 @@ add_executable(EcotopeBrushTests test_ecotope_brush.cpp
     ../editor/src/editor_ecotope.cpp ../editor/src/editor_ecotope_panel.cpp)
 target_include_directories(EcotopeBrushTests PRIVATE ../editor/src ../external/stb)
 target_link_libraries(EcotopeBrushTests PRIVATE engine)
+target_compile_definitions(EcotopeBrushTests PRIVATE EDITOR_PORTABLE_UI)
 set_target_properties(EcotopeBrushTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 
@@ -665,7 +666,7 @@ if(WIN32)
         ../editor/src/editor_graph_canvas.cpp)
     target_include_directories(EditorDesktopTests PRIVATE ../editor/src ../engine/include
         ${nlohmann_json_SOURCE_DIR}/single_include)
-    target_link_libraries(EditorDesktopTests PRIVATE SDL3::SDL3 comctl32 d2d1 dwrite)
+    target_link_libraries(EditorDesktopTests PRIVATE glm SDL3::SDL3 comctl32 d2d1 dwrite)
     set_target_properties(EditorDesktopTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     add_test(NAME editor_desktop_tests COMMAND EditorDesktopTests)
 endif()

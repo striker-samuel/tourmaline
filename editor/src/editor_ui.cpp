@@ -33,10 +33,15 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include "editor_map_canvas.h"
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
+#ifdef EDITOR_NATIVE_TOOLS
+#include <Engine/App/world_map_zones.h>
+#else
 #include <Engine/ImGui/world_map_zones.h>
+#endif
 #include <Engine/Profile/profile.h>
 
 #include "editor_native_window.h"
@@ -618,11 +623,11 @@ void EditorApp::DrawWorldMapPanel() {
     const bool hasTerrain = !ids.empty();
     uint32_t group = hasTerrain ? m_worldMapGroup : UINT32_MAX;
     if (hasTerrain) {
-        if (ImGui::BeginCombo("Terrain group", std::to_string(group).c_str())) {
+        if (controls::Menu("Terrain group", std::to_string(group).c_str())) {
             for (uint32_t id : ids)
-                if (ImGui::Selectable(std::to_string(id).c_str(), id == group))
+                if (controls::MenuItem(std::to_string(id).c_str(), id == group))
                     group = id;
-            ImGui::EndCombo();
+            controls::EndMenu();
         }
         if (group != m_worldMapGroup) {
             m_worldMapGroup = group;
@@ -639,7 +644,7 @@ void EditorApp::DrawWorldMapPanel() {
     const float cell = std::max(m_gridSize, 0.05f);
     const int extent = int(std::clamp<uint32_t>(m_gridExtent, 2, 512));
     const float gridRadius = float(extent) * cell;
-    namespace wm = tour::worldmap;
+    namespace wm = editor::mapui;
     const wm::Bounds bounds = p ? wm::Bounds{p->origin, p->origin + p->size}
                                 : wm::Bounds{glm::vec2(-gridRadius), glm::vec2(gridRadius)};
     const auto height = [&](glm::vec2 at) -> std::optional<float> {
@@ -665,24 +670,47 @@ void EditorApp::DrawWorldMapPanel() {
         true,
         [&] {
             if (data)
-                ImGui::Checkbox("Terrain tiles", &m_map.tiles);
-            ImGui::Checkbox("Scene markers", &m_map.markers);
+                controls::Check("Terrain tiles", &m_map.tiles);
+            controls::Check("Scene markers", &m_map.markers);
             wm::hint("Lights in gold, cameras in cyan, cubemaps in violet. Click to select.");
         },
         [&] {
-            if (visible(m_selected) && ImGui::MenuItem("Selection"))
+            if (visible(m_selected) && controls::Button("Selection"))
                 m_map.view.focus(wm::xz(scene->globalTransform[m_selected][3]));
-            if (!bound && ImGui::MenuItem("Orbit target"))
+            if (!bound && controls::Button("Orbit target"))
                 m_map.view.focus(wm::xz(camera.target));
             if (scene)
+#ifdef EDITOR_NATIVE_TOOLS
+            {
+                if (!scene->tables.envs.empty() &&
+                    controls::Menu("Environment zones", "Focus zone")) {
+                    for (const auto& row : scene->tables.envs) {
+                        if (!visible(row.node))
+                            continue;
+                        if (controls::MenuItem(
+                                (wm::nodeName(*scene, row.node) + "##" + std::to_string(row.node))
+                                    .c_str())) {
+                            auto& g = scene->globalTransform[row.node];
+                            auto center = wm::xz(g[3]);
+                            auto half = glm::max(glm::abs(wm::xz(g[0])) + glm::abs(wm::xz(g[2])),
+                                                 glm::vec2(2)) *
+                                        1.35f;
+                            m_map.frame = wm::Bounds{center - half, center + half};
+                        }
+                    }
+                    controls::EndMenu();
+                }
+            }
+#else
                 wm::zoneLocations(m_map, *scene, visible);
+#endif
         });
     const bool sculpt = data && m_map.tool == wm::Tool::Sculpt;
     if (sculpt) {
         const char* names[] = {"Raise", "Lower", "Flatten", "Smooth"};
-        ImGui::Combo("Brush", &m_paintOp, names, 4);
-        ImGui::DragFloat("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
-        ImGui::DragFloat("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
+        controls::Choice("Brush", &m_paintOp, names, 4);
+        controls::Float("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
+        controls::Float("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
     }
 
     wm::Canvas canvas{m_map};
@@ -710,7 +738,8 @@ void EditorApp::DrawWorldMapPanel() {
                 tour::TerrainTileRange(*data, tx, tz, x0, x1, z0, z1);
                 const auto a = p->origin + glm::vec2(x0, z0) * step;
                 const auto b = p->origin + glm::vec2(x1, z1) * step;
-                draw->AddRect(canvas.project(a), canvas.project(b), IM_COL32(240, 203, 113, 196));
+                draw->AddRect(
+                    canvas.project(a), canvas.project(b), wm::mapColor(240, 203, 113, 196));
             }
     }
     uint32_t hit = UINT32_MAX;
@@ -718,7 +747,7 @@ void EditorApp::DrawWorldMapPanel() {
         hit = wm::zones(canvas, *scene, visible).pointed;
         if (m_map.markers) {
             const auto view = canvas.visible();
-            const auto markers = [&](const auto& rows, ImU32 color, const char* kind) {
+            const auto markers = [&](const auto& rows, uint32_t color, const char* kind) {
                 unsigned count = 0;
                 for (const auto& row : rows) {
                     if (count >= 512)
@@ -734,14 +763,13 @@ void EditorApp::DrawWorldMapPanel() {
                     draw->AddCircleFilled(wm::pixel(center), 3.5f, color);
                     if (canvas.hovered && glm::distance(center, canvas.mouse) < 7.f) {
                         hit = row.node;
-                        ImGui::SetTooltip(
-                            "%s   %s  #%u", kind, wm::nodeName(*scene, hit).c_str(), hit);
+                        canvas.hint("%s   %s  #%u", kind, wm::nodeName(*scene, hit).c_str(), hit);
                     }
                 }
             };
             markers(scene->tables.lights, wm::gold, "Light");
-            markers(scene->tables.cameras, IM_COL32(93, 200, 255, 255), "Camera");
-            markers(scene->tables.cubemaps, IM_COL32(213, 142, 255, 255), "Cubemap");
+            markers(scene->tables.cameras, wm::mapColor(93, 200, 255, 255), "Camera");
+            markers(scene->tables.cubemaps, wm::mapColor(213, 142, 255, 255), "Cubemap");
         }
         if (visible(m_selected)) {
             const auto where = wm::xz(scene->globalTransform[m_selected][3]);
@@ -765,9 +793,13 @@ void EditorApp::DrawWorldMapPanel() {
     canvas.camera(eye, forward);
 
     const auto& pen = m_input.pen();
+#ifdef EDITOR_NATIVE_TOOLS
+    const bool penOnMap = pen.inProximity && canvas.hovered;
+#else
     const bool penOnMap = pen.inProximity && pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
                           pen.x < canvas.pos.x + canvas.size.x &&
                           pen.y < canvas.pos.y + canvas.size.y;
+#endif
     const float mapPressure = penOnMap ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
     const float mapRadiusScale =
         penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
@@ -776,7 +808,7 @@ void EditorApp::DrawWorldMapPanel() {
     if (canvas.hovered && sculpt && ground)
         draw->AddCircle(wm::pixel(canvas.mouse),
                         m_paintRadius * mapRadiusScale * m_map.view.scale,
-                        IM_COL32(141, 239, 157, 255),
+                        wm::mapColor(141, 239, 157, 255),
                         48,
                         1.5f);
     char info[80]{};
@@ -1298,6 +1330,19 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
 #endif
         m_worldMapVisible = false;
         if (m_showWorldMapPanel && m_workspace.Draw(Workspace::WorldMap)) {
+#ifdef EDITOR_NATIVE_TOOLS
+            m_focusWorldMap = false;
+            m_worldMapVisible = native::Begin("World Map",
+                                              &m_showWorldMapPanel,
+                                              1160,
+                                              780,
+                                              334,
+                                              m_workspace.Body(Workspace::WorldMap));
+            if (m_worldMapVisible) {
+                DrawWorldMapPanel();
+                native::End();
+            }
+#else
             if (m_focusWorldMap)
                 ImGui::SetNextWindowFocus();
             m_focusWorldMap = false;
@@ -1309,6 +1354,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             if (m_worldMapVisible)
                 DrawWorldMapPanel();
             ImGui::End();
+#endif
         }
         if (!m_worldMapVisible || !m_showWorldMapPanel)
             m_ecotopes.deactivate();

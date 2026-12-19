@@ -80,6 +80,7 @@ struct Drawing::State {
     std::map<int, ComPtr<IDWriteTextFormat>> formats;
     ComPtr<ID2D1HwndRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<ID2D1Bitmap> raster;
     std::deque<Pointer> queue;
     Pointer input;
     Point prev{}, anchor{};
@@ -113,8 +114,12 @@ struct Drawing::State {
             GetClientRect(hwnd, &rc);
             i.hover = PtInRect(&rc, {x, y}) != 0;
             i.ctrl = GetKeyState(VK_CONTROL) < 0;
+            i.alt = GetKeyState(VK_MENU) < 0;
             i.shift = GetKeyState(VK_SHIFT) < 0;
             i.drag = {i.mouse.x - p->anchor.x, i.mouse.y - p->anchor.y};
+            if (i.down)
+                i.dragMaxSquared =
+                    std::max(i.dragMaxSquared, i.drag.x * i.drag.x + i.drag.y * i.drag.y);
         };
         switch (m) {
         case WM_ERASEBKGND:
@@ -151,9 +156,12 @@ struct Drawing::State {
                 p->prev = i.mouse;
                 i.middle = true;
                 SetCapture(hwnd);
-            } else if (m == WM_RBUTTONDOWN)
-                i.right = true;
-            else {
+            } else if (m == WM_RBUTTONDOWN) {
+                i.right = i.rightDown = true;
+                p->prev = i.mouse;
+                SetCapture(hwnd);
+            } else {
+                i.dragMaxSquared = 0;
                 i.down = i.click = true;
                 i.twice = m == WM_LBUTTONDBLCLK;
                 p->anchor = i.mouse;
@@ -163,20 +171,23 @@ struct Drawing::State {
             p->Flush();
             return 0;
         case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
         case WM_MBUTTONUP:
             move(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
             if (m == WM_LBUTTONUP) {
                 i.released = i.down;
                 i.down = false;
-            } else
+            } else if (m == WM_RBUTTONUP)
+                i.rightDown = false;
+            else
                 i.middle = false;
             p->Flush();
-            if (!i.down && !i.middle && GetCapture() == hwnd)
+            if (!i.down && !i.middle && !i.rightDown && GetCapture() == hwnd)
                 ReleaseCapture();
             return 0;
         case WM_CAPTURECHANGED:
-            if (i.down || i.middle) {
-                i.down = i.middle = false;
+            if (i.down || i.middle || i.rightDown) {
+                i.down = i.middle = i.rightDown = false;
                 i.escape = true;
                 p->Flush();
             }
@@ -234,6 +245,7 @@ struct Drawing::State {
             (target->GetPixelSize().width != size.width ||
              target->GetPixelSize().height != size.height) &&
             FAILED(target->Resize(size))) {
+            raster.Reset();
             brush.Reset();
             target.Reset();
         }
@@ -376,6 +388,7 @@ Pointer Drawing::Start() {
 }
 void Drawing::Finish() {
     if (state.target && FAILED(state.target->EndDraw())) {
+        state.raster.Reset();
         state.brush.Reset();
         state.target.Reset();
     }
@@ -428,6 +441,33 @@ void Drawing::AddCircleFilled(Point p, float radius, uint32_t c) {
 void Drawing::AddLine(Point p, Point q, uint32_t c, float thickness) {
     if (state.target)
         state.target->DrawLine(xy(p), xy(q), state.Color(c), thickness);
+}
+void Drawing::Raster(Point a, Point b, const uint32_t* rgba, int w, int h) {
+    if (!state.target || !rgba || w < 2 || h < 2)
+        return;
+    auto& bitmap = state.raster;
+    const auto size = D2D1::SizeU(w, h);
+    if (bitmap && (bitmap->GetPixelSize().width != size.width ||
+                   bitmap->GetPixelSize().height != size.height))
+        bitmap.Reset();
+    if (!bitmap) {
+        const auto props = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+        if (FAILED(state.target->CreateBitmap(size, rgba, w * 4, props, &bitmap)))
+            return;
+    } else if (FAILED(bitmap->CopyFromMemory(nullptr, rgba, w * 4)))
+        return;
+    state.target->DrawBitmap(bitmap.Get(),
+                             {a.x, a.y, b.x, b.y},
+                             1.f,
+                             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                             {.5f, .5f, float(w) - .5f, float(h) - .5f});
+}
+void Drawing::AddQuad(Point a, Point b, Point c, Point d, uint32_t color, float thickness) {
+    AddLine(a, b, color, thickness);
+    AddLine(b, c, color, thickness);
+    AddLine(c, d, color, thickness);
+    AddLine(d, a, color, thickness);
 }
 void Drawing::AddTriangleFilled(Point p, Point q, Point r, uint32_t c) {
     state.Path(p, c, 0, [&](auto* sink) {
@@ -679,13 +719,19 @@ bool Begin(const char* title,
         return false;
     RECT rc{};
     GetClientRect(t.h, &rc);
-    int left = 0;
+    int left = 0, top = 0;
     if (t.hasSurface) {
-        left = std::max(1, int(rc.right) - std::min(Scale(t.h, sidebar), int(rc.right) * 2 / 5));
-        Place(t.canvasHost, 0, 0, left, rc.bottom);
+        if (rc.right < Scale(t.h, 590)) {
+            top = rc.bottom / 2;
+            Place(t.canvasHost, 0, 0, rc.right, top);
+        } else {
+            left =
+                std::max(1, int(rc.right) - std::min(Scale(t.h, sidebar), int(rc.right) * 2 / 5));
+            Place(t.canvasHost, 0, 0, left, rc.bottom);
+        }
         t.surface.Prepare();
     }
-    Place(t.body, left, 0, rc.right - left, rc.bottom);
+    Place(t.body, left, top, rc.right - left, rc.bottom - top);
     t.form.Begin(&t, 0);
     current = &t;
     return true;

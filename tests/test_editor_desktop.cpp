@@ -3,6 +3,7 @@
 
 #include "editor_desktop.h"
 #include "editor_graph_canvas.h"
+#include "editor_map_canvas.h"
 #include "editor_property_form.h"
 #include "editor_workspace.h"
 #include <Windows.h>
@@ -260,13 +261,55 @@ int main() {
         REQUIRE(std::string(filter) == "input");
         SendMessageW(search, WM_KEYDOWN, VK_RETURN, 0);
         auto chosen = sync();
-        REQUIRE(chosen.activate && chosen.key == "two");
+        REQUIRE(chosen.activate && chosen.key == "two" && sync().selected == "two");
         REQUIRE(!sync().activate);
         SendMessageW(dialog, WM_CLOSE, 0, 0);
         native::FrameStart(false);
         REQUIRE(!native::BeginModal("Task", modal, 600, 400) && !modal);
         native::FrameEnd();
         REQUIRE(IsWindowEnabled(owner) && !native::Blocking());
+        namespace map = editor::mapui;
+        map::State state;
+        state.tool = map::Tool::Pin;
+        bool painting = false, showMap = true;
+        auto mapFrame = [&]() {
+            native::FrameStart(false);
+            if (!native::Begin("Map", &showMap, 920, 540, 280, {0, 0, 920, 540}))
+                return false;
+            host = HWND(native::Owner());
+            map::Canvas c{state};
+            const map::Bounds bounds{{-200, -200}, {200, 200}};
+            bool drawn = c.begin(bounds, {0, 0});
+            if (drawn) {
+                auto sample = [](glm::vec2 p) { return p.x + p.y; };
+                map::relief(
+                    c, bounds, -400, 400, std::nullopt, sample, [](glm::vec2, glm::vec3 color) {
+                        return color;
+                    });
+                c.grid();
+                c.camera({0, 0}, {1, 0});
+                c.finish({0, 0}, [&](glm::vec2 p) { return std::optional<float>(sample(p)); });
+                painting = c.painting;
+            }
+            native::End();
+            native::FrameEnd();
+            return drawn;
+        };
+        REQUIRE(mapFrame());
+        surface = FindWindowExW(host, nullptr, L"Tourmaline.Tool", nullptr);
+        view = FindWindowExW(surface, nullptr, L"Tourmaline.Canvas", nullptr);
+        REQUIRE(surface && view);
+        clickCanvas(80, 85);
+        REQUIRE(mapFrame() && mapFrame() && state.pin);
+        const auto pin = state.pin;
+        SendMessageW(view, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(65, 65));
+        SendMessageW(view, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(140, 90));
+        SendMessageW(view, WM_LBUTTONUP, 0, MAKELPARAM(65, 65));
+        REQUIRE(mapFrame() && mapFrame() && state.pin == pin);
+        state.tool = map::Tool::Sculpt;
+        clickCanvas(80, 85);
+        REQUIRE(mapFrame() && painting);
+        REQUIRE(mapFrame() && !painting);
         native::Detach();
         REQUIRE(!IsWindow(host) && !IsWindow(view));
     }
