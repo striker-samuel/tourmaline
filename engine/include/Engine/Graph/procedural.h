@@ -12,7 +12,7 @@
 
 namespace tour {
 
-// A .procedural is one reusable producer -> renderer plus a scalar DAG.
+// A .procedural shares a scalar DAG across typed producer/renderer links.
 // Numeric ports have literal fallbacks. Links replace them, never mutate them.
 struct ProceduralGraph {
     enum class Op {
@@ -135,7 +135,7 @@ struct ProceduralGraph {
         const auto& s = Lookup(type);
         Node n{id, type, {}};
         if (s.inputType)
-            n.ports.push_back({"source", s.inputType, PortDirection::Input});
+            n.ports.push_back({"source", s.inputType, PortDirection::Input, true});
         auto& a = attrs[id];
         if (s.op == Op::Parameter)
             a.name = "knob" + std::to_string(id);

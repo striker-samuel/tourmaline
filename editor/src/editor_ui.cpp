@@ -815,7 +815,7 @@ ImTextureID EditorApp::WysiwygStageTexture() {
     if (!m_wysiwyg || !m_wysiwygValid || !m_context || !m_imgui)
         return ImTextureID(0);
     const smvk::ImageViewHandle view = m_wysiwyg->InlineTargetView();
-    if (view.empty())
+    if (view.empty() || view != m_renderedInlineView)
         return ImTextureID(0);
     if (m_wysiwygDetachedTex != 0 && m_wysiwygDetachedPhysical == view)
         return m_wysiwygDetachedTex;

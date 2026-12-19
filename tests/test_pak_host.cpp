@@ -113,17 +113,18 @@ void TestMapEcotopes() {
     auto config = EcotopeFixture();
     const auto presets =
         std::filesystem::path(__FILE__).parent_path().parent_path() / "tools/procedurals";
-    config["assetPalettes"]["powder"]["procedurals"] = {
-        "snowfall.procedural", "cliff_streamers.procedural", "spindrift.procedural"};
+    config["assetPalettes"]["powder"]["procedurals"] = {"alpine.procedural",
+                                                        "cliff_streamers.procedural"};
     config["procedurals"] = {"rolling_wake.procedural"};
     const auto map = Map::Read(config, presets);
     auto cover = map.Weights({.5f, 1, .25f, 1}, 34);
     Check(cover[Map::Meadow] == .25f && cover[Map::Heath] == .5f && cover[Map::Alpine] == 0,
           "ecotope.lowland-weights");
     Check(map.Weights({.5f, 1, .25f, 1}, 3000)[Map::Alpine] == 1 &&
-              map.Weights({0, 0, 0, 0}, 3000)[Map::Alpine] == 0 && map.emitters.size() == 3 &&
-              map.emitters[0].slot == Map::Alpine &&
-              map.emitters[0].program.Evaluate({}).box.rate == 2150 && map.motionField.has_value(),
+              map.Weights({0, 0, 0, 0}, 3000)[Map::Alpine] == 0 && map.procedurals.size() == 3 &&
+              map.spriteCount == 3 && map.fieldCount == 1 &&
+              map.procedurals[1].slot == Map::Alpine &&
+              map.procedurals[1].program.Evaluate({}).outputs[0].box.rate == 2150,
           "ecotope.snow-particle-source-and-holes");
     using namespace tour::worldchannels;
     WorldPalette palette;
@@ -176,16 +177,18 @@ void TestProceduralGraphs() {
     const auto loaded = Graph::Read(nlohmann::json::parse(bytes));
     Check(loaded.Write().dump() == bytes, "procedural.roundtrip-nodes-links-layout-and-literals");
     auto p = Program::Compile(loaded);
-    const auto box = p.Evaluate({0, 1, {3, 4}}).box;
+    const auto box = p.Evaluate({0, 1, {3, 4}}).outputs[0].box;
     Check(std::abs(box.rate - 60) < .01f && std::abs(box.velocity.z - 12.4f) < .01f &&
-              p.Evaluate({1, 1, {0, 0}}).box.rate == 0,
+              p.Evaluate({1, 1, {0, 0}}).outputs[0].box.rate == 0,
           "procedural.wind-and-pulse");
     Check(p.SetParameter("driftScale", 2) && !p.SetParameter("missing", 1) &&
               !p.SetParameter("driftScale", std::numeric_limits<float>::infinity()) &&
-              p.Evaluate({0, 1, {3, 4}}).box.velocity.x == 6,
+              p.Evaluate({0, 1, {3, 4}}).outputs[0].box.velocity.x == 6,
           "procedural.named-parameter");
-    const auto field =
-        Program::Compile(Graph::Load(presets / "rolling_wake.procedural")).Evaluate({}).field;
+    const auto field = Program::Compile(Graph::Load(presets / "rolling_wake.procedural"))
+                           .Evaluate({})
+                           .outputs[0]
+                           .field;
     std::array<tour::WindVolume, 32> volumes{};
     volumes[0] = field.Sweep({0, 1, 0}, 1, {100, 0, 0});
     volumes[31] = field.Sweep({32, 1, 31}, 1, {0, 0, 10});
@@ -210,6 +213,49 @@ void TestProceduralGraphs() {
             return true;
         }
     };
+    auto mixed = Graph::Load(presets / "alpine.procedural");
+    mixed.topology.links.emplace(15, tour::Link{15, 4, 11, "out", "source"});
+    mixed.Add(20, "BodyMotion");
+    mixed.Add(21, "LocalWind");
+    mixed.Add(22, "LocalWind");
+    mixed.attrs.at(22).values["grassBend"] = .27f;
+    mixed.topology.links.emplace(16, tour::Link{16, 20, 21, "out", "source"});
+    mixed.topology.links.emplace(17, tour::Link{17, 20, 22, "out", "source"});
+    auto multi = Program::Compile(Graph::Read(mixed.Write()));
+    Check(multi.InstructionCount() == 7 && multi.SpriteCount() == 3 && multi.FieldCount() == 2 &&
+              multi.SetParameter("brightness", 1234),
+          "procedural.shared-knob-and-fanout");
+    using Frame = tour::ProceduralFrame;
+    Frame frame;
+    const Frame::Site camera{{1, 2, 3}, {0, .5f, {1, 2}, 20}},
+        motion{{4, 5, 6}, {0, 1, {7, 9}, 20}};
+    const Frame::Body body{{4, 5, 6}, {15, 0, 0}, 1};
+    Check(frame.Append(multi, camera, motion, {&body, 1}) && frame.spriteCount == 3 &&
+              frame.wind.Count() == 2 && frame.wind.Bytes() == 2 * sizeof(tour::WindVolumes) &&
+              frame.wind.layers[1].response.x == .27f,
+          "procedural.two-wind-layers");
+    const auto& rows = frame.sprites;
+    Check(rows[0].color.w == 1234 && rows[1].color.w == 1234 && rows[2].color.w == 1234 &&
+              rows[0].life.z == 1075 && rows[1].life.z == 1075 && rows[2].life.z == 680 &&
+              rows[0].direction.x == 1 && rows[1].direction.x == 1 && rows[2].direction.x == 7 &&
+              rows[1].size.x == rows[2].size.x && rows[1].size.x != rows[0].size.x &&
+              rows[0].position.x == 1 && rows[2].position.x == 4,
+          "procedural.shared-signals-by-site-and-stable-route-order");
+    frame.Clear();
+    Check(frame.Append(multi, camera, motion, {}) && frame.spriteCount == 3 &&
+              rows[2].life.z == 0 && rows[1].life.z > 0 && frame.wind.Empty(),
+          "procedural.motion-disabled-stable-slots");
+    mixed.topology.links.emplace(18, tour::Link{18, 4, 11, "out", "source"});
+    Check(rejects(mixed), "procedural.duplicate-route");
+    mixed.topology.links.erase(18);
+    mixed.Add(23, "MotionBox");
+    Check(rejects(mixed), "procedural.dangling-producer");
+    auto excess = Graph::Load(presets / "rolling_wake.procedural");
+    for (unsigned i = 0; i < tour::WindLayers::Capacity; ++i) {
+        excess.Add(10 + i, "LocalWind");
+        excess.topology.links.emplace(10 + i, tour::Link{10 + i, 2, 10 + i, "out", "source"});
+    }
+    Check(rejects(excess), "procedural.layer-budget");
     auto bad = graph;
     bad.topology.links.at(1).from = 3;
     Check(rejects(bad), "procedural.cycle");
@@ -231,9 +277,10 @@ void TestProceduralGraphs() {
     math.attrs[2].values["b"] = 2;
     math.topology.links = {
         {1, {1, 1, 2, "out", "a"}}, {2, {2, 2, 3, "out", "rate"}}, {3, {3, 3, 4, "out", "source"}}};
-    Check(Program::Compile(math).Evaluate({}).box.rate == 3, "procedural.subtract-divide");
+    Check(Program::Compile(math).Evaluate({}).outputs[0].box.rate == 3,
+          "procedural.subtract-divide");
     math.attrs[2].values["b"] = 0;
-    Check(Program::Compile(math).Evaluate({}).box.rate == 0, "procedural.safe-divide");
+    Check(Program::Compile(math).Evaluate({}).outputs[0].box.rate == 0, "procedural.safe-divide");
     auto cfg = EcotopeFixture();
     cfg["procedurals"] = {"../rolling_wake.procedural"};
     bool rejected = false;

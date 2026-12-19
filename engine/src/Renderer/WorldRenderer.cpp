@@ -10576,9 +10576,8 @@ uint32_t WorldRenderer::UpdateParticles(smvk::CommandBuffer& cmd, float dt, cons
     smvk::Particles& ps = m_viewportResources.particles;
     if (!ParticlesActive())
         return 0;
-    if (m_particleDemo.emitters.empty() && m_externalParticleEmitters.empty() &&
-        m_weatherEmitters.empty() && m_particleBursts.empty())
-        return 0;
+    // Even when the last preview has closed, publish the cleared rows
+    // while the pool has a live tail so its generation retires in simulation.
     // Optick: the CPU emitter update (ambient recentering, burst
     // aging and recording this tick's emitter rows).
     SMVK_PROFILE_RENDER("Particles_UpdateEmitters");
@@ -10730,7 +10729,7 @@ bool WorldRenderer::SubmitParticleStepImpl(float dt,
     }
     auto record = [&](smvk::CommandBuffer& cmd) {
         if (windAddress)
-            cmd.UpdateStorageBuffer(m_particleWindBuffer, &wind, sizeof(wind));
+            cmd.UpdateStorageBuffer(m_particleWindBuffer, &wind, wind.Bytes());
         const uint32_t spriteCount = spriteRequested ? UpdateParticles(cmd, dt, camera) : 0;
         if (!meshRows.empty())
             cmd.UpdateStorageBuffer(

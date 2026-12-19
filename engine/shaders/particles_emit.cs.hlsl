@@ -160,7 +160,7 @@ void mainCS(uint3 groupId : SV_GroupID)
 
         ParticleGpu p;
         p.posLife = float4(pos, life);
-        p.velSize = float4(vel, 0.0);
+        p.velSize = float4(vel, em.tail.x); // preview generation, zero for gameplay
         p.colorRot = float4(tint, ParticleRand01(rng) * 6.2831853);
         p.params = float4(1.0 / life, (float)e,
             em.size.z * (ParticleRand01(rng) < 0.5 ? -1.0 : 1.0),

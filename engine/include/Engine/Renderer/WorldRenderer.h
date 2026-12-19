@@ -3639,6 +3639,11 @@ class WorldRenderer : public IRenderer {
     // External graph-produced emitter rows. Stable source node order is
     // retained across frames; the renderer owns a copy (no borrowed editor data).
     // The GPU cap is shared with demo rows and transient bursts.
+    size_t ExternalParticleCapacity() const {
+        const size_t used = m_particleDemo.emitters.size() + m_weatherEmitters.size();
+        const size_t cap = smvk::ParticlesDesc{}.maxEmitters;
+        return cap - std::min(cap, used);
+    }
     void SetExternalParticleEmitters(std::vector<smvk::ParticleEmitterGpu> rows) {
         m_externalParticleEmitters = std::move(rows);
     }
@@ -3646,7 +3651,15 @@ class WorldRenderer : public IRenderer {
     // The map reserves stable slots for the lifetime of the world.
     // Publish once per simulation update. An empty span clears all sources.
     void SetWindVolumes(std::span<const WindVolume> sources, float grassBend = .12f) {
-        m_terrain.windVolumes.Assign(sources, grassBend);
+        m_terrain.windVolumes.Clear();
+        m_terrain.windVolumes.Append(sources, grassBend);
+    }
+    void SetWindLayers(const WindLayers& layers) {
+        auto& dst = m_terrain.windVolumes;
+        if (layers.Empty())
+            dst.Clear();
+        else
+            std::copy_n(layers.layers.begin(), layers.Count(), dst.layers.begin());
     }
     void SetWeatherEmitters(std::span<const smvk::ParticleEmitterGpu> rows) {
         m_weatherEmitters.assign(rows.begin(), rows.end());

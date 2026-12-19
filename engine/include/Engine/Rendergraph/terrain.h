@@ -141,7 +141,7 @@ inline constexpr const char* kTerrainPsPath = "content/shaders/terrain.frag.hlsl
 inline constexpr const char* kTerrainFarVsPath = "content/shaders/terrainfar.vert.hlsl.spv";
 
 struct TerrainField {
-    tour::WindVolumes windVolumes{};
+    tour::WindLayers windVolumes{};
     TerrainDesc desc{};
 
     // Baked state (valid == built from a ::tour::TerrainSource).

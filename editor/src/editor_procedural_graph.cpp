@@ -3,7 +3,7 @@
 
 #include "editor_procedural_graph.h"
 #include "editor_graph_canvas.h"
-#include <Engine/Graph/procedural_program.h>
+#include <Engine/Graph/procedural_frame.h>
 #include <chrono>
 #include <cstdio>
 #include <optional>
@@ -22,7 +22,20 @@ struct ProceduralGraphEditor::State {
     char path[1024]{};
     bool dirty = false, focus = false, animate = true;
 
+    bool live = true, useWorld = true, tracers = true;
+    std::optional<Program::Inputs> liveInputs;
+    float distance = 10.f, bodyRadius = 1.f;
+    unsigned generation = 1;
+    tour::ProceduralFrame frame;
+    std::string feedback;
+    void Restart() {
+        generation = generation % 0xffffffu + 1;
+    }
     void Compile() {
+        canvas.captions.clear();
+        for (const auto& [id, a] : graph.attrs)
+            if (!a.name.empty())
+                canvas.captions[id] = a.name;
         try {
             program = Program::Compile(graph);
             diagnostic.clear();
@@ -31,15 +44,19 @@ struct ProceduralGraphEditor::State {
             diagnostic = e.what();
         }
     }
-    void Change() {
+    void Change(bool structural = true) {
+        if (structural)
+            Restart();
         dirty = true;
         status.clear();
         Compile();
     }
     void Reset(Graph g, const std::string& filename) {
+        Restart();
         graph = std::move(g);
         canvas = {};
         canvas.zoom = .75f;
+        canvas.fit = graph.topology.nodes.size() > 3;
         for (const auto& [id, a] : graph.attrs)
             canvas.positions[id] = {a.x, a.y};
         opened = filename;
@@ -65,10 +82,19 @@ struct ProceduralGraphEditor::State {
     void Connect(const graphui::CanvasEvent& event) {
         auto& doc = graph.topology;
         auto old = doc.links;
-        std::erase_if(doc.links, [&](const auto& pair) {
-            const auto& l = pair.second;
-            return l.to == event.to && l.input == event.input;
-        });
+        const auto* pin = doc.FindPort(event.to, event.input, tour::PortDirection::Input);
+        if (!pin)
+            return;
+        if (pin->multiple) {
+            for (const auto& [id, l] : doc.links)
+                if (l.from == event.from && l.to == event.to && l.input == event.input)
+                    return;
+        } else {
+            std::erase_if(doc.links, [&](const auto& pair) {
+                const auto& l = pair.second;
+                return l.to == event.to && l.input == event.input;
+            });
+        }
         auto id = NextId(doc.links);
         doc.links.emplace(id, tour::Link{id, event.from, event.to, event.output, event.input});
         if (auto check = tour::Validate(doc); !check.ok) {
@@ -101,6 +127,23 @@ struct ProceduralGraphEditor::State {
                 canvas.selectedNode = canvas.pendingFrom = -1;
                 Change();
                 return;
+            }
+            if (spec.inputType) {
+                uint32_t removed = 0;
+                for (const auto& [lid, l] : doc.links) {
+                    if (l.to != id || l.input != "source")
+                        continue;
+                    ImGui::Text("Source #%u", l.from);
+                    ImGui::SameLine();
+                    ImGui::PushID(int(lid));
+                    if (ImGui::SmallButton("Unlink"))
+                        removed = lid;
+                    ImGui::PopID();
+                }
+                if (removed) {
+                    doc.links.erase(removed);
+                    Change();
+                }
             }
             auto& attr = graph.attrs.at(id);
             ImGui::PushID(int(id));
@@ -136,7 +179,7 @@ struct ProceduralGraphEditor::State {
                                      p.high,
                                      "%.4g",
                                      ImGuiSliderFlags_AlwaysClamp))
-                    Change();
+                    Change(false);
             }
             ImGui::PopID();
         } else {
@@ -150,32 +193,150 @@ struct ProceduralGraphEditor::State {
             ImGui::TextWrapped("%s", diagnostic.c_str());
             return;
         }
-        ImGui::Text("Compiled  %zu scalar instructions", program->InstructionCount());
+        ImGui::TextWrapped("%zu instructions, %zu emitters, %zu fields",
+                           program->InstructionCount(),
+                           program->SpriteCount(),
+                           program->FieldCount());
+        if (ImGui::Checkbox("Live GPU preview", &live))
+            Restart();
+        if (live) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Restart"))
+                Restart();
+            ImGui::TextWrapped("%s",
+                               feedback.empty() ? "Open a perspective Lit viewport to preview."
+                                                : feedback.c_str());
+            ImGui::Checkbox("Use world wind and height", &useWorld);
+            if (!program->SpriteCount() && ImGui::Checkbox("Show tracer sprites", &tracers))
+                Restart();
+            ImGui::DragFloat(
+                "Distance", &distance, .1f, 1.f, 100.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Body radius",
+                             &bodyRadius,
+                             .05f,
+                             .1f,
+                             20.f,
+                             "%.1f m",
+                             ImGuiSliderFlags_AlwaysClamp);
+        }
         if (!ImGui::CollapsingHeader("Test inputs", ImGuiTreeNodeFlags_DefaultOpen))
             return;
-        ImGui::Checkbox("Play", &animate);
-        if (animate)
-            sample.seconds += ImGui::GetIO().DeltaTime;
+        if (ImGui::TreeNodeEx("Shared parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (auto& [id, a] : graph.attrs) {
+                if (a.name.empty())
+                    continue;
+                ImGui::PushID(int(id));
+                auto& v = a.values.at("value");
+                const float room = ImGui::GetContentRegionAvail().x -
+                                   ImGui::CalcTextSize(a.name.c_str()).x -
+                                   ImGui::GetStyle().ItemInnerSpacing.x;
+                const bool stack = room < 6.f * ImGui::GetFontSize();
+                if (stack)
+                    ImGui::TextWrapped("%s", a.name.c_str());
+                ImGui::SetNextItemWidth(stack ? -1.f : std::min(room, ImGui::CalcItemWidth()));
+                if (ImGui::DragFloat(stack ? "##value" : a.name.c_str(),
+                                     &v,
+                                     std::max(.001f, std::abs(v) * .005f),
+                                     -1e6f,
+                                     1e6f,
+                                     "%.4g",
+                                     ImGuiSliderFlags_AlwaysClamp)) {
+                    program->SetParameter(a.name, v);
+                    dirty = true;
+                    status.clear();
+                }
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
+        ImGui::Checkbox("Animate time", &animate);
         ImGui::DragFloat("Seconds", &sample.seconds, .02f);
         ImGui::SliderFloat("Weight", &sample.weight, 0, 1);
         ImGui::DragFloat2("Wind XZ", &sample.wind.x, .05f, -32, 32);
         ImGui::DragFloat("Speed", &sample.speed, .1f, 0, 200);
         ImGui::DragFloat("Ground Y", &sample.height, 1);
-        const auto out = program->Evaluate(sample);
-        if (program->Producer() == Graph::Op::BodyMotion) {
-            ImGui::Text("Trail %.2f m   Bend %.3f",
-                        std::min(18.f, sample.speed * out.field.trailSeconds),
-                        out.field.grassBend);
-        } else {
-            const auto v = out.box.velocity;
-            ImGui::Text(
-                "%.1f sprites/s   Aspect %.1f", out.box.rate * sample.weight, out.sprites.aspect);
-            ImGui::Text("Velocity %.1f  %.1f  %.1f", v.x, v.y, v.z);
-            ImGui::ColorButton("Tint",
-                               {out.sprites.tint.r, out.sprites.tint.g, out.sprites.tint.b, 1});
+        // Keep the diagnostics in sync with what was submitted to the viewport.
+        auto inputs = live && liveInputs ? *liveInputs : sample;
+        const auto out = program->Evaluate(inputs);
+        size_t i = 0;
+        for (const auto& route : program->Routes()) {
+            const auto& result = out.outputs[i++];
+            ImGui::Separator();
+            ImGui::Text("Producer #%u to #%u", route.producerId, route.rendererId);
+            if (route.producer == Graph::Op::BodyMotion) {
+                ImGui::Text("Trail %.2f m   Bend %.3f",
+                            std::min(18.f, sample.speed * result.field.trailSeconds),
+                            result.field.grassBend);
+            } else {
+                const auto v = result.box.velocity;
+                ImGui::Text("%.1f sprites/s   Aspect %.1f",
+                            result.box.rate * sample.weight,
+                            result.sprites.aspect);
+                ImGui::Text("Velocity %.1f  %.1f  %.1f", v.x, v.y, v.z);
+                ImGui::PushID(int(i));
+                ImGui::ColorButton(
+                    "Tint",
+                    {result.sprites.tint.r, result.sprites.tint.g, result.sprites.tint.b, 1});
+                ImGui::PopID();
+            }
         }
     }
 };
+
+void ProceduralGraphEditor::ParkPreview() {
+    if (state_) {
+        state_->feedback.clear();
+        state_->liveInputs.reset();
+    }
+}
+
+const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
+                                                                 glm::vec3 forward,
+                                                                 glm::vec3 right,
+                                                                 size_t available,
+                                                                 std::optional<glm::vec2> worldWind,
+                                                                 std::optional<float> ground) {
+    if (!show || !state_ || !state_->live || !state_->program)
+        return nullptr;
+    auto& s = *state_;
+    auto& frame = s.frame;
+    frame.Clear();
+    const auto& program = *s.program;
+    const bool trace = !program.SpriteCount() && s.tracers;
+    if (program.SpriteCount() + size_t(trace) > available) {
+        s.feedback = "Too few free sprite slots. Reduce the brush or graph emitters.";
+        return nullptr;
+    }
+    auto inputs = s.sample;
+    if (s.useWorld) {
+        if (worldWind)
+            inputs.wind = *worldWind;
+        if (ground)
+            inputs.height = *ground;
+    }
+    s.liveInputs = inputs;
+    const auto center = eye + forward * s.distance;
+    const tour::ProceduralFrame::Body body{center, right * inputs.speed, s.bodyRadius};
+    if (!frame.Append(program, {eye, inputs}, {center, inputs}, {&body, 1}))
+        return nullptr;
+    if (trace) {
+        // A field alone is invisible without a receiver. Seed a small
+        // preview-only cloud around the test body, never part of the asset.
+        auto& row = frame.sprites[frame.spriteCount++];
+        row = {};
+        row.position = {center, s.bodyRadius * 1.6f};
+        row.color = {.72f, .87f, 1.f, 5500.f};
+        row.velocity = {.15f, .4f, .1f, 0.f};
+        row.life = {.5f, 1.3f, 500.f, float(smvk::kParticleShape_Box)};
+        row.size = {.04f, .012f, 0, 9811};
+        row.tail = {0, 0, 1, 1};
+    }
+    for (size_t i = 0; i < frame.spriteCount; ++i)
+        frame.sprites[i].tail.x = float(s.generation);
+    s.feedback = s.useWorld && worldWind ? "Lit viewport using world wind."
+                                         : "Lit viewport using test wind.";
+    return &frame;
+}
 
 bool ProceduralGraphEditor::Dirty() const {
     return state_ && state_->dirty;
@@ -238,7 +399,7 @@ bool ProceduralGraphEditor::Save() {
         }
         s.opened = s.path;
         s.dirty = false;
-        s.status = "Saved. Reload the map to apply the graph.";
+        s.status = "Saved.";
         return true;
     } catch (const std::exception& e) {
         s.status = e.what();
@@ -251,7 +412,15 @@ void ProceduralGraphEditor::Draw() {
     if (!state_)
         state_ = std::make_shared<State>();
     auto& s = *state_;
-    ImGui::SetNextWindowSize({1020, 680}, ImGuiCond_FirstUseEver);
+    const auto* screen = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(
+        {std::min(1080.f, screen->WorkSize.x), std::min(740.f, screen->WorkSize.y)},
+        ImGuiCond_FirstUseEver);
+    if (screen->WorkSize.x >= 1450)
+        ImGui::SetNextWindowPos(
+            {screen->WorkPos.x + screen->WorkSize.x - 16, screen->WorkPos.y + 70},
+            ImGuiCond_FirstUseEver,
+            {1, 0});
     const bool visible =
         ImGui::Begin("Procedural graph", &show, s.dirty ? ImGuiWindowFlags_UnsavedDocument : 0);
     s.focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
@@ -259,6 +428,8 @@ void ProceduralGraphEditor::Draw() {
         ImGui::End();
         return;
     }
+    if (s.animate)
+        s.sample.seconds += ImGui::GetIO().DeltaTime;
     ImGui::BeginDisabled(s.dirty);
     if (ImGui::Button("New sprites"))
         s.New(false);
@@ -300,6 +471,10 @@ void ProceduralGraphEditor::Draw() {
         }
     }
     ImGui::SameLine();
+    if (ImGui::Button("Fit"))
+        s.canvas.fit = true;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##add", "Add node")) {
         for (const auto& schema : State::Graph::Schemas()) {
             if (ImGui::Selectable(schema.type)) {
@@ -330,8 +505,10 @@ void ProceduralGraphEditor::Draw() {
         s.Connect(event);
     ImGui::SameLine();
     if (ImGui::BeginChild("##inspector", {0, 0}, true)) {
+        ImGui::PushItemWidth(125.f);
         s.Selection();
         s.Preview();
+        ImGui::PopItemWidth();
     }
     ImGui::EndChild();
     ImGui::End();

@@ -20,6 +20,8 @@ struct CanvasPosition {
 };
 struct CanvasState {
     std::map<uint32_t, CanvasPosition> positions;
+    std::map<uint32_t, std::string> captions;
+    bool fit = false;
     float panX = 32, panY = 32, zoom = 1.0f;
     int selectedNode = -1, selectedLink = -1;
     int pendingFrom = -1;
@@ -42,6 +44,21 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area = ImGui::GetContentRegionAvail();
+    if (state.fit && !doc.nodes.empty() && area.x > 40 && area.y > 40) {
+        ImVec2 lo(1e9f, 1e9f), hi(-1e9f, -1e9f);
+        for (const auto& [id, node] : doc.nodes) {
+            const auto& p = state.positions.at(id);
+            lo.x = std::min(lo.x, p.x);
+            lo.y = std::min(lo.y, p.y);
+            hi.x = std::max(hi.x, p.x + 178.f);
+            hi.y = std::max(hi.y, p.y + 57.f + 20.f * node.ports.size());
+        }
+        state.zoom = std::clamp(
+            std::min((area.x - 32) / (hi.x - lo.x), (area.y - 32) / (hi.y - lo.y)), .4f, 1.f);
+        state.panX = (area.x - (lo.x + hi.x) * state.zoom) * .5f;
+        state.panY = (area.y - (lo.y + hi.y) * state.zoom) * .5f;
+        state.fit = false;
+    }
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool hovered = ImGui::IsWindowHovered();
     draw->PushClipRect(origin, ImVec2(origin.x + area.x, origin.y + area.y), true);
@@ -63,6 +80,7 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
     };
     constexpr float nodeW = 178.0f;
     const float scale = state.zoom;
+    const float labelSize = std::max(11.f, 16.f * scale);
     const float gridStep = 32.0f * scale;
     for (float x = std::fmod(state.panX, gridStep); x < area.x; x += gridStep)
         for (float y = std::fmod(state.panY, gridStep); y < area.y; y += gridStep)
@@ -155,11 +173,14 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                       6.0f,
                       0,
                       selected ? 2.0f : 1.0f);
+        const auto label = state.captions.find(nodeId);
+        draw->PushClipRect(pos, ImVec2(pos.x + w, pos.y + 29.f * scale), true);
         draw->AddText(nullptr,
-                      14.0f * scale,
+                      labelSize,
                       ImVec2(pos.x + 9.0f * scale, pos.y + 6.0f * scale),
                       IM_COL32(242, 243, 247, 255),
-                      n.type.c_str());
+                      label == state.captions.end() ? n.type.c_str() : label->second.c_str());
+        draw->PopClipRect();
         ImGui::PushID(int(nodeId));
         // Leave the full pin hit area free. Otherwise the body claims
         // clicks on the inner half of each input and output.
@@ -181,12 +202,17 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
             draw->AddCircleFilled(p, 5.4f * scale, IM_COL32(117, 208, 227, 255));
             const bool output = port.direction == tour::PortDirection::Output;
             if (!output)
-                draw->AddText(ImVec2(p.x + 10.0f * scale, p.y - 6.0f * scale),
+                draw->AddText(nullptr,
+                              labelSize,
+                              ImVec2(p.x + 10.0f * scale, p.y - 8.0f * scale),
                               IM_COL32(203, 211, 222, 255),
                               port.name.c_str());
             else {
-                const float textW = ImGui::CalcTextSize(port.name.c_str()).x * scale;
-                draw->AddText(ImVec2(p.x - 10.0f * scale - textW, p.y - 6.0f * scale),
+                const float textW =
+                    ImGui::CalcTextSize(port.name.c_str()).x * labelSize / ImGui::GetFontSize();
+                draw->AddText(nullptr,
+                              labelSize,
+                              ImVec2(p.x - 10.0f * scale - textW, p.y - 8.0f * scale),
                               IM_COL32(203, 211, 222, 255),
                               port.name.c_str());
             }

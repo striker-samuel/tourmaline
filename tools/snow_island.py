@@ -444,8 +444,7 @@ def snow_map():
     # follows the alpine band even when a free camera leaves the course.
     zones["procedurals"] = ["rolling_wake.procedural"]
     zones["assetPalettes"] = dict(
-        powder=dict(snowLine=1650, procedurals=["snowfall.procedural", "cliff_streamers.procedural",
-                                                "spindrift.procedural"]),
+        powder=dict(snowLine=1650, procedurals=["alpine.procedural", "cliff_streamers.procedural"]),
         pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",
                                     simulation="0.44,0.83,0.68,0.51")),
         strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",

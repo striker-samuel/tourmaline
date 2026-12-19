@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // WindVolumes.h. Only sample at surviving grass tips and on opted-in sprites.
-float3 LocalWind(uint64_t address, float3 p)
+float3 LocalWindLayer(uint64_t address, float3 p)
 {
     float4 grid = vk::RawBufferLoad<float4>(address);
     float2 cell = (p.xz - grid.xy) * grid.zw;
@@ -27,4 +27,23 @@ float3 LocalWind(uint64_t address, float3 p)
     }
     // Smooth saturation where several wakes overlap.
     return flow * rsqrt(1.f + dot(flow,flow) / 256.f);
+}
+
+float3 LocalWind(uint64_t address, float3 p, bool grass)
+{
+    float4 response = vk::RawBufferLoad<float4>(address + 16u);
+    uint count = min(uint(response.z), 4u);
+    float3 flow = LocalWindLayer(address,p) * (grass ? response.x : 1.f);
+    [branch] if (count > 1u)
+    {
+        [loop] for (uint i = 1u; i < count; ++i)
+        {
+            uint64_t layer = address + i * 1824u;
+            float bend = grass ? vk::RawBufferLoad<float>(layer + 16u) : 1.f;
+            flow += LocalWindLayer(layer,p) * bend;
+        }
+        if (!grass)
+            flow *= rsqrt(max(1.f, dot(flow,flow) / 256.f));
+    }
+    return flow;
 }

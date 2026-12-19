@@ -1195,10 +1195,10 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     }
     if (!grassBatches.empty()) {
         const size_t windOffset = dst.capacity * sizeof(lod::Patch);
-        if (!windVolumes.Empty() && windVolumes.response.x > 0) {
+        if (windVolumes.AffectsGrass()) {
             ctx.UploadDataToBuffer(dst.patches,
                                    &windVolumes,
-                                   sizeof(windVolumes),
+                                   windVolumes.Bytes(),
                                    PipelineStageBit_Vertex,
                                    AccessFlags::ShaderRead,
                                    0,

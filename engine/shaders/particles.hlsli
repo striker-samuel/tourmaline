@@ -25,7 +25,7 @@
 struct ParticleGpu
 {
     float4 posLife;   // 0  xyz world pos, w life remaining (s)
-    float4 velSize;   // 16 xyz velocity (m/s), w unused
+    float4 velSize;   // 16 xyz velocity (m/s), w preview generation
     float4 colorRot;  // 32 rgb spawn tint, w rotation (rad)
     float4 params;    // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
     float4 previousPosLife;
@@ -33,8 +33,7 @@ struct ParticleGpu
 };
 
 // GPU emitter (128 bytes). See the C++ header for the field-by-field doc;
-// tail.x is the GPU-owned fractional spawn carry (lives in the separate
-// emitterState buffer at runtime — kept here for layout symmetry only).
+// Fractional spawn carry lives in the separate emitterState buffer.
 struct ParticleEmitterGpu
 {
     float4 position;  // 0   xyz center, w spawn radius (m)
@@ -44,7 +43,7 @@ struct ParticleEmitterGpu
     float4 size;      // 64  x sizeStart, y sizeEnd (m), z rotSpeed (rad/s), w seed
     float4 life;      // 80  x lifeMin, y lifeMax (s), z rate (per s), w shape
     float4 fade;      // 96  x fadeIn, y fadeOut, z colorJitter, w ambient wrap half-extent (m; 0 = world emitter)
-    float4 tail;      // 112 x carry (GPU-owned), y = dust (1) or -streak aspect, z = box visibility, w = wind response
+    float4 tail;      // 112 x preview generation, y = dust (1) or -streak aspect, z = box visibility, w = wind response
 };
 
 // BDA-addressed buffer views (typed pointers, forwardplus.cs.hlsl style).

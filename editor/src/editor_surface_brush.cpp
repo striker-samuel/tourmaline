@@ -5,13 +5,19 @@
 // placement graphs. New brush input only targets heightfields and the
 // screen-depth scatter mask.
 #include "editor_app.h"
+#include <Engine/Graph/procedural_frame.h>
+#include <Engine/Rendergraph/terrain_hfield.h>
+#include <Engine/WorldPartition/WindChannel.h>
 
 #include <map>
 #include <sstream>
 
 namespace editor {
 
-void EditorApp::UpdateParticleSourcePreview() {
+void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
+                                            glm::vec3 forward,
+                                            glm::vec3 right,
+                                            bool lit) {
     if (!m_wysiwyg || !m_wysiwygValid || !m_world)
         return;
     using namespace tour;
@@ -68,12 +74,37 @@ void EditorApp::UpdateParticleSourcePreview() {
         error = "Unregistered particle source: " + type;
         return false;
     };
-    const auto evaluated = Evaluate(m_particleSourceGraph, provider, 11);
+    auto evaluated = Evaluate(m_particleSourceGraph, provider, 11);
     m_particleSourceError = evaluated.ok ? evaluated.warning : evaluated.error;
-    m_wysiwyg->SetExternalParticleEmitters(evaluated.ok ? evaluated.emitters
-                                                        : std::vector<smvk::ParticleEmitterGpu>{});
-    m_wysiwyg->SetExternalMeshParticleEmitters(
-        evaluated.ok ? evaluated.meshEmitters : std::vector<smvk::MeshParticleEmitterGpu>{});
+    if (!evaluated.ok) {
+        evaluated.emitters.clear();
+        evaluated.meshEmitters.clear();
+    }
+    // Preserve surface-brush emitter indices. Preview rows use the remaining
+    // slots and the same fixed-step simulation, before viewport recording.
+    const ProceduralFrame* preview = nullptr;
+    if (lit && m_proceduralGraph.show) {
+        std::optional<glm::vec2> wind;
+        std::optional<float> height;
+        using Wind = tour::worldchannels::WindChannel;
+        if (auto* channel = m_world->channels ? m_world->channels->Get<Wind>(Wind::Id) : nullptr)
+            wind = channel->Velocity(eye.x, eye.z, m_wysiwygShaderTime);
+        const auto& field = m_world->terrainSource.hfield;
+        if (!field.tiles.empty() && field.valid())
+            height = smvk::terrain::SampleHeight(field, eye.x, eye.z);
+        const size_t cap = m_wysiwyg->ExternalParticleCapacity();
+        preview = m_proceduralGraph.BuildPreview(
+            eye, forward, right, cap - std::min(cap, evaluated.emitters.size()), wind, height);
+    }
+    if (preview) {
+        const auto rows = preview->Emitters();
+        evaluated.emitters.insert(evaluated.emitters.end(), rows.begin(), rows.end());
+        m_wysiwyg->SetWindLayers(preview->wind);
+    } else {
+        m_wysiwyg->SetWindVolumes({});
+    }
+    m_wysiwyg->SetExternalParticleEmitters(std::move(evaluated.emitters));
+    m_wysiwyg->SetExternalMeshParticleEmitters(std::move(evaluated.meshEmitters));
 }
 
 void EditorApp::DrawParticleSourcePanel() {
@@ -118,8 +149,7 @@ void EditorApp::DrawParticleSourcePanel() {
         const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
         bool edited = false;
         ImGui::SeparatorText("Inspector");
-        if (type == tour::kPainted || type == tour::kHeightfield ||
-            type == tour::kPlacement) {
+        if (type == tour::kPainted || type == tour::kHeightfield || type == tour::kPlacement) {
             edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
             if (ImGui::Button("Insert height filter")) {
                 const uint32_t source = m_particleSourceSelected;

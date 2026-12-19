@@ -1,24 +1,49 @@
 # Procedural graphs
 
-A `.procedural` file pairs one producer with one compatible renderer.
-Float links and named parameters control both. The four
-[shipped graphs](../tools/procedurals) are examples. The runtime
-doesn't switch on their filenames.
+A `.procedural` file connects producers and renderers through typed ports.
+The [alpine graph](../tools/procedurals/alpine.procedural) shares wind inputs
+and a brightness parameter between ambient snowfall and moving spindrift.
+Its two boxes have different rates, sizes and lifetimes.
 
 ## Authoring
 
 Open **View → Procedural graph** in the editor, or select a
 `.procedural` file in Assets and click **Edit procedural graph**.
+To open a graph directly alongside a scene, run
+`Editor.exe --project <dir> --scene <scene.tour> --procedural <graph.procedural>`.
+
 Use **New sprites** or **New field** to start with a connected pair.
 Add nodes from the dropdown. Click an output and then an input to wire
-them. A wire replaces the input's literal until disconnected. Select a
-wire to remove it. Middle drag pans and the wheel zooms.
+them. A float wire replaces a pin's literal until disconnected.
+A renderer's **source** pin accepts multiple distinct producers. Connect
+a producer to more renderers to spawn separate streams with different
+looks. Each connection gets its own spawn budget, so two renderers
+fed by a 100/s box can emit 200 sprites/s. Select a wire to disconnect it,
+or select the renderer to unlink an individual source. Middle drag pans,
+the wheel zooms and **Fit** brings all nodes into view.
 
-**Test inputs** evaluates the compiled graph with sample time, wind,
-weight, speed and height. This is a numerical preview. Save and reload
-the map to see the GPU result. The file stores stable node and link IDs,
-node positions, literal values and parameter names. Invalid graphs cannot
-replace a saved asset.
+## Live preview
+
+Keep a perspective **Lit** viewport visible. **Live GPU preview** submits
+the current in-memory graph to the viewport's normal particle simulation
+and grass draw. No save, recook or map reload is needed. Value edits
+change the next update. Launch properties such as initial velocity affect
+new particles. Use **Restart** to clear the preview particles immediately.
+Rewiring, switching assets and closing the preview retire old preview
+particles through the GPU free list. Brush emitters keep their slots.
+
+Under **Test inputs**, drag a named **Shared parameter** to change all
+connected branches. **Animate time** advances the graph's time input.
+The preview samples the world's wind and height at the camera when
+available. Uncheck **Use world wind and height** to force the test values.
+Weight, speed, distance and radius are test controls. A simulated body
+sits in front of the camera with a velocity to camera right. For a graph
+that only outputs wind, **Show tracer sprites** makes the field visible
+even without terrain. Preview controls and tracers stay out of the file.
+
+The editor suspends an invalid preview and shows the compiler diagnostic.
+The file stores stable node and link IDs, node positions, literal values
+and parameter names. Invalid graphs cannot replace a saved asset.
 
 Place assets beside the map. Add their filenames to `procedurals` on
 the map for global effects, or in a named asset palette for ecotope
@@ -63,15 +88,21 @@ rate by the local weight. A motion box stops emitting when no body moves.
 
 ## Execution and budgets
 
-The compiler uses the engine's typed graph document, checks topology
-and lowers at most 128 nodes per asset into an ordered scalar program
-with indexed operands. The host evaluates the program once per emitter
-per update. No asset parsing, graph traversal or parameter-name lookup
-runs per particle. The map can bind eight sprite rows and one motion
-field. The renderer shares its existing 16 emitter slots with other
-particle systems. The GPU performs emission, simulation and rendering.
+The compiler validates the typed graph document and lowers up to 128
+nodes per asset into an ordered scalar program. The game evaluates the
+shared input instructions once per used site per graph. A wind input
+connected to several camera boxes is sampled at the camera. The same
+node feeding a motion box uses the moving body's location. The host
+keeps one row per renderer and producer pair, ordered by renderer ID
+then producer ID. Zero-weight branches retain their slots.
 
-The 1,824-byte field has two arrays of 32 occupancy masks. A sample
+A map can bind eight sprite rows and four independent wind layers.
+Compilation and map loading reject excess routes. The renderer shares
+16 emitter slots with demo, brush and transient sources. If there are
+too few free slots the editor explains the conflict. The GPU performs
+emission, simulation and rendering.
+
+Each active 1,824-byte layer has two arrays of 32 occupancy masks. A sample
 intersects its X and Z masks before testing the candidate capsules in
 3D. Grass reads a copy in its per-flight terrain allocation. The fixed
 particle step uploads its own snapshot alongside the emitter update.

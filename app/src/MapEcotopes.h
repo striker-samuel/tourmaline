@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <Engine/Graph/procedural_program.h>
+#include <Engine/Graph/procedural_frame.h>
 #include <Engine/Placement/placement_ir.h>
 #include <Engine/WorldPartition/WorldPalette.h>
 #include <array>
@@ -16,10 +16,7 @@ namespace app::bistro {
 // Game code publishes the current motion samples once after simulation.
 // The procedural consumer owns all visual policy, including fields and sprites.
 struct MotionSamples {
-    struct Body {
-        glm::vec3 center, velocity;
-        float radius;
-    };
+    using Body = tour::ProceduralFrame::Body;
     std::array<Body, tour::WindVolumes::Capacity> bodies{};
     unsigned count = 0;
 };
@@ -30,13 +27,12 @@ struct MapEcotopes {
     using Palette = tour::worldchannels::WorldPalette;
     enum Slot : unsigned { Meadow, Heath, Wetland, Alpine, Count };
     using Program = tour::ProceduralProgram;
-    struct Emitter {
+    struct Binding {
         Slot slot;
         Program program;
     };
-    static constexpr unsigned MaxEmitters = 8;
-    std::vector<Emitter> emitters;
-    std::optional<Program> motionField;
+    std::vector<Binding> procedurals;
+    size_t spriteCount = 0, fieldCount = 0;
     struct Habitat {
         std::string atmosphere;
         float shellDensity = 1.f;
@@ -76,15 +72,13 @@ struct MapEcotopes {
                     filename.find('\0') != std::string::npos)
                     throw std::runtime_error("expected sibling .procedural filename");
                 auto program = Program::Compile(tour::ProceduralGraph::Load(directory / file));
-                if (program.Producer() == Program::Op::BodyMotion) {
-                    if (slot != Count || result.motionField)
-                        throw std::runtime_error("only one world BodyMotion field is supported");
-                    result.motionField = std::move(program);
-                } else {
-                    if (result.emitters.size() >= MaxEmitters)
-                        throw std::runtime_error("procedural sprite emitter budget exceeded");
-                    result.emitters.push_back({slot, std::move(program)});
-                }
+                result.spriteCount += program.SpriteCount();
+                result.fieldCount += program.FieldCount();
+                if (result.spriteCount > Program::MaxSprites ||
+                    result.fieldCount > Program::MaxFields)
+                    throw std::runtime_error("map exceeds the sprite or wind layer budget at " +
+                                             filename);
+                result.procedurals.push_back({slot, std::move(program)});
             }
         };
         if (map.contains("procedurals"))

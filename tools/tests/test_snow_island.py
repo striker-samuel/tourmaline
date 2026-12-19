@@ -37,8 +37,9 @@ class SnowIslandTests(unittest.TestCase):
             island.stage_procedurals(zones, out)
             self.assertEqual({p.name for p in out.glob("*.procedural")},
                              set(graphs + zones["procedurals"]))
-            snow = out / "snowfall.procedural"
+            snow = out / "alpine.procedural"
             nodes = json.loads(snow.read_text())["nodes"]
+            self.assertEqual(sum(n["type"] == "GpuSprites" for n in nodes), 2)
             box = next(n for n in nodes if n["type"] == "CameraBox")
             self.assertEqual(box["values"]["vy"], -2.25)
             snow.write_text("local edits")

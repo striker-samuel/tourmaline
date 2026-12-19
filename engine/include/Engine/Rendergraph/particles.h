@@ -34,8 +34,7 @@
 //
 // Emitter carry: rate*dt is fractional, so exact scheduling needs a
 // persistent accumulator. It lives on the GPU (emitterStateBuffer) so a
-// parameter upload can never clobber it; the CPU-side emitter rows carry a
-// `tail.x` field the CPU leaves at 0.
+// parameter upload can never clobber it.
 //
 // Buffers (all BufferType_Storage, device-local, BDA-addressed):
 //   particles    – ParticleGpu * maxParticles, single GPU-owned copy
@@ -83,7 +82,7 @@ namespace smvk {
 // ---------------------------------------------------------------------------
 struct alignas(16) ParticleGpu {
     glm::vec4 posLife = glm::vec4(0.0f);  // 0  xyz world pos, w life remaining (s)
-    glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w unused
+    glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w preview generation
     glm::vec4 colorRot = glm::vec4(0.0f); // 32 rgb spawn tint, w rotation (rad)
     glm::vec4 params = glm::vec4(0.0f);   // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
     glm::vec4 previousPosLife = glm::vec4(0.0f);  // 64
@@ -128,9 +127,7 @@ static constexpr float kParticleRender_Dust =
 //            through the opposite - rain falls out the bottom and
 //            re-enters at the top, dust drifts forever).
 // tail:      y = 1 for ground dust (alpha pass, procedural opacity).
-//            x = GPU-OWNED fractional spawn carry. Uploaded rows must leave
-//            it 0; the emit compute owns it via the separate emitterState
-//            buffer (kept in the struct only for layout symmetry with HLSL).
+//            x = preview generation, zero for ordinary game emitters.
 // ---------------------------------------------------------------------------
 struct alignas(16) ParticleEmitterGpu {
     glm::vec4 position = glm::vec4(0.0f, 0.0f, 0.0f, 0.1f);  // 0
@@ -141,8 +138,8 @@ struct alignas(16) ParticleEmitterGpu {
     glm::vec4 life = glm::vec4(1.5f, 3.5f, 60.0f,
                                static_cast<float>(kParticleShape_Cone)); // 80
     glm::vec4 fade = glm::vec4(0.08f, 0.35f, 0.25f, 0.0f);               // 96
-    glm::vec4 tail =
-        glm::vec4(0.0f); // 112 carry, mode (-aspect for streak), visibility, local wind response
+    glm::vec4 tail = glm::vec4(
+        0.0f); // 112 preview generation, mode (-aspect for streak), visibility, local wind response
 };
 static_assert(sizeof(ParticleEmitterGpu) == 128);
 static_assert(sizeof(ParticleEmitterGpu) % 16 == 0);
@@ -478,8 +475,8 @@ struct Particles {
         return Create(ctx, rg, frames, d, emitCsPath, simCsPath, drawVsPath, drawPsPath);
     }
 
-    // Emitter ring upload: `rows` are the CPU's live parameters (tail.x
-    // carry is ignored — the GPU owns scheduling state). Uploads one full
+    // Emitter ring upload: rows include the preview generation. The GPU
+    // owns fractional scheduling state separately. Uploads one full
     // maxEmitters row set (zero-filled past `count`) into this frame's
     // flight slice; returns the live emitter count.
     uint32_t UpdateEmitters(ResourceManager& ctx,
@@ -491,7 +488,7 @@ struct Particles {
         count = std::min(count, desc.maxEmitters);
         std::vector<ParticleEmitterGpu> slice(desc.maxEmitters);
         for (uint32_t i = 0; i < count; ++i)
-            slice[i] = rows[i]; // tail.x stays 0: carry lives in emitterState
+            slice[i] = rows[i];
         const size_t frameStride = sizeof(ParticleEmitterGpu) * desc.maxEmitters;
         ctx.UploadDataToBuffer(emittersBuffer,
                                slice.data(),

@@ -79,4 +79,38 @@ struct alignas(16) WindVolumes {
 static_assert(offsetof(WindVolumes, xMasks) == 32 && offsetof(WindVolumes, zMasks) == 160);
 static_assert(offsetof(WindVolumes, rows) == 288 && sizeof(WindVolumes::Row) == 48 &&
               sizeof(WindVolumes) == 1824);
+// Each layer keeps its own grid so distant fields don't coarsen the
+// broad phase. Only the active prefix is transferred. The first header
+// carries the number of grids, avoiding another BDA or push constant.
+struct WindLayers {
+    static constexpr unsigned Capacity = 4;
+    std::array<WindVolumes, Capacity> layers{};
+    unsigned Count() const {
+        return unsigned(layers[0].response.z);
+    }
+    bool Empty() const {
+        return Count() == 0;
+    }
+    void Clear() {
+        layers[0].response.z = 0;
+    }
+    bool Append(std::span<const WindVolume> sources, float bend) {
+        const unsigned n = Count();
+        if (n == Capacity)
+            return false;
+        layers[n].Assign(sources, bend);
+        layers[0].response.z = float(n + !layers[n].Empty());
+        return true;
+    }
+    size_t Bytes() const {
+        return Count() * sizeof(WindVolumes);
+    }
+    bool AffectsGrass() const {
+        for (unsigned i = 0; i < Count(); ++i)
+            if (layers[i].response.x > 0)
+                return true;
+        return false;
+    }
+};
+static_assert(sizeof(WindLayers) == WindLayers::Capacity * 1824);
 } // namespace tour

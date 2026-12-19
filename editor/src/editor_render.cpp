@@ -2723,6 +2723,7 @@ void EditorApp::LaunchWysiwyg() {
 }
 
 void EditorApp::StopWysiwyg() {
+    m_renderedInlineView = {};
     m_wysiwygCanvasSize = ImVec2(0.0f, 0.0f);
     m_wysiwygLiveRectFresh = false;
     m_wysiwygLiveRectMin = ImVec2(0.0f, 0.0f);
@@ -2811,6 +2812,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     }
     if (m_wysiwygGiReloadPending && !m_bakeRunning)
         m_wysiwygGiReloadPending = false;
+    m_proceduralGraph.ParkPreview();
     if (!wantLive)
         return; // PARK: skip the tick/record; keep the renderer + its state
     if (!m_wysiwyg || !m_wysiwygValid)
@@ -2836,7 +2838,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         return; // ortho: park this frame
     const glm::vec3 fwd(-view[0][2], -view[1][2], -view[2][2]);
     const glm::vec3 up(view[0][1], view[1][1], view[2][1]);
-    UpdateParticleSourcePreview();
+    UpdateParticleSourcePreview(
+        eye, fwd, glm::cross(fwd, up), m_viewports[liveVp].viewMode == ViewMode::Lit);
     m_wysiwyg->CameraPositioner().lookAt(eye, eye + fwd, up);
     // The lens: the fov extracted from the SAME projection (exact
     // for both bound look-through and orbit cameras — proj[1][1] is
@@ -3055,6 +3058,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.swapExtent = extent;
     ef.layer = tour::LayerRect::Full();
     m_wysiwyg->RenderLayerInto(ef);
+    m_renderedInlineView = m_wysiwyg->InlineTargetView();
     // TOURMALINE_LIVE_DUMP=1 (diag, one-shot at frame>30): sync
     // readback of the inline target right after the world's Execute —
     // the "does the world's inline leg produce a real image" oracle.
@@ -3303,7 +3307,10 @@ void EditorApp::RecordLiveViewComposePass(smvk::LogicalImageViewHandle swapView)
     const bool diagNow = composeDiag && diagKey != diagLastPrint;
     if (diagNow)
         diagLastPrint = diagKey;
-    if (!m_wysiwyg || !m_wysiwygValid || m_wysiwyg->InlineTargetView().empty()) {
+    // A freshly allocated target is still undefined until the first live
+    // recording. A parked stage may keep presenting its last completed view.
+    if (!m_wysiwyg || !m_wysiwygValid || m_renderedInlineView.empty() ||
+        m_renderedInlineView != m_wysiwyg->InlineTargetView()) {
         if (diagNow)
             std::fprintf(stderr,
                          "[LIVE-COMPOSE] skip: no renderer/inline target "

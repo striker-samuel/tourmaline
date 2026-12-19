@@ -407,6 +407,9 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    void OpenProcedural(const std::string& path) {
+        m_proceduralGraph.Open(path);
+    }
     void SetOutPak(const std::string& p) {
         m_cook.outPak = p;
     }
@@ -1892,6 +1895,7 @@ class EditorApp : public tour::App {
     // layer renders only when the boundary half settled everything
     // this frame (world valid + camera perspective + the inline extent
     // settled).
+    smvk::ImageViewHandle m_renderedInlineView{};
     bool m_wysiwygLayerRenderable = false;
     // The world layer element instance (AddElement'd at Initialize;
     // the base Run attaches it, the base MainLoop drives its phases).
@@ -2361,7 +2365,7 @@ class EditorApp : public tour::App {
     std::string m_particleSourceError;
     bool m_showParticleSourcePanel = false;
     void DrawParticleSourcePanel();
-    void UpdateParticleSourcePreview();
+    void UpdateParticleSourcePreview(glm::vec3 eye, glm::vec3 forward, glm::vec3 right, bool lit);
     void SaveSurfaceBrushToDoc(tour::Doc& doc) const;
     void LoadSurfaceBrushFromDoc(const tour::Doc& doc);
     // ---- parallel .tour prefab edit session ----

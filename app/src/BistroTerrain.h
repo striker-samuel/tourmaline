@@ -181,13 +181,13 @@ class EcotopeProcedurals final : public tour::IAppElement {
     }
     void onRender(tour::ElementFrame&) override {}
     void onDetach() override {
-        if (map_.motionField)
+        if (map_.fieldCount)
             renderer_.SetWindVolumes({});
-        if (!map_.emitters.empty())
+        if (map_.spriteCount)
             renderer_.SetWeatherEmitters({});
     }
     void onUpdate(float dt) override {
-        if (!*world_ || (map_.emitters.empty() && !map_.motionField))
+        if (!*world_ || map_.procedurals.empty())
             return;
         using Wind = tour::worldchannels::WindChannel;
         using Program = tour::ProceduralProgram;
@@ -229,48 +229,29 @@ class EcotopeProcedurals final : public tour::IAppElement {
         };
         const auto camera = sample(eye);
         const auto moving = bodies.empty() ? camera : sample(anchor->center);
-        if (map_.motionField) {
-            const auto field = map_.motionField->Evaluate(moving.inputs).field;
-            std::array<tour::WindVolume, tour::WindVolumes::Capacity> volumes;
-            for (size_t i = 0; i < bodies.size(); ++i) {
-                const auto& b = bodies[i];
-                volumes[i] = field.Sweep(b.center, b.radius, b.velocity);
-            }
-            renderer_.SetWindVolumes({volumes.data(), bodies.size()}, field.grassBend);
+        frame_.Clear();
+        for (const auto& binding : map_.procedurals) {
+            auto site = [&](const Sample& s) {
+                tour::ProceduralFrame::Site result{s.center, s.inputs};
+                if (binding.slot != MapEcotopes::Count)
+                    result.inputs.weight = s.weights[binding.slot];
+                return result;
+            };
+            if (!frame_.Append(binding.program, site(camera), site(moving), bodies))
+                throw std::runtime_error("invalid procedural frame budget");
         }
-        // Keep emitter slots stable even as their weights fall to zero.
-        for (size_t i = 0; i < map_.emitters.size(); ++i) {
-            const auto& binding = map_.emitters[i];
-            const bool attached = binding.program.Producer() == Program::Op::MotionBox;
-            const auto& site = attached ? moving : camera;
-            auto in = site.inputs;
-            if (binding.slot != MapEcotopes::Count)
-                in.weight = site.weights[binding.slot];
-            if (attached && bodies.empty())
-                in.weight = 0;
-            const auto out = binding.program.Evaluate(in);
-            const auto& p = out.box;
-            const auto& sprite = out.sprites;
-            auto& row = rows_[i];
-            const float length = glm::length(p.velocity);
-            row.color = {sprite.tint, sprite.intensity};
-            row.size = {sprite.size, sprite.size * sprite.endRatio, 1.f, float(6101 + i)};
-            row.life = {
-                p.life, p.life + p.lifeRange, p.rate * in.weight, float(smvk::kParticleShape_Box)};
-            row.fade = {.12f, .26f, .16f, attached ? 0.f : p.radius};
-            row.direction = glm::vec4(length > 0 ? p.velocity : glm::vec3(0, -1, 0), p.spread);
-            row.velocity = {.75f * length, 1.25f * length, p.drag, p.gravity};
-            row.position = glm::vec4(site.center, p.radius);
-            row.tail = {0.f, sprite.aspect > 1.f ? -sprite.aspect : 0.f, in.weight, p.response};
-        }
-        renderer_.SetWeatherEmitters({rows_.data(), map_.emitters.size()});
-        if (!logged_ && (!map_.motionField || !bodies.empty())) {
-            std::fprintf(
-                stderr,
-                "[Procedurals] %zu GPU sprite rows, %zu local wind volumes, motion %.2f m/s\n",
-                map_.emitters.size(),
-                map_.motionField ? bodies.size() : size_t(0),
-                speed);
+        if (map_.fieldCount)
+            renderer_.SetWindLayers(frame_.wind);
+        if (map_.spriteCount)
+            renderer_.SetWeatherEmitters(frame_.Emitters());
+        if (!logged_ && (!map_.fieldCount || !bodies.empty())) {
+            std::fprintf(stderr,
+                         "[Procedurals] %zu graphs, %zu GPU sprite rows, %u wind layers, %zu "
+                         "motion sources\n",
+                         map_.procedurals.size(),
+                         frame_.spriteCount,
+                         frame_.wind.Count(),
+                         bodies.size());
             logged_ = true;
         }
     }
@@ -280,7 +261,7 @@ class EcotopeProcedurals final : public tour::IAppElement {
     std::shared_ptr<tour::World*> world_;
     const MapEcotopes& map_;
     const MotionSamples& motion_;
-    std::array<smvk::ParticleEmitterGpu, MapEcotopes::MaxEmitters> rows_{};
+    tour::ProceduralFrame frame_;
     float elapsed_ = 0.f;
     bool logged_ = false;
 };

@@ -129,9 +129,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     }
     [branch] if (tip && pcT.windVolumes != 0)
     {
-        float2 wake = LocalWind(pcT.windVolumes, root).xz;
-        float bend = vk::RawBufferLoad<float>(pcT.windVolumes + 16u);
-        float2 push = wake * bend;
+        float2 push = LocalWind(pcT.windVolumes, root, true).xz;
         float flatten = saturate(length(push));
         lean += push / max(1.f, length(push));
         height *= 1.f - .42f * flatten;

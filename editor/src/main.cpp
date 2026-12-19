@@ -327,7 +327,7 @@ namespace {
 void PrintUsage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Editor")
               << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--content-dir <dir>] [--strict]\n"
+                 " [--procedural <graph.procedural>] [--content-dir <dir>] [--strict]\n"
               << "  --project is REQUIRED: the editor never picks a project\n"
               << "  itself — EditorLauncher.exe owns selection (recents +\n"
               << "  New/Browse) and spawns this exe with --project.\n"
@@ -400,6 +400,7 @@ int main(int argc, const char* argv[]) {
     InstallCrashHandler();
     std::string contentDir;
     const char* scenePath = nullptr;
+    const char* proceduralPath = nullptr;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
     bool strict = false;
@@ -413,6 +414,8 @@ int main(int argc, const char* argv[]) {
             scenePath = argv[++i];
         } else if (std::strncmp(a, "--scene=", 8) == 0) {
             scenePath = a + 8;
+        } else if (std::strcmp(a, "--procedural") == 0 && i + 1 < argc) {
+            proceduralPath = argv[++i];
         } else if (std::strcmp(a, "--project") == 0 && i + 1 < argc) {
             projectDir = argv[++i];
         } else if (std::strncmp(a, "--project=", 10) == 0) {
@@ -502,6 +505,8 @@ int main(int argc, const char* argv[]) {
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);
+    if (proceduralPath)
+        app.OpenProcedural(proceduralPath);
     if (scenePath) {
         // Same dispatch as the open dialog (OpenAnySceneFile): .tour
         // files replay through the tour-open path instead of failing the

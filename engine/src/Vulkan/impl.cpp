@@ -12086,6 +12086,10 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
                             0,
                             kPrimitiveCountSlots);
 
+    // All graphs recorded into this flight share one timestamp pool.
+    // Rewind the pass cursor once with the queries, never between the
+    // editor's scene, inline world and UI recording rounds.
+    BeginGpuPassCapture(currentFrame_);
     // GPU frame timer: whole command buffer (all rendergraph passes).
     if (timestampPools_[currentFrame_] != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commandBuffers[currentFrame_],
@@ -14917,8 +14921,6 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     EndFrameDeclaration();
     auto* passTimingSwap =
         fb.swapchain ? static_cast<VulkanSwapchain*>(fb.swapchain->GetVulkanOpaque()) : nullptr;
-    if (passTimingSwap)
-        passTimingSwap->BeginGpuPassCapture(flight);
 
     // Optick: the graph's PREPARATION phases get their own scopes — the
     // per-pass scopes below cover recording, so without these a

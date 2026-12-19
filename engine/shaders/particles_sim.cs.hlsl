@@ -33,7 +33,13 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
 
     p.previousPosLife = p.posLife;
     p.previousColorRot = p.colorRot;
-    p.posLife.w -= pcSim.dt;
+    uint e = (uint)(p.params.y + 0.5);
+    if (e >= (uint)MAX_PARTICLE_EMITTERS)
+        e = 0;
+    ParticleEmitterGpu em = pcSim.emitters.Get().emitters[e];
+    // Retire changed preview slots through the normal free list. Other
+    // emitters retain their particles and no pool reset or idle wait is needed.
+    p.posLife.w = p.velSize.w == em.tail.x ? p.posLife.w - pcSim.dt : 0.f;
     if (p.posLife.w <= 0.0f)
     {
         // Dead this frame: mark and recycle the slot. Each alive slot can
@@ -53,11 +59,6 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
 
     // Emitter-driven dynamics (drag + gravityScale are per-emitter rows;
     // the ring slice is the same frame the emit pass read).
-    uint e = (uint)(p.params.y + 0.5);
-    if (e >= (uint)MAX_PARTICLE_EMITTERS)
-        e = 0;
-    ParticleEmitterGpu em = pcSim.emitters.Get().emitters[e];
-
     float3 vel = p.velSize.xyz;
     vel += float3(pcSim.gravityX, pcSim.gravityY, pcSim.gravityZ)
         * em.velocity.w * pcSim.dt;
@@ -71,7 +72,7 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
     [branch] if (em.tail.w > 0.f && (pcSim.windLo | pcSim.windHi) != 0u)
     {
         uint64_t address = (uint64_t(pcSim.windHi) << 32) | pcSim.windLo;
-        transport += LocalWind(address, p.posLife.xyz) * em.tail.w;
+        transport += LocalWind(address, p.posLife.xyz, false) * em.tail.w;
     }
     p.posLife.xyz += transport * pcSim.dt;
     // AMBIENT (camera-box) emitters (fade.w = wrap half-extent > 0):

@@ -40,8 +40,26 @@ class ProceduralProgram {
         } field{};
     };
 
-    Op Producer() const {
-        return producer_;
+    static constexpr size_t MaxSprites = 8;
+    static constexpr size_t MaxFields = WindLayers::Capacity;
+    struct Route {
+        uint32_t producerId, rendererId;
+        Op producer;
+        bool Moving() const {
+            return producer != Op::CameraBox;
+        }
+    };
+    struct Results {
+        std::array<Output, MaxSprites + MaxFields> outputs;
+    };
+    std::span<const Route> Routes() const {
+        return routes_;
+    }
+    size_t SpriteCount() const {
+        return spriteCount_;
+    }
+    size_t FieldCount() const {
+        return routes_.size() - spriteCount_;
     }
     size_t InstructionCount() const {
         return code_.size();
@@ -64,9 +82,30 @@ class ProceduralProgram {
         ProceduralProgram result;
         std::map<uint32_t, int> regs;
         std::map<std::pair<uint32_t, std::string>, uint32_t> edges;
-        for (const auto& [id, l] : doc.links)
-            edges[{l.to, l.input}] = l.from;
-        uint32_t producer = 0, sink = 0;
+        std::set<std::pair<uint32_t, uint32_t>> routes;
+        std::set<uint32_t> connected;
+        for (const auto& [id, l] : doc.links) {
+            if (l.input != "source") {
+                edges[{l.to, l.input}] = l.from;
+                continue;
+            }
+            if (!routes.emplace(l.to, l.from).second)
+                throw std::runtime_error("duplicate producer to renderer link");
+            connected.insert(l.from);
+            connected.insert(l.to);
+        }
+        // Each (renderer,producer) pair owns a stable row independent of
+        // link creation order. Source pins accept multiple distinct producers.
+        for (auto [to, from] : routes) {
+            const auto op = ProceduralGraph::Lookup(doc.nodes.at(from).type).op;
+            result.routes_.push_back({from, to, op});
+            if (op != Op::BodyMotion)
+                ++result.spriteCount_;
+            if (result.SpriteCount() > MaxSprites || result.FieldCount() > MaxFields)
+                throw std::runtime_error("graph exceeds the sprite or wind layer budget");
+        }
+        if (routes.empty())
+            throw std::runtime_error("connect a producer to a compatible renderer");
         for (auto id : check.order) {
             const auto& spec = ProceduralGraph::Lookup(doc.nodes.at(id).type);
             const auto& attr = g.attrs.at(id);
@@ -83,22 +122,19 @@ class ProceduralProgram {
             Instruction inst{};
             inst.op = spec.op;
             const bool source = spec.outputType && std::string_view(spec.outputType) != "float";
-            if (source) {
-                if (producer)
-                    throw std::runtime_error("expected one producer per graph");
-                producer = id;
-                result.producer_ = spec.op;
-            }
-            if (spec.inputType) {
-                if (sink || !producer || edges[{id, "source"}] != producer)
-                    throw std::runtime_error("connect one producer to one renderer");
-                sink = id;
+            if ((source || spec.inputType) && !connected.contains(id))
+                throw std::runtime_error("unconnected " + doc.nodes.at(id).type + " #" +
+                                         std::to_string(id));
+            // Bind once per node. A producer with several renderers still
+            // resolves its box/trajectory just once at evaluation time.
+            if (source || spec.inputType) {
+                regs[id] = int(result.nodes_.size());
+                result.nodes_.push_back({spec.inputs.size(), {}});
             }
             for (size_t i = 0; i < spec.inputs.size(); ++i) {
                 const auto& p = spec.inputs[i];
-                auto& arg = source           ? result.source_.at(i)
-                            : spec.inputType ? result.renderer_.at(i)
-                                             : inst.args.at(i);
+                auto& arg =
+                    (source || spec.inputType) ? result.nodes_.back().args.at(i) : inst.args.at(i);
                 arg.literal = attr.values.at(p.name);
                 arg.low = p.low;
                 arg.high = p.high;
@@ -113,12 +149,32 @@ class ProceduralProgram {
                 result.code_.push_back(inst);
             }
         }
-        if (!sink)
-            throw std::runtime_error("missing procedural renderer");
+        for (const auto& route : result.routes_) {
+            result.indices_.push_back(
+                {unsigned(regs.at(route.producerId)), unsigned(regs.at(route.rendererId))});
+            result.domains_ |= route.Moving() ? 2u : 1u;
+        }
         return result;
     }
 
-    Output Evaluate(const Inputs& inputs) const {
+    Results Evaluate(const Inputs& inputs) const {
+        Results result;
+        EvaluateDomain(inputs, 3, result);
+        return result;
+    }
+    Results Evaluate(const Inputs& camera, const Inputs& motion) const {
+        Results result;
+        if (domains_ & 1u)
+            EvaluateDomain(camera, 1, result);
+        if (domains_ & 2u)
+            EvaluateDomain(motion, 2, result);
+        return result;
+    }
+
+  private:
+    // World inputs are site-dependent. Evaluate the shared register file
+    // once per used site, even when many producers consume the same signal.
+    void EvaluateDomain(const Inputs& inputs, unsigned domain, Results& result) const {
         std::array<float, ProceduralGraph::MaxNodes> regs;
         auto get = [&](const Argument& a) {
             return a.reg < 0 ? a.literal : std::clamp(regs[a.reg], a.low, a.high);
@@ -193,19 +249,35 @@ class ProceduralProgram {
             }
             regs[dst++] = std::isfinite(v) ? v : 0.f;
         }
-        Output out{};
-        auto p = [&](unsigned i) { return get(source_[i]); };
-        auto r = [&](unsigned i) { return get(renderer_[i]); };
-        if (producer_ == Op::BodyMotion) {
-            out.field = {p(0), p(1), p(2), r(0), r(1), r(2)};
-        } else {
-            out.box = {p(0), p(1), {p(2), p(3), p(4)}, p(5), p(6), p(7), p(8), p(9), p(10)};
-            out.sprites = {r(0), r(1), r(2), r(3), {r(4), r(5), r(6)}};
+        // Cache resolved ports for each unique endpoint in this domain.
+        constexpr auto maxNodes = 2 * (MaxSprites + MaxFields);
+        std::array<std::array<float, 11>, maxNodes> ports;
+        uint32_t resolved = 0;
+        auto resolve = [&](unsigned index) -> const auto& {
+            if (!(resolved & (1u << index))) {
+                resolved |= 1u << index;
+                const auto& node = nodes_[index];
+                for (size_t j = 0; j < node.count; ++j)
+                    ports[index][j] = get(node.args[j]);
+            }
+            return ports[index];
+        };
+        for (size_t i = 0; i < routes_.size(); ++i) {
+            const auto& route = routes_[i];
+            if (!(domain & (route.Moving() ? 2u : 1u)))
+                continue;
+            const auto& p = resolve(indices_[i].source);
+            const auto& r = resolve(indices_[i].sink);
+            auto& out = result.outputs[i];
+            if (route.producer == Op::BodyMotion) {
+                out.field = {p[0], p[1], p[2], r[0], r[1], r[2]};
+            } else {
+                out.box = {p[0], p[1], {p[2], p[3], p[4]}, p[5], p[6], p[7], p[8], p[9], p[10]};
+                out.sprites = {r[0], r[1], r[2], r[3], {r[4], r[5], r[6]}};
+            }
         }
-        return out;
     }
 
-  private:
     struct Argument {
         int reg = -1;
         float literal = 0, low = -1e6f, high = 1e6f;
@@ -214,10 +286,20 @@ class ProceduralProgram {
         Op op;
         std::array<Argument, 3> args;
     };
-    Op producer_ = Op::CameraBox;
+    struct Endpoint {
+        size_t count;
+        std::array<Argument, 11> args;
+    };
+    struct Indices {
+        unsigned source, sink;
+    };
+    std::vector<Endpoint> nodes_;
+    std::vector<Route> routes_;
+    std::vector<Indices> indices_;
+    size_t spriteCount_ = 0;
+    unsigned domains_ = 0;
+    static_assert(2 * (MaxSprites + MaxFields) <= 32);
     std::vector<Instruction> code_;
     std::map<std::string, size_t> knobs_;
-    std::array<Argument, 11> source_;
-    std::array<Argument, 7> renderer_;
 };
 } // namespace tour
