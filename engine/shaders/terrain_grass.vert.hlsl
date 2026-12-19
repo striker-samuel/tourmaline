@@ -6,6 +6,7 @@
 #include "world_palette.hlsli"
 #include "terrain_material.hlsli"
 #include "world_wind.hlsli"
+#include "wind_volumes.hlsli"
 
 uint GrassHash(uint v)
 {
@@ -125,6 +126,15 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         flow = WorldWindGust(flow, root.xz, pcT.frameUniforms.Get().time, wind.gust);
         // Keep roots fixed and bound deflection in storms.
         lean += flow * (.054f / (1.f + .055f * length(flow))) - float2(.13f,-.035f);
+    }
+    [branch] if (tip && pcT.windVolumes != 0)
+    {
+        float2 wake = LocalWind(pcT.windVolumes, root).xz;
+        float bend = vk::RawBufferLoad<float>(pcT.windVolumes + 16u);
+        float2 push = wake * bend;
+        float flatten = saturate(length(push));
+        lean += push / max(1.f, length(push));
+        height *= 1.f - .42f * flatten;
     }
     float2 offset = tip ? lean * height : tangent * (corner == 0 ? -width : width);
     offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u)) * fade;

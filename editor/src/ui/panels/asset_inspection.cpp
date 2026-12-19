@@ -105,9 +105,9 @@ void EditorApp::DrawAssetGenericPage() {
             if (!m_animationInspectDoc && m_animationInspectError.empty()) {
                 m_animationInspectDoc.emplace();
                 if (!tour::LoadTourAnim(path.string(),
-                                               *m_animationInspectDoc,
-                                               m_animationInspectError,
-                                               &m_animationInspectWarnings))
+                                        *m_animationInspectDoc,
+                                        m_animationInspectError,
+                                        &m_animationInspectWarnings))
                     m_animationInspectDoc.reset();
             }
         } else {
@@ -234,17 +234,15 @@ void EditorApp::DrawAssetGenericPage() {
                 ImGui::TableNextColumn();
                 ImGui::Text("%u %s", track.joint, track.name.c_str());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.channel == tour::Channel::Rotate ? "Rotate"
-                                       : track.channel == tour::Channel::Scale
-                                           ? "Scale"
-                                           : "Translate");
+                ImGui::TextUnformatted(track.channel == tour::Channel::Rotate  ? "Rotate"
+                                       : track.channel == tour::Channel::Scale ? "Scale"
+                                                                               : "Translate");
                 ImGui::TableNextColumn();
                 ImGui::Text("%zu", track.keys.size());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(track.spline == tour::Spline::Step ? "Step"
-                                       : track.spline == tour::Spline::Linear
-                                           ? "Linear"
-                                           : "Catmull-Rom");
+                ImGui::TextUnformatted(track.spline == tour::Spline::Step     ? "Step"
+                                       : track.spline == tour::Spline::Linear ? "Linear"
+                                                                              : "Catmull-Rom");
             }
             ImGui::EndTable();
         }
@@ -277,16 +275,14 @@ void EditorApp::DrawAssetGenericPage() {
             ImGui::TextWrapped("Shape parse error: %s", shapeError.c_str());
             return;
         }
-        ImGui::Text(
-            "Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
+        ImGui::Text("Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
         // Lightweight CPU preview, intentionally independent of the
         // Vulkan scene: usable before line/point draw pipelines exist.
         // Project onto a fixed oblique view (X + 0.4 Z, Y - 0.3 Z).
         {
             tour::ShapeGeometry geometry;
             std::string tessError;
-            if (tour::TessellateShape(shape, geometry, tessError) &&
-                !geometry.vertices.empty()) {
+            if (tour::TessellateShape(shape, geometry, tessError) && !geometry.vertices.empty()) {
                 const float width =
                     std::max(80.0f, std::min(ImGui::GetContentRegionAvail().x, 440.0f));
                 const float height = 180.0f;
@@ -346,15 +342,13 @@ void EditorApp::DrawAssetGenericPage() {
             shape.segments = static_cast<uint32_t>(segments);
             shapeDirty = true;
         }
-        if (shape.kind == tour::ShapeKind::Sphere ||
-            shape.kind == tour::ShapeKind::Cylinder ||
+        if (shape.kind == tour::ShapeKind::Sphere || shape.kind == tour::ShapeKind::Cylinder ||
             shape.kind == tour::ShapeKind::Cone) {
             shapeDirty |= ImGui::DragFloat("Radius", &shape.radius, 0.02f, 0.01f, 10000.0f);
             if (shape.kind != tour::ShapeKind::Sphere)
                 shapeDirty |= ImGui::DragFloat("Height", &shape.height, 0.02f, 0.01f, 10000.0f);
         }
-        if (shape.kind == tour::ShapeKind::Spline ||
-            shape.kind == tour::ShapeKind::PointCloud) {
+        if (shape.kind == tour::ShapeKind::Spline || shape.kind == tour::ShapeKind::PointCloud) {
             ImGui::Text("Control points: %zu", shape.points.size());
             if (ImGui::Button("Add point") && shape.points.size() < 100000) {
                 shape.points.push_back(shape.points.empty() ? tour::ShapePoint{}
@@ -374,9 +368,8 @@ void EditorApp::DrawAssetGenericPage() {
                 }
                 ImGui::SameLine();
                 const bool canRemove =
-                    shape.points.size() > (shape.kind == tour::ShapeKind::PointCloud
-                                               ? 1u
-                                               : (shape.closed ? 3u : 2u));
+                    shape.points.size() >
+                    (shape.kind == tour::ShapeKind::PointCloud ? 1u : (shape.closed ? 3u : 2u));
                 ImGui::BeginDisabled(!canRemove);
                 if (ImGui::SmallButton("X")) {
                     shape.points.erase(shape.points.begin() + static_cast<std::ptrdiff_t>(i));
@@ -410,8 +403,7 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
         ImGui::EndDisabled();
-        if (shape.kind != tour::ShapeKind::Spline &&
-            shape.kind != tour::ShapeKind::PointCloud) {
+        if (shape.kind != tour::ShapeKind::Spline && shape.kind != tour::ShapeKind::PointCloud) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!valid || shapeDirty);
             if (ImGui::Button("Export OBJ...")) {
@@ -489,6 +481,8 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
     }
+    if (path.extension() == ".procedural" && ImGui::Button("Edit procedural graph..."))
+        m_proceduralGraph.Open(path.string());
     if (path.extension() == ".statemachine") {
         if (ImGui::Button("Edit state machine graph...")) {
             if (!m_stateGraph.show || m_stateGraph.Path() != path.string())

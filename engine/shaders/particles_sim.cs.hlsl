@@ -16,6 +16,7 @@
 
 #include "particles.hlsli"
 #include "gpu_platform.hlsli"
+#include "wind_volumes.hlsli"
 
 GPU_PUSH(ParticlesSimPush, pcSim);
 
@@ -64,7 +65,15 @@ void mainCS(uint3 dispatchId : SV_DispatchThreadID)
     float damp = exp(-max(em.velocity.z, 0.0) * pcSim.dt);
     vel *= damp;
 
-    p.posLife.xyz += vel * pcSim.dt;
+    // Advect live sprites without permanently accelerating them or carrying
+    // impulses through an ambient box wrap. Ordinary emitters opt out.
+    float3 transport = vel;
+    [branch] if (em.tail.w > 0.f && (pcSim.windLo | pcSim.windHi) != 0u)
+    {
+        uint64_t address = (uint64_t(pcSim.windHi) << 32) | pcSim.windLo;
+        transport += LocalWind(address, p.posLife.xyz) * em.tail.w;
+    }
+    p.posLife.xyz += transport * pcSim.dt;
     // AMBIENT (camera-box) emitters (fade.w = wrap half-extent > 0):
     // toroidally wrap the world position into the box around the camera.
     // What leaves through one side re-enters through the opposite side, so

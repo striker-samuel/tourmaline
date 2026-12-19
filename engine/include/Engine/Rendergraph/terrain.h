@@ -29,6 +29,7 @@
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Scene/water_settings.h>
+#include <Engine/WorldPartition/WindVolumes.h>
 #include <Engine/platform.h>
 
 #include <glm/glm.hpp>
@@ -59,6 +60,7 @@ struct TerrainGeometry {
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
     uint64_t grassAddress = 0;
+    uint64_t windAddress = 0;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
     // Alternate refinement centre for a moving subject. W is the firm
@@ -139,6 +141,7 @@ inline constexpr const char* kTerrainPsPath = "content/shaders/terrain.frag.hlsl
 inline constexpr const char* kTerrainFarVsPath = "content/shaders/terrainfar.vert.hlsl.spv";
 
 struct TerrainField {
+    tour::WindVolumes windVolumes{};
     TerrainDesc desc{};
 
     // Baked state (valid == built from a ::tour::TerrainSource).

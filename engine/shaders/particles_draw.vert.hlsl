@@ -132,6 +132,16 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
         corner.x * c - corner.y * s,
         corner.x * s + corner.y * c);
 
+    [branch] if (em.tail.y < -1.f)
+    {
+        // Velocity-aligned sprites shorten as they turn toward the eye.
+        float3 v = pcDraw.particles.Get().particles[instance].velSize.xyz;
+        float3 viewV = mul(pcDraw.frameUniforms.Get().view, float4(v, 0.f)).xyz;
+        float projected = length(viewV.xy);
+        float2 axis = projected > .001f ? viewV.xy / projected : float2(1.f, 0.f);
+        float aspect = lerp(1.f, -em.tail.y, projected / max(.001f, length(viewV)));
+        spun = axis * (corner.x * aspect) + float2(-axis.y, axis.x) * corner.y;
+    }
     float2 offset = spun * size;
 
     float4 centerClip = mul(

@@ -96,6 +96,7 @@
 
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
+#include "editor_procedural_graph.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
 
@@ -2456,6 +2457,7 @@ class EditorApp : public tour::App {
     // .statemachine authoring uses the shared graph canvas and keeps
     // its own document/undo history, separate from the .tour scene.
     StateMachineGraphEditor m_stateGraph;
+    ProceduralGraphEditor m_proceduralGraph;
 
     // ---- source scene ----
     // m_gltfPath is the scene identity (a local file path);

@@ -77,9 +77,7 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
             state.positions[idNode] = {float(ordinal % 4) * 255.0f, float(ordinal / 4) * 152.0f};
         ++ordinal;
     }
-    const auto pin = [&](uint32_t nodeId,
-                         const std::string& name,
-                         tour::PortDirection direction) {
+    const auto pin = [&](uint32_t nodeId, const std::string& name, tour::PortDirection direction) {
         auto it = doc.nodes.find(nodeId);
         if (it == doc.nodes.end())
             return screen({0, 0});
@@ -163,8 +161,10 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                       IM_COL32(242, 243, 247, 255),
                       n.type.c_str());
         ImGui::PushID(int(nodeId));
-        ImGui::SetCursorScreenPos(pos);
-        ImGui::InvisibleButton("##nodebody", ImVec2(w, h));
+        // Leave the full pin hit area free. Otherwise the body claims
+        // clicks on the inner half of each input and output.
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + 9.f, pos.y));
+        ImGui::InvisibleButton("##nodebody", ImVec2(w - 18.f, h));
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             state.selectedNode = int(nodeId);
             state.selectedLink = -1;

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"MotionSpeed","xy":[0,0]},
+    {"id":2,"type":"Smoothstep","xy":[225,0],"values":{"low":2,"high":15}},
+    {"id":3,"type":"Multiply","xy":[445,0],"values":{"b":680}},
+    {"id":4,"type":"WindX","xy":[430,170]},
+    {"id":5,"type":"WindZ","xy":[430,285]},
+    {"id":6,"type":"MotionBox","xy":[660,0],"values":{"radius":5.5,"vy":1.8,"spread":0.7,"life":0.46,"lifeRange":0.72,"gravity":0.24,"response":1.65}},
+    {"id":7,"type":"GpuSprites","xy":[900,0],"values":{"size":0.095,"intensity":11500}}
+  ],
+  "links": [
+    [1,1,2,"x"],
+    [2,2,3,"a"],
+    [3,3,6,"rate"],
+    [4,4,6,"vx"],
+    [5,5,6,"vz"],
+    [6,6,7,"source"]
+  ]
+}

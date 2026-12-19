@@ -123,6 +123,14 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
     if (em.fade.y > 0.0)
         fade *= saturate((1.0 - t) / em.fade.y);
 
+    if (em.tail.y < -1.f)
+    {
+        // Soft filaments in the existing additive pass. No light-list walk.
+        float y = IN.quad.y + .16f * sin(IN.quad.x * 5.f + 4.f * t);
+        float strands = .25f + .75f * exp2(-9.f * y * y);
+        float a = falloff * strands * saturate(fade);
+        return float4(SanitizeHdr(IN.color.rgb * (em.color.w * a)), a);
+    }
     if (pcDraw.renderMode == 1u)
     {
         // Large warm, irregular alpha-blended clouds rather than additive

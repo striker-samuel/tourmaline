@@ -32,7 +32,11 @@ struct TerrainGrassBatches { uint4 batches[1024]; };
 struct TerrainPushBlock
 {
     GPU_PTR_READ(TerrainPatches) patches;
+#ifdef TERRAIN_GRASS
+    uint64_t windVolumes;
+#else
     GPU_PTR_READ(TerrainDraws) draws;
+#endif
 #ifdef TERRAIN_WATER
     uint waterCells;
     uint waterModel;

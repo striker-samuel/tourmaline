@@ -834,6 +834,7 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     geometry.riverAddress = 0;
     geometry.riverCount = 0;
     geometry.grassAddress = 0;
+    geometry.windAddress = 0;
     geometry.grassCount = 0;
     geometry.drawAddress = 0;
     geometry.deformationAddress = 0;
@@ -1154,7 +1155,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
         auto next =
             ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
-                                 riverCapacity * sizeof(tour::RiverSegment),
+                                 riverCapacity * sizeof(tour::RiverSegment) + sizeof(windVolumes),
                              BufferType_Uniform,
                              "terrain selected patches");
         if (next.empty())
@@ -1180,8 +1181,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
     if (!rivers.empty()) {
-        const size_t offset =
-            dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch);
+        const size_t offset = dst.capacity * sizeof(lod::Patch) +
+                              GrassCapacity * sizeof(GrassBatch) + sizeof(windVolumes);
         ctx.UploadDataToBuffer(dst.patches,
                                rivers.data(),
                                rivers.size_bytes(),
@@ -1193,7 +1194,18 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         geometry.riverCount = uint32_t(rivers.size());
     }
     if (!grassBatches.empty()) {
-        const size_t offset = dst.capacity * sizeof(lod::Patch);
+        const size_t windOffset = dst.capacity * sizeof(lod::Patch);
+        if (!windVolumes.Empty() && windVolumes.response.x > 0) {
+            ctx.UploadDataToBuffer(dst.patches,
+                                   &windVolumes,
+                                   sizeof(windVolumes),
+                                   PipelineStageBit_Vertex,
+                                   AccessFlags::ShaderRead,
+                                   0,
+                                   windOffset);
+            geometry.windAddress = geometry.address + windOffset;
+        }
+        const size_t offset = windOffset + sizeof(windVolumes);
         ctx.UploadDataToBuffer(dst.patches,
                                grassBatches.data(),
                                grassBatches.size() * sizeof(GrassBatch),
@@ -1475,7 +1487,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                    RasterSettings{.cullMode = CullMode::None});
             pushPcTail();
             auto bladeHeader = header;
-            bladeHeader.draws = 0;
+            // Blades use the draw-list slot for the per-flight wind block.
+            bladeHeader.draws = geometry.windAddress;
             bladeHeader.firstVisible = 0;
             bladeHeader.batches = geometry.grassAddress;
             cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);

@@ -97,7 +97,7 @@ static nlohmann::json EcotopeFixture() {
             "pasture":{"materials":{"grass":"65ba45,0.5"}},
             "dry":{"materials":{"ground":"ee9933,0.72"}},
             "water":{},
-            "powder":{"snowLine":1650,"particles":{"snow":{"rate":1480,"size":0.04}}}
+            "powder":{"snowLine":1650}
         },
         "ecotopes":{
             "wetland":{"mask":"wetland","assets":"water","placementDensity":0},
@@ -111,14 +111,19 @@ static nlohmann::json EcotopeFixture() {
 void TestMapEcotopes() {
     using Map = app::bistro::MapEcotopes;
     auto config = EcotopeFixture();
-    const auto map = Map::Read(config);
+    const auto presets =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "tools/procedurals";
+    config["assetPalettes"]["powder"]["procedurals"] = {
+        "snowfall.procedural", "cliff_streamers.procedural", "spindrift.procedural"};
+    config["procedurals"] = {"rolling_wake.procedural"};
+    const auto map = Map::Read(config, presets);
     auto cover = map.Weights({.5f, 1, .25f, 1}, 34);
     Check(cover[Map::Meadow] == .25f && cover[Map::Heath] == .5f && cover[Map::Alpine] == 0,
           "ecotope.lowland-weights");
     Check(map.Weights({.5f, 1, .25f, 1}, 3000)[Map::Alpine] == 1 &&
-              map.Weights({0, 0, 0, 0}, 3000)[Map::Alpine] == 0 &&
-              map.habitats[Map::Alpine].flakes.rate == 1480 &&
-              !map.habitats[Map::Meadow].flakes.rate,
+              map.Weights({0, 0, 0, 0}, 3000)[Map::Alpine] == 0 && map.emitters.size() == 3 &&
+              map.emitters[0].slot == Map::Alpine &&
+              map.emitters[0].program.Evaluate({}).box.rate == 2150 && map.motionField.has_value(),
           "ecotope.snow-particle-source-and-holes");
     using namespace tour::worldchannels;
     WorldPalette palette;
@@ -159,6 +164,85 @@ void TestMapEcotopes() {
         }
         Check(rejected, "ecotope.require-v2-map");
     }
+}
+
+void TestProceduralGraphs() {
+    using Graph = tour::ProceduralGraph;
+    using Program = tour::ProceduralProgram;
+    const auto presets =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "tools/procedurals";
+    auto graph = Graph::Load(presets / "cliff_streamers.procedural");
+    const auto bytes = graph.Write().dump();
+    const auto loaded = Graph::Read(nlohmann::json::parse(bytes));
+    Check(loaded.Write().dump() == bytes, "procedural.roundtrip-nodes-links-layout-and-literals");
+    auto p = Program::Compile(loaded);
+    const auto box = p.Evaluate({0, 1, {3, 4}}).box;
+    Check(std::abs(box.rate - 60) < .01f && std::abs(box.velocity.z - 12.4f) < .01f &&
+              p.Evaluate({1, 1, {0, 0}}).box.rate == 0,
+          "procedural.wind-and-pulse");
+    Check(p.SetParameter("driftScale", 2) && !p.SetParameter("missing", 1) &&
+              !p.SetParameter("driftScale", std::numeric_limits<float>::infinity()) &&
+              p.Evaluate({0, 1, {3, 4}}).box.velocity.x == 6,
+          "procedural.named-parameter");
+    const auto field =
+        Program::Compile(Graph::Load(presets / "rolling_wake.procedural")).Evaluate({}).field;
+    std::array<tour::WindVolume, 32> volumes{};
+    volumes[0] = field.Sweep({0, 1, 0}, 1, {100, 0, 0});
+    volumes[31] = field.Sweep({32, 1, 31}, 1, {0, 0, 10});
+    tour::WindVolumes packed{};
+    packed.Assign(volumes, field.grassBend);
+    Check(packed.response.y == 2 && packed.rows[0].tailInvLengthSq.x == -18 &&
+              packed.rows[0].flowLift.x == 16 &&
+              (packed.xMasks.front() & packed.zMasks.front()) == 1 &&
+              (packed.xMasks.front() & packed.zMasks.back()) == 0,
+          "procedural.capsule-bounds-and-mask");
+    volumes.fill(volumes[0]);
+    packed.Assign(volumes, .12f);
+    Check(packed.xMasks.front() == UINT32_MAX && packed.zMasks.front() == UINT32_MAX,
+          "procedural.full-32");
+    packed.Assign({}, .1f);
+    Check(packed.Empty() && packed.xMasks.front() == 0, "procedural.clear");
+    auto rejects = [](const auto& g) {
+        try {
+            Program::Compile(g);
+            return false;
+        } catch (const std::exception&) {
+            return true;
+        }
+    };
+    auto bad = graph;
+    bad.topology.links.at(1).from = 3;
+    Check(rejects(bad), "procedural.cycle");
+    bad = graph;
+    bad.topology.links.at(15).from = 1;
+    Check(rejects(bad), "procedural.port-types");
+    bad = graph;
+    bad.topology.links.erase(15);
+    Check(rejects(bad), "procedural.missing-source");
+    bad = graph;
+    bad.attrs.at(14).values["radius"] = -1;
+    Check(rejects(bad), "procedural.invalid-box");
+    Graph math;
+    math.Add(4, "GpuSprites");
+    math.Add(3, "CameraBox");
+    math.Add(2, "Divide");
+    math.Add(1, "Subtract");
+    math.attrs[1].values = {{"a", 9}, {"b", 3}};
+    math.attrs[2].values["b"] = 2;
+    math.topology.links = {
+        {1, {1, 1, 2, "out", "a"}}, {2, {2, 2, 3, "out", "rate"}}, {3, {3, 3, 4, "out", "source"}}};
+    Check(Program::Compile(math).Evaluate({}).box.rate == 3, "procedural.subtract-divide");
+    math.attrs[2].values["b"] = 0;
+    Check(Program::Compile(math).Evaluate({}).box.rate == 0, "procedural.safe-divide");
+    auto cfg = EcotopeFixture();
+    cfg["procedurals"] = {"../rolling_wake.procedural"};
+    bool rejected = false;
+    try {
+        app::bistro::MapEcotopes::Read(cfg, presets);
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    Check(rejected, "procedural.sibling-only");
 }
 
 void TestBistroValley() {
@@ -2430,6 +2514,7 @@ int main() {
     TestGpuPassCosts();
     TestCliParse();
     TestMapEcotopes();
+    TestProceduralGraphs();
     TestBistroValley();
     TestEcotopeLighting();
     TestRuntime();

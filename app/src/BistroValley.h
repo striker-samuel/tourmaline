@@ -114,9 +114,11 @@ struct ValleyMap {
 
 // The same map paints the terrain masks in tools/bistro_terrain.py. The
 // runtime keeps the exact 3D volumes for the per-segment fog lookup.
-inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
+inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene,
+                                       const nlohmann::json& map,
+                                       const std::filesystem::path& directory = {}) {
     ValleyMap result;
-    result.ecotopes = MapEcotopes::Read(map);
+    result.ecotopes = MapEcotopes::Read(map, directory);
     if (map.contains("wind")) {
         using tour::worldchannels::Resolution;
         const auto& config = map.at("wind");
@@ -326,7 +328,8 @@ inline ValleyMap InstallValley(tour::TransformHierarchy& scene, const std::strin
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error("cannot open valley map " + path);
-    auto result = InstallValleySettings(scene, nlohmann::json::parse(input));
+    auto result = InstallValleySettings(
+        scene, nlohmann::json::parse(input), std::filesystem::path(path).parent_path());
     if (!result.descent.is_null()) {
         auto& camera = result.descent.at("camera");
         const std::filesystem::path graph(camera.at("graph").get<std::string>());

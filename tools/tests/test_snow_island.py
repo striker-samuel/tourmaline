@@ -30,8 +30,23 @@ class SnowIslandTests(unittest.TestCase):
         self.assertTrue(all(0 <= speed <= 32 for row in grid for _, speed in row))
         self.assertGreater(grid[0][2][1], grid[1][2][1])
         self.assertTrue(0 < wind["gust"] <= 1)
-        snow = zones["assetPalettes"]["powder"]["particles"]["snow"]
-        self.assertEqual(snow["velocity"], [0, -2.25, 0])
+        graphs = zones["assetPalettes"]["powder"]["procedurals"]
+        self.assertIn("cliff_streamers.procedural", graphs)
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            island.stage_procedurals(zones, out)
+            self.assertEqual({p.name for p in out.glob("*.procedural")},
+                             set(graphs + zones["procedurals"]))
+            snow = out / "snowfall.procedural"
+            nodes = json.loads(snow.read_text())["nodes"]
+            box = next(n for n in nodes if n["type"] == "CameraBox")
+            self.assertEqual(box["values"]["vy"], -2.25)
+            snow.write_text("local edits")
+            island.stage_procedurals(zones, out)
+            self.assertEqual(snow.read_text(), "local edits")
+            zones["procedurals"] = ["../outside.procedural"]
+            with self.assertRaises(ValueError):
+                island.stage_procedurals(zones, out)
 
     def test_cove_and_headlands(self):
         # Sample at the heightfield pitch. The run crosses one connected

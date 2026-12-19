@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "MapEcotopes.h"
 #include "MountainDescent.h"
 
 #include <Engine/App/Element.h>
@@ -29,14 +30,16 @@ class SnowIsland final : public tour::IAppElement {
                std::shared_ptr<tour::World*> world,
                bool fixedStep,
                const tour::SurfaceBumps& bumps,
-               const nlohmann::json& descent)
+               const nlohmann::json& descent,
+               MotionSamples& motion)
         : renderer_(renderer), world_(std::move(world)), fixedStep_(fixedStep), bumps_(bumps),
-          descentConfig_(descent) {}
+          descentConfig_(descent), motion_(motion) {}
     const char* ElementName() const override {
         return "SnowIsland";
     }
     void onRender(tour::ElementFrame&) override {}
     void onDetach() override {
+        motion_.count = 0;
         if (descent_)
             renderer_.SetDdgiFocus(std::nullopt);
         if (reflectionSubject_)
@@ -69,10 +72,13 @@ class SnowIsland final : public tour::IAppElement {
             return;
         }
         bool moved = false;
+        int steps = 0;
         while (ticks_ >= 1.) {
             ticks_ -= 1.;
+            ++steps;
             const bool fresh = tick_ == 0;
             if (fresh) {
+                motionValid_ = false;
                 snow_->Reset();
                 if (!snow_->StampTexture(drift_,
                                          center_,
@@ -94,6 +100,9 @@ class SnowIsland final : public tour::IAppElement {
             }
             tick_ = (tick_ + 1) % SnowRun::LoopTicks;
         }
+        if (!steps)
+            return;
+        motion_.count = 0;
         if (!moved)
             return;
         const auto slope = snow_->Surface().rotation;
@@ -102,14 +111,25 @@ class SnowIsland final : public tour::IAppElement {
             const auto local = rolls_[i].bottom + glm::vec3(0, .72f * radius, 0);
             auto model = glm::scale(glm::mat4_cast(slope * rolls_[i].rotation), glm::vec3(radius));
             model[3] = glm::vec4(glm::vec3(center_) + slope * local, 1);
+            TrackMotion(i, glm::vec3(model[3]), radius, steps);
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));
         }
+        motionValid_ = true;
         tour::recalculateGlobalTransforms(scene);
     }
 
   private:
     static constexpr glm::dvec3 center_{-875, 3260, -125};
+    void TrackMotion(size_t i, glm::vec3 center, float radius, int steps) {
+        static_assert(MountainDescent::MaxBalls <= tour::WindVolumes::Capacity);
+        if (motionValid_) {
+            auto v = (center - previous_[i]) / (float(steps) * SnowRun::Step);
+            if (glm::dot(v, v) > .01f)
+                motion_.bodies[motion_.count++] = {center, v, radius};
+        }
+        previous_[i] = center;
+    }
     void Follow(tour::World& world) {
         auto& run = *descent_;
         auto ground = [&](float x, float z) {
@@ -142,18 +162,22 @@ class SnowIsland final : public tour::IAppElement {
                     tile->Reset();
                 }
                 tracks_ = {};
+                motionValid_ = false;
                 run.Step(ground, paint);
             }
         }
         if (!steps)
             return;
         auto& scene = world.m_hierarchy;
+        motion_.count = 0;
         unsigned halfRate = 0;
         glm::vec3 center{};
         for (size_t i = 0; i < run.subjects.size(); ++i) {
             const auto& sphere = run.subjects[i];
             auto& body = run.bodies[i];
             center += sphere.center;
+            if (body.waterAge < 0)
+                TrackMotion(i, sphere.center, sphere.radius, steps);
             halfRate += body.tick.half;
             if (body.pendingSplash) {
                 renderer_.SpawnParticleBurst(
@@ -171,6 +195,7 @@ class SnowIsland final : public tour::IAppElement {
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));
         }
+        motionValid_ = true;
         for (const auto& [node, body] : lightFollowers_) {
             scene.localTransform[node][3] = glm::vec4(run.subjects[body].center, 1);
             tour::markAsChanged(scene, int(node));
@@ -445,6 +470,9 @@ class SnowIsland final : public tour::IAppElement {
     tour::StampPalette::Id drift_{}, groove_{}, roller_{}, pill_{};
     const tour::SurfaceBumps& bumps_;
     const nlohmann::json& descentConfig_;
+    MotionSamples& motion_;
+    bool motionValid_ = false;
+    std::array<glm::vec3, MountainDescent::MaxBalls> previous_{};
     std::optional<size_t> reflectionSubject_;
     std::vector<std::pair<tour::NodeId, size_t>> lightFollowers_;
     std::unique_ptr<MountainDescent> descent_;

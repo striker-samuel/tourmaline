@@ -1301,6 +1301,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawPlacementGraph();
     if (m_showParticleSourcePanel)
         DrawParticleSourcePanel();
+    if (m_proceduralGraph.show) {
+        m_proceduralGraph.Draw();
+        m_imguiFocusInPlacementGraph |= m_proceduralGraph.Focused();
+    }
     if (m_stateGraph.show) {
         m_stateGraph.Draw();
         m_imguiFocusInPlacementGraph |= m_stateGraph.Focused();
@@ -2022,7 +2026,7 @@ void EditorApp::DrawMenuBar() {
             CloseScene();
         ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
-            if (m_tourDirty || m_ecotopes.dirty())
+            if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty())
                 m_showExitPrompt = true;
             else
                 RequestClose();
@@ -2466,6 +2470,8 @@ void EditorApp::DrawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Placement graph", nullptr, m_placement.showGraph))
             m_placement.showGraph = !m_placement.showGraph;
+        if (ImGui::MenuItem("Procedural graph...", nullptr, m_proceduralGraph.show))
+            m_proceduralGraph.show = !m_proceduralGraph.show;
         if (ImGui::MenuItem("State machine graph...", nullptr, m_stateGraph.show))
             m_stateGraph.show = !m_stateGraph.show;
         ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
@@ -2555,6 +2561,8 @@ void EditorApp::DrawMenuBar() {
         if (ui::SystemModalCloseRequested())
             ImGui::CloseCurrentPopup(); // OS X is Cancel, never Discard
         else {
+            if (m_proceduralGraph.Dirty())
+                ImGui::TextWrapped("The procedural graph has unsaved changes.");
             if (m_ecotopes.dirty())
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
             if (m_tourDirty)
@@ -2562,7 +2570,8 @@ void EditorApp::DrawMenuBar() {
             ImGui::TextWrapped("Save the scene before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if ((!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
+                if ((!m_proceduralGraph.Dirty() || m_proceduralGraph.Save()) &&
+                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else

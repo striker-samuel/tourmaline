@@ -442,9 +442,10 @@ def snow_map():
         [[23, 8], [12, 7], [8, 6], [-3, 5], [-16, 5]]])
     # The scene resolves palettes and compiles placement rules once. Snow
     # follows the alpine band even when a free camera leaves the course.
+    zones["procedurals"] = ["rolling_wake.procedural"]
     zones["assetPalettes"] = dict(
-        powder=dict(snowLine=1650, particles=dict(
-            snow=dict(rate=2150, size=.041, radius=25, velocity=[0, -2.25, 0]))),
+        powder=dict(snowLine=1650, procedurals=["snowfall.procedural", "cliff_streamers.procedural",
+                                                "spindrift.procedural"]),
         pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",
                                     simulation="0.44,0.83,0.68,0.51")),
         strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",
@@ -560,6 +561,24 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         return manifest
 
 
+def stage_procedurals(zones, out, source=None):
+    """Keep local edits when regenerating. Explicit --zones uses its own siblings."""
+    directory = source.parent if source else Path(__file__).with_name("procedurals")
+    for owner in [zones, *zones["assetPalettes"].values()]:
+        for name in owner.get("procedurals", []):
+            if (not name or any(c in name for c in "/\\:") or
+                    Path(name).suffix != ".procedural"):
+                raise ValueError(f"expected a sibling .procedural asset, got {name!r}")
+            target = out / name
+            if target.exists() and not source:
+                continue
+            origin = directory / name
+            if not origin.is_file():
+                raise ValueError(f"missing procedural asset {origin}")
+            if origin.resolve() != target.resolve():
+                shutil.copyfile(origin, target)
+
+
 def build(args):
     out = args.out.resolve()
     content = out / "content"
@@ -571,6 +590,7 @@ def build(args):
     zones = json.loads(args.zones.read_text(encoding="utf-8")) if args.zones else snow_map()
     if zones.get("version") != 2 or not zones.get("assetPalettes") or not zones.get("ecotopes"):
         raise ValueError("--zones requires a v2 ecotope map. Omit it to create a fresh map.")
+    stage_procedurals(zones, out, args.zones)
     zones.pop("descent", None)
     zones["snowBumpsCm"] = 48 if descent else 18
     if descent:

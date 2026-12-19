@@ -661,6 +661,10 @@ void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
+    if (m_proceduralGraph.Focused()) {
+        m_proceduralGraph.Save();
+        return;
+    }
     if (m_ecotopes.focused()) {
         m_ecotopes.save();
         return;
@@ -680,7 +684,7 @@ void EditorApp::ModalEscape() {
         return;
     if (m_ecotopes.cancel())
         return;
-    if (m_tourDirty || m_ecotopes.dirty())
+    if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty())
         m_showExitPrompt = true;
     else
         RequestClose();

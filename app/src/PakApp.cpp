@@ -1193,7 +1193,8 @@ int RunPakApp(PakAppConfig cfg) {
                                                              worldHandle,
                                                              cfg.cli.benchFrames > 0,
                                                              terrainPlacement->snowBumps,
-                                                             terrainPlacement->descent);
+                                                             terrainPlacement->descent,
+                                                             terrainPlacement->motion);
             // The world source populates the descent later, during attach.
             element->SetDecalShortcutOverride([weak = std::weak_ptr(snow)] {
                 const auto island = weak.lock();
@@ -1203,8 +1204,8 @@ int RunPakApp(PakAppConfig cfg) {
         }
         element.reset();
         if (cfg.run.probeSweep.empty() && terrainPlacement && !cfg.run.bistroTerrainZones.empty())
-            app.AddElement(std::make_shared<bistro::EcotopeWeather>(
-                renderer, worldHandle, terrainPlacement->ecotopes));
+            app.AddElement(std::make_shared<bistro::EcotopeProcedurals>(
+                renderer, worldHandle, terrainPlacement->ecotopes, terrainPlacement->motion));
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

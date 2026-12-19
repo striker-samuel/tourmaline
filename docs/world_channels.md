@@ -90,10 +90,14 @@ Shaders include `world_wind.hlsli` after `common.hlsli`. Sample
 `WorldWindGust(mean, xz, frame.time, frame.wind.gust)` for animation.
 Grass tips bend while their roots stay fixed. Motion reconstruction uses
 root motion. Ripples on oceans and lakes follow the wind, while swell,
-river currents and high cloud drift retain separate controls. Snow
-emitters add wind at the camera to the ecotope's launch velocity.
-Already emitted particles keep their velocity. Maps without wind retain
-their ordinary grass lean, ripples and snow velocity.
+river currents and high cloud drift retain separate controls.
+
+[Procedural graphs](procedural_graphs.md) can read horizontal wind and
+speed at the camera or a moving emitter. A missing wind channel reads as
+zero. Launch velocity affects new sprites. Live sprites also sample a
+separate, transient field of swept spheres when the box's `response`
+is positive. The same field bends grass tips. Moving bodies never dirty
+the authored map or force a world texture upload.
 
 ## CPU navigation
 

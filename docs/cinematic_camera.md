@@ -87,6 +87,7 @@ windblown snow to the cliff and reduces building density on the dunes.
 ```json
 {
   "version": 2,
+  "procedurals": ["rolling_wake.procedural"],
   "ecotopes": {
     "cliff": {"mask":"snow", "assets":"powder", "placementDensity":0},
     "dune": {"mask":"heath", "assets":"strand", "placementDensity":0.32}
@@ -94,7 +95,7 @@ windblown snow to the cliff and reduces building density on the dunes.
   "assetPalettes": {
     "powder": {
       "snowLine":1650,
-      "particles":{"snow":{"rate":2150, "radius":25, "size":0.041, "velocity":[3.5,-2.25,-1.35]}}
+      "procedurals":["snowfall.procedural", "cliff_streamers.procedural", "spindrift.procedural"]
     },
     "strand": {"materials":{"ground":"d8ae73,0.68", "grass":"b79b58,0.22"}}
   }
@@ -109,7 +110,13 @@ the local weather. The GPU wraps flakes inside a camera-centred box with
 the authored half-width in metres. The rate is in flakes per second, size
 is the initial half-width in metres and velocity is in metres per second.
 The host samples the ground under the camera, so the same settings apply
-to a player camera and a cinematic camera. No per-flake terrain queries run.
+to a player camera and a cinematic camera. The moving spindrift box samples
+under the largest active body instead. Both paths avoid per-flake terrain queries.
+
+The generator stages the [procedural graphs](procedural_graphs.md) beside
+`zones.json`. Replace inline `particles.snow` with the palette references
+above when regenerating an older local course. The world-level motion graph
+keeps bending grass after the cliff emitters fade out.
 
 Lowland material entries use the existing packed world palette values
 for ground, grass, water, shallows and simulation. The palette overrides

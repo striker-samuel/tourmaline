@@ -3644,6 +3644,10 @@ class WorldRenderer : public IRenderer {
     }
     // Keep map weather separate from graph sources and transient bursts.
     // The map reserves stable slots for the lifetime of the world.
+    // Publish once per simulation update. An empty span clears all sources.
+    void SetWindVolumes(std::span<const WindVolume> sources, float grassBend = .12f) {
+        m_terrain.windVolumes.Assign(sources, grassBend);
+    }
     void SetWeatherEmitters(std::span<const smvk::ParticleEmitterGpu> rows) {
         m_weatherEmitters.assign(rows.begin(), rows.end());
     }
@@ -3981,6 +3985,7 @@ class WorldRenderer : public IRenderer {
     bool m_particlesEnabled = true;
     ParticleDemo m_particleDemo{};
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
+    smvk::Holder<smvk::BufferHandle> m_particleWindBuffer{};
     std::vector<smvk::ParticleEmitterGpu> m_weatherEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
     tour::PlacementDrawPrograms m_meshParticleDraw;

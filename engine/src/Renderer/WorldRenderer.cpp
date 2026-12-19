@@ -3669,6 +3669,8 @@ void WorldRenderer::onDetach() {
     m_cloudCoverage = {};
     m_cloudShape = {};
     m_weatherEmitters.clear();
+    m_particleWindBuffer = {};
+    SetWindVolumes({});
     m_spriteParticleTailSeconds = 0.f;
     m_worldFields.SetWorkPool(nullptr);
     // GeometryFX filter state: frees rendergraph logicals AND the
@@ -10714,7 +10716,21 @@ bool WorldRenderer::SubmitParticleStepImpl(float dt,
         }
     }
 
+    // The fixed step precedes the render graph. Upload on the same ordered
+    // command buffer as the emitters so no reader sees the next step early.
+    const auto& wind = m_terrain.windVolumes;
+    uint64_t windAddress = 0;
+    if (spriteRequested && !wind.Empty()) {
+        if (m_particleWindBuffer.empty())
+            m_particleWindBuffer = m_context->CreateBuffer(
+                sizeof(wind), smvk::BufferType_Storage, "particle wind volumes");
+        if (m_particleWindBuffer.empty())
+            return false;
+        windAddress = m_context->GetBufferDeviceAddress(m_particleWindBuffer);
+    }
     auto record = [&](smvk::CommandBuffer& cmd) {
+        if (windAddress)
+            cmd.UpdateStorageBuffer(m_particleWindBuffer, &wind, sizeof(wind));
         const uint32_t spriteCount = spriteRequested ? UpdateParticles(cmd, dt, camera) : 0;
         if (!meshRows.empty())
             cmd.UpdateStorageBuffer(
@@ -10746,6 +10762,8 @@ bool WorldRenderer::SubmitParticleStepImpl(float dt,
             sim.cameraX = camera.x;
             sim.cameraY = camera.y;
             sim.cameraZ = camera.z;
+            sim.windLo = uint32_t(windAddress);
+            sim.windHi = uint32_t(windAddress >> 32);
             cmd.BindComputePipeline(ps.simProgram);
             cmd.PushConstants(0, sizeof(sim), &sim, smvk::ShaderStage::All);
             cmd.Dispatch(

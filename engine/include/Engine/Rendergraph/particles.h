@@ -141,7 +141,8 @@ struct alignas(16) ParticleEmitterGpu {
     glm::vec4 life = glm::vec4(1.5f, 3.5f, 60.0f,
                                static_cast<float>(kParticleShape_Cone)); // 80
     glm::vec4 fade = glm::vec4(0.08f, 0.35f, 0.25f, 0.0f);               // 96
-    glm::vec4 tail = glm::vec4(0.0f); // 112 carry (GPU-owned) + pads
+    glm::vec4 tail =
+        glm::vec4(0.0f); // 112 carry, mode (-aspect for streak), visibility, local wind response
 };
 static_assert(sizeof(ParticleEmitterGpu) == 128);
 static_assert(sizeof(ParticleEmitterGpu) % 16 == 0);
@@ -167,7 +168,7 @@ struct ParticlesEmitPush {
 };
 static_assert(sizeof(ParticlesEmitPush) == 48);
 
-// Must match particles_sim.cs.hlsl ParticlesSimPush (48 bytes).
+// Must match particles_sim.cs.hlsl ParticlesSimPush (64 bytes).
 struct ParticlesSimPush {
     uint64_t particles = 0;    // 0  pool BDA
     uint64_t freeList = 0;     // 8  free-list stack BDA
@@ -177,14 +178,14 @@ struct ParticlesSimPush {
     float gravityZ = 0.0f;     // 32
     float dt = 0.0f;           // 36
     uint32_t maxParticles = 0; // 40
-    uint32_t pad0 = 0;         // 44
+    uint32_t windLo = 0;       // 44 low half of optional local wind BDA
     // Ambient (camera-box) wrapping: particles of an emitter with
     // fade.w > 0 toroidally wrap into this box around the camera (see
     // particles_sim.cs.hlsl). Always pushed (harmless for world emitters).
     float cameraX = 0.0f; // 48 camera world pos (ambient wrap center)
     float cameraY = 0.0f; // 52
     float cameraZ = 0.0f; // 56
-    uint32_t pad1 = 0;    // 60
+    uint32_t windHi = 0;  // 60 high half
 };
 static_assert(sizeof(ParticlesSimPush) == 64);
 

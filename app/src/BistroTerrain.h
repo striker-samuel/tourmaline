@@ -24,6 +24,7 @@ struct TerrainPlacement {
     tour::PlacementWorldRuntime runtime;
     tour::SurfaceBumps snowBumps{18};
     MapEcotopes ecotopes;
+    MotionSamples motion;
     nlohmann::json descent;
 
     void Attach(tour::World& world,
@@ -168,78 +169,120 @@ struct TerrainPlacement {
 
 // Runs after the camera owner and before the host submits its existing
 // particle step. This works with a free camera or a cinematic one.
-class EcotopeWeather final : public tour::IAppElement {
+class EcotopeProcedurals final : public tour::IAppElement {
   public:
-    EcotopeWeather(tour::WorldRenderer& renderer,
-                   std::shared_ptr<tour::World*> world,
-                   const MapEcotopes& map)
-        : renderer_(renderer), world_(std::move(world)), map_(map) {}
+    EcotopeProcedurals(tour::WorldRenderer& renderer,
+                       std::shared_ptr<tour::World*> world,
+                       const MapEcotopes& map,
+                       const MotionSamples& motion)
+        : renderer_(renderer), world_(std::move(world)), map_(map), motion_(motion) {}
     const char* ElementName() const override {
-        return "EcotopeWeather";
+        return "EcotopeProcedurals";
     }
     void onRender(tour::ElementFrame&) override {}
+    void onDetach() override {
+        if (map_.motionField)
+            renderer_.SetWindVolumes({});
+        if (!map_.emitters.empty())
+            renderer_.SetWeatherEmitters({});
+    }
     void onUpdate(float dt) override {
-        if (!*world_)
+        if (!*world_ || (map_.emitters.empty() && !map_.motionField))
             return;
-        if (!initialized_) {
-            for (unsigned i = 0; i < MapEcotopes::Count; ++i) {
-                const auto& snow = map_.habitats[i].flakes;
-                if (snow.rate == 0)
-                    continue;
-                slots_[count_] = i;
-                auto& row = rows_[count_++];
-                row.color = {.52f, .62f, .80f, 11500.f};
-                row.size = {snow.size, snow.size * .58f, 1.f, float(6101 + i)};
-                row.life = {1.6f, 2.8f, 0.f, float(smvk::kParticleShape_Box)};
-                row.fade = {.12f, .26f, .16f, snow.radius};
-            }
-            initialized_ = true;
-            if (count_)
-                std::fprintf(stderr, "[Ecotopes] %u ambient snow emitter(s)\n", count_);
-        }
-        if (!count_)
-            return;
-        const auto eye = renderer_.CameraPositioner().cameraPosition_;
         using Wind = tour::worldchannels::WindChannel;
+        using Program = tour::ProceduralProgram;
         const auto& channels = (*world_)->channels;
         const auto* wind = channels ? channels->Get<Wind>(Wind::Id) : nullptr;
         elapsed_ += dt;
-        const auto drift = wind ? wind->Velocity(eye.x, eye.z, elapsed_) : glm::vec2(0.f);
         const auto& src = (*world_)->terrainSource;
         const auto& m = src.hfield.meta;
-        std::array<float, MapEcotopes::Count> weights{};
-        if (eye.x >= m.originX && eye.x < m.originX + m.worldSize && eye.z >= m.originZ &&
-            eye.z < m.originZ + m.worldSize) {
-            const smvk::terrain::MaskSet masks{&src.masks,
-                                               smvk::terrain::BlocksPerAxis(m),
-                                               smvk::terrain::kMaskTileRes,
-                                               src.maskPages};
-            const auto paint = smvk::terrain::SampleMaskRGBA(masks, m, m.worldSize, eye.x, eye.z);
-            weights = map_.Weights(paint, smvk::terrain::SampleHeight(src.hfield, eye.x, eye.z));
+        const smvk::terrain::MaskSet masks{&src.masks,
+                                           smvk::terrain::BlocksPerAxis(m),
+                                           smvk::terrain::kMaskTileRes,
+                                           src.maskPages};
+        const auto eye = renderer_.CameraPositioner().cameraPosition_;
+        const auto bodies = std::span(motion_.bodies).first(motion_.count);
+        // A stable source for a single moving box regardless of body count.
+        const auto anchor = std::max_element(
+            bodies.begin(), bodies.end(), [](auto& a, auto& b) { return a.radius < b.radius; });
+        const float speed = bodies.empty() ? 0.f : glm::length(anchor->velocity);
+        struct Sample {
+            glm::vec3 center;
+            Program::Inputs inputs;
+            std::array<float, MapEcotopes::Count> weights{};
+        };
+        auto sample = [&](glm::vec3 p) {
+            Sample s{p,
+                     {elapsed_,
+                      1.f,
+                      wind ? wind->Velocity(p.x, p.z, elapsed_) : glm::vec2(0),
+                      speed,
+                      0}};
+            if (p.x >= m.originX && p.x < m.originX + m.worldSize && p.z >= m.originZ &&
+                p.z < m.originZ + m.worldSize) {
+                s.inputs.height = smvk::terrain::SampleHeight(src.hfield, p.x, p.z);
+                s.weights =
+                    map_.Weights(smvk::terrain::SampleMaskRGBA(masks, m, m.worldSize, p.x, p.z),
+                                 s.inputs.height);
+            }
+            return s;
+        };
+        const auto camera = sample(eye);
+        const auto moving = bodies.empty() ? camera : sample(anchor->center);
+        if (map_.motionField) {
+            const auto field = map_.motionField->Evaluate(moving.inputs).field;
+            std::array<tour::WindVolume, tour::WindVolumes::Capacity> volumes;
+            for (size_t i = 0; i < bodies.size(); ++i) {
+                const auto& b = bodies[i];
+                volumes[i] = field.Sweep(b.center, b.radius, b.velocity);
+            }
+            renderer_.SetWindVolumes({volumes.data(), bodies.size()}, field.grassBend);
         }
-        for (unsigned i = 0; i < count_; ++i) {
-            const auto slot = slots_[i];
-            const auto& snow = map_.habitats[slot].flakes;
-            const auto v = snow.velocity + glm::vec3(drift.x, 0.f, drift.y);
-            const float speed = glm::length(v);
-            rows_[i].direction = glm::vec4(speed > 0.f ? v : glm::vec3(0, -1, 0), .28f);
-            rows_[i].velocity = {.75f * speed, 1.25f * speed, .04f, .045f};
-            rows_[i].position = glm::vec4(eye, snow.radius);
-            rows_[i].life.z = snow.rate * weights[slot];
-            rows_[i].tail.z = weights[slot];
+        // Keep emitter slots stable even as their weights fall to zero.
+        for (size_t i = 0; i < map_.emitters.size(); ++i) {
+            const auto& binding = map_.emitters[i];
+            const bool attached = binding.program.Producer() == Program::Op::MotionBox;
+            const auto& site = attached ? moving : camera;
+            auto in = site.inputs;
+            if (binding.slot != MapEcotopes::Count)
+                in.weight = site.weights[binding.slot];
+            if (attached && bodies.empty())
+                in.weight = 0;
+            const auto out = binding.program.Evaluate(in);
+            const auto& p = out.box;
+            const auto& sprite = out.sprites;
+            auto& row = rows_[i];
+            const float length = glm::length(p.velocity);
+            row.color = {sprite.tint, sprite.intensity};
+            row.size = {sprite.size, sprite.size * sprite.endRatio, 1.f, float(6101 + i)};
+            row.life = {
+                p.life, p.life + p.lifeRange, p.rate * in.weight, float(smvk::kParticleShape_Box)};
+            row.fade = {.12f, .26f, .16f, attached ? 0.f : p.radius};
+            row.direction = glm::vec4(length > 0 ? p.velocity : glm::vec3(0, -1, 0), p.spread);
+            row.velocity = {.75f * length, 1.25f * length, p.drag, p.gravity};
+            row.position = glm::vec4(site.center, p.radius);
+            row.tail = {0.f, sprite.aspect > 1.f ? -sprite.aspect : 0.f, in.weight, p.response};
         }
-        renderer_.SetWeatherEmitters({rows_.data(), count_});
+        renderer_.SetWeatherEmitters({rows_.data(), map_.emitters.size()});
+        if (!logged_ && (!map_.motionField || !bodies.empty())) {
+            std::fprintf(
+                stderr,
+                "[Procedurals] %zu GPU sprite rows, %zu local wind volumes, motion %.2f m/s\n",
+                map_.emitters.size(),
+                map_.motionField ? bodies.size() : size_t(0),
+                speed);
+            logged_ = true;
+        }
     }
 
   private:
     tour::WorldRenderer& renderer_;
     std::shared_ptr<tour::World*> world_;
     const MapEcotopes& map_;
-    std::array<smvk::ParticleEmitterGpu, MapEcotopes::Count> rows_{};
-    std::array<unsigned, MapEcotopes::Count> slots_{};
-    unsigned count_ = 0;
+    const MotionSamples& motion_;
+    std::array<smvk::ParticleEmitterGpu, MapEcotopes::MaxEmitters> rows_{};
     float elapsed_ = 0.f;
-    bool initialized_ = false;
+    bool logged_ = false;
 };
 
 } // namespace app::bistro

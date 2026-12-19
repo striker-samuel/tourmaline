@@ -2,28 +2,44 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/Graph/procedural_program.h>
 #include <Engine/Placement/placement_ir.h>
 #include <Engine/WorldPartition/WorldPalette.h>
 #include <array>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
 
 namespace app::bistro {
+
+// Game code publishes the current motion samples once after simulation.
+// The procedural consumer owns all visual policy, including fields and sprites.
+struct MotionSamples {
+    struct Body {
+        glm::vec3 center, velocity;
+        float radius;
+    };
+    std::array<Body, tour::WindVolumes::Capacity> bodies{};
+    unsigned count = 0;
+};
 
 // Resolve map-local names once. Lowland slots use the existing packed
 // terrain weights. The alpine overlay uses the snow material's height band.
 struct MapEcotopes {
     using Palette = tour::worldchannels::WorldPalette;
     enum Slot : unsigned { Meadow, Heath, Wetland, Alpine, Count };
-    struct Weather {
-        float rate = 0, radius = 23, size = .042f;
-        glm::vec3 velocity{3.f, -1.8f, -.8f};
+    using Program = tour::ProceduralProgram;
+    struct Emitter {
+        Slot slot;
+        Program program;
     };
+    static constexpr unsigned MaxEmitters = 8;
+    std::vector<Emitter> emitters;
+    std::optional<Program> motionField;
     struct Habitat {
         std::string atmosphere;
         float shellDensity = 1.f;
-        Weather flakes;
     };
     std::array<Habitat, Count> habitats{};
     std::map<std::string, Slot> names;
@@ -31,7 +47,8 @@ struct MapEcotopes {
     Palette materials{};
     uint32_t overrides = 0;
 
-    static MapEcotopes Read(const nlohmann::json& map) {
+    static MapEcotopes Read(const nlohmann::json& map,
+                            const std::filesystem::path& directory = {}) {
         MapEcotopes result;
         if (!map.contains("version") || !map["version"].is_number_integer() || map["version"] != 2)
             throw std::runtime_error("expected a version 2 ecotope map, regenerate the map");
@@ -47,6 +64,31 @@ struct MapEcotopes {
             }
             throw std::runtime_error("invalid ecotope parameter");
         };
+        auto load = [&](const nlohmann::json& files, Slot slot) {
+            if (!files.is_array())
+                throw std::runtime_error("expected procedurals array");
+            for (const auto& item : files) {
+                const auto filename = item.get<std::string>();
+                const std::filesystem::path file(filename);
+                if (file.has_parent_path() || file.has_root_name() ||
+                    file.extension() != ".procedural" ||
+                    filename.find_first_of("/\\:") != std::string::npos ||
+                    filename.find('\0') != std::string::npos)
+                    throw std::runtime_error("expected sibling .procedural filename");
+                auto program = Program::Compile(tour::ProceduralGraph::Load(directory / file));
+                if (program.Producer() == Program::Op::BodyMotion) {
+                    if (slot != Count || result.motionField)
+                        throw std::runtime_error("only one world BodyMotion field is supported");
+                    result.motionField = std::move(program);
+                } else {
+                    if (result.emitters.size() >= MaxEmitters)
+                        throw std::runtime_error("procedural sprite emitter budget exceeded");
+                    result.emitters.push_back({slot, std::move(program)});
+                }
+            }
+        };
+        if (map.contains("procedurals"))
+            load(map.at("procedurals"), Count);
         std::array<bool, Count> seen{};
         for (const auto& [name, def] : map["ecotopes"].items()) {
             if (name.empty() || !def.is_object() || !def.contains("mask") ||
@@ -84,23 +126,8 @@ struct MapEcotopes {
                                                                   bank + "." + mask,
                                                                   row.get<std::string>()))
                             throw std::runtime_error("invalid ecotope material " + bank);
-                } else if (field == "particles" && value.is_object() && value.contains("snow") &&
-                           value.size() == 1 && value["snow"].is_object()) {
-                    auto& snow = h.flakes;
-                    snow.rate = 1200;
-                    for (const auto& [k, v] : value["snow"].items()) {
-                        if (k == "rate")
-                            snow.rate = number(v, 0, 5000);
-                        else if (k == "radius")
-                            snow.radius = number(v, 2, 100);
-                        else if (k == "size")
-                            snow.size = number(v, .001f, .2f);
-                        else if (k == "velocity" && v.is_array() && v.size() == 3) {
-                            for (int i = 0; i < 3; ++i)
-                                snow.velocity[i] = number(v[i], -60, 60);
-                        } else
-                            throw std::runtime_error("invalid snow particle property " + k);
-                    }
+                } else if (field == "procedurals") {
+                    load(value, slot);
                 } else
                     throw std::runtime_error("invalid asset palette entry " + field);
             }

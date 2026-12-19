@@ -44,7 +44,7 @@ struct ParticleEmitterGpu
     float4 size;      // 64  x sizeStart, y sizeEnd (m), z rotSpeed (rad/s), w seed
     float4 life;      // 80  x lifeMin, y lifeMax (s), z rate (per s), w shape
     float4 fade;      // 96  x fadeIn, y fadeOut, z colorJitter, w ambient wrap half-extent (m; 0 = world emitter)
-    float4 tail;      // 112 x carry (GPU-owned), y = ground-dust render mode, z = box visibility
+    float4 tail;      // 112 x carry (GPU-owned), y = dust (1) or -streak aspect, z = box visibility, w = wind response
 };
 
 // BDA-addressed buffer views (typed pointers, forwardplus.cs.hlsl style).
@@ -101,11 +101,11 @@ struct ParticlesSimPush
     float gravityZ;                               // 32
     float dt;                                     // 36
     uint maxParticles;                            // 40
-    uint pad0;                                    // 44
+    uint windLo;                                  // 44 optional wind BDA low
     float cameraX;                                // 48 ambient wrap center
     float cameraY;                                // 52
     float cameraZ;                                // 56
-    uint pad1;                                    // 60
+    uint windHi;                                  // 60 optional wind BDA high
 };
 
 // particles_draw.vert/frag.hlsl (80 bytes). fpTileCountX == 0 tells the
