@@ -30,6 +30,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <Engine/Camera/camera.h>
+#include <Engine/Camera/cinematic_camera.h>
 
 namespace {
 
@@ -272,6 +273,79 @@ void TestCameraCutSemantics() {
           "camera.cut.explicit-request-consumed");
 }
 
+void TestCinematicShots() {
+    tour::CinematicCameraAsset rig;
+    std::string err;
+    Check(tour::ParseStateMachineText(R"(statemachine 1
+entry Follow
+state Follow
+state Side
+state Finish
+param age float 0
+param speed float 0
+param arrived trigger
+transition * Finish arrived fired
+transition Follow Side speed > 8
+transition Side Follow age > 1
+)",
+                                      rig.machine,
+                                      err),
+          "cinematic.graph");
+    rig.shots.resize(3);
+    rig.shots[0].minHold = .5f;
+    rig.shots[1].offset = {17, 5, 0};
+    rig.shots[1].fovY = 37;
+    tour::CinematicCamera camera(rig);
+    const tour::CinematicSubject group[] = {{{-4, 2, 0}, 1}, {{4, 2, 0}, 1}, {{0, 2, 0}, 1.4f}};
+    tour::CinematicMotion motion;
+    motion.speed = 21;
+    auto ground = [](float, float z) { return z >= 5 && z <= 9 ? 9.f : 0.f; };
+    auto update = [&]() { return camera.Update(.125f, group, motion, 1.8f, ground); };
+    const auto first = update();
+    Check(first.cut && camera.Shot() == "Follow", "cinematic.entry");
+    Check(first.eye.y > 12 && !update().cut && !update().cut, "cinematic.clearance-and-hold");
+    const auto side = update();
+    Check(side.cut && camera.Shot() == "Side" && side.fovY == 37, "cinematic.speed-cut");
+    Check(!update().cut, "cinematic.cut-once");
+    motion.arrived = true;
+    Check(update().cut && camera.Shot() == "Finish" && !update().cut, "cinematic.arrival-trigger");
+    camera.Reset();
+    motion.arrived = false;
+    motion.direction = {0, -1, 0};
+    const auto portrait = camera.Update(.01f, group, motion, .6f, ground);
+    Check(camera.Shot() == "Follow" && portrait.cut, "cinematic.restart");
+    const auto view = tour::SafeLookAt(portrait.eye, portrait.target);
+    for (auto subject : group) {
+        const auto p = view * glm::vec4(subject.center, 1);
+        const float h = -p.z * std::tan(glm::radians(portrait.fovY * .5f));
+        Check(std::abs(p.x) + subject.radius < h * .6f && std::abs(p.y) + subject.radius < h,
+              "cinematic.portrait-fit");
+    }
+    auto dolly = rig;
+    dolly.distanceScale = 2.5f;
+    auto& shot = dolly.shots.front();
+    shot.offset = {0, 0, 40};
+    shot.endOffset = {0, 0, 20};
+    shot.moveSeconds = 1;
+    shot.minHold = 5;
+    tour::CinematicCamera wide(dolly);
+    auto flat = [](float, float) { return 0.f; };
+    auto distance = [&](float dt) {
+        const auto frame = wide.Update(dt, group, {}, 1.8f, flat);
+        return glm::distance(frame.eye, glm::vec3(0, 2, 0));
+    };
+    Check(distance(0) == 100, "cinematic.scaled-boom");
+    distance(.25f);
+    Check(distance(.25f) == 75, "cinematic.dolly-midpoint");
+    distance(.25f);
+    Check(distance(.25f) == 50 && distance(.25f) == 50, "cinematic.dolly-hold");
+    auto reverse = rig;
+    reverse.shots[0].offset = {0, -10, -1};
+    tour::CinematicCamera under(reverse);
+    const auto lifted = under.Update(0, group, {}, 1.f, flat);
+    Check(lifted.eye.y > 15, "cinematic.downhill-reverse-fit");
+}
+
 } // namespace
 
 int main() {
@@ -281,6 +355,7 @@ int main() {
     TestMouseLookFramerateIndependent();
     TestResetAnchorsAtLookAt();
     TestCameraCutSemantics();
+    TestCinematicShots();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,180 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <Engine/Asset/state_machine.h>
+#include <Engine/Camera/camera.h>
+#include <algorithm>
+#include <cmath>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+namespace tour {
+
+// Offsets in metres in the moving subject's frame (right, up, behind).
+// A negative Z puts a tracking camera ahead, looking back at the subject.
+struct CinematicShot {
+    glm::vec3 offset{3, 5, 14};
+    float fovY = 45;
+    float lead = 2;        // look ahead, metres
+    float response = 5;    // heading response in inverse seconds
+    glm::vec3 endOffset{}; // smooth dolly in subject space when moveSeconds > 0
+    float moveSeconds = 0;
+    float speedPullback = .04f; // extra boom length per m/s
+    float minHold = 1;          // ignore transient events on entry
+};
+struct CinematicCameraAsset {
+    StateMachineAsset machine;
+    std::vector<CinematicShot> shots; // state ordinal
+    float clearance = 1.5f;
+    float distanceScale = 1; // tune the whole rig without changing its lenses or cuts
+};
+struct CinematicSubject {
+    glm::vec3 center{};
+    float radius = 1;
+};
+struct CinematicMotion {
+    glm::vec3 direction{0, 0, -1};
+    float speed = 0;
+    float airHeight = 0;
+    float remaining = 1.e9f;
+    bool arrived = false;
+};
+struct CinematicFrame {
+    glm::vec3 eye{}, target{};
+    float fovY = 45;
+    bool cut = false;
+};
+
+// One instance per view. The validated state machine and shot table are
+// immutable and must outlive the instance. No renderer or scene dependency.
+class CinematicCamera {
+  public:
+    explicit CinematicCamera(const CinematicCameraAsset& asset)
+        : asset_(asset), machine_(asset.machine) {
+        if (asset.machine.entry >= asset.shots.size() ||
+            asset.machine.states.size() != asset.shots.size() || !std::isfinite(asset.clearance) ||
+            asset.clearance < 0 || !(asset.distanceScale > 0 && asset.distanceScale <= 100))
+            throw std::invalid_argument("invalid cinematic camera state table");
+        for (const auto& shot : asset.shots) {
+            const float length = glm::length(shot.offset);
+            if (!(length >= .1f && length < 10000 && shot.fovY >= 10 && shot.fovY <= 120 &&
+                  shot.response > 0 && shot.response <= 100 && shot.minHold >= 0 &&
+                  std::isfinite(shot.minHold) && std::isfinite(shot.lead) &&
+                  shot.moveSeconds >= 0 && std::isfinite(shot.moveSeconds) &&
+                  glm::length(shot.endOffset) < 10000 && shot.speedPullback >= 0 &&
+                  std::isfinite(shot.speedPullback)))
+                throw std::invalid_argument("invalid cinematic shot");
+        }
+    }
+    CinematicCamera(CinematicCameraAsset&&) = delete;
+    std::string_view Shot() const {
+        return machine_.CurrentName();
+    }
+    void Reset() {
+        machine_ = StateMachineInstance(asset_.machine);
+        forward_ = {0, 0, -1};
+        age_ = lift_ = 0;
+        first_ = true;
+        arrived_ = false;
+    }
+
+    // Height(x,z) is the highest allowed occluder, including water. Camera
+    // transitions are evaluated once per view update, independently of physics.
+    template <class Height>
+    CinematicFrame Update(float dt,
+                          std::span<const CinematicSubject> subjects,
+                          const CinematicMotion& motion,
+                          float aspect,
+                          Height&& height) {
+        if (subjects.empty() || !(aspect > 0))
+            throw std::invalid_argument("cinematic camera needs subjects and a viewport");
+        dt = std::clamp(dt, 0.f, .25f);
+        age_ += dt;
+        const bool landed = motion.arrived && !arrived_;
+        arrived_ = motion.arrived;
+        bool cut = first_;
+        if (landed || age_ >= asset_.shots[machine_.Current()].minHold) {
+            (void)machine_.SetFloat("age", age_);
+            (void)machine_.SetFloat("speed", motion.speed);
+            (void)machine_.SetFloat("airHeight", motion.airHeight);
+            (void)machine_.SetFloat("remaining", motion.remaining);
+            if (landed)
+                (void)machine_.Fire("arrived");
+            if (machine_.Tick()) {
+                cut = true;
+                age_ = 0;
+            }
+        }
+        const auto& shot = asset_.shots[machine_.Current()];
+        glm::vec3 center(0);
+        for (const auto& s : subjects)
+            center += s.center;
+        center /= float(subjects.size());
+        float radius = .1f;
+        for (const auto& s : subjects)
+            radius = std::max(radius, glm::distance(center, s.center) + s.radius);
+
+        // Smooth relative to the moving target. Filtering absolute positions
+        // would put a fast-moving subject outside the frame after a turn.
+        const float k = cut ? 1.f : 1.f - std::exp(-shot.response * dt);
+        if (glm::length(motion.direction) > .001f) {
+            const auto desired = glm::normalize(motion.direction);
+            const auto mixed = glm::mix(forward_, desired, k);
+            forward_ = glm::length(mixed) > .001f ? glm::normalize(mixed) : desired;
+        }
+        const auto right = glm::normalize(glm::cross(forward_, ResolveLookAtUp({}, forward_)));
+        const auto up = glm::cross(right, forward_);
+        const auto local = shot.moveSeconds > 0
+                               ? glm::mix(shot.offset,
+                                          shot.endOffset,
+                                          glm::smoothstep(0.f, shot.moveSeconds, age_))
+                               : shot.offset;
+        glm::vec3 offset = right * local.x + up * local.y - forward_ * local.z;
+        if (glm::length(offset) < .1f)
+            offset = up;
+        const float halfAngle =
+            std::atan(std::tan(glm::radians(.5f * shot.fovY)) * std::min(aspect, 1.f));
+        const float fit = std::sin(halfAngle * .84f);
+        const float minDistance = radius / fit;
+        const float distance =
+            std::max(minDistance,
+                     asset_.distanceScale *
+                         (glm::length(offset) + shot.speedPullback * std::max(motion.speed, 0.f)));
+        auto eye = center + glm::normalize(offset) * distance;
+        // Lift the whole sight line over terrain. Respond immediately to
+        // obstacles but damp the descent after a ridge has passed.
+        float lift = 0;
+        const int probes = int(std::clamp(std::ceil(distance / 3.f), 4.f, 64.f));
+        for (int i = 1; i <= probes; ++i) {
+            const float t = float(i) / probes;
+            const auto p = glm::mix(center, eye, t);
+            lift = std::max(lift, (height(p.x, p.z) + t * asset_.clearance - p.y) / t);
+        }
+        lift_ = std::max(lift, glm::mix(lift_, lift, k));
+        // A downhill reverse shot can start below the subjects. Raising
+        // that eye toward them must not push the camera inside the framing sphere.
+        if (lift_ > 0 && glm::distance(center, eye + glm::vec3(0, lift_, 0)) < minDistance) {
+            const auto delta = eye - center;
+            const float horizontal2 = delta.x * delta.x + delta.z * delta.z;
+            lift_ = std::sqrt(std::max(0.f, minDistance * minDistance - horizontal2)) - delta.y;
+        }
+        eye.y += lift_;
+        // Use only spare frame space for lead. Keep the whole bounding
+        // sphere visible, including in narrow viewports or on an ascent.
+        const float margin = std::max(0.f, glm::distance(center, eye) * fit - radius);
+        const auto target =
+            center + forward_ * std::clamp(shot.lead * asset_.distanceScale, -margin, margin);
+        first_ = false;
+        return {eye, target, shot.fovY, cut};
+    }
+
+  private:
+    const CinematicCameraAsset& asset_;
+    StateMachineInstance machine_;
+    glm::vec3 forward_{0, 0, -1};
+    float age_ = 0, lift_ = 0;
+    bool first_ = true, arrived_ = false;
+};
+
+} // namespace tour
