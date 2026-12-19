@@ -168,6 +168,9 @@ struct CommandBuffer final {
     // before any later UAV work). No-op inside a graphics-only
     // sequence is guaranteed safe (over-synchronization only).
     void EmitGlobalMemoryBarrier();
+    // Copies aligned bytes into the command stream, starting at offset zero.
+    // Order against previous readers and subsequent consumers with barriers.
+    void UpdateStorageBuffer(BufferHandle buffer, const void* src, size_t bytes);
 
     // Intra-pass compute producer -> compute consumer (including BDA).
     // When consumesIndirect is true, also publish generated dispatch args
@@ -187,6 +190,8 @@ struct CommandBuffer final {
     }
 
   private:
+    friend struct RenderGraph;
+    bool descriptorless_ = false;
     void* cmdOpaque_ = nullptr;
     void* currentPipeline_ = nullptr;
     void* currentLayout_ = nullptr;
@@ -1145,6 +1150,11 @@ struct RenderGraph final {
     // graphics owner thread with other queue producers quiescent.
     void SubmitComputeBlocking(const std::function<void(CommandBuffer&)>& record);
 
+    // Independent BDA-only compute between frames. Records immediately and
+    // returns after graphics queue submission. No flight descriptor set is
+    // borrowed. Inputs must be resident and stay live through GPU completion.
+    void SubmitComputeBda(const std::function<void(CommandBuffer&)>& record);
+
     // Compile the current declaration set into an immutable plan (checkpoint B
     // foundation): canonicalizes the physical resources into dense ids,
     // extracts the per-pass access modes/stages/masks/layouts, and runs the
@@ -1183,6 +1193,7 @@ struct RenderGraph final {
     // Sync – sorting & barrier generation (local bookkeeping)
     // --------------------------------------------------------
   private:
+    void SubmitIndependentCompute(const std::function<void(CommandBuffer&)>& record, bool blocking);
     friend struct CommandBuffer;
 
     // The flight slot (fb.frameIndex % smvk::limits::MaxFramesInFlight) Execute is

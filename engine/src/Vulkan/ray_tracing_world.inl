@@ -3,8 +3,8 @@
 //
 // Vulkan KHR ray-query acceleration world. Included by Vulkan/impl.cpp:
 // shares its Volk/VMA context without exposing Vulkan in the RHI API.
-// Prototype uses a blocking build on world/transform changes. Static worlds
-// are cached by WorldRenderer; the per-frame ray pass itself is asynchronous.
+// Compatible motion updates run on graphics. Incompatible worlds drain
+// previous readers before replacing shared allocations and descriptors.
 #include <array>
 #include <bit>
 #include <map>
@@ -124,6 +124,8 @@ void smvk::VulkanResourceManager::ClearRefitBuffers() {
     }
     rtRefit_.clear();
     rtRefitCount_ = 0;
+    rtNativeInstances_.clear();
+    rtInstanceOffset_ = 0;
 }
 
 void smvk::VulkanResourceManager::ClearRayTracingTlas() {
@@ -165,7 +167,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         return false;
 
     // Geometry is the shared static position/index heap, not a separate
-    // CPU mesh copy. The façade waits for async uploads before this call.
+    // CPU mesh copy. Wait for uploads only if fresh geometry is needed.
     const Buffer* positions = buffers_.get(staticVertexFmtHeap.m_staticVertexPosBuffer);
     const Buffer* indices = buffers_.get(staticVertexFmtHeap.m_staticIndexBuffer);
     if (!positions || !indices || !positions->deviceAddress || !indices->deviceAddress)
@@ -201,11 +203,6 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     if (accepted.size() > 0x00ffffffu)
         return false;
 
-    // Conservative synchronous update, necessary before rewriting the
-    // single TLAS binding shared by all frame-in-flight descriptor sets.
-    if (vkDeviceWaitIdle(device_) != VK_SUCCESS)
-        return false;
-    ClearRefitBuffers();
     // Offsets alone are not identities: a retired page can be replaced
     // at the same offset. Snapshot once for TLAS and BLAS cache checks.
     const auto vertexRanges = staticVertexFmtHeap.m_staticVertexBlock.SnapshotAllocations();
@@ -215,8 +212,13 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     nextLayout.blasForInstance = blasForInstance;
     nextLayout.textureRevision = textureRevision;
     nextLayout.transforms.reserve(accepted.size());
-    for (const auto& inst : accepted)
+    nextLayout.hitMaterials.reserve(accepted.size());
+    for (const auto& inst : accepted) {
         nextLayout.transforms.push_back(inst.transform);
+        auto& hit = nextLayout.hitMaterials.emplace_back();
+        std::copy(inst.albedoEmissive.begin(), inst.albedoEmissive.end(), hit.begin());
+        std::copy(inst.pbr.begin(), inst.pbr.end(), hit.begin() + 4);
+    }
     for (const auto& [geometryKey, i] : geometryIndex) {
         const auto& g = uniqueGeometry[i];
         auto& key = nextLayout.geometry[i];
@@ -237,6 +239,79 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     const auto decision = rtTlasMaintenance_.Plan(
         rtTlasLayout_, nextLayout, previousReady, allowTlasRefit);
     const bool refit = decision.Refit();
+    if (decision.CanReuseStorage(rtTlasLayout_, nextLayout) &&
+        rtNativeInstances_.size() == accepted.size() && rtMaterial_.buffer &&
+        rtRefitScratch_.buffer && rtRefitInstances_.buffer) {
+        SMVK_PROFILE_STREAM("RayTracingMotion");
+        // Motion changes neither descriptors nor BLAS addresses. Preserve
+        // earlier flights' inputs until all readers on graphics have retired.
+        const auto job = m_submitter->acquire();
+        const auto cmd = m_submitter->GetCommandBuffer(job);
+        constexpr auto build = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        constexpr auto read = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        constexpr auto write = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        constexpr auto transfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        GeometryDependency(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                           build | transfer, read | write | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        // Only upload contiguous runs that moved. Each command owns its
+        // bytes, including when several frames are in flight.
+        for (size_t i = 0; i < accepted.size();) {
+            const size_t first = i;
+            while (i < accepted.size() && nextLayout.transforms[i] != rtTlasLayout_.transforms[i]) {
+                auto& transform = rtNativeInstances_[i].transform;
+                static_assert(sizeof(transform) == sizeof(TlasTransform));
+                std::memcpy(&transform, nextLayout.transforms[i].data(), sizeof(transform));
+                ++i;
+            }
+            if (i != first) {
+                constexpr size_t stride = sizeof(VkAccelerationStructureInstanceKHR);
+                RecordInlineUpdate(cmd, rtRefitInstances_.buffer, rtInstanceOffset_ + first * stride,
+                                   rtNativeInstances_.data() + first, (i - first) * stride);
+            }
+            if (i < accepted.size())
+                ++i; // unchanged row
+        }
+        GeometryDependency(cmd, transfer, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           build, read | VK_ACCESS_2_SHADER_READ_BIT);
+
+        VkAccelerationStructureGeometryKHR geo{
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        geo.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+        geo.geometry.instances.sType =
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+        geo.geometry.instances.data.deviceAddress = rtRefitInstances_.address;
+        VkAccelerationStructureBuildGeometryInfoKHR info{
+            VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+        info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
+                     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        // A periodic rebalance still builds a fresh tree in the same allocation.
+        info.mode = refit ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
+                          : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.srcAccelerationStructure = refit ? rtTlas_.handle : VK_NULL_HANDLE;
+        info.dstAccelerationStructure = rtTlas_.handle;
+        info.geometryCount = 1;
+        info.pGeometries = &geo;
+        info.scratchData.deviceAddress = rtRefitScratch_.address;
+        VkAccelerationStructureBuildRangeInfoKHR range{};
+        range.primitiveCount = rtRefitCount_;
+        const VkAccelerationStructureBuildRangeInfoKHR* ranges[] = {&range};
+        vkCmdBuildAccelerationStructuresKHR(cmd, 1, &info, ranges);
+        GeometryDependency(cmd, build, write, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           read | VK_ACCESS_2_SHADER_READ_BIT);
+        m_submitter->submit(job);
+        rtTlasMaintenance_.Commit(decision);
+        rtTlasLayout_ = std::move(nextLayout);
+        return true;
+    }
+
+    // Only the replacement path reads newly uploaded monoblocks or
+    // invalidates resources and descriptor bindings shared by all flights.
+    WaitForUploads();
+    if (vkDeviceWaitIdle(device_) != VK_SUCCESS)
+        return false;
+    ClearRefitBuffers();
     std::vector<bool> reused(uniqueGeometry.size(), refit);
     size_t reusedCount = refit ? uniqueGeometry.size() : 0;
     if (refit) {
@@ -483,7 +558,8 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     const VkDeviceSize instancesBytes =
         VkDeviceSize(nativeInstances.size()) * sizeof(VkAccelerationStructureInstanceKHR);
     if (!alloc(instancesBytes + 16,
-            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             true, instanceBuffer))
         return fail();
     const VkDeviceSize instPad = (16 - (instanceBuffer.address % 16)) % 16;
@@ -510,12 +586,8 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     vkGetAccelerationStructureBuildSizesKHR(device_,
         VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &tlasBuild,
         &instanceCount, &tlasSize);
-    scratchMax = std::max(scratchMax,
-        refit ? tlasSize.updateScratchSize : tlasSize.buildScratchSize);
-    if (!rtRefit_.empty()) {
-        updateMax = std::max(updateMax, tlasSize.updateScratchSize);
-        scratchMax = std::max(scratchMax, updateMax);
-    }
+    updateMax = std::max({updateMax, tlasSize.updateScratchSize, tlasSize.buildScratchSize});
+    scratchMax = std::max(scratchMax, updateMax);
     if (refit) {
         tlasBuild.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
         tlasBuild.srcAccelerationStructure = rtTlas_.handle;
@@ -591,10 +663,9 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
     m_submitter->submit(job);
     m_submitter->wait(job);
-    if (rtRefit_.empty()) {
-        drop(instanceBuffer);
-        drop(scratchBuffer);
-    } else {
+    {
+        rtNativeInstances_ = std::move(nativeInstances);
+        rtInstanceOffset_ = instPad;
         rtRefitInstances_ = {instanceBuffer.buffer, instanceBuffer.allocation,
                              instanceBuffer.address + instPad};
         // A large static mesh can dominate initial scratch. Keep only the

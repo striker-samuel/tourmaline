@@ -57,15 +57,18 @@ timing.particleInterpolationAlpha = float(alpha);
 renderer.RenderLayerInto(frame, timing);
 ```
 
-Call the explicit particle step only between frames on the graphics owner
-thread, with other queue producers quiescent. It uses a correctness-first
-blocking submission, waits local uploads and GPU retirement, and has explicit
-global barriers before/after integration. This is not an asynchronous compute
-queue or a worker-thread API. Default viewer/editor choose a clamped 1/30s
-particle step and alpha=1; the renderer imposes neither. Performance is a
-merge gate: the blocking implementation can regress overlapping graphics.
-A production asynchronous timeline-based implementation can preserve the same
-API semantics or expose a ticket-based variant.
+Call the explicit particle step between frames on the graphics owner
+thread, with other queue producers quiescent. It waits for local uploads
+and GPU retirement. Callers can read back the completed step immediately.
+
+The automatic viewer tick clamps the step to 1/30 s and uses alpha=1.
+Once the pools are initialized it queues each tick on graphics and returns
+after submission. The command buffer captures emitter bytes, updates slot
+zero after previous draws and integrates before later draws. The simulation
+shaders use device addresses and push constants so they need no flight
+descriptor set. This ordering also covers multiple ticks between draws and
+ticks followed by a skipped draw. Pool creation still waits for initialization
+uploads. Resizing retires previous readers before replacing the buffers.
 
 The particle pool stores previous tick state in each slot, initializes history
 on spawn, captures before integration, and interpolates in the draw shaders.

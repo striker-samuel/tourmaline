@@ -18,7 +18,17 @@ The engine computes the CPU inspection snapshot only when the renderer's ray-tra
 
 BLAS grouping uses the same mesh offsets, vertex count and opacity-material key as the Vulkan builder. Counts represent *input candidates*, not verified resident GPU allocations; the builder additionally rejects invalid buffer ranges. The readiness indicator is authoritative for GPU TLAS availability. BLAS memory usage, internal BVH node counts, compaction, update/refit times and per-ray costs are **not** exposed or estimated.
 
-The ray-query path maintains the TLAS synchronously. Compatible transform changes refit in place; incompatible layout/texture changes and bounded motion budgets trigger a full TLAS rebuild. Opaque BLAS with matching live allocation identities are reused across full builds; masked BLAS/micromaps are retained only across compatible refits. The `[RayShadows]` log reports built/reused counts, TLAS mode/reason, moved instances and motion refits. The inspector does not eliminate the device-idle stall. On unsupported devices, ray shadows stay on the raster fallback.
+Compatible transform changes run on the graphics queue. The renderer
+updates moved instance ranges and refits the TLAS in place. At the motion
+budget it builds a fresh tree in the same allocation. Both paths reuse the
+BLAS, micromaps and descriptor bindings. The Optick `RayTracingMotion` scope
+measures CPU submission time.
+
+The first build, invalidation, layout changes, masked texture changes and
+hit material changes still wait for readers before publishing resources.
+Opaque BLAS with matching live allocation identities can survive a full
+build. The `[RayShadows]` log reports these synchronous operations. Devices
+without ray queries retain the raster fallback.
 
 ## Validation
 

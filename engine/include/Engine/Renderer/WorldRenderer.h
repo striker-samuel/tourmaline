@@ -3995,7 +3995,11 @@ class WorldRenderer : public IRenderer {
     }
     // Re-uploads the emitter parameter ring slice (every frame; carry lives
     // GPU-side) and returns the live emitter count.
-    uint32_t UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam);
+    uint32_t UpdateParticles(smvk::CommandBuffer& cmd, float dt, const glm::vec3& cam);
+    bool SubmitParticleStepImpl(float dt,
+                                uint32_t tick,
+                                const glm::vec3& camera,
+                                bool waitForCompletion);
     // Demo default emitters (embers + drifting motes at the scene origin).
     void SeedParticleEmitters();
 

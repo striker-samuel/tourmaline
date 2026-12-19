@@ -21,22 +21,36 @@ struct TlasLayout {
     std::vector<TlasGeometryIdentity> geometry;
     std::vector<uint32_t> blasForInstance;
     std::vector<TlasTransform> transforms;
+    // In instance order. A changed hit table requires publication even if
+    // the acceleration structures themselves remain compatible.
+    std::vector<std::array<float, 8>> hitMaterials;
     uint64_t textureRevision = 0;
     bool hasMasked = false;
 };
 
 enum class TlasMaintenanceReason {
-    Initial, Invalidated, LayoutChanged, TextureChanged, Rebalance, Refit
+    Initial,
+    Invalidated,
+    LayoutChanged,
+    TextureChanged,
+    Rebalance,
+    Refit
 };
 
 inline const char* TlasMaintenanceReasonName(TlasMaintenanceReason reason) {
     switch (reason) {
-    case TlasMaintenanceReason::Initial: return "initial";
-    case TlasMaintenanceReason::Invalidated: return "invalidated";
-    case TlasMaintenanceReason::LayoutChanged: return "layout";
-    case TlasMaintenanceReason::TextureChanged: return "texture";
-    case TlasMaintenanceReason::Rebalance: return "rebalance";
-    case TlasMaintenanceReason::Refit: return "refit";
+    case TlasMaintenanceReason::Initial:
+        return "initial";
+    case TlasMaintenanceReason::Invalidated:
+        return "invalidated";
+    case TlasMaintenanceReason::LayoutChanged:
+        return "layout";
+    case TlasMaintenanceReason::TextureChanged:
+        return "texture";
+    case TlasMaintenanceReason::Rebalance:
+        return "rebalance";
+    case TlasMaintenanceReason::Refit:
+        return "refit";
     }
     return "unknown";
 }
@@ -44,7 +58,13 @@ inline const char* TlasMaintenanceReasonName(TlasMaintenanceReason reason) {
 struct TlasMaintenanceDecision {
     TlasMaintenanceReason reason = TlasMaintenanceReason::Initial;
     uint64_t moved = 0;
-    bool Refit() const { return reason == TlasMaintenanceReason::Refit; }
+    bool Refit() const {
+        return reason == TlasMaintenanceReason::Refit;
+    }
+    bool CanReuseStorage(const TlasLayout& previous, const TlasLayout& next) const {
+        return (Refit() || reason == TlasMaintenanceReason::Rebalance) &&
+               previous.hitMaterials == next.hitMaterials;
+    }
 };
 
 struct TlasMaintenanceState {
@@ -55,9 +75,12 @@ struct TlasMaintenanceState {
 
     TlasMaintenanceDecision Plan(const TlasLayout& previous,
                                  const TlasLayout& next,
-                                 bool ready, bool allowRefit) const {
-        if (!ready) return {TlasMaintenanceReason::Initial};
-        if (!allowRefit) return {TlasMaintenanceReason::Invalidated};
+                                 bool ready,
+                                 bool allowRefit) const {
+        if (!ready)
+            return {TlasMaintenanceReason::Initial};
+        if (!allowRefit)
+            return {TlasMaintenanceReason::Invalidated};
         if (previous.geometry != next.geometry ||
             previous.blasForInstance != next.blasForInstance ||
             previous.transforms.size() != next.transforms.size() ||

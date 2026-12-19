@@ -589,7 +589,17 @@ int main() {
         Check(state.Plan(before, after, false, true).reason == Reason::Initial,
               "contract.tlas-initial-build");
         auto plan = state.Plan(before, after, true, true);
-        Check(plan.Refit() && plan.moved == 1, "contract.tlas-observed-move");
+        Check(plan.Refit() && plan.moved == 1 && plan.CanReuseStorage(before, after),
+              "contract.tlas-observed-move");
+        auto recolored = after;
+        recolored.hitMaterials.resize(2);
+        auto original = before;
+        original.hitMaterials.resize(2);
+        recolored.hitMaterials[1][4] = 0.8f;
+        Check(!state.Plan(original, recolored, true, true).CanReuseStorage(original, recolored),
+              "contract.tlas-republish-changed-hit-table");
+        Check(!state.Plan(before, after, true, false).CanReuseStorage(before, after),
+              "contract.tlas-invalidation-replaces-storage");
         Check(state.Plan(before, after, true, false).reason == Reason::Invalidated,
               "contract.tlas-explicit-invalidation");
         state.Commit(plan);
@@ -633,7 +643,9 @@ int main() {
         state.motionRefits = 0;
         state.movedSinceBuild = 2 * smvk::TlasMaintenanceState::kMaxPopulationSweeps;
         plan = state.Plan(before, after, true, true);
-        Check(plan.reason == Reason::Rebalance, "contract.tlas-motion-budget-rebalance");
+        Check(plan.reason == Reason::Rebalance && plan.CanReuseStorage(before, after) &&
+                  !plan.CanReuseStorage(original, recolored),
+              "contract.tlas-motion-budget-rebalance");
         state.Commit(plan);
         Check(state.motionRefits == 0 && state.movedSinceBuild == 0,
               "contract.tlas-rebalance-reset");

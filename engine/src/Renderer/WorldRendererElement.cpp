@@ -168,9 +168,11 @@ void WorldRendererElement::onPostUpdate(float dt) {
     timing.shaderTimeSeconds = m_defaultShaderTime;
     timing.shaderDeltaSeconds = dt;
     timing.presentationDeltaSeconds = dt;
-    if (!m_renderer.SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
-                                       ++m_defaultParticleTick,
-                                       m_renderer.CameraPositioner().cameraPosition_))
+    // The viewer consumes simulation on the GPU and needs no CPU readback.
+    if (!m_renderer.SubmitParticleStepImpl(std::clamp(dt, 0.0f, 1.0f / 30.0f),
+                                           ++m_defaultParticleTick,
+                                           m_renderer.CameraPositioner().cameraPosition_,
+                                           false))
         std::fprintf(stderr, "[Particles] simulation submission failed\n");
     m_renderer.SetNextRenderTiming(timing);
 }

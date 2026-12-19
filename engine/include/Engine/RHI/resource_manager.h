@@ -377,8 +377,8 @@ class ResourceManager {
     uint64_t GetBufferDeviceAddress(BufferHandle handle) const;
     // Flush batched uploads (256MB threshold, or manual at end of scene)
     // Optional Vulkan KHR ray-query scene: hardware BLAS/TLAS from static
-    // world triangles. World changes trigger a synchronous rebuild (GPU
-    // idle); unsupported devices retain the raster shadow-map fallback.
+    // world triangles. Replacement waits for readers. Compatible motion
+    // updates are ordered on the graphics queue ahead of ray consumers.
     bool SupportsRayQueries() const;
     // VK_EXT_opacity_micromap is optional even on KHR ray-query GPUs.
     bool SupportsOpacityMicromaps() const;

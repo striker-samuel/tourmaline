@@ -575,8 +575,6 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
                                            bool allowTlasRefit) {
     if (!SupportsRayQueries())
         return false;
-    // The build reads the static monoblocks, which may still be uploading.
-    impl_->vulkan.WaitForUploads();
     ++impl_->rayTracingWorldRevision;
     return impl_->vulkan.BuildRayTracingWorld(
         instances, allowTlasRefit, NonCubeTextureBindingRevision());

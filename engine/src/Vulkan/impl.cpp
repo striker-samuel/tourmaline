@@ -16219,6 +16219,35 @@ void smvk::CommandBuffer::DispatchIndirect(BufferHandle buffer, uint64_t offset)
     // by the consumer pass) orders the producing compute writes.
     vkCmdDispatchIndirect(cmd, desc->vkBuffer, static_cast<VkDeviceSize>(offset));
 }
+namespace {
+// vkCmdUpdateBuffer captures the bytes at record time. No mapped staging
+// slice can be overwritten while the previous frame is reading it.
+void RecordInlineUpdate(VkCommandBuffer cmd,
+                        VkBuffer buffer,
+                        VkDeviceSize offset,
+                        const void* src,
+                        size_t bytes) {
+    assert(offset % 4 == 0 && bytes % 4 == 0);
+    const auto* data = static_cast<const uint8_t*>(src);
+    while (bytes) {
+        const auto chunk = std::min<size_t>(bytes, 65536);
+        vkCmdUpdateBuffer(cmd, buffer, offset, chunk, data);
+        bytes -= chunk;
+        data += chunk;
+        offset += chunk;
+    }
+}
+} // namespace
+
+void smvk::CommandBuffer::UpdateStorageBuffer(BufferHandle buffer, const void* src, size_t bytes) {
+    auto& ctx = *static_cast<VulkanResourceManager*>(graph_->ctx_.GetVulkanOpaque());
+    const Buffer* dst = ctx.buffers_.get(buffer);
+    if (!dst || dst->type != BufferType_Storage || bytes > dst->size || bytes % 4 ||
+        (bytes && !src))
+        throw std::invalid_argument("Invalid inline storage buffer update");
+    RecordInlineUpdate(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), dst->vkBuffer, 0, src, bytes);
+}
+
 void smvk::CommandBuffer::EmitGlobalMemoryBarrier() {
     // The engine-side seam for resources the graph's per-resource sync
     // cannot see (BDA-only heaps). Vulkan: one all-commands barrier —
@@ -16308,20 +16337,33 @@ void smvk::CommandBuffer::DrawIndexedIndirectCount(BufferHandle buffer,
                                   stride);
 }
 void smvk::RenderGraph::SubmitComputeBlocking(const std::function<void(CommandBuffer&)>& record) {
+    SubmitIndependentCompute(record, true);
+}
+
+void smvk::RenderGraph::SubmitComputeBda(const std::function<void(CommandBuffer&)>& record) {
+    SubmitIndependentCompute(record, false);
+}
+
+void smvk::RenderGraph::SubmitIndependentCompute(const std::function<void(CommandBuffer&)>& record,
+                                                 bool blocking) {
     auto& ctx = *static_cast<VulkanResourceManager*>(ctx_.GetVulkanOpaque());
-    ctx_.WaitForUploadsLocal();
-    VK_CHECK(vkDeviceWaitIdle(smvk::GetVkDevice()));
+    if (blocking) {
+        ctx_.WaitForUploadsLocal();
+        VK_CHECK(vkDeviceWaitIdle(smvk::GetVkDevice()));
+    }
     auto* submitter = ctx.GetGraphicsSubmitter();
     assert(submitter);
     const auto handle = submitter->acquire();
     auto native = submitter->GetCommandBuffer(handle);
     RenderPass pass("IndependentCompute");
     CommandBuffer cmd(reinterpret_cast<void*>(native), *this, pass);
+    cmd.descriptorless_ = !blocking;
     cmd.EmitGlobalMemoryBarrier();
     record(cmd);
     cmd.EmitGlobalMemoryBarrier();
     submitter->submit(handle);
-    submitter->wait(handle);
+    if (blocking)
+        submitter->wait(handle);
 }
 
 void smvk::CommandBuffer::BindComputePipeline(ShaderProgram& shaderProgram) {
@@ -16346,6 +16388,8 @@ void smvk::CommandBuffer::BindComputePipeline(ShaderProgram& shaderProgram) {
     vkCmdBindPipeline(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
                       VK_PIPELINE_BIND_POINT_COMPUTE,
                       bundle.pipeline);
+    if (descriptorless_)
+        return;
 
     // THIS flight's set (see BindRenderPipeline + RenderGraph::flightSlot_):
     // per-flight bindless sets, each permanently pointing at its own

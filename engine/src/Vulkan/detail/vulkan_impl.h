@@ -1248,8 +1248,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
         VkDeviceAddress address = 0;
     };
     RtMaterialBuffer rtMaterial_{};
-    // Retained only for worlds with deformable BLAS. The graphics queue
-    // serializes scratch reuse across refits and subsequent ray consumers.
+    // The graphics queue serializes TLAS motion and deformable BLAS
+    // updates with one another and with subsequent ray consumers.
+    std::vector<VkAccelerationStructureInstanceKHR> rtNativeInstances_;
+    VkDeviceSize rtInstanceOffset_ = 0;
     RtMaterialBuffer rtRefitScratch_{}, rtRefitInstances_{};
     uint32_t rtRefitCount_ = 0;
     struct RtRefitGeometry {

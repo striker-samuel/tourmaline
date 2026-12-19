@@ -10536,7 +10536,7 @@ void WorldRenderer::SpawnParticleBurst(const glm::vec3& pos,
     m_particleBursts.push_back(std::move(burst));
 }
 
-uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam) {
+uint32_t WorldRenderer::UpdateParticles(smvk::CommandBuffer& cmd, float dt, const glm::vec3& cam) {
     smvk::Particles& ps = m_viewportResources.particles;
     if (!ParticlesActive())
         return 0;
@@ -10544,14 +10544,11 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
         m_weatherEmitters.empty() && m_particleBursts.empty())
         return 0;
     // Optick: the CPU emitter update (ambient recentering, burst
-    // aging, the emitter-row upload) — the GPU sim passes are
-    // graph-profiled already.
+    // aging and recording this tick's emitter rows).
     SMVK_PROFILE_RENDER("Particles_UpdateEmitters");
     SMVK_PROFILE_TAG("emitters", m_particleDemo.emitters.size());
     SMVK_PROFILE_TAG("bursts", m_particleBursts.size());
-    // Every frame, like the decal ring: sliders retouch live emitters
-    // immediately and every flight slice stays fresh. The GPU's own
-    // fractional-rate carry lives in the separate emitterState buffer,
+    // The GPU's fractional-rate carry lives in the separate emitterState buffer,
     // so this upload can never clobber spawn scheduling.
     //
     // AMBIENT (camera-box) emitters (fade.w > 0) recenter on the
@@ -10615,10 +10612,22 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
         if (row.life.z > 0.f)
             m_spriteParticleTailSeconds =
                 std::max(m_spriteParticleTailSeconds, std::max(row.life.x, row.life.y));
-    return ps.UpdateEmitters(*m_context, currentFrame, rows.data(), (uint32_t)rows.size());
+    const auto count = std::min(uint32_t(rows.size()), ps.desc.maxEmitters);
+    // Simulation and the draw both read slot zero. Capture the full slice
+    // (including cleared tail rows) after prior draws, before this tick.
+    rows.resize(ps.desc.maxEmitters);
+    cmd.UpdateStorageBuffer(ps.emittersBuffer, rows.data(), rows.size() * sizeof(rows[0]));
+    return count;
 }
 
 bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera) {
+    return SubmitParticleStepImpl(dt, tick, camera, true);
+}
+
+bool WorldRenderer::SubmitParticleStepImpl(float dt,
+                                           uint32_t tick,
+                                           const glm::vec3& camera,
+                                           bool waitForCompletion) {
     if (!std::isfinite(dt) || dt < 0.0f)
         return false;
     if (dt == 0.0f || !m_passes.particles || !m_particlesEnabled)
@@ -10626,7 +10635,7 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
     if (!m_context || !m_rendergraph || !m_swapchain)
         return false;
     // Keep each emitter's slot stable, including inactive weather. After
-    // the last possible death skip both the blocking submit and sprite draws.
+    // the last possible death skip both simulation and sprite draws.
     const auto emitting = [](const auto& rows) {
         return std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r.life.z > 0.f; });
     };
@@ -10639,18 +10648,26 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
     if (!spriteRequested && !meshRequested)
         return true;
 
-    // Slot zero is the independent simulation's emitter snapshot. The
-    // blocking submit retires previous readers before reusing it.
+    SMVK_PROFILE_RENDER("Particles_SubmitStep");
     auto& ps = m_viewportResources.particles;
     auto& mp = m_viewportResources.meshParticles;
     const uint32_t flights = m_swapchain->framesInFlight();
-    if (spriteRequested && !ps.Ensure(*m_context, *m_rendergraph, flights, MakeParticlesDesc()))
+    // Creation primes the pools via the upload streamer. Drain it on that
+    // first step only. Resize must also retire readers before freeing a pool.
+    const auto desc = MakeParticlesDesc();
+    const bool resetSprites =
+        spriteRequested &&
+        (!ps.Valid() || ps.framesInFlight != flights || ps.desc.maxParticles != desc.maxParticles ||
+         ps.desc.maxEmitters != desc.maxEmitters || ps.desc.simThreads != desc.simThreads);
+    const bool resetMeshes = meshRequested && (!mp.Valid() || mp.framesInFlight != flights);
+    if ((resetSprites && ps.Valid()) || (resetMeshes && mp.Valid()))
+        m_host.WaitForDeviceIdle();
+    if (spriteRequested && !ps.Ensure(*m_context, *m_rendergraph, flights, desc))
         return false;
     if (meshRequested && !mp.Ensure(*m_context, *m_rendergraph, flights))
         return false;
 
     m_spriteParticleTailSeconds = std::max(0.f, m_spriteParticleTailSeconds - dt);
-    const uint32_t spriteCount = spriteRequested ? UpdateParticles(0, dt, camera) : 0;
     std::vector<smvk::MeshParticleEmitterGpu> meshRows;
     if (meshRequested) {
         for (const auto& row : m_externalMeshParticleEmitters) {
@@ -10661,11 +10678,14 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
             if (meshRows.size() == mp.desc.maxEmitters)
                 break;
         }
-        if (!meshRows.empty())
-            mp.UpdateEmitters(*m_context, 0, meshRows.data(), uint32_t(meshRows.size()));
     }
 
-    m_rendergraph->SubmitComputeBlocking([&](smvk::CommandBuffer& cmd) {
+    auto record = [&](smvk::CommandBuffer& cmd) {
+        const uint32_t spriteCount = spriteRequested ? UpdateParticles(cmd, dt, camera) : 0;
+        if (!meshRows.empty())
+            cmd.UpdateStorageBuffer(
+                mp.emittersBuffer, meshRows.data(), meshRows.size() * sizeof(meshRows[0]));
+        cmd.EmitGlobalMemoryBarrier();
         if (spriteRequested) {
             smvk::ParticlesEmitPush emit{};
             emit.emitters = ps.EmittersAddress(*m_context, 0);
@@ -10721,7 +10741,11 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
             smvk::MeshParticles::PushAndDispatchSim(
                 cmd, mp.simProgram, sim, mp.SimGroupsFor(sim.maxParticles));
         }
-    });
+    };
+    if (waitForCompletion || resetSprites || resetMeshes)
+        m_rendergraph->SubmitComputeBlocking(record);
+    else
+        m_rendergraph->SubmitComputeBda(record);
     m_meshParticleTailSeconds = std::max(0.0f, m_meshParticleTailSeconds - dt);
     for (const auto& row : meshRows)
         m_meshParticleTailSeconds =
