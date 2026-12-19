@@ -20,6 +20,7 @@
 
 #include "editor_app.h"
 #include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/ddgi_types.h>
 
 #include <algorithm>
 #include <cassert>
@@ -245,9 +246,22 @@ bool EditorApp::EnsureBuffers(uint32_t flightCount) {
         m_context->CreateBuffer(sizeof(tour::FrameUniforms) * flightCount * kMaxViewports,
                                 smvk::BufferType_Uniform,
                                 "editor frames");
-    m_frameHotBuf = m_context->CreateBuffer(sizeof(tour::FramePSHot) * flightCount * kMaxViewports,
-                                            smvk::BufferType_Uniform,
-                                            "editor frame hot");
+    // The shared lit fragment shader loads ddgiParams before testing enabled.
+    // Secondary panels and the inset share one immutable disabled record at
+    // the end of the editor's hot buffer, independent of the live renderer.
+    const size_t hotBytes = sizeof(tour::FramePSHot) * flightCount * kMaxViewports;
+    static_assert(sizeof(tour::FramePSHot) % alignof(smvk::ddgi::DdgiParams) == 0);
+    const smvk::ddgi::DdgiParams disabled{};
+    m_frameHotBuf = m_context->CreateBuffer(
+        hotBytes + sizeof(disabled), smvk::BufferType_Uniform, "editor frame hot");
+    if (!m_frameHotBuf.empty())
+        m_context->UploadDataToBuffer(m_frameHotBuf,
+                                      &disabled,
+                                      sizeof(disabled),
+                                      smvk::PipelineStageBit_Fragment,
+                                      smvk::AccessFlags::ShaderRead,
+                                      0,
+                                      hotBytes);
     m_insetFrameUniforms = m_context->CreateBuffer(
         sizeof(tour::FrameUniforms) * flightCount, smvk::BufferType_Uniform, "editor inset frame");
     m_materialsBuf =
@@ -415,7 +429,9 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
                                           smvk::AccessFlags::ShaderRead,
                                           0,
                                           hotSlice);
-            frame.frameHot = m_context->GetBufferDeviceAddress(m_frameHotBuf) + hotSlice;
+            const auto hotBase = m_context->GetBufferDeviceAddress(m_frameHotBuf);
+            frame.frameHot = hotBase + hotSlice;
+            frame.ddgiParams = hotBase + sizeof(tour::FramePSHot) * m_flightCount * kMaxViewports;
         }
 
         m_viewports[vp].frame = frame;
@@ -483,7 +499,9 @@ void EditorApp::UpdateFrameData(uint32_t flight) {
         l.direction[0] = -toSun.x;
         l.direction[1] = -toSun.y;
         l.direction[2] = -toSun.z;
-        l.intensity = (ActiveViewMode() == ViewMode::Unlit) ? 0.0f : envSet.sunIntensity;
+        // The unlit shader ignores lighting. Focusing an unlit helper
+        // must not extinguish the sun in another panel.
+        l.intensity = envSet.sunIntensity;
         l.shadow_map_index = -1;
     }
 
@@ -789,8 +807,13 @@ void EditorApp::SetupDefaultCameras() {
     m_editorCams[3].orthoHalfH = 10.0f;
     // Viewport 0 = perspective; quad adds Top (1) + Side (2) +
     // Front (3) — the fourth slot was a second Perspective before.
-    for (int i = 0; i < kMaxViewports; ++i)
-        m_viewports[i].camIdx = (i == 1) ? 1 : (i == 2) ? 2 : (i == 3) ? 3 : 0;
+    for (int i = 0; i < kMaxViewports; ++i) {
+        m_viewports[i].camIdx = i;
+        // Orthographic positioning views show the base material without
+        // lighting or exposure changes. Each can still be overridden.
+        if (i != 0)
+            m_viewports[i].viewMode = ViewMode::Unlit;
+    }
 }
 
 // One viewport's rect from an UNCLAMPED dock stage area. Extracted
@@ -2080,7 +2103,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // keys, with a global fallback table (mode switches, shading F1-F3,
     // undo/redo/save, window toggles). Skipped while ImGui wants the
     // keyboard (typing) or the Q radial popup is open.
+    const int previousLayout = m_vpLayout;
     UpdateModalInput();
+    // V can expose three panels after the input hit test. Resolve their
+    // rects before building projections, render areas and viewports.
+    if (m_vpLayout != previousLayout)
+        ComputeViewportRects(extent);
 
     // Per-flight slot: fb.frameIndex is the fence-gated in-flight index
     // (AcquireFramebuffer waited its fence before returning it), so the
@@ -2723,6 +2751,7 @@ void EditorApp::LaunchWysiwyg() {
 }
 
 void EditorApp::StopWysiwyg() {
+    m_renderedInlineView = {};
     m_wysiwygCanvasSize = ImVec2(0.0f, 0.0f);
     m_wysiwygLiveRectFresh = false;
     m_wysiwygLiveRectMin = ImVec2(0.0f, 0.0f);
@@ -3055,6 +3084,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.swapExtent = extent;
     ef.layer = tour::LayerRect::Full();
     m_wysiwyg->RenderLayerInto(ef);
+    m_renderedInlineView = m_wysiwyg->InlineTargetView();
     // TOURMALINE_LIVE_DUMP=1 (diag, one-shot at frame>30): sync
     // readback of the inline target right after the world's Execute —
     // the "does the world's inline leg produce a real image" oracle.
@@ -3303,7 +3333,10 @@ void EditorApp::RecordLiveViewComposePass(smvk::LogicalImageViewHandle swapView)
     const bool diagNow = composeDiag && diagKey != diagLastPrint;
     if (diagNow)
         diagLastPrint = diagKey;
-    if (!m_wysiwyg || !m_wysiwygValid || m_wysiwyg->InlineTargetView().empty()) {
+    // A freshly allocated target is still undefined until the first live
+    // recording. A parked stage may keep presenting its last completed view.
+    if (!m_wysiwyg || !m_wysiwygValid || m_renderedInlineView.empty() ||
+        m_renderedInlineView != m_wysiwyg->InlineTargetView()) {
         if (diagNow)
             std::fprintf(stderr,
                          "[LIVE-COMPOSE] skip: no renderer/inline target "

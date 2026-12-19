@@ -26,7 +26,9 @@ for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
-registry = main.split("PanelRegistry::DrawAll(uiContext, {", 1)[1].split("\n        });", 1)[0]
+panel_call = re.search(r'PanelRegistry::DrawAll\(\s*uiContext,\s*\{', main)
+assert panel_call, "Missing workspace panel registry"
+registry = main[panel_call.end():].split("DrawStatusBar(workspace.status)", 1)[0]
 registered = re.findall(r'\{"([^"]+)",\s*m_show\w+Panel,', registry)
 assert "ui::ArrangeWorkspace(" in main
 assert "ui::Render(" in main.split("void EditorApp::DrawToolTabs(", 1)[1]

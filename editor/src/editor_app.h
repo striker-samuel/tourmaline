@@ -100,7 +100,9 @@
 #include "editor_surface_brush.h"
 
 namespace editor {
-namespace ui { struct Rect; }
+namespace ui {
+struct Rect;
+}
 
 // ---------------------------------------------------------------------------
 // The WYSIWYG world LAYER (the synchronized-tick element — the pump's
@@ -1892,6 +1894,7 @@ class EditorApp : public tour::App {
     // layer renders only when the boundary half settled everything
     // this frame (world valid + camera perspective + the inline extent
     // settled).
+    smvk::ImageViewHandle m_renderedInlineView{};
     bool m_wysiwygLayerRenderable = false;
     // The world layer element instance (AddElement'd at Initialize;
     // the base Run attaches it, the base MainLoop drives its phases).

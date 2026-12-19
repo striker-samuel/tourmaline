@@ -39,5 +39,7 @@ float4 mainPS(PSIn IN) : SV_Target0
         result = SMAAResolvePS(IN.uv, currentTex, previousTex, velocityTex);
     if (sp.outputLinear)
         result.rgb = SrgbDecode(result.rgb);
-    return result;
+    // The histories still carry velocity. The displayed image must be
+    // opaque when sampled by ImGui, even for a stationary camera.
+    return float4(result.rgb, 1.f);
 }

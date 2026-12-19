@@ -816,7 +816,7 @@ ImTextureID EditorApp::WysiwygStageTexture() {
     if (!m_wysiwyg || !m_wysiwygValid || !m_context || !m_imgui)
         return ImTextureID(0);
     const smvk::ImageViewHandle view = m_wysiwyg->InlineTargetView();
-    if (view.empty())
+    if (view.empty() || view != m_renderedInlineView)
         return ImTextureID(0);
     if (m_wysiwygDetachedTex != 0 && m_wysiwygDetachedPhysical == view)
         return m_wysiwygDetachedTex;
@@ -948,8 +948,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // Viewport window changes the GPU render rectangle on the next frame.
     const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
     const auto display = ImGui::GetIO().DisplaySize;
-    const auto workspace = ui::ArrangeWorkspace(
-        {mainPos.x, mainPos.y, display.x, display.y}, ImGui::GetFrameHeight(), kEditorStatusH, m_uiMode);
+    const auto workspace = ui::ArrangeWorkspace({mainPos.x, mainPos.y, display.x, display.y},
+                                                ImGui::GetFrameHeight(),
+                                                kEditorStatusH,
+                                                m_uiMode);
     if (m_uiMode)
         DrawToolTabs(workspace.toolbar);
     const auto dock = workspace.dock;
@@ -1257,19 +1259,27 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             },
             [this]() { FinishDrag(); }};
         EditorContext uiContext{m_selected, uiActions};
-        PanelRegistry::DrawAll(uiContext, {
-            {"Outliner", m_showOutlinerPanel, [this](EditorContext&) { DrawOutliner(); },
-             [this] {
-                 ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
-                 ImGui::SetItemTooltip("Show image, material and editor camera rows.");
-             }},
-            {"Reference", m_showReferencePanel, [this](EditorContext&) { DrawReferencePanel(); }},
-            {"Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); }},
-            {"Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); }},
-            {"Overrides", m_showOverridesPanel, [this](EditorContext&) { DrawOverridesPanel(); }},
-            {"Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); }},
-            {"Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); }},
-        });
+        PanelRegistry::DrawAll(
+            uiContext,
+            {
+                {"Outliner",
+                 m_showOutlinerPanel,
+                 [this](EditorContext&) { DrawOutliner(); },
+                 [this] {
+                     ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
+                     ImGui::SetItemTooltip("Show image, material and editor camera rows.");
+                 }},
+                {"Reference",
+                 m_showReferencePanel,
+                 [this](EditorContext&) { DrawReferencePanel(); }},
+                {"Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); }},
+                {"Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); }},
+                {"Overrides",
+                 m_showOverridesPanel,
+                 [this](EditorContext&) { DrawOverridesPanel(); }},
+                {"Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); }},
+                {"Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); }},
+            });
 
         DrawStatusBar(workspace.status); // pinned editor chrome, never docked
     } // m_uiMode
@@ -1816,8 +1826,10 @@ void EditorApp::DrawStatusBar(ui::Rect bar) {
     const auto start = ImGui::GetCursorScreenPos();
     ui::Rect message, task;
     ui::Render({start.x, start.y, available, ImGui::GetFrameHeight()},
-               ui::Row({}, (activeTask || hasTask) ? 8 : 0,
-                       ui::Slot({}, message), ui::Slot({laneW, ui::Fill}, task)));
+               ui::Row({},
+                       (activeTask || hasTask) ? 8 : 0,
+                       ui::Slot({}, message),
+                       ui::Slot({laneW, ui::Fill}, task)));
     const float textW = std::max(1.0f, message.w);
     if (ImGui::CalcTextSize(status.c_str()).x > textW) {
         const std::string ellipsis = "...";
@@ -2654,8 +2666,14 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         };
     // Each button owns its action and its stable ImGui identity. Only
     // invoke actions in the paint pass, after Clay resolves every group.
-    const auto tool = [&](const char* group, const char* id, IconType icon, bool active, const char* caption,
-                          const char* tip, auto action, bool enabled = true) {
+    const auto tool = [&](const char* group,
+                          const char* id,
+                          IconType icon,
+                          bool active,
+                          const char* caption,
+                          const char* tip,
+                          auto action,
+                          bool enabled = true) {
         return ui::Widget({49, 46}, [=](ui::Rect r) {
             ImGui::SetCursorScreenPos({r.x, r.y});
             if (group)
@@ -2669,8 +2687,8 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         });
     };
     const auto divider = ui::Widget({5, 46}, [](ui::Rect r) {
-        ImGui::GetWindowDrawList()->AddLine({r.x + 2, r.y + 2}, {r.x + 2, r.y + 44},
-                                            ImGui::GetColorU32(ImGuiCol_Separator));
+        ImGui::GetWindowDrawList()->AddLine(
+            {r.x + 2, r.y + 2}, {r.x + 2, r.y + 44}, ImGui::GetColorU32(ImGuiCol_Separator));
     });
     const auto select = [&](int i, const char* label, IconType icon) {
         return tool("select", label, icon, int(m_selMode) == i, label, label, [this, i] {
@@ -2681,8 +2699,9 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         });
     };
     const auto transform = [&](int i, const char* name, IconType icon, const char* caption) {
-        return tool("transform", name, icon, int(m_gizmoMode) == i, caption, name,
-                    [this, i] { m_gizmoMode = GizmoMode(i); });
+        return tool("transform", name, icon, int(m_gizmoMode) == i, caption, name, [this, i] {
+            m_gizmoMode = GizmoMode(i);
+        });
     };
     const auto mode = [&](int i, const char* name, IconType icon, const char* caption) {
         return tool("workspace", name, icon, int(m_mode) == i, caption, name, [this, i] {
@@ -2693,43 +2712,68 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
     const bool taskLive = m_bakeRunning || m_cookRunning;
     const auto origin = ImGui::GetCursorScreenPos();
     ui::Render({origin.x, origin.y, ImGui::GetContentRegionAvail().x, 46},
-        ui::Row({}, 8,
-            ui::Row({ui::Fit, 46}, 3,
-                select(0, "Mesh", IconType::ToolObject),
-                select(1, "Face", IconType::ToolFace),
-                select(2, "Vertex", IconType::ToolVertex),
-                tool("select", "frame", IconType::ToolFrame, false, "Frame", "Frame selection (F)",
-                     [this] { FrameSelection(); }),
-                tool("select", "clear", IconType::ToolClear, false, "Clear", "Clear selection",
-                     [this] { ClearSelection(); })),
-            divider,
-            ui::Row({ui::Fit, 46}, 3,
-                transform(0, "Move (W)", IconType::ToolMove, "Move"),
-                transform(1, "Rotate (E)", IconType::ToolRotate, "Rotate"),
-                transform(2, "Scale (R)", IconType::ToolScale, "Scale"),
-                tool("transform", "transpose", IconType::ToolTranspose, m_transposeEnabled, "Trans",
-                     "Toggle the classic object Transpose line", [this] {
-                         if (!m_transposeDrag) {
-                             m_transposeEnabled = !m_transposeEnabled;
-                             m_transposeOwner = UINT32_MAX;
-                         }
-                     })),
-            divider,
-            ui::Row({ui::Fit, 46}, 3,
-                mode(0, "Layout (1)", IconType::ToolLayout, "Layout"),
-                mode(1, "Lighting (2)", IconType::ToolLighting, "Light"),
-                mode(2, "Test (3)", IconType::ToolTest, "Test"),
-                mode(3, "Profile (4)", IconType::ToolProfile, "Profile")),
-            divider,
-            tool(nullptr, "update_gi", IconType::GI, taskLive, "GI",
-                 taskLive ? "Reopen cook / GI bake progress"
-                          : "Update GI — rebake the current world and convex GI volumes",
-                 [this, taskLive] {
-                     if (taskLive)
-                         ReopenTaskWindow();
-                     else
-                         BakeGI();
-                 }, taskLive || !SceneEmpty())));
+               ui::Row({},
+                       8,
+                       ui::Row({ui::Fit, 46},
+                               3,
+                               select(0, "Mesh", IconType::ToolObject),
+                               select(1, "Face", IconType::ToolFace),
+                               select(2, "Vertex", IconType::ToolVertex),
+                               tool("select",
+                                    "frame",
+                                    IconType::ToolFrame,
+                                    false,
+                                    "Frame",
+                                    "Frame selection (F)",
+                                    [this] { FrameSelection(); }),
+                               tool("select",
+                                    "clear",
+                                    IconType::ToolClear,
+                                    false,
+                                    "Clear",
+                                    "Clear selection",
+                                    [this] { ClearSelection(); })),
+                       divider,
+                       ui::Row({ui::Fit, 46},
+                               3,
+                               transform(0, "Move (W)", IconType::ToolMove, "Move"),
+                               transform(1, "Rotate (E)", IconType::ToolRotate, "Rotate"),
+                               transform(2, "Scale (R)", IconType::ToolScale, "Scale"),
+                               tool("transform",
+                                    "transpose",
+                                    IconType::ToolTranspose,
+                                    m_transposeEnabled,
+                                    "Trans",
+                                    "Toggle the classic object Transpose line",
+                                    [this] {
+                                        if (!m_transposeDrag) {
+                                            m_transposeEnabled = !m_transposeEnabled;
+                                            m_transposeOwner = UINT32_MAX;
+                                        }
+                                    })),
+                       divider,
+                       ui::Row({ui::Fit, 46},
+                               3,
+                               mode(0, "Layout (1)", IconType::ToolLayout, "Layout"),
+                               mode(1, "Lighting (2)", IconType::ToolLighting, "Light"),
+                               mode(2, "Test (3)", IconType::ToolTest, "Test"),
+                               mode(3, "Profile (4)", IconType::ToolProfile, "Profile")),
+                       divider,
+                       tool(
+                           nullptr,
+                           "update_gi",
+                           IconType::GI,
+                           taskLive,
+                           "GI",
+                           taskLive ? "Reopen cook / GI bake progress"
+                                    : "Update GI — rebake the current world and convex GI volumes",
+                           [this, taskLive] {
+                               if (taskLive)
+                                   ReopenTaskWindow();
+                               else
+                                   BakeGI();
+                           },
+                           taskLive || !SceneEmpty())));
     ImGui::End();
     ImGui::PopStyleVar();
 }
