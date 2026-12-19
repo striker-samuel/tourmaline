@@ -1153,7 +1153,8 @@ tour::WorldPageMaterialHandle tour::WorldPage::CreateMaterial(const MaterialCrea
     values.emissiveFactor = glm::vec4(
         info.emissiveFactor,
         MaterialFlagsToWord((info.receiveContactShadows ? kMaterialFlagReceiveContactShadows : 0u) |
-                            (info.clothSheen ? tour::kMaterialFlagClothSheen : 0u)));
+                            (info.clothSheen ? tour::kMaterialFlagClothSheen : 0u) |
+                            (info.skinDualLobe ? kMaterialFlagSkinDualLobe : 0u)));
     // values.ambient keeps the MaterialValues default (0,0,0,0): the legacy
     // sky-ambient floor is off by default; ambient comes from the env/IBL
     // block instead. See comment in mesh.h.

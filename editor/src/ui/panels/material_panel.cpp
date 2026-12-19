@@ -511,6 +511,22 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                 Do(c);
             }
         }
+        {
+            const bool skin = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
+                                tour::kMaterialFlagSkinDualLobe) != 0;
+            if (attr::Bool(
+                    "Skin dual-lobe GGX",
+                    skin,
+                    "Roughness controls both direct highlights. Disable Cloth sheen to use skin.")) {
+                EditCmd c{};
+                c.verb = EditVerb::SetMatAttr;
+                c.matWorld = mat;
+                c.attr = "skinDualLobe";
+                c.number = skin ? 0.0 : 1.0;
+                ReadSharedMatAttr(mat, "skinDualLobe", c.beforeVec4, c.beforeNum);
+                Do(c);
+            }
+        }
         int alpha = int(m->alphaMode);
         if (attr::Enum("Alpha",
                        &alpha,
