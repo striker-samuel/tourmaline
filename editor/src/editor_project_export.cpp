@@ -269,6 +269,7 @@ void EditorApp::RefreshExportProfiles() {
         LoadProjectExportRecipe(active->guid);
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawExportProfiles() {
     if (m_projectRoot.empty())
         return;
@@ -296,6 +297,7 @@ void EditorApp::DrawExportProfiles() {
     ImGui::TreePop();
 }
 
+#endif
 bool EditorApp::LoadProjectExportRecipe(const std::string& guid) {
     std::filesystem::path path;
     try {

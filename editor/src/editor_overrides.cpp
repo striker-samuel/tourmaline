@@ -56,6 +56,7 @@ bool SameAttr(editor::EditVerb verb, tour::OverrideAttr attr) {
 // Photoshop-style layer eyeball drawn with raw draw-list primitives (the
 // editor ships no icon font): open eye + pupil = rule ON, droopy closed
 // lid + slash = OFF. Returns true on click.
+#ifndef EDITOR_NATIVE_TOOLS
 bool EyeToggle(const char* str_id, bool on) {
     const ImVec2 size(26.0f, 18.0f);
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -90,6 +91,7 @@ bool EyeToggle(const char* str_id, bool on) {
     return clicked;
 }
 
+#endif
 } // namespace
 
 bool EditorApp::HasLocalOverride(uint32_t node, tour::OverrideAttr attr) const {
@@ -897,6 +899,7 @@ const EditorApp::OverrideRule* EditorApp::LastWideRuleFor(tour::OverrideAttr att
     return hit;
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawInspectorOverrides(uint32_t node) {
     using tour::OverrideAttr;
     if (!m_world || node >= m_world->m_hierarchy.hierarchy.size())
@@ -1028,6 +1031,7 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
     }
 }
 
+#endif
 void EditorApp::DrawOverridesPanel() {
     using tour::OverrideAttr;
     if (!m_world) {

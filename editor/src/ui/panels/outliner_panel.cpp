@@ -55,6 +55,7 @@
 #endif
 
 namespace editor {
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawOutliner() {
     // The scene graph. The old cooked-VFS/pak browsing tab is GONE:
     // paks run in the App (the editor is WYSIWYG authoring over source
@@ -62,6 +63,7 @@ void EditorApp::DrawOutliner() {
     DrawSceneOutliner();
 }
 
+#endif
 void EditorApp::ClearNonDagSelection() {
     m_nonDagSel = NonDagSel{};
     m_imageFocus = UINT32_MAX;
@@ -119,6 +121,7 @@ void EditorApp::CollectNonDagEntries(std::vector<NonDagEntry>& out) const {
     }
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawNonDagSection() {
     SetupDefaultCameras();
     std::vector<NonDagEntry> entries;
@@ -470,6 +473,7 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
 
 // Whether `node` sits inside (or is the root of) a DISABLED reference
 // subtree: the placeholder row stays, the tree does not.
+#endif
 bool EditorApp::InDisabledRefSubtree(uint32_t node) const {
     if (m_disabledRefRoots.empty() || !m_world || node >= m_world->m_hierarchy.hierarchy.size())
         return false;

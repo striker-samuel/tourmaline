@@ -41,8 +41,8 @@ inline void Disable(bool b = true) {
 inline void Enable() {
     Form().Enable();
 }
-inline bool Button(const char* label) {
-    return Form().Action(label);
+inline bool Button(const char* label, char key = 0) {
+    return Form().Action(label) || (key && native::CtrlPressed(key));
 }
 inline bool Check(const char* label, bool* p) {
     return Form().Check(label, p, nullptr);
@@ -158,7 +158,7 @@ inline void Disable(bool b = true) {
 inline void Enable() {
     ImGui::EndDisabled();
 }
-inline bool Button(const char* label) {
+inline bool Button(const char* label, char = 0) {
     return ImGui::Button(label);
 }
 inline bool Check(const char* label, bool* p) {

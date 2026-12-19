@@ -271,7 +271,7 @@ int main() {
         namespace map = editor::mapui;
         map::State state;
         state.tool = map::Tool::Pin;
-        bool painting = false, showMap = true;
+        bool painting = false, showMap = true, escaped = false;
         auto mapFrame = [&]() {
             native::FrameStart(false);
             if (!native::Begin("Map", &showMap, 920, 540, 280, {0, 0, 920, 540}))
@@ -290,6 +290,7 @@ int main() {
                 c.camera({0, 0}, {1, 0});
                 c.finish({0, 0}, [&](glm::vec2 p) { return std::optional<float>(sample(p)); });
                 painting = c.painting;
+                escaped = c.input.escape;
             }
             native::End();
             native::FrameEnd();
@@ -310,6 +311,9 @@ int main() {
         clickCanvas(80, 85);
         REQUIRE(mapFrame() && painting);
         REQUIRE(mapFrame() && !painting);
+        SendMessageW(view, WM_KEYDOWN, VK_ESCAPE, 0);
+        REQUIRE(mapFrame() && escaped);
+        REQUIRE(mapFrame() && !escaped);
         native::Detach();
         REQUIRE(!IsWindow(host) && !IsWindow(view));
     }

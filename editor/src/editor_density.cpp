@@ -57,14 +57,14 @@ constexpr float kDensityGridSpacing = 8.0f; // --cubemap-grid default (m)
 constexpr float kDensityGridHeight = 1.5f;  // --cubemap-height default (m)
 constexpr float kDensityEmbedDist = 0.3f;   // occupancy cull reach (m)
 
-void DensityCaption(ImDrawList* dl,
+void DensityCaption(OverlayList* dl,
                     float rectX,
                     float rectY,
                     float rowY,
                     const char* text,
                     ImU32 col = IM_COL32_WHITE) {
-    dl->AddText(ImVec2(rectX + 9.0f, rectY + rowY + 1.0f), IM_COL32(0, 0, 0, 200), text);
-    dl->AddText(ImVec2(rectX + 8.0f, rectY + rowY), col, text);
+    dl->AddText(OverlayPoint(rectX + 9.0f, rectY + rowY + 1.0f), IM_COL32(0, 0, 0, 200), text);
+    dl->AddText(OverlayPoint(rectX + 8.0f, rectY + rowY), col, text);
 }
 
 } // namespace
@@ -220,14 +220,14 @@ void EditorApp::DrawBakeDensityOverlay() {
     // read live like DrawCaptureBallOverlay so the two never disagree).
     std::vector<CubemapProbeRow> bakedRows;
     CubemapProbeRowsFromFile(bakedRows);
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    OverlayList* dl = StageDraw(true);
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         glm::vec3 eye(0.0f);
         if (vp.camIdx >= 0 && size_t(vp.camIdx) < m_editorCams.size())
             eye = EditorCamEye(m_editorCams[size_t(vp.camIdx)]);
-        const auto project = [&](const glm::vec3& w, ImVec2& out) {
+        const auto project = [&](const glm::vec3& w, OverlayPoint& out) {
             const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
             if (c.w <= 1e-6f)
                 return false; // behind the camera
@@ -243,15 +243,15 @@ void EditorApp::DrawBakeDensityOverlay() {
             out.y = vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        dl->PushClipRect(ImVec2(vp.rect.x, vp.rect.y),
-                         ImVec2(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
+        dl->PushClipRect(OverlayPoint(vp.rect.x, vp.rect.y),
+                         OverlayPoint(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
                          true);
         // ---- cubemap density: predicted probes, depth-colored ----
         {
             uint32_t idx = 0;
             for (const CubemapDensityProbe& pr : m_cubemapDensity) {
                 const uint32_t pi = idx++;
-                ImVec2 cpt;
+                OverlayPoint cpt;
                 if (!project(pr.center, cpt))
                     continue;
                 const ImU32 col = kDensityLevelColors[std::min(pr.depth, 7u)];
@@ -264,7 +264,7 @@ void EditorApp::DrawBakeDensityOverlay() {
                 if (m_probeLabels) {
                     char plab[16];
                     std::snprintf(plab, sizeof(plab), "P%u", pi);
-                    dl->AddText(ImVec2(cpt.x + 6.0f, cpt.y - 7.0f), col, plab);
+                    dl->AddText(OverlayPoint(cpt.x + 6.0f, cpt.y - 7.0f), col, plab);
                 }
             }
             char ccap[256];

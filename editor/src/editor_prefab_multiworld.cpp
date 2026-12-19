@@ -5,7 +5,9 @@
 // different namespace/selection mode in EditorApp's parent world.
 // The host's ResourceManager and GPU device remain shared.
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "editor_prefab_sync.h"
+#include "editor_secondary_view.h"
 #include "editor_world_session.h"
 #include <Engine/Asset/tour.h>
 #include <Engine/Scene/scene.h>
@@ -721,15 +723,7 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         }
         m_prefabRenderer = std::move(renderer);
         m_prefabRendererValid = true;
-        // The RHI exposes one active TLAS per ResourceManager. The main
-        // WYSIWYG and prefab views share that manager, so enabling ray queries
-        // in both would let the prefab overwrite the main world's TLAS.
-        // Keep the prefab on the existing contact/CSM fallback until TLAS
-        // ownership becomes per-world/per-view.
-        auto prefabQuality = m_renderQuality;
-        prefabQuality.rayTracedSunShadowsEnabled = false;
-        prefabQuality.opacityMicromapsEnabled = false;
-        m_prefabRenderer->PushRenderQuality(prefabQuality);
+        m_prefabRenderer->PushRenderQuality(SecondaryQuality(m_renderQuality));
     }
     SyncPrefabPreview(); // recovers after the parent world was rebound
     const glm::vec3 offset(std::cos(m_prefab.pitch) * std::sin(m_prefab.yaw),
@@ -781,7 +775,8 @@ void EditorApp::SizeSecondaryView() {
     const float height = m_prefabRectMax.y - m_prefabRectMin.y;
     if (width < 48 || height < 48)
         return;
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+    if (!m_input.isMouseButtonHeld(tour::MouseButton::Left) &&
+        !m_input.isMouseButtonHeld(tour::MouseButton::Right)) {
         if (m_prefabCanvasSize.x < 8 || std::abs(width - m_prefabCanvasSize.x) > 16 ||
             std::abs(height - m_prefabCanvasSize.y) > 16)
             m_prefabCanvasSize = ImVec2(width, height);
@@ -812,14 +807,15 @@ void EditorApp::RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) 
 }
 
 void EditorApp::RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView) {
-    if ((m_labWorld && !m_labRendered) || !m_prefabRenderer || !m_prefabRendererValid ||
-        m_prefabRenderer->InlineTargetView().empty() || !m_prefabRectFresh)
+    if (!m_prefabRendererRenderable || (m_labWorld && !m_labRendered) || !m_prefabRenderer ||
+        !m_prefabRendererValid || m_prefabRenderer->InlineTargetView().empty() ||
+        !m_prefabRectFresh)
         return;
-    const ImVec2 fb = ImGui::GetIO().DisplaySize;
-    const float x0 = std::clamp(m_prefabRectMin.x, 0.0f, fb.x);
-    const float y0 = std::clamp(m_prefabRectMin.y, 0.0f, fb.y);
-    const float x1 = std::clamp(m_prefabRectMax.x, 0.0f, fb.x);
-    const float y1 = std::clamp(m_prefabRectMax.y, 0.0f, fb.y);
+    auto fb = m_swapchain->GetExtent();
+    const float x0 = std::clamp(m_prefabRectMin.x, 0.0f, float(fb.width));
+    const float y0 = std::clamp(m_prefabRectMin.y, 0.0f, float(fb.height));
+    const float x1 = std::clamp(m_prefabRectMax.x, 0.0f, float(fb.width));
+    const float y1 = std::clamp(m_prefabRectMax.y, 0.0f, float(fb.height));
     if (x1 - x0 < 8 || y1 - y0 < 8)
         return;
     if (!m_prefabComposite.Ensure(*m_context))
@@ -856,6 +852,10 @@ void EditorApp::DrawPrefabWindow() {
         m_prefabRectFresh = false;
         return;
     }
+#ifdef EDITOR_NATIVE_TOOLS
+    bool showing = m_showPrefabWindow;
+    if (!controls::Start("Prefab World", &showing, 390, 715)) {
+#else
     // Default to a real two-world side-by-side authoring layout.
     // Floating mode remains available (e.g. when editing on 2 monitors
     // or when the host is showing a quad world viewport).
@@ -883,6 +883,7 @@ void EditorApp::DrawPrefabWindow() {
                               ImGuiWindowFlags_NoCollapse)
                            : 0)) {
         ImGui::End();
+#endif
         m_showPrefabWindow = showing;
         m_prefabRectFresh = false;
         if (!showing) {
@@ -903,57 +904,80 @@ void EditorApp::DrawPrefabWindow() {
             m_prefabRequestClose = true;
     }
     if (m_prefab.world) {
+#ifdef EDITOR_NATIVE_TOOLS
+
+        if (controls::Button(m_prefabDocked ? "Hide preview" : "Show preview"))
+            m_prefabDocked = !m_prefabDocked;
+        if (m_prefabDocked && m_vpLayout != 0)
+            controls::Note("Switch to a single viewport to see the isolated prefab.");
+
+#else
         if (ImGui::SmallButton(m_prefabDocked ? "Float pane" : "Dock pane"))
             m_prefabDocked = !m_prefabDocked;
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", fs::path(m_prefab.path).filename().string().c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Editing source: %s", m_prefab.path.c_str());
+#endif
+        controls::Note("%s", fs::path(m_prefab.path).filename().string().c_str());
+        controls::Hint("Editing source: %s", m_prefab.path.c_str());
         if (m_prefab.dirty) {
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(.96f, .73f, .3f, 1), "UNSAVED");
+#endif
+            controls::Note("UNSAVED");
         }
-        if (ImGui::Button("Edit in main editor")) {
+        if (controls::Button("Edit in main editor")) {
             RequestFullPrefabEdit(m_prefab.path);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Use the full outliner, inspector, gizmos and scene tools. "
-                              "The current scene is snapshotted; File > Save prefab & return "
-                              "restores it without losing pending changes.");
+        controls::Hint("Use the full outliner, inspector, gizmos and scene tools. "
+                       "The current scene is snapshotted; File > Save prefab & return "
+                       "restores it without losing pending changes.");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Save prefab"))
+#endif
+        controls::Disable(!m_prefab.dirty);
+        if (controls::Button("Save prefab"))
             SavePrefab();
-        ImGui::EndDisabled();
+        controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.undo.empty());
-        if (ImGui::Button("Undo"))
+#endif
+        controls::Disable(m_prefab.undo.empty());
+        if (controls::Button("Undo"))
             PrefabUndo();
-        ImGui::EndDisabled();
+        controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::BeginDisabled(m_prefab.redo.empty());
-        if (ImGui::Button("Redo"))
+#endif
+        controls::Disable(m_prefab.redo.empty());
+        if (controls::Button("Redo"))
             PrefabRedo();
-        ImGui::EndDisabled();
+        controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::BeginDisabled(!m_prefab.dirty);
-        if (ImGui::Button("Revert unsaved"))
+#endif
+        controls::Disable(!m_prefab.dirty);
+        if (controls::Button("Revert unsaved"))
             RevertPrefab();
-        ImGui::EndDisabled();
+        controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (m_prefabAnimationPreview) {
-            ImGui::SeparatorText("Animation preview");
-            ImGui::TextWrapped("%s", m_prefabAnimationClip.name.c_str());
-            ImGui::TextDisabled("Preview only - changes are not saved to the prefab");
-            if (ImGui::Button(m_prefabAnimationPlaying ? "Pause##anim" : "Play##anim"))
+            controls::Heading("Animation preview");
+            controls::Note("%s", m_prefabAnimationClip.name.c_str());
+            controls::Note("Preview only - changes are not saved to the prefab");
+            if (controls::Button(m_prefabAnimationPlaying ? "Pause##anim" : "Play##anim"))
                 m_prefabAnimationPlaying = !m_prefabAnimationPlaying;
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::Button("Restart##anim")) {
+#endif
+            if (controls::Button("Restart##anim")) {
                 m_prefabAnimationTime = 0.0f;
                 m_prefabAnimationPlaying = true;
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::Button("Stop preview##anim")) {
+#endif
+            if (controls::Button("Stop preview##anim")) {
                 if (m_prefabAnimationClusterIndex < m_prefab.world->pages.size()) {
                     auto& cluster = *m_prefab.world->pages.front();
                     if (cluster.m_hierarchy.localTransform.size() == m_prefabAnimationRest.size()) {
@@ -968,19 +992,49 @@ void EditorApp::DrawPrefabWindow() {
                 m_prefabAnimationSource.clear();
             }
             if (m_prefabAnimationPreview) {
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
-                ImGui::Checkbox("Loop##anim", &m_prefabAnimationLoop);
+#endif
+                controls::Check("Loop##anim", &m_prefabAnimationLoop);
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(120);
-                ImGui::SliderFloat("Speed##anim", &m_prefabAnimationSpeed, 0.1f, 3.0f, "%.2fx");
+#endif
+                controls::Float("Speed##anim", &m_prefabAnimationSpeed, .01f, 0.1f, 3.0f);
                 const float end = float(std::max(0.0, m_prefabAnimationClip.duration));
-                if (ImGui::SliderFloat("Time##anim",
-                                       &m_prefabAnimationTime,
-                                       0.0f,
-                                       std::max(end, 0.001f),
-                                       "%.3f s"))
+                if (controls::Float(
+                        "Time##anim", &m_prefabAnimationTime, .01f, 0.0f, std::max(end, 0.001f)))
                     m_prefabAnimationPlaying = false;
             }
         }
+#ifdef EDITOR_NATIVE_TOOLS
+
+        controls::Heading("Prefab nodes");
+        const auto& source = m_prefab.world->m_hierarchy;
+        auto& form = controls::Form();
+        form.Filter("Filter prefab nodes", m_prefab.filter, sizeof(m_prefab.filter));
+        std::vector<native::Row> rows;
+        for (uint32_t n = 0; n < source.hierarchy.size(); ++n) {
+            if (!::tour::IsLiveSlot(source, n))
+                continue;
+            auto name = ::tour::getNodeName(source, int(n));
+            if (m_prefab.filter[0] && name.find(m_prefab.filter) == std::string::npos)
+                continue;
+            int parent = source.hierarchy[n].parent;
+            rows.push_back({std::to_string(n),
+                            {name.empty() ? "(node)" : name,
+                             parent < 0 ? "" : tour::getNodeName(source, parent)}});
+        }
+        auto pick = form.List("Nodes",
+                              {{"Node", 175}, {"Parent", 130}},
+                              std::move(rows),
+                              8,
+                              false,
+                              std::to_string(m_prefab.selected));
+        if (pick.changed)
+            m_prefab.selected = uint32_t(std::stoul(pick.key));
+        controls::Push(int(m_prefab.selected));
+
+#else
         ImGui::Separator();
         const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.42f, 175.0f, 360.0f);
         const float panelH = std::max(140.0f, ImGui::GetContentRegionAvail().y);
@@ -1076,16 +1130,17 @@ void EditorApp::DrawPrefabWindow() {
             }
         }
         ImGui::EndChild();
+#endif
         const uint32_t node = m_prefab.selected;
         const uint32_t sourceNode = PrefabSourceNode(*m_prefab.world, node);
         if (node < source.localTransform.size() && ::tour::IsLiveSlot(source, node) &&
             sourceNode != UINT32_MAX) {
             glm::vec3 t, r, sc;
             if (ReadTrs(source.localTransform[node], t, r, sc)) {
-                ImGui::Text("Node %u", node);
+                controls::Note("Node %u", node);
                 auto editField = [&](int field, const char* label, glm::vec3& value, float speed) {
                     float data[3] = {value.x, value.y, value.z};
-                    const bool changed = ImGui::DragFloat3(label, data, speed);
+                    const bool changed = controls::Vector(label, data, 3, speed);
                     if (changed) {
                         if (m_prefab.dragNode != node || m_prefab.dragField != field) {
                             CapturePrefabUndo();
@@ -1101,7 +1156,7 @@ void EditorApp::DrawPrefabWindow() {
                             sc = next;
                         PrefabSetTRS(node, t, r, sc);
                     }
-                    if (ImGui::IsItemDeactivatedAfterEdit() && m_prefab.dragNode == node &&
+                    if (controls::Committed() && m_prefab.dragNode == node &&
                         m_prefab.dragField == field) {
                         tour::Command cmd;
                         cmd.node = sourceNode;
@@ -1124,22 +1179,28 @@ void EditorApp::DrawPrefabWindow() {
                 editField(2, "Scale", sc, .012f);
             }
         } else if (node < source.localTransform.size() && ::tour::IsLiveSlot(source, node))
-            ImGui::TextDisabled("Nested reference content is read-only here.\n"
-                                "Open it as its own prefab to edit its source.");
+            controls::Note("Nested reference content is read-only here.\n"
+                           "Open it as its own prefab to edit its source.");
         else
-            ImGui::TextDisabled("Select a node to edit.");
+            controls::Note("Select a node to edit.");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextWrapped("RMB drag: orbit | wheel: zoom. "
-                           "Edits preview live in the parent world. "
-                           "Parent instance overrides take precedence.");
+#endif
+        controls::Note("RMB drag: orbit | wheel: zoom. "
+                       "Edits preview live in the parent world. "
+                       "Parent instance overrides take precedence.");
+#ifdef EDITOR_NATIVE_TOOLS
+        controls::Pop();
+#else
         ImGui::EndChild();
+#endif
     } else {
         m_prefabRectFresh = false;
-        ImGui::TextDisabled("Choose a .tour scene in the Reference editor,"
-                            " then click Edit prefab...");
+        controls::Note("Choose a .tour scene in the Reference editor,"
+                       " then click Edit prefab...");
     }
     if (!m_prefab.error.empty())
-        ImGui::TextColored(ImVec4(1, .45f, .4f, 1), "%s", m_prefab.error.c_str());
-    ImGui::End();
+        controls::Note("%s", m_prefab.error.c_str());
+    controls::End();
 }
 } // namespace editor

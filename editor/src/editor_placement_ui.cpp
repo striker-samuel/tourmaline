@@ -474,14 +474,14 @@ void EditorApp::DrawPlacementGraph() {
 #ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
 #endif
-        if (controls::Button("Undo") && m_placement.undo()) {
+        if (controls::Button("Undo", 'Z') && m_placement.undo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
 #ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
 #endif
-        if (controls::Button("Redo") && m_placement.redo()) {
+        if (controls::Button("Redo", 'Y') && m_placement.redo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
@@ -829,19 +829,17 @@ void EditorApp::DrawPlacementOverlay() {
         RefreshPlacementPreview();
     if (!pv.ok)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    OverlayList* dl = StageDraw(true);
     const auto protoColor = [](uint32_t proto, int alpha) {
         const float hue = std::fmod(float(proto) * 0.23f + 0.33f, 1.0f);
-        ImColor c = ImColor::HSV(hue, 0.75f, 1.0f);
-        c.Value.w = float(alpha) / 255.0f;
-        return (ImU32)c;
+        return MarkerColor(hue, 0.75f, alpha);
     };
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         if (vp.rect.w < 40 || vp.rect.h < 40)
             continue;
         const glm::mat4 vpm = vp.viewProj;
-        const auto project = [&](const glm::vec3& w, ImVec2& out) {
+        const auto project = [&](const glm::vec3& w, OverlayPoint& out) {
             const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
             if (c.w <= 1e-6f)
                 return false;
@@ -854,29 +852,31 @@ void EditorApp::DrawPlacementOverlay() {
             out.y = vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        dl->PushClipRect(ImVec2(vp.rect.x, vp.rect.y),
-                         ImVec2(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
+        dl->PushClipRect(OverlayPoint(vp.rect.x, vp.rect.y),
+                         OverlayPoint(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
                          true);
         // Rejected first (under), then accepted.
         if (m_placement.showRejected) {
             size_t step = pv.rejected.size() > 1000 ? pv.rejected.size() / 1000 : 1;
             for (size_t k = 0; k < pv.rejected.size(); k += step) {
-                ImVec2 s;
+                OverlayPoint s;
                 if (!project(pv.rejected[k].p, s))
                     continue;
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1, s.y - 1), ImVec2(s.x + 1, s.y + 1), IM_COL32(255, 70, 60, 140));
+                dl->AddRectFilled(OverlayPoint(s.x - 1, s.y - 1),
+                                  OverlayPoint(s.x + 1, s.y + 1),
+                                  IM_COL32(255, 70, 60, 140));
             }
         }
         {
             size_t step = pv.accepted.size() > 4000 ? pv.accepted.size() / 4000 : 1;
             for (size_t k = 0; k < pv.accepted.size(); k += step) {
-                ImVec2 s;
+                OverlayPoint s;
                 if (!project(pv.accepted[k].p, s))
                     continue;
                 const ImU32 col = protoColor(pv.accepted[k].proto, 235);
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1.5f, s.y - 1.5f), ImVec2(s.x + 1.5f, s.y + 1.5f), col);
+                dl->AddRectFilled(OverlayPoint(s.x - 1.5f, s.y - 1.5f),
+                                  OverlayPoint(s.x + 1.5f, s.y + 1.5f),
+                                  col);
             }
         }
         // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
@@ -905,7 +905,7 @@ void EditorApp::DrawPlacementOverlay() {
                 {x1, y, z1},
                 {x0, y, z1},
             };
-            ImVec2 s[4];
+            OverlayPoint s[4];
             bool ok = true;
             for (int k = 0; k < 4; ++k)
                 ok &= project(corners[k], s[k]);
@@ -915,18 +915,23 @@ void EditorApp::DrawPlacementOverlay() {
                 char label[64];
                 std::snprintf(
                     label, sizeof(label), "placement: %u pts", (unsigned)pv.accepted.size());
-                dl->AddText(
-                    ImVec2(s[0].x + 4.0f, s[0].y - 10.0f), IM_COL32(240, 220, 90, 255), label);
+                dl->AddText(OverlayPoint(s[0].x + 4.0f, s[0].y - 10.0f),
+                            IM_COL32(240, 220, 90, 255),
+                            label);
             }
         }
         // Picked point cross.
         if (pv.picked >= 0 && (size_t)pv.picked < pv.accepted.size()) {
-            ImVec2 s;
+            OverlayPoint s;
             if (project(pv.accepted[(size_t)pv.picked].p, s)) {
-                dl->AddLine(
-                    ImVec2(s.x - 7, s.y), ImVec2(s.x + 7, s.y), IM_COL32(255, 255, 255, 255), 2.0f);
-                dl->AddLine(
-                    ImVec2(s.x, s.y - 7), ImVec2(s.x, s.y + 7), IM_COL32(255, 255, 255, 255), 2.0f);
+                dl->AddLine(OverlayPoint(s.x - 7, s.y),
+                            OverlayPoint(s.x + 7, s.y),
+                            IM_COL32(255, 255, 255, 255),
+                            2.0f);
+                dl->AddLine(OverlayPoint(s.x, s.y - 7),
+                            OverlayPoint(s.x, s.y + 7),
+                            IM_COL32(255, 255, 255, 255),
+                            2.0f);
             }
         }
         dl->PopClipRect();

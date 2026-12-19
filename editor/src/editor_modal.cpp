@@ -159,10 +159,14 @@ void EditorApp::UpdateModalInput() {
     // WantsCaptureMouse; this gate covers the keyboard half).
     if (TaskWindowBlocking())
         return;
-    // Keys belong to ImGui while typing into a field, and to the Q
-    // radial popup while it is open (its 1/2/3 must not switch modes).
+    // Focused controls and canvases own their shortcuts. Only route keys from the viewport.
+#ifdef EDITOR_NATIVE_TOOLS
+    if (native::Blocking() || !native::HasKeyboard())
+        return;
+#else
     if (m_uiMode && m_imgui && m_imgui->WantsCaptureKeyboard())
         return;
+#endif
     if (m_selRadialOpen)
         return;
     const bool ctrl = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
@@ -679,9 +683,14 @@ void EditorApp::ModalSaveIncremental() {
 void EditorApp::ModalEscape() {
     // A modal or in-progress gizmo gesture owns Esc. Never dismiss a
     // blocking task or typed inspector input by quitting the editor.
+#ifdef EDITOR_NATIVE_TOOLS
+    if (TaskWindowBlocking() || m_selRadialOpen || native::Blocking())
+        return;
+#else
     if (TaskWindowBlocking() || m_selRadialOpen ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         return;
+#endif
     if (m_ecotopes.cancel())
         return;
     if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() || m_stateGraph.Dirty() ||

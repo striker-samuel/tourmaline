@@ -183,7 +183,7 @@ bool AudioGraphEditor::Draw(const ProjectSources& project) {
         controls::End();
         return focused;
     }
-    if (controls::Button("Save"))
+    if (controls::Button("Save", 'S'))
         Save(project);
 #ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();

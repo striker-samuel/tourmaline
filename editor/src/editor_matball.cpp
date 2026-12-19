@@ -12,6 +12,7 @@
 // stb_image_write writes the file.
 
 #include "editor_app.h"
+#include "editor_controls.h"
 #include <Engine/Renderer/vertex_layouts.h>
 
 #include <algorithm>
@@ -22,7 +23,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-#include <Engine/Renderer/mesh.h>        // TerrainVertex + TerrainFullLayout
+#include <Engine/Renderer/mesh.h> // TerrainVertex + TerrainFullLayout
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/platform.h>             // readFile (the .spv loader)
@@ -106,6 +107,12 @@ bool EditorApp::EnsureMatBallResources() {
             m_matBallImage = {};
             return false;
         }
+#ifdef EDITOR_NATIVE_TOOLS
+        m_matBallSample =
+            m_context->CreateBindlessImage(m_matBallView, smvk::ImageLayout::ShaderReadOnlyOptimal);
+        if (m_matBallSample.empty())
+            return false;
+#endif
         m_matBallLogical = m_rendergraph->AddExternalImageView(
             m_matBallView, smvk::Format::RGBA8_SRGB, "matBallLogical");
         if (m_matBallLogical.empty()) {
@@ -336,11 +343,11 @@ void EditorApp::RecordMatBallPass() {
     const uint32_t sphereIdx = cube ? m_matBallCubeIdx : m_matBallSphereIdx;
     auto& rg = *m_rendergraph;
     auto& matBallPass = rg.AddPass("MatBall")
-        .SetExtent(smvk::Extent2D{256, 256})
-        .SetColor({m_matBallLogical},
-                  smvk::AttachmentLoadOp::Clear,
-                  smvk::AttachmentStoreOp::Store,
-                  smvk::ClearColor(0.03f, 0.03f, 0.05f, 1.0f));
+                            .SetExtent(smvk::Extent2D{256, 256})
+                            .SetColor({m_matBallLogical},
+                                      smvk::AttachmentLoadOp::Clear,
+                                      smvk::AttachmentStoreOp::Store,
+                                      smvk::ClearColor(0.03f, 0.03f, 0.05f, 1.0f));
     MatBallFrame& frame = rg.PassFrameData<MatBallFrame>(matBallPass);
     frame.program = &m_matBallProgram;
     frame.push = push;
@@ -351,6 +358,7 @@ void EditorApp::RecordMatBallPass() {
     matBallPass.SetRecordFn(&RecordMatBall);
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 ImTextureID EditorApp::MaterialPreviewTexture() {
     if (!EnsureMatBallResources() || !m_imgui)
         return 0;
@@ -378,9 +386,22 @@ ImTextureID EditorApp::MaterialPreviewTexture() {
     return m_matBallPreviewTex;
 }
 
+#endif
 void EditorApp::DrawMaterialPreview() {
     if (!m_showMaterialPreview)
         return;
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!controls::Start("Material preview", &m_showMaterialPreview, 330, 180))
+        return;
+    controls::Choice("Primitive", &m_materialPreviewPrimitive, "Sphere\0Cube\0");
+    if (m_matBallQueuedMat == UINT32_MAX || !m_world || !m_world->GetMaterial(m_matBallQueuedMat))
+        controls::Note("Select a material to preview.");
+    else if (!m_matBallReady)
+        controls::Note("Preparing renderer...");
+    else
+        controls::Note("Live preview in the upper right of the scene viewport.");
+    controls::End();
+#else
     ImGui::SetNextWindowSize(ImVec2(360, 410), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Material preview", &m_showMaterialPreview)) {
         ImGui::End();
@@ -399,6 +420,7 @@ void EditorApp::DrawMaterialPreview() {
     } else
         ImGui::TextDisabled("Select a material to preview");
     ImGui::End();
+#endif
 }
 
 void EditorApp::ExportMatBallPng() {

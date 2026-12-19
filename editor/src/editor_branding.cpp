@@ -299,6 +299,7 @@ void EditorApp::UpdateWindowTitle() {
     }
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 float DrawTourmalineGem(ImDrawList* dl, const ImVec2& p, float h) {
     // Vector twin of the branding mark: the teal bracket + the faceted
     // stone, mapped from the 512-icon-space geometry into the (p, h)
@@ -330,4 +331,5 @@ float DrawTourmalineGem(ImDrawList* dl, const ImVec2& p, float h) {
     return kMarkW * s;
 }
 
+#endif
 } // namespace editor

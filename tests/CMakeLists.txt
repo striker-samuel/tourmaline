@@ -666,7 +666,7 @@ if(WIN32)
         ../editor/src/editor_graph_canvas.cpp)
     target_include_directories(EditorDesktopTests PRIVATE ../editor/src ../engine/include
         ${nlohmann_json_SOURCE_DIR}/single_include)
-    target_link_libraries(EditorDesktopTests PRIVATE glm SDL3::SDL3 comctl32 d2d1 dwrite)
+    target_link_libraries(EditorDesktopTests PRIVATE glm SDL3::SDL3 comctl32 d2d1 dwrite d3d11 dcomp)
     set_target_properties(EditorDesktopTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     add_test(NAME editor_desktop_tests COMMAND EditorDesktopTests)
 endif()

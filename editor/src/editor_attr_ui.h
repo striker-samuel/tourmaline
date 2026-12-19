@@ -45,30 +45,30 @@ class ScopedID {
   public:
     explicit ScopedID(const char* key) {
 #ifdef _WIN32
-        if (auto* form = PropertyForm::Current()) {
-            form->Push(key);
-            return;
-        }
-#endif
+        auto* form = PropertyForm::Current();
+        form->Push(key);
+        return;
+#else
         ImGui::PushID(key);
+#endif
     }
     explicit ScopedID(int key) {
 #ifdef _WIN32
-        if (auto* form = PropertyForm::Current()) {
-            form->Push(std::to_string(key));
-            return;
-        }
-#endif
+        auto* form = PropertyForm::Current();
+        form->Push(std::to_string(key));
+        return;
+#else
         ImGui::PushID(key);
+#endif
     }
     ~ScopedID() {
 #ifdef _WIN32
-        if (auto* form = PropertyForm::Current()) {
-            form->Pop();
-            return;
-        }
-#endif
+        auto* form = PropertyForm::Current();
+        form->Pop();
+        return;
+#else
         ImGui::PopID();
+#endif
     }
 
     ScopedID(const ScopedID&) = delete;
@@ -78,12 +78,14 @@ class ScopedID {
 // Reserve a stable name/value gutter in every property row. The label
 // must never be left-clipped just because the dock was resized: below
 // the minimum two-column width, stack the full label above the control.
+#ifndef _WIN32
 inline float LabelColumnWidth() {
     const float w = ImGui::GetContentRegionAvail().x;
     return std::clamp(w * 0.48f, 156.0f, 220.0f);
 }
 
 // Attribute provenance scoped to the Inspector: 1=local, 2=wide rule.
+#endif
 inline const std::unordered_map<std::string, int>* overrideLabels = nullptr;
 class ScopedOverrideLabels {
   public:
@@ -104,13 +106,12 @@ class ScopedOverrideLabels {
 // When there is not enough room for both columns, use a stacked layout.
 inline void LabelCell(const char* name, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        form->Note("%s", name);
-        if (hint)
-            form->Hint("%s", hint);
-        return;
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    form->Note("%s", name);
+    if (hint)
+        form->Hint("%s", hint);
+    return;
+#else
     const char* shown = name ? name : "";
     const float available = ImGui::GetContentRegionAvail().x;
     const float colW = LabelColumnWidth();
@@ -147,6 +148,7 @@ inline void LabelCell(const char* name, const char* hint) {
         ImGui::SameLine(0.0f, 0.0f);
         ImGui::SetCursorPosX(startX + colW);
     }
+#endif
 }
 
 // Component header with the removal action next to the component name.
@@ -154,10 +156,9 @@ inline void LabelCell(const char* name, const char* hint) {
 // and return before accessing the removed component row.
 inline bool ComponentHeader(const char* title, const char* hint = nullptr) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Action((std::string("Remove ") + title).c_str(), hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Action((std::string("Remove ") + title).c_str(), hint);
+#else
     ImGui::Separator();
     ImGui::TextUnformatted(title);
     if (hint && ImGui::IsItemHovered())
@@ -170,6 +171,7 @@ inline bool ComponentHeader(const char* title, const char* hint = nullptr) {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Remove %s component (undoable)", title);
     return remove;
+#endif
 }
 
 // The unique-but-invisible widget label for an attribute name.
@@ -181,10 +183,9 @@ inline std::string Id(const char* name) {
 // IDs are scoped to the property name, never the shared On/Off text.
 inline bool Check(const char* name, bool* value, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Check(name, value, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Check(name, value, hint);
+#else
     LabelCell(name, hint);
     ImGui::PushID(name);
     int selected = *value ? 1 : 0;
@@ -196,6 +197,7 @@ inline bool Check(const char* name, bool* value, const char* hint) {
         *value = selected != 0;
     ImGui::PopID();
     return edited;
+#endif
 }
 
 // Existing callers drive the undo command when the selected value changes.
@@ -209,13 +211,13 @@ inline bool Bool(const char* name, bool value, const char* hint) {
 // properties).
 inline void Readonly(const char* name, const char* value) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        form->Note("%s    %s", name, value ? value : "");
-        return;
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    form->Note("%s    %s", name, value ? value : "");
+    return;
+#else
     LabelCell(name, nullptr);
     ImGui::TextUnformatted(value ? value : "");
+#endif
 }
 
 // ---- FLOAT: the drag (label column + the field) ---------------------------
@@ -227,10 +229,9 @@ inline bool Float(const char* name,
                   const char* fmt,
                   const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Number(name, v, speed, mn, mx, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Number(name, v, speed, mn, mx, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f); // the rest of the row - no dead gap
     float candidate = numeric::DisplayFixed(*v, 3, mn < mx ? mn : 0.0f);
@@ -242,6 +243,7 @@ inline bool Float(const char* name,
         return false;
     *v = candidate;
     return true;
+#endif
 }
 
 // ---- SLIDER float (bounded look knobs) ------------------------------------
@@ -252,10 +254,9 @@ inline bool Slider(const char* name,
                    const char* fmt,
                    const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Number(name, v, (mx - mn) * .01f, mn, mx, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Number(name, v, (mx - mn) * .01f, mn, mx, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     float candidate = numeric::DisplayFixed(*v, 2, mn);
@@ -267,21 +268,22 @@ inline bool Slider(const char* name,
         return false;
     *v = candidate;
     return true;
+#endif
 }
 
 // ---- INT (drag; speed 1 = the arrow-key step) ------------------------------
 inline bool Int(const char* name, int* v, int mn, int mx, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Integer(name, v, mn, mx, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Integer(name, v, mn, mx, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     const bool edited = ImGui::DragInt(Id(name).c_str(), v, 1, mn, mx);
     if (hint && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", hint);
     return edited;
+#endif
 }
 
 // ---- VEC3: three compact, aligned property rows. Every axis uses the
@@ -294,11 +296,10 @@ struct Vec3Result {
 };
 inline Vec3Result Vec3(const char* name, float v[3], float speed, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        bool edited = form->Vector(name, v, 3, speed, 0, 0, hint);
-        return {edited, edited, edited};
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    bool edited = form->Vector(name, v, 3, speed, 0, 0, hint);
+    return {edited, edited, edited};
+#else
     Vec3Result r;
     ImGui::PushID(name);
     static const char* kAxes[3] = {"X", "Y", "Z"};
@@ -323,6 +324,7 @@ inline Vec3Result Vec3(const char* name, float v[3], float speed, const char* hi
     }
     ImGui::PopID();
     return r;
+#endif
 }
 
 // ---- VEC2 compact (the two-component row) ----------------------------------
@@ -334,10 +336,9 @@ inline bool Vec2(const char* name,
                  const char* fmt,
                  const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Vector(name, v, 2, speed, mn, mx, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Vector(name, v, 2, speed, mn, mx, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     float candidate[2] = {numeric::DisplayFixed(v[0]), numeric::DisplayFixed(v[1])};
@@ -350,16 +351,16 @@ inline bool Vec2(const char* name,
     v[0] = candidate[0];
     v[1] = candidate[1];
     return true;
+#endif
 }
 
 // ---- INT BOX (typed integer input with steppers — ids/indices where a
 // drag's clamps and step would fight typing) -------------------------------
 inline bool IntBox(const char* name, int* v, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Integer(name, v, 0, 0, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Integer(name, v, 0, 0, hint);
+#else
     LabelCell(name, hint);
     ImGui::PushID(name);
     ImGui::SetNextItemWidth(-1.0f);
@@ -368,16 +369,16 @@ inline bool IntBox(const char* name, int* v, const char* hint) {
         ImGui::SetTooltip("%s", hint);
     ImGui::PopID();
     return edited;
+#endif
 }
 
 // ---- VEC3 compact (the single-row DragFloat3; for wide hosts where
 // three sub-fields still read well) ---------------------------------------
 inline bool Vec3Compact(const char* name, float v[3], float speed, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Vector(name, v, 3, speed, 0, 0, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Vector(name, v, 3, speed, 0, 0, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     float candidate[3] = {
@@ -390,15 +391,15 @@ inline bool Vec3Compact(const char* name, float v[3], float speed, const char* h
     for (int i = 0; i < 3; ++i)
         v[i] = candidate[i];
     return true;
+#endif
 }
 
 // ---- COLOR -----------------------------------------------------------------
 inline bool Color(const char* name, float v[4], const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Vector(name, v, 4, .01f, 0, 0, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Vector(name, v, 4, .01f, 0, 0, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     float candidate[4] = {numeric::Display(v[0]),
@@ -413,30 +414,30 @@ inline bool Color(const char* name, float v[4], const char* hint) {
     for (int i = 0; i < 4; ++i)
         v[i] = candidate[i];
     return true;
+#endif
 }
 
 // ---- ENUM (the combo; items = a "A\0B\0\0" list) ----------------------------
 inline bool Enum(const char* name, int* v, const char* items, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Combo(name, v, items, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Combo(name, v, items, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     const bool edited = ImGui::Combo(Id(name).c_str(), v, items);
     if (hint && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", hint);
     return edited;
+#endif
 }
 
 // ---- TEXT (the name field) --------------------------------------------------
 inline bool Text(const char* name, char* buf, size_t sz, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        return form->Edit(name, buf, sz, hint);
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Edit(name, buf, sz, hint);
+#else
     LabelCell(name, hint);
     ImGui::SetNextItemWidth(-1.0f);
     const bool edited =
@@ -444,6 +445,7 @@ inline bool Text(const char* name, char* buf, size_t sz, const char* hint) {
     if (hint && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", hint);
     return edited;
+#endif
 }
 
 // Component editors issue commands once per committed value. The native
@@ -451,40 +453,43 @@ inline bool Text(const char* name, char* buf, size_t sz, const char* hint) {
 // other surfaces keep their existing activation/finish lifecycle.
 inline bool Committed() {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Changed();
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Changed();
+#else
     return ImGui::IsItemDeactivatedAfterEdit();
+#endif
 }
 template <class... Args> inline void Note(const char* fmt, Args... args) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Note(fmt, args...);
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Note(fmt, args...);
+#else
     ImGui::TextWrapped(fmt, args...);
+#endif
 }
 inline bool Button(const char* name) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Action(name);
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Action(name);
+#else
     return ImGui::Button(name);
+#endif
 }
 inline void SeparatorText(const char* name) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Note("%s", name);
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Note("%s", name);
+#else
     ImGui::SeparatorText(name);
+#endif
 }
 inline bool Mask(const char* name, uint32_t* value, const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current()) {
-        bool changed = form->Mask(name, value);
-        form->Hint("%s", hint);
-        return changed;
-    }
-#endif
+    auto* form = PropertyForm::Current();
+    bool changed = form->Mask(name, value);
+    form->Hint("%s", hint);
+    return changed;
+#else
     bool changed = ImGui::InputScalar(name,
                                       ImGuiDataType_U32,
                                       value,
@@ -495,27 +500,31 @@ inline bool Mask(const char* name, uint32_t* value, const char* hint) {
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", hint);
     return changed;
+#endif
 }
 inline void Hint(const char* hint) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Hint("%s", hint);
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Hint("%s", hint);
+#else
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", hint);
+#endif
 }
 inline bool Section(const char* name) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Group(name);
-#endif
+    auto* form = PropertyForm::Current();
+    return form->Group(name);
+#else
     return ImGui::TreeNode(name);
+#endif
 }
 inline void EndSection() {
 #ifdef _WIN32
-    if (PropertyForm::Current())
-        return;
-#endif
+
+    return;
+#else
     ImGui::TreePop();
+#endif
 }
 } // namespace editor::attr

@@ -318,6 +318,7 @@ void EditorApp::DrawAssetDeleteModal() {
 }
 // Fallback icon art (drawn vector shapes): used when an SVG icon failed
 // to rasterize/register (imgui == 0). Color-tinted per browser kind.
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawAssetIconFallback(ImDrawList* dl,
                                       const ImVec2& org,
                                       float s,
@@ -427,4 +428,5 @@ void EditorApp::DrawAssetIconFallback(ImDrawList* dl,
     }
 }
 
+#endif
 } // namespace editor

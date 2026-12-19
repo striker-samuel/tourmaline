@@ -844,6 +844,7 @@ void EditorApp::DrawWorldMapPanel() {
 // as TextureThumb: a cached descriptor rebuilt when the physical
 // view changes (an inline-target recreate) and released on
 // teardown/recreate - never per frame.
+#ifndef EDITOR_NATIVE_TOOLS
 ImTextureID EditorApp::WysiwygStageTexture() {
     if (!m_wysiwyg || !m_wysiwygValid || !m_context || !m_imgui)
         return ImTextureID(0);
@@ -881,7 +882,9 @@ ImTextureID EditorApp::WysiwygStageTexture() {
     return m_wysiwygDetachedTex;
 }
 
+#endif
 void EditorApp::DropWysiwygStageTexture() {
+#ifndef EDITOR_NATIVE_TOOLS
     if (m_wysiwygDetachedTex == 0) {
         m_wysiwygDetachedPhysical = smvk::ImageViewHandle{};
         return;
@@ -889,7 +892,9 @@ void EditorApp::DropWysiwygStageTexture() {
     ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(m_wysiwygDetachedTex)));
     m_wysiwygDetachedTex = 0;
     m_wysiwygDetachedPhysical = smvk::ImageViewHandle{};
+#endif
 }
+#ifndef EDITOR_NATIVE_TOOLS
 
 ImTextureID EditorApp::LegacyStageTexture() {
     if (!m_imgui || !m_context || m_legacyStageView.empty())
@@ -925,29 +930,36 @@ ImTextureID EditorApp::LegacyStageTexture() {
     return m_legacyStageTex;
 }
 
+#endif
 void EditorApp::DropLegacyStageTexture() {
+#ifndef EDITOR_NATIVE_TOOLS
     if (m_legacyStageTex != 0)
         ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(m_legacyStageTex)));
     m_legacyStageTex = 0;
     m_legacyStagePhysical = {};
+#endif
 }
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
+#ifdef EDITOR_NATIVE_TOOLS
+    bool blocked = native::Blocking();
+    native::FrameStart(false);
+#else
     bool blocked =
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-#ifdef _WIN32
-    native::FrameStart(blocked);
-    blocked |= native::Blocking();
 #endif
     if (m_desktop.BeginFrame(blocked)) {
         DrawMenuBar();
         m_desktop.Publish();
-    } else if (ImGui::BeginMainMenuBar()) {
+    }
+#ifndef EDITOR_NATIVE_TOOLS
+    else if (ImGui::BeginMainMenuBar()) {
         DrawMenuBar();
         ImGui::EndMainMenuBar();
     }
+#endif
     // A normal floating project configuration window must not be
     // nested in ImGui's main menu-bar window stack.
     DrawViewTools();
@@ -991,11 +1003,15 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // the rendered viewport rects stay in lockstep. The dockspace
     // occupies the remaining space above the status strip; moving its
     // Viewport window changes the GPU render rectangle on the next frame.
+#ifdef EDITOR_NATIVE_TOOLS
+    const float menuBarH = 0.f;
+#else
     const float menuBarH = m_desktop.Active() ? 0.f : ImGui::GetFrameHeight();
+#endif
     const float toolbarH = (m_uiMode || m_workspace.Active()) ? DrawToolTabs(menuBarH) : 0.0f;
     m_menuH = menuBarH + toolbarH;
     const float menuH = m_menuH; // panels/viewport math use the combined offset
-    const float vh = float(ImGui::GetIO().DisplaySize.y);
+    const float vh = float(targetExtent.height);
     // Del-key routing resets here: DrawPlacementGraph re-sets it when its
     // window hierarchy holds the keyboard focus (ModalDelete vs the
     // graph's own node/wire delete).
@@ -1004,7 +1020,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     UpdateWindowTitle();
 
     // The Windows client area is partitioned once for all tools and views.
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
+    const auto mainPos = StageOrigin();
     const int statusH = m_workspace.Active() ? m_workspace.StatusHeight() : int(kEditorStatusH);
     m_desktop.Layout(m_uiMode, int(menuH), statusH);
     const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
@@ -1040,7 +1056,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         ImGui::SetNextWindowPos(ImVec2(mainPos.x + m_desktop.Left(), mainPos.y + menuH),
                                 ImGuiCond_Always);
         ImGui::SetNextWindowSize(
-            ImVec2(ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right(),
+            ImVec2(float(targetExtent.width) - m_desktop.Left() - m_desktop.Right(),
                    std::max(1.0f, vh - menuH - kEditorStatusH)),
             ImGuiCond_Always);
         const ImGuiWindowFlags hostFlags =
@@ -1062,7 +1078,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 ImGui::DockBuilderSetNodePos(dockId, ImVec2(mainPos.x, mainPos.y + menuH));
                 ImGui::DockBuilderSetNodeSize(
                     dockId,
-                    ImVec2(ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right(),
+                    ImVec2(float(targetExtent.width) - m_desktop.Left() - m_desktop.Right(),
                            std::max(1.0f, vh - menuH - kEditorStatusH)));
                 ImGuiID center = dockId;
                 ImGuiID left =
@@ -1119,7 +1135,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 if (rightDock && rightDock->IsLeafNode() && rightDock->Size.x > 0.0f &&
                     rightDock->Size.x < 96.0f &&
                     rightDock->Pos.x + rightDock->Size.x >=
-                        mainPos.x + ImGui::GetIO().DisplaySize.x - 3.0f) {
+                        mainPos.x + float(targetExtent.width) - 3.0f) {
                     if (inspector && inspector->DockNode == rightDock)
                         m_showInspectorPanel = false;
                     if (material && material->DockNode == rightDock)
@@ -1168,14 +1184,18 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     m_dockViewportHovered = false;
     // Drop mouse ownership at release, even if the pointer has left
     // the window. Mouse-down inside the canvas starts a captured orbit.
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-        !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+    if (!m_input.isMouseButtonHeld(tour::MouseButton::Left) &&
+        !m_input.isMouseButtonHeld(tour::MouseButton::Right) &&
+        !m_input.isMouseButtonHeld(tour::MouseButton::Middle))
         m_dockViewportDragCaptured = false;
     // A hidden dock tab must not retain the previous live-view capture.
     // DrawLiveViewStage may set this again only for a visible viewport.
     m_wysiwygLiveRectFresh = false;
+#ifdef EDITOR_NATIVE_TOOLS
+    m_prefabRectFresh = false;
+#endif
     if (compare) {
-        const float width = ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right();
+        const float width = float(targetExtent.width) - m_desktop.Left() - m_desktop.Right();
         m_dockViewportRect = {mainPos.x + m_desktop.Left(),
                               mainPos.y + menuH + 26,
                               std::max(1.f, (width - 6) * .5f),
@@ -1201,14 +1221,49 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             const auto r = m_workspace.Stage();
             m_dockViewportVisible = r.usable();
             m_dockViewportRect = {mainPos.x + r.x, mainPos.y + r.y, float(r.w), float(r.h)};
+#ifdef EDITOR_NATIVE_TOOLS
+            if (m_prefabDocked && m_showPrefabWindow && m_prefab.world && m_vpLayout == 0 &&
+                r.w >= 200) {
+                float half = std::floor((float(r.w) - 6) * .5f);
+                m_dockViewportRect.w = half;
+                ViewportRect isolated{float(r.x) + half + 6, float(r.y), half, float(r.h)};
+                auto rect = StageViewportRect(isolated, 0, 0);
+                m_prefabRectMin = {rect.x, rect.y};
+                m_prefabRectMax = {rect.x + rect.w, rect.y + rect.h};
+                m_prefabRectFresh = rect.w >= 48 && rect.h >= 48;
+                float px = float(m_input.getMouseX()), py = float(m_input.getMouseY());
+                if (!blocked && native::OwnsPointer() && px >= rect.x && px < rect.x + rect.w &&
+                    py >= rect.y && py < rect.y + rect.h) {
+                    if (m_input.isMouseButtonHeld(tour::MouseButton::Right)) {
+                        m_prefab.yaw -= float(m_input.getMouseDeltaX()) * .008f;
+                        m_prefab.pitch = std::clamp(
+                            m_prefab.pitch + float(m_input.getMouseDeltaY()) * .008f, -1.4f, 1.4f);
+                    }
+                    m_prefab.distance = std::clamp(
+                        m_prefab.distance * std::pow(.88f, float(m_input.getScrollDeltaY())),
+                        .25f,
+                        500.f);
+                }
+            }
+#endif
+#ifdef EDITOR_NATIVE_TOOLS
+            float px = float(m_input.getMouseX()), py = float(m_input.getMouseY());
+            m_dockViewportHovered = !blocked && native::OwnsPointer() && px >= r.x &&
+                                    px < r.x + m_dockViewportRect.w && py >= r.y && py < r.y + r.h;
+            if (m_dockViewportHovered && (m_input.isMouseButtonPressed(tour::MouseButton::Left) ||
+                                          m_input.isMouseButtonPressed(tour::MouseButton::Right) ||
+                                          m_input.isMouseButtonPressed(tour::MouseButton::Middle)))
+                m_dockViewportDragCaptured = true;
+#else
             const auto mouse = ImGui::GetMousePos();
             m_dockViewportHovered =
                 !blocked && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
                 mouse.x >= mainPos.x + r.x && mouse.y >= mainPos.y + r.y &&
-                mouse.x < mainPos.x + r.x + r.w && mouse.y < mainPos.y + r.y + r.h;
+                mouse.x < mainPos.x + r.x + m_dockViewportRect.w && mouse.y < mainPos.y + r.y + r.h;
             if (m_dockViewportHovered &&
                 (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2)))
                 m_dockViewportDragCaptured = true;
+#endif
         }
 #ifndef _WIN32
         if (m_showViewportPanel) {
@@ -1447,8 +1502,41 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // full-width horizontal bucket graph pinned to the bottom of the
     // screen, drawn last so it sits on top of the panels/docks. Zero cost
     // while disabled: one flag check.
+#ifdef EDITOR_NATIVE_TOOLS
+    if (tour::profiler::FrameHistogramEnabled() && m_vp.w > 180 && m_vp.h > 140) {
+        auto data = tour::profiler::GetFrameHistogramData();
+        auto dl = StageDraw(true);
+        float x = m_vp.x + 8, y = m_vp.y + m_vp.h - 110, width = m_vp.w - 16;
+        dl->AddRectFilled({x, y}, {x + width, y + 100}, IM_COL32(19, 23, 31, 230), 4);
+        char line[196];
+        std::snprintf(line,
+                      sizeof(line),
+                      "%zu frames   avg %.2f   p50 %.2f   p95 %.2f   p99 %.2f   max %.2f ms",
+                      data.count,
+                      data.avgMs,
+                      data.p50Ms,
+                      data.p95Ms,
+                      data.p99Ms,
+                      data.maxMs);
+        dl->AddText({x + 8, y + 5}, IM_COL32_WHITE, line);
+        float peak = float(
+            std::max(1u, *std::max_element(std::begin(data.buckets), std::end(data.buckets))));
+        float step = (width - 16) / data.kBucketCount;
+        for (size_t i = 0; i < data.kBucketCount; ++i) {
+            float left = x + 8 + step * float(i);
+            dl->AddRectFilled({left, y + 76 - 49.f * data.buckets[i] / peak},
+                              {left + step - 1, y + 76},
+                              i == 32 ? IM_COL32(245, 141, 111, 255) : IM_COL32(73, 186, 175, 255));
+            if (i % 8 == 0) {
+                std::snprintf(line, sizeof(line), "%d%s", int(i) / 2, i == 32 ? "+" : "");
+                dl->AddText({std::min(left, x + width - 32), y + 79}, IM_COL32_WHITE, line);
+            }
+        }
+    }
+#else
     if (tour::profiler::FrameHistogramEnabled())
         tour::profiler::DrawFrameHistogramUi();
+#endif
     DrawCommandPalette();
 #ifdef _WIN32
     native::FrameEnd();
@@ -1921,7 +2009,7 @@ void EditorApp::DrawVerbToast() {
         return;
     // ~1.6s lifetime, the last 0.4s fades out.
     constexpr float kToastLife = 1.6f;
-    m_verbToastAge += ImGui::GetIO().DeltaTime;
+    m_verbToastAge += m_editorDeltaTime;
     if (m_verbToastAge >= kToastLife) {
         m_verbToastAge = -1.0f;
         return;
@@ -1931,16 +2019,20 @@ void EditorApp::DrawVerbToast() {
     // The chip: centered over the ACTIVE viewport's rect, near the top
     // (above the content, below the chrome).
     const ViewportRect& vp = m_viewports[m_activeVp].rect;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    const ImVec2 ts = ImGui::CalcTextSize(m_verbToast.c_str());
+    auto* dl = StageDraw();
+#ifdef EDITOR_NATIVE_TOOLS
+    const OverlayPoint ts{dl->Width(m_verbToast.c_str()), 15.f};
+#else
+    const OverlayPoint ts = ImGui::CalcTextSize(m_verbToast.c_str());
+#endif
     // Scene rect is primary-window-local; ImGui draw lists are global.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-    const ImVec2 c(origin.x + vp.x + vp.w * 0.5f, origin.y + vp.y + 26.0f);
-    const ImVec2 bmin(c.x - ts.x * 0.5f - 10.0f, c.y - 4.0f);
-    const ImVec2 bmax(c.x + ts.x * 0.5f + 10.0f, c.y + ts.y + 4.0f);
+    const OverlayPoint origin = StageOrigin();
+    const OverlayPoint c(origin.x + vp.x + vp.w * 0.5f, origin.y + vp.y + 26.0f);
+    const OverlayPoint bmin(c.x - ts.x * 0.5f - 10.0f, c.y - 4.0f);
+    const OverlayPoint bmax(c.x + ts.x * 0.5f + 10.0f, c.y + ts.y + 4.0f);
     dl->AddRectFilled(bmin, bmax, IM_COL32(18, 22, 30, int(200 * alpha)), 5.0f);
     dl->AddRect(bmin, bmax, IM_COL32(120, 200, 255, int(120 * alpha)), 5.0f);
-    dl->AddText(ImVec2(bmin.x + 10.0f, bmin.y + 3.0f),
+    dl->AddText(OverlayPoint(bmin.x + 10.0f, bmin.y + 3.0f),
                 IM_COL32(220, 235, 255, int(235 * alpha)),
                 m_verbToast.c_str());
 }
@@ -1962,14 +2054,14 @@ void EditorApp::DrawStatusBar() {
     m_workspace.Status(status, m_taskWindow.wantOpen, active ? m_taskWindow.progress : -1.f);
 #else
     const float vw = float(ImGui::GetIO().DisplaySize.x);
-    const float vh = float(ImGui::GetIO().DisplaySize.y);
+    const float vh = float(targetExtent.height);
     // The bar's own padding: the theme's 10px WindowPadding plus a
     // 24px strip clipped the text into the window's bottom edge (the
     // "collides with the bottom" report) — a tight (6,3) padding and
     // one line of breathing room (kEditorStatusH 28) keeps the text
     // off the edges.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 3.0f));
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
+    const auto mainPos = StageOrigin();
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + vh - kEditorStatusH), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(vw, kEditorStatusH), ImGuiCond_Always);
@@ -2303,7 +2395,7 @@ void EditorApp::DrawMenuBar() {
         if (m_desktop.MenuItem("Browse source asset history...")) {
             constexpr const char* kHistoryUrl = "http://127.0.0.1:8765/";
             if (!SDL_OpenURL(kHistoryUrl)) {
-                ImGui::SetClipboardText(kHistoryUrl);
+                controls::Copy(kHistoryUrl);
                 Log("Asset history: could not open browser; URL copied to clipboard.");
             }
         }
@@ -2509,10 +2601,12 @@ void EditorApp::DrawMenuBar() {
             Log("Coalesced history: " + std::to_string(UndoDepth()) + " commands kept, " +
                 std::to_string(dropped) + " dropped (redo tail cleared).");
         }
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active() && ImGui::IsItemHovered())
             ImGui::SetTooltip("Keeps only the last edit per node/attr "
                               "channel — the surviving state — so the tour replays "
                               "identically from fewer commands.");
+#endif
         m_desktop.EndMenu();
     }
     if (m_desktop.BeginMenu("Geometry")) {
@@ -2681,15 +2775,19 @@ void EditorApp::DrawMenuBar() {
         if (m_desktop.MenuItem(
                 "Isolate Selected", "Ctrl+1", m_isolateVisibility.active(), m_world != nullptr))
             ModalIsolateSelect();
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active())
             ImGui::SetItemTooltip("Temporarily show only selected nodes and "
                                   "their descendants. Ctrl+1 again (or with no selection) "
                                   "restores authored visibility; not saved to the scene.");
+#endif
         if (m_desktop.MenuItem("Wireframe (hidden-line)", "Z (Layout)", m_wireframeAll))
             ModalWireframeToggle();
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active())
             ImGui::SetItemTooltip("Line polygon mode over the Fill depth"
                                   "prepass — lines never draw over the objects in front.");
+#endif
         m_desktop.Separator();
         // Frame-time histogram (View menu only; F12 stays unbound — a
         // debugger breakpoint hotkey): the shared profiler state + a
@@ -2698,10 +2796,12 @@ void EditorApp::DrawMenuBar() {
         if (m_desktop.MenuItem(
                 "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
             ModalFrameHistogramToggle();
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active())
             ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
                                   " frames): a full-width horizontal bucket graph pinned to the"
                                   " bottom of the viewport, with avg/p50/p95/p99/max.");
+#endif
         m_desktop.Separator();
         if (m_desktop.MenuItem("Single viewport", "V", m_vpLayout == 0) && m_vpLayout != 0)
             ModalVpLayoutToggle();
@@ -2733,9 +2833,11 @@ void EditorApp::DrawMenuBar() {
             m_showInspectorPanel = true;
             m_showMaterialPanel = true;
         }
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active())
             ImGui::SetItemTooltip("Restore the default Viewport, Outliner, "
                                   "Assets, Console, Overrides, Inspector and Material positions.");
+#endif
         m_desktop.Separator();
         m_desktop.MenuItem("Ground grid", nullptr, &m_showGrid);
         m_desktop.MenuItem("Grid and snapping...", nullptr, &m_showViewTools);
@@ -2834,11 +2936,13 @@ void EditorApp::DrawMenuBar() {
         // surface for this cluster now.
         if (m_desktop.MenuItem("GI probe viz...", nullptr, m_showGiVizWindow))
             m_showGiVizWindow = !m_showGiVizWindow;
+#ifndef EDITOR_NATIVE_TOOLS
         if (!m_desktop.Active() && ImGui::IsItemHovered())
             ImGui::SetTooltip("Legend + controls: the probe overlay,\n"
                               "octahedra markers, labels, density previews,\n"
                               "sizes/distances, and the probe counts (in level /\n"
                               "in view / per octree level) — LIGHTING only.");
+#endif
         // (The WYSIWYG live view needs NO toggle anymore: it IS the Lit
         // view mode (F1) — the active viewport in Lit renders through the
         // engine's full pipeline. Every other mode (F2 Unlit, F3..) is
@@ -3062,7 +3166,7 @@ float EditorApp::DrawToolTabs(float top) {
     return m_uiMode ? float(m_workspace.ToolbarHeight()) : 0;
 #else
     constexpr float h = 58.0f;
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
+    const auto mainPos = StageOrigin();
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + top), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(float(ImGui::GetIO().DisplaySize.x), h), ImGuiCond_Always);
@@ -3215,6 +3319,7 @@ float EditorApp::DrawToolTabs(float top) {
 #endif
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawSaveDialog() {
     namespace fs = std::filesystem;
     ui::PrepareSystemModal(ImVec2(620, 420), ImGuiCond_FirstUseEver);
@@ -3331,6 +3436,7 @@ void EditorApp::DrawSaveDialog() {
     ImGui::EndPopup();
 }
 
+#endif
 std::string EditorApp::ResolveVfsRoot() const {
     // Prefer the content dir the current scene came from, else ./content.
     // The CANONICAL HOST PATH drives the marker walk (m_gltfHostPath — the

@@ -209,6 +209,7 @@ const EditorApp::TexPreview& EditorApp::ResolveDiffusePreview(uint32_t matWorld)
     return pv;
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint) {
     const TexPreview& pv = ResolveDiffusePreview(matWorld);
     if (!pv.ok) {
@@ -254,6 +255,7 @@ void EditorApp::DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint) {
 // m_materialFocus switches the Inspector to a material editor: full
 // attribute set + layer slots + preview, with a back-trail to the node
 // page ("travel between inspectors": layer slots jump focus too).
+#endif
 void EditorApp::DrawMaterialFocusPage() {
     if (!m_world || m_materialFocus >= m_world->materialLocations.size()) {
         m_materialFocus = UINT32_MAX;

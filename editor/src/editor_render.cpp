@@ -873,6 +873,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
         // With platform viewports ImGui window coordinates are OS-global,
         // whereas Vulkan attachment offsets and editor input are local
         // to the primary SDL window. Convert before clipping/recording.
+#ifndef EDITOR_NATIVE_TOOLS
         if (m_dockViewportVisible && m_imgui && m_imgui->IsInitialized()) {
             const ImVec2 origin = ImGui::GetMainViewport()->Pos;
             area.x -= origin.x;
@@ -881,6 +882,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
         // Floating dock windows may extend beyond the main swapchain.
         // Never wrap a negative position into a uint32 Vulkan offset or
         // draw outside the attachment when a user drags one offscreen.
+#endif
         const float fbW = float(extent.width), fbH = float(extent.height);
         const float x0 = std::clamp(area.x, 0.0f, fbW);
         const float y0 = std::clamp(area.y, 0.0f, fbH);
@@ -893,9 +895,11 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     // CENTRAL editor stage, independently from the Inspector and
     // asset browser. Keep the scene's native 4:3 aspect and camera
     // projection inside the remaining left region.
+#ifndef _WIN32
     if (!m_desktop.control.lab && m_prefabDocked && m_showPrefabWindow && m_prefab.world &&
         m_vpLayout == 0 && area.w >= 800.0f)
         area.w *= 0.54f;
+#endif
     area.w = std::max(area.w, 1.0f);
     area.h = std::max(area.h, 1.0f);
 
@@ -937,12 +941,16 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
             // desktop screenshot rect can be matched against the
             // window-local stage rect exactly (TOURMALINE_COMPOSE_DIAG's
             // "record: WxH at X,Y (window-local)" pairs with this).
+#ifdef EDITOR_NATIVE_TOOLS
+            const ImVec2 vpOrigin{}, vpSize{float(extent.width), float(extent.height)};
+#else
             const ImVec2 vpOrigin = (m_imgui && m_imgui->IsInitialized())
                                         ? ImGui::GetMainViewport()->Pos
                                         : ImVec2(0.0f, 0.0f);
             const ImVec2 vpSize = (m_imgui && m_imgui->IsInitialized())
                                       ? ImGui::GetMainViewport()->Size
                                       : ImVec2(0.0f, 0.0f);
+#endif
             std::fprintf(stderr,
                          "[LAYOUT] dock stage %.0fx%.0f@%.0f,%.0f | vp0 %.0fx%.0f@%.0f,%.0f aspect "
                          "%.3f | win origin %.0f,%.0f size %.0fx%.0f\n",
@@ -2140,8 +2148,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // capture: menus, popups and floating panels can overlap the stage.
     // Only the currently exposed/hovered viewport may accept scene
     // interaction when the UI is otherwise capturing the mouse.
+#ifdef EDITOR_NATIVE_TOOLS
+    const bool uiEats = native::Blocking() || !native::OwnsPointer();
+#else
     const bool uiEats =
         m_imgui && m_imgui->WantsCaptureMouse() && !(m_uiMode && m_dockViewportHovered && inVp);
+#endif
     const bool shiftHeld = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
                            m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
     uint32_t insetXAbs = 0;
@@ -2158,11 +2170,15 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const bool brushInInset = brushInsetActive && brushPointer.viewport == 0 &&
                               brushPointer.x >= float(brushInsetXAbs) - brushVp.rect.x;
     const bool brushVisible = !m_uiMode || m_dockViewportVisible;
+#ifdef EDITOR_NATIVE_TOOLS
+    const bool brushUiEats = uiEats;
+#else
     const bool penOverExposedViewport =
         brushPointer.inViewport && (!m_uiMode || (m_dockViewportVisible && m_dockViewportHovered));
     const bool brushUiEats =
         brushPointer.pen ? (m_imgui && m_imgui->WantsCaptureMouse() && !penOverExposedViewport)
                          : uiEats;
+#endif
     const bool brushAllowed =
         brushVisible && brushPointer.inViewport && !brushInInset && !altNav && !brushUiEats;
     const float brushStrengthScale =
@@ -2191,7 +2207,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // plane, depth on the same plane, then height in screen space.
     // This branch owns LMB while armed (no pick, box select or gizmo).
     if (m_volumeBrushArmed && m_world) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        if (m_input.isKeyPressed(tour::Key::Escape)) {
             m_volumeBrushArmed = false;
             m_volumeBrushDragging = false;
             m_volumeBrushStage = 0;
@@ -2587,8 +2603,9 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         // queued material's offscreen ball records into this frame's
         // graph; the post-submit wait + readback + PNG write land the
         // sidecar next to the source .material asset.
-        const bool matBallThisFrame =
-            m_showMaterialPreview && m_matBallQueuedMat != UINT32_MAX && EnsureMatBallResources();
+        const bool matBallThisFrame = m_showMaterialPreview && m_matBallQueuedMat != UINT32_MAX &&
+                                      m_world && m_world->GetMaterial(m_matBallQueuedMat) &&
+                                      EnsureMatBallResources();
         if (matBallThisFrame) {
             RecordMatBallPass();
             smvk::ImageSyncRequest read{};
@@ -2612,12 +2629,21 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 .AddImageHint(m_legacyStageLogical, read)
                 .SetRecordFn(&smvk::RecordNoop);
         }
+#ifdef EDITOR_NATIVE_TOOLS
+        {
+            SMVK_PROFILE_UI("Editor_UI");
+            native::BeginViewport(int(extent.width), int(extent.height));
+#else
         if (m_imgui && m_imgui->IsInitialized()) {
             // Optick: the ImGui build + record (NewFrame through the
             // composite + AddPass).
             SMVK_PROFILE_UI("Editor_UI");
             m_imgui->NewFrame(extent);
+#endif
             DrawUI(extent);
+#ifdef EDITOR_NATIVE_TOOLS
+            native::EndViewport();
+#endif
             const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
             if ((compare || m_workspace.Active()) && m_wysiwygLiveRectFresh &&
                 LiveViewViewport() >= 0)
@@ -2625,11 +2651,36 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             if (compare) {
                 RecordPrefabComposePass(m_swapViews[fb.imageIndex]);
             }
+#ifdef _WIN32
+            if (matBallThisFrame && m_showMaterialPreview && m_dockViewportVisible &&
+                !m_matBallSample.empty() && m_prefabComposite.Ensure(*m_context)) {
+                const auto& stage = m_viewports[m_activeVp].rect;
+                int side = std::min({256, int(stage.w / 2), int(stage.h / 2)});
+                int x = int(stage.x + stage.w) - side - 12, y = int(stage.y) + 12;
+                if (side >= 48 && x >= 0 && y >= 0 && x + side <= int(extent.width) &&
+                    y + side <= int(extent.height)) {
+                    const smvk::LogicalImageViewHandle destination[] = {m_swapViews[fb.imageIndex]};
+                    m_prefabComposite.AddCompositePass(*m_rendergraph,
+                                                       m_matBallLogical,
+                                                       m_context->GetBindlessIndex(m_matBallSample),
+                                                       0,
+                                                       destination,
+                                                       {uint32_t(side), uint32_t(side)},
+                                                       false,
+                                                       "MaterialPreviewCompose",
+                                                       uint32_t(x),
+                                                       uint32_t(y),
+                                                       true);
+                }
+            }
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
             m_imgui->AddPass(*m_rendergraph,
                              m_swapViews[fb.imageIndex],
                              extent,
                              smvk::AttachmentLoadOp::Load,
                              smvk::ClearColor(0, 0, 0, 1));
+#endif
             // Prefab's child viewport is an opaque image region. Compose
             // only that rect after its window background; inspector text
             // stays outside the image and is never overwritten.
@@ -2948,7 +2999,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     float ry = m_wysiwygLiveRectMax.y - m_wysiwygLiveRectMin.y;
     {
         const bool holding = m_desktop.Sizing() || m_workspace.Dragging() ||
-                             ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                             m_input.isMouseButtonHeld(tour::MouseButton::Left);
         const float dw = std::abs(rx - m_wysiwygCanvasSize.x);
         const float dh = std::abs(ry - m_wysiwygCanvasSize.y);
         if (!holding && (m_wysiwygCanvasSize.x < 8.0f || dw > 16.0f || dh > 16.0f))
@@ -3394,9 +3445,14 @@ void EditorApp::RecordLiveViewComposePass(smvk::LogicalImageViewHandle swapView)
     // are relative to the primary SDL window, even when that window has
     // been moved away from desktop (0, 0). Subtract the primary viewport
     // origin BEFORE clipping or casting offsets to uint32_t.
+#ifdef EDITOR_NATIVE_TOOLS
+    auto swap = m_swapchain->GetExtent();
+    const ImVec2 origin{}, fbs{float(swap.width), float(swap.height)};
+#else
     const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
     const ImVec2 origin = mainViewport->Pos;
     const ImVec2 fbs = mainViewport->Size;
+#endif
     const float x0 = std::clamp(m_wysiwygLiveRectMin.x - origin.x, 0.0f, fbs.x);
     const float y0 = std::clamp(m_wysiwygLiveRectMin.y - origin.y, 0.0f, fbs.y);
     const float x1 = std::clamp(m_wysiwygLiveRectMax.x - origin.x, 0.0f, fbs.x);

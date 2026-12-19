@@ -14,6 +14,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <d2d1.h>
+#include <d3d11.h>
+#include <dcomp.h>
 #include <deque>
 #include <dwrite.h>
 #include <map>
@@ -78,13 +80,14 @@ struct Drawing::State {
     std::map<std::string, Action> actions;
     std::map<std::string, float> widths;
     std::map<int, ComPtr<IDWriteTextFormat>> formats;
-    ComPtr<ID2D1HwndRenderTarget> target;
+    ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1Bitmap> raster;
     std::deque<Pointer> queue;
     Pointer input;
     Point prev{}, anchor{};
     bool del = false, drawn = false;
+    char shortcut = 0;
     int x = 0, y = 0, w = 0, h = 0;
     HCURSOR cursor{};
     void Reset() {
@@ -93,6 +96,7 @@ struct Drawing::State {
         queue.clear();
         command.clear();
         del = false;
+        shortcut = 0;
     }
     void Flush() {
         queue.push_back(input);
@@ -193,6 +197,10 @@ struct Drawing::State {
             }
             return 0;
         case WM_KEYDOWN:
+            // Only the canvas consumes document keys. Edit controls keep their own shortcuts.
+            if (!(lp & (1L << 30)) && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0 &&
+                (wp == 'S' || wp == 'Y' || wp == 'Z'))
+                p->shortcut = wp == 'Z' && GetKeyState(VK_SHIFT) < 0 ? 'Y' : char(wp);
             if (wp == VK_ESCAPE)
                 i.escape = true;
             if (wp == VK_DELETE || wp == VK_BACK)
@@ -244,19 +252,21 @@ struct Drawing::State {
         if (target &&
             (target->GetPixelSize().width != size.width ||
              target->GetPixelSize().height != size.height) &&
-            FAILED(target->Resize(size))) {
+            FAILED(static_cast<ID2D1HwndRenderTarget*>(target.Get())->Resize(size))) {
             raster.Reset();
             brush.Reset();
             target.Reset();
         }
         if (!target && factory) {
+            ComPtr<ID2D1HwndRenderTarget> window;
             auto props = D2D1::RenderTargetProperties();
             props.dpiX = props.dpiY = 96;
             if (SUCCEEDED(factory->CreateHwndRenderTarget(
                     props,
                     D2D1::HwndRenderTargetProperties(
                         canvas, size, D2D1_PRESENT_OPTIONS_IMMEDIATELY),
-                    &target))) {
+                    &window))) {
+                target = window;
                 if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(0), &brush)))
                     target.Reset();
             }
@@ -492,6 +502,172 @@ void Drawing::AddText(float size, Point p, uint32_t color, const char* text, flo
                            state.Color(color));
 }
 namespace {
+// DirectComposition puts an alpha layer above the Vulkan client and below
+// child windows. It never takes focus, captures input or reads the swapchain.
+struct ViewportLayer {
+    ComPtr<ID3D11Device> graphics;
+    ComPtr<IDCompositionDevice> compositor;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+    ComPtr<IDCompositionSurface> pixels;
+    Drawing::State state;
+    Drawing draw{state};
+    bool begun = false;
+    HRESULT Open() {
+        if (!factory || !owner)
+            return E_FAIL;
+        HRESULT result = D3D11CreateDevice(nullptr,
+                                           D3D_DRIVER_TYPE_HARDWARE,
+                                           nullptr,
+                                           D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                           nullptr,
+                                           0,
+                                           D3D11_SDK_VERSION,
+                                           &graphics,
+                                           nullptr,
+                                           nullptr);
+        if (FAILED(result))
+            return result;
+        ComPtr<IDXGIDevice> dxgi;
+        if (FAILED(result = graphics.As(&dxgi)))
+            return result;
+        if (FAILED(result = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&compositor))))
+            return result;
+        if (FAILED(result = compositor->CreateTargetForHwnd(owner, FALSE, &target)))
+            return result;
+        if (FAILED(result = compositor->CreateVisual(&visual)))
+            return result;
+        return target->SetRoot(visual.Get());
+    }
+    HRESULT Start(int w, int h) {
+        HRESULT result;
+        if (w != state.w || h != state.h || !pixels) {
+            pixels.Reset();
+            if (FAILED(
+                    result = compositor->CreateSurface(
+                        w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &pixels)))
+                return result;
+            if (FAILED(result = visual->SetContent(pixels.Get())))
+                return result;
+            state.w = w;
+            state.h = h;
+        }
+        POINT offset{};
+        ComPtr<IDXGISurface> surface;
+        if (FAILED(result = pixels->BeginDraw(nullptr, IID_PPV_ARGS(&surface), &offset)))
+            return result;
+        begun = true;
+        const auto props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96,
+            96);
+        if (FAILED(result = factory->CreateDxgiSurfaceRenderTarget(
+                       surface.Get(), &props, &state.target)))
+            return result;
+        if (FAILED(result = state.target->CreateSolidColorBrush(D2D1::ColorF(0), &state.brush))) {
+            state.target.Reset();
+            return result;
+        }
+        state.target->BeginDraw();
+        state.target->SetTransform(D2D1::Matrix3x2F::Translation(float(offset.x), float(offset.y)));
+        state.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        state.target->Clear(D2D1::ColorF(0, 0.f));
+        return S_OK;
+    }
+    HRESULT Finish() {
+        if (!begun)
+            return S_OK;
+        begun = false;
+        HRESULT status = state.target ? state.target->EndDraw() : E_FAIL;
+        state.brush.Reset();
+        state.target.Reset();
+        HRESULT end = pixels->EndDraw();
+        if (FAILED(status))
+            return status;
+        if (FAILED(end))
+            return end;
+        return compositor->Commit();
+    }
+    ~ViewportLayer() {
+        Finish();
+    }
+};
+std::unique_ptr<ViewportLayer> overlay;
+int cooldown = 0;
+} // namespace
+Drawing* Viewport() {
+    return &overlay->draw;
+}
+bool BeginViewport(int width, int height) {
+    if (!overlay)
+        overlay = std::make_unique<ViewportLayer>();
+    if (width <= 0 || height <= 0)
+        return false;
+    if (cooldown > 0) {
+        --cooldown;
+        return false;
+    }
+    HRESULT result = S_OK;
+    if (!overlay->visual)
+        result = overlay->Open();
+    if (SUCCEEDED(result))
+        result = overlay->Start(width, height);
+    if (FAILED(result)) {
+        SDL_Log("Editor viewport overlay failed to start (0x%08lx)", result);
+        overlay = std::make_unique<ViewportLayer>();
+        cooldown = 120;
+        return false;
+    }
+    return true;
+}
+bool EndViewport() {
+    if (!overlay)
+        return false;
+    HRESULT result = overlay->Finish();
+    if (FAILED(result)) {
+        SDL_Log("Editor viewport overlay failed to present (0x%08lx)", result);
+        overlay.reset();
+        return false;
+    }
+    return true;
+}
+bool OwnsPointer() {
+    POINT cursor{};
+    return owner && GetCursorPos(&cursor) && WindowFromPoint(cursor) == owner;
+}
+bool HasKeyboard() {
+    return owner && GetFocus() == owner;
+}
+int PickMode(const char* const* names, int count, unsigned checked) {
+    if (!owner)
+        return -1;
+    auto menu = CreatePopupMenu();
+    if (!menu)
+        return -1;
+    for (int i = 0; i < count; ++i) {
+        if (!names[i])
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        else
+            AppendMenuW(menu,
+                        MF_STRING | ((checked & (1u << i)) ? MF_CHECKED : 0),
+                        i + 1,
+                        Wide(names[i]).c_str());
+    }
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    int id = TrackPopupMenu(menu,
+                            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                            cursor.x,
+                            cursor.y,
+                            0,
+                            owner,
+                            nullptr);
+    DestroyMenu(menu);
+    return id - 1;
+}
+
+namespace {
 struct Tool {
     HWND h{}, body{}, canvasHost{};
     bool seen = false, closed = false, docked = false, hasSurface = false;
@@ -622,6 +798,8 @@ void Detach() {
     ReleaseOwner();
     current = nullptr;
     windows.clear();
+    overlay.reset();
+    cooldown = 0;
     factory.Reset();
     write.Reset();
     owner = nullptr;
@@ -750,6 +928,7 @@ void End() {
         t.surface.Reset();
     }
     t.surface.del = false;
+    t.surface.shortcut = 0;
     t.form.End();
     current = nullptr;
 }
@@ -757,7 +936,12 @@ Drawing Surface() {
     return Drawing(current->surface);
 }
 bool Focused() {
-    return current && GetActiveWindow() == current->h;
+    const HWND focus = GetFocus();
+    return current && focus && (focus == current->h || IsChild(current->h, focus));
+}
+bool CtrlPressed(char key) {
+    return current && current->surface.shortcut == key && GetFocus() == current->surface.canvas &&
+           !current->form.Disabled();
 }
 bool DeletePressed() {
     return current && current->surface.del && GetFocus() == current->surface.canvas;

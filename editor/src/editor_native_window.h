@@ -29,6 +29,7 @@ bool Begin(const char* title,
 void End();
 bool Focused();
 bool DeletePressed();
+bool CtrlPressed(char key);
 bool Confirm(const char* question);
 void Clipboard(const char* text);
 bool Menu(const char* label, const char* preview = nullptr, bool context = false);
@@ -75,11 +76,21 @@ class Drawing {
     void AddQuad(Point a, Point b, Point c, Point d, uint32_t color, float thickness);
     void AddTriangleFilled(Point p, Point q, Point r, uint32_t color);
     void AddBezierCubic(Point a, Point b, Point c, Point d, uint32_t color, float thickness);
+    void AddText(Point p, uint32_t color, const char* text) {
+        AddText(15.f, p, color, text);
+    }
     void AddText(float size, Point p, uint32_t color, const char* text, float wrap = 0);
 
   private:
     State& state;
 };
 Drawing Surface();
+// Client coordinates throughout. The OS composites this layer below child windows.
+Drawing* Viewport();
+bool BeginViewport(int width, int height);
+bool EndViewport();
+bool OwnsPointer();
+bool HasKeyboard();
+int PickMode(const char* const* names, int count, unsigned checked);
 } // namespace editor::native
 #endif

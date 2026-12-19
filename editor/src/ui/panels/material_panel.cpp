@@ -55,6 +55,7 @@
 #endif
 
 namespace editor {
+#ifndef EDITOR_NATIVE_TOOLS
 ImTextureID EditorApp::TextureThumb(const smvk::TextureHandle& h) {
     if (h.empty() || !m_context || !m_imgui)
         return 0;
@@ -88,14 +89,18 @@ ImTextureID EditorApp::TextureThumb(const smvk::TextureHandle& h) {
     return id;
 }
 
+#endif
 void EditorApp::DropTextureThumbs() {
+#ifndef EDITOR_NATIVE_TOOLS
     if (m_matThumbs.empty())
         return;
     for (auto& [k, id] : m_matThumbs)
         if (id != 0)
             ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(id)));
     m_matThumbs.clear();
+#endif
 }
+#ifndef EDITOR_NATIVE_TOOLS
 
 // Browser thumbnail cache: material-ball sidecars and regular source images
 // share one path+mtime keyed GPU texture path. Decode is bounded to prevent
@@ -213,6 +218,7 @@ ImTextureID EditorApp::AssetSidecarThumb(const std::string& imagePath) {
 // tab had slots+layers but no scalars, the node page had scalars+
 // flags but no slots, the focus page had scalars+layers in the old
 // pre-revamp presentation. Now one body, the attr stubs everywhere.)
+#endif
 namespace {
 void ChooseMaterial(const tour::World& world, const char* name, int& selected, uint32_t exclude) {
     const bool layer = exclude != UINT32_MAX;
@@ -242,7 +248,7 @@ void ChooseMaterial(const tour::World& world, const char* name, int& selected, u
             selected = ids[index];
         return;
     }
-#endif
+#else
     auto current = selected >= 0 && size_t(selected) < world.materialLocations.size()
                        ? label(uint32_t(selected))
                        : "(none)";
@@ -254,6 +260,7 @@ void ChooseMaterial(const tour::World& world, const char* name, int& selected, u
                 selected = int(i);
         ImGui::EndCombo();
     }
+#endif
 }
 } // namespace
 void EditorApp::DrawMaterialBody(uint32_t mat) {
@@ -274,8 +281,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             m_matBallQueuedMat = mat;
             m_showMaterialPreview = true;
         }
-    } else
-#endif
+    }
+#else
     {
         ImGui::Separator();
         DrawDiffusePreview(mat, m->values.diffuse);
@@ -321,6 +328,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             ImGui::SetTooltip("Preview this material on a sphere or cube.");
         ImGui::PopID();
     }
+#endif
     // ---- The scalar look (shared edit, the drag command path) ----
     {
         glm::vec4 bc = m->values.diffuse;
@@ -667,8 +675,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             if (form->Choice(s.label, &choice, labels, preview.c_str()) &&
                 size_t(choice) <= texAssets.size())
                 selected = choice;
-        } else
-#endif
+        }
+#else
         {
             // Texture slots follow the same name/value columns as all
             // other inspector properties. Keep the thumbnail in the
@@ -697,6 +705,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
                 ImGui::EndCombo();
             }
         }
+#endif
         if (selected >= 0) {
             int poolIdx = -1;
             if (selected > 0) {

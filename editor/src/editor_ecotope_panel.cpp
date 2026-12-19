@@ -316,17 +316,17 @@ void Panel::resolutions() {
 void Panel::controls() {
     auto& d = *doc;
     ui::Disable(!d.canUndo());
-    if (ui::Button("Undo"))
+    if (ui::Button("Undo", 'Z'))
         d.undo();
     ui::Enable();
     wm::next("Redo");
     ui::Disable(!d.canRedo());
-    if (ui::Button("Redo"))
+    if (ui::Button("Redo", 'Y'))
         d.redo();
     ui::Enable();
     wm::next("Save source");
     ui::Disable(!dirty());
-    if (ui::Button("Save source"))
+    if (ui::Button("Save source", 'S'))
         save();
     wm::next("Revert");
 #ifdef EDITOR_NATIVE_TOOLS
@@ -566,6 +566,8 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
 #ifdef EDITOR_NATIVE_TOOLS
     if (!io.down || io.click)
         suppress = false;
+    if (io.escape)
+        cancel();
 #else
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;

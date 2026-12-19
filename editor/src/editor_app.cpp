@@ -54,11 +54,13 @@
 
 namespace editor {
 
+#ifndef EDITOR_NATIVE_TOOLS
 // Apply the shared branded palette to the editor's ImGui context.
 void ApplyEditorStyle() {
     tour::ApplyCrystalFusionImGuiStyle();
 }
 
+#endif
 bool EditorApp::HasPakExtension(const std::string& path) {
     if (path.size() < 4)
         return false;
@@ -283,6 +285,7 @@ bool EditorApp::Initialize() {
         return false;
     }
 
+#ifndef EDITOR_NATIVE_TOOLS
     m_imgui = tour::MakeProcess<smvk::ImGuiOverlay>();
     smvk::ImGuiOverlayDesc imguiDesc{};
     // Use the repository's existing polished medium-weight UI face,
@@ -331,6 +334,7 @@ bool EditorApp::Initialize() {
         EnsureSvgIcons();
     }
 
+#endif
     // Default editor cameras (Perspective / Top ortho / Side ortho).
     SetupDefaultCameras();
 
@@ -462,7 +466,9 @@ void EditorApp::Shutdown() {
     m_fibers.Pump();
     m_fibers.Stop();
     m_fibers.Pump();
+#ifndef _WIN32
     m_imgui.reset();
+#endif
     m_depth = smvk::DepthTarget{};
     // Preview HDR + tonemapper teardown (see m_sceneHdr in editor_app.h).
     m_sceneHdr.Destroy(*m_rendergraph);
@@ -1762,6 +1768,7 @@ void EditorApp::DumpStreamerStats() {
 }
 
 void EditorApp::UpdateCamera(float dt) {
+    m_editorDeltaTime = dt;
     (void)dt;
     // Orbit-only cameras (no WASD/QE fly: held movement keys leaked into
     // text fields and fought the editor). Navigate with Alt+LMB/MMB/RMB,
@@ -1791,9 +1798,13 @@ void EditorApp::UpdateCamera(float dt) {
                               (m_viewports[m_activeVp].hovered || m_dockViewportDragCaptured);
     // Match RecordMainPass: an old drag cannot bypass input capture
     // when a floating panel or popup is over the viewport.
+#ifdef EDITOR_NATIVE_TOOLS
+    const bool imguiEats = !sceneHovered || native::Blocking() || !native::OwnsPointer();
+#else
     const bool imguiEats =
         !sceneHovered || (m_imgui && m_imgui->WantsCaptureMouse() &&
                           !(m_uiMode && m_dockViewportHovered && m_viewports[m_activeVp].hovered));
+#endif
     const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
                      m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
     if (!imguiEats && !m_gizmoDragging) {
@@ -2177,6 +2188,7 @@ void EditorApp::DrawFrame() {
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Present", Optick::Color::SteelBlue);
         m_swapchain->EndAndPresentFramebuffer(fb);
+#ifndef EDITOR_NATIVE_TOOLS
         // ImGui's Vulkan backend owns independent swapchains for detached
         // tools. Render/present them after the main rendergraph submission.
         if (fb.imageIndex >= 0 && m_imgui && m_imgui->IsInitialized()) {
@@ -2198,6 +2210,7 @@ void EditorApp::DrawFrame() {
                         stderr, "[WINDOW-TIMING] secondary platform windows %.2f ms\n", ms);
             }
         }
+#endif
     }
     // BOUNDARY QUIESCE (the frame-boundary-aware extent-change wait):
     // any frame that recreated (or queued a recreate of) the world

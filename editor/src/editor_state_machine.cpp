@@ -513,17 +513,17 @@ void StateMachineGraphEditor::Draw() {
 #ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
 #endif
-    if (controls::Button("Save"))
+    if (controls::Button("Save", 'S'))
         Save();
 #ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
 #endif
-    if (controls::Button("Undo"))
+    if (controls::Button("Undo", 'Z'))
         Undo();
 #ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
 #endif
-    if (controls::Button("Redo"))
+    if (controls::Button("Redo", 'Y'))
         Redo();
     if (m_dirty) {
 #ifndef EDITOR_NATIVE_TOOLS

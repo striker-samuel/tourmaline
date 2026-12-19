@@ -865,8 +865,8 @@ void EditorApp::DrawInspector() {
                     m_materialTrail.clear();
                     m_materialFocus = uint32_t(value);
                 }
-            } else
-#endif
+            }
+#else
             {
                 std::string preview = "mat." + std::to_string(curMat);
                 if (ImGui::BeginCombo("##mat", preview.c_str())) {
@@ -910,6 +910,7 @@ void EditorApp::DrawInspector() {
                 // page render, from ONE function).
                 DrawMaterialBody(curMat);
             }
+#endif
         }
     }
     // An absent material is not a component. The renderer still uses

@@ -94,10 +94,43 @@ its controls. Select Ecotopes to open a terrain source folder and edit
 mask channels, brush presets, palette and resolution. The editor and the
 runtime map share terrain sampling, contour extraction and projection.
 
-The Windows migration is in progress. The prefab and
-material preview windows and viewport overlays still use
-the shared ImGui renderer.
-Other platforms keep the existing UI.
+With focus on the canvas, use Ctrl+S to save in the procedural, audio
+and state machine graphs or to save ecotope source data. Ctrl+Z and
+Ctrl+Y undo and redo in the state machine, placement and ecotope tools.
+Escape cancels an active brush stroke. Text fields keep their editing keys.
+
+## Other live previews
+
+Select a `.tour` in Assets and choose **Edit as prefab world**. In the
+single viewport layout the scene stays on the left and the prefab renders
+on the right. Right-drag over the prefab to orbit and scroll to zoom.
+**Window → Prefab World** opens its controls. Choose **Hide preview** to
+reclaim the stage. Source transform edits have their own undo and save
+actions. Animation playback is local to the preview.
+
+Use **Open material preview** on the Material tab to overlay a sphere or
+cube on the active viewport. Press V to toggle the quad layout. The extra
+views are positioning aids. Q opens the Windows selection mode menu.
+
+## Rendering and platform boundaries
+
+The Windows editor runs without an ImGui context or UI render pass.
+Win32 owns menus, docks, controls and input focus. The scene and previews
+render in Vulkan. Direct2D draws viewport annotations on a transparent
+DirectComposition layer backed by D3D11. No scene pixels are copied to the
+CPU. Swapchain captures omit this layer and the native windows. Capture
+the editor window to include the UI.
+
+Only the main scene publishes the ray tracing acceleration structure.
+The isolated renderer disables ray-traced sun shadows and uses sky lighting
+for live DDGI, screen probes and automatic GI. Explicit lightmap, probe
+and baked modes remain available for prefabs. Fixed GPU stage timers
+report the first writer each frame. Use per-pass timings to distinguish
+work in the two worlds.
+
+Other platforms keep their existing editor UI. Some shared declarations
+still use ImGui value types and constants. The runtime app keeps its own
+overlay.
 
 Run `ctest --test-dir out/build/x64-Release -R editor_desktop_tests --output-on-failure`
 after building `EditorDesktopTests` on Windows. The test creates a hidden

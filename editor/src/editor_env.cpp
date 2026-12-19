@@ -216,9 +216,8 @@ static bool EnvironmentChoice(const char* label,
                               const std::vector<std::string>& labels,
                               int& selected) {
 #ifdef _WIN32
-    if (auto* form = PropertyForm::Current())
-        return form->Choice(label, &selected, labels);
-#endif
+    return PropertyForm::Current()->Choice(label, &selected, labels);
+#else
     bool changed = false;
     if (ImGui::BeginCombo(label, labels[selected].c_str())) {
         for (int i = 0; i < int(labels.size()); ++i)
@@ -229,6 +228,7 @@ static bool EnvironmentChoice(const char* label,
         ImGui::EndCombo();
     }
     return changed;
+#endif
 }
 
 void EditorApp::DrawEnvPanel() {
@@ -409,9 +409,10 @@ void EditorApp::DrawEnvPanel() {
             if (form->Action("Reset atmospheric scale and scattering"))
                 air = {};
         }
-    } else
+    }
+#else
+    tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
 #endif
-        tour::ui::DrawAtmosphereControls(m_atmosphere, EditorCamEye(ActiveCam()).y);
     for (const auto& p : tour::AtmosphereParameters)
         if (previousAir.*p.field != m_atmosphere.*p.field)
             m_tourDirty = true;
@@ -788,11 +789,10 @@ void EditorApp::DrawRenderSettingsPanel() {
             }
             attr::SeparatorText("Diffuse screen-space GI");
 #ifdef _WIN32
-            if (auto* form = PropertyForm::Current())
-                form->Disabled(q.giMode == int(tour::AmbientMode::Ddgi));
-            else
+            PropertyForm::Current()->Disabled(q.giMode == int(tour::AmbientMode::Ddgi));
+#else
+            ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
 #endif
-                ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
             attr::Check("SSGI diffuse",
                         &q.ssgiDiffuseEnabled,
                         "One cosine-hemisphere bounce that "
@@ -844,11 +844,10 @@ void EditorApp::DrawRenderSettingsPanel() {
                         "normal rejection; falls back to spatial-only "
                         "without motion vectors");
 #ifdef _WIN32
-            if (auto* form = PropertyForm::Current())
-                form->Enable();
-            else
+            PropertyForm::Current()->Enable();
+#else
+            ImGui::EndDisabled();
 #endif
-                ImGui::EndDisabled();
             attr::SeparatorText("SSR trace detail");
             {
                 int s = q.ssrSteps;

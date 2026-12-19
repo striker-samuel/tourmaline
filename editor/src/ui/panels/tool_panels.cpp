@@ -57,6 +57,7 @@
 #endif
 
 namespace editor {
+#ifndef EDITOR_NATIVE_TOOLS
 void EditorApp::DrawLightmapPanel() {
     ImGui::Text("Lightmap bake (.sglm)");
     // Registry slots from the loaded world (first per kind wins, like App).
@@ -322,6 +323,7 @@ void EditorApp::DrawImagesTab() {
         RemoveImageDefAt(size_t(pendingRemove));
 }
 
+#endif
 void EditorApp::DrawInsetTag() {
     // (Viewport legend removed — overlay window, menu item and chip
     // button deleted. The per-view refresh combos moved onto the
@@ -331,6 +333,10 @@ void EditorApp::DrawInsetTag() {
     if (SecondViewActive() && m_vpLayout == 0) {
         uint32_t stripX = 0;
         InsetStrip(m_vp, stripX);
+#ifdef EDITOR_NATIVE_TOOLS
+        auto str = std::string(SecondViewName(m_secondView)) + " (F5)";
+        StageDraw()->AddText({float(stripX) + 8, m_menuH + 8}, IM_COL32_WHITE, str.c_str());
+#else
         ImGui::SetNextWindowPos(ImVec2(float(stripX) + 8, m_menuH + 8), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(1.0f); // fully opaque UI
         if (ImGui::Begin("##insetlabel",
@@ -342,6 +348,7 @@ void EditorApp::DrawInsetTag() {
             ImGui::Text("%s (F5)", SecondViewName(m_secondView));
         }
         ImGui::End();
+#endif
     }
 }
 
@@ -585,7 +592,7 @@ void EditorApp::DrawLiveViewStage() {
     // ViewportRect is SDL-window-local, while the ImGui compositor
     // uses desktop/global screen coordinates. Convert exactly once
     // before recording the live composite destination.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const auto origin = StageOrigin();
     m_wysiwygLiveRectMin = ImVec2(origin.x + stage.x, origin.y + stage.y);
     m_wysiwygLiveRectMax = ImVec2(origin.x + stage.x + stage.w, origin.y + stage.y + stage.h);
     m_wysiwygLiveRectFresh = true;
@@ -593,12 +600,10 @@ void EditorApp::DrawLiveViewStage() {
     // unavailable (attach failed / no scene): the composite paints
     // over the whole rect once it runs.
     if (!(m_wysiwyg && m_wysiwygValid)) {
-        ImDrawList* dl = ImGui::GetBackgroundDrawList();
-        dl->AddText(ImVec2(origin.x + stage.x + 14.0f, origin.y + stage.y + 14.0f),
+        OverlayList* dl = StageDraw();
+        dl->AddText(OverlayPoint(origin.x + stage.x + 14.0f, origin.y + stage.y + 14.0f),
                     IM_COL32(160, 160, 170, 255),
-                    "Lit: %s",
-                    m_world ? "renderer unavailable (attach failed - see the console)"
-                            : "no scene loaded");
+                    m_world ? "Lit renderer unavailable (see the console)" : "no scene loaded");
     }
 }
 // ---- GI probe viz window (View menu; editor_app.h decl) -----------

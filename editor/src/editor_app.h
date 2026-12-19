@@ -88,7 +88,8 @@
 
 #include <tiny_gltf.h>
 
-#include <imgui.h> // menu-bar gem mark + inspector pages
+#include "editor_overlay.h"
+#include <imgui.h> // portable tool windows
 
 #include "editor_commands.h"
 #include <Engine/Particles/source_graph.h>
@@ -156,7 +157,7 @@ float DrawTourmalineGem(ImDrawList* dl, const ImVec2& p, float h);
 // dot clusters smear. Used by the probe overlays (the cubemap manifest
 // rows in DrawCaptureBallOverlay and the density-prediction markers in
 // DrawBakeDensityOverlay); the color table stays the caller's.
-void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& center, float radius, ImU32 col);
+void DrawProbeOctahedron(OverlayList* dl, const OverlayPoint& center, float radius, ImU32 col);
 
 // Octree-LEVEL ramp, byte-identical to the App's SG-GI probe overlay
 // (WorldRenderer: coarse red -> fine pink; shared density language).
@@ -3001,6 +3002,7 @@ class EditorApp : public tour::App {
     // graph's own Del handler (node/wire removal) instead of the world
     // selection. Updated by DrawPlacementGraph, reset in DrawUI.
     bool m_imguiFocusInPlacementGraph = false;
+    float m_editorDeltaTime = 0.f;
     bool m_showLightGizmos = true; // viewport markers for light nodes
 #if defined(DS_DEBUG_VIZ)
     // Editor-session-only diagnostics: shared engine DS tile visualizers,
@@ -3382,7 +3384,9 @@ class EditorApp : public tour::App {
                                       const smvk::FrameContext&,
                                       const smvk::PassData&);
     // ---- imgui ----
+#ifndef _WIN32
     tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
+#endif
 
     // ---- texture streaming (cheap initial mips, distance demand upgrades) ----
     // Streaming: tail-resident uploads upgraded by camera-distance demand
@@ -3583,6 +3587,9 @@ class EditorApp : public tour::App {
     bool m_matBallReady = false;
     smvk::Holder<smvk::ImageHandle> m_matBallImage;
     smvk::Holder<smvk::ImageViewHandle> m_matBallView;
+#ifdef _WIN32
+    smvk::Holder<smvk::BindlessImageHandle> m_matBallSample;
+#endif
     smvk::LogicalImageViewHandle m_matBallLogical{};
     smvk::Holder<smvk::BufferHandle> m_matBallSphereVB;
     smvk::Holder<smvk::BufferHandle> m_matBallSphereIB;

@@ -70,6 +70,7 @@ EditorApp::IconType EditorApp::IconTypeFor(const std::string& name, bool dir) co
     return IconType::File;
 }
 
+#ifndef EDITOR_NATIVE_TOOLS
 bool EditorApp::EnsureSvgIcons() {
     if (m_iconsReady)
         return true;
@@ -205,4 +206,5 @@ bool EditorApp::EnsureSvgIcons() {
     return true;
 }
 
+#endif
 } // namespace editor

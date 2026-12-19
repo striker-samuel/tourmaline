@@ -654,7 +654,7 @@ void ProceduralGraphEditor::Draw() {
 #ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
 #endif
-    if (controls::Button("Save"))
+    if (controls::Button("Save", 'S'))
         Save();
     if (s.dirty) {
 #ifdef EDITOR_NATIVE_TOOLS

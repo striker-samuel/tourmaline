@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_secondary_view.h"
 #include <Engine/Graph/procedural_frame.h>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -85,10 +86,8 @@ void EditorApp::UpdateLabBoundary(float dt) {
         }
         m_prefabRenderer = std::move(renderer);
         m_prefabRendererValid = true;
-        auto quality = m_renderQuality;
+        auto quality = SecondaryQuality(m_renderQuality);
         quality.giMode = int(tour::AmbientMode::SkyIbl);
-        quality.rayTracedSunShadowsEnabled = false;
-        quality.opacityMicromapsEnabled = false;
         m_prefabRenderer->PushRenderQuality(quality);
     }
     if (c.reset) {
@@ -157,13 +156,23 @@ void EditorApp::PresentLab(float dt, glm::vec3 eye, glm::vec3 forward, glm::vec3
 }
 
 void EditorApp::DrawLabView() {
-    const auto origin = ImGui::GetMainViewport()->Pos;
+    const auto origin = StageOrigin();
     auto right = m_dockViewportRect;
     right.x += right.w + 6;
     auto stage = StageViewportRect(right, 0, 0);
     m_prefabRectMin = {stage.x - origin.x, stage.y - origin.y};
     m_prefabRectMax = {m_prefabRectMin.x + stage.w, m_prefabRectMin.y + stage.h};
     m_prefabRectFresh = stage.w >= 48 && stage.h >= 48;
+#ifdef EDITOR_NATIVE_TOOLS
+    const auto& left = m_dockViewportRect;
+    const float px = float(m_input.getMouseX()), py = float(m_input.getMouseY());
+    m_dockViewportHovered = native::OwnsPointer() && px >= left.x && px < left.x + left.w &&
+                            py >= left.y && py < left.y + left.h;
+    if (m_dockViewportHovered && (m_input.isMouseButtonPressed(tour::MouseButton::Left) ||
+                                  m_input.isMouseButtonPressed(tour::MouseButton::Right) ||
+                                  m_input.isMouseButtonPressed(tour::MouseButton::Middle)))
+        m_dockViewportDragCaptured = true;
+#else
     const auto mouse = ImGui::GetMousePos();
     const auto& left = m_dockViewportRect;
     m_dockViewportHovered = !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
@@ -172,7 +181,8 @@ void EditorApp::DrawLabView() {
     if (m_dockViewportHovered &&
         (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2)))
         m_dockViewportDragCaptured = true;
-    auto* dl = ImGui::GetBackgroundDrawList();
+#endif
+    auto* dl = StageDraw();
     const float y = stage.y - 24;
     dl->AddText({m_dockViewportRect.x + 5, y}, IM_COL32_WHITE, "Scene");
     dl->AddText({right.x + 5, y}, IM_COL32_WHITE, "Particle lab");

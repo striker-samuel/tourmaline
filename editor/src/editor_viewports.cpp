@@ -58,12 +58,12 @@ inline std::array<glm::vec4, 6> OverlayClipPlanes() {
 // Clip-space point -> overlay pixels (caller guarantees the point passed
 // the six-plane test: w >= eps).
 // Convert only at the ImGui draw boundary; Vulkan and input stay local.
-ImVec2 OverlayScreenPx(float x, float y) {
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-    return ImVec2(origin.x + x, origin.y + y);
+OverlayPoint OverlayScreenPx(float x, float y) {
+    const OverlayPoint origin = StageOrigin();
+    return OverlayPoint(origin.x + x, origin.y + y);
 }
 
-ImVec2 OverlayPx(const glm::vec4& c, const ViewportRect& rect) {
+OverlayPoint OverlayPx(const glm::vec4& c, const ViewportRect& rect) {
     const float inv = 1.0f / c.w;
     return OverlayScreenPx(rect.x + (c.x * inv * 0.5f + 0.5f) * rect.w,
                            rect.y + (c.y * inv * 0.5f + 0.5f) * rect.h);
@@ -268,6 +268,36 @@ void EditorApp::SelectNextNode() {
 }
 
 void EditorApp::DrawSelectionRadial() {
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!m_showSelRadial)
+        return;
+    m_selRadialOpen = true;
+    m_showSelRadial = false;
+    const char* labels[] = {"&1   Mesh",
+                            "&2   Face",
+                            "&3   Vertex",
+                            nullptr,
+                            "World axes",
+                            "Local axes",
+                            nullptr,
+                            "Node pivot",
+                            "Bounds center"};
+    auto checked =
+        (1u << int(m_selMode)) | (1u << (4 + int(m_gizmoSpace))) | (1u << (7 + int(m_gizmoPivot)));
+    int command = native::PickMode(labels, 9, checked);
+    if (command >= 0 && command <= 2) {
+        m_selMode = SelMode(command);
+        ClearSubSelection();
+        Log(std::string("Selection mode: ") + SelModeName(m_selMode));
+    } else if (command == 4 || command == 5) {
+        m_gizmoSpace = GizmoSpace(command - 4);
+        Log(std::string("Gizmo space: ") + GizmoSpaceName(m_gizmoSpace));
+    } else if (command == 7 || command == 8) {
+        m_gizmoPivot = GizmoPivot(command - 7);
+        Log(std::string("Gizmo pivot: ") + GizmoPivotName(m_gizmoPivot));
+    }
+    m_selRadialOpen = false;
+#else
     // Q radial: Mesh / Face / Vertex highlight modes (selection only).
     if (m_showSelRadial) {
         ImGui::OpenPopup("##selRadial");
@@ -365,6 +395,7 @@ void EditorApp::DrawSelectionRadial() {
         }
     }
     ImGui::EndPopup();
+#endif
 }
 
 void EditorApp::AddToSelection(uint32_t node) {
@@ -511,20 +542,21 @@ void EditorApp::DrawViewportChrome() {
     // On the background list the chrome stays under all windows (a 1px
     // edge spill hides beneath the abutting sibling panel, which is
     // correct — panels are siblings, never covered by viewport chrome).
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    OverlayList* dl = StageDraw();
     // Scene viewport rectangles are primary-window-local; ImGui draw lists
     // and SetNextWindowPos use desktop/global screen coordinates.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const OverlayPoint origin = StageOrigin();
     const int count = ViewportCount();
     for (int i = 0; i < count; ++i) {
         const EditorViewport& vp = m_viewports[i];
         const bool active = (i == m_activeVp);
-        dl->AddRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
-                    ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
-                    active ? IM_COL32(120, 200, 255, 220) : IM_COL32(70, 70, 76, 180),
-                    0.0f,
-                    0,
-                    active ? 2.0f : 1.0f);
+        dl->AddRect(
+            OverlayPoint(origin.x + vp.rect.x, origin.y + vp.rect.y),
+            OverlayPoint(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
+            active ? IM_COL32(120, 200, 255, 220) : IM_COL32(70, 70, 76, 180),
+            0.0f,
+            0,
+            active ? 2.0f : 1.0f);
     }
     // ASSET DROP TARGETS: while an asset drag is in flight (the browser's
     // mesh/material tiles), a transparent window covers each visible
@@ -532,16 +564,17 @@ void EditorApp::DrawViewportChrome() {
     // asset to assign it to the selection. The overlay exists ONLY
     // during the drag (no clicks consumed otherwise; the highlight tint
     // shows the drop zone).
+#ifndef EDITOR_NATIVE_TOOLS
     if (const ImGuiPayload* payload = ImGui::GetDragDropPayload()) {
         const bool isMesh = payload->IsDataType("VT_ASSET_MESH");
         const bool isMat = payload->IsDataType("VT_ASSET_MAT");
         if (isMesh || isMat) {
             for (int i = 0; i < count; ++i) {
                 const EditorViewport& vp = m_viewports[i];
-                ImGui::SetNextWindowPos(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
+                ImGui::SetNextWindowPos(OverlayPoint(origin.x + vp.rect.x, origin.y + vp.rect.y),
                                         ImGuiCond_Always);
-                ImGui::SetNextWindowSize(ImVec2(vp.rect.w, vp.rect.h), ImGuiCond_Always);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+                ImGui::SetNextWindowSize(OverlayPoint(vp.rect.w, vp.rect.h), ImGuiCond_Always);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, OverlayPoint(0, 0));
                 ImGui::PushStyleColor(ImGuiCol_WindowBg,
                                       (i == m_activeVp) ? ImVec4(0.25f, 0.45f, 0.7f, 0.25f)
                                                         : ImVec4(0.2f, 0.2f, 0.25f, 0.2f));
@@ -552,7 +585,7 @@ void EditorApp::DrawViewportChrome() {
                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                      ImGuiWindowFlags_NoSavedSettings |
                                      ImGuiWindowFlags_NoBringToFrontOnFocus)) {
-                    ImGui::InvisibleButton("##drop", ImVec2(vp.rect.w, vp.rect.h));
+                    ImGui::InvisibleButton("##drop", OverlayPoint(vp.rect.w, vp.rect.h));
                     if (ImGui::BeginDragDropTarget()) {
                         if (const ImGuiPayload* accepted = ImGui::AcceptDragDropPayload(
                                 isMesh ? "VT_ASSET_MESH" : "VT_ASSET_MAT")) {
@@ -576,6 +609,7 @@ void EditorApp::DrawViewportChrome() {
             }
         }
     }
+#endif
     // Brush preview: clipped three-dimensional wire box in the viewport,
     // using the same full-frustum clipper as other editor overlays.
     if (m_volumeBrushArmed && m_world && m_volumeBrushVp >= 0 && m_volumeBrushVp < kMaxViewports) {
@@ -684,7 +718,8 @@ void EditorApp::DrawViewportChrome() {
                                     2.0f);
                 }
                 if (pointer.pen) {
-                    const ImVec2 cursor = ImVec2(pointer.screenX + 14.0f, pointer.screenY + 10.0f);
+                    const OverlayPoint cursor =
+                        OverlayPoint(pointer.screenX + 14.0f, pointer.screenY + 10.0f);
                     char pressure[32];
                     std::snprintf(pressure, sizeof(pressure), "%.0f%%", pointer.pressure * 100.0f);
                     dl->AddText(cursor, IM_COL32(238, 241, 245, 230), pressure);
@@ -744,27 +779,23 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         m_showGiVolumeGizmos && m_world && !m_world->m_hierarchy.tables.giVolumes.empty();
     if (!showBaked && !showAuthored)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    OverlayList* dl = StageDraw(true);
     // Priority -> stable hue (stacked override volumes read at a glance).
     const auto priorityColor = [](uint32_t priority, int alpha) {
         const float hue = std::fmod(float(priority) * 0.13f, 1.0f);
-        ImColor c = ImColor::HSV(hue, 0.7f, 1.0f);
-        c.Value.w = float(alpha) / 255.0f;
-        return (ImU32)c;
+        return MarkerColor(hue, 0.7f, alpha);
     };
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
-        const auto project = [&](const glm::vec3& w, ImVec2& out) {
+        const auto project = [&](const glm::vec3& w, OverlayPoint& out) {
             const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
             if (c.w <= 1e-6f)
                 return false; // behind the camera (perspective)
             if (!OverlayPointVisible(c))
                 return false; // outside the projection's clip volume
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageOrigin().x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageOrigin().y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -794,7 +825,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                         glm::vec4 cp[64]; // 38 + 12 crossing headroom
                         size_t cn = 0;
                         if (ClipPolyToCamera(vpm, poly.data(), poly.size(), cp, cn)) {
-                            const ImVec2 p0 = OverlayPx(cp[0], vp.rect);
+                            const OverlayPoint p0 = OverlayPx(cp[0], vp.rect);
                             for (size_t k = 1; k + 1 < cn; ++k)
                                 dl->AddTriangleFilled(p0,
                                                       OverlayPx(cp[k], vp.rect),
@@ -803,11 +834,11 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                         }
                     }
                 }
-                ImVec2 c;
+                OverlayPoint c;
                 if (project(cv.center, c)) {
                     char label[96];
                     std::snprintf(label, sizeof(label), "%s  p%u", cv.name.c_str(), cv.priority);
-                    dl->AddText(ImVec2(c.x + 4.0f, c.y - 8.0f), wire, label);
+                    dl->AddText(OverlayPoint(c.x + 4.0f, c.y - 8.0f), wire, label);
                 }
                 // Probe mode: the dense bake-lattice sample as SMALL
                 // OCTAHEDRA colored by the SG value (the probe's baked
@@ -837,7 +868,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                                 const glm::vec3 p =
                                     cv.gridMin +
                                     glm::vec3(float(x), float(y), float(z)) * st * cv.probeSpacing;
-                                ImVec2 pt;
+                                OverlayPoint pt;
                                 if (!project(p, pt))
                                     continue;
                                 const float t = cv.sampleLum[si] * invMax;
@@ -880,7 +911,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                 glm::vec3 mn, mx;
                 if (!GiVolumeBox(node, mn, mx))
                     continue;
-                ImVec2 c;
+                OverlayPoint c;
                 if (project((mn + mx) * 0.5f, c)) {
                     char label[128];
                     std::snprintf(label,
@@ -888,8 +919,9 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                                   "%s  p%u",
                                   ::tour::getNodeName(scene, int(node)).c_str(),
                                   def.priority);
-                    dl->AddText(
-                        ImVec2(c.x + 4.0f, c.y - 8.0f), priorityColor(def.priority, 220), label);
+                    dl->AddText(OverlayPoint(c.x + 4.0f, c.y - 8.0f),
+                                priorityColor(def.priority, 220),
+                                label);
                 }
             }
         }
@@ -981,7 +1013,7 @@ void EditorApp::DrawOctreePreviewOverlay() {
         return;
     if (!m_octreePreviewOn || !m_world)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    OverlayList* dl = StageDraw(true);
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
@@ -1152,7 +1184,7 @@ void EditorApp::CaptureBakeState(size_t& bakedOut, size_t& totalOut) {
 // the ~7 px marker size, where a wireframe would collapse into noise.
 // Same color table as the caller's dot (col passed through, only
 // shaded per face).
-void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& cpt, float r, ImU32 col) {
+void DrawProbeOctahedron(OverlayList* dl, const OverlayPoint& cpt, float r, ImU32 col) {
     // Fixed view basis: camera on the +Z/+X/+Y side, looking at the
     // origin (view = camera->origin; right/up span the screen).
     const glm::vec3 view = glm::normalize(glm::vec3(0.55f, 0.35f, 0.75f));
@@ -1167,10 +1199,10 @@ void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& cpt, float r, ImU32 col) 
         glm::vec3(0.0f, 0.0f, 1.0f),
         glm::vec3(0.0f, 0.0f, -1.0f), // +Z -Z
     };
-    ImVec2 p[6];
+    OverlayPoint p[6];
     for (int k = 0; k < 6; ++k)
-        p[k] = ImVec2(cpt.x + glm::dot(v[k], right) * r,
-                      cpt.y - glm::dot(v[k], up) * r); // screen Y grows down
+        p[k] = OverlayPoint(cpt.x + glm::dot(v[k], right) * r,
+                            cpt.y - glm::dot(v[k], up) * r); // screen Y grows down
     // The 8 faces as vertex-index triples (mutually adjacent — no
     // opposite pair in a triple): 4 around +Y, 4 around -Y.
     static const int faces[8][3] = {
@@ -1225,7 +1257,7 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return true;
         return false;
     };
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    OverlayList* dl = StageDraw(true);
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     const float maxDist = std::max(m_probeOverlayMaxDist, 1.0f);
     const float maxDist2 = maxDist * maxDist;
@@ -1239,7 +1271,7 @@ void EditorApp::DrawCaptureBallOverlay() {
         glm::vec3 eye(0.0f);
         if (vp.camIdx >= 0 && size_t(vp.camIdx) < m_editorCams.size())
             eye = EditorCamEye(m_editorCams[size_t(vp.camIdx)]);
-        const auto project = [&](const glm::vec3& w, ImVec2& out) {
+        const auto project = [&](const glm::vec3& w, OverlayPoint& out) {
             const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
             if (c.w <= 1e-6f)
                 return false; // behind the camera
@@ -1249,13 +1281,11 @@ void EditorApp::DrawCaptureBallOverlay() {
             // between-eye-and-near markers draw over the view.
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false;
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageOrigin().x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageOrigin().y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        const auto projectInView = [&](const glm::vec3& w, ImVec2& out) {
+        const auto projectInView = [&](const glm::vec3& w, OverlayPoint& out) {
             const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
             if (c.w <= 1e-6f)
                 return false;
@@ -1264,10 +1294,8 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return false; // off-screen (the App culls the same way)
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false; // outside the depth range (see project above)
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageOrigin().x + vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageOrigin().y + vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -1289,7 +1317,7 @@ void EditorApp::DrawCaptureBallOverlay() {
                 const glm::vec3 dc = pr.center - eye;
                 if (glm::dot(dc, dc) > maxDist2)
                     continue;
-                ImVec2 cpt;
+                OverlayPoint cpt;
                 if (!projectInView(pr.center, cpt))
                     continue;
                 const float cdist = std::sqrt(glm::dot(dc, dc));
@@ -1311,7 +1339,7 @@ void EditorApp::DrawCaptureBallOverlay() {
                 if (m_probeLabels) {
                     char clab[16];
                     std::snprintf(clab, sizeof(clab), "C%u", idx);
-                    dl->AddText(ImVec2(cpt.x + 6.0f, cpt.y - 7.0f), col, clab);
+                    dl->AddText(OverlayPoint(cpt.x + 6.0f, cpt.y - 7.0f), col, clab);
                 }
                 ++drawn;
             }
@@ -1341,7 +1369,7 @@ void EditorApp::DrawCaptureBallOverlay() {
                 const glm::vec3 p(scene.globalTransform[node][3]);
                 if (pinBaked(p))
                     continue; // the loaded-probe marker above owns it
-                ImVec2 s;
+                OverlayPoint s;
                 if (!project(p, s))
                     continue;
                 const bool selected = (node == m_selected);
