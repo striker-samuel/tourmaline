@@ -17,10 +17,15 @@ static void TestDescent() {
                  {"lane":-23,"advance":0,"radius":1,"bounce":0.2,"sink":0.24,"shape":"Capsule","halfLength":1.15}],
         "camera":{"source":"statemachine 1\nentry Follow\nstate Follow\nstate Finish\nparam arrived trigger\ntransition Follow Finish arrived fired\n",
         "shots":{"Follow":{"offset":[2,4,18]}, "Finish":{"offset":[-9,4,14]}},
-        "panoramic":{"Follow":{"offset":[75,84,108]}, "Finish":{"offset":[-95,40,114]}}}
+        "panoramic":{"Follow":{"offset":[75,84,108],"screenFollow":{"anchor":[0.33,0.66],"padding":0.09}},
+                     "Finish":{"offset":[-95,40,114]}}}
     })");
     auto data = config;
     data["lateral"] = std::vector<float>(80, 0);
+    const auto camera = app::bistro::ReadCinematicCamera(data.at("camera"));
+    const auto& framing = camera.alternateShots.at(0).screenFollow;
+    assert(framing && framing->anchor == glm::vec2(.33f, .66f) && framing->padding == .09f);
+    assert(!camera.shots.at(0).screenFollow);
     app::bistro::MountainDescent run(data);
     assert(std::abs(run.group[3].mass / run.group[1].mass - 125) < .001f);
     assert(run.group[3].Sink(.32f) > run.group[1].Sink(.32f));

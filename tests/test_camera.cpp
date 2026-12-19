@@ -344,6 +344,51 @@ transition Side Follow age > 1
     tour::CinematicCamera under(reverse);
     const auto lifted = under.Update(0, group, {}, 1.f, flat);
     Check(lifted.eye.y > 15, "cinematic.downhill-reverse-fit");
+
+    auto landscape = rig;
+    auto& vista = landscape.shots[0];
+    vista.offset = {3, 5, 14}; // group fit must extend this boom
+    vista.lead = 100;          // only world-space follow uses lead
+    constexpr glm::vec3 center{0, 2, 0};
+    for (const float aspect : {.6f, 16.f / 9, 2.4f}) {
+        for (const auto anchor : {glm::vec2{1.f / 3, 2.f / 3}, glm::vec2{2.f / 3, 1.f / 3}}) {
+            vista.screenFollow = tour::ScreenSpaceFollow{anchor, .1f};
+            tour::CinematicCamera compose(landscape);
+            const auto pose = compose.Update(0, group, {}, aspect, flat);
+            auto project = [&](const tour::CinematicFrame& f) {
+                const auto p = tour::SafeLookAt(f.eye, f.target) * glm::vec4(center, 1);
+                const float h = -p.z * std::tan(glm::radians(.5f * f.fovY));
+                return glm::vec2(.5f + p.x / (2 * h * aspect), .5f - p.y / (2 * h));
+            };
+            Check(glm::distance(project(pose), anchor) < 1.e-5f, "cinematic.viewport-anchor");
+            const auto view = tour::SafeLookAt(pose.eye, pose.target);
+            const auto p = view * glm::vec4(center, 1);
+            const float edge = .8f * std::tan(glm::radians(.5f * pose.fovY));
+            auto clearance = [&](float offset, float slope) {
+                return (-p.z * slope - std::abs(offset)) / std::sqrt(1 + slope * slope);
+            };
+            Check(std::abs(std::min(clearance(p.x, edge * aspect), clearance(p.y, edge)) - 5) <
+                      1.e-4f,
+                  "cinematic.tangent-to-padded-frustum");
+            auto ridge = [](float, float z) { return z >= 6 ? 7.f : 0.f; };
+            const auto raised = compose.Update(.01f, group, {}, aspect, ridge);
+            Check(raised.eye.y > pose.eye.y && glm::distance(project(raised), anchor) < 1.e-5f,
+                  "cinematic.anchor-after-clearance");
+        }
+    }
+    vista.offset = {0, 50, 0};
+    tour::CinematicCamera vertical(landscape);
+    const auto overhead = vertical.Update(0, group, {}, 1.8f, flat);
+    Check(overhead.target == center && overhead.eye.y > 2, "cinematic.pole-fallback");
+    auto invalid = landscape;
+    invalid.shots[0].screenFollow = tour::ScreenSpaceFollow{{.05f, .5f}, .1f};
+    bool rejected = false;
+    try {
+        tour::CinematicCamera bad(invalid);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    Check(rejected, "cinematic.reject-anchor-outside-padding");
 }
 
 } // namespace

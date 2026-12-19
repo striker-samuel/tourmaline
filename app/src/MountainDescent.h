@@ -29,6 +29,13 @@ inline tour::CinematicCameraAsset ReadCinematicCamera(const nlohmann::json& came
         }
         shot.speedPullback = row.value("speedPullback", shot.speedPullback);
         shot.minHold = row.value("minHold", shot.minHold);
+        if (row.contains("screenFollow")) {
+            const auto& rule = row.at("screenFollow");
+            const auto anchor = rule.at("anchor").get<std::array<float, 2>>();
+            auto& follow = shot.screenFollow.emplace();
+            follow.anchor = {anchor[0], anchor[1]};
+            follow.padding = rule.value("padding", follow.padding);
+        }
     };
     for (const auto& state : result.machine.states) {
         read(state, "shots", result.shots.emplace_back());
