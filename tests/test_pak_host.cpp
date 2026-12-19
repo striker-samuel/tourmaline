@@ -46,6 +46,7 @@
 #include "Runtime.h"
 
 #include <Engine/Asset/asset_plan.h>
+#include <Engine/Placement/placement_eval.h>
 
 #include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
 
@@ -88,12 +89,87 @@ bool ParseFails(std::vector<const char*> argv, int& exitCode) {
     return !app::ParsePakAppArgs(int(argv.size()), argv.data(), opts, exitCode);
 }
 
+static nlohmann::json EcotopeFixture() {
+    return nlohmann::json::parse(R"({
+        "version":2,
+        "assetPalettes":{
+            "pasture":{"materials":{"grass":"65ba45,0.5"}},
+            "dry":{"materials":{"ground":"ee9933,0.72"}},
+            "water":{},
+            "powder":{"snowLine":1650,"particles":{"snow":{"rate":1480,"size":0.04}}}
+        },
+        "ecotopes":{
+            "wetland":{"mask":"wetland","assets":"water","placementDensity":0},
+            "meadow":{"mask":"meadow","assets":"pasture"},
+            "heath":{"mask":"heath","assets":"dry","placementDensity":0.5},
+            "cliff":{"mask":"snow","assets":"powder","placementDensity":0}
+        }
+    })");
+}
+
+void TestMapEcotopes() {
+    using Map = app::bistro::MapEcotopes;
+    auto config = EcotopeFixture();
+    const auto map = Map::Read(config);
+    auto cover = map.Weights({.5f, 1, .25f, 1}, 34);
+    Check(cover[Map::Meadow] == .25f && cover[Map::Heath] == .5f && cover[Map::Alpine] == 0,
+          "ecotope.lowland-weights");
+    Check(map.Weights({.5f, 1, .25f, 1}, 3000)[Map::Alpine] == 1 &&
+              map.Weights({0, 0, 0, 0}, 3000)[Map::Alpine] == 0 &&
+              map.habitats[Map::Alpine].flakes.rate == 1480 &&
+              !map.habitats[Map::Meadow].flakes.rate,
+          "ecotope.snow-particle-source-and-holes");
+    using namespace tour::worldchannels;
+    WorldPalette palette;
+    const auto water = palette.Get(PaletteBank::Water, PaletteKey::Heath);
+    map.ApplyMaterials(palette);
+    Check(palette.Enabled(PaletteBank::Grass) &&
+              palette.Get(PaletteBank::Water, PaletteKey::Heath) == water &&
+              std::abs(palette.Get(PaletteBank::Ground, PaletteKey::Heath).a - .72f) < .003f,
+          "ecotope.apply-authored-palette-banks");
+    tour::PlacementProgram program;
+    program.instrs = {tour::OpConst(.8f)};
+    map.ApplyPlacement(program);
+    tour::EcotopeMaskData mask;
+    mask.width = mask.height = 2;
+    mask.channels = 3;
+    mask.weights.resize(12);
+    for (float altitude : {34.f, 1720.f, 3000.f}) {
+        for (float red : {0.f, .5f, 1.f}) {
+            std::fill_n(mask.weights.begin(), 4, red);
+            std::fill_n(mask.weights.begin() + 8, 4, .25f);
+            tour::DomainSample s{};
+            s.p.y = altitude;
+            const auto v = tour::EvaluateProgram(program, s, &mask);
+            const auto w = map.Weights({red, 1, .25f, 1}, altitude);
+            Check(std::abs(v[program.acceptIndex] - .8f * (w[Map::Meadow] + .5f * w[Map::Heath])) <
+                      1e-5f,
+                  "ecotope.gpu-placement-program-matches-cpu-blend");
+        }
+    }
+    for (const char* key : {"version", "ecotopes", "assetPalettes"}) {
+        auto wrong = config;
+        wrong.erase(key);
+        bool rejected = false;
+        try {
+            Map::Read(wrong);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected, "ecotope.require-v2-map");
+    }
+}
+
 void TestBistroValley() {
     using namespace tour::worldpartition;
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
                       "benchmarks/bistro_valley.json";
     tour::TransformHierarchy scene;
-    app::bistro::InstallValley(scene, path.string());
+    // The footprint fixture supplies geometry only. Bind its ecotopes in the test map.
+    auto config = EcotopeFixture();
+    std::ifstream boxes(path);
+    config["zones"] = nlohmann::json::parse(boxes).at("zones");
+    app::bistro::InstallValleySettings(scene, config);
     scene.environment = scene.defaultEnvironment;
     tour::recalculateGlobalTransforms(scene);
     const auto extent = ComputeEnvGridExtent(scene, {});
@@ -124,8 +200,10 @@ void TestEcotopeLighting() {
     auto config = nlohmann::json::parse(R"({
         "basalt": true,
         "atmosphereScale": {"distanceScale":5,"heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1},
+        "clouds": {"lowerY":1800,"upperY":3900,"windX":-12,"coverage":[[0,30],[128,255]]},
         "navigation": {"world":1,"start":[0,0],"goal":[1,1]},
-        "daylight": {"sunIntensity":32000,"sunAzimuth":90,"sunElevation":15,
+        "daylight": {"autoExposure":true,"exposureEvBias":0.5,"bloomEnabled":true,
+                     "sunIntensity":32000,"sunAzimuth":90,"sunElevation":15,
                      "sunColor":[1,0.8,0.5],"sunScattering":0.1,"anisotropy":0.5,"bloomIntensity":0.1},
         "atmospheres": {
             "wetland":{"fogColor":[0.2,0.6,0.3],"skyIntensity":300,"density":0.01,
@@ -135,6 +213,7 @@ void TestEcotopeLighting() {
         },
         "zones":[]
     })");
+    config.update(EcotopeFixture());
     // Keep X disjoint and span more than 512 m along Z so every zone
     // qualifies for the complete far list used by per-ray fog culling.
     for (const char* kind : {"wetland", "wetland", "meadow", "heath"}) {
@@ -150,6 +229,29 @@ void TestEcotopeLighting() {
     config["zones"][1]["density"] = 0.005;
     tour::TransformHierarchy scene;
     const auto map = app::bistro::InstallValleySettings(scene, config);
+    Check(scene.renderSettings.autoExposure && scene.renderSettings.bloomEnabled &&
+              scene.renderSettings.exposureEvBias == .5f,
+          "ecotope.auto-exposure-and-bloom");
+    Check(map.clouds && map.clouds->lowerY == 1800 && map.clouds->upperY == 3900 &&
+              map.clouds->windX == -12 && map.clouds->side == 2 &&
+              map.clouds->coverage == std::vector<uint8_t>{0, 30, 128, 255},
+          "atmosphere.cloud-cover-map");
+    for (const auto* bad : {R"({"coverage":[[0,1],[2,256]]})",
+                            R"({"coverage":[[0,1],[2]]})",
+                            R"({"coverage":[[0,1],[2,3]],"windX":220})",
+                            R"({"coverage":[[0,1],[2,3]],"lowerY":5400})",
+                            R"({"coverge":[[0,1],[2,3]]})"}) {
+        auto wrong = config;
+        wrong["clouds"] = nlohmann::json::parse(bad);
+        tour::TransformHierarchy empty;
+        bool rejected = false;
+        try {
+            app::bistro::InstallValleySettings(empty, wrong);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Check(rejected && empty.tables.envs.empty(), "atmosphere.reject-bad-cloud-cover");
+    }
     Check(map.air.distanceScale == 5 && map.air.heightScale == 2 && map.air.mie == 1.5f &&
               map.air.referenceY == 29 && map.air.rayleigh == 1 && map.air.aerialPerspective == 1,
           "atmosphere.map-parameters");
@@ -2269,6 +2371,7 @@ int main() {
 #endif
     TestParallelCrcFirstUse();
     TestCliParse();
+    TestMapEcotopes();
     TestBistroValley();
     TestEcotopeLighting();
     TestRuntime();

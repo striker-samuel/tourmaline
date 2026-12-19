@@ -242,17 +242,18 @@ sample the displaced cover independently.
 ### Play the local terrain variant
 
 Build `App`, `Import`, `Cook` and `Pak` with Ninja Release. The generator
-needs NumPy, Pillow, a local 40 km Cinder Sound terrain directory, its
-zone JSON and a BistroShell model directory. It copies the terrain and
+needs NumPy, Pillow, a local 40 km Cinder Sound terrain directory and
+a BistroShell model directory. It copies the terrain and
 grades a 32% slope near the caldera. All generated assets stay under
-the specified output. Set the three source paths before running.
+the specified output. Set the two source paths before running.
 
 ```powershell
-python tools/snow_island.py --terrain $terrain --zones $zones --shell $shell --out out/perf/SnowIsland
+python tools/snow_island.py --terrain $terrain --shell $shell --out out/perf/SnowIsland
 python tools/snow_island.py --out out/perf/SnowIsland --play
 ```
 
-Edit `out/perf/SnowIsland/zones.json` and relaunch to change bump height.
+Edit the [version 2 ecotope map](cinematic_camera.md#map-lighting-and-ecotopes)
+at `out/perf/SnowIsland/zones.json` and relaunch to change bump height.
 Rebuilding regenerates this file. `TOURMALINE_SNOW_ISLAND=1` selects the
 demo and enables terrain. Snow fades in around 1,650 m and sheds from
 steep slopes. Only the 64 m landing has a live 512² deformation grid. The

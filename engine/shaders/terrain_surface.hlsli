@@ -88,14 +88,14 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float2 cover = TerrainRunCover(IN.color.rgb, IN.worldPos.y);
             float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
             float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
-            float3 grass = lerp(float3(.047f,.155f,.032f),float3(.24f,.43f,.061f),
-                saturate(.53f + .56f * grain.x));
-            float3 sand = lerp(float3(.27f,.124f,.052f),float3(.84f,.47f,.17f),dry)
-                * (1.0f + .18f * grain.x + .05f * wind);
+            float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
+                PaletteWeights(IN.color.rb), material);
+            float3 grass = soil.rgb * (1.0f + .43f * grain.x);
+            float3 sand = soil.rgb * (lerp(.4f, 1.16f, dry) + .18f * grain.x + .05f * wind);
             surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
                            + grass * cover.x + sand * cover.y;
-            surface.roughness = lerp(surface.roughness,.93f,cover.x);
-            surface.roughness = lerp(surface.roughness,lerp(.39f,.79f,dry),cover.y);
+            surface.roughness = lerp(surface.roughness,soil.a,cover.x);
+            surface.roughness = lerp(surface.roughness,lerp(.39f,soil.a,dry),cover.y);
             surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
                                      + float3(.025f,0,.048f) * wind * cover.y);
         }

@@ -26,6 +26,17 @@
 
 static const float PI = 3.14159265359f;
 
+// Schlick with ice F0. The macro normal controls the grazing envelope,
+// while the half vector below selects the individual flashing facets.
+float SnowGlintGain(float NoV)
+{
+    float m = 1.f - saturate(NoV);
+    float m2 = m * m;
+    float fresnel = .018f + .982f * m2 * m2 * m;
+    // Compress the near-horizon peak so a crystal cannot blow out a track.
+    return 4.25f * fresnel / (.13f + fresnel);
+}
+
 // Fixed crystal positions with a narrow angular response to the moving eye.
 // Evaluate the small cores and softer rays in pixels to avoid subpixel flashes.
 float SnowGlints(float2 xz, float2 dx, float2 dy, float3 halfVector, float pitch)
@@ -93,7 +104,8 @@ float4 mainPS(VSOut IN) : SV_Target0
         float glitter = SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.53f)
                       + SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,1.67f);
         float fade = 1.f - smoothstep(145.f,240.f,viewDepth);
-        color += sunE * float3(.89f,.96f,1.f) * (1.85f * glitter * fade * ground.snow);
+        float gain = SnowGlintGain(dot(N, V));
+        color += sunE * float3(.89f,.96f,1.f) * (gain * glitter * fade * ground.snow);
     }
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);

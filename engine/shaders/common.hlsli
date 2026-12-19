@@ -707,7 +707,7 @@ struct EnvTileCell {
 // contact-shadow, GI-blend B-set, GI volume layer-table, stats and
 // octahedral/spec-atlas groups (each carries its own inline offset
 // comment below) — the struct's final size is pinned by the C++
-// static_assert in WorldRenderer.h (currently 3392).
+// static_assert in WorldRenderer.h.
 // The DS visualizer inputs live in the standalone DsVizParams payload
 // (NOT inlined here): viz-gated #ifdefs inside this struct once made the
 // CPU/GPU layout config-dependent.
@@ -736,6 +736,20 @@ struct GiVolumeStatsBuffer
     uint hist[9];       // 12 surviving corners 0..8
     uint dhist[5];      // 48 D bins (0..4: <0.001, <0.01, <0.05, <0.1, >=0.1)
     uint pad[15];       // 68 128-byte round
+};
+
+struct WeatherFrame
+{
+    uint cloudCoverage;
+    uint cloudShape;
+    float cloudUvScale;
+    float snowLine;
+    float2 wind;
+    float lowerY;
+    float upperY;
+    float2 cloudUvBias;
+    uint clampSampler;
+    uint pad;
 };
 
 struct FrameUniforms
@@ -1074,6 +1088,7 @@ uint decalCount;                                         // 776 0 = decals off
     uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
     uint diffusePad;                                       // 3540
     uint64_t diffuseGrid;                                  // 3544 per-flight SH9, 0 = absent
+    WeatherFrame weather;                                  // 3552..3600
 };
 
 // Deferred-shadow push constants + shared helpers (needs FrameUniforms

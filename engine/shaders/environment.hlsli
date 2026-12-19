@@ -4,6 +4,7 @@
 #pragma once
 #include "gpu_platform.hlsli"
 #include "atmosphere.hlsli"
+#include "cloud_layers.hlsli"
 
 // Shared skydome IBL + fog evaluation. Included after common.hlsli so
 // FrameUniforms / EnvironmentFrameData are visible. All colors are linear;
@@ -503,6 +504,31 @@ float3 EvaluateSpecularEnv(float3 R, float3 F, float roughness, EnvironmentFrame
         float3 skyPart = lerp(horizon, zenith, pow(saturate(R.y), 1.5f));
         float3 gndPart = lerp(horizon, groundCol, saturate(-R.y * 2.0f));
         envCol = R.y >= 0.0f ? skyPart : gndPart;
+        // A polished metal reflects radiance, including the bright alpine
+        // ground. The diffuse lighting gradient alone misses both the sunlit
+        // snow and the sky's scattering. Keep SSR and captured probes first.
+        float mirror = saturate(metallic) * (1.0 - smoothstep(.10, .42, roughness));
+        [branch]
+        if (mirror > 0.0 && frame.weather.cloudUvScale > 0.0 && env.fogEndAndFlags.y > .5)
+        {
+            // A single optical column approximates the dome without its
+            // view march or a second image of the analytic specular sun.
+            float3 skyRay = normalize(float3(R.x, max(.035, R.y), R.z));
+            float3 sky = AtmosphereAerial(0.0, skyRay * 80000.0, env.skyZenith,
+                env.sunDirection.xyz, env.sunColor, frame.atmosphere,
+                float4(1, 1, frame.airScale.zw), 1.0);
+            sky = CloudLayers(sky, worldPos, skyRay, 1e8, frame.time, env, frame.weather);
+            float3 bounce = groundCol * ibl;
+            if (frame.weather.snowLine > 0.0)
+            {
+                float snow = smoothstep(-240.0, 380.0, worldPos.y - frame.weather.snowLine);
+                float3 sun = env.sunColor.rgb * env.sunColor.w * saturate(env.sunDirection.y);
+                float3 powder = float3(.76, .83, .94) * (sun * .31831 + zenith * ibl);
+                bounce = lerp(bounce, powder, snow);
+            }
+            float3 reflected = lerp(bounce, sky, smoothstep(-.075, .075, R.y));
+            envCol = lerp(envCol, reflected / max(ibl, 1e-5), mirror);
+        }
     } else {
         // Baked cubemap: TRUE radiance x the cubemap panel intensity. The
         // capture stores physical units (no /skyIntensity at bake), so a

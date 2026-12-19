@@ -112,6 +112,15 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
             max(em.size.x, 1e-4f),
             max(em.size.y, 1e-4f),
             t);
+    if (em.life.w == PARTICLE_SHAPE_BOX && em.fade.w > 0.0)
+    {
+        // Hide the toroidal wrap and keep near-eye flakes off the lens.
+        // Scale live particles too when crossing into a different ecotope.
+        float distanceToEye = length(posLife.xyz - pcDraw.frameUniforms.Get().cameraPos);
+        float visibility = smoothstep(.08, .27, distanceToEye / em.fade.w)
+                         * (1.0 - smoothstep(.76, 1.0, distanceToEye / em.fade.w));
+        size *= visibility * saturate(em.tail.z);
+    }
 
     float2 corner =
         kQuadCorners[vertId < 6u ? vertId : 0u];

@@ -1059,6 +1059,15 @@ int RunPakApp(PakAppConfig cfg) {
             app.SetDiskPipelineCacheEnabled(false);
             std::cerr << "[PipelineCache] lean startup, memory only\n";
         }
+        const auto setBenchExposure = [&] {
+            // Repeatable captures default to manual exposure. An explicit
+            // pin lets a benchmark exercise the histogram and adaptation.
+            const bool adapt = cfg.run.autoExposure.value_or(false);
+            renderer.SetAutoExposurePinned(adapt);
+            renderer.SetAutoExposureEnabled(adapt);
+            std::cout << (adapt ? "bench: auto-exposure on (explicit)\n"
+                                : "bench: auto-exposure off (fixed manual exposure)\n");
+        };
         if (benchFrames > 0) {
             app.SetFrameBudget(benchFrames);
             // Bench forces vsync off (uncapped immediate present): FIFO paces
@@ -1072,15 +1081,7 @@ int RunPakApp(PakAppConfig cfg) {
                 std::cout << "bench: vsync off (uncapped immediate present; "
                              "--present <mode> overrides)\n";
             }
-            // Bench captures must be pixel-comparable across runs: drop eye
-            // adaptation and pin the fixed manual exposure (X re-enables live).
-            // PINNED, not just set: the per-scene PushPostfxEnv seed inside
-            // onAttach re-seeds auto-exposure from the authored
-            // env (default ON), silently re-enabling adaptation mid-bench;
-            // the pin survives the seed (see m_autoExposurePin).
-            renderer.SetAutoExposurePinned(false);
-            renderer.SetAutoExposureEnabled(false);
-            std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
+            setBenchExposure();
         }
         if (cfg.cli.benchMoveSpeed > 0.0f) {
             // Constant-velocity flight needs --bench to be meaningful (the
@@ -1095,9 +1096,7 @@ int RunPakApp(PakAppConfig cfg) {
                     std::cout << "bench: vsync off (uncapped immediate present; "
                                  "--present <mode> overrides)\n";
                 }
-                renderer.SetAutoExposurePinned(false);
-                renderer.SetAutoExposureEnabled(false);
-                std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
+                setBenchExposure();
             }
             element->SetBenchMoveSpeed(cfg.cli.benchMoveSpeed);
             std::cout << "bench: constant-velocity flight " << cfg.cli.benchMoveSpeed
@@ -1115,9 +1114,7 @@ int RunPakApp(PakAppConfig cfg) {
                     std::cout << "bench: vsync off (uncapped immediate present; "
                                  "--present <mode> overrides)\n";
                 }
-                renderer.SetAutoExposurePinned(false);
-                renderer.SetAutoExposureEnabled(false);
-                std::cout << "bench: auto-exposure off (fixed manual exposure)\n";
+                setBenchExposure();
             }
             element->SetBenchTurnRate(cfg.cli.benchTurnRate);
             std::cout << "bench: constant-rate turn " << cfg.cli.benchTurnRate
@@ -1164,6 +1161,9 @@ int RunPakApp(PakAppConfig cfg) {
                                                                 cfg.cli.benchFrames > 0,
                                                                 terrainPlacement->snowBumps,
                                                                 terrainPlacement->descent));
+        if (terrainPlacement && !cfg.run.bistroTerrainZones.empty())
+            app.AddElement(std::make_shared<bistro::EcotopeWeather>(
+                renderer, worldHandle, terrainPlacement->ecotopes));
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

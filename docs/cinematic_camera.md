@@ -3,14 +3,14 @@
 ## Run the sample
 
 Build the Ninja Release targets `App`, `Import`, `Cook` and `Pak`. The generator
-takes a local 40 km Cinder Sound terrain directory, a directory containing
-the imported BistroShell model and a valley settings file. It copies and
+takes a local 40 km Cinder Sound terrain directory and a directory containing
+the imported BistroShell model. It copies and
 grades the terrain in its own output directory. Keep generated content local.
 Use the same inputs without `--descent` and a separate output directory for
 the short three-ball snow test.
 
 ```powershell
-python tools/snow_island.py --terrain $terrain --shell $shell --zones $zones --out out/perf/SnowDescent --descent
+python tools/snow_island.py --terrain $terrain --shell $shell --out out/perf/SnowDescent --descent
 python tools/snow_island.py --out out/perf/SnowDescent --play
 ```
 
@@ -18,6 +18,72 @@ The long run starts near the summit, leaves tracks in the snow
 and follows the heightfield to the sea. After 4.5 seconds on the water
 it resets the camera, simulation and snow. The camera controls the view
 throughout playback.
+
+## Map lighting and ecotopes
+
+The generator writes a version 2 map to `zones.json`. To supply a different
+version 2 map, pass `--zones <path>` at generation time. The runtime rejects
+unversioned maps. Regenerate those from the terrain and shell. The terrain
+pak format and its painted channels are unchanged.
+
+The map defines named `ecotopes`. Each one selects a mask and references
+an entry in `assetPalettes`. The loader resolves names at startup. The
+placement program, terrain material parameters and ambient emitters then
+use numeric indices. For example, the following map fragment binds
+windblown snow to the cliff and reduces building density on the dunes.
+
+```json
+{
+  "version": 2,
+  "ecotopes": {
+    "cliff": {"mask":"snow", "assets":"powder", "placementDensity":0},
+    "dune": {"mask":"heath", "assets":"strand", "placementDensity":0.32}
+  },
+  "assetPalettes": {
+    "powder": {
+      "snowLine":1650,
+      "particles":{"snow":{"rate":2150, "radius":25, "size":0.041, "velocity":[3.5,-2.25,-1.35]}}
+    },
+    "strand": {"materials":{"ground":"d8ae73,0.68", "grass":"b79b58,0.22"}}
+  }
+}
+```
+
+Each map can assign one ecotope per mask. Heath uses red, wetland uses
+blue and meadow fills the remainder. The snow mask blends over those three
+from 240 m below the snow line to 380 m above it. Steep slopes shed the
+snow material but still receive airborne snow. A zero coverage mask stops
+the local weather. The GPU wraps flakes inside a camera-centred box with
+the authored half-width in metres. The rate is in flakes per second, size
+is the initial half-width in metres and velocity is in metres per second.
+The host samples the ground under the camera, so the same settings apply
+to a player camera and a cinematic camera. No per-flake terrain queries run.
+
+Lowland material entries use the existing packed world palette values
+for ground, grass, water, shallows and simulation. The palette overrides
+only the supplied entries. The placement program blends the ecotope
+density multipliers before spacing and shadow binning. The sample has
+one cooked placement prototype, BistroShell. The green suitability mask
+and water exclusion still apply. A fog zone references an ecotope by
+name. Its `atmosphere` defaults to that same name in `atmospheres`.
+
+The 9×9 `clouds.coverage` grid is an R8 world channel spanning 40 km.
+Rows advance in positive Z, columns in positive X. Game code can call
+`CloudCoverChannel::Coverage(x, z)` to read the normalized local climate.
+The GPU and CPU interpolate the same grid and clamp to its border at sea.
+The sample uses cloud sheets at 2,400 and 5,300 m. Each visible sheet
+samples the coverage and one repeating RGBA tile. Wind moves the detail.
+Depth hides it behind ridges and the nearby mist softens altitude crossings.
+The layers have no volume march, terrain shadows or collision.
+
+`atmosphereScale` sets the sea-level reference, observer altitude and
+optical distances independently of physics. `daylight` controls the sun,
+auto-exposure range, EV bias, bloom and base fog. Ordinary benchmark runs
+hold exposure fixed. Set `TOURMALINE_AUTO_EXPOSURE=1` for the interactive
+adaptation path. On maps with cloud cover, polished metal outside probe
+coverage uses an atmospheric sky estimate, the shared cloud layers and
+an approximation of snow bounce. It cannot reflect offscreen buildings
+or the exact ground contours.
 
 ## Change the shots
 
@@ -99,7 +165,8 @@ descent defaults to 48 cm on a 4.6 m pitch. The short demo still defaults
 to 18 cm on its independent landing.
 
 Snow crystals stay fixed in world coordinates. Two sizes of glints respond
-to the sun and camera angle. Direct shadow, distance and the pixel footprint
+to the sun and camera angle. A bounded Schlick Fresnel term with ice
+reflectance of 0.018 favours grazing views. Direct shadow, distance and the pixel footprint
 attenuate them. The generator paints a meadow along the lower run and
 blends it into dry dunes before the beach. The dry heath weight in red
 selects sand and the residual weight after red and blue selects grass.

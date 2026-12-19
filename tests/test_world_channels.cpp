@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/WorldFields/SurfaceCompression.h>
+#include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/NavMeshChannel.h>
 #include <iostream>
 #include <limits>
@@ -16,6 +17,29 @@ int main() {
         if (!ok)
             ++failures;
     };
+    {
+        wc::WorldChannels channels(17);
+        wc::CloudCover map;
+        using Clouds = wc::CloudCoverChannel;
+        map.side = 2;
+        map.coverage = {0, 255, 64, 128};
+        check(Clouds::Install(channels, -40, -20, 80, map) &&
+                  !Clouds::Install(channels, -40, -20, 80, map),
+              "cloud coverage registers once per world");
+        const auto* c = channels.Get<Clouds>(Clouds::Id);
+        check(c && channels.Find("cloudCover") == c && c->Descriptor().world == 17 &&
+                  c->Descriptor().streamLayer == wp::StreamLayer::Environment &&
+                  c->Coverage(-40, -20) == 0 && c->Coverage(40, -20) == 1 &&
+                  c->Coverage(-50, 90) == 64.f / 255.f &&
+                  std::abs(c->Coverage(0, 20) - 447.f / 1020.f) < 1e-6f,
+              "cloud samples clamp outside the map and interpolate in world XZ");
+        channels.Unregister(Clouds::Id);
+        map.upperY = map.lowerY;
+        check(!Clouds::Install(channels, 0, 0, 80, map), "reject coincident cloud sheets");
+        map.upperY += 100;
+        map.coverage.pop_back();
+        check(!Clouds::Install(channels, 0, 0, 80, map), "reject partial cloud maps");
+    }
     {
         wc::WorldChannels channels(42);
         tour::SurfaceCompressionDesc terrain;

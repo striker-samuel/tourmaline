@@ -79,6 +79,7 @@
 #include <Engine/Renderer/RendererLimits.h>
 #include <Engine/Rendergraph/FrameContext.h>
 
+#include "CloudLayers.h"
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldPartition scene provider)
 #include <Engine/App/world_snapshot.h>
 #include <Engine/Placement/baked_placement_runtime.h>
@@ -758,7 +759,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrain.waterLevel = run.terrainWaterLevel;
     m_settings.Water() = run.water;
     m_terrain.reliefMode = uint32_t(run.terrainRelief);
-    m_terrain.snowLine = run.snowIsland ? 1650.f : 0.f;
+    m_terrain.snowLine = 0.f; // Authored by the map's alpine material.
     m_terrain.grass = run.terrainGrass;
     m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
     // The terrain demo already raymarches the heightfield for distant
@@ -2788,6 +2789,19 @@ bool WorldRenderer::onAttach() {
     // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
+    if (m_passes.volumetric && m_world->channels) {
+        using Cover = worldchannels::CloudCoverChannel;
+        if (const auto* cover = m_world->channels->Get<Cover>(Cover::Id)) {
+            m_cloudLayers = clouds::Upload(*m_context, *cover, m_cloudCoverage, m_cloudShape);
+            if (m_cloudLayers.coverage == UINT32_MAX || m_cloudLayers.shape == UINT32_MAX) {
+                std::cerr << "[Clouds] cannot upload weather textures\n";
+                return false;
+            }
+            std::cerr << "[Clouds] " << cover->Map().side << "x" << cover->Map().side
+                      << " world coverage, heights " << m_cloudLayers.lowerY << " / "
+                      << m_cloudLayers.upperY << " m\n";
+        }
+    }
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()
               << " meshes=" << m_world->meshLocations.size()
               << " materials=" << m_world->materialLocations.size() << std::endl;
@@ -3617,6 +3631,11 @@ void WorldRenderer::onDetach() {
     // detach the work pool BEFORE it dies (member destruction order
     // would otherwise leave the system pointing at a dead pool).
     m_worldFields.WaitForInFlightBricks();
+    m_cloudLayers = {};
+    m_cloudCoverage = {};
+    m_cloudShape = {};
+    m_weatherEmitters.clear();
+    m_spriteParticleTailSeconds = 0.f;
     m_worldFields.SetWorkPool(nullptr);
     // GeometryFX filter state: frees rendergraph logicals AND the
     // static-index-monoblock virtual regions (cluster + filtered ring).
@@ -6735,6 +6754,8 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     }
 
     data.time = static_cast<float>(m_renderTiming.shaderTimeSeconds);
+    data.weather = m_cloudLayers;
+    data.weather.snowLine = m_terrain.snowLine;
     data.viewportSize = {width_, height_};
     data.invViewportSize = {1.0f / width_, 1.0f / height_};
 
@@ -10487,7 +10508,7 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
     if (!ParticlesActive())
         return 0;
     if (m_particleDemo.emitters.empty() && m_externalParticleEmitters.empty() &&
-        m_particleBursts.empty())
+        m_weatherEmitters.empty() && m_particleBursts.empty())
         return 0;
     // Optick: the CPU emitter update (ambient recentering, burst
     // aging, the emitter-row upload) — the GPU sim passes are
@@ -10521,7 +10542,12 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
     } else {
         rows.assign(m_particleDemo.emitters.begin(), m_particleDemo.emitters.end());
     }
-    // Graph-authored sources reserve stable slots after demo emitters.
+    for (const auto& e : m_weatherEmitters) {
+        if (rows.size() >= PARTICLE_MAX_EMITTERS)
+            break;
+        rows.push_back(e);
+    }
+    // Graph-authored sources reserve stable slots after demo and weather emitters.
     // Never overwrite the built-in indices used by ambient presets.
     for (const auto& e : m_externalParticleEmitters) {
         if (rows.size() >= PARTICLE_MAX_EMITTERS)
@@ -10552,6 +10578,10 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
                                    m_particleBursts.begin() + ptrdiff_t(dropBursts));
         }
     }
+    for (const auto& row : rows)
+        if (row.life.z > 0.f)
+            m_spriteParticleTailSeconds =
+                std::max(m_spriteParticleTailSeconds, std::max(row.life.x, row.life.y));
     return ps.UpdateEmitters(*m_context, currentFrame, rows.data(), (uint32_t)rows.size());
 }
 
@@ -10562,8 +10592,15 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
         return true;
     if (!m_context || !m_rendergraph || !m_swapchain)
         return false;
-    const bool spriteRequested = m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
-                                 !m_externalParticleEmitters.empty() || !m_particleBursts.empty();
+    // Keep each emitter's slot stable, including inactive weather. After
+    // the last possible death skip both the blocking submit and sprite draws.
+    const auto emitting = [](const auto& rows) {
+        return std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r.life.z > 0.f; });
+    };
+    const bool spriteRequested = m_spriteParticleTailSeconds > 0.f ||
+                                 emitting(m_particleDemo.emitters) ||
+                                 emitting(m_externalParticleEmitters) ||
+                                 emitting(m_weatherEmitters) || !m_particleBursts.empty();
     const bool meshRequested =
         !m_externalMeshParticleEmitters.empty() || m_meshParticleTailSeconds > 0.0f;
     if (!spriteRequested && !meshRequested)
@@ -10579,6 +10616,7 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
     if (meshRequested && !mp.Ensure(*m_context, *m_rendergraph, flights))
         return false;
 
+    m_spriteParticleTailSeconds = std::max(0.f, m_spriteParticleTailSeconds - dt);
     const uint32_t spriteCount = spriteRequested ? UpdateParticles(0, dt, camera) : 0;
     std::vector<smvk::MeshParticleEmitterGpu> meshRows;
     if (meshRequested) {
@@ -10651,7 +10689,6 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
                 cmd, mp.simProgram, sim, mp.SimGroupsFor(sim.maxParticles));
         }
     });
-    m_spriteParticlesSubmitted |= spriteCount > 0;
     m_meshParticleTailSeconds = std::max(0.0f, m_meshParticleTailSeconds - dt);
     for (const auto& row : meshRows)
         m_meshParticleTailSeconds =
@@ -19338,7 +19375,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // ------------------------------------------------------------------
     // GPU simulation was submitted by the host before this frame. Only
     // visibility and draw work belongs to this graph.
-    const bool particlesRun = ParticlesActive() && m_spriteParticlesSubmitted;
+    const bool particlesRun = ParticlesActive() && m_spriteParticleTailSeconds > 0.f;
     auto& meshPs = m_viewportResources.meshParticles;
     m_meshParticlesReady = false;
     bool meshSimulationRun = false; // legacy name: visibility/draw only
@@ -26608,7 +26645,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             useHdr(m_viewportResources.volumetric.postHdr.Current());
             volumetricEmitted = true;
-        } else if (canComposite && volDesc.aerialPerspective > 0.f) {
+        } else if (canComposite &&
+                   (volDesc.aerialPerspective > 0.f || m_cloudLayers.uvScale > 0.f)) {
             auto& fog = m_viewportResources.volumetric;
             fog.AddComposite(*m_rendergraph,
                              sceneHdrView,

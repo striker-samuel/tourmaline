@@ -887,8 +887,7 @@ struct VolumetricFog {
         return pass;
     }
 
-    // Without local fog only the scene HDR and depth are read. This lets
-    // distance haze run independently without a march or a second HDR pass.
+    // The composite can also draw distance haze and weather without marching local fog.
     void AddComposite(RenderGraph& rg,
                       LogicalImageViewHandle hdrView,
                       uint32_t hdrBindlessIndex,

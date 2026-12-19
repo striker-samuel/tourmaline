@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "MapEcotopes.h"
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/WorldEnvTiles.h>
 #include <array>
 #include <cmath>
@@ -54,6 +56,18 @@ inline void ApplyAtmosphere(tour::SceneEnv& look,
             look.volumetricSun = number(value, 0, 4);
         else if (daylight && key == "anisotropy")
             look.volumetricAnisotropy = number(value, -0.9f, 0.9f);
+        else if (daylight && key == "bloomEnabled" && value.is_boolean())
+            daylight->bloomEnabled = value.get<bool>();
+        else if (daylight && key == "autoExposure" && value.is_boolean())
+            daylight->autoExposure = value.get<bool>();
+        else if (daylight && key == "exposureEvBias")
+            daylight->exposureEvBias = number(value, -4, 4);
+        else if (daylight && key == "exposureMin")
+            daylight->exposureMin = number(value, .000001f, 1);
+        else if (daylight && key == "exposureMax")
+            daylight->exposureMax = number(value, .000001f, 1);
+        else if (daylight && key == "bloomThreshold")
+            daylight->bloomThreshold = number(value, 0, 1e6f);
         else if (daylight && key == "bloomIntensity")
             daylight->bloomIntensity = number(value, 0, 2);
         else if (daylight && key == "manualExposure")
@@ -77,6 +91,8 @@ inline void ApplyAtmosphere(tour::SceneEnv& look,
         else
             throw std::runtime_error("unknown atmosphere setting " + key);
     }
+    if (daylight && daylight->exposureMin > daylight->exposureMax)
+        throw std::runtime_error("inverted auto exposure range");
 }
 
 struct ValleyMap {
@@ -86,6 +102,8 @@ struct ValleyMap {
         bool debug;
     };
     tour::AtmosphereSettings air;
+    MapEcotopes ecotopes;
+    std::optional<tour::worldchannels::CloudCover> clouds;
     bool basalt = false;
     uint8_t snowBumpsCm = 18;
     nlohmann::json descent;
@@ -96,6 +114,44 @@ struct ValleyMap {
 // runtime keeps the exact 3D volumes for the per-segment fog lookup.
 inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
     ValleyMap result;
+    result.ecotopes = MapEcotopes::Read(map);
+    if (map.contains("clouds")) {
+        auto& clouds = result.clouds.emplace();
+        const auto& config = map.at("clouds");
+        if (!config.is_object())
+            throw std::runtime_error("expected a clouds object");
+        for (const auto& [key, value] : config.items()) {
+            if (key == "coverage")
+                continue;
+            if (!value.is_number())
+                throw std::runtime_error("expected numeric cloud setting " + key);
+            if (key == "lowerY")
+                clouds.lowerY = value.get<float>();
+            else if (key == "upperY")
+                clouds.upperY = value.get<float>();
+            else if (key == "windX")
+                clouds.windX = value.get<float>();
+            else if (key == "windZ")
+                clouds.windZ = value.get<float>();
+            else
+                throw std::runtime_error("unknown cloud setting " + key);
+        }
+        const auto grid = config.find("coverage");
+        if (grid == config.end() || !grid->is_array() || grid->size() < 2 || grid->size() > 256)
+            throw std::runtime_error("expected a square cloud coverage grid with 2 to 256 rows");
+        clouds.side = uint32_t(grid->size());
+        for (const auto& row : *grid) {
+            if (!row.is_array() || row.size() != clouds.side)
+                throw std::runtime_error("cloud coverage must be square");
+            for (const auto& weight : row) {
+                if (!weight.is_number_integer() || weight < 0 || weight > 255)
+                    throw std::runtime_error("expected byte cloud coverage");
+                clouds.coverage.push_back(weight.get<uint8_t>());
+            }
+        }
+        if (!clouds.Valid())
+            throw std::runtime_error("invalid cloud elevations or wind");
+    }
     if (map.contains("atmosphereScale")) {
         const auto& air = map.at("atmosphereScale");
         if (!air.is_object())
@@ -140,8 +196,8 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
         throw std::runtime_error("invalid ecotope atmospheres");
     std::map<std::string, tour::SceneEnv> atmospheres;
     for (const auto& [name, profile] : profiles.items()) {
-        if (name != "wetland" && name != "meadow" && name != "heath")
-            throw std::runtime_error("unknown atmosphere ecotope " + name);
+        if (name.empty())
+            throw std::runtime_error("empty atmosphere name");
         auto& look = atmospheres.emplace(name, base).first->second;
         ApplyAtmosphere(look, profile);
     }
@@ -164,17 +220,20 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
         volume.priority = z.at("priority").get<float>();
         volume.blendRadius = z.at("feather").get<float>();
         const auto habitat = z.at("ecotope").get<std::string>();
-        const auto profile = atmospheres.find(habitat);
+        const auto it = result.ecotopes.names.find(habitat);
+        if (it == result.ecotopes.names.end())
+            throw std::runtime_error("unknown map ecotope " + habitat);
+        const auto& atmosphere = result.ecotopes.habitats[it->second].atmosphere;
+        const auto profile = atmospheres.find(atmosphere);
         auto look = profile == atmospheres.end() ? base : profile->second;
         if (z.contains("density"))
             ApplyAtmosphere(look, {{"density", z.at("density")}});
-        else if (profile == atmospheres.end() || !profiles.at(habitat).contains("density"))
+        else if (profile == atmospheres.end() || !profiles.at(atmosphere).contains("density"))
             throw std::runtime_error("missing atmosphere density for " + name);
         look.zonePriority = volume.priority;
         if (name.empty() || !std::isfinite(yaw) ||
             !glm::all(glm::greaterThan(half, glm::vec3(0))) || !std::isfinite(volume.priority) ||
-            volume.priority <= 0 || !std::isfinite(volume.blendRadius) || volume.blendRadius <= 0 ||
-            (habitat != "wetland" && habitat != "heath" && habitat != "meadow"))
+            volume.priority <= 0 || !std::isfinite(volume.blendRadius) || volume.blendRadius <= 0)
             throw std::runtime_error("invalid valley zone " + name);
 
         const int node = tour::addNode(scene, -1, 0, false);

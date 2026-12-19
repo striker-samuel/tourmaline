@@ -111,6 +111,15 @@ void mainCS(uint3 groupId : SV_GroupID)
             pos = em.position.xyz + em.position.w * ParticleRandInBall(rng);
             vel = ParticleRandUnit(rng) * speed;
         }
+        else if (shape == (uint)PARTICLE_SHAPE_BOX)
+        {
+            SampleCone(em.position.xyz, axis, 0.0, em.direction.w, speed, rng, pos, vel);
+            float3 offset;
+            offset.x = ParticleRand01(rng);
+            offset.y = ParticleRand01(rng);
+            offset.z = ParticleRand01(rng);
+            pos += (2.0 * offset - 1.0) * em.position.w;
+        }
         else if (shape == (uint)PARTICLE_SHAPE_GROUND)
         {
             // Uniform horizontal spawn disc; velocity follows the authored

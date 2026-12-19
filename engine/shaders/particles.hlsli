@@ -16,6 +16,7 @@
 #define PARTICLE_SHAPE_SPHERE 1
 #define PARTICLE_SHAPE_POINT 2
 #define PARTICLE_SHAPE_GROUND 3
+#define PARTICLE_SHAPE_BOX 4
 
 // GPU particle (64 bytes). posLife.w <= 0 = dead slot (the draw VS collapses
 // it to an off-screen degenerate; the sim pass recycles the slot).
@@ -43,7 +44,7 @@ struct ParticleEmitterGpu
     float4 size;      // 64  x sizeStart, y sizeEnd (m), z rotSpeed (rad/s), w seed
     float4 life;      // 80  x lifeMin, y lifeMax (s), z rate (per s), w shape
     float4 fade;      // 96  x fadeIn, y fadeOut, z colorJitter, w ambient wrap half-extent (m; 0 = world emitter)
-    float4 tail;      // 112 x carry (GPU-owned), y = ground-dust render mode
+    float4 tail;      // 112 x carry (GPU-owned), y = ground-dust render mode, z = box visibility
 };
 
 // BDA-addressed buffer views (typed pointers, forwardplus.cs.hlsl style).

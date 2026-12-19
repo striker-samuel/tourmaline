@@ -909,6 +909,17 @@ inline void PackGiVolumeLayerSlots(uint32_t (&table)[kGiVolumeLayerSlots],
     return volume * kGiVolumeLayerStride + layer;
 }
 
+// Read by both the atmospheric composite and unprobed mirror reflections.
+struct WeatherFrame {
+    uint32_t coverage = UINT32_MAX, shape = UINT32_MAX;
+    float uvScale = 0.f, snowLine = 0.f;
+    float windX = 0.f, windZ = 0.f, lowerY = 0.f, upperY = 0.f;
+    float biasX = 0.f, biasZ = 0.f;
+    uint32_t clampSampler = 0, pad = 0;
+};
+static_assert(sizeof(WeatherFrame) == 48 && offsetof(WeatherFrame, windX) == 16 &&
+              offsetof(WeatherFrame, biasX) == 32 && offsetof(WeatherFrame, clampSampler) == 40);
+
 struct FrameUniforms {
     glm::mat4 view;
     glm::mat4 proj;
@@ -1278,6 +1289,7 @@ struct FrameUniforms {
         0; // 3536 current-slot world-position image (probe age + sky detection)
     uint32_t diffusePad = 0;
     uint64_t diffuseGrid = 0; // 3544 per-flight SH9, within the original tail padding
+    WeatherFrame weather{};   // 3552
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
@@ -1413,11 +1425,12 @@ static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug off
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
-static_assert(sizeof(FrameUniforms) == 3552,
+static_assert(offsetof(FrameUniforms, weather) == 3552);
+static_assert(sizeof(FrameUniforms) == 3600,
               "FrameUniforms size: HLSL mirror (the motion tail appended "
               "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520; the "
               "screen-space probes tail appends 3520 -> 3540 and the aligned "
-              "diffuse grid address fills 3544 -> 3552); "
+              "diffuse grid address fills 3544 -> 3552, weather fills 3552 -> 3600); "
               "the GI-blend tail grew the struct 2160 -> 2500; "
               "the §1.1 layer tables append 2500 -> 3140, the 64-bit telemetry BDA 8-aligns to "
               "3144 -> 3152, the octahedral atlas tail appends 3156 -> 3220, the compact "
@@ -1974,6 +1987,9 @@ class WorldRenderer : public IRenderer {
     void SeedAtmosphere(AtmosphereSettings profile) {
         m_headlessPins.atmosphere.Apply(profile);
         m_settings.Atmosphere() = profile.Sanitized();
+    }
+    void SetTerrainSnowLine(float metres) {
+        m_terrain.snowLine = std::max(0.f, metres);
     }
 
     WorldRendererSettings& Settings() noexcept {
@@ -3587,6 +3603,11 @@ class WorldRenderer : public IRenderer {
     void SetExternalParticleEmitters(std::vector<smvk::ParticleEmitterGpu> rows) {
         m_externalParticleEmitters = std::move(rows);
     }
+    // Keep map weather separate from graph sources and transient bursts.
+    // The map reserves stable slots for the lifetime of the world.
+    void SetWeatherEmitters(std::span<const smvk::ParticleEmitterGpu> rows) {
+        m_weatherEmitters.assign(rows.begin(), rows.end());
+    }
     // Mesh rows refer to the same indexed geometry prototype bins supplied
     // by AttachGpuPlacementRuntime. GPU particles are not scene nodes.
     void SetExternalMeshParticleEmitters(std::vector<smvk::MeshParticleEmitterGpu> rows) {
@@ -3921,11 +3942,12 @@ class WorldRenderer : public IRenderer {
     bool m_particlesEnabled = true;
     ParticleDemo m_particleDemo{};
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
+    std::vector<smvk::ParticleEmitterGpu> m_weatherEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
     tour::PlacementDrawPrograms m_meshParticleDraw;
     bool m_meshParticlesReady = false;
     float m_meshParticleTailSeconds = 0.0f; // simulate until last emitted particle expires
-    bool m_spriteParticlesSubmitted = false;
+    float m_spriteParticleTailSeconds = 0.f;
     // Transient one-shot burst emitters (SpawnParticleBurst): full rows
     // with a TTL. UpdateParticles appends them after the demo rows,
     // ages the TTL (drops expired) and trims overflow (oldest first) so
@@ -5476,6 +5498,8 @@ class WorldRenderer : public IRenderer {
     // probe-ambient in-scatter + HG sun scatter. Off by default (opt-in;
     // zero density/intensity is a copy-through). Quality preset drives
     // march steps (full-res composite; hand edits flip to Custom). ----
+    WeatherFrame m_cloudLayers{};
+    smvk::Holder<smvk::TextureHandle> m_cloudCoverage, m_cloudShape;
     bool m_volumetricEnabled = false;
     smvk::VolumetricQuality m_volumetricQuality = smvk::VolumetricQuality::Medium;
     int m_volumetricSteps = 16;            // march steps 4..128

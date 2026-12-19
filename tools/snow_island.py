@@ -180,14 +180,14 @@ transition Flight Overhead age > 3.8
                     lead=lead, speedPullback=.04, minHold=hold)
 
     shots = dict(
-        Reveal=shot([-118, 36, 128], [-45, 28, 102], 7, 51, 10, 3.8),
+        Reveal=shot([-154, 18, 45], [-48, 27, 105], 7, 51, 10, 3.8),
         Chase=shot([14, 14, 62], [-9, 10, 50], 6.5, 52, 7, 3.5),
         Track=shot([87, 25, 55], [72, 26, -27], 4, 42, 8, 2.5),
         Overhead=shot([-55, 134, 53], [-24, 98, 21], 4.5, 49, 12),
         Low=shot([-25, 6, 43], [18, 8, 57], 5, 54, 6),
         Reverse=shot([-22, 16, -61], [27, 24, -77], 3.5, 45),
         Flight=shot([-81, 26, 74], [-61, 43, 35], 3.8, 47, 9),
-        Coast=shot([42, 54, 113], [-17, 15, 58], 9, 52, 9),
+        Coast=shot([42, 54, 113], [-23, 8, 66], 9, 52, 9),
         Splash=shot([46, 22, 53], [-22, 11, 51], 4.5, 49))
     return dict(graph="Descent.statemachine", clearance=1.8, distanceScale=1., shots=shots)
 
@@ -336,6 +336,68 @@ def rolling_mesh(folder):
     (folder / (name + ".gltf")).write_text(json.dumps(gltf), encoding="utf-8")
 
 
+def snow_map():
+    zones = dict(version=2, basalt=True, daylight={})
+    # Keep the summit above the marine haze. Optical scale affects light
+    # paths only, so the 4 km drop and the solver stay in world metres.
+    zones["atmosphereScale"] = dict(referenceY=29, cameraAltitude=1, heightScale=1.1,
+                                   distanceScale=1.45, aerialPerspective=1.7, rayleigh=1.12,
+                                   mie=1.15, anisotropy=.73, mieHeightKm=1.35)
+    zones["daylight"].update(sunAzimuth=129, sunElevation=19, sunIntensity=53500,
+                             sunColor=[1., .805, .595], skyColor=[.37, .60, 1.],
+                             skyIntensity=2050, manualExposure=.000062, autoExposure=True,
+                             exposureEvBias=.45, exposureMin=.000045, exposureMax=.000108,
+                             bloomEnabled=True, bloomThreshold=675, bloomIntensity=.09,
+                             fogColor=[.54, .69, .94], fogDensity=.00014,
+                             heightBase=40, heightFalloff=.00049, density=.00019,
+                             scattering=1, sunScattering=.55, anisotropy=.5)
+    # 5 km between samples. Breaks over the ride, denser banks extending
+    # east over the drop and offshore. Row zero faces the open ocean.
+    zones["clouds"] = dict(lowerY=2400, upperY=5300, windX=13, windZ=-5, coverage=[
+        [115, 135, 173, 195, 164, 145, 128, 132, 145],
+        [131, 146, 174, 182, 135, 131, 164, 198, 155],
+        [148, 166, 162, 116, 144, 182, 202, 181, 139],
+        [154, 127, 147, 155, 101, 178, 160, 148, 134],
+        [130, 102, 120, 139, 154, 163, 180, 130, 112],
+        [114, 139, 176, 173, 135, 110, 150, 128, 165],
+        [137, 167, 162, 111, 121, 165, 133, 154, 175],
+        [158, 148, 128, 155, 158, 158, 121, 146, 164],
+        [123, 122, 128, 155, 173, 145, 109, 113, 127]])
+    # The scene resolves palettes and compiles placement rules once. Snow
+    # follows the alpine band even when a free camera leaves the course.
+    zones["assetPalettes"] = dict(
+        powder=dict(snowLine=1650, particles=dict(
+            snow=dict(rate=2150, size=.041, radius=25, velocity=[3.5, -2.25, -1.35]))),
+        pasture=dict(materials=dict(ground="769447,0.93", grass="89b744,0.39",
+                                    simulation="0.44,0.83,0.68,0.51")),
+        strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",
+                                   simulation="0.16,0.12,0.32,0.85")),
+        tidal=dict(materials=dict(ground="485938,0.76", grass="5d8550,0.52")))
+    zones["ecotopes"] = dict(
+        cliff=dict(mask="snow", assets="powder", placementDensity=0),
+        field=dict(mask="meadow", assets="pasture", placementDensity=1),
+        dune=dict(mask="heath", assets="strand", placementDensity=.32),
+        coast=dict(mask="wetland", assets="tidal", placementDensity=0))
+    zones["atmospheres"] = dict(
+        cliff=dict(density=.00086, heightBase=2360, heightFalloff=.0028,
+                   fogColor=[.67, .79, 1.]),
+        field=dict(density=.00046, heightBase=515, heightFalloff=.004,
+                    fogColor=[.76, .83, .91]),
+        coast=dict(density=.00076, heightBase=35, heightFalloff=.013,
+                     fogColor=[.76, .83, 1.]))
+
+    def mist(name, profile, center, half, feather, yaw):
+        return dict(name=name, ecotope=profile, center=center, halfExtent=half,
+                    feather=feather, priority=20, yaw=yaw)
+
+    zones["zones"] = [
+        mist("Cliff mist", "cliff", [-420, 2380, -6900], [2400, 105, 480], 210, 14),
+        mist("Leeward shelf", "cliff", [750, 1730, -7710], [950, 65, 690], 170, -18),
+        mist("Meadow haze", "field", [-510, 555, -11080], [1740, 110, 710], 280, -12),
+        mist("Sea spray", "coast", [-310, 52, -14430], [2960, 40, 940], 160, 9)]
+    return zones
+
+
 def build(args):
     out = args.out.resolve()
     content = out / "content"
@@ -344,20 +406,18 @@ def build(args):
     shell.mkdir(parents=True, exist_ok=True)
     for path in args.shell.glob("BistroShell.*"):
         shutil.copyfile(path, shell / path.name)
-    zones = json.loads(args.zones.read_text(encoding="utf-8"))
-    for key in ("bistros", "navigation", "descent"):
-        zones.pop(key, None)
+    zones = json.loads(args.zones.read_text(encoding="utf-8")) if args.zones else snow_map()
+    if zones.get("version") != 2 or not zones.get("assetPalettes") or not zones.get("ecotopes"):
+        raise ValueError("--zones requires a v2 ecotope map. Omit it to create a fresh map.")
+    zones.pop("descent", None)
     zones["snowBumpsCm"] = 48 if descent else 18
     if descent:
         descent["camera"] = camera_settings(out)
         descent["balls"] = downhill_balls()
         descent["halfRateDistance"] = 85.
         zones["descent"] = descent
-    zones["daylight"].update(sunAzimuth=72, sunElevation=32, sunColor=[1., .91, .80],
-                             manualExposure=.000079, bloomIntensity=.04, skyIntensity=2650,
-                             skyColor=[.41, .64, 1.], fogColor=[.53, .68, .86], fogDensity=.00018)
-    if descent:
-        zones["daylight"].update(sunAzimuth=110, manualExposure=.000071)
+    elif not args.zones:
+        zones["daylight"].update(sunAzimuth=72, sunElevation=32)
     (out / "zones.json").write_text(json.dumps(zones, indent=2), encoding="utf-8")
     tour = out / "SnowIsland.tour"
     lines = ['reference -root -n 0 -source "models/BistroShell/BistroShell.geometry" '
@@ -389,7 +449,7 @@ def play(args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TOURMALINE_")}
     env.update(TOURMALINE_SNOW_ISLAND="1", TOURMALINE_BISTRO_TERRAIN_ZONES=str(out / "zones.json"),
                TOURMALINE_TERRAIN_WATER="29", TOURMALINE_TERRAIN_HFSHADOW="full",
-               TOURMALINE_AUTO_EXPOSURE="0", TOURMALINE_DDGI="0", TOURMALINE_AA="off",
+               TOURMALINE_DDGI="0", TOURMALINE_AA="off",
                TOURMALINE_BENCH_OUTPUT="3840x2160", TOURMALINE_RENDER_SCALE="0.75",
                TOURMALINE_CAM_POS="-874,3270,-106", TOURMALINE_CAM_FWD="-.06,-.45,-.89")
     zones = json.loads((out / "zones.json").read_text(encoding="utf-8"))
@@ -406,13 +466,13 @@ if __name__ == "__main__":
     parser.add_argument("--play", action="store_true", help="play an existing local build")
     parser.add_argument("--descent", action="store_true", help="generate the cinematic summit-to-sea run")
     parser.add_argument("--terrain", type=Path)
-    parser.add_argument("--zones", type=Path)
+    parser.add_argument("--zones", type=Path, help="override the generated v2 ecotope map")
     parser.add_argument("--shell", type=Path)
     parser.add_argument("--bin", type=Path, default=Path("out/build/x64-Release"))
     options = parser.parse_args()
     if options.play:
         play(options)
-    elif options.terrain and options.zones and options.shell:
+    elif options.terrain and options.shell:
         build(options)
     else:
-        parser.error("building requires --terrain, --zones and --shell")
+        parser.error("building requires --terrain and --shell")

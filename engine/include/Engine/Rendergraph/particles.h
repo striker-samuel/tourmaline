@@ -86,7 +86,7 @@ struct alignas(16) ParticleGpu {
     glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w unused
     glm::vec4 colorRot = glm::vec4(0.0f); // 32 rgb spawn tint, w rotation (rad)
     glm::vec4 params = glm::vec4(0.0f);   // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
-    glm::vec4 previousPosLife = glm::vec4(0.0f); // 64
+    glm::vec4 previousPosLife = glm::vec4(0.0f);  // 64
     glm::vec4 previousColorRot = glm::vec4(0.0f); // 80
 };
 static_assert(sizeof(ParticleGpu) == 96);
@@ -98,6 +98,7 @@ static constexpr uint32_t kParticleShape_Cone =
 static constexpr uint32_t kParticleShape_Sphere = 1; // uniform in the ball, velocity outward random
 static constexpr uint32_t kParticleShape_Point = 2;
 static constexpr uint32_t kParticleShape_Ground = 3; // XZ disc, low horizontal drift
+static constexpr uint32_t kParticleShape_Box = 4; // uniform box, cone velocity, tail.z visibility
 static constexpr float kParticleRender_Dust =
     1.0f; // emitter tail.y  // center point, velocity cone around the axis
 
@@ -192,20 +193,20 @@ static_assert(sizeof(ParticlesSimPush) == 64);
 // this frame (deferred-shadow pipeline owns the lights): it then falls back
 // to a capped brute-force loop over the light buffer.
 struct ParticlesDrawPush {
-    uint64_t frameUniforms = 0; // 0
-    uint64_t particles = 0;     // 8  pool BDA
-    uint64_t emitters = 0;      // 16 flight-slice emitter params BDA
-    uint64_t fpLights = 0;      // 24 ForwardPlusLightBuffer BDA
-    uint64_t fpTileCounts = 0;  // 32
-    uint64_t fpTileIndices = 0; // 40
-    uint32_t fpTileCountX = 0;  // 48 0 = brute-force light fallback
-    uint32_t fpLightCount = 0;  // 52
-    uint32_t fpTileSize = 0;    // 56
-    uint32_t fpMaxPerTile = 0;  // 60
-    uint32_t maxParticles = 0;  // 64 instance cap for the VS guard
-    uint32_t renderMode = 0;    // 68 0 additive particles, 1 alpha ground dust
+    uint64_t frameUniforms = 0;      // 0
+    uint64_t particles = 0;          // 8  pool BDA
+    uint64_t emitters = 0;           // 16 flight-slice emitter params BDA
+    uint64_t fpLights = 0;           // 24 ForwardPlusLightBuffer BDA
+    uint64_t fpTileCounts = 0;       // 32
+    uint64_t fpTileIndices = 0;      // 40
+    uint32_t fpTileCountX = 0;       // 48 0 = brute-force light fallback
+    uint32_t fpLightCount = 0;       // 52
+    uint32_t fpTileSize = 0;         // 56
+    uint32_t fpMaxPerTile = 0;       // 60
+    uint32_t maxParticles = 0;       // 64 instance cap for the VS guard
+    uint32_t renderMode = 0;         // 68 0 additive particles, 1 alpha ground dust
     float interpolationAlpha = 1.0f; // 72
-    uint32_t pad2 = 0;          // 76
+    uint32_t pad2 = 0;               // 76
 };
 static_assert(sizeof(ParticlesDrawPush) == 80);
 
