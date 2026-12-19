@@ -761,6 +761,11 @@ void AppendGrass(std::vector<GrassBatch>& out,
         }
 }
 
+// The swash draw uses waterCells for the side of its camera-centred grid.
+// Match the 8 m pitch in terrain_water.vert.hlsl. Fade before the grid ends.
+constexpr uint32_t kSwashCells = 128;
+constexpr float kSwashRadius = kSwashCells * 4.f;
+
 bool VisibleWaterBlock(const TerrainBlockInfo& b,
                        float level,
                        const glm::vec3& eye,
@@ -821,8 +826,9 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
         if (water && VisibleWaterBlock(b, *waterLevel, eye, maxD2, planes)) {
             wetBlocks.push_back(bi);
             const auto delta = glm::clamp(eye, b.min, b.max) - eye;
-            geometry.nearShore |= b.max.y >= *waterLevel && std::abs(eye.y - *waterLevel) < 280.f &&
-                                  delta.x * delta.x + delta.z * delta.z < 192.f * 192.f;
+            geometry.nearShore |=
+                b.max.y >= *waterLevel && std::abs(eye.y - *waterLevel) < kSwashRadius &&
+                delta.x * delta.x + delta.z * delta.z < kSwashRadius * kSwashRadius;
         }
         const glm::vec3 pad(0, reliefMode >= 3 ? tour::terrain_lod::ReliefBound : 0.f, 0);
         if (!AabbInFrustum(b.min - pad, b.max + pad, planes))
@@ -1374,9 +1380,9 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                msaa,
                                RasterSettings{.cullMode = CullMode::None});
         pushPcTail();
-        const uint32_t swash = 3;
-        cmd.PushConstants(20, sizeof(swash), &swash, ShaderStage::All);
-        cmd.Draw(12, 96 * 96, 0, 0);
+        const uint32_t swash[] = {kSwashCells, 3};
+        cmd.PushConstants(16, sizeof(swash), swash, ShaderStage::All);
+        cmd.Draw(12, kSwashCells * kSwashCells, 0, 0);
         ++drawn;
     }
     return drawn;

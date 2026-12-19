@@ -39,9 +39,10 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     // No persistent beach mesh, CPU shoreline walk or readback.
     [branch] if (pcT.waterModel == WATER_SWASH)
     {
-        float2 eye = pcT.frameUniforms.Get().cameraPos.xz;
-        const uint span = 96u;
-        const float spacing = 4.f;
+        float3 camera = pcT.frameUniforms.Get().cameraPos.xyz;
+        float2 eye = camera.xz;
+        const uint span = side;
+        const float spacing = 8.f; // matches kSwashRadius in terrain.cpp
         float2 cell = floor(eye / spacing) + float2(block % span, block / span) - span * .5f;
         uint tri = (vertex / 6u) * 3u;
         float2 points[3];
@@ -72,8 +73,12 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
             TerrainHeight01(pcT.atlasSlot, saturate(uv+dp)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp)),
             TerrainHeight01(pcT.atlasSlot, saturate(uv+dp.yx)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp.yx)));
         float2 outward = -slope * rsqrt(max(dot(slope,slope),1e-14f));
-        xz = crossing + outward * lerp(-.75f, 6.f, float(corner.y));
-        o.river = float4(crossing, corner.y, 1.f - smoothstep(128.f, 182.f, length(crossing-eye)));
+        // Keep the contour at 1/9 of the ribbon width so the foam's
+        // normalized run-up still meets the wet sand at every wave phase.
+        xz = crossing + outward * lerp(-2.f, 16.f, float(corner.y));
+        float distance = length(float3(crossing - eye, y - camera.y));
+        float radius = (.5f * span - 2.f) * spacing;
+        o.river = float4(crossing, corner.y, 1.f - smoothstep(.72f * radius, radius, distance));
         o.worldPos = float3(xz.x, y + .025f, xz.y);
         o.deep = o.shallows = 0;
         o.skyScale = 0;

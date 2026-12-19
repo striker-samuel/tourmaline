@@ -63,9 +63,9 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     float elevation = IN.worldPos.y + 55.0f * grain.x;
     float4 material = TerrainGroundMaterial(pcT.frameUniforms, IN.color.rgb, N.y, pcT.ecotopes, elevation);
     float3 albedo = material.rgb * (1.0f + 0.24f * grain.x);
-    // Narrow band of damp soil above the waterline, tied to the
-    // rasterized height so it follows every geometry LOD.
-    float dry = smoothstep(0.0f, 1.1f, IN.worldPos.y - pcT.waterLevel);
+    // Tie the damp soil and wider intertidal sand to the rendered waterline.
+    float shore = IN.worldPos.y - pcT.waterLevel;
+    float dry = smoothstep(0.0f, 3.f, shore);
     albedo = lerp(float3(0.16, 0.135, 0.09) * (1.0 + 0.26 * grain.x), albedo, dry);
 
     TerrainSurface surface;
@@ -93,9 +93,8 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * MeadowGrowth(xz));
             // Pale windblown sand above a darker, smoother intertidal strip.
             // Both bands follow the actual terrain and the configured ocean.
-            float shore = IN.worldPos.y - pcT.waterLevel;
             float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
-            float beachDry = smoothstep(.48f, 2.8f, shore + .25f * grain.x);
+            float beachDry = smoothstep(1.25f, 7.5f, shore + .6f * grain.x);
             float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
             float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
                         * (1.f + .10f * grain.x + .05f * wind);
