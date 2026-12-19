@@ -13,6 +13,13 @@ struct GpuSceneCullView {
     uint4 receiverInfo; // plane count, padding
 };
 
+// Support of a transformed local sphere along a plane normal. This also
+// covers nonuniform scale, reflection and shear without assuming orthogonal axes.
+float GpuScenePlaneReach(float3 bx, float3 by, float3 bz, float3 n, float localRadius) {
+    const float3 axis = float3(dot(bx, n), dot(by, n), dot(bz, n));
+    return localRadius * length(axis);
+}
+
 bool GpuSceneSphereVisible(GpuSceneInstance instance, GpuSceneCullView view) {
     const float3 translation =
         DoubleFloatRelative(instance.worldPosition, view.origin);
@@ -21,9 +28,8 @@ bool GpuSceneSphereVisible(GpuSceneInstance instance, GpuSceneCullView view) {
     const float3 bz = instance.basisZ.xyz;
     const float3 local = instance.localSphere.xyz;
     const float3 center = translation + bx * local.x + by * local.y + bz * local.z;
-    const float basisSquared = dot(bx, bx) + dot(by, by) + dot(bz, bz);
-    const float radius = sqrt(max(basisSquared, 0.0f)) * instance.localSphere.w;
-    if (!all(isfinite(center)) || !isfinite(radius) || radius < 0.0f)
+    const float localRadius = instance.localSphere.w;
+    if (!all(isfinite(center)) || !isfinite(localRadius) || localRadius < 0.0f)
         return true;
     [unroll]
     for (uint plane = 0; plane < 6u; ++plane) {
@@ -31,18 +37,21 @@ bool GpuSceneSphereVisible(GpuSceneInstance instance, GpuSceneCullView view) {
         const float d = dot(p.xyz, center) + p.w;
         if (!isfinite(d) || !all(isfinite(p)))
             return true;
-        const float slack = 0.02f + 2e-6f * (abs(d) + radius + 1.0f);
-        if (d < -(radius + slack))
-            return false;
+        // A center inside this half-space cannot be rejected by this plane.
+        if (d < 0.0f) {
+            const float reach = GpuScenePlaneReach(bx, by, bz, p.xyz, localRadius);
+            if (!isfinite(reach))
+                return true;
+            const float slack = 0.02f + 2e-6f * (abs(d) + reach + 1.0f);
+            if (d < -(reach + slack))
+                return false;
+        }
     }
     // Additional PCF shadow planes are in the same camera-relative frame.
-    // The local sphere's exact affine support along n is r * |transpose(B) n|.
-    // This also bounds mirrored and sheared meshes without inflating by sqrt(3).
     for (uint j = 0u; j < view.receiverInfo.x; ++j) {
         const float4 p = view.receiverPlanes[j];
         const float d = dot(p.xyz, center) + p.w;
-        const float3 axis = float3(dot(bx, p.xyz), dot(by, p.xyz), dot(bz, p.xyz));
-        const float reach = instance.localSphere.w * length(axis);
+        const float reach = GpuScenePlaneReach(bx, by, bz, p.xyz, localRadius);
         const float slack = 0.02f + 2e-6f * (abs(d) + reach + 1.0f);
         if (isfinite(d) && isfinite(reach) && d < -(reach + slack))
             return false;
